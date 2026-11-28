@@ -35,7 +35,8 @@ integration('Workspace result job starts with two API instances', () => {
         port: Number(process.env.POSTGRES_PORT),
         username: process.env.POSTGRES_USER,
         password: process.env.POSTGRES_PASSWORD,
-        database: process.env.POSTGRES_DB
+        database: process.env.POSTGRES_DB,
+        extra: { max: 1, connectionTimeoutMillis: 5000 }
       }).initialize();
       sources.push(database);
       const app = await Test.createTestingModule({
