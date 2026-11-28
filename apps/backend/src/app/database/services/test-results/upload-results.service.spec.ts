@@ -130,7 +130,8 @@ describe('UploadResultsService', () => {
     expect(queue.addUploadJobs).toHaveBeenCalledTimes(1);
     expect(queue.addUploadJobs).toHaveBeenCalledWith(
       expect.objectContaining({ workspaceId: 3, requestedByUserId: 7 }),
-      [{ originalname: 'one.csv' }, { originalname: 'two.csv' }], jobIdForFile
+      [{ originalname: 'one.csv' }, { originalname: 'two.csv' }],
+      jobIdForFile
     );
   });
 

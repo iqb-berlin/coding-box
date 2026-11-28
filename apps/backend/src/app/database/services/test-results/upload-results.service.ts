@@ -954,9 +954,7 @@ export class UploadResultsService {
       scope,
       scopeFilters
     }, files, jobIdForFile);
-    const jobDtos = jobs.map(job => ({ jobId: requireJobId(job) }));
-
-    return jobDtos;
+    return jobs.map(job => ({ jobId: requireJobId(job) }));
   }
 
   private normalizeLogCsvValue(value: string, key?: string): string {
