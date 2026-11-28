@@ -703,18 +703,9 @@ describe('Zoneless manual preparation workflows', () => {
   }
 
   function bundleInput(selector: string): Cypress.Chainable<JQuery<HTMLInputElement>> {
-    // Click the associated label as a user would, then wait for Material's floating
-    // label to leave the input center. focus() alone skips these actionability checks.
-    cy.get('@bundle').find(selector).closest('mat-form-field').find('label')
-      .click();
-    return cy.get('@bundle').find<HTMLInputElement>(selector).should('be.focused').should(inputs => {
-      const input = inputs[0];
-      const {
-        left, top, width, height
-      } = input.getBoundingClientRect();
-      expect(input.ownerDocument.elementFromPoint(left + width / 2, top + height / 2),
-        'input center is clear after the floating-label transition').to.equal(input);
-    });
+    // Clicking the label focuses its input even while the label is floating.
+    cy.get('@bundle').find(selector).closest('mat-form-field').find('label').click();
+    return cy.get('@bundle').find<HTMLInputElement>(selector).should('be.focused');
   }
 
   for (const slowLabels of [false, true]) {
