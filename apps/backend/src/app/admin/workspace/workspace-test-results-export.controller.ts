@@ -51,7 +51,6 @@ type PublicDatabaseExportJobResult = Omit<DatabaseExportJobResult, 'filePath'>;
 @ApiTags('Admin Workspace Test Results')
 @Controller('admin/workspace')
 export class WorkspaceTestResultsExportController {
-  private readonly downloadTicket = new WorkspaceDownloadTicket();
   private readonly logger = new Logger(WorkspaceTestResultsExportController.name);
 
   constructor(
@@ -60,7 +59,8 @@ export class WorkspaceTestResultsExportController {
     private readonly exportArtifactService: ExportArtifactService,
     private journalService: JournalService,
     @InjectQueue('database-export')
-    private readonly databaseExportQueue: Queue<DatabaseExportJobData>
+    private readonly databaseExportQueue: Queue<DatabaseExportJobData>,
+    private readonly downloadTicket: WorkspaceDownloadTicket
   ) { }
 
   private mapDataExportJobState(

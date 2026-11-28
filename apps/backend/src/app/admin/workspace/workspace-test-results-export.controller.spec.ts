@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { ConfigService } from '@nestjs/config';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -8,6 +9,7 @@ import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import { Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import { workspaceExportTicketProvider } from './workspace-download-ticket';
 import { WorkspaceTestResultsExportController } from './workspace-test-results-export.controller';
 import type { WorkspaceTestResultsService } from '../../database/services/test-results';
 import {
@@ -24,6 +26,7 @@ jest.mock('../../database/services/test-results', () => ({
 }));
 
 describe('WorkspaceTestResultsExportController', () => {
+  const createTicket = () => workspaceExportTicketProvider.useFactory(new ConfigService({ JWT_SECRET: 'test-secret' }));
   const createController = (
     recordEvent = jest.fn().mockResolvedValue(undefined)
   ) => {
@@ -42,7 +45,8 @@ describe('WorkspaceTestResultsExportController', () => {
       jobQueueService,
       {} as ExportArtifactService,
       journalService,
-      databaseExportQueue
+      databaseExportQueue,
+      createTicket()
     );
 
     return {
@@ -72,7 +76,8 @@ describe('WorkspaceTestResultsExportController', () => {
       { deleteExportJob } as unknown as JobQueueService,
       {} as ExportArtifactService,
       {} as JournalService,
-      {} as Queue<DatabaseExportJobData>
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.deleteExportJob(7, '17')).rejects.toThrow('Failed to delete job');
@@ -132,9 +137,11 @@ describe('WorkspaceTestResultsExportController', () => {
       })
     });
 
+    const replica = createController();
+    Object.assign(replica.databaseExportQueue, { getJob: databaseExportQueue.getJob });
     const app = express();
     app.get('/prepare', (req, res) => controller.prepareDatabaseDownload(7, 'job', Object.assign(req, { user: { id: 5 } }) as never, res));
-    app.get('/file', (req, res) => controller.downloadPreparedDatabaseFile(7, 'job', req, res));
+    app.get('/file', (req, res) => replica.controller.downloadPreparedDatabaseFile(7, 'job', req, res));
     const server = app.listen(0, '127.0.0.1');
     try {
       await once(server, 'listening');
@@ -187,7 +194,8 @@ describe('WorkspaceTestResultsExportController', () => {
       {} as JobQueueService,
       {} as ExportArtifactService,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      databaseExportQueue
+      databaseExportQueue,
+      createTicket()
     );
 
     const status = await controller.getWorkspaceDatabaseExportJobStatus(7, 'job-1');
@@ -344,7 +352,8 @@ describe('WorkspaceTestResultsExportController', () => {
       jobQueueService,
       exportArtifacts,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
@@ -380,7 +389,8 @@ describe('WorkspaceTestResultsExportController', () => {
       jobQueueService,
       exportArtifacts,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
@@ -417,7 +427,8 @@ describe('WorkspaceTestResultsExportController', () => {
       jobQueueService,
       exportArtifacts,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
@@ -452,7 +463,8 @@ describe('WorkspaceTestResultsExportController', () => {
       } as unknown as JobQueueService,
       artifactService,
       {} as JournalService,
-      {} as Queue<DatabaseExportJobData>
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
     );
     const response = { download: jest.fn() };
 
@@ -496,7 +508,8 @@ describe('WorkspaceTestResultsExportController', () => {
       } as unknown as JobQueueService,
       artifactService,
       {} as JournalService,
-      {} as Queue<DatabaseExportJobData>
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.getExportJobStatus(7, 'job-1')).rejects.toBe(error);
@@ -518,7 +531,8 @@ describe('WorkspaceTestResultsExportController', () => {
       { getExportJob } as unknown as JobQueueService,
       { getArtifact } as unknown as ExportArtifactService,
       {} as JournalService,
-      {} as Queue<DatabaseExportJobData>
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.getExportJobStatus(7, 'job-1')).resolves.toMatchObject({
@@ -598,7 +612,8 @@ describe('WorkspaceTestResultsExportController', () => {
       jobQueueService,
       {} as ExportArtifactService,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.getExportJobs(7)).resolves.toEqual(

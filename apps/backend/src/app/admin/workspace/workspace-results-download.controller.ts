@@ -11,9 +11,10 @@ import { WorkspaceDownloadTicket, workspaceDownloadPath } from './workspace-down
 
 @Controller('admin/workspace/:workspace_id/coding/export/job/:jobId/download')
 export class WorkspaceResultsDownloadController {
-  private readonly ticket = new WorkspaceDownloadTicket();
-
-  constructor(private readonly exportArtifactService: ExportArtifactService) {}
+  constructor(
+    private readonly exportArtifactService: ExportArtifactService,
+    private readonly ticket: WorkspaceDownloadTicket
+  ) {}
 
   @Get('prepare')
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)

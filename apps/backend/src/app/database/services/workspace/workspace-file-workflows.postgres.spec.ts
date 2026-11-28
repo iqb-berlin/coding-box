@@ -198,6 +198,7 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     const uploaded = await files.uploadTestFiles(workspace, [input('unit.xml', unitXml(), 'text/xml')], false);
     expect(uploaded.failedFiles).toBeUndefined();
     expect(uploaded).toMatchObject({ uploaded: 1, failed: 0 });
+    await expect(files.getUnitContent(workspace, 'Unit')).resolves.toBe(unitXml());
     expect(await files.getUnitVariableMap(workspace)).toEqual(new Map([['UNIT', new Set(['VAR'])]]));
     expect(await cache.get(`${OVERVIEW_STATS_CACHE_PREFIX}${workspace}`)).toBeNull();
     expect(await cache.get(`${EXCLUSION_CACHE_PREFIX}${workspace}`)).toBeNull();

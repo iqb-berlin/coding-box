@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import {
-  DestroyRef, Injectable, inject, signal
+  DestroyRef, Injectable, computed, inject, signal
 } from '@angular/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService } from '@ngx-translate/core';
@@ -60,6 +60,8 @@ export class DatabaseExportService {
   private readonly readyFile = signal<{ workspaceId: number; jobId: string } | null>(null);
   readonly availableFile = this.readyFile.asReadonly();
 
+  private readonly discovering = signal(false);
+  readonly canStart = computed(() => !this.discovering() && !this.exporting());
   readonly isExporting = this.exporting.asReadonly();
   readonly progress = this.progressState.asReadonly();
   readonly status = this.statusState.asReadonly();
@@ -70,13 +72,12 @@ export class DatabaseExportService {
   }
 
   start(scope: DatabaseExportScope): void {
-    if (this.isExporting()) return;
+    if (!this.canStart()) return;
 
     const workspaceId = scope.kind === 'workspace' ? scope.workspaceId : undefined;
     const baseUrl = scope.kind === 'system' ?
       `${this.serverUrl}/admin/database/export/sqlite` :
       `${this.serverUrl}/admin/workspace/${workspaceId}/export/sqlite`;
-    this.discovery?.unsubscribe();
     this.watch(scope, baseUrl, this.http.post<{ jobId: string }>(`${baseUrl}/job`, {}, { headers: this.headers }), 'start');
   }
 
@@ -84,8 +85,10 @@ export class DatabaseExportService {
     this.cancel();
     if (!workspaceId) return;
     const baseUrl = `${this.serverUrl}/admin/workspace/${workspaceId}/export/sqlite`;
+    this.discovering.set(true);
     this.discovery = this.http.get<{ readyJobId?: string; runningJobId?: string }>(`${baseUrl}/available`).pipe(
-      takeUntilWorkspaceChanged(this.app, workspaceId)
+      takeUntilWorkspaceChanged(this.app, workspaceId),
+      finalize(() => this.discovering.set(false))
     ).subscribe({
       next: ({ readyJobId, runningJobId }) => {
         if (readyJobId) this.readyFile.set({ workspaceId, jobId: readyJobId });

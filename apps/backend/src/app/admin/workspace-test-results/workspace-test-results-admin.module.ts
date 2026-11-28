@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { workspaceExportTicketProvider } from '../workspace/workspace-download-ticket';
 import { WorkspaceSettingsModule } from '../../workspace/workspace-settings.module';
 import { DatabaseModule } from '../../database/database.module';
 import { WorkspaceModule } from '../../workspace/workspace.module';
@@ -30,6 +31,7 @@ import { Setting } from '../../database/entities/setting.entity';
     CacheModule,
     TypeOrmModule.forFeature([Setting])
   ],
+  providers: [workspaceExportTicketProvider],
   controllers: [
     WorkspaceTestResultsController,
     WorkspaceTestResultsStatisticsController,

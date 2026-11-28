@@ -116,6 +116,28 @@ describe('DatabaseExportService', () => {
     }
   });
 
+  it('waits for discovery and follows the existing export through completion', async () => {
+    const url = 'http://test/api/admin/workspace/5/export/sqlite';
+    service.restoreWorkspace(5);
+    const discovery = http.expectOne(`${url}/available`);
+    expect(service.canStart()).toBe(false);
+    service.start({ kind: 'workspace', workspaceId: 5 });
+    expect(discovery.cancelled).toBe(false);
+    http.expectNone(`${url}/job`);
+    discovery.flush({ runningJobId: 'existing' });
+    expect(service.canStart()).toBe(false);
+    await jest.advanceTimersByTimeAsync(0);
+    http.expectOne(`${url}/job/existing`).flush({ status: 'completed', progress: 100 });
+    expect(service.availableFile()).toEqual({ workspaceId: 5, jobId: 'existing' });
+    expect(service.canStart()).toBe(true);
+  });
+
+  it('releases the start button after discovery fails', () => {
+    service.restoreWorkspace(5);
+    http.expectOne('http://test/api/admin/workspace/5/export/sqlite/available').flush(null, { status: 503, statusText: 'Unavailable' });
+    expect(service.canStart()).toBe(true);
+  });
+
   it('lets a slow status request finish without overlapping or cancelling it', async () => {
     await startSystemJob();
     const status = http.expectOne(`${baseUrl}/job/job-1`);

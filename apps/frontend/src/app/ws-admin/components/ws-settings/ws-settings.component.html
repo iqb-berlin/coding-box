@@ -323,7 +323,7 @@
           <button
             mat-raised-button
             color="primary"
-            [disabled]="isExporting()"
+            [disabled]="!databaseExport.canStart()"
             (click)="exportWorkspaceDatabase()">
             <mat-icon>{{isExporting() ? 'hourglass_empty' : 'download'}}</mat-icon>
             @if (isExporting()) {

@@ -367,9 +367,13 @@ export class WorkspaceFileQueryService {
   }
 
   async getUnitContent(workspaceId: number, unitId: string): Promise<string> {
-    const unitFile = await this.fileUploadRepository.findOne({
-      where: { workspace_id: workspaceId, file_id: unitId, file_type: 'Unit' }
-    });
+    const scope = { workspace_id: workspaceId, file_type: 'Unit' };
+    const storedId = unitId.trim().toUpperCase();
+    // Testcenter imports can retain the original case. XML uploads store uppercase IDs.
+    let unitFile = await this.fileUploadRepository.findOneBy({ ...scope, file_id: unitId });
+    if (!unitFile && storedId !== unitId) {
+      unitFile = await this.fileUploadRepository.findOneBy({ ...scope, file_id: storedId });
+    }
 
     if (!unitFile) {
       this.logger.error(

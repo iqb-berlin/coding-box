@@ -32,6 +32,25 @@ describe('Database exports from settings', () => {
     cy.get('@newJob.all').should('have.length', 0);
   });
 
+  it('disables export creation until the settings recover the running workspace job', () => {
+    const base = '**/api/admin/workspace/5/export/sqlite';
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    cy.intercept('GET', `${base}/available`, async req => {
+      await pending;
+      req.reply({ body: { runningJobId: 'existing' } });
+    });
+    cy.intercept('GET', `${base}/job/existing`, { body: { status: 'running', progress: 42 } }).as('status');
+    cy.intercept('POST', `${base}/job`, { statusCode: 409 }).as('newJob');
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.window().then(win => { win.location.hash = '/workspace-admin/5/settings'; });
+    cy.get('.database-export-actions button').first().should('be.disabled').then(() => release());
+    cy.wait('@status');
+    cy.get('.export-progress').should('contain.text', '42%');
+    cy.get('@newJob.all').should('have.length', 0);
+  });
+
   const scopes = [
     { name: 'system', route: '/admin/settings', api: '/admin/database/export/sqlite', file: 'database-export', host: 'coding-box-sys-admin-settings' },
     { name: 'workspace', route: '/workspace-admin/5/settings', api: '/admin/workspace/5/export/sqlite', file: 'workspace-5-export', host: 'coding-box-ws-settings' }

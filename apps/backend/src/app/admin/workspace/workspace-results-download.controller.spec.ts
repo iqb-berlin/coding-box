@@ -1,4 +1,6 @@
+import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
+import { workspaceExportTicketProvider } from './workspace-download-ticket';
 import type { ExportArtifactService } from '../../database/services/coding';
 import { WorkspaceResultsDownloadController } from './workspace-results-download.controller';
 
@@ -19,7 +21,10 @@ describe('WorkspaceResultsDownloadController', () => {
     const response = {
       cookie: jest.fn(), json: jest.fn(), setHeader: jest.fn(), download: jest.fn()
     } as unknown as jest.Mocked<Response>;
-    const controller = new WorkspaceResultsDownloadController({ getArtifact } as unknown as ExportArtifactService);
+    const controller = new WorkspaceResultsDownloadController(
+      { getArtifact } as unknown as ExportArtifactService,
+      workspaceExportTicketProvider.useFactory(new ConfigService({ JWT_SECRET: 'test-secret' }))
+    );
     return { controller, getArtifact, response };
   };
 
@@ -30,7 +35,8 @@ describe('WorkspaceResultsDownloadController', () => {
     expect(response.cookie).toHaveBeenCalledWith(name, token, expect.objectContaining({
       path: `${route}/file`, secure: true, httpOnly: true, sameSite: 'strict'
     }));
-    await controller.download(1, 'test', request(`${route}/file`, `${name}=${token}`), response);
+    const replica = setup().controller;
+    await replica.download(1, 'test', request(`${route}/file`, `${name}=${token}`), response);
     expect(response.download).toHaveBeenCalledWith('/private/results.csv',
       expect.stringMatching(/^export-results-by-version-\d{4}-\d{2}-\d{2}\.csv$/),
       { headers: { 'Cache-Control': 'no-store, no-transform' } });
