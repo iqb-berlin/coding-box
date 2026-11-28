@@ -1,7 +1,7 @@
 import {
   BadRequestException, Logger, NotFoundException, ServiceUnavailableException, StreamableFile
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,7 +26,7 @@ interface Archive {
 export class WorkspaceZipDownload {
   private readonly logger = new Logger(WorkspaceZipDownload.name);
   private readonly archives = new Map<string, Archive>();
-  private readonly ticket = new WorkspaceDownloadTicket();
+  private readonly ticket = new WorkspaceDownloadTicket(randomBytes(32));
   private storedBytes = 0;
 
   async start(workspaceId: number, data: Buffer, segmented: boolean, response: Response): Promise<StreamableFile> {

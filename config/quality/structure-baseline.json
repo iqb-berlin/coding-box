@@ -67,7 +67,7 @@
     },
     "apps/backend/src/app/admin/workspace/workspace-coding-export.controller.ts": {
       "file": {
-        "max-lines": 1785
+        "max-lines": 1769
       },
       "functions": {
         "class WorkspaceCodingExportController#1/method cancelExportJob#1": {
@@ -171,10 +171,7 @@
       "file": {},
       "functions": {
         "class WorkspaceTestResultsImportController#1/method addTestResults#1": {
-          "max-lines-per-function": 180
-        },
-        "class WorkspaceTestResultsImportController#1/method completeChunkedUpload#1": {
-          "max-lines-per-function": 119
+          "max-lines-per-function": 166
         }
       }
     },
@@ -489,15 +486,15 @@
     },
     "apps/backend/src/app/database/services/coding/coding-job-query.service.ts": {
       "file": {
-        "max-lines": 1178
+        "max-lines": 1170
       },
       "functions": {
         "class CodingJobQueryService#1/method getCodingJobIssueSummariesByJobIds#1": {
           "max-lines-per-function": 145
         },
         "class CodingJobQueryService#1/method getCodingJobs#1": {
-          "complexity": 22,
-          "max-lines-per-function": 201
+          "complexity": 21,
+          "max-lines-per-function": 195
         }
       }
     },
@@ -573,7 +570,7 @@
     },
     "apps/backend/src/app/database/services/coding/coding-progress.service.ts": {
       "file": {
-        "max-lines": 1547
+        "max-lines": 1546
       },
       "functions": {
         "class CodingProgressService#1/method getVariableCoverageOverview#1": {
@@ -1031,7 +1028,7 @@
     },
     "apps/backend/src/app/database/services/test-results/upload-results.service.ts": {
       "file": {
-        "max-lines": 966
+        "max-lines": 964
       },
       "functions": {
         "class UploadResultsService#1/method buildImportSummary#1": {
@@ -1063,7 +1060,7 @@
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
-        "max-lines": 1331
+        "max-lines": 1321
       },
       "functions": {}
     },
@@ -1190,7 +1187,7 @@
     },
     "apps/backend/src/app/job-queue/job-queue.service.ts": {
       "file": {
-        "max-lines": 1199
+        "max-lines": 1179
       },
       "functions": {
         "class JobQueueService#1/method getJobsForWorkspaceDeletion#1": {
@@ -1391,7 +1388,7 @@
     },
     "apps/frontend/src/app/coding/services/coding-management.service.ts": {
       "file": {
-        "max-lines": 826
+        "max-lines": 820
       },
       "functions": {
         "class CodingManagementService#1/method statisticsDiffer#1": {
