@@ -14,6 +14,7 @@ import { WorkspaceTestResultsManagementController } from '../workspace/workspace
 import { WorkspaceTestResultsLogsController } from '../workspace/workspace-test-results-logs.controller';
 import { WorkspaceTestResultsResponseController } from '../workspace/workspace-test-results-response.controller';
 import { WorkspaceTestResultsAnalysisController } from '../workspace/workspace-test-results-analysis.controller';
+import { ResultUploadStagingService } from '../workspace/result-upload-staging.service';
 import { WorkspaceTestResultsImportController } from '../workspace/workspace-test-results-import.controller';
 import { WorkspaceTestResultsExportController } from '../workspace/workspace-test-results-export.controller';
 import { Setting } from '../../database/entities/setting.entity';
@@ -31,7 +32,7 @@ import { Setting } from '../../database/entities/setting.entity';
     CacheModule,
     TypeOrmModule.forFeature([Setting])
   ],
-  providers: [workspaceExportTicketProvider],
+  providers: [workspaceExportTicketProvider, ResultUploadStagingService],
   controllers: [
     WorkspaceTestResultsController,
     WorkspaceTestResultsStatisticsController,
