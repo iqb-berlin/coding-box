@@ -1,10 +1,17 @@
 import { randomUUID } from 'node:crypto';
+import fs = require('node:fs');
+import * as path from 'node:path';
+import Redis from 'ioredis';
 import { ConflictException } from '@nestjs/common';
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
+import { WorkspaceTestResultsImportController } from '../admin/workspace/workspace-test-results-import.controller';
+import { ResultUploadStagingService, RESULT_UPLOAD_ROOT } from '../admin/workspace/result-upload-staging.service';
+import { UploadResultsService } from '../database/services/test-results';
+import { CacheService } from '../cache/cache.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
 import { JobQueueService } from './job-queue.service';
@@ -62,6 +69,77 @@ integration('Workspace result job starts with two API instances', () => {
     await Promise.all(sources.map(source => source.destroy()));
   });
 
+  it('returns one receipt across two API instances while the first file read is delayed', async () => {
+    const redis = new Redis(Number(process.env.BULLMQ_TEST_REDIS_PORT), process.env.BULLMQ_TEST_REDIS_HOST || '127.0.0.1', { keyPrefix: prefix });
+    const cache = new CacheService(redis);
+    const controllers = apps.map((app, index) => {
+      const jobs = app.get(JobQueueService);
+      const uploads = new UploadResultsService({} as never, jobs, {} as never, sources[index]);
+      const staging = new ResultUploadStagingService(sources[index], cache, jobs);
+      return new WorkspaceTestResultsImportController(uploads, cache, jobs, staging);
+    });
+    const uploadId = randomUUID();
+    const directory = path.join(RESULT_UPLOAD_ROOT, uploadId);
+    const bytes = Buffer.from('unit,answer\nU1,ä\n');
+    const key = `chunked-upload:${uploadId}`;
+    const session = {
+      uploadId,
+      workspaceId: 17,
+      resultType: 'responses',
+      fileName: 'results.csv',
+      mimeType: 'text/csv',
+      fileSize: bytes.length,
+      tempDir: directory,
+      totalChunks: 1,
+      receivedChunks: [0]
+    };
+    let resumeRead!: () => void;
+    let notifyRead!: () => void;
+    const paused = new Promise<void>(resolve => { notifyRead = resolve; });
+    const resume = new Promise<void>(resolve => { resumeRead = resolve; });
+    let first: Promise<unknown> | undefined;
+    try {
+      await fs.promises.mkdir(directory, { recursive: true });
+      await fs.promises.writeFile(path.join(directory, 'chunk_000000'), bytes);
+      await cache.set(key, session);
+      const read = fs.createReadStream;
+      jest.spyOn(fs, 'createReadStream').mockImplementationOnce((...args) => {
+        const stream = read(...args);
+        const iterator = stream[Symbol.asyncIterator]();
+        const next = iterator.next.bind(iterator);
+        jest.spyOn(iterator, 'next').mockImplementationOnce(async () => {
+          notifyRead();
+          await resume;
+          return next();
+        });
+        jest.spyOn(stream, Symbol.asyncIterator).mockReturnValue(iterator);
+        return stream;
+      });
+
+      first = controllers[0].completeChunkedUpload(17, uploadId);
+      await paused;
+      // The first API has only one pool connection. File I/O must leave it available.
+      await expect(sources[0].query('SELECT 1 AS ok')).resolves.toEqual([{ ok: 1 }]);
+      const receipt = [{ jobId: `upload-${uploadId}` }];
+      await expect(controllers[1].completeChunkedUpload(17, uploadId)).resolves.toEqual(receipt);
+      const target = path.join(directory, 'merged.csv');
+      expect(await fs.promises.readFile(target)).toEqual(bytes);
+      // The worker has already consumed the file when the slower API resumes.
+      await fs.promises.unlink(target);
+      resumeRead();
+      await expect(first).resolves.toEqual(receipt);
+      expect(await fs.promises.readdir(directory)).toEqual([]);
+      const queue = apps[0].get<Queue>(getQueueToken('test-results-upload'));
+      expect((await queue.getWaiting()).map(job => job.id)).toEqual([receipt[0].jobId]);
+    } finally {
+      resumeRead();
+      await first?.catch(() => {});
+      await cache.delete(key);
+      redis.disconnect();
+      await fs.promises.rm(directory, { recursive: true, force: true });
+    }
+  }, 15000);
+
   it('admits a later request when Redis rejects the enqueue', async () => {
     const queue = apps[0].get<Queue>(getQueueToken('test-results-upload'));
     jest.spyOn(queue, 'addBulk').mockRejectedValueOnce(new Error('enqueue failed'));
@@ -90,7 +168,7 @@ integration('Workspace result job starts with two API instances', () => {
         await beforeEnqueue();
         return add(jobs);
       });
-      const jobs = await firstApi.addUploadJobs({ workspaceId: 17, ...uploadData }, files, file => `multipart-${file.originalname}`);
+      const jobs = await firstApi.addUploadJobs({ workspaceId: 17, ...uploadData }, files, { jobIdForFile: file => `multipart-${file.originalname}` });
       expect(jobs.map(job => job.id)).toEqual(['multipart-one.csv', 'multipart-two.csv']);
     } else {
       const add = queue.add.bind(queue);

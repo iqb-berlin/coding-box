@@ -1,12 +1,33 @@
 import { ConflictException } from '@nestjs/common';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import type { Job } from 'bullmq';
+
+import type { FileIo } from '../admin/workspace/file-io.interface';
+
+export type QueuedUploadFile = Omit<FileIo, 'buffer'> & { buffer?: Buffer };
+
+export interface TestResultsUploadJobData {
+  workspaceId: number;
+  requestedByUserId?: number;
+  file: QueuedUploadFile;
+  resultType: 'logs' | 'responses';
+  overwriteExisting: boolean;
+  personMatchMode?: 'strict' | 'loose';
+  overwriteMode?: 'skip' | 'merge' | 'replace';
+  scope?: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response';
+  scopeFilters?: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string; };
+}
+
+export interface UploadQueueOptions {
+  jobIdForFile?: (file: QueuedUploadFile) => string;
+  manager?: EntityManager;
+}
 
 // Separate from the long-running worker locks on test results and unit files.
 const WORKSPACE_RESULT_JOB_START_NAMESPACE = 774020256;
 
 export async function startWorkspaceResultJob<T>(
-  database: DataSource,
+  database: Pick<DataSource, 'transaction'>,
   workspaceId: number,
   findUnfinished: (queue: 'test-results-upload' | 'test-person-coding') => Promise<Job | undefined>,
   enqueue: () => Promise<T>

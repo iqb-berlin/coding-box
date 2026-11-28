@@ -125,13 +125,13 @@ describe('UploadResultsService', () => {
       buffer: Buffer.from('raw answers'), originalname
     } as FileIo));
     const jobIdForFile = (file: { originalname: string }) => `multipart-${file.originalname}`;
-    await expect(service.uploadTestResults(3, files, 'responses', false, 'strict', 'skip', 'person', undefined, 7, jobIdForFile))
+    await expect(service.uploadTestResults(3, files, 'responses', false, 'strict', 'skip', 'person', undefined, 7, { jobIdForFile }))
       .resolves.toEqual([{ jobId: '123' }, { jobId: '124' }]);
     expect(queue.addUploadJobs).toHaveBeenCalledTimes(1);
     expect(queue.addUploadJobs).toHaveBeenCalledWith(
       expect.objectContaining({ workspaceId: 3, requestedByUserId: 7 }),
       [{ originalname: 'one.csv' }, { originalname: 'two.csv' }],
-      jobIdForFile
+      { jobIdForFile }
     );
   });
 

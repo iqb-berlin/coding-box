@@ -5,11 +5,15 @@ import {
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, In, Repository } from 'typeorm';
+import {
+  DataSource, EntityManager, In, Repository
+} from 'typeorm';
 import {
   Queue, JobsOptions, Job, JobType
 } from 'bullmq';
-import { startWorkspaceResultJob } from './workspace-result-job-start';
+import {
+  startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
+} from './workspace-result-job-start';
 import { isCancelledExport } from './exceptions/export-job-cancelled.exception';
 import { VariableAnalysisOptions } from '../../../../../api-dto/coding/variable-analysis-options';
 import { overviewProgress, sanitizeJobData } from './job-queue-overview';
@@ -19,7 +23,6 @@ import { listWorkspaceExportJobs, removeExpiredCsvExportJobs } from './data-expo
 import { enqueueVariableAnalysis } from './variable-analysis-queue';
 import { addCodingResetPreviewJob, ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
-import { FileIo } from '../admin/workspace/file-io.interface';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { ProcessDto } from '../../../../../api-dto/workspaces/process-dto';
 import {
@@ -30,6 +33,7 @@ import { BackgroundExportRequest } from '../../../../../api-dto/coding/export-re
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
 import { readValidationTaskRecovery, validationTaskJobId } from './validation-task-queue-state';
 
+export type { QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions } from './workspace-result-job-start';
 export type { ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 
 /** Retain only cleanup pointers, never uploaded buffers or analysis result payloads. */
@@ -50,20 +54,6 @@ type ProcessOverviewValidationTask = Pick<
 |
 'id' | 'workspace_id' | 'validation_type' | 'status' | 'progress' | 'progress_message' | 'error'
 >;
-
-export type QueuedUploadFile = Omit<FileIo, 'buffer'> & { buffer?: Buffer };
-
-export interface TestResultsUploadJobData {
-  workspaceId: number;
-  requestedByUserId?: number;
-  file: QueuedUploadFile;
-  resultType: 'logs' | 'responses';
-  overwriteExisting: boolean;
-  personMatchMode?: 'strict' | 'loose';
-  overwriteMode?: 'skip' | 'merge' | 'replace';
-  scope?: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response';
-  scopeFilters?: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string; };
-}
 
 export interface TestPersonCodingJobData {
   workspaceId: number;
@@ -606,7 +596,7 @@ export class JobQueueService {
 
   private async hasActiveJobForWorkspace(
     queueName: string,
-    workspaceId: number
+    workspaceId: number, manager?: EntityManager
   ): Promise<Job | undefined> {
     const queue = this.getQueue(queueName);
     if (!queue) return undefined;
@@ -615,7 +605,8 @@ export class JobQueueService {
     if (queueName === 'validation-task') {
       const taskIds = jobs.map(j => j.data?.taskId as number).filter(Boolean);
       if (taskIds.length === 0) return undefined;
-      const tasks = await this.validationTaskRepository.find({
+      const repository = manager?.getRepository(ValidationTask) ?? this.validationTaskRepository;
+      const tasks = await repository.find({
         where: { id: In(taskIds) },
         select: { id: true, workspace_id: true }
       });
@@ -628,11 +619,11 @@ export class JobQueueService {
 
   async assertNoDependencyConflicts(
     targetQueue: string,
-    workspaceId: number
+    workspaceId: number, manager?: EntityManager
   ): Promise<void> {
     const rules = this.DEPENDENCY_RULES.filter(r => r.target === targetQueue);
     for (const rule of rules) {
-      const blockingJob = await this.hasActiveJobForWorkspace(rule.blockedBy, workspaceId);
+      const blockingJob = await this.hasActiveJobForWorkspace(rule.blockedBy, workspaceId, manager);
       if (blockingJob) {
         throw new ConflictException(
           `Cannot start: a ${rule.label} job is still active for this workspace (job ${blockingJob.id}). Please wait until it completes.`
@@ -745,9 +736,9 @@ export class JobQueueService {
     );
   }
 
-  private startResultJob<T>(workspaceId: number, enqueue: () => Promise<T>): Promise<T> {
+  private startResultJob<T>(workspaceId: number, enqueue: () => Promise<T>, manager?: EntityManager): Promise<T> {
     return startWorkspaceResultJob(
-      this.database,
+      manager ?? this.database,
       workspaceId,
       queue => this.hasActiveJobForWorkspace(queue, workspaceId),
       enqueue
@@ -762,11 +753,12 @@ export class JobQueueService {
 
   async addUploadJobs(
     data: Omit<TestResultsUploadJobData, 'file'>,
-    files: QueuedUploadFile[], jobIdForFile?: (file: QueuedUploadFile) => string
+    files: QueuedUploadFile[],
+    options: UploadQueueOptions = {}
   ): Promise<Job<TestResultsUploadJobData>[]> {
     return this.startResultJob(data.workspaceId, () => this.testResultsUploadQueue.addBulk(files.map(file => ({
-      name: 'test-results-upload', data: { ...data, file }, opts: withQueueJobId({ jobId: jobIdForFile?.(file) })
-    }))));
+      name: 'test-results-upload', data: { ...data, file }, opts: withQueueJobId({ jobId: options.jobIdForFile?.(file) })
+    }))), options.manager);
   }
 
   async getUploadJob(jobId: string): Promise<Job<TestResultsUploadJobData> | null> {

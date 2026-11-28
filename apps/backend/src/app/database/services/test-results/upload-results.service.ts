@@ -24,7 +24,7 @@ import {
   TestResultsUploadStatsDto
 } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { TestResultsUploadJobDto } from '../../../../../../../api-dto/files/test-results-upload-job.dto';
-import { JobQueueService, QueuedUploadFile, TestResultsUploadJobData } from '../../../job-queue/job-queue.service';
+import { JobQueueService, TestResultsUploadJobData, UploadQueueOptions } from '../../../job-queue/job-queue.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingAnalysisService } from '../coding/coding-analysis.service';
@@ -922,7 +922,7 @@ export class UploadResultsService {
     scope: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response' = 'person',
     scopeFilters: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string } | undefined = undefined,
     requestedByUserId?: number,
-    jobIdForFile?: (file: QueuedUploadFile) => string
+    options: UploadQueueOptions = {}
   ): Promise<TestResultsUploadJobDto[]> {
     if (!Array.isArray(originalFiles) || originalFiles.length === 0) {
       this.logger.error('The uploaded files parameter is not an array or is empty.');
@@ -931,7 +931,7 @@ export class UploadResultsService {
 
     this.logger.log(`Queueing upload jobs for workspace ${workspace_id} (files: ${originalFiles.length})`);
 
-    await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id);
+    await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id, options.manager);
 
     const MAX_FILES_LENGTH = 1000;
     if (originalFiles.length > MAX_FILES_LENGTH) {
@@ -940,7 +940,7 @@ export class UploadResultsService {
     }
 
     const files = originalFiles.map(file => {
-      const jobFile: QueuedUploadFile = { ...file };
+      const jobFile: TestResultsUploadJobData['file'] = { ...file };
       delete jobFile.buffer;
       return jobFile;
     });
@@ -953,7 +953,7 @@ export class UploadResultsService {
       overwriteMode,
       scope,
       scopeFilters
-    }, files, jobIdForFile);
+    }, files, options);
     return jobs.map(job => ({ jobId: requireJobId(job) }));
   }
 

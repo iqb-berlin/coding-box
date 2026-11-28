@@ -1,6 +1,8 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
+import { Readable } from 'stream';
+import type { Request } from 'express';
 import { tmpdir } from 'os';
 import * as path from 'path';
 import { ResultUploadStagingService, RESULT_UPLOAD_ROOT } from './result-upload-staging.service';
@@ -13,7 +15,7 @@ describe('chunked result upload completion', () => {
     uploadId, workspaceId: 7, resultType: 'responses', fileName: 'results.csv', mimeType: 'text/csv', fileSize: 6, tempDir: directory, totalChunks: 2, receivedChunks: [0, 1]
   };
   const cache = {
-    getStrict: jest.fn(), delete: jest.fn(), generateFlatResponseFilterOptionsVersionKey: jest.fn(), incr: jest.fn()
+    getStrict: jest.fn(), set: jest.fn(), delete: jest.fn(), generateFlatResponseFilterOptionsVersionKey: jest.fn(), incr: jest.fn()
   };
   const queue = { getWorkspaceJob: jest.fn(), addFlatResponseFilterOptionsJob: jest.fn() };
   const uploads = { uploadTestResults: jest.fn() };
@@ -37,12 +39,13 @@ describe('chunked result upload completion', () => {
     uploads.uploadTestResults.mockRejectedValueOnce(new ConflictException()).mockResolvedValueOnce(receipt);
     await expect(controller.completeChunkedUpload(7, uploadId)).rejects.toBeInstanceOf(ConflictException);
     expect(cache.delete).not.toHaveBeenCalled();
-    expect(await fs.readdir(directory)).toEqual(['merged.csv']);
+    expect(await fs.readFile(path.join(directory, 'merged.csv'), 'utf8')).toBe('abcdef');
     await expect(controller.completeChunkedUpload(7, uploadId)).resolves.toEqual(receipt);
     const enqueue = uploads.uploadTestResults.mock.calls[1];
     const [file] = enqueue[1];
-    expect(enqueue.at(-1)(file)).toBe(receipt[0].jobId);
+    expect(enqueue.at(-1).jobIdForFile(file)).toBe(receipt[0].jobId);
     expect(await fs.readFile(file.path, 'utf8')).toBe('abcdef');
+    expect(await fs.readdir(directory)).toEqual(['merged.csv']);
     queue.getWorkspaceJob.mockResolvedValue({ id: receipt[0].jobId });
     cache.getStrict.mockResolvedValue(null);
     await fs.unlink(file.path);
@@ -53,10 +56,11 @@ describe('chunked result upload completion', () => {
 
   it('does not publish a partial file and can assemble again after a failed read', async () => {
     await fs.unlink(path.join(directory, 'chunk_000001'));
-    await expect(staging.assemble(session)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(controller.completeChunkedUpload(7, uploadId)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await fs.readdir(directory)).toEqual(['chunk_000000']);
     await fs.writeFile(path.join(directory, 'chunk_000001'), 'def');
-    expect(await fs.readFile(await staging.assemble(session), 'utf8')).toBe('abcdef');
+    await controller.completeChunkedUpload(7, uploadId);
+    expect(await fs.readFile(path.join(directory, 'merged.csv'), 'utf8')).toBe('abcdef');
   });
 
   it('recovers the complete file from a legacy session after its chunks were removed', async () => {
@@ -73,12 +77,46 @@ describe('chunked result upload completion', () => {
     }
   });
 
-  it('keeps the chunks and session intact while another completion owns the lock', async () => {
-    manager.query.mockResolvedValueOnce([{ acquired: false }]);
-    await expect(controller.completeChunkedUpload(7, uploadId)).rejects.toBeInstanceOf(ConflictException);
+  it('discards its candidate if the session expires before publication', async () => {
+    cache.getStrict.mockResolvedValueOnce(session).mockResolvedValue(null);
+    await expect(controller.completeChunkedUpload(7, uploadId)).rejects.toBeInstanceOf(NotFoundException);
     expect(await fs.readdir(directory)).toEqual(['chunk_000000', 'chunk_000001']);
     expect(uploads.uploadTestResults).not.toHaveBeenCalled();
-    expect(cache.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([0, 1])('rejects the wrong length and accepts a corrected PUT for chunk %i', async index => {
+    const size = 5 * 1024 * 1024;
+    const expected = index === 0 ? size : 3;
+    const otherIndex = 1 - index;
+    const current = { ...session, fileSize: size + 3, receivedChunks: [otherIndex] };
+    cache.getStrict.mockResolvedValue(current);
+    cache.set.mockResolvedValue(true);
+    const target = path.join(directory, `chunk_${String(index).padStart(6, '0')}`);
+    await fs.unlink(target);
+    if (otherIndex === 0) await fs.writeFile(path.join(directory, 'chunk_000000'), Buffer.alloc(size, 17));
+    const put = (bytes: number) => controller.uploadChunk(7, uploadId, index, Readable.from([Buffer.alloc(bytes, 42)]) as Request);
+    for (const wrong of [expected - 1, expected + 1]) {
+      await expect(put(wrong)).rejects.toMatchObject({ status: 400 });
+      await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+      expect(current.receivedChunks).toEqual([otherIndex]);
+      expect(cache.set).not.toHaveBeenCalled();
+    }
+    await expect(put(expected)).resolves.toEqual({ received: true, chunksReceived: 2, totalChunks: 2 });
+    expect((await fs.readFile(target)).equals(Buffer.alloc(expected, 42))).toBe(true);
+    await expect(controller.completeChunkedUpload(7, uploadId)).resolves.toEqual([{ jobId: `upload-${uploadId}` }]);
+    expect((await fs.stat(path.join(directory, 'merged.csv'))).size).toBe(size + 3);
+  });
+
+  it('repairs a short part acknowledged by an older API and preserves the first valid bytes on retry', async () => {
+    cache.getStrict.mockResolvedValue({
+      ...session, fileSize: 4, totalChunks: 1, receivedChunks: [0]
+    });
+    cache.set.mockResolvedValue(true);
+    for (const body of ['good', 'redo']) {
+      await expect(controller.uploadChunk(7, uploadId, 0, Readable.from([Buffer.from(body)]) as Request))
+        .resolves.toEqual({ received: true, chunksReceived: 1, totalChunks: 1 });
+    }
+    expect(await fs.readFile(path.join(directory, 'chunk_000000'), 'utf8')).toBe('good');
   });
 
   it('only returns a receipt to the workspace that owns the accepted job', async () => {

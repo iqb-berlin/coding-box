@@ -2,7 +2,8 @@ import {
   BadRequestException, ConflictException, Injectable, Logger
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { DataSource } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
+import { randomUUID } from 'crypto';
 import { createReadStream, createWriteStream, promises as fs } from 'fs';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
@@ -13,6 +14,9 @@ export const RESULT_UPLOAD_ROOT = path.resolve('temp', 'result-uploads');
 export const UPLOAD_SESSION_TTL = 3600;
 const PRUNE_AFTER_MS = 2 * UPLOAD_SESSION_TTL * 1000;
 
+type UploadParts = { uploadId: string; tempDir: string; totalChunks: number; fileSize: number };
+const chunkPath = (session: UploadParts, index: number) => path.join(session.tempDir, `chunk_${String(index).padStart(6, '0')}`);
+
 @Injectable()
 export class ResultUploadStagingService {
   private readonly logger = new Logger(ResultUploadStagingService.name);
@@ -21,40 +25,70 @@ export class ResultUploadStagingService {
 
   // Serialize finalization and expiry across API instances. A disconnected
   // process releases its transaction lock without leaving a stale lease.
-  withUploadLock<T>(uploadId: string, action: () => Promise<T>): Promise<T> {
+  withUploadLock<T>(uploadId: string, action: (manager: EntityManager) => Promise<T>, wait = false): Promise<T> {
+    const key = [`result-upload:${uploadId}`];
     return this.db.transaction(async manager => {
-      const [lock] = await manager.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', [`result-upload:${uploadId}`]);
-      if (!lock.acquired) throw new ConflictException('Upload is being updated');
-      return action();
+      if (wait) {
+        await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', key);
+      } else {
+        const [lock] = await manager.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0)) AS acquired', key);
+        if (!lock.acquired) throw new ConflictException('Upload is being updated');
+      }
+      return action(manager);
     });
   }
 
-  async assemble(session: { uploadId: string; tempDir: string; totalChunks: number; fileSize: number }): Promise<string> {
+  async recordChunk(session: UploadParts & { receivedChunks: number[] }, index: number, partial: string, expectedSize: number): Promise<void> {
+    const target = chunkPath(session, index);
+    const recorded = session.receivedChunks.includes(index);
+    // A session from an older release can have acknowledged a short part.
+    if (!recorded || await this.fileSize(target) !== expectedSize) await fs.rename(partial, target);
+    if (!recorded) session.receivedChunks.push(index);
+  }
+
+  async withPreparedFile<T>(
+    session: UploadParts,
+    accept: (publish: () => Promise<string>, manager: EntityManager) => Promise<T>
+  ): Promise<T> {
     const directory = path.join(RESULT_UPLOAD_ROOT, session.uploadId);
     await fs.mkdir(directory, { recursive: true });
     const target = path.join(directory, 'merged.csv');
-    if (await this.fileSize(target) === session.fileSize) return target;
-
-    const chunkPath = (index: number) => path.join(session.tempDir, `chunk_${String(index).padStart(6, '0')}`);
-    async function* readParts() {
-      for (let i = 0; i < session.totalChunks; i++) {
-        yield* createReadStream(chunkPath(i));
-      }
-    }
-    // A previous release could finish its merge, remove the parts and then fail to enqueue.
-    const legacyFile = path.join(session.tempDir, 'merged.csv');
-    const legacySize = legacyFile === target ? undefined : await this.fileSize(legacyFile);
-    const partial = path.join(directory, 'assembling');
+    const candidate = path.join(directory, `assembling-${randomUUID()}`);
     try {
-      await pipeline(legacySize === session.fileSize ? createReadStream(legacyFile) : readParts(), createWriteStream(partial));
-      if ((await fs.stat(partial)).size !== session.fileSize) throw new BadRequestException('Incomplete upload');
-      await fs.rename(partial, target);
-      // The durable, complete file is now the source for all subsequent attempts.
-      for (let i = 0; i < session.totalChunks; i++) await fs.rm(chunkPath(i), { force: true });
-      if (legacySize === session.fileSize) await fs.rm(legacyFile, { force: true });
-      return target;
+      if (await this.fileSize(target) !== session.fileSize) {
+        await this.writeCandidate(session, candidate);
+      }
+      // Only the receipt check, atomic publication and queue admission share the lock.
+      const publish = async () => {
+        if (await this.fileSize(target) !== session.fileSize) await fs.rename(candidate, target);
+        return target;
+      };
+      return await this.withUploadLock(session.uploadId, manager => accept(publish, manager), true);
     } finally {
-      await fs.rm(partial, { force: true });
+      await fs.rm(candidate, { force: true });
+    }
+  }
+
+  private async writeCandidate(session: UploadParts, candidate: string): Promise<void> {
+    async function* readParts() {
+      for (let i = 0; i < session.totalChunks; i++) yield* createReadStream(chunkPath(session, i));
+    }
+    // A previous release could remove the parts after writing its own merged.csv.
+    const legacyFile = path.join(session.tempDir, 'merged.csv');
+    const legacyDirectory = session.tempDir !== path.join(RESULT_UPLOAD_ROOT, session.uploadId);
+    const hasLegacyFile = legacyDirectory && await this.fileSize(legacyFile) === session.fileSize;
+    await pipeline(hasLegacyFile ? createReadStream(legacyFile) : readParts(), createWriteStream(candidate, { flags: 'wx' }));
+    if ((await fs.stat(candidate)).size !== session.fileSize) throw new BadRequestException('Incomplete upload');
+  }
+
+  async removeAcceptedParts(session: UploadParts): Promise<void> {
+    try {
+      for (let i = 0; i < session.totalChunks; i++) await fs.rm(chunkPath(session, i), { force: true });
+      if (session.tempDir !== path.join(RESULT_UPLOAD_ROOT, session.uploadId)) {
+        await fs.rm(path.join(session.tempDir, 'merged.csv'), { force: true });
+      }
+    } catch (error) {
+      this.logger.warn(`Could not remove parts for accepted upload ${session.uploadId}: ${String(error)}`);
     }
   }
 
