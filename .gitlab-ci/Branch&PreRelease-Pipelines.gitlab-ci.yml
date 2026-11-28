@@ -743,7 +743,7 @@ test-auth-live:
 test-workflows-live:
   extends: test-auth-live
   after_script:
-    - npx nx run frontend:e2e-report --suites=workflows-live
+    - npx nx run frontend:e2e-report --suites=workflows-live,backend-live
   script:
     - npx nx run frontend:e2e-workflows --configuration=production
 
@@ -763,7 +763,7 @@ test-e2e-report:
     - job: test-auth-live
     - job: test-workflows-live
   script:
-    - npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live
+    - npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live,backend-live
   artifacts:
     when: always
     expire_in: 30 days

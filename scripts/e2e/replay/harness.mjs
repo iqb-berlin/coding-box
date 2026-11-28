@@ -53,6 +53,34 @@ export function createReplayHarness(environment = process.env) {
       return prepareImportedCoding(activeState);
     },
 
+    async prepareExternal(target) {
+      const { readExternalFixture } = await import('./external-fixture.mjs');
+      const fixture = readExternalFixture(target);
+      const { adminToken } = activeState;
+      const options = { token: adminToken, headers: { 'content-type': 'application/json' } };
+      if (target === 'testcenter') {
+        const endpoint = '/admin/testcenter/instances';
+        const instances = await apiJson(config, endpoint, options);
+        const sameUrl = entry => entry.baseUrl.replace(/\/$/, '') === fixture.url.replace(/\/$/, '');
+        const instance = instances.find(sameUrl) || (await apiJson(config, endpoint, {
+          ...options, method: 'POST', body: JSON.stringify({ label: 'External reference Testcenter', baseUrl: fixture.url })
+        })).find(sameUrl);
+        if (!instance) throw new Error('Testcenter fixture URL was not registered.');
+        return { ...fixture, label: instance.label };
+      }
+      await apiJson(config, '/admin/content-pool/settings', {
+        ...options, method: 'PUT', body: JSON.stringify({
+          enabled: true, baseUrl: fixture.url, applicationToken: fixture.applicationToken
+        })
+      });
+      return { acpId: fixture.acpId, filename: fixture.filename, sha256: fixture.sha256 };
+    },
+
+    async prepareReviewConflict() {
+      const { prepareReviewConflict } = await import('./workflow-fixture.mjs');
+      return prepareReviewConflict(activeState);
+    },
+
     async prepareOwnership() {
       if (!activeState || environment.REPLAY_E2E_AUTH !== 'true') {
         throw new Error('Ownership setup requires the isolated authentication fixture.');

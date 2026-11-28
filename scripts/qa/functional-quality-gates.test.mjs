@@ -73,7 +73,7 @@ const githubDevelopPr = {
 test('Cypress jobs publish JUnit on failure and join live evidence before publication', () => {
   const liveSuites = [
     ['test-replay-live', 'replay-live'],
-    ['test-auth-live', 'auth-live'], ['test-workflows-live', 'workflows-live']
+    ['test-auth-live', 'auth-live'], ['test-workflows-live', 'workflows-live,backend-live']
   ];
   for (const [name, suites] of [['test-browser', 'component,browser'], ...liveSuites]) {
     const job = resolve(name);
@@ -92,7 +92,7 @@ test('Cypress jobs publish JUnit on failure and join live evidence before public
   for (const [live] of liveSuites) {
     assert.ok(aggregate.needs.some(dependency => dependency.job === live && dependency.artifacts !== false));
   }
-  assert.ok(aggregate.script.includes('npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live'));
+  assert.ok(aggregate.script.includes('npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live,backend-live'));
 });
 
 test('the browser report is required on success and runs as a fallback on failure', () => {

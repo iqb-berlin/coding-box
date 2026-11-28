@@ -20,8 +20,7 @@ export default defineConfig({
         'workflows:setup': () => harness.setup(),
         'workflows:prepare-imported-coding': () => harness.prepareImportedCoding(),
         'workflows:prepare-ownership': () => harness.prepareOwnership(),
-        'workflows:verify-audit-rollback': () => harness.verifyAuditRollback(),
-        'workflows:verify-job-isolation': () => harness.verifyJobIsolation(),
+        'workflows:prepare-review-conflict': () => harness.prepareReviewConflict(),
         'workflows:cleanup': () => harness.cleanup()
       });
       on('after:spec', (spec, results) => {

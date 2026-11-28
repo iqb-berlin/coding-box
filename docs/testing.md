@@ -114,7 +114,9 @@ serves the production bundle and forwards `/api/` to that job's backend.
 The mocked browser job continues to use the same frontend artifact.
 Local runs still build the disposable development stack by default.
 
-The workflow's audit rollback case temporarily rejects one synthetic person's
+The two external reference imports can also run before a release. Their fixture requirements and commands are in [E2E coverage](qa/e2e-coverage.md#externe-referenzimporte-vor-der-freigabe).
+
+The workflow's backend integration tests run with Node in the disposable stack. The audit rollback case temporarily rejects one synthetic person's
 deletion event with a PostgreSQL constraint in that disposable database. It removes
 the constraint in `finally`, verifies the failed deletion preserved all dependent
 rows, then repeats the real API call and checks both deletion and trusted audit.

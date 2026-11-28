@@ -1,8 +1,8 @@
 # E2E-Abdeckung und Ergebnisse
 
 `docs/qa/e2e-workflows.json` ist der versionierte Katalog zentraler fachlicher
-Abläufe. Er enthält 15 kritische Workflows mit Live-Testreferenzen und zwei
-bekannte Lücken bei externen Integrationen. Dieser erste Katalog ist keine
+Abläufe. Er enthält 16 kritische Workflows im isolierten Teststack und zwei
+Referenzimporte gegen externe Testinstanzen. Der Katalog ist keine
 vollständige Bestandsaufnahme aller Funktionen oder Kombinationen von Rollen.
 Bei neuen Kernfunktionen oder kritischen Regressionen wird er mitgepflegt.
 
@@ -11,8 +11,11 @@ erforderlichen Tests. Referenzen bestehen aus Suite, Dateipfad und eindeutigem
 Testtitel. Die Prüfung liest den TypeScript-Syntaxbaum: umbenannte, entfernte,
 doppelte sowie mit `skip` oder `only` markierte Nachweise sind ungültig. Alle
 referenzierten Tests laufen in den vorhandenen Live-Suiten mit echtem Backend.
-Diese kombinieren Browser-, API- und PostgreSQL-Prüfungen; etwa die atomare
-Löschung ist ein direkter Datenbanknachweis über den Test-Harness.
+Der Bericht zeigt je Workflow die Herkunft seiner Nachweise. Der Node-Test
+prüft den Audit-Rollback und die Isolation von Hintergrundjobs über API, PostgreSQL
+und Redis im selben temporären Stack wie die Browsersuite. Beim Doppelkodierungsreview
+entscheidet eine Person im Browser zwischen zwei abweichenden Bewertungen. Der Test
+liest danach Endcode und Punktzahl der konkreten Antwort aus der Ergebnis-API.
 
 Es gibt zwei verschiedene Messungen:
 
@@ -25,8 +28,8 @@ Es gibt zwei verschiedene Messungen:
 Ein erfolgreicher Katalogcheck bestätigt die Zuordnung. Er führt keine
 Browser-Tests aus. Die 60-%-Grenzen der Jest-Code-Coverage bleiben eigenständige
 Unit-Test-Gates. Die Zoneless-Risikomatrix bleibt für ihren technischen Umfang
-zuständig. Externer Testcenter und Content Pool sind ausdrücklich als Lücken
-erfasst; simulierte Gegenstellen werden nicht als Live-Nachweise gezählt.
+zuständig. Beim regulären CI-Lauf stehen die beiden externen Referenzimporte auf
+`not-verified`. Erst der bestandene Test gegen die jeweilige Gegenstelle bestätigt sie.
 
 ## Lokal prüfen
 
@@ -38,7 +41,7 @@ NX_DAEMON=false npx nx run frontend:e2e-coverage
 NX_DAEMON=false npx nx run frontend:e2e-replay-live --configuration=production
 NX_DAEMON=false npx nx run frontend:e2e-auth-live --configuration=production
 NX_DAEMON=false npx nx run frontend:e2e-workflows --configuration=production
-NX_DAEMON=false npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live
+NX_DAEMON=false npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live,backend-live
 ```
 
 Die Live-Ziele erstellen und entfernen ausschließlich ihre eigenen temporären
@@ -51,9 +54,47 @@ eines vorigen Tests. Der durchgängige Import-bis-CSV-Test bleibt als gemeinsame
 fachlicher Ablauf erhalten, damit die Identität der Daten über alle Schritte
 geprüft wird.
 
+## Externe Referenzimporte vor der Freigabe
+
+Die zwei Ziele laufen unabhängig. Jeder Aufruf startet eine lokale Kodierbox mit
+eigenem Workspace und löscht ihren temporären Stack am Ende. Die externe Quelle
+wird nur gelesen. Verwende eine kleine freigegebene Testgruppe bzw. ein Test-ACP
+mit einer bekannten, in der Kodierbox nutzbaren Datei. Stelle dem Runner die
+JSON-Datei über `KODIERBOX_EXTERNAL_FIXTURE` als absoluten Pfad zur Verfügung.
+Speichere Zugangsdaten außerhalb des Checkouts.
+
+| Abschnitt der JSON-Datei | Erforderliche Zeichenketten |
+|---|---|
+| `testcenter` | `url`, `username`, `password`, sichtbarer Studienname `workspace`, Gruppenname `group`, Aufgabenname `unit`, Variablen-ID `variable`, kurzer angezeigter Antwortwert `value` |
+| `content-pool` | `url`, leseberechtigter `applicationToken`, Paket-ID `acpId`, `filename`, SHA-256 der bekannten Originaldatei als `sha256` (64 Kleinbuchstaben/Hex-Ziffern) |
+
+Für die gemeinsame Releaseprüfung in GitHub Actions den Workflow **Kodierbox CI**
+am Release-Stand manuell starten und **Run the two external reference imports for
+release qualification** aktivieren. Das Repository-Secret
+`KODIERBOX_EXTERNAL_FIXTURE_JSON` enthält beide JSON-Abschnitte. Die gewählten
+Instanzen müssen vom Runner erreichbar sein. Der gemeinsame Bericht verlangt bei
+diesem Aufruf beide Nachweise.
+
+Für den einzelnen lokalen Lauf reicht der jeweilige JSON-Abschnitt. Beim Testcenter muss
+das Konto die Gruppe lesen dürfen. Verwende Referenzdaten, die sich von den lokalen
+Replay-Beispieldaten unterscheiden. Beim Content Pool muss die erwartete Datei
+im leeren Importziel unter ihrem Namen neu hinzukommen. Die Tests prüfen die
+Antwort in der Ergebnistabelle bzw. den Inhalt der erneut heruntergeladenen Datei.
+
+```sh
+npx nx run frontend:e2e-external --source=testcenter
+npx nx run frontend:e2e-report --suites=external-testcenter
+npx nx run frontend:e2e-external --source=content-pool
+npx nx run frontend:e2e-report --suites=external-content-pool
+```
+
+Für eine gemeinsame Auswertung alle gewünschten Suiten auf demselben Commit und
+in derselben Pipeline ausführen und ihre Namen gemeinsam an `e2e-report`
+übergeben. Fehlende Testkonten oder Referenzwerte sind ein offener Nachweis.
+
 ## Berichte und CI
 
-Alle fünf Cypress-Suiten schreiben unter `coverage/cypress/<suite>/`:
+Browser-, Komponenten- und Backend-Läufe schreiben unter `coverage/cypress/<suite>/`:
 
 - `junit.xml`: Testnamen, Laufzeiten, Fehler und übersprungene Tests für GitLab.
 - `results.json`: dieselben Zustände, Versuche, Commit und CI-Pipeline als

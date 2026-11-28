@@ -2,9 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 
+const evidenceLabels = { browser: 'Browser im Teststack', backend: 'Backend-Integration', external: 'Externe Gegenstelle im Browser' };
+
 export function readWorkflowCatalog(root, catalogPath = 'docs/qa/e2e-workflows.json') {
   const catalog = JSON.parse(fs.readFileSync(path.join(root, catalogPath), 'utf8'));
-  if (catalog.schemaVersion !== 1 || !catalog.scope || !catalog.workflows?.length) throw new Error('Invalid workflow catalog.');
+  if (![1, 2].includes(catalog.schemaVersion) || !catalog.scope || !catalog.workflows?.length) throw new Error('Invalid workflow catalog.');
   const ids = new Set();
   for (const workflow of catalog.workflows) {
     if (!/^WF-\d{3}$/.test(workflow.id) || ids.has(workflow.id) || !workflow.name || !workflow.risk ||
@@ -15,16 +17,22 @@ export function readWorkflowCatalog(root, catalogPath = 'docs/qa/e2e-workflows.j
       continue;
     }
     if (workflow.gap) throw new Error(`${workflow.id}: choose test references or a gap.`);
-    for (const reference of workflow.tests) validateReference(root, reference);
+    for (const reference of workflow.tests) validateReference(root, reference, catalog.schemaVersion);
   }
   return catalog;
 }
 
-function validateReference(root, reference) {
-  const { suite, spec, title } = reference;
-  const expectedSuite = spec?.startsWith('cypress/auth/') ? 'auth-live' :
+function validateReference(root, reference, schemaVersion) {
+  const { suite, spec, title, kind } = reference;
+  if ((schemaVersion >= 2 || kind !== undefined) && !Object.hasOwn(evidenceLabels, kind)) throw new Error(`Invalid evidence kind: ${kind}`);
+  const specialSpecs = {
+    'scripts/e2e/replay/backend-workflows.integration.mjs': 'backend-live',
+    'cypress/external/testcenter.cy.ts': 'external-testcenter',
+    'cypress/external/content-pool.cy.ts': 'external-content-pool'
+  };
+  const expectedSuite = specialSpecs[spec] || (spec?.startsWith('cypress/auth/') ? 'auth-live' :
     spec?.startsWith('cypress/workflows/') ? 'workflows-live' :
-      ['cypress/e2e/replay-live.cy.ts', 'cypress/e2e/item-matrix-live.cy.ts'].includes(spec) ? 'replay-live' : null;
+      ['cypress/e2e/replay-live.cy.ts', 'cypress/e2e/item-matrix-live.cy.ts'].includes(spec) ? 'replay-live' : null);
   if (!expectedSuite || suite !== expectedSuite || !title || spec.includes('..')) throw new Error(`Invalid live test reference: ${spec}`);
   const source = fs.readFileSync(path.join(root, spec), 'utf8');
   const ast = ts.createSourceFile(spec, source, ts.ScriptTarget.Latest, true);
@@ -50,7 +58,8 @@ export function workflowCoverage(catalog, reports = []) {
         passed: state === 'passed' && report.summary.errors === 0 };
     });
     const sameSource = new Set(evidence.map(item => item.revision)).size === 1;
-    return { id: workflow.id, name: workflow.name, priority: workflow.priority,
+    const evidenceTypes = [...new Set(evidence.map(item => evidenceLabels[item.kind] || 'Nicht klassifiziert'))];
+    return { evidenceTypes, id: workflow.id, name: workflow.name, priority: workflow.priority,
       mapped: evidence.length > 0, gap: workflow.gap || null, evidence,
       status: workflow.gap ? 'gap' : sameSource && evidence.every(item => item.passed) ? 'passed' :
         evidence.some(item => item.state === 'failed') ? 'failed' : 'not-verified' };

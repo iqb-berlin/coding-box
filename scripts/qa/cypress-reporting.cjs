@@ -63,25 +63,30 @@ function clearCypressReports(root, suite) {
   for (const name of ['results.json', 'junit.xml']) fs.rmSync(path.join(directory, name), { force: true });
 }
 
+function sourceMetadata(root) {
+  let revision = null;
+  let sourceDirty = null;
+  try {
+    const options = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    revision = execFileSync('git', ['rev-parse', 'HEAD'], options).trim();
+    sourceDirty = Boolean(execFileSync('git', ['status', '--porcelain'], options).trim());
+  } catch { /* Source archives have no Git metadata. */ }
+  return { revision, sourceDirty, pipelineId: process.env.CI_PIPELINE_ID || null };
+}
+
+function writeSuiteReport(directory, report) {
+  fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'results.json'), JSON.stringify(report, null, 2) + '\n');
+  fs.writeFileSync(path.join(directory, 'junit.xml'), renderJunit(report));
+}
+
 function registerCypressReporting(on, config, suite, afterRun = async () => {}) {
   const root = config.projectRoot || path.resolve(__dirname, '../..');
   const directory = path.join(root, 'coverage/cypress', suite);
   on('before:run', () => clearCypressReports(root, suite));
   on('after:run', async results => {
-    let revision = null;
-    let sourceDirty = null;
-    try {
-      const options = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
-      revision = execFileSync('git', ['rev-parse', 'HEAD'], options).trim();
-      sourceDirty = Boolean(execFileSync('git', ['status', '--porcelain'], options).trim());
-    } catch { /* Source archives have no Git metadata. */ }
-    const report = buildReport(suite, results, { revision, sourceDirty, pipelineId: process.env.CI_PIPELINE_ID || null });
-    // Artifacts must survive a failing cleanup as well as a failing test.
-    const write = () => {
-      fs.mkdirSync(directory, { recursive: true });
-      fs.writeFileSync(path.join(directory, 'results.json'), JSON.stringify(report, null, 2) + '\n');
-      fs.writeFileSync(path.join(directory, 'junit.xml'), renderJunit(report));
-    };
+    const report = buildReport(suite, results, sourceMetadata(root));
+    const write = () => writeSuiteReport(directory, report);
     try { write(); } finally {
       try { await afterRun(); } catch (error) {
         report.errors.push({ spec: suite, message: 'Disposable fixture cleanup failed; see the job log.' });
@@ -93,4 +98,4 @@ function registerCypressReporting(on, config, suite, afterRun = async () => {}) 
   });
 }
 
-module.exports = { buildReport, renderJunit, clearCypressReports, registerCypressReporting };
+module.exports = { writeSuiteReport, sourceMetadata, buildReport, renderJunit, clearCypressReports, registerCypressReporting };

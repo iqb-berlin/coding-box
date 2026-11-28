@@ -52,6 +52,42 @@ export async function prepareImportedCoding(state) {
   return { codingJobId: job.id };
 }
 
+/** Two completed single-coder decisions for one response in the disposable coding job. */
+export async function prepareReviewConflict({ config, workspaceId, browser }) {
+  const otherCoder = browser.fileAccessUserIds['file-access-1'];
+  if (![workspaceId, browser.codingJobId, browser.userId, otherCoder].every(id => Number.isSafeInteger(id) && id > 0)) {
+    throw new Error('Missing isolated coding fixture for double-coded review.');
+  }
+  const db = await findComposeContainer(config.composeProject, 'db');
+  const { stdout } = await exec('docker', ['exec', db, 'psql', '-U', 'replay_e2e', '-d', 'replay_e2e',
+    '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', `
+      WITH definition AS (
+        INSERT INTO job_definitions(workspace_id,name,status,distribution_seed,assigned_variables,assigned_coders)
+        VALUES (${workspaceId},'Review conflict','approved','review-conflict',
+          '[{"unitName":"UNIT-REPLAY","variableId":"answer_1"}]','[${browser.userId},${otherCoder}]') RETURNING id
+      ), first_job AS (
+        UPDATE coding_job SET job_definition_id=definition.id,status='completed' FROM definition
+        WHERE coding_job.id=${browser.codingJobId} AND workspace_id=${workspaceId}
+      ), original AS (
+        UPDATE coding_job_unit SET code=0, score=0, is_open=false
+        WHERE id=(SELECT min(id) FROM coding_job_unit WHERE workspace_id=${workspaceId} AND coding_job_id=${browser.codingJobId})
+        RETURNING *
+      ), second_job AS (
+        INSERT INTO coding_job(workspace_id,job_definition_id,name,status)
+        SELECT ${workspaceId},id,'Second independent review coder','completed' FROM definition RETURNING id
+      ), assignment AS (
+        INSERT INTO coding_job_coder(coding_job_id,user_id) SELECT id,${otherCoder} FROM second_job
+      )
+      INSERT INTO coding_job_unit(coding_job_id,workspace_id,response_id,unit_name,unit_alias,variable_id,variable_anchor,
+        booklet_name,person_login,person_code,person_group,code,score,is_open)
+      SELECT second_job.id,original.workspace_id,response_id,unit_name,unit_alias,variable_id,variable_anchor,
+        booklet_name,person_login,person_code,person_group,1,1,false FROM original CROSS JOIN second_job
+      RETURNING response_id`]);
+  const responseId = Number(stdout.trim());
+  if (!Number.isSafeInteger(responseId) || responseId <= 0) throw new Error('Missing review response.');
+  return responseId;
+}
+
 /** Synthetic ownership rows, scoped to this run's disposable workspace. */
 export async function prepareOwnership(state) {
   const { config, workspaceId, browser } = state;

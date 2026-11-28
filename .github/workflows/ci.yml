@@ -9,6 +9,11 @@ on:
     branches: [develop, main]
     tags: ['[0-9]*.[0-9]*.[0-9]*']
   workflow_dispatch:
+    inputs:
+      external_imports:
+        description: Run the two external reference imports for release qualification
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -264,6 +269,25 @@ jobs:
             "REPLAY_E2E_PREBUILT=true" \
             "REPLAY_E2E_CONNECT_HOST=127.0.0.1" "REPLAY_E2E_PUBLISH_HOST=127.0.0.1" \
             npx --no-install nx run "frontend:$E2E_TARGET" --configuration=production
+      - name: Verify external reference imports
+        if: github.event_name == 'workflow_dispatch' && inputs.external_imports && matrix.suite == 'workflows-live'
+        env:
+          REFERENCE_JSON: ${{ secrets.KODIERBOX_EXTERNAL_FIXTURE_JSON }}
+        run: |
+          umask 077
+          fixture=$(mktemp "$RUNNER_TEMP/import-references.XXXXXX")
+          trap 'rm -f "$fixture"' EXIT
+          printf '%s' "$REFERENCE_JSON" > "$fixture"
+          unset REFERENCE_JSON
+          status=0
+          for source in testcenter content-pool; do
+            sudo env "PATH=$PATH" "CI=$CI" "CI_PIPELINE_ID=$CI_PIPELINE_ID" \
+              "NX_DAEMON=$NX_DAEMON" "NX_NO_CLOUD=$NX_NO_CLOUD" \
+              "CYPRESS_CACHE_FOLDER=$HOME/.cache/Cypress" "REPLAY_E2E_PREBUILT=true" \
+              "KODIERBOX_EXTERNAL_FIXTURE=$fixture" \
+              npx --no-install nx run frontend:e2e-external "--source=$source" || status=1
+          done
+          exit "$status"
       - name: Make test outputs readable by the runner
         if: ${{ !cancelled() }}
         run: |
@@ -303,7 +327,15 @@ jobs:
           pattern: cypress-*-live
           merge-multiple: true
           path: coverage/cypress/
-      - run: npx --no-install nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live
+      - name: Check requested workflow evidence
+        env:
+          EXTERNAL_IMPORTS: ${{ github.event_name == 'workflow_dispatch' && inputs.external_imports }}
+        run: |
+          suites=auth-live,replay-live,workflows-live,backend-live
+          if [ "$EXTERNAL_IMPORTS" = true ]; then
+            suites="$suites,external-testcenter,external-content-pool"
+          fi
+          npx --no-install nx run frontend:e2e-report "--suites=$suites"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

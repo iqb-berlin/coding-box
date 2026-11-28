@@ -36,7 +36,7 @@ the proxy. Project registry images and all checks stay enabled.
 Live Replay and Keycloak authentication remain separate integration jobs and
 exercise the production frontend with their disposable backend environments.
 All Cypress suites now publish JUnit and JSON results. The required
-`test-e2e-report` job combines the three live suites before publication. The
+`test-e2e-report` job combines the three browser suites and the backend integration evidence from the workflow job before publication. The
 workflow catalog, execution criteria, local commands and known gaps are described
 in [E2E coverage](e2e-coverage.md).
 

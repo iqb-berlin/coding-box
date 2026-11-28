@@ -349,30 +349,4 @@ describe('required workflows with real Keycloak, PostgreSQL and Redis', () => {
       expect(body).to.include(",success,'=synthetic-audit-formula,");
     });
   });
-
-  it('rolls back a real PostgreSQL deletion when its audit fails, then commits both together', () => {
-    // The fixture's API credential stays valid through the SQL checks. Browser
-    // identity/provenance is independently verified by the preceding cases.
-    cy.task('workflows:verify-audit-rollback', null, {
-      log: false, timeout: 120_000
-    }).then(result => {
-      const proof = result as { rollbackVerified: boolean; deletionVerified: boolean; actorUserId: number };
-      expect(proof).to.include({ rollbackVerified: true, deletionVerified: true });
-      expect(proof.actorUserId).to.be.a('number').and.be.greaterThan(0);
-    });
-  });
-
-  it('rejects foreign queue mutations and statistics reads while preserving owner results', () => {
-    cy.task('workflows:verify-job-isolation', null, {
-      log: false, timeout: 240_000
-    }).then(proof => {
-      expect(proof).to.deep.equal({
-        workspaceAccessVerified: true,
-        foreignMutationsRejected: true,
-        ownerResultsPreserved: true,
-        statisticsReadsIsolated: true,
-        ownerDeletionVerified: true
-      });
-    });
-  });
 });

@@ -25,9 +25,17 @@ const runDir = path.join(repoDir, 'tmp', 'replay-e2e', runId);
 const artifactDir = path.join(repoDir, 'tmp', 'replay-e2e-artifacts', runId);
 const composeFile = path.join(scriptDir, 'docker-compose.replay.yml');
 const workflowMode = process.argv.includes('--workflows');
-const authMode = process.argv.includes('--auth') || workflowMode;
+const external = process.argv.find(arg => arg.startsWith('--external='))?.slice(11);
+const authMode = process.argv.includes('--auth') || workflowMode || Boolean(external);
+if (external && !['testcenter', 'content-pool'].includes(external)) throw new Error('Unknown external reference suite.');
+const suite = external ? `external-${external}` : workflowMode ? 'workflows-live' : authMode ? 'auth-live' : 'replay-live';
 // A failed stack startup must not leave a previous successful run as evidence.
-clearCypressReports(repoDir, workflowMode ? 'workflows-live' : authMode ? 'auth-live' : 'replay-live');
+clearCypressReports(repoDir, suite);
+if (workflowMode) clearCypressReports(repoDir, 'backend-live');
+if (external) {
+  const { readExternalFixture } = await import('./external-fixture.mjs');
+  readExternalFixture(external);
+}
 const production = process.argv.includes('--production');
 const prebuilt = await prebuiltStack(repoDir, process.env.REPLAY_E2E_PREBUILT, production);
 const dockerConnectHost = process.env.REPLAY_E2E_CONNECT_HOST || '127.0.0.1';
@@ -50,6 +58,7 @@ const replayEnvironment = {
   ...process.env,
   ...authEnvironment,
   ...prebuilt?.environment,
+  REPLAY_E2E_EXTERNAL: external || '',
   REPLAY_E2E_AUTH: String(authMode),
   REPLAY_E2E_CONNECT_HOST: connectHost,
   REPLAY_E2E_FRONTEND_CONFIGURATION: production ? 'production' : 'development',
@@ -121,6 +130,10 @@ try {
   });
   process.stdout.write('[replay-e2e] Backend JWT authentication is ready.\n');
 
+  if (workflowMode) {
+    await run(process.execPath, ['--test', '--test-reporter=./scripts/qa/backend-workflow-reporter.mjs',
+      'scripts/e2e/replay/backend-workflows.integration.mjs'], replayEnvironment);
+  }
   process.stdout.write('[replay-e2e] Starting Cypress.\n');
   await run(
     'npx',
@@ -128,7 +141,7 @@ try {
       'cypress',
       'run',
       '--config-file',
-      workflowMode ? 'cypress.workflows.config.ts' : (authMode ? 'cypress.auth.config.ts' : 'cypress.replay.config.ts'),
+      external ? 'cypress.external.config.ts' : workflowMode ? 'cypress.workflows.config.ts' : (authMode ? 'cypress.auth.config.ts' : 'cypress.replay.config.ts'),
       '--browser',
       'electron'
     ],
@@ -137,13 +150,7 @@ try {
   exitCode = 0;
 } catch (error) {
   process.stderr.write(`${error.message}\n`);
-  await captureLogs(
-    compose,
-    projectName,
-    composeFiles,
-    replayEnvironment,
-    artifactDir
-  );
+  if (!external) await captureLogs(compose, projectName, composeFiles, replayEnvironment, artifactDir);
 } finally {
   await cleanupReplayWorkspaceFromState(replayEnvironment).catch((error) => {
     process.stderr.write(

@@ -1,5 +1,5 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "scope": "Versionierter Katalog zentraler Kodierbox-Abläufe; keine vollständige Inventur aller Funktionen, Rollen oder Varianten. Live-Nachweise können Browser-, API- und Datenbankprüfungen kombinieren.",
   "workflows": [
     {
@@ -11,12 +11,14 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "renews a coding session from the expiry warning"
+          "title": "renews a coding session from the expiry warning",
+          "kind": "browser"
         },
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "refreshes the browser session after token expiry without changing the actor"
+          "title": "refreshes the browser session after token expiry without changing the actor",
+          "kind": "browser"
         }
       ]
     },
@@ -29,7 +31,8 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "restores an unsaved draft after revoked authentication and re-login"
+          "title": "restores an unsaved draft after revoked authentication and re-login",
+          "kind": "browser"
         }
       ]
     },
@@ -42,7 +45,8 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "preserves and saves a draft after a real provider outage"
+          "title": "preserves and saves a draft after a real provider outage",
+          "kind": "browser"
         }
       ]
     },
@@ -55,7 +59,8 @@
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "rejects an authenticated user without workspace or administration permission"
+          "title": "rejects an authenticated user without workspace or administration permission",
+          "kind": "browser"
         }
       ]
     },
@@ -68,7 +73,8 @@
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "imports in the browser, persists coding across reload, submits and exports the same result"
+          "title": "imports in the browser, persists coding across reload, submits and exports the same result",
+          "kind": "browser"
         }
       ]
     },
@@ -81,12 +87,14 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "persists codes and notes across reload, navigates cases and completes the job"
+          "title": "persists codes and notes across reload, navigates cases and completes the job",
+          "kind": "browser"
         },
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "persists the latest code while a progress write is held"
+          "title": "persists the latest code while a progress write is held",
+          "kind": "browser"
         }
       ]
     },
@@ -99,7 +107,8 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "creates, codes, reviews and applies a manual coding job"
+          "title": "creates, codes, reviews and applies a manual coding job",
+          "kind": "browser"
         }
       ]
     },
@@ -112,7 +121,8 @@
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "imports in the browser, persists coding across reload, submits and exports the same result"
+          "title": "imports in the browser, persists coding across reload, submits and exports the same result",
+          "kind": "browser"
         }
       ]
     },
@@ -125,12 +135,14 @@
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/coding-ownership.cy.ts",
-          "title": "denies manager actions while preserving assigned-coder writes on a legacy job"
+          "title": "denies manager actions while preserving assigned-coder writes on a legacy job",
+          "kind": "browser"
         },
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/coding-ownership.cy.ts",
-          "title": "creates all four resources as Level 2 and preserves creator inheritance"
+          "title": "creates all four resources as Level 2 and preserves creator inheritance",
+          "kind": "browser"
         }
       ]
     },
@@ -143,7 +155,8 @@
         {
           "suite": "replay-live",
           "spec": "cypress/e2e/replay-live.cy.ts",
-          "title": "replays two people, two pages, aliases, anchors and the typed negative response"
+          "title": "replays two people, two pages, aliases, anchors and the typed negative response",
+          "kind": "browser"
         }
       ]
     },
@@ -156,12 +169,14 @@
         {
           "suite": "workflows-live",
           "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "persists manual notes with trusted identity and exports formula-safe journal CSV"
+          "title": "persists manual notes with trusted identity and exports formula-safe journal CSV",
+          "kind": "browser"
         },
         {
-          "suite": "workflows-live",
-          "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "rolls back a real PostgreSQL deletion when its audit fails, then commits both together"
+          "suite": "backend-live",
+          "spec": "scripts/e2e/replay/backend-workflows.integration.mjs",
+          "title": "rolls back a real PostgreSQL deletion when its audit fails, then commits both together",
+          "kind": "backend"
         }
       ]
     },
@@ -172,9 +187,10 @@
       "risk": "Fremde Nutzer verändern Jobs oder lesen deren Statistiken.",
       "tests": [
         {
-          "suite": "workflows-live",
-          "spec": "cypress/workflows/core-workflows.cy.ts",
-          "title": "rejects foreign queue mutations and statistics reads while preserving owner results"
+          "suite": "backend-live",
+          "spec": "scripts/e2e/replay/backend-workflows.integration.mjs",
+          "title": "rejects foreign queue mutations and statistics reads while preserving owner results",
+          "kind": "backend"
         }
       ]
     },
@@ -187,7 +203,8 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "persists further settings and completes a background database export"
+          "title": "persists further settings and completes a background database export",
+          "kind": "browser"
         }
       ]
     },
@@ -200,7 +217,8 @@
         {
           "suite": "replay-live",
           "spec": "cypress/e2e/item-matrix-live.cy.ts",
-          "title": "keeps score and code jobs failed and delivers the confirmed diagnostic ZIP"
+          "title": "keeps score and code jobs failed and delivers the confirmed diagnostic ZIP",
+          "kind": "backend"
         }
       ]
     },
@@ -213,7 +231,8 @@
         {
           "suite": "auth-live",
           "spec": "cypress/auth/coding-session.cy.ts",
-          "title": "updates administration and manual coding views from the real backend"
+          "title": "updates administration and manual coding views from the real backend",
+          "kind": "browser"
         }
       ]
     },
@@ -222,16 +241,42 @@
       "name": "Import aus einem externen Testcenter",
       "priority": "important",
       "risk": "Authentifizierung und Importvertrag unterscheiden sich vom simulierten Testcenter.",
-      "tests": [],
-      "gap": "Browser- und Komponententests mit simuliertem Testcenter sind vorhanden; ein vollständiger Live-Ablauf gegen einen externen Testcenter fehlt."
+      "tests": [
+        {
+          "suite": "external-testcenter",
+          "spec": "cypress/external/testcenter.cy.ts",
+          "title": "imports an external Testcenter group and displays its reference response",
+          "kind": "external"
+        }
+      ]
     },
     {
       "id": "WF-017",
       "name": "Dateiaustausch mit externem Content Pool",
       "priority": "important",
       "risk": "Die reale Gegenstelle akzeptiert Konfiguration oder Dateiaustausch nicht.",
-      "tests": [],
-      "gap": "Lokale Konfiguration und Rechte sind geprüft; ein Austausch gegen einen realen externen Content Pool fehlt."
+      "tests": [
+        {
+          "suite": "external-content-pool",
+          "spec": "cypress/external/content-pool.cy.ts",
+          "title": "imports a real Content Pool package and verifies the downloaded reference file",
+          "kind": "external"
+        }
+      ]
+    },
+    {
+      "id": "WF-018",
+      "name": "Entscheidung bei abweichender Doppelkodierung",
+      "priority": "critical",
+      "risk": "Eine Reviewentscheidung wird angezeigt, aber ein anderer Endcode bleibt gespeichert.",
+      "tests": [
+        {
+          "suite": "workflows-live",
+          "spec": "cypress/workflows/double-coded-review.cy.ts",
+          "title": "applies a decision for two disagreeing coders and persists the final response code",
+          "kind": "browser"
+        }
+      ]
     }
   ]
 }

@@ -12,7 +12,7 @@ const { buildReport, renderJunit, registerCypressReporting } = require('./cypres
 const { parseStringPromise } = require('xml2js');
 const root = path.resolve(import.meta.dirname, '../..');
 const spec = 'cypress/auth/example.cy.ts';
-const reference = { suite: 'auth-live', spec, title: 'saves a result' };
+const reference = { kind: 'browser', suite: 'auth-live', spec, title: 'saves a result' };
 const catalog = { scope: 'test', workflows: [{ id: 'WF-001', name: 'Save', priority: 'critical', tests: [reference] }] };
 const result = (state = 'passed') => ({ browserName: 'electron', totalDuration: 1200,
   runs: [{ spec: { relative: spec }, stats: { tests: 1 }, tests: [{
@@ -70,13 +70,20 @@ test('reports survive cleanup failure and reject stale artifacts at the start of
   assert.match(fs.readFileSync(path.join(output, 'junit.xml'), 'utf8'), /<error /);
 });
 
-test('the checked-in catalog refers to unique active live tests and records external gaps', () => {
+test('the checked-in catalog refers to unique active live tests and identifies backend and external evidence', () => {
   const actual = readWorkflowCatalog(root);
   const coverage = workflowCoverage(actual);
   assert.ok(coverage.critical.total > 0);
   assert.equal(coverage.critical.mapped, coverage.critical.total);
   assert.equal(coverage.critical.passed, 0);
-  assert.ok(coverage.summary.gaps > 0);
+  for (const id of ['WF-016', 'WF-017']) {
+    const external = coverage.workflows.find(workflow => workflow.id === id);
+    assert.deepEqual(external.evidenceTypes, ['Externe Gegenstelle im Browser']);
+    assert.equal(external.status, 'not-verified');
+    assert.ok(summarizeReports(actual, [], [external.evidence[0].suite]).unverifiedRequiredWorkflows.includes(id));
+  }
+  const audit = coverage.workflows.find(workflow => workflow.id === 'WF-011');
+  assert.deepEqual(audit.evidenceTypes, ['Browser im Teststack', 'Backend-Integration']);
 });
 
 test('deleted, renamed, disabled and duplicate references fail catalog validation', t => {

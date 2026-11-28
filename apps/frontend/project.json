@@ -249,6 +249,13 @@
         "port": 4200
       }
     },
+    "e2e-external": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/e2e/replay/run-replay-e2e.mjs --production --external={args.source}"
+      }
+    },
     "e2e-workflows": {
       "executor": "nx:run-commands",
       "cache": false,

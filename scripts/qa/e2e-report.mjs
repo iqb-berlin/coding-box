@@ -14,7 +14,7 @@ export function summarizeReports(catalog, reports, expectedSuites = []) {
     missingSuites: suites.filter(suite => !reports.some(report => report.suite === suite)),
     inconsistentSources: new Set(reports.map(report => report.revision)).size > 1 ||
       new Set(reports.map(report => report.pipelineId).filter(Boolean)).size > 1,
-    unverifiedRequiredWorkflows: coverage.workflows.filter(workflow => workflow.priority === 'critical' &&
+    unverifiedRequiredWorkflows: coverage.workflows.filter(workflow => (workflow.priority === 'critical' || workflow.evidence.some(item => item.suite.startsWith('external-'))) &&
       workflow.mapped && workflow.evidence.every(item => suites.includes(item.suite)) && workflow.status !== 'passed').map(workflow => workflow.id),
     summary: { tests: tests.length, executed, failed,
       skipped: tests.length - executed, errors: reports.reduce((sum, report) => sum + report.summary.errors, 0),
@@ -31,7 +31,7 @@ export function summarizeReports(catalog, reports, expectedSuites = []) {
 export function renderSummary(report) {
   const { summary, coverage } = report;
   const rate = summary.failureRate === null ? 'n/a' : `${(summary.failureRate * 100).toFixed(1)}%`;
-  const lines = ['# Cypress-Ergebnis', '',
+  const lines = ['# Workflow- und Browserprüfungen', '',
     `Testfälle: ${summary.tests}; ausgeführt: ${summary.executed}; fehlgeschlagen: ${summary.failed}; übersprungen: ${summary.skipped}; Ausführungsfehler: ${summary.errors}.`,
     `Fehlerrate unter ausgeführten Tests: ${rate}; Laufzeit der Suiten: ${(summary.durationMs / 1000).toFixed(1)} s; nach Wiederholung bestandene Tests: ${summary.retriedPasses}.`, '',
     `Kritische Workflows: ${coverage.critical.mapped}/${coverage.critical.total} mit Live-Testreferenzen; ${coverage.critical.passed}/${coverage.critical.total} durch die vorliegenden Ergebnisse bestätigt.`,
@@ -40,8 +40,8 @@ export function renderSummary(report) {
     'Eine einzelne Ausführung belegt keine historische Flakiness-Rate. Test-Retries bleiben unverändert.', ''];
   if (report.missingSuites.length) lines.push(`Fehlende Suiten: ${report.missingSuites.join(', ')}`, '');
   if (report.inconsistentSources) lines.push('Die Ergebnisse stammen aus unterschiedlichen Commits oder CI-Pipelines und bilden keinen gemeinsamen Nachweis.', '');
-  lines.push('| Workflow | Priorität | Ergebnis |', '|---|---|---|');
-  for (const workflow of coverage.workflows) lines.push(`| ${workflow.id}: ${workflow.name} | ${workflow.priority} | ${workflow.status}${workflow.gap ? `: ${workflow.gap}` : ''} |`);
+  lines.push('| Workflow | Priorität | Nachweis | Ergebnis |', '|---|---|---|---|');
+  for (const workflow of coverage.workflows) lines.push(`| ${workflow.id}: ${workflow.name} | ${workflow.priority} | ${workflow.evidenceTypes.join(', ')} | ${workflow.status}${workflow.gap ? `: ${workflow.gap}` : ''} |`);
   lines.push('', '## Langsamste Testfälle', '', '| Suite / Datei | Test | Sekunden |', '|---|---|---:|');
   for (const test of report.slowestTests) lines.push(`| ${test.suite} / ${test.spec} | ${test.title.join(' > ').replaceAll('|', '\\|')} | ${(test.durationMs / 1000).toFixed(1)} |`);
   return lines.join('\n') + '\n';
