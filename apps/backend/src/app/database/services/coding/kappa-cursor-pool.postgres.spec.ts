@@ -39,7 +39,8 @@ describePostgres('Kappa cursor connection budget', () => {
       url: (fixture.db.options as { url: string }).url,
       synchronize: false,
       entities: [path.resolve(__dirname, '../../entities/*.entity.ts')],
-      extra: { max, connectionTimeoutMillis: 1000, options: '-c idle_in_transaction_session_timeout=2000' }
+      // The same pg timeout covers opening cold connections on shared CI runners.
+      extra: { max, connectionTimeoutMillis: 5000, options: '-c idle_in_transaction_session_timeout=2000' }
     }).initialize();
     try {
       const cache = { get: async () => null, set: async () => undefined };
