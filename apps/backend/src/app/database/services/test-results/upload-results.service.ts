@@ -922,7 +922,7 @@ export class UploadResultsService {
     scope: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response' = 'person',
     scopeFilters: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string } | undefined = undefined,
     requestedByUserId?: number,
-    jobIdForFile?: (file: FileIo) => string
+    jobIdForFile?: (file: QueuedUploadFile) => string
   ): Promise<TestResultsUploadJobDto[]> {
     if (!Array.isArray(originalFiles) || originalFiles.length === 0) {
       this.logger.error('The uploaded files parameter is not an array or is empty.');
@@ -931,7 +931,6 @@ export class UploadResultsService {
 
     this.logger.log(`Queueing upload jobs for workspace ${workspace_id} (files: ${originalFiles.length})`);
 
-    await this.jobQueueService.assertNoActiveUploadForWorkspace(workspace_id);
     await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id);
 
     const MAX_FILES_LENGTH = 1000;
@@ -940,26 +939,24 @@ export class UploadResultsService {
       throw new Error(`Too many files: ${originalFiles.length}`);
     }
 
-    const jobPromises = originalFiles.map(file => {
-      // Create lightweight job payload - prevent passing buffer to Redis
+    const files = originalFiles.map(file => {
       const jobFile: QueuedUploadFile = { ...file };
       delete jobFile.buffer;
-
-      const data: TestResultsUploadJobData = {
-        workspaceId: workspace_id,
-        requestedByUserId,
-        file: jobFile,
-        resultType,
-        overwriteExisting,
-        personMatchMode: personMatchMode || 'strict',
-        overwriteMode,
-        scope,
-        scopeFilters
-      };
-      return this.jobQueueService.addUploadJob(data, jobIdForFile && { jobId: jobIdForFile(file) });
+      return jobFile;
     });
+    const jobs = await this.jobQueueService.addUploadJobs({
+      workspaceId: workspace_id,
+      requestedByUserId,
+      resultType,
+      overwriteExisting,
+      personMatchMode: personMatchMode || 'strict',
+      overwriteMode,
+      scope,
+      scopeFilters
+    }, files, jobIdForFile);
+    const jobDtos = jobs.map(job => ({ jobId: requireJobId(job) }));
 
-    return (await Promise.all(jobPromises)).map(job => ({ jobId: requireJobId(job) }));
+    return jobDtos;
   }
 
   private normalizeLogCsvValue(value: string, key?: string): string {

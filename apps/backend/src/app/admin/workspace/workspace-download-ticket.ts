@@ -1,4 +1,5 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
 import type { Request, Response } from 'express';
 
 const cookieName = 'workspace_download';
@@ -9,7 +10,7 @@ export function workspaceDownloadPath(request: Request): string {
 }
 
 export class WorkspaceDownloadTicket {
-  private readonly signingKey = randomBytes(32);
+  constructor(private readonly signingKey: Buffer) {}
 
   issue(path: string, response: Response): void {
     const expiry = Date.now() + workspaceDownloadLifetimeMs;
@@ -39,3 +40,13 @@ export class WorkspaceDownloadTicket {
     return createHmac('sha256', this.signingKey).update(`${expiry}:${path}`).digest('hex');
   }
 }
+
+export const workspaceExportTicketProvider = {
+  provide: WorkspaceDownloadTicket,
+  inject: [ConfigService],
+  useFactory(config: ConfigService): WorkspaceDownloadTicket {
+    const key = createHmac('sha256', config.getOrThrow<string>('JWT_SECRET'))
+      .update('kodierbox/workspace-export-download/v1').digest();
+    return new WorkspaceDownloadTicket(key);
+  }
+};

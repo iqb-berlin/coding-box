@@ -118,13 +118,20 @@ describe('UploadResultsService', () => {
     expect(service).toBeDefined();
   });
 
-  it.each([undefined, 'upload-xyz'])('queues the initiating user without a file buffer (job ID %s)', async jobId => {
+  it('enqueues the complete batch with trusted provenance and without file buffers', async () => {
     const queue = (service as unknown as { jobQueueService: JobQueueService }).jobQueueService;
-    jest.mocked(queue.addUploadJob).mockResolvedValue({ id: '123' } as never);
-    const jobIdForFile = jobId ? () => jobId : undefined;
-    await service.uploadTestResults(3, [{ buffer: Buffer.from('raw answers'), originalname: 'results.csv' } as FileIo], 'responses', false, 'strict', 'skip', 'person', undefined, 7, jobIdForFile);
-    expect(queue.addUploadJob).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 3, requestedByUserId: 7 }), jobId ? { jobId } : undefined);
-    expect(jest.mocked(queue.addUploadJob).mock.calls[0][0].file).not.toHaveProperty('buffer');
+    jest.mocked(queue.addUploadJobs).mockResolvedValue([{ id: '123' }, { id: '124' }] as never);
+    const files = ['one.csv', 'two.csv'].map(originalname => ({
+      buffer: Buffer.from('raw answers'), originalname
+    } as FileIo));
+    const jobIdForFile = (file: { originalname: string }) => `multipart-${file.originalname}`;
+    await expect(service.uploadTestResults(3, files, 'responses', false, 'strict', 'skip', 'person', undefined, 7, jobIdForFile))
+      .resolves.toEqual([{ jobId: '123' }, { jobId: '124' }]);
+    expect(queue.addUploadJobs).toHaveBeenCalledTimes(1);
+    expect(queue.addUploadJobs).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 3, requestedByUserId: 7 }),
+      [{ originalname: 'one.csv' }, { originalname: 'two.csv' }], jobIdForFile
+    );
   });
 
   it('records failed import outcomes with trusted provenance and no file contents or names', async () => {
