@@ -18,6 +18,9 @@ import { Log, Person, Response } from '../shared';
 import { PersonService } from './person.service';
 import { UploadProgress } from './upload-progress';
 import {
+  createMutationSummary, responseImportMutatedTestResults, TestResultsMutationSummary, updateImportCodingFreshness
+} from './response-import-mutations';
+import {
   TestResultsUploadIssueDto,
   TestResultsUploadResultDto,
   TestResultsUploadSummaryDto,
@@ -150,20 +153,16 @@ export class UploadResultsService {
     }
   }
 
-  private responseImportMutatedTestResults(mutationSummary: {
-    addedUnitIds?: number[];
-    changedUnitIds?: number[];
-    addedResponseIds?: number[];
-    addedResponseCount?: number;
-    changedResponseCount?: number;
-    savedResponseCount?: number;
-  }): boolean {
-    return (mutationSummary.addedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.changedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseCount || 0) > 0 ||
-      (mutationSummary.changedResponseCount || 0) > 0 ||
-      (mutationSummary.savedResponseCount || 0) > 0;
+  private collectImportedResponses(importSummaryAgg: UploadSummaryAccumulator, mutationSummary: TestResultsMutationSummary): void {
+    importSummaryAgg.savedResponses += mutationSummary.savedResponseCount || 0;
+    importSummaryAgg.deletedResponses += mutationSummary.deletedResponseCount || 0;
+    importSummaryAgg.skippedExistingResponses += mutationSummary.skippedExistingResponseCount || 0;
+    (mutationSummary.skippedExistingUnitIds || [])
+      .forEach(unitId => importSummaryAgg.skippedExistingUnitIds.add(unitId));
+    (mutationSummary.addedUnitIds || [])
+      .forEach(unitId => importSummaryAgg.addedUnitIds.add(unitId));
+    (mutationSummary.changedUnitIds || [])
+      .forEach(unitId => importSummaryAgg.changedUnitIds.add(unitId));
   }
 
   private createUploadSummaryAccumulator(): UploadSummaryAccumulator {
@@ -644,7 +643,6 @@ export class UploadResultsService {
           let responsesImportMutatedData = false;
           try {
             await this.handleCsvStream<Response>(fileStream, resultType, issues, file.originalname, progress, async rowData => {
-              // ... (Same logic as uploadFile for responses)
               rowData.forEach((row, rowIndex) => {
                 importSummaryAgg.totalRows += 1;
                 importSummaryAgg.responseRows += 1;
@@ -745,40 +743,10 @@ export class UploadResultsService {
                   {
                     workspaceId, actorUserId: job.data.requestedByUserId, actorType: 'job', jobId: job.id, source: 'upload'
                   }
-                ) || {
-                  addedUnitIds: [],
-                  changedUnitIds: [],
-                  addedResponseIds: [],
-                  addedResponseCount: 0,
-                  changedResponseCount: 0
-                };
-                responsesImportMutatedData = responsesImportMutatedData ||
-                  this.responseImportMutatedTestResults(mutationSummary);
-                importSummaryAgg.savedResponses += mutationSummary.savedResponseCount || 0;
-                importSummaryAgg.deletedResponses += mutationSummary.deletedResponseCount || 0;
-                importSummaryAgg.skippedExistingResponses += mutationSummary.skippedExistingResponseCount || 0;
-                (mutationSummary.skippedExistingUnitIds || [])
-                  .forEach(unitId => importSummaryAgg.skippedExistingUnitIds.add(unitId));
-                (mutationSummary.addedUnitIds || [])
-                  .forEach(unitId => importSummaryAgg.addedUnitIds.add(unitId));
-                (mutationSummary.changedUnitIds || [])
-                  .forEach(unitId => importSummaryAgg.changedUnitIds.add(unitId));
-                await this.codingFreshnessService?.markUnitsPendingAfterImport(
-                  workspaceId,
-                  mutationSummary.addedUnitIds,
-                  mutationSummary.addedResponseCount
-                );
-                if ((mutationSummary.addedResponseIds?.length || 0) > 0) {
-                  await this.codingFreshnessService?.markResponsesPendingAfterImport?.(
-                    workspaceId,
-                    mutationSummary.addedResponseIds || []
-                  );
-                }
-                await this.codingFreshnessService?.markUnitsStaleAfterResultChange(
-                  workspaceId,
-                  mutationSummary.changedUnitIds,
-                  'RESULT_UPDATED'
-                );
+                ) || createMutationSummary();
+                responsesImportMutatedData ||= responseImportMutatedTestResults(mutationSummary);
+                this.collectImportedResponses(importSummaryAgg, mutationSummary);
+                await updateImportCodingFreshness(this.codingFreshnessService, workspaceId, mutationSummary);
               });
             });
           } finally {

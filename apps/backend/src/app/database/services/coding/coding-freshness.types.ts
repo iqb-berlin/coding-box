@@ -3,9 +3,12 @@ import { CodingFreshnessReason, CodingFreshnessState, CodingFreshnessVersion } f
 
 export type UnitCodingPresence = Record<CodingFreshnessVersion, boolean>;
 
+export type ReplacedCoding = { unitId: number; version: CodingFreshnessVersion };
+
 export type FreshnessSummaryRow = {
   version: CodingFreshnessVersion;
   state: CodingFreshnessState;
+  hasChangedCodedResults: boolean;
   unitCount: string;
   affectedResponseCount: string;
 };

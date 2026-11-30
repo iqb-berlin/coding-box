@@ -17,9 +17,9 @@ import {
 import { PersonQueryService } from './person-query.service';
 import {
   PersonPersistenceService,
-  TestResultsImportAuditContext,
-  TestResultsMutationSummary
+  TestResultsImportAuditContext
 } from './person-persistence.service';
+import { TestResultsMutationSummary } from './response-import-mutations';
 
 @Injectable()
 export class PersonService {

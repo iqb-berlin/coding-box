@@ -1,4 +1,5 @@
-import { CodingFreshnessVersion } from '../../../../../../../api-dto/coding/coding-freshness.dto';
+import { ReplacedCoding, UnitCodingPresence } from './coding-freshness.types';
+import { CodingFreshnessState, CodingFreshnessVersion } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 
 export function uniqueStrings(values: string[]): string[] {
   return Array.from(new Set(values
@@ -39,4 +40,28 @@ export function uniquePositiveIds(ids: number[]): number[] {
         .filter(id => Number.isInteger(id) && id > 0)
     )
   );
+}
+
+export function codingPresenceSql(version: CodingFreshnessVersion, prefix = ''): string {
+  return ['status', 'code', 'score'].map(field => `${prefix}${field}_${version} IS NOT NULL`).join(' OR ');
+}
+
+export function autoCodingState(count: number, hasCoding = false): CodingFreshnessState {
+  if (count === 0) return 'CURRENT';
+  return hasCoding ? 'STALE' : 'PENDING';
+}
+
+// Replacement deletes the original response before freshness is evaluated.
+export function includeReplacedCoding(
+  workspace: UnitCodingPresence,
+  units: Map<number, UnitCodingPresence>,
+  replaced: ReplacedCoding[]
+): void {
+  for (const { unitId, version } of replaced) {
+    const presence = units.get(unitId);
+    if (presence) {
+      presence[version] = true;
+      workspace[version] = true;
+    }
+  }
 }

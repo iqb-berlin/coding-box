@@ -17,7 +17,7 @@ import {
   UnitCodingPresence, FreshnessSummaryRow, FreshnessScopeRow, ImportedResponseScopeRow, DeleteImpactRow
 } from './coding-freshness.types';
 import {
-  uniquePositiveIds, uniqueStrings, uniqueVersions, collectChunked
+  uniquePositiveIds, uniqueStrings, uniqueVersions, collectChunked, codingPresenceSql
 } from './coding-freshness.util';
 
 @Injectable()
@@ -45,6 +45,8 @@ export class CodingFreshnessQueryService {
       .innerJoin('booklet.person', 'person')
       .select('freshness.version', 'version')
       .addSelect('freshness.state', 'state')
+      .addSelect(`BOOL_OR(freshness.reason IN ('RESULT_UPDATED', 'RESULT_DELETED')
+        AND freshness.state IN ('STALE', 'MANUAL_REVIEW_REQUIRED'))`, 'hasChangedCodedResults')
       .addSelect('COUNT(DISTINCT freshness.unit_id)', 'unitCount')
       .addSelect('COALESCE(SUM(freshness.affected_response_count), 0)', 'affectedResponseCount')
       .where('freshness.workspace_id = :workspaceId', { workspaceId })
@@ -61,6 +63,7 @@ export class CodingFreshnessQueryService {
     return {
       workspaceId,
       currentRevision: await this.getCurrentRevision(workspaceId),
+      hasChangedCodedResults: rows.some(row => row.hasChangedCodedResults),
       items: rows.map(row => ({
         version: row.version,
         state: row.state,
@@ -808,7 +811,7 @@ export class CodingFreshnessQueryService {
   }
 
   private existsVersionExpression(version: CodingFreshnessVersion): string {
-    return `BOOL_OR(response.status_${version} IS NOT NULL OR response.code_${version} IS NOT NULL OR response.score_${version} IS NOT NULL)`;
+    return `BOOL_OR(${codingPresenceSql(version, 'response.')})`;
   }
 
   private toBoolean(value: unknown): boolean {

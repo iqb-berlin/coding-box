@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { DataSource, Repository } from 'typeorm';
+import { responseImportMutatedTestResults } from './response-import-mutations';
 import { UploadResultsService } from './upload-results.service';
 import { PersonService } from './person.service';
 import { PersonQueryService } from './person-query.service';
@@ -160,12 +161,6 @@ describe('UploadResultsService', () => {
   });
 
   it('treats saved responses as response import mutations', () => {
-    const responseImportMutatedTestResults = (
-      service as unknown as {
-        responseImportMutatedTestResults(summary: { savedResponseCount?: number }): boolean;
-      }
-    ).responseImportMutatedTestResults.bind(service);
-
     expect(responseImportMutatedTestResults({ savedResponseCount: 1 })).toBe(true);
   });
 
@@ -921,7 +916,8 @@ existing-group;new-login;new-code;booklet1;unit1;"[{""subForm"":"""",""content""
       expect(codingFreshnessService.markUnitsStaleAfterResultChange).toHaveBeenCalledWith(
         1,
         [],
-        'RESULT_UPDATED'
+        'RESULT_UPDATED',
+        undefined
       );
       expect(codingAnalysisService.invalidateCache).toHaveBeenCalledWith(1);
       expect(workspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledWith(1);
@@ -1044,7 +1040,8 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
       expect(codingFreshnessService.markUnitsStaleAfterResultChange).toHaveBeenCalledWith(
         1,
         [],
-        'RESULT_UPDATED'
+        'RESULT_UPDATED',
+        undefined
       );
       expect(codingAnalysisService.invalidateCache).toHaveBeenCalledWith(1);
       expect(workspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledWith(1);
@@ -1280,7 +1277,8 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
       expect(realCodingFreshnessService.markUnitsStaleAfterResultChange).toHaveBeenCalledWith(
         1,
         [],
-        'RESULT_UPDATED'
+        'RESULT_UPDATED',
+        []
       );
       expect(realCodingAnalysisService.invalidateCache).toHaveBeenCalledWith(1);
       expect(realWorkspaceService.invalidateCodingStatisticsCache).toHaveBeenCalledWith(1);
@@ -1417,7 +1415,8 @@ test-group;test-user;code;booklet1;unit1;[];""`;
       expect(codingFreshnessService.markUnitsStaleAfterResultChange).toHaveBeenCalledWith(
         1,
         [202],
-        'RESULT_UPDATED'
+        'RESULT_UPDATED',
+        undefined
       );
       expect(codingAnalysisService.invalidateCache).toHaveBeenCalledWith(1);
       expect(workspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledWith(1);

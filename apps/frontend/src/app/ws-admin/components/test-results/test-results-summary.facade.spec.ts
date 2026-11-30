@@ -30,11 +30,7 @@ describe('TestResultsSummaryFacade', () => {
           provide: TestResultsStatisticsFacade,
           useValue: {
             overview: state,
-            logAnomalySummary: signal(null),
-            codingFreshnessSummary: signal(null),
-            manualAppliedResultsOverview: signal(null),
-            manualAppliedResultsOverviewLoadFailed: signal(false),
-            isLoadingManualAppliedResultsOverview: signal(false)
+            logAnomalySummary: signal(null)
           }
         },
         { provide: TranslateService, useValue: { instant: (key: string) => key } }

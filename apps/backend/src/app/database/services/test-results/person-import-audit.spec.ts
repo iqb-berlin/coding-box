@@ -85,7 +85,12 @@ describe('Import batch audit atomicity', () => {
       from: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       andWhere: jest.fn().mockReturnThis(),
-      execute: async () => { const affected = pending.responses.length; pending.responses = []; return { affected }; }
+      returning: jest.fn().mockReturnThis(),
+      execute: async () => {
+        const raw = pending.responses.map(() => ({ v1: true, v2: false, v3: false }));
+        pending.responses = [];
+        return { affected: raw.length, raw };
+      }
     };
     repositories.set(ResponseEntity, {
       createQueryBuilder: () => deleteQuery,
@@ -134,6 +139,12 @@ describe('Import batch audit atomicity', () => {
   const audit = {
     workspaceId: 3, actorUserId: 7, actorType: 'job' as const, jobId: 'upload-1', source: 'upload' as const
   };
+
+  it('retains the coding versions removed by a committed replacement', async () => {
+    const f = fixture();
+    const result = await f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit);
+    expect(result.replacedCoding).toEqual([{ unitId: 5, version: 'v1' }]);
+  });
 
   it('rolls back replacement deletions and inserts when the batch audit fails', async () => {
     const f = fixture({ failAudit: true });

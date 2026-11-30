@@ -95,30 +95,12 @@
     </div>
   </div>
 
-  @if (hasCodingFreshnessWarning()) {
-  <div class="coding-freshness-banner">
-    <div class="coding-freshness-icon">
+  @if (codingFreshnessSummary()?.hasChangedCodedResults) {
+    <div class="coding-freshness-banner">
       <mat-icon>warning</mat-icon>
+      <span>{{ 'ui-text.test-results-summary.coded-results-changed' | translate }}</span>
+      <a mat-button routerLink="../coding/management">{{ 'ui-text.test-results-summary.go-to-coding-overview' | translate }}</a>
     </div>
-    <div class="coding-freshness-copy">
-      <div class="coding-freshness-title">{{ codingFreshnessBannerTitle }}</div>
-      <div class="coding-freshness-text">
-        <div>{{ codingFreshnessSummaryText }}</div>
-        <div class="coding-freshness-help">{{ codingFreshnessExplanationText }}</div>
-      </div>
-      <div class="coding-freshness-chip-row">
-        @for (item of codingFreshnessDisplayWarnings(); track item.version + item.state) {
-        <span class="coding-freshness-chip">
-          {{ getCodingFreshnessChipLabel(item) }}
-        </span>
-        }
-      </div>
-    </div>
-    <button mat-stroked-button type="button" (click)="openCodingFreshnessTarget()">
-      <mat-icon>{{ codingFreshnessActionIcon() }}</mat-icon>
-      {{ codingFreshnessActionLabel() }}
-    </button>
-  </div>
   }
 
   @if (showTestResultsLogAnomalies()) {

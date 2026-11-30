@@ -10,10 +10,10 @@ import {
 } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { CodingJobFreshnessStatus } from '../../../../../../../api-dto/coding/job-refresh.dto';
 import {
-  UnitCodingPresence, FreshnessUpsert, ResetFreshnessUnitMap, ResetFreshnessScopeOptions, MarkManualCodingCurrentOptions, ReconcileAppliedManualCodingJobsOptions
+  ReplacedCoding, UnitCodingPresence, FreshnessUpsert, ResetFreshnessUnitMap, ResetFreshnessScopeOptions, MarkManualCodingCurrentOptions, ReconcileAppliedManualCodingJobsOptions
 } from './coding-freshness.types';
 import {
-  uniquePositiveIds, uniqueStrings, uniqueVersions, chunk
+  autoCodingState, includeReplacedCoding, uniquePositiveIds, uniqueStrings, uniqueVersions, chunk
 } from './coding-freshness.util';
 import { CodingFreshnessQueryService } from './coding-freshness-query.service';
 import { CodingJobFreshnessService } from './coding-job-freshness.service';
@@ -129,16 +129,12 @@ export class CodingFreshnessService {
     const rows: FreshnessUpsert[] = [];
 
     this.getAutoCodingVersionsToRefresh(workspacePresence).forEach(version => {
-      ids.forEach(unitId => rows.push(this.buildRow(
-        workspaceId,
-        unitId,
-        version,
-        'PENDING',
-        'RESULT_ADDED',
-        responseCounts.get(unitId) ?? affectedResponseCount,
-        revision,
-        null
-      )));
+      ids.forEach(unitId => {
+        const count = responseCounts.get(unitId) ?? affectedResponseCount;
+        rows.push(this.buildRow(
+          workspaceId, unitId, version, autoCodingState(count), 'RESULT_ADDED', count, revision, count === 0 ? revision : null
+        ));
+      });
     });
 
     await this.upsertRows(rows);
@@ -198,7 +194,8 @@ export class CodingFreshnessService {
   async markUnitsStaleAfterResultChange(
     workspaceId: number,
     unitIds: number[],
-    reason: Extract<CodingFreshnessReason, 'RESULT_UPDATED' | 'RESULT_DELETED'> = 'RESULT_UPDATED'
+    reason: Extract<CodingFreshnessReason, 'RESULT_UPDATED' | 'RESULT_DELETED'> = 'RESULT_UPDATED',
+    replacedCoding: ReplacedCoding[] = []
   ): Promise<void> {
     const ids = await this.queries.filterIncludedUnitIds(
       workspaceId,
@@ -211,6 +208,7 @@ export class CodingFreshnessService {
     const revision = await this.incrementRevision(workspaceId);
     const workspacePresence = await this.queries.getWorkspaceCodingPresence(workspaceId);
     const unitPresence = await this.queries.getUnitCodingPresence(workspaceId, ids);
+    includeReplacedCoding(workspacePresence, unitPresence, replacedCoding);
     const manualReviewUnitIds = ids.filter(unitId => unitPresence.get(unitId)?.v2);
     const manualResponseCounts = manualReviewUnitIds.length > 0 ?
       await this.queries.getResponseCountsByUnit(workspaceId, manualReviewUnitIds) :
@@ -230,10 +228,7 @@ export class CodingFreshnessService {
       ids.forEach(unitId => {
         const autoCodingResponseCount =
           autoCodingResponseCountsByVersion.get(version)?.get(unitId) || 0;
-        let state: CodingFreshnessState = 'CURRENT';
-        if (autoCodingResponseCount > 0) {
-          state = unitPresence.get(unitId)?.[version] ? 'STALE' : 'PENDING';
-        }
+        const state = autoCodingState(autoCodingResponseCount, unitPresence.get(unitId)?.[version]);
         rows.push(this.buildRow(
           workspaceId,
           unitId,
@@ -330,25 +325,24 @@ export class CodingFreshnessService {
     if (includedAutoCodingUnitIds.length > 0) {
       this.getAutoCodingVersionsToRefresh(workspacePresence).forEach(version => {
         includedAutoCodingUnitIds.forEach(unitId => {
-          const state: CodingFreshnessState =
-            unitPresence.get(unitId)?.[version] ? 'STALE' : 'PENDING';
+          const count = responseCounts.get(unitId) || 0;
+          const state = autoCodingState(count, unitPresence.get(unitId)?.[version]);
           rows.push(this.buildRow(
             workspaceId,
             unitId,
             version,
             state,
             'CODING_SCHEME_CHANGED',
-            responseCounts.get(unitId) || 0,
+            count,
             revision,
-            null
+            state === 'CURRENT' ? revision : null
           ));
         });
       });
     }
 
     includedManualCodingUnitIds.forEach(unitId => {
-      const presence = unitPresence.get(unitId);
-      if (!presence?.v1 && !presence?.v2 && !presence?.v3) {
+      if (!unitPresence.get(unitId)?.v2) {
         return;
       }
       rows.push(this.buildRow(

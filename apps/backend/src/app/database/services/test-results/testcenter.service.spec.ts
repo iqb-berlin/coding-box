@@ -796,6 +796,7 @@ describe('TestCenterService', () => {
       personService.processPersonBooklets.mockResolvedValue({
         addedUnitIds: [10],
         changedUnitIds: [20],
+        replacedCoding: [{ unitId: 20, version: 'v1' }],
         addedResponseCount: 2,
         changedResponseCount: 1
       });
@@ -833,7 +834,7 @@ describe('TestCenterService', () => {
       ).toHaveBeenCalledWith(123, [10], 2);
       expect(
         codingFreshnessService.markUnitsStaleAfterResultChange
-      ).toHaveBeenCalledWith(123, [20], 'RESULT_UPDATED');
+      ).toHaveBeenCalledWith(123, [20], 'RESULT_UPDATED', [{ unitId: 20, version: 'v1' }]);
       expect(codingFreshnessService.getSummary).toHaveBeenCalledWith(123);
       expect(result.codingFreshness).toEqual({
         workspaceId: 123,

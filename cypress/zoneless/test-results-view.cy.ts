@@ -69,7 +69,10 @@ describe('zoneless test-results view', () => {
           }, { statusCode: 409, body: { message: 'Workspace busy' } }).as('completionConflict');
         }
       });
-      const codingFreshness = { workspaceId: 5, currentRevision: 0, items: [] };
+      const codingFreshness = {
+        workspaceId: 5, currentRevision: 1, hasChangedCodedResults: false,
+        items: [{ version: 'v1', state: 'PENDING', unitCount: 1, affectedResponseCount: 1 }]
+      };
       cy.task<{ id: string; url: string }>('deferred:create', { body: codingFreshness }).then(gate => {
         resultDetailsId = gate.id;
         cy.intercept('GET', '**/api/admin/workspace/5/coding/freshness', request => {
@@ -176,11 +179,16 @@ describe('zoneless test-results view', () => {
       cy.get('coding-box-test-results-upload-result-dialog').should('not.exist');
       cy.then(() => cy.task('deferred:release', resultDetailsId));
       cy.get('coding-box-test-results-upload-result-dialog', { timeout: 10000 })
-        .should('contain.text', 'Upload-Ergebnis');
+        .should('contain.text', 'Upload-Ergebnis')
+        .and('not.contain.text', 'Bereits kodierte Testergebnisse wurden geändert')
+        .and('not.contain.text', 'Auto-Coding starten');
       cy.get('coding-box-test-results-import-progress-dialog').should('not.exist');
       if (!leaveView) {
         cy.contains('coding-box-test-results .overview-metric', 'Testpersonen')
           .find('.value').should('have.text', '4');
+        cy.contains('coding-box-test-results a', 'Zur Kodierübersicht').should('not.exist');
+        cy.get('.coding-freshness-banner').should('not.exist');
+        cy.contains('[role="tab"]', 'Kodierübersicht').should('exist');
       }
       cy.window().should('not.have.property', 'Zone');
     });

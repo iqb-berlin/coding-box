@@ -26,6 +26,7 @@ export interface CodingFreshnessSummaryItemDto {
 export interface CodingFreshnessSummaryDto {
   workspaceId: number;
   currentRevision: number;
+  hasChangedCodedResults?: boolean;
   items: CodingFreshnessSummaryItemDto[];
 }
 

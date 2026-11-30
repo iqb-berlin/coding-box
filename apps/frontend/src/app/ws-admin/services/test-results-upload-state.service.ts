@@ -453,8 +453,6 @@ export class TestResultsUploadStateService {
         data: {
           resultType: batch.resultType,
           result: { ...uploadResult, codingFreshness: codingContext.codingFreshness || undefined },
-          manualAppliedResultsOverview: codingContext.manualOverview.overview,
-          manualAppliedResultsOverviewLoadFailed: codingContext.manualOverview.loadFailed,
           ...(codingContext.codingFreshnessLoadFailed ? { reloadCodingContext: loadCodingContext } : {})
         }
       });

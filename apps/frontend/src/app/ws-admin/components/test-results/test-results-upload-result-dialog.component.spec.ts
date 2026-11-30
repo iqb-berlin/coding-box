@@ -15,13 +15,6 @@ describe('TestResultsUploadResultDialogComponent', () => {
 
   const data: TestResultsUploadResultDialogData = {
     resultType: 'responses',
-    manualAppliedResultsOverview: {
-      totalIncompleteResponses: 10,
-      appliedResponses: 7,
-      remainingResponses: 3,
-      completionPercentage: 70
-    },
-    manualAppliedResultsOverviewLoadFailed: false,
     result: {
       expected: {
         testPersons: 1,
@@ -116,18 +109,6 @@ describe('TestResultsUploadResultDialogComponent', () => {
     }).compileComponents();
 
     const translateService = TestBed.inject(TranslateService);
-    translateService.setTranslation('de', {
-      'coding-management': {
-        readiness: {
-          'title-manual-coding-open': 'Manuelle Kodierung abschließen',
-          'second-autocoding-waits-summary': 'Auto-Coding 2 ist der nächste Schritt, sobald die manuelle Kodierung abgeschlossen ist. Schließen Sie zuerst die offenen manuellen Kodierfälle ab und übernehmen Sie die Ergebnisse.{{remaining}}',
-          'second-autocoding-waits-remaining': ' Es sind noch {{count}} manuelle Kodierergebnisse offen.',
-          'manual-results-overview-load-failed': 'Der Stand der manuellen Kodierung konnte nicht geprüft werden. Auto-Coding 2 bleibt gesperrt, bis die Prüfung erfolgreich aktualisiert wurde.',
-          'second-autocoding-waits-help': 'Der Start von Auto-Coding 2 bleibt bis dahin gesperrt. {{taskResultHelp}}',
-          'second-autocoding-waits-chip': '{{version}}: {{count}} wartet'
-        }
-      }
-    }, true);
     translateService.use('de');
 
     fixture = TestBed.createComponent(TestResultsUploadResultDialogComponent);
@@ -136,9 +117,8 @@ describe('TestResultsUploadResultDialogComponent', () => {
 
   it('shows a retry when coding freshness is unavailable and displays the recovered warnings', () => {
     const reloadCodingContext = jest.fn(() => of({
-      codingFreshness: data.result.codingFreshness,
-      codingFreshnessLoadFailed: false,
-      manualOverview: { overview: data.manualAppliedResultsOverview, loadFailed: false }
+      codingFreshness: { ...data.result.codingFreshness!, hasChangedCodedResults: true },
+      codingFreshnessLoadFailed: false
     }));
     component.data = {
       ...data,
@@ -176,11 +156,9 @@ describe('TestResultsUploadResultDialogComponent', () => {
     ]);
     expect(component.dialogTitle).toBe('Upload-Ergebnis (Antworten)');
     expect(component.dialogIcon).toBe('upload_file');
-    expect(component.importOutcomeTitle).toBe('Import verarbeitet, Hinweise und Auto-Coding prüfen');
+    expect(component.importOutcomeTitle).toBe('Import verarbeitet, Hinweise prüfen');
     expect(component.importOutcomeText).toBe(
-      'Im Tab Probleme 2 technische Hinweise prüfen, bevor mit den Daten weitergearbeitet wird. ' +
-      'Die Kodier- und Auswertungsansicht ist erst vollständig, nachdem die offenen Auto-Coding-Schritte ' +
-      'abgeschlossen wurden.'
+      'Im Tab Probleme 2 technische Hinweise prüfen, bevor mit den Daten weitergearbeitet wird.'
     );
     expect(component.importOutcomeMetrics).toEqual([
       { label: 'Testpersonen', value: 1 },
@@ -189,18 +167,6 @@ describe('TestResultsUploadResultDialogComponent', () => {
       { label: 'Antwortwerte', value: 3 }
     ]);
     expect(component.responseRowsNeedExplanation).toBe(true);
-    expect(component.codingFreshnessDialogTitle).toBe('Auto-Coding starten');
-    expect(component.codingFreshnessSummaryText).toBe(
-      '1 Aufgabenbearbeitung benötigt Auto-Coding 1. ' +
-      'Dabei werden 3 Antwortwerte berücksichtigt.'
-    );
-    expect(component.codingFreshnessWarnings).toEqual([
-      expect.objectContaining({ version: 'v1' })
-    ]);
-    expect(component.codingFreshnessDisplayWarnings).toEqual(component.codingFreshnessWarnings);
-    expect(component.getCodingFreshnessChipLabel(data.result.codingFreshness!.items[0])).toBe(
-      'Auto-Coding 1: 1 Aufgabenbearbeitung starten'
-    );
     expect(component.filteredIssues).toBe(component.filteredIssues);
     expect(component.issueExportButtonLabel).toBe('Probleme exportieren (2)');
     expect(component.buildIssueExportCsv()).toContain(
@@ -238,25 +204,12 @@ describe('TestResultsUploadResultDialogComponent', () => {
     expect(dialogRef.close).toHaveBeenCalled();
   });
 
-  it('keeps the import status explicit when auto-coding is still open', () => {
-    component.data = {
-      ...data,
-      result: {
-        ...data.result,
-        issues: undefined,
-        importSummary: {
-          ...data.result.importSummary,
-          issueCounts: undefined
-        }
-      } as never
-    };
-
-    expect(component.importOutcomeTitle).toBe('Import verarbeitet, Auto-Coding ausstehend');
-    expect(component.importOutcomeText).toBe(
-      'Antwortdaten wurden verarbeitet. Keine technischen Importprobleme gefunden. ' +
-      'Die Kodier- und Auswertungsansicht ist erst vollständig, nachdem die offenen Auto-Coding-Schritte ' +
-      'abgeschlossen wurden.'
-    );
+  it('shows a successful first import even when the first coding run is pending', () => {
+    component.data = { ...data, result: { ...data.result, issues: [] } };
+    fixture.detectChanges();
+    expect(component.importOutcomeTitle).toBe('Import erfolgreich verarbeitet');
+    expect(fixture.nativeElement.textContent).toContain('Antwortdaten wurden verarbeitet.');
+    expect(fixture.nativeElement.querySelector('.freshness-header')).toBeNull();
   });
 
   it('explains response skip mode and exposes skipped unit counts', () => {
@@ -294,105 +247,15 @@ describe('TestResultsUploadResultDialogComponent', () => {
     );
   });
 
-  it('ignores zero-count coding freshness rows', () => {
-    component.data = {
-      resultType: 'responses',
-      manualAppliedResultsOverview: data.manualAppliedResultsOverview,
-      manualAppliedResultsOverviewLoadFailed: data.manualAppliedResultsOverviewLoadFailed,
-      result: {
-        ...data.result,
-        codingFreshness: {
-          workspaceId: 1,
-          currentRevision: 2,
-          items: [
-            {
-              version: 'v1',
-              state: 'PENDING',
-              unitCount: 0,
-              affectedResponseCount: 0
-            }
-          ]
-        }
-      } as never
-    };
-
-    expect(component.codingFreshnessWarnings).toEqual([]);
+  it('shows the coding warning for changed coded results only on a response import', () => {
+    const result = { ...data.result, codingFreshness: { ...data.result.codingFreshness!, hasChangedCodedResults: true } };
+    component.data = { ...data, result };
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.freshness-header')?.textContent).toContain('Bereits kodierte Testergebnisse wurden geändert');
+    component.data = { ...data, result, resultType: 'logs' };
     expect(component.hasCodingFreshnessWarning).toBe(false);
-    expect(component.codingFreshnessDialogTitle).toBe('Kodierstand aktuell');
   });
 
-  it('shows second auto-coding as waiting when manual coding is still open', () => {
-    component.data = {
-      resultType: 'responses',
-      manualAppliedResultsOverview: {
-        totalIncompleteResponses: 671,
-        appliedResponses: 210,
-        remainingResponses: 461,
-        completionPercentage: 31
-      },
-      manualAppliedResultsOverviewLoadFailed: false,
-      result: {
-        ...data.result,
-        codingFreshness: {
-          workspaceId: 1,
-          currentRevision: 2,
-          items: [
-            {
-              version: 'v3',
-              state: 'PENDING',
-              unitCount: 671,
-              affectedResponseCount: 5098
-            }
-          ]
-        }
-      } as never
-    };
-
-    expect(component.hasCodingFreshnessWarning).toBe(true);
-    expect(component.codingFreshnessWarnings).toEqual([]);
-    expect(component.codingFreshnessDisplayWarnings).toHaveLength(1);
-    expect(component.codingFreshnessDialogTitle).toBe('Manuelle Kodierung abschließen');
-    expect(component.codingFreshnessSummaryText).toContain('Auto-Coding 2 ist der nächste Schritt');
-    expect(component.codingFreshnessSummaryText).toContain('461 manuelle Kodierergebnisse offen');
-    expect(component.getCodingFreshnessChipLabel(component.codingFreshnessDisplayWarnings[0])).toBe(
-      'Auto-Coding 2: 671 Aufgabenbearbeitungen wartet'
-    );
-  });
-
-  it('shows second auto-coding as actionable once manual coding is complete', () => {
-    component.data = {
-      resultType: 'responses',
-      manualAppliedResultsOverview: {
-        totalIncompleteResponses: 671,
-        appliedResponses: 671,
-        remainingResponses: 0,
-        completionPercentage: 100
-      },
-      manualAppliedResultsOverviewLoadFailed: false,
-      result: {
-        ...data.result,
-        codingFreshness: {
-          workspaceId: 1,
-          currentRevision: 2,
-          items: [
-            {
-              version: 'v3',
-              state: 'PENDING',
-              unitCount: 671,
-              affectedResponseCount: 5098
-            }
-          ]
-        }
-      } as never
-    };
-
-    expect(component.codingFreshnessWarnings).toHaveLength(1);
-    expect(component.codingFreshnessDialogTitle).toBe('Auto-Coding starten');
-    expect(component.codingFreshnessSummaryText).toBe(
-      '671 Aufgabenbearbeitungen benötigen Auto-Coding 2. ' +
-      'Dabei werden 5098 Antwortwerte berücksichtigt.'
-    );
-  });
   it('cancels queued viewport refreshes when its dialog is destroyed', () => {
     jest.useFakeTimers();
     const viewport = { scrollToIndex: jest.fn(), checkViewportSize: jest.fn() };

@@ -1198,21 +1198,14 @@ describe('TestResultsComponent', () => {
     expect(testPersonCodingService.notifyTestResultsChanged).toHaveBeenCalled();
   });
 
-  it('should ignore stale manual coding status responses after status was cleared', () => {
+  it('should ignore stale coding status responses after status was cleared', () => {
     const codingStatisticsService = TestBed.inject(CodingStatisticsService) as unknown as {
       getCodingFreshness: jest.Mock;
     };
-    const testPersonCodingService = TestBed.inject(TestPersonCodingService) as unknown as {
-      getAppliedResultsOverview: jest.Mock;
-    };
     const codingFreshness$ = new Subject<unknown>();
-    const appliedResults$ = new Subject<unknown>();
 
     codingStatisticsService.getCodingFreshness.mockReturnValue(
       codingFreshness$.asObservable()
-    );
-    testPersonCodingService.getAppliedResultsOverview.mockReturnValue(
-      appliedResults$.asObservable()
     );
     (component as unknown as {
       setAutoRefreshCodingStatus: (enabled: boolean) => void;
@@ -1224,13 +1217,9 @@ describe('TestResultsComponent', () => {
     component.onFlatTableResponseDeleted();
     codingFreshness$.next({ items: [] });
     codingFreshness$.complete();
-    appliedResults$.next({ appliedResponses: 5 });
-    appliedResults$.complete();
 
     expect(component.codingFreshnessSummary()).toBeNull();
-    expect(component.manualAppliedResultsOverview()).toBeNull();
     expect(component.isLoadingCodingFreshnessStatus()).toBe(false);
-    expect(component.isLoadingManualAppliedResultsOverview()).toBe(false);
   });
 
   it('should keep the last workspace overview while a reload has no result yet', () => {
@@ -1528,23 +1517,37 @@ describe('TestResultsComponent', () => {
     expect(dialog.open.mock.calls.some(([type]) => type === TestResultsUploadResultDialogComponent)).toBe(false);
   });
 
-  it('should ignore zero-count coding freshness rows in the overview banner', () => {
-    statisticsFacade().acceptImportedFreshness({
-      workspaceId: 1,
-      currentRevision: 2,
-      items: [
-        {
-          version: 'v1',
-          state: 'PENDING',
-          unitCount: 0,
-          affectedResponseCount: 0
-        }
-      ]
+  it('shows the coding overview link only when changed coded results need review', () => {
+    const statistics = statisticsFacade();
+    statistics.acceptWorkspaceOverview({
+      testPersons: 1,
+      testGroups: 1,
+      uniqueBooklets: 1,
+      uniqueUnits: 1,
+      uniqueResponses: 2,
+      responseStatusCounts: {},
+      sessionBrowserCounts: {},
+      sessionOsCounts: {},
+      sessionScreenCounts: {}
     });
-
-    expect(component.codingFreshnessWarnings()).toEqual([]);
-    expect(component.hasCodingFreshnessWarning()).toBe(false);
-    expect(component.codingFreshnessBannerTitle).toBe('Kodierstand aktuell');
+    const summary = {
+      workspaceId: 1,
+      currentRevision: 1,
+      items: [{
+        version: 'v1' as const, state: 'PENDING' as const, unitCount: 1, affectedResponseCount: 2
+      }]
+    };
+    statistics.acceptImportedFreshness(summary);
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    expect(page.querySelector('.coding-freshness-banner')).toBeNull();
+    expect(page.textContent).not.toContain('Zur Kodierübersicht');
+    statistics.acceptImportedFreshness({ ...summary, hasChangedCodedResults: true });
+    fixture.detectChanges();
+    expect(page.querySelector('.coding-freshness-banner')?.textContent).toContain('Bereits kodierte Testergebnisse wurden geändert');
+    const link = page.querySelector('.coding-freshness-banner a');
+    expect(link?.textContent?.trim()).toBe('Zur Kodierübersicht');
+    expect(link?.getAttribute('href')).toContain('coding/management');
   });
 
   it('shows an import result even when all post-import overview requests never respond', async () => {
@@ -1577,173 +1580,12 @@ describe('TestResultsComponent', () => {
       expect(progressClose).toHaveBeenCalled();
       const resultCall = dialog.open.mock.calls.find(([type]) => type === TestResultsUploadResultDialogComponent);
       expect(resultCall?.[1].data.result).toMatchObject({ overviewPending: true });
-      expect(resultCall?.[1].data.manualAppliedResultsOverviewLoadFailed).toBe(true);
+      expect(coding.getAppliedResultsOverview).not.toHaveBeenCalled();
     } finally {
       jest.useRealTimers();
     }
   });
 
-  it('should show second auto-coding as waiting while manual coding results are still open', () => {
-    statisticsFacade().acceptImportedFreshness({
-      workspaceId: 1,
-      currentRevision: 2,
-      items: [
-        {
-          version: 'v3',
-          state: 'PENDING',
-          unitCount: 671,
-          affectedResponseCount: 5098
-        }
-      ]
-    });
-    statisticsFacade().acceptImportedManualOverview({
-      overview: {
-        totalIncompleteResponses: 671,
-        appliedResponses: 210,
-        remainingResponses: 461,
-        completionPercentage: 31,
-        rawTotalIncompleteResponses: 5098,
-        rawAppliedResponses: 4637,
-        rawCompletionPercentage: 91,
-        aggregationActive: false,
-        aggregationThreshold: null,
-        aggregatedDuplicateCases: 0
-      },
-      loadFailed: statisticsFacade().manualAppliedResultsOverviewLoadFailed()
-    });
-
-    expect(component.hasCodingFreshnessWarning()).toBe(true);
-    expect(component.codingFreshnessWarnings()).toEqual([]);
-    expect(component.codingFreshnessDisplayWarnings()).toHaveLength(1);
-    expect(component.codingFreshnessBannerTitle).toBe('Manuelle Kodierung abschließen');
-    expect(component.codingFreshnessSummaryText).toContain('Auto-Coding 2 ist der nächste Schritt');
-    expect(component.codingFreshnessSummaryText).toContain('461 manuelle Kodierergebnisse offen');
-    expect(component.getCodingFreshnessChipLabel(component.codingFreshnessDisplayWarnings()[0])).toBe(
-      'Auto-Coding 2: 671 Aufgabenbearbeitungen wartet'
-    );
-    expect(component.codingFreshnessActionLabel()).toBe('Manuelle Kodierung öffnen');
-  });
-
-  it('should hide second auto-coding while the manual coding status is still loading', () => {
-    statisticsFacade().acceptImportedFreshness({
-      workspaceId: 1,
-      currentRevision: 2,
-      items: [
-        {
-          version: 'v3',
-          state: 'PENDING',
-          unitCount: 671,
-          affectedResponseCount: 5098
-        }
-      ]
-    });
-    statisticsFacade().acceptImportedManualOverview({
-      overview: {
-        totalIncompleteResponses: 671,
-        appliedResponses: 671,
-        remainingResponses: 0,
-        completionPercentage: 100,
-        rawTotalIncompleteResponses: 5098,
-        rawAppliedResponses: 5098,
-        rawCompletionPercentage: 100,
-        aggregationActive: false,
-        aggregationThreshold: null,
-        aggregatedDuplicateCases: 0
-      },
-      loadFailed: statisticsFacade().manualAppliedResultsOverviewLoadFailed()
-    });
-    statisticsFacade().acceptImportedManualOverview({ overview: statisticsFacade().manualAppliedResultsOverview(), loadFailed: false });
-    jest.spyOn(TestBed.inject(TestPersonCodingService), 'getAppliedResultsOverview').mockReturnValueOnce(new Subject<never>());
-    statisticsFacade().loadCodingFreshnessStatus();
-
-    expect(component.hasCodingFreshnessWarning()).toBe(false);
-    expect(component.codingFreshnessWarnings()).toEqual([]);
-    expect(component.codingFreshnessDisplayWarnings()).toEqual([]);
-  });
-
-  it('should show second auto-coding as actionable once manual coding is complete', () => {
-    statisticsFacade().acceptImportedFreshness({
-      workspaceId: 1,
-      currentRevision: 2,
-      items: [
-        {
-          version: 'v3',
-          state: 'PENDING',
-          unitCount: 671,
-          affectedResponseCount: 5098
-        }
-      ]
-    });
-    statisticsFacade().acceptImportedManualOverview({
-      overview: {
-        totalIncompleteResponses: 671,
-        appliedResponses: 671,
-        remainingResponses: 0,
-        completionPercentage: 100,
-        rawTotalIncompleteResponses: 5098,
-        rawAppliedResponses: 5098,
-        rawCompletionPercentage: 100,
-        aggregationActive: false,
-        aggregationThreshold: null,
-        aggregatedDuplicateCases: 0
-      },
-      loadFailed: statisticsFacade().manualAppliedResultsOverviewLoadFailed()
-    });
-
-    expect(component.codingFreshnessWarnings()).toHaveLength(1);
-    expect(component.codingFreshnessBannerTitle).toBe('Auto-Coding starten');
-    expect(component.codingFreshnessSummaryText).toBe(
-      '671 Aufgabenbearbeitungen benötigen Auto-Coding 2. ' +
-      'Dabei werden 5098 Antwortwerte berücksichtigt.'
-    );
-    expect(component.codingFreshnessActionLabel()).toBe('Auto-Coding öffnen');
-  });
-
-  it('should keep earlier auto-coding warnings actionable while second auto-coding waits', () => {
-    statisticsFacade().acceptImportedFreshness({
-      workspaceId: 1,
-      currentRevision: 2,
-      items: [
-        {
-          version: 'v1',
-          state: 'PENDING',
-          unitCount: 10,
-          affectedResponseCount: 50
-        },
-        {
-          version: 'v3',
-          state: 'PENDING',
-          unitCount: 671,
-          affectedResponseCount: 5098
-        }
-      ]
-    });
-    statisticsFacade().acceptImportedManualOverview({
-      overview: {
-        totalIncompleteResponses: 671,
-        appliedResponses: 210,
-        remainingResponses: 461,
-        completionPercentage: 31,
-        rawTotalIncompleteResponses: 5098,
-        rawAppliedResponses: 4637,
-        rawCompletionPercentage: 91,
-        aggregationActive: false,
-        aggregationThreshold: null,
-        aggregatedDuplicateCases: 0
-      },
-      loadFailed: statisticsFacade().manualAppliedResultsOverviewLoadFailed()
-    });
-
-    expect(component.codingFreshnessWarnings()).toEqual([
-      expect.objectContaining({ version: 'v1' })
-    ]);
-    expect(component.codingFreshnessBannerTitle).toBe('Auto-Coding starten');
-    expect(component.codingFreshnessSummaryText).toBe(
-      '10 Aufgabenbearbeitungen benötigen Auto-Coding 1. ' +
-      'Dabei werden 50 Antwortwerte berücksichtigt.'
-    );
-    expect(component.codingFreshnessActionLabel()).toBe('Auto-Coding öffnen');
-  });
   it.each(['booklet', 'unit'].flatMap(kind => ['destroy', 'workspace'].flatMap(end => ['success', 'error'].map(outcome => ({ kind, end, outcome })))))('ignores delayed $kind $outcome after $end', async ({ kind, end, outcome }) => {
     const response = new Subject<unknown>();
     const files = TestBed.inject(FileService) as unknown as { getBookletInfo: jest.Mock; getUnitInfo: jest.Mock };

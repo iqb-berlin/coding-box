@@ -26,29 +26,16 @@ import { NewUnitResponseBatch, ResponseInsertEntry, toResponseEntry } from './ne
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { JournalService, RecordAuditJournalEventInput } from '../shared/journal.service';
 import { matchLogPersons, UnitLogImportBatch } from './unit-log-import-batch';
+import {
+  TestResultsMutationSummary, ResponseProcessingResult, createMutationSummary, mergeMutationSummary, recordUnitResponseChanges
+} from './response-import-mutations';
+import { ReplacedCoding, UnitCodingPresence } from '../coding/coding-freshness.types';
+import { codingPresenceSql } from '../coding/coding-freshness.util';
+
+export type { TestResultsMutationSummary } from './response-import-mutations';
 
 export type TestResultsImportAuditContext = Pick<RecordAuditJournalEventInput,
 'workspaceId' | 'actorUserId' | 'actorType' | 'jobId' | 'correlationId'> & { source: 'upload' | 'testcenter' };
-
-export interface TestResultsMutationSummary {
-  addedUnitIds: number[];
-  changedUnitIds: number[];
-  skippedExistingUnitIds?: number[];
-  addedResponseIds?: number[];
-  addedResponseCount: number;
-  changedResponseCount: number;
-  savedResponseCount?: number;
-  deletedResponseCount?: number;
-  skippedExistingResponseCount?: number;
-}
-
-type ResponseProcessingResult = {
-  success: boolean;
-  saved: number;
-  skipped: number;
-  deleted: number;
-  addedResponseIds: number[];
-};
 
 /**
  * PersonPersistenceService
@@ -208,7 +195,7 @@ export class PersonPersistenceService {
     if (audit) {
       return this.processAuditedPersonBooklets(personList, workspace_id, overwriteMode, scope, issues, audit);
     }
-    const mutationSummary = this.createMutationSummary();
+    const mutationSummary = createMutationSummary();
     try {
       if (!Array.isArray(personList) || personList.length === 0) {
         this.logger.warn('Person list is empty or invalid');
@@ -285,7 +272,7 @@ export class PersonPersistenceService {
 
           try {
             const bookletSummary = await this.processBookletWithTransaction(booklet, person, overwriteMode, issues);
-            this.mergeMutationSummary(mutationSummary, bookletSummary);
+            mergeMutationSummary(mutationSummary, bookletSummary);
             totalBookletsProcessed += 1;
           } catch (bookletError) {
             if (this.importTransaction) throw bookletError;
@@ -349,7 +336,7 @@ export class PersonPersistenceService {
     overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
     issues: TestResultsUploadIssueDto[] = []
   ): Promise<TestResultsMutationSummary> {
-    const mutationSummary = this.createMutationSummary();
+    const mutationSummary = createMutationSummary();
     const bookletInfo = await this.resolveBookletInfo(booklet.id);
 
     const existingBooklet = await this.bookletRepository.findOne({
@@ -390,7 +377,7 @@ export class PersonPersistenceService {
             try {
               const persistUnit = async (manager: EntityManager) => {
                 if (!this.importTransaction) await manager.query("SET LOCAL statement_timeout = '120s'");
-                const summary = this.createMutationSummary();
+                const summary = createMutationSummary();
                 const unitRepository = manager.getRepository(Unit);
                 const existingUnit = await unitRepository.findOne({
                   where: { alias: unit.alias, name: unit.id, bookletid: targetBooklet.id }
@@ -420,23 +407,7 @@ export class PersonPersistenceService {
                   ]);
                   const responseResult = await this.processSubforms(unit, targetUnit, overwriteMode, manager, isNewUnit);
                   if (!responseResult.success) throw new Error('Antworten konnten nicht gespeichert werden.');
-                  summary.savedResponseCount = responseResult.saved;
-                  summary.deletedResponseCount = responseResult.deleted;
-                  summary.skippedExistingResponseCount = responseResult.skipped;
-                  if (isNewUnit) {
-                    summary.addedUnitIds.push(targetUnit.id);
-                    summary.addedResponseCount += responseResult.saved;
-                  } else if (overwriteMode === 'merge' && responseResult.saved > 0) {
-                    summary.addedResponseIds?.push(...responseResult.addedResponseIds);
-                  } else if (
-                    responseResult.saved > 0 ||
-                    responseResult.deleted > 0 ||
-                    overwriteMode === 'replace'
-                  ) {
-                    summary.changedUnitIds.push(targetUnit.id);
-                    summary.changedResponseCount +=
-                      responseResult.saved + responseResult.deleted;
-                  }
+                  recordUnitResponseChanges(summary, targetUnit.id, isNewUnit, responseResult);
                 }
                 return summary;
               };
@@ -445,7 +416,7 @@ export class PersonPersistenceService {
               const unitSummary = this.importTransaction ?
                 await persistUnit(this.unitRepository.manager) :
                 await this.unitRepository.manager.transaction(persistUnit);
-              this.mergeMutationSummary(mutationSummary, unitSummary);
+              mergeMutationSummary(mutationSummary, unitSummary);
             } catch (unitError) {
               if (this.importTransaction) throw unitError;
               const msg = `Failed to process unit ${unit.id} in booklet ${booklet.id} for person ${person.id}: ${getErrorMessage(unitError)}`;
@@ -627,6 +598,7 @@ export class PersonPersistenceService {
       let totalResponsesSkipped = 0;
       let totalResponsesDeleted = 0;
       const addedResponseIds: number[] = [];
+      const replacedVersions = new Set<ReplacedCoding['version']>();
       const writtenSubforms = new Set<string>();
       // New units are undone by unit ID. Existing units still need individual response IDs.
       const buffer = this.newResponses?.forUnit(isNewUnit, subforms);
@@ -639,6 +611,7 @@ export class PersonPersistenceService {
         const variables = Array.from(new Set(responseEntries.map(r => r.variableid)));
 
         if (couldContainResponses && overwriteMode === 'replace') {
+          const versions = ['v1', 'v2', 'v3'] as const;
           const deleteResult = await repository
             .createQueryBuilder()
             .delete()
@@ -646,7 +619,11 @@ export class PersonPersistenceService {
             .where('unitid = :unitid', { unitid: savedUnit.id })
             .andWhere('subform = :subform', { subform: subform.id })
             .andWhere('variableid IN (:...variables)', { variables })
+            .returning(versions.map(version => `(${codingPresenceSql(version)}) AS ${version}`).join(', '))
             .execute();
+          const removed = deleteResult.raw as UnitCodingPresence[];
+          versions.filter(version => removed.some(row => row[version]))
+            .forEach(version => replacedVersions.add(version));
           totalResponsesDeleted += deleteResult.affected || 0;
         }
 
@@ -682,6 +659,7 @@ export class PersonPersistenceService {
         saved: totalResponsesSaved,
         skipped: totalResponsesSkipped,
         deleted: totalResponsesDeleted,
+        replacedCoding: Array.from(replacedVersions, version => ({ unitId: savedUnit.id, version })),
         addedResponseIds: Array.from(new Set(addedResponseIds))
       };
     } catch (error) {
@@ -770,39 +748,6 @@ export class PersonPersistenceService {
 
   private responseEntryKey(entry: Pick<ResponseEntity, 'unitid' | 'variableid' | 'subform'>): string {
     return `${Number(entry.unitid)}@@${entry.variableid}@@${entry.subform || ''}`;
-  }
-
-  private createMutationSummary(): TestResultsMutationSummary {
-    return {
-      addedUnitIds: [],
-      changedUnitIds: [],
-      skippedExistingUnitIds: [],
-      addedResponseIds: [],
-      addedResponseCount: 0,
-      changedResponseCount: 0,
-      savedResponseCount: 0,
-      deletedResponseCount: 0,
-      skippedExistingResponseCount: 0
-    };
-  }
-
-  private mergeMutationSummary(
-    target: TestResultsMutationSummary,
-    source: TestResultsMutationSummary
-  ): void {
-    target.addedUnitIds.push(...source.addedUnitIds);
-    target.changedUnitIds.push(...source.changedUnitIds);
-    target.skippedExistingUnitIds?.push(...(source.skippedExistingUnitIds || []));
-    target.addedResponseIds?.push(...(source.addedResponseIds || []));
-    target.addedResponseCount += source.addedResponseCount;
-    target.changedResponseCount += source.changedResponseCount;
-    target.savedResponseCount =
-      (target.savedResponseCount || 0) + (source.savedResponseCount || 0);
-    target.deletedResponseCount =
-      (target.deletedResponseCount || 0) + (source.deletedResponseCount || 0);
-    target.skippedExistingResponseCount =
-      (target.skippedExistingResponseCount || 0) +
-      (source.skippedExistingResponseCount || 0);
   }
 
   private dedupeMutationSummaryUnitIds(summary: TestResultsMutationSummary): void {

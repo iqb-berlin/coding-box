@@ -12,41 +12,17 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatOptionModule } from '@angular/material/core';
 import { FormsModule } from '@angular/forms';
-import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { TranslateModule } from '@ngx-translate/core';
 import { CdkVirtualScrollViewport, ScrollingModule } from '@angular/cdk/scrolling';
 import { finalize, type Observable } from 'rxjs';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestResultsUploadIssueDto, TestResultsUploadResultDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { buildCsv, downloadCsvFile } from '../validation-dialog/shared/validation-export.util';
-import {
-  CodingFreshnessState,
-  CodingFreshnessSummaryItemDto,
-  CodingFreshnessVersion
-} from '../../../../../../../api-dto/coding/coding-freshness.dto';
-import {
-  CODING_FRESHNESS_TASK_RESULT_HELP_KEY,
-  getCodingFreshnessAffectedResponseCount,
-  getCodingFreshnessAffectedTaskResultCount,
-  getCodingFreshnessAttentionTitle,
-  getCodingFreshnessChipLabel,
-  getCodingFreshnessManualReviewGuidanceText,
-  getCodingFreshnessStateLabel,
-  getCodingFreshnessSummaryText,
-  getCodingFreshnessVersionLabel,
-  formatCodingFreshnessTaskResultCount,
-  getSecondAutocodingFreshnessWarnings,
-  isCodingFreshnessOpenWarning,
-  isSecondAutocodingWaitingForManualCoding,
-  ManualCodingCompletionOverview,
-  SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS
-} from '../../../shared/utils/coding-freshness-text.util';
 import type { UploadCodingContext } from '../../services/test-results-upload-coding-context';
 
 export type TestResultsUploadResultDialogData = {
   resultType: 'logs' | 'responses';
   result: TestResultsUploadResultDto;
-  manualAppliedResultsOverview: ManualCodingCompletionOverview | null;
-  manualAppliedResultsOverviewLoadFailed: boolean;
   reloadCodingContext?: () => Observable<UploadCodingContext>;
 };
 
@@ -79,7 +55,6 @@ export class TestResultsUploadResultDialogComponent implements OnDestroy {
   private readonly uiTranslate = injectUiTranslator();
 
   private dialogRef = inject<MatDialogRef<TestResultsUploadResultDialogComponent>>(MatDialogRef);
-  private translateService = inject(TranslateService);
   data = inject<TestResultsUploadResultDialogData>(MAT_DIALOG_DATA);
 
   private readonly destroyRef = inject(DestroyRef);
@@ -97,13 +72,6 @@ export class TestResultsUploadResultDialogComponent implements OnDestroy {
       takeUntilDestroyed(this.destroyRef),
       finalize(() => this.isReloadingCodingContext.set(false))
     ).subscribe(context => this.reloadedCodingContext.set(context));
-  }
-
-  private get manualOverview() {
-    return this.reloadedCodingContext()?.manualOverview ?? {
-      overview: this.data.manualAppliedResultsOverview,
-      loadFailed: this.data.manualAppliedResultsOverviewLoadFailed
-    };
   }
 
   private readonly viewportRefreshTimers = new Set<number>();
@@ -238,25 +206,17 @@ export class TestResultsUploadResultDialogComponent implements OnDestroy {
       return this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-refreshing');
     }
 
-    if (this.issues.length > 0 && this.hasCodingFreshnessWarning) {
-      return this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-issues-and-coding');
-    }
-
     if (this.issues.length > 0) {
       return this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-issues');
     }
 
-    return this.hasCodingFreshnessWarning ?
-      this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-coding-pending') :
-      this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-success');
+    return this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-success');
   }
 
   get importOutcomeText(): string {
     if (this.result.overviewPending) {
-      return this.appendCodingCompletenessNote(
-        this.result.overviewMessage ||
-        this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-overview-pending')
-      );
+      return this.result.overviewMessage ||
+        this.uiTranslate('ui-text.test-results-upload-result-dialog.processed-overview-pending');
     }
 
     if (this.issues.length > 0) {
@@ -265,26 +225,18 @@ export class TestResultsUploadResultDialogComponent implements OnDestroy {
         this.uiTranslate('ui-text.test-results-upload-result-dialog.issue-singular'),
         this.uiTranslate('ui-text.test-results-upload-result-dialog.issue-plural')
       );
-      return this.appendCodingCompletenessNote(
-        this.uiTranslate('ui-text.test-results-upload-result-dialog.check-issues-hint', { issueCount: issueCount })
-      );
+      return this.uiTranslate('ui-text.test-results-upload-result-dialog.check-issues-hint', { issueCount: issueCount });
     }
 
     if (this.result.importedResponses && this.result.importedLogs) {
-      return this.appendCodingCompletenessNote(
-        this.uiTranslate('ui-text.test-results-upload-result-dialog.responses-and-logs-success')
-      );
+      return this.uiTranslate('ui-text.test-results-upload-result-dialog.responses-and-logs-success');
     }
 
     if (this.result.importedLogs) {
-      return this.appendCodingCompletenessNote(
-        this.uiTranslate('ui-text.test-results-upload-result-dialog.logs-success')
-      );
+      return this.uiTranslate('ui-text.test-results-upload-result-dialog.logs-success');
     }
 
-    return this.appendCodingCompletenessNote(
-      this.uiTranslate('ui-text.test-results-upload-result-dialog.responses-success')
-    );
+    return this.uiTranslate('ui-text.test-results-upload-result-dialog.responses-success');
   }
 
   get importOutcomeMetrics(): ImportOutcomeMetric[] {
@@ -381,133 +333,9 @@ export class TestResultsUploadResultDialogComponent implements OnDestroy {
       (delta.uniqueResponses || 0) === 0;
   }
 
-  private get allCodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    const freshness = this.reloadedCodingContext()?.codingFreshness ?? this.result.codingFreshness;
-    return (freshness?.items || [])
-      .filter(isCodingFreshnessOpenWarning)
-      .sort((a, b) => a.version.localeCompare(b.version) || a.state.localeCompare(b.state));
-  }
-
-  get codingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return this.allCodingFreshnessWarnings
-      .filter(item => !(item.version === 'v3' && this.isSecondAutocodingWaitingForManualCoding));
-  }
-
   get hasCodingFreshnessWarning(): boolean {
-    return this.codingFreshnessWarnings.length > 0 ||
-      this.shouldShowSecondAutocodingWaitingState;
-  }
-
-  get codingFreshnessDisplayWarnings(): CodingFreshnessSummaryItemDto[] {
-    if (this.codingFreshnessWarnings.length > 0) {
-      return this.codingFreshnessWarnings;
-    }
-
-    if (this.shouldShowSecondAutocodingWaitingState) {
-      return this.secondAutocodingFreshnessWarnings;
-    }
-
-    return [];
-  }
-
-  get codingFreshnessAffectedUnitVersions(): number {
-    return getCodingFreshnessAffectedTaskResultCount(this.codingFreshnessWarnings);
-  }
-
-  get codingFreshnessAffectedResponses(): number {
-    return getCodingFreshnessAffectedResponseCount(this.codingFreshnessWarnings);
-  }
-
-  get codingFreshnessSummaryText(): string {
-    if (this.shouldShowSecondAutocodingWaitingState) {
-      return this.getSecondAutocodingWaitingSummaryText();
-    }
-
-    return getCodingFreshnessSummaryText(this.uiTranslate, this.codingFreshnessWarnings);
-  }
-
-  get codingFreshnessDialogTitle(): string {
-    if (this.shouldShowSecondAutocodingWaitingState) {
-      return this.translateService.instant(SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS.title);
-    }
-
-    return getCodingFreshnessAttentionTitle(this.uiTranslate, this.codingFreshnessWarnings);
-  }
-
-  protected get codingFreshnessExplanationText(): string {
-    if (this.shouldShowSecondAutocodingWaitingState) {
-      return this.translateService.instant(
-        SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS.help,
-        { taskResultHelp: this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY) }
-      );
-    }
-
-    const guidanceText = getCodingFreshnessManualReviewGuidanceText(this.uiTranslate,
-      this.codingFreshnessWarnings
-    );
-    if (guidanceText) {
-      return `${guidanceText} ${this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY)}`;
-    }
-
-    return this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY);
-  }
-
-  getVersionLabel(version: CodingFreshnessVersion): string {
-    return getCodingFreshnessVersionLabel(this.uiTranslate, version);
-  }
-
-  getFreshnessStateLabel(state: CodingFreshnessState): string {
-    return getCodingFreshnessStateLabel(this.uiTranslate, state);
-  }
-
-  getCodingFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string {
-    if (item.version === 'v3' && this.isSecondAutocodingWaitingForManualCoding) {
-      return this.translateService.instant(
-        SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS.chip,
-        {
-          version: getCodingFreshnessVersionLabel(this.uiTranslate, item.version),
-          count: formatCodingFreshnessTaskResultCount(this.uiTranslate, item.unitCount)
-        }
-      );
-    }
-
-    return getCodingFreshnessChipLabel(this.uiTranslate, item);
-  }
-
-  private get secondAutocodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return getSecondAutocodingFreshnessWarnings(this.allCodingFreshnessWarnings);
-  }
-
-  private get isSecondAutocodingWaitingForManualCoding(): boolean {
-    return isSecondAutocodingWaitingForManualCoding(
-      this.allCodingFreshnessWarnings,
-      this.manualOverview.overview,
-      this.manualOverview.loadFailed
-    );
-  }
-
-  private get shouldShowSecondAutocodingWaitingState(): boolean {
-    return this.isSecondAutocodingWaitingForManualCoding &&
-      this.codingFreshnessWarnings.length === 0;
-  }
-
-  private getSecondAutocodingWaitingSummaryText(): string {
-    if (this.manualOverview.loadFailed) {
-      return this.translateService.instant(SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS.loadFailed);
-    }
-
-    const remaining = this.manualOverview.overview?.remainingResponses || 0;
-    const remainingText = remaining > 0 ?
-      this.translateService.instant(
-        SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS.remaining,
-        { count: remaining }
-      ) :
-      '';
-
-    return this.translateService.instant(
-      SECOND_AUTOCODING_WAITING_TRANSLATION_KEYS.summary,
-      { remaining: remainingText }
-    );
+    const freshness = this.reloadedCodingContext()?.codingFreshness ?? this.result.codingFreshness;
+    return this.data.resultType === 'responses' && freshness?.hasChangedCodedResults === true;
   }
 
   getCategoryLabel(category: string): string {
@@ -721,14 +549,5 @@ export class TestResultsUploadResultDialogComponent implements OnDestroy {
   private formatCount(count: number, singular: string, plural: string): string {
     const safeCount = Number.isFinite(Number(count)) ? Number(count) : 0;
     return `${safeCount} ${safeCount === 1 ? singular : plural}`;
-  }
-
-  private appendCodingCompletenessNote(text: string): string {
-    if (!this.hasCodingFreshnessWarning) {
-      return text;
-    }
-
-    return this.uiTranslate('ui-text.test-results-upload-result-dialog.coding-incomplete-prefix', { text: text }) +
-      this.uiTranslate('ui-text.test-results-upload-result-dialog.coding-incomplete-suffix');
   }
 }

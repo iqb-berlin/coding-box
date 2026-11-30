@@ -94,6 +94,7 @@ describe('CodingFreshnessService', () => {
     await expect(service.getSummary(1)).resolves.toEqual({
       workspaceId: 1,
       currentRevision: 7,
+      hasChangedCodedResults: false,
       items: [
         {
           version: 'v1',
@@ -337,7 +338,7 @@ describe('CodingFreshnessService', () => {
         {
           unitId: 10,
           v1: true,
-          v2: false,
+          v2: true,
           v3: false
         }
       ])
@@ -512,7 +513,7 @@ describe('CodingFreshnessService', () => {
         {
           unitId: 10,
           v1: true,
-          v2: false,
+          v2: true,
           v3: false
         }
       ])
@@ -1258,6 +1259,7 @@ describe('CodingFreshnessService', () => {
         }),
         expect.objectContaining({
           unit_id: 20,
+          state: 'CURRENT',
           affected_response_count: 0
         })
       ]),

@@ -5,7 +5,7 @@
 
 <div mat-dialog-content class="upload-result-content">
   <div class="summary-container">
-    @if (result.importSummary) {
+    @if (result.importSummary || (!result.overviewPending && (result.importedResponses || result.importedLogs))) {
     <div class="section import-outcome-section" [class.has-issues]="issues.length > 0">
       <div class="outcome-header">
         <mat-icon>{{ issues.length > 0 ? 'info' : 'check_circle' }}</mat-icon>
@@ -14,7 +14,7 @@
           <div class="note-text">{{ importOutcomeText }}</div>
         </div>
       </div>
-      @if (importOutcomeMetrics.length > 0) {
+      @if (result.importSummary && importOutcomeMetrics.length > 0) {
       <div class="outcome-metrics">
         @for (metric of importOutcomeMetrics; track metric.label) {
         <span class="metric-chip">
@@ -51,24 +51,9 @@
     </div>
     }
     @if (hasCodingFreshnessWarning) {
-    <div class="section coding-freshness-section">
-      <div class="freshness-header">
-        <mat-icon>warning</mat-icon>
-        <div>
-          <div class="section-title">{{ codingFreshnessDialogTitle }}</div>
-          <div class="warning-text">
-            <div>{{ codingFreshnessSummaryText }}</div>
-            <div class="freshness-explanation">{{ codingFreshnessExplanationText }}</div>
-          </div>
-        </div>
-      </div>
-      <div class="freshness-chip-row">
-        @for (item of codingFreshnessDisplayWarnings; track item.version + item.state) {
-        <span class="freshness-chip">
-          {{ getCodingFreshnessChipLabel(item) }}
-        </span>
-        }
-      </div>
+    <div class="section warning-section freshness-header" role="status">
+      <mat-icon aria-hidden="true">warning</mat-icon>
+      <span>{{ 'ui-text.test-results-summary.coded-results-changed' | translate }}</span>
     </div>
     }
     @if (result.importSummary) {

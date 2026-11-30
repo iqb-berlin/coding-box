@@ -527,12 +527,9 @@ describe('TestResultsUploadStateService', () => {
 
       expect(fileServiceMock.getUploadJobStatus).toHaveBeenCalledTimes(2);
       expect(testPersonCodingServiceMock.getCodingFreshness).toHaveBeenCalledWith(1, { reportErrors: true });
+      expect(testPersonCodingServiceMock.getAppliedResultsOverview).not.toHaveBeenCalled();
       expect(dialogMock.open).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         data: expect.objectContaining({
-          manualAppliedResultsOverview: expect.objectContaining({
-            remainingResponses: 0
-          }),
-          manualAppliedResultsOverviewLoadFailed: false,
           result: expect.objectContaining({
             overviewPending: false,
             expected: expect.objectContaining({

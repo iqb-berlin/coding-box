@@ -92,7 +92,7 @@ describe('test-results feature request and polling lifetimes', () => {
   it('exposes feature state through read-only signals', () => {
     for (const state of [
       host.statistics.overview, host.statistics.isLoadingOverview,
-      host.statistics.codingFreshnessSummary, host.statistics.manualAppliedResultsOverview,
+      host.statistics.codingFreshnessSummary,
       host.exports.isExporting, host.exports.exportJobProgress,
       host.deletion.activeDeleteTask, host.deletion.deleteProgress
     ]) {

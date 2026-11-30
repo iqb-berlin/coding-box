@@ -191,7 +191,18 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     const extra = await responseRepository.findOneByOrFail({ unitid, variableid: 'extra' });
     expect(merge.addedResponseIds).toEqual([extra.id]);
     expect(merge.skippedExistingResponseCount).toBe(1);
-    expect((await write('replace')).deletedResponseCount).toBe(2);
+    expect(extra).toMatchObject({ code_v1: null, score_v1: null });
+    await responseRepository.update(extra.id, { code_v1: 0, score_v1: 0 });
+    const previousResponses = unit.subforms[0].responses;
+    unit.subforms[0].responses = [{ id: 'new-variable', status: 'VALUE_CHANGED', value: 'new' }];
+    const added = await write('replace');
+    expect(added.changedUnitIds).toEqual([]);
+    expect(added.addedResponseIds).toEqual([(await responseRepository.findOneByOrFail({ unitid, variableid: 'new-variable' })).id]);
+    unit.subforms[0].responses = previousResponses;
+    expect(await write('replace')).toMatchObject({
+      deletedResponseCount: 2,
+      replacedCoding: [{ unitId: unitid, version: 'v1' }]
+    });
     expect((await responseRepository.findOneByOrFail({ unitid, variableid: 'V0' })).value).toBe('updated');
     expect((await dataSource.getRepository(UnitLastState).findOneByOrFail({ unitid })).value).toBe('initial');
     const writeLogs = (overwrite: boolean) => service.processPersonLogs([person], [], [], overwrite, audit);

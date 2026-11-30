@@ -3,13 +3,13 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
-  catchError, finalize, firstValueFrom, forkJoin, of, Subscription, timeout
+  catchError, finalize, firstValueFrom, of, Subscription, timeout
 } from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestResultService, TestResultsOverviewResponse, LogAnomalyDashboardSummary } from '../../../shared/services/test-result/test-result.service';
 import { CodingStatisticsService } from '../../../coding/services/coding-statistics.service';
-import { TestPersonCodingService, AppliedResultsOverview } from '../../../coding/services/test-person-coding.service';
+import { TestPersonCodingService } from '../../../coding/services/test-person-coding.service';
 import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { CodingFreshnessSummaryDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 
@@ -51,20 +51,8 @@ export class TestResultsStatisticsFacade {
   private readonly codingFreshnessSummaryState = signal<CodingFreshnessSummaryDto | null>(null);
   readonly codingFreshnessSummary = this.codingFreshnessSummaryState.asReadonly();
 
-  private readonly manualAppliedResultsOverviewState = signal<AppliedResultsOverview | null>(null);
-  readonly manualAppliedResultsOverview = this.manualAppliedResultsOverviewState.asReadonly();
-
-  private readonly manualAppliedResultsOverviewLoadFailedState = signal<boolean>(false);
-  readonly manualAppliedResultsOverviewLoadFailed = this.manualAppliedResultsOverviewLoadFailedState.asReadonly();
-
-  private readonly isLoadingManualAppliedResultsOverviewState = signal<boolean>(false);
-  readonly isLoadingManualAppliedResultsOverview = this.isLoadingManualAppliedResultsOverviewState.asReadonly();
-
   private readonly autoRefreshCodingStatusState = signal<boolean>(true);
   readonly autoRefreshCodingStatus = this.autoRefreshCodingStatusState.asReadonly();
-
-  private readonly codingFreshnessStatusCheckedState = signal<boolean>(false);
-  readonly codingFreshnessStatusChecked = this.codingFreshnessStatusCheckedState.asReadonly();
 
   private readonly isLoadingCodingFreshnessStatusState = signal<boolean>(false);
   readonly isLoadingCodingFreshnessStatus = this.isLoadingCodingFreshnessStatusState.asReadonly();
@@ -81,11 +69,6 @@ export class TestResultsStatisticsFacade {
 
   acceptImportedFreshness(summary: CodingFreshnessSummaryDto): void {
     this.codingFreshnessSummaryState.set(summary);
-  }
-
-  acceptImportedManualOverview(result: { overview: AppliedResultsOverview | null; loadFailed: boolean }): void {
-    this.manualAppliedResultsOverviewState.set(result.overview);
-    this.manualAppliedResultsOverviewLoadFailedState.set(result.loadFailed);
   }
 
   loadWorkspaceOverview(): void {
@@ -163,11 +146,7 @@ export class TestResultsStatisticsFacade {
     this.freshnessRequest?.unsubscribe();
     this.codingFreshnessStatusRequestGeneration += 1;
     this.codingFreshnessSummaryState.set(null);
-    this.manualAppliedResultsOverviewState.set(null);
-    this.manualAppliedResultsOverviewLoadFailedState.set(false);
-    this.isLoadingManualAppliedResultsOverviewState.set(false);
     this.isLoadingCodingFreshnessStatusState.set(false);
-    this.codingFreshnessStatusCheckedState.set(false);
   }
 
   setShowTestResultsLogAnomalies(enabled: boolean): void {
@@ -250,31 +229,20 @@ export class TestResultsStatisticsFacade {
     const requestGeneration =
       this.codingFreshnessStatusRequestGeneration + 1;
     this.codingFreshnessStatusRequestGeneration = requestGeneration;
-    this.codingFreshnessStatusCheckedState.set(true);
     this.isLoadingCodingFreshnessStatusState.set(true);
-    this.isLoadingManualAppliedResultsOverviewState.set(true);
-    this.manualAppliedResultsOverviewLoadFailedState.set(false);
-
-    this.freshnessRequest = forkJoin([
-      codingFreshness$,
-      this.testPersonCodingService.getAppliedResultsOverview(workspaceId)
-        .pipe(catchError(() => of(null)))
-    ])
+    this.freshnessRequest = codingFreshness$
       .pipe(finalize(() => {
         if (this.codingFreshnessStatusRequestGeneration === requestGeneration) {
           this.isLoadingCodingFreshnessStatusState.set(false);
-          this.isLoadingManualAppliedResultsOverviewState.set(false);
         }
       })).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ([summary, overview]) => {
+        next: summary => {
           if (this.codingFreshnessStatusRequestGeneration !== requestGeneration) {
             return;
           }
 
           this.codingFreshnessSummaryState.set(summary);
-          this.manualAppliedResultsOverviewState.set(overview);
-          this.manualAppliedResultsOverviewLoadFailedState.set(overview === null);
         }
       });
   }
@@ -303,25 +271,6 @@ export class TestResultsStatisticsFacade {
       );
     } catch {
       return null;
-    }
-  }
-
-  async fetchManualAppliedResultsOverview(
-    workspaceId: number
-  ): Promise<{ overview: AppliedResultsOverview | null; loadFailed: boolean }> {
-    try {
-      const overview = await firstValueFrom(
-        this.testPersonCodingService.getAppliedResultsOverview(workspaceId).pipe(timeout(5000), takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntilDestroyed(this.destroyRef))
-      );
-      return {
-        overview,
-        loadFailed: overview === null
-      };
-    } catch {
-      return {
-        overview: null,
-        loadFailed: true
-      };
     }
   }
 }

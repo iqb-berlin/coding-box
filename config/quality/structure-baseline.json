@@ -407,11 +407,11 @@
     },
     "apps/backend/src/app/database/services/coding/coding-freshness.service.ts": {
       "file": {
-        "max-lines": 870
+        "max-lines": 864
       },
       "functions": {
         "class CodingFreshnessService#1/method markUnitsStaleAfterCodingSchemeChange#1": {
-          "max-lines-per-function": 110
+          "max-lines-per-function": 109
         }
       }
     },
@@ -853,12 +853,9 @@
     },
     "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
       "file": {
-        "max-lines": 1020
+        "max-lines": 968
       },
       "functions": {
-        "class PersonPersistenceService#1/method processBookletWithTransaction#1": {
-          "max-lines-per-function": 106
-        },
         "class PersonPersistenceService#1/method processPersonBooklets#1": {
           "complexity": 26,
           "max-depth": 5
@@ -1006,7 +1003,7 @@
     },
     "apps/backend/src/app/database/services/test-results/testcenter.service.ts": {
       "file": {
-        "max-lines": 1422
+        "max-lines": 1352
       },
       "functions": {
         "class TestcenterService#1/method executeWorkspaceImport#1": {
@@ -1021,7 +1018,7 @@
     },
     "apps/backend/src/app/database/services/test-results/upload-results.service.ts": {
       "file": {
-        "max-lines": 964
+        "max-lines": 933
       },
       "functions": {
         "class UploadResultsService#1/method buildImportSummary#1": {
@@ -1032,10 +1029,7 @@
         },
         "class UploadResultsService#1/method processUpload#1": {
           "max-depth": 5,
-          "max-lines-per-function": 403
-        },
-        "class UploadResultsService#1/method processUpload#1/anonymous:17c848eb0f2cddb2#1": {
-          "max-lines-per-function": 130
+          "max-lines-per-function": 373
         }
       }
     },
@@ -1516,20 +1510,13 @@
       "file": {},
       "functions": {
         "class TestResultsImportFacade#1/method testCenterImport#1": {
-          "max-lines-per-function": 278
-        },
-        "class TestResultsImportFacade#1/method testCenterImport#1/anonymous:58ef6a101d5649a5#1": {
-          "max-lines-per-function": 164
-        },
-        "class TestResultsImportFacade#1/method testCenterImport#1/anonymous:58ef6a101d5649a5#1/anonymous:287c1341b49ea3fc#1": {
-          "complexity": 25,
-          "max-lines-per-function": 138
+          "max-lines-per-function": 182
         }
       }
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1237
+        "max-lines": 1199
       },
       "functions": {}
     },
@@ -1545,7 +1532,7 @@
     },
     "apps/frontend/src/app/ws-admin/services/test-results-upload-state.service.ts": {
       "file": {
-        "max-lines": 891
+        "max-lines": 889
       },
       "functions": {}
     }

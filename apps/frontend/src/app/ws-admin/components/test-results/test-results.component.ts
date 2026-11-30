@@ -47,7 +47,7 @@ import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatSort, MatSortHeader } from '@angular/material/sort';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
   debounceTime, finalize,
@@ -74,7 +74,6 @@ import { SessionDistributionsDialogComponent } from './session-distributions-dia
 
 import { CodingStatisticsService } from '../../../coding/services/coding-statistics.service';
 import {
-  AppliedResultsOverview,
   TestPersonCodingService
 } from '../../../coding/services/test-person-coding.service';
 import { AppService } from '../../../core/services/app.service';
@@ -119,10 +118,6 @@ import {
 } from './test-results-log-anomaly-details-dialog.component';
 
 import {
-  CodingFreshnessState, CodingFreshnessSummaryItemDto, CodingFreshnessVersion
-} from '../../../../../../../api-dto/coding/coding-freshness.dto';
-
-import {
   PendingUploadBatch,
   TestResultsUploadStateService
 } from '../../services/test-results-upload-state.service';
@@ -145,6 +140,7 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
   imports: [
+    RouterLink,
     TestResultsOverviewComponent,
     CommonModule,
     FormsModule,
@@ -280,11 +276,6 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   readonly logAnomalySummaryLoadFailed = this.statistics.logAnomalySummaryLoadFailed;
   readonly logAnomalySummaryRequested = this.statistics.logAnomalySummaryRequested;
   readonly codingFreshnessSummary = this.statistics.codingFreshnessSummary;
-  readonly manualAppliedResultsOverview = this.statistics.manualAppliedResultsOverview;
-  readonly manualAppliedResultsOverviewLoadFailed = this.statistics.manualAppliedResultsOverviewLoadFailed;
-  readonly isLoadingManualAppliedResultsOverview = this.statistics.isLoadingManualAppliedResultsOverview;
-  readonly autoRefreshCodingStatus = this.statistics.autoRefreshCodingStatus;
-  readonly codingFreshnessStatusChecked = this.statistics.codingFreshnessStatusChecked;
   readonly isLoadingCodingFreshnessStatus = this.statistics.isLoadingCodingFreshnessStatus;
 
   readonly exportJobId = this.exports.exportJobId;
@@ -985,59 +976,9 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   private refreshCodingFreshnessStatusAfterChange(): void { return this.statistics.refreshCodingFreshnessStatusAfterChange(); }
 
-  private async fetchManualAppliedResultsOverview(
-    workspaceId: number
-  ): Promise<{ overview: AppliedResultsOverview | null; loadFailed: boolean }> { return this.statistics.fetchManualAppliedResultsOverview(workspaceId); }
-
   readonly overviewResponseStatusTotal = this.summary.overviewResponseStatusTotal;
 
   protected get overviewStatusCounts(): Array<{ status: string; count: number; percent: number }> { return this.summary.overviewStatusCounts(); }
-
-  readonly codingFreshnessWarnings = this.summary.codingFreshnessWarnings;
-
-  readonly hasCodingFreshnessWarning = this.summary.hasCodingFreshnessWarning;
-
-  readonly codingFreshnessDisplayWarnings = this.summary.codingFreshnessDisplayWarnings;
-
-  readonly autoCodingFreshnessWarnings = this.summary.autoCodingFreshnessWarnings;
-
-  readonly manualCodingFreshnessWarnings = this.summary.manualCodingFreshnessWarnings;
-
-  readonly hasOnlyManualCodingFreshnessWarnings = this.summary.hasOnlyManualCodingFreshnessWarnings;
-
-  readonly codingFreshnessAffectedUnitVersions = this.summary.codingFreshnessAffectedUnitVersions;
-
-  readonly codingFreshnessAffectedResponses = this.summary.codingFreshnessAffectedResponses;
-
-  get codingFreshnessSummaryText(): string { return this.summary.codingFreshnessSummaryText; }
-
-  protected get codingFreshnessExplanationText(): string { return this.summary.codingFreshnessExplanationText; }
-
-  get codingFreshnessBannerTitle(): string { return this.summary.codingFreshnessBannerTitle; }
-
-  readonly codingFreshnessActionLabel = this.summary.codingFreshnessActionLabel;
-
-  protected readonly codingFreshnessActionIcon = this.summary.codingFreshnessActionIcon;
-
-  getCodingFreshnessVersionLabel(version: CodingFreshnessVersion): string { return this.summary.getCodingFreshnessVersionLabel(version); }
-
-  getCodingFreshnessStateLabel(state: CodingFreshnessState): string { return this.summary.getCodingFreshnessStateLabel(state); }
-
-  getCodingFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string { return this.summary.getCodingFreshnessChipLabel(item); }
-
-  private readonly shouldShowSecondAutocodingWaitingState = this.summary.shouldShowSecondAutocodingWaitingState;
-
-  protected openCodingFreshnessTarget(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    const target = (this.shouldShowSecondAutocodingWaitingState() || this.hasOnlyManualCodingFreshnessWarnings()) ?
-      'manual' :
-      'management';
-    this.router.navigate([`/workspace-admin/${workspaceId}/coding/${target}`]);
-  }
 
   onFlatTableResponseDeleted(): void {
     this.testResultService.invalidateCache(this.appService.selectedWorkspaceId);

@@ -134,6 +134,7 @@ describePostgres('Standalone coding freshness module with PostgreSQL', () => {
     expect(await service.getSummary(f.workspace)).toEqual({
       workspaceId: f.workspace,
       currentRevision: 1,
+      hasChangedCodedResults: false,
       items: [{
         version: 'v1', state: 'PENDING', unitCount: 1, affectedResponseCount: 1
       }]
@@ -147,6 +148,63 @@ describePostgres('Standalone coding freshness module with PostgreSQL', () => {
     });
     expect(await db.getRepository(CodingUnitFreshness).countBy({ unit_id: hidden })).toBe(0);
     expect(await jobState(f.job)).toMatchObject({ freshness_status: 'stale_source', freshness_reason: 'RESULT_ADDED' });
+  });
+
+  it('repairs audited raw imports and preserves explicitly assigned zero scores on existing responses', async () => {
+    const { workspace, unit } = await fixture();
+    await db.transaction(async manager => {
+      await manager.query(`INSERT INTO journal_entries(workspace_id,user_id,action_type,entity_type,event_type,details)
+        VALUES ($1,'fixture','import','results','TEST_RESULTS_IMPORTED','{"phase":"responses"}')`, [workspace]);
+      await manager.query(`INSERT INTO response(unitid,variableid,status,code_v1,score_v1)
+        VALUES ($1,'raw',3,0,0), ($1,'later-scored',3,0,0)`, [unit]);
+    });
+    await db.query("UPDATE response SET code_v1=0, score_v1=0 WHERE unitid=$1 AND variableid='later-scored'", [unit]);
+    const migration = readFileSync(path.resolve('database/changelog/coding-box.changelog-import-coding-state.sql'), 'utf8');
+    await db.query(migration.split('-- changeset coding-box:preserve-outstanding-result-changes')[0]);
+    const values = await db.query(`SELECT variableid,code_v1::int,score_v1::int FROM response
+      WHERE unitid=$1 AND variableid IN ('raw','later-scored') ORDER BY variableid`, [unit]);
+    expect(values).toEqual([
+      { variableid: 'later-scored', code_v1: 0, score_v1: 0 },
+      { variableid: 'raw', code_v1: null, score_v1: null }
+    ]);
+  });
+
+  it('distinguishes a first import, an explicit zero-point result and a replaced coding', async () => {
+    const { workspace, booklet } = await fixture();
+    const unit = await insert('unit', { bookletid: booklet, name: 'FRESH' });
+    const empty = await insert('unit', { bookletid: booklet, name: 'EMPTY' });
+    const response = await insert('response', {
+      unitid: unit, variableid: 'VAR', status: 3, value: 'answer'
+    });
+    const [raw] = await db.query('SELECT code_v1, score_v1 FROM response WHERE id=$1', [response]);
+    expect(raw).toEqual({ code_v1: null, score_v1: null });
+    await service.markUnitsPendingAfterImport(workspace, [unit, empty]);
+    await service.markUnitsStaleAfterCodingSchemeChange(workspace, { autoCodingSchemeRefs: ['FRESH', 'EMPTY'] });
+    const summary = await service.getSummary(workspace);
+    expect(summary.hasChangedCodedResults).toBe(false);
+    expect(summary.items.filter(item => item.state !== 'CURRENT')).toEqual([
+      {
+        version: 'v1', state: 'PENDING', unitCount: 1, affectedResponseCount: 1
+      }
+    ]);
+    await db.query('UPDATE response SET code_v1=0, score_v1=0 WHERE id=$1', [response]);
+    await service.markUnitsStaleAfterCodingSchemeChange(workspace, { autoCodingSchemeRefs: ['FRESH'] });
+    const schemeChange = await service.getSummary(workspace);
+    expect(schemeChange.hasChangedCodedResults).toBe(false);
+    expect(schemeChange.items.some(item => item.version === 'v2')).toBe(false);
+    await service.markUnitsStaleAfterResultChange(workspace, [unit]);
+    expect((await service.getSummary(workspace)).hasChangedCodedResults).toBe(true);
+    await service.markVersionCurrent(workspace, [unit], 'v1');
+    expect((await service.getSummary(workspace)).hasChangedCodedResults).toBe(false);
+    await db.query('UPDATE response SET code_v1=NULL, score_v1=NULL WHERE id=$1', [response]);
+    await service.markUnitsStaleAfterResultChange(workspace, [unit], 'RESULT_UPDATED', [{ unitId: unit, version: 'v1' }]);
+    await service.markUnitsStaleAfterResultChange(workspace, [unit]);
+    await service.markUnitsStaleAfterCodingSchemeChange(workspace, { autoCodingSchemeRefs: ['FRESH'] });
+    const repeated = await service.getSummary(workspace);
+    expect(repeated.hasChangedCodedResults).toBe(true);
+    expect(repeated.items).toContainEqual({
+      version: 'v1', state: 'STALE', unitCount: 1, affectedResponseCount: 1
+    });
   });
 
   it('preserves stale-source priority and leaves foreign, training and coding-issue review jobs untouched', async () => {
