@@ -37,6 +37,20 @@ describe('Kodierbox App E2E', () => {
     cy.get('.reauthentication-hint').should('not.exist');
   });
 
+  it('fits the signed-out start page in small portrait and landscape viewports', () => {
+    cy.get('.login-button').should('be.visible');
+
+    for (const [width, height] of [[320, 500], [667, 375]]) {
+      cy.viewport(width, height);
+      cy.get('.app-main').should($main => {
+        const main = $main[0];
+        expect(main.scrollHeight, `start page height at ${width}×${height}`).to.equal(main.clientHeight);
+        expect(main.scrollWidth, `start page width at ${width}×${height}`).to.equal(main.clientWidth);
+      });
+      cy.document().its('documentElement.scrollHeight').should('eq', height);
+    }
+  });
+
   it('should redirect to home or login when accessing protected route without auth', () => {
     cy.window().then(win => { win.location.hash = '/coding'; });
     cy.location('hash').should('include', '/home');

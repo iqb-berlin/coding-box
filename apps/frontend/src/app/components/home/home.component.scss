@@ -14,3 +14,9 @@ main {
   margin-inline: auto;
   padding: clamp(1.5rem, 5vw, 3.5rem) clamp(1rem, 4vw, 2rem);
 }
+
+@media (max-height: 32rem) {
+  main {
+    padding-block: 0.5rem;
+  }
+}
