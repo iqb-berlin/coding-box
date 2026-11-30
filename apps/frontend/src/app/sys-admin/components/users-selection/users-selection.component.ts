@@ -58,7 +58,7 @@ export class UsersSelectionComponent implements OnInit, OnChanges {
         this.tableSelectionCheckboxes.select(...users.filter(user => selectedIds.includes(user.id)));
         this.tableSelectionRow.select(...users.filter(user => rowIds.includes(user.id)));
         if (selectedIds.length > 0) {
-          this.userSelectionChanged.emit(this.tableSelectionCheckboxes.selected);
+          this.selectionRefreshed.emit(this.tableSelectionCheckboxes.selected);
         }
       }
       this.directoryLoaded = loaded;
@@ -84,6 +84,7 @@ export class UsersSelectionComponent implements OnInit, OnChanges {
   });
 
   readonly userSelectionChanged = output<UserFullDto[]>();
+  readonly selectionRefreshed = output<UserFullDto[]>();
   readonly selectedUserIds = input.required<number[]>();
   readonly refreshVersion = input(0);
 

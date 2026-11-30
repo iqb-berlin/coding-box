@@ -11,6 +11,7 @@
     <div class="users-list">
       <coding-box-users-selection class="fx-flex-row-50 object-list"
                                   (userSelectionChanged)="userSelectionChanged($event)"
+                                  (selectionRefreshed)="userSelectionChanged($event)"
                                   [selectedUserIds]="selectedUsers()"
                                   [refreshVersion]="usersRefreshVersion()"></coding-box-users-selection>
     </div>

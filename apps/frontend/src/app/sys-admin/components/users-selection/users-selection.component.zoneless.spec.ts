@@ -143,7 +143,7 @@ describe('UsersSelectionComponent delayed lists', () => {
 
   it('updates menu actions when a selected user changes or disappears from the directory', async () => {
     const selectionChanged = jest.fn();
-    fixture.componentInstance.userSelectionChanged.subscribe(selectionChanged);
+    fixture.componentInstance.selectionRefreshed.subscribe(selectionChanged);
     response.next([{ id: 7, username: 'old', isAdmin: false }]);
     response.complete();
     await fixture.whenStable();
