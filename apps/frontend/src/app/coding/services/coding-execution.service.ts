@@ -4,6 +4,7 @@ import { Observable, catchError, of } from 'rxjs';
 import { injectUiTranslator } from '../../shared/utils/ui-translator';
 import { SERVER_URL } from '../../injection-tokens';
 import { suppressGlobalHttpErrorContext } from '../../core/interceptors/http-error-context';
+import type { CodingJobStatus } from '../../models/coding-interfaces';
 
 @Injectable({
   providedIn: 'root'
@@ -26,11 +27,8 @@ export class CodingExecutionService {
     jobId?: string;
     message?: string;
   }> {
-    const params = new HttpParams()
-      .set('testPersons', testPersonIds.join(','))
-      .set('autoCoderRun', autoCoderRun.toString());
     return this.http
-      .get<{
+      .post<{
       totalResponses: number;
       statusCounts: {
         [key: string]: number;
@@ -39,7 +37,7 @@ export class CodingExecutionService {
       message?: string;
     }>(
         `${this.serverUrl}admin/workspace/${workspace_id}/coding`,
-        { params })
+        { selection: { personIds: testPersonIds }, autoCoderRun })
       .pipe(
         catchError(() => of({ totalResponses: 0, statusCounts: {} }))
       );
@@ -88,39 +86,11 @@ export class CodingExecutionService {
       );
   }
 
-  getCodingStatisticsJobStatus(workspace_id: number, jobId: string): Observable<{
-    status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused';
-    progress: number;
-    result?: {
-      totalResponses: number;
-      statusCounts: {
-        [key: string]: number;
-      };
-    };
-    error?: string;
-  }> {
-    return this.http
-      .get<{
-      status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused';
-      progress: number;
-      result?: {
-        totalResponses: number;
-        statusCounts: {
-          [key: string]: number;
-        };
-      };
-      error?: string;
-    }>(
-        `${this.serverUrl}admin/workspace/${workspace_id}/coding/statistics/job/${jobId}`,
-        { context: suppressGlobalHttpErrorContext() }
-      )
-      .pipe(
-        catchError(() => of({
-          status: 'failed' as const,
-          progress: 0,
-          error: 'Failed to get coding statistics job status'
-        }))
-      );
+  getCodingStatisticsJobStatus(workspace_id: number, jobId: string): Observable<CodingJobStatus> {
+    return this.http.get<CodingJobStatus>(
+      `${this.serverUrl}admin/workspace/${workspace_id}/coding/statistics/job/${jobId}`,
+      { context: suppressGlobalHttpErrorContext() }
+    );
   }
 
   createCodingStatisticsJob(workspace_id: number, version: 'v1' | 'v2' | 'v3' = 'v1'): Observable<{ jobId: string; message: string }> {

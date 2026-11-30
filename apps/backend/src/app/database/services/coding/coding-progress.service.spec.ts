@@ -74,6 +74,14 @@ const createQueryBuilder = (rawResults: unknown[] = []) => {
     });
   });
   queryBuilder.getRawMany = jest.fn().mockResolvedValue(rawResults);
+  queryBuilder.setParameter = jest.fn().mockReturnValue(queryBuilder);
+  queryBuilder.getRawOne = jest.fn(() => {
+    const statuses: number[] = queryBuilder.setParameter.mock.calls.find(([name]) => name === 'candidateStatuses')?.[1] ?? [];
+    return Promise.resolve({
+      statusTotal: String(rawResults.length),
+      responseAnalysisRawCases: String(rawResults.filter(row => statuses.includes(Number((row as { statusV1?: number }).statusV1))).length)
+    });
+  });
   queryBuilder.getCount = jest.fn().mockResolvedValue(0);
   return queryBuilder;
 };
@@ -166,6 +174,26 @@ describe('CodingProgressService variable coverage conflicts', () => {
       new CodingAggregationPeerService(responseRepository as never),
       missingsProfilesService as never
     );
+  });
+
+  it('keeps one aggregation configuration while omitting unused answer values', async () => {
+    const query = createQueryBuilder([]);
+    responseRepository.createQueryBuilder.mockReturnValue(query);
+    codingJobUnitRepository.createQueryBuilder.mockReturnValue(createQueryBuilder([]));
+    let thresholdReads = 0;
+    settingRepository.findOne.mockImplementation(async ({ where }) => {
+      if (where.key.endsWith('duplicate-aggregation-threshold')) {
+        thresholdReads += 1;
+        // A concurrent update must not change interpretation after projecting NULL values.
+        return { content: thresholdReads === 1 ? 'disabled' : '2' };
+      }
+      return { content: '{"flags":[]}' };
+    });
+    const result = await service.getCodingProgressOverview(5);
+    expect(thresholdReads).toBe(1);
+    expect(query.addSelect).toHaveBeenCalledWith('NULL', 'value');
+    expect(query.addSelect).not.toHaveBeenCalledWith('response.value', 'value');
+    expect(result.aggregationActive).toBe(false);
   });
 
   it('keeps covered source responses in status totals but excludes them from progress totals', async () => {
@@ -492,6 +520,8 @@ describe('CodingProgressService variable coverage conflicts', () => {
     await service.getCodingProgressOverview(5);
     await service.getVariableCoverageOverview(5);
 
+    expect(allResponsesQuery.select).toHaveBeenCalledWith('COUNT(*)', 'statusTotal');
+    expect(allResponsesQuery.getRawMany).not.toHaveBeenCalled();
     expectProductiveManualPoolExists(manualPoolQuery);
     expectProductiveManualPoolExists(variableCoverageQuery);
   });

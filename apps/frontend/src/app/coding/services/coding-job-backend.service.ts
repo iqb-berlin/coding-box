@@ -6,6 +6,7 @@ import {
 import {
   map, switchMap, tap
 } from 'rxjs/operators';
+import { prepareBrowserDownload } from '../../shared/utils/browser-download';
 import { SERVER_URL } from '../../injection-tokens';
 import { ValidationTaskStateService } from '../../shared/services/validation/validation-task-state.service';
 import type {
@@ -529,11 +530,13 @@ export class CodingJobBackendService {
 
   createCodingJob(
     workspaceId: number,
-    codingJob: Omit<CodingJob, 'id' | 'createdAt' | 'updatedAt'>
+    codingJob: Omit<CodingJob, 'id' | 'createdAt' | 'updatedAt'>,
+    creationRequestId?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job`;
-    return this.http.post<CodingJob>(url, codingJob, {
-      headers: this.authHeader
+    return this.http.post<CodingJob>(url, creationRequestId ? { ...codingJob, creationRequestId } : codingJob, {
+      headers: this.authHeader,
+      ...(creationRequestId ? { context: suppressGlobalHttpErrorContext() } : {})
     });
   }
 
@@ -1107,7 +1110,7 @@ export class CodingJobBackendService {
     return this.http.post<DistributedCodingJobsResponse>(
       url,
       {},
-      { headers: this.authHeader }
+      { headers: this.authHeader, context: suppressGlobalHttpErrorContext() }
     );
   }
 
@@ -1239,22 +1242,23 @@ export class CodingJobBackendService {
     });
   }
 
-  getExportJobStatus(
-    workspaceId: number,
-    jobId: string
-  ): Observable<ExportJobStatusResponseDto> {
-    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}`;
-    return this.http.get<ExportJobStatusResponseDto>(url, {
+  private exportJobUrl(workspaceId: number, jobId: string): string {
+    return `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}`;
+  }
+
+  getExportJobStatus(workspaceId: number, jobId: string): Observable<ExportJobStatusResponseDto> {
+    return this.http.get<ExportJobStatusResponseDto>(this.exportJobUrl(workspaceId, jobId), { headers: this.authHeader });
+  }
+
+  downloadExportFile(workspaceId: number, jobId: string): Observable<Blob> {
+    return this.http.get(`${this.exportJobUrl(workspaceId, jobId)}/download`, {
+      responseType: 'blob',
       headers: this.authHeader
     });
   }
 
-  downloadExportFile(workspaceId: number, jobId: string): Observable<Blob> {
-    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}/download`;
-    return this.http.get(url, {
-      responseType: 'blob',
-      headers: this.authHeader
-    });
+  prepareResultsCsvDownload(workspaceId: number, jobId: string): Observable<string> {
+    return prepareBrowserDownload(this.http, `${this.exportJobUrl(workspaceId, jobId)}/download`);
   }
 
   listArchivedItemMatrixDiagnostics(workspaceId: number): Observable<ItemMatrixDiagnosticsArchiveEntryDto[]> {
@@ -1311,8 +1315,7 @@ export class CodingJobBackendService {
     workspaceId: number,
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
-    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}`;
-    return this.http.delete<{ success: boolean; message: string }>(url, {
+    return this.http.delete<{ success: boolean; message: string }>(this.exportJobUrl(workspaceId, jobId), {
       headers: this.authHeader
     });
   }
@@ -1321,9 +1324,8 @@ export class CodingJobBackendService {
     workspaceId: number,
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
-    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}/cancel`;
     return this.http.post<{ success: boolean; message: string }>(
-      url,
+      `${this.exportJobUrl(workspaceId, jobId)}/cancel`,
       {},
       {
         headers: this.authHeader

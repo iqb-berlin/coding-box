@@ -4,6 +4,7 @@ import { VariableInfo } from '@iqbspecs/variable-info/variable-info.interface';
 import type { DerivedVariableMetadataSnapshot } from './workspace-file-metadata-reader.token';
 import { WorkspaceFileMetadataService } from './workspace-file-metadata.service';
 import { FilesDto } from '../../../../../../../api-dto/files/files.dto';
+import { FilesInListDto } from '../../../../../../../api-dto/files/files-in-list.dto';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 import { FileDownloadDto } from '../../../../../../../api-dto/files/file-download.dto';
 import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
@@ -18,7 +19,7 @@ import { WorkspaceTestFilesValidationService } from '../validation/workspace-tes
 import { WorkspaceFileCacheService } from './workspace-file-cache.service';
 import { WorkspaceFileQueryService } from './workspace-file-query.service';
 import { WorkspaceFileMutationService } from './workspace-file-mutation.service';
-import { WorkspaceFileUploadService } from './workspace-file-upload.service';
+import { WorkspaceFileUploadOptions, WorkspaceFileUploadService } from './workspace-file-upload.service';
 import { WorkspaceTestcenterFileImportService } from './workspace-testcenter-file-import.service';
 import { WorkspaceTestTakersValidationService } from './workspace-test-takers-validation.service';
 import { WorkspaceFilesMutationContext } from './workspace-file-write.util';
@@ -54,7 +55,7 @@ export class WorkspaceFilesService {
       searchText?: string;
       regexSearch?: boolean;
     }
-  ): Promise<[FilesDto[], number, string[]]> {
+  ): Promise<[FilesInListDto[], number, string[]]> {
     return this.query.findFiles(workspaceId, options);
   }
 
@@ -115,9 +116,10 @@ export class WorkspaceFilesService {
     workspace_id: number,
     originalFiles: FileIo[],
     overwriteExisting: boolean,
-    overwriteFileIds?: string[]
+    overwriteFileIds?: string[],
+    options?: WorkspaceFileUploadOptions
   ): Promise<TestFilesUploadResultDto> {
-    return this.uploads.uploadTestFiles(workspace_id, originalFiles, overwriteExisting, overwriteFileIds);
+    return this.uploads.uploadTestFiles(workspace_id, originalFiles, overwriteExisting, overwriteFileIds, options);
   }
 
   async downloadTestFile(
@@ -169,7 +171,7 @@ export class WorkspaceFilesService {
     return this.testcenter.testCenterImport(entries, overwriteFileIds);
   }
 
-  async getUnitContent(workspaceId: number, unitId: number): Promise<string> {
+  async getUnitContent(workspaceId: number, unitId: string): Promise<string> {
     return this.query.getUnitContent(workspaceId, unitId);
   }
 
@@ -204,7 +206,7 @@ export class WorkspaceFilesService {
 
   async validateTestTakers(
     workspaceId: number,
-    onProgress?: (progress: number) => void
+    onProgress?: (progress: number) => void | Promise<void>
   ): Promise<TestTakersValidationDto> {
     return this.testTakers.validateTestTakers(workspaceId, onProgress);
   }

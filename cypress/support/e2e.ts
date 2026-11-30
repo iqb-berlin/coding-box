@@ -55,10 +55,11 @@ Cypress.Commands.add(
     isAdmin = true,
     accessLevel
   }: WorkspaceStubOptions) => {
-    cy.intercept('GET', '**/api//admin/logo/settings', {
+    cy.intercept('GET', '**/api/admin/logo/settings', {
       statusCode: 404,
       body: {}
     });
+    cy.intercept('GET', '**/api/legal-notice', { body: { html: '', isDefault: true } });
     cy.intercept('GET', '**/api/system-notifications/active', { body: [] });
     cy.intercept('GET', `**/api/auth-data?identity=${identity}`, {
       body: {
@@ -71,6 +72,7 @@ Cypress.Commands.add(
         workspaces: [{ id: workspaceId, name: workspaceName }]
       }
     }).as('authData');
+    cy.intercept('GET', `**/api/admin/workspace/${workspaceId}/export/sqlite/available`, { body: {} });
     cy.intercept('GET', `**/api/admin/users/access/${workspaceId}`, {
       body: accessLevel === undefined ? [] : [{ id: userId, accessLevel, canCode: accessLevel === 1 }]
     });

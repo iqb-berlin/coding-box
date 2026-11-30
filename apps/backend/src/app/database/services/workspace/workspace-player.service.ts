@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository, FindOptionsWhere } from 'typeorm';
 import { parseStringPromise } from 'xml2js';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
+import { isPostgresConnectionTimeout } from '../../postgres-connection-timeout';
 import FileUpload from '../../entities/file_upload.entity';
 import { FilesDto } from '../../../../../../../api-dto/files/files.dto';
 import Persons from '../../entities/persons.entity';
@@ -177,6 +178,7 @@ export class WorkspacePlayerService {
       this.logger.warn(`No files found for player '${playerName}' in workspace ${workspaceId}`);
       return [];
     } catch (error) {
+      if (isPostgresConnectionTimeout(error)) throw error;
       this.logger.error(
         `Failed to retrieve files for player '${playerName}' in workspace ${workspaceId}`,
         getErrorStack(error)
@@ -189,7 +191,7 @@ export class WorkspacePlayerService {
     this.logger.log(`Fetching unit definition for unit: ${unitId} in workspace: ${workspaceId}`);
     try {
       const files = await this.fileUploadRepository.find({
-        select: ['file_id', 'filename', 'data'],
+        select: { file_id: true, filename: true, data: true },
         where: {
           file_id: `${unitId}.VOUD`,
           workspace_id: workspaceId
@@ -203,6 +205,7 @@ export class WorkspacePlayerService {
       }
       return files;
     } catch (error) {
+      if (isPostgresConnectionTimeout(error)) throw error;
       this.logger.error(
         `Error retrieving unit definition for unit: ${unitId} in workspace: ${workspaceId}`,
         getErrorStack(error)
@@ -221,7 +224,7 @@ export class WorkspacePlayerService {
     this.logger.log('Returning all test persons for workspace ', id);
     const persons = await this.personsRepository
       .find({
-        select: ['id'],
+        select: { id: true },
         where: { workspace_id: id },
         order: { id: 'ASC' }
       });
@@ -233,7 +236,7 @@ export class WorkspacePlayerService {
     this.logger.log('Returning all unit Ids for testperson ', testPerson);
     const res = this.responseRepository
       .find({
-        select: ['unitid'],
+        select: { unitid: true },
         // where: { testPerson: testPerson },
         order: { unitid: 'ASC' }
       });
@@ -329,14 +332,14 @@ export class WorkspacePlayerService {
 
     const [unitFiles, unitDefinitionFiles, resultUnitKeys] = await Promise.all([
       this.fileUploadRepository.find({
-        select: ['file_id'],
+        select: { file_id: true },
         where: {
           workspace_id: workspaceId,
           file_id: In(uniqueUnitIds)
         }
       }),
       this.fileUploadRepository.find({
-        select: ['file_id'],
+        select: { file_id: true },
         where: {
           workspace_id: workspaceId,
           file_id: In(uniqueUnitIds.map(unitId => `${unitId}.VOUD`))
@@ -434,7 +437,7 @@ export class WorkspacePlayerService {
     }
 
     const resultUnits = await this.unitRepository.find({
-      select: ['name', 'alias'],
+      select: { name: true, alias: true },
       where: { bookletid: booklet.id }
     });
 

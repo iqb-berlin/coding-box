@@ -6,13 +6,19 @@ import {
   BullModule, getQueueToken, Processor, WorkerHost
 } from '@nestjs/bullmq';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
-import { Job, Queue, QueueEvents } from 'bullmq';
+import {
+  Job, Queue, QueueEvents, Worker
+} from 'bullmq';
+import Redis from 'ioredis';
 import { JobQueueService, TestPersonCodingJobData } from './job-queue.service';
 import { AutocoderRunService } from './autocoder-run.service';
 import { TestPersonCodingProcessor } from './processors/test-person-coding.processor';
+import { CodingResetPreviewProcessor } from './processors/coding-reset-preview.processor';
+import { CodingResetPreviewService } from '../database/services/coding/coding-reset-preview.service';
 import { createJobQueueOptions, JOB_QUEUE_NAMES } from './job-queue.config';
 import { requireJobId } from './job-queue.util';
 import { ValidationTask } from '../database/entities/validation-task.entity';
+import { CacheService } from '../cache/cache.service';
 
 // Redis integration isolates queue delivery; PostgreSQL lifecycle locks have their own real-DB suite.
 jest.mock('../database/services/shared/workspace-lifecycle-lock.util', () => ({
@@ -28,6 +34,7 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
   let events: QueueEvents;
   let service: JobQueueService;
   const run = jest.fn();
+  const previewRun = jest.fn().mockResolvedValue({ status: 'valid', affectedResponseCount: 123 });
   const result = { totalResponses: 1, statusCounts: { CODED: 1 } };
   const legacyPrefix = `bullmq-test-${randomUUID()}`;
   const options = createJobQueueOptions(new ConfigService({
@@ -43,8 +50,9 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
         BullModule.registerQueue(...JOB_QUEUE_NAMES.map(name => ({ name })))
       ],
       providers: [
-        JobQueueService, TestPersonCodingProcessor,
-        { provide: getDataSourceToken(), useValue: {} },
+        JobQueueService, TestPersonCodingProcessor, CodingResetPreviewProcessor,
+        { provide: CodingResetPreviewService, useValue: { preview: previewRun } },
+        { provide: getDataSourceToken(), useValue: { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } },
         { provide: AutocoderRunService, useValue: { run } },
         { provide: getRepositoryToken(ValidationTask), useValue: { find: jest.fn().mockResolvedValue([]) } }
       ]
@@ -94,6 +102,68 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     await expect(service.checkRedisConnection()).resolves.toMatchObject({ connected: true });
   });
 
+  it('admits one concurrent analysis per workspace and releases the slot after completion', async () => {
+    const queueName = 'variable-analysis';
+    const analyses = app.get<Queue>(getQueueToken(queueName));
+    const starts = await Promise.allSettled(Array.from({ length: 8 }, () => service.addVariableAnalysisJob({ workspaceId: 7 })));
+    expect(starts.filter(start => start.status === 'fulfilled')).toHaveLength(1);
+    for (const start of starts) {
+      if (start.status === 'rejected') expect(start.reason.getStatus()).toBe(409);
+    }
+    expect(await analyses.getWaitingCount()).toBe(1);
+    await service.addVariableAnalysisJob({ workspaceId: 8 });
+    const [first] = await analyses.getWaiting();
+    const done = new QueueEvents(queueName, options);
+    await done.waitUntilReady();
+    const worker = new Worker(queueName, async () => true, options);
+    try {
+      await first.waitUntilFinished(done, 5000);
+      await expect(service.addVariableAnalysisJob({ workspaceId: first.data.workspaceId })).resolves.toBeDefined();
+    } finally {
+      await worker.close();
+      await done.close();
+    }
+  });
+
+  it('persists preview results in a separate queue with a Redis-enforced global concurrency limit', async () => {
+    const previewQueue = app.get<Queue>(getQueueToken('coding-reset-preview'));
+    const previewEvents = new QueueEvents('coding-reset-preview', options);
+    await previewEvents.waitUntilReady();
+    try {
+      const scope = { version: 'v1' as const, unitFilters: ['DHB003'], variableFilters: [] };
+      const job = await service.addResetCodingPreviewJob({ workspaceId: 7, scope });
+      await expect(job.waitUntilFinished(previewEvents, 5_000)).resolves.toMatchObject({ affectedResponseCount: 123 });
+      expect(await previewQueue.getGlobalConcurrency()).toBe(1);
+      expect(previewRun).toHaveBeenCalledWith(7, scope);
+      await expect(service.getWorkspaceJob(8, 'coding-reset-preview', requireJobId(job))).resolves.toBeNull();
+    } finally {
+      await previewEvents.close();
+    }
+  });
+
+  it('publishes a response analysis file pointer only while its run marker is current', async () => {
+    const redis = new Redis({
+      host: process.env.BULLMQ_TEST_REDIS_HOST || '127.0.0.1',
+      port: redisPort,
+      keyPrefix: `${legacyPrefix}:response-analysis:`
+    });
+    const cache = new CacheService(redis);
+    const marker = { key: 'run', value: 'current-run' };
+    try {
+      const pointer = { storage: 'file', resultId: 'finished-analysis' };
+      await cache.set('run', marker.value, 0);
+      await expect(cache.publishIfMarkerMatches('result', pointer, 600, marker)).resolves.toBe(true);
+      expect(await redis.ttl('result')).toBeGreaterThan(0);
+
+      await cache.set('run', 'new-run', 0);
+      await expect(cache.publishIfMarkerMatches('result', { stale: true }, 600, marker)).resolves.toBe(false);
+      await expect(cache.get('result')).resolves.toEqual(pointer);
+    } finally {
+      await redis.del('run', 'result');
+      await redis.quit();
+    }
+  });
+
   it('does not consume or overwrite the previous Bull namespace', async () => {
     const client = await queue.getBackend().client;
     const oldWait = `${legacyPrefix}:test-person-coding:wait`;
@@ -108,6 +178,25 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
       expect(await client.runCommand('get', [oldResult])).toBe('legacy-result');
     } finally {
       await client.runCommand('del', [oldWait, oldResult]);
+    }
+  });
+
+  it('reports a validation waiting for recovery when its active lock is gone', async () => {
+    const validationQueue = app.get<Queue>(getQueueToken('validation-task'));
+    const worker = new Worker('validation-task', null, { ...options, autorun: false });
+    try {
+      const submitted = await service.addValidationTaskJob({ taskId: 71 });
+      await worker.getNextJob('test-worker', { block: false });
+      expect(await submitted.getState()).toBe('active');
+      expect(await service.getValidationTaskRecovery([71])).toEqual(new Map());
+
+      const redis = await validationQueue.getBackend().client;
+      await redis.runCommand('del', [validationQueue.toKey(`${submitted.id}:lock`)]);
+      expect(await submitted.getState()).toBe('active');
+      expect(await service.getValidationTaskRecovery([71])).toEqual(new Map([[71, { status: 'pending' }]]));
+    } finally {
+      await worker.close(true);
+      await validationQueue.obliterate({ force: true });
     }
   });
 

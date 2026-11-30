@@ -107,6 +107,7 @@
   },
   "export-toast": {
     "title": "Datenexport",
+    "download-failed": "Exportdatei konnte nicht heruntergeladen werden. Versuchen Sie es erneut.",
     "download": "Herunterladen",
     "remove": "Entfernen",
     "clear-all": "Alle löschen",
@@ -247,7 +248,7 @@
   "process-overview": {
     "title": "Zentrale Prozess-Übersicht",
     "refresh": "Aktualisieren",
-    "no-data": "Keine Prozesse in der Warteschlange.",
+    "no-data": "Keine Prozesse vorhanden.",
     "no-filter-data": "Keine Prozesse für die aktuellen Filter.",
     "confirm-content": "Möchten Sie den Prozess \"{{queue}}\" (ID: {{id}}) wirklich {{action}}?",
     "filters": {
@@ -595,6 +596,7 @@
     }
   },
   "ws-admin": {
+    "workspace-navigation": "Arbeitsbereichsnavigation",
     "diagnostics-history": {
       "title": "Gespeicherte Itemmatrix-Diagnosen",
       "description": "Vollständige Fehlerlisten bleiben auch nach Ablauf oder Entfernen der Exportaufträge erhalten. Die Zelldiagnose enthält Personenkennungen und die genaue Position jeder betroffenen Zelle.",
@@ -1623,6 +1625,9 @@
     }
   },
   "ws-settings": {
+    "create-new-database": "Neue SQLite-Datei erstellen",
+    "download-ready-database": "Fertige SQLite-Datei herunterladen",
+    "database-retention": "Der letzte fertige Export steht ab Fertigstellung 24 Stunden lang zum erneuten Download bereit.",
     "access-token": "Zugangstoken",
     "generate-token": "Token generieren",
     "generate-token-description": "Generieren Sie ein Zugangstoken für externe Replay-Links in diesem Arbeitsbereich.",
@@ -1708,7 +1713,7 @@
     "error-downloading-workspace-database-export": "Fehler beim Herunterladen der Exportdatei.",
     "error-exporting-workspace-database-retry": "Fehler beim Exportieren der Arbeitsbereich-Datenbank. Bitte versuchen Sie es erneut.",
     "authentication-required": "Nicht authentifiziert. Bitte melden Sie sich erneut an.",
-    "process-overview-description": "Zentrale Prozess-Übersicht für Queue-Hintergrundaufgaben.",
+    "process-overview-description": "Status und Fortschritt der Prozesse im Arbeitsbereich.",
     "show-processes": "Prozesse anzeigen"
   },
   "journal": {
@@ -2045,7 +2050,28 @@
     },
     "reset-dialog": {
       "title": "Kodierversion zurücksetzen",
-      "warning-message": "Sie sind dabei, eine Kodierversion zurückzusetzen. Dies löscht alle kodierten Daten dieser Version.",
+      "warning-message": "Sie sind dabei, die Kodierergebnisse im unten angegebenen Bereich zurückzusetzen. Prüfen Sie den Bereich vor dem Start.",
+      "scope-label": "Bereich des Resets",
+      "scope-global": "Globaler Reset – gesamter Arbeitsbereich",
+      "scope-filtered": "Gefilterter Reset – bestimmte Units oder Variablen",
+      "filter-help": "Geben Sie die exakten Unit-Namen bzw. Variablen-IDs ein. Trennen Sie mehrere Werte durch Kommas, Semikolons oder Zeilenumbrüche. Groß- und Kleinschreibung wird berücksichtigt.",
+      "units-label": "Unit-Namen",
+      "units-placeholder": "z. B. DHB003",
+      "variables-label": "Variablen-IDs (optional)",
+      "summary-global": "Globaler Reset: Kodierergebnisse im gesamten Arbeitsbereich werden zurückgesetzt.",
+      "summary-filtered": "Gefilterter Reset: Nur Kodierergebnisse im folgenden Bereich werden zurückgesetzt.",
+      "summary-units": "Units: {{units}}",
+      "summary-variables": "Variablen: {{variables}}",
+      "all-units": "alle Units im Arbeitsbereich",
+      "all-variables": "alle Variablen der betroffenen Units",
+      "filter-combination": "Wenn beide Filter gesetzt sind, müssen Unit und Variable übereinstimmen. Auch die Kaskade gilt nur für den angegebenen Bereich.",
+      "filter-required": "Geben Sie mindestens einen Unit-Namen oder eine Variablen-ID ein. Ohne Filter kann kein gefilterter Reset gestartet werden.",
+      "confirm-global": "Gesamten Arbeitsbereich zurücksetzen",
+      "confirm-filtered": "Gefilterten Bereich zurücksetzen",
+      "confirmation-global": "Globaler Reset: gesamter Arbeitsbereich",
+      "confirmation-filtered": "Gefilterter Reset",
+      "confirmation-cascade": "Reset: {{version}} · Kaskade: {{versions}}",
+      "confirmation-no-cascade": "Reset: {{version}} · keine Kaskade",
       "version-to-reset": "Zu resettierende Version",
       "result-impact-title": "Welche Ergebnisse werden zurückgesetzt?",
       "result-impact": {
@@ -2058,7 +2084,7 @@
       "jobs-preserved-text": "Bestehende Kodierjobs, Zuweisungen und Joblisten werden dadurch nicht gelöscht. Zurückgesetzt werden die gespeicherten Kodierergebnisse an den Antworten.",
       "cascade-warning": "Diese Version und alle später im Prozess folgenden Versionen werden zurückgesetzt",
       "cascade-versions": "Folgende Versionen werden ebenfalls gelöscht",
-      "cascade-explanation": "Alle nachfolgenden Kodierversionen (später im Prozess) werden ebenfalls vollständig gelöscht. Dies ist notwendig, um die Konsistenz des Kodierungsprozesses zu gewährleisten",
+      "cascade-explanation": "Die Ergebnisse der nachfolgenden Kodierversionen werden im oben angegebenen Bereich ebenfalls zurückgesetzt. Dies erhält die Konsistenz des Kodierungsprozesses.",
       "irreversible-warning": "Diese Aktion kann nicht rückgängig gemacht werden! Stellen Sie sicher, dass Sie ein Backup der Daten haben.",
       "cancel-button": "Abbrechen",
       "confirm-button": "Ja, zurücksetzen",
@@ -2100,7 +2126,7 @@
       "error-excel": "Fehler beim Abrufen der Kodierergebnisse (Excel)",
       "success-excel": "Kodierergebnisse wurden als Excel erfolgreich heruntergeladen.",
       "no-entries": "Keine Einträge in den Kodierergebnissen gefunden.",
-      "download-started": "Download gestartet...",
+      "download-started": "Download im Browser gestartet",
       "download-failed": "Download fehlgeschlagen",
       "download-complete": "Download abgeschlossen",
       "download-cancelled": "Download abgebrochen",
@@ -2871,6 +2897,8 @@
       "error-update-template": "Fehler beim Aktualisieren des Kodierauftrags",
       "error-create-template": "Fehler beim Erstellen des Kodierauftrags",
       "error-updating-job": "Fehler beim Aktualisieren des Kodierauftrags: {{error}}",
+      "job-creation-workspace-busy": "Die Testergebnisse in diesem Arbeitsbereich werden gerade aktualisiert. Speichern Sie den Kodierauftrag erneut, sobald die Aktualisierung abgeschlossen ist.",
+      "job-creation-inputs-changed": "Der vorherige Speicherversuch könnte bereits erfolgreich gewesen sein. Geänderte Angaben werden deshalb nicht gesendet. Stellen Sie für eine Wiederholung die ursprünglichen Angaben wieder her oder prüfen Sie zuerst die Auftragsliste.",
       "error-creating-job": "Fehler beim Erstellen des Kodierauftrags: {{error}}",
       "bulk-created-success": "{{successCount}} Kodieraufträge erfolgreich erstellt",
       "bulk-created-partial": "{{successCount}} Aufträge erstellt, {{errorCount}} fehlgeschlagen",
@@ -3476,12 +3504,13 @@
     "save-alt-text": "Alternativtext speichern",
     "reset-logo": "Zum Standard-Logo zurücksetzen",
     "background-title": "Hintergrund-Einstellungen",
-    "background-color": "Hintergrundfarbe",
+    "background-color": "Hintergrund",
     "background-placeholder": "z.B. #ff0000, rgb(255,0,0), oder linear-gradient(...)",
-    "background-hint": "Geben Sie eine Farbe oder einen Farbverlauf im CSS-Format ein",
-    "save-background": "Hintergrundfarbe speichern",
-    "reset-background": "Standard-Farbverlauf wiederherstellen",
+    "background-hint": "Geben Sie eine CSS-Farbe, einen Farbverlauf oder ein Hintergrundbild ein, z. B. url(/bilder/hintergrund.jpg) center / cover.",
+    "save-background": "Hintergrund speichern",
+    "reset-background": "Standardhintergrund wiederherstellen",
     "legal-notice-title": "Impressum/Datenschutz",
+    "instance-notice-hint": "Hinterlegen Sie hier die Datenschutzerklärung dieser Kodierbox. Ohne separat konfigurierte Impressumsadresse wird dieser Text auch unter „Impressum“ angezeigt.",
     "text": "Text",
     "html-hint": "HTML wird beim Anzeigen bereinigt.",
     "restore-default": "Standard wiederherstellen",
@@ -3510,8 +3539,8 @@
     "logo-reset-error": "Fehler beim Zurücksetzen des Logos",
     "alt-text-saved": "Alternativtext erfolgreich gespeichert",
     "alt-text-save-error": "Fehler beim Speichern des Alternativtexts",
-    "background-saved": "Hintergrundfarbe erfolgreich gespeichert",
-    "background-save-error": "Fehler beim Speichern der Hintergrundfarbe",
+    "background-saved": "Hintergrund gespeichert",
+    "background-save-error": "Fehler beim Speichern des Hintergrunds",
     "background-restored": "Hintergrundfarbe auf Standard zurückgesetzt",
     "background-reset-error": "Fehler beim Zurücksetzen der Hintergrundfarbe",
     "legal-notice-load-error": "Impressum/Datenschutz-Text konnte nicht geladen werden.",
@@ -3635,6 +3664,48 @@
     "no-anomalies": "Keine Log-Auffälligkeiten für dieses Testheft erkannt."
   },
   "ui-text": {
+    "coding-statistics": {
+      "status-load-failed": "Der Status der Kodierstatistik konnte nicht geladen werden."
+    },
+    "autocoder": {
+      "checking-start": "Voraussetzungen für Auto-Coding werden geprüft.",
+      "loading-job-status": "Auftrag angenommen. Der aktuelle Status wird geladen."
+    },
+    "my-coding-jobs": {
+      "replay-blocked": "Der Browser hat das Replay-Fenster blockiert.",
+      "open-replay-in-current-tab": "Replay hier öffnen"
+    },
+    "reset-version-dialog": {
+      "preview-help": "Prüfen Sie den gewählten Bereich vor dem Zurücksetzen. Die Prüfung startet nur auf Knopfdruck und verändert keine Daten.",
+      "process-label": "Reset-Vorschau",
+      "process-description": "Prüft die gewählten Units und Variablen und zählt betroffene Antworten, ohne Ergebnisse zu verändern.",
+      "check-scope": "Bereich prüfen",
+      "preview-running": "Bereich wird geprüft und betroffene Antworten werden gezählt. Bei großen Datenmengen kann dies länger dauern.",
+      "preview-failed": "Die Prüfung konnte nicht abgeschlossen werden. Bitte versuchen Sie es erneut oder grenzen Sie den Bereich weiter ein.",
+      "unknown-units": "Diese Unit-Namen wurden im Arbeitsbereich nicht gefunden: {{values}}",
+      "unknown-variables": "Diese Variablen-IDs wurden im gewählten Unit-Bereich nicht gefunden: {{values}}",
+      "affected-responses": "Betroffene Antworten: {{count}}",
+      "generated-cleanup": "Davon werden {{count}} automatisch erzeugte Antworten ohne verbleibende Kodierergebnisse entfernt.",
+      "no-affected-responses": "In diesem Bereich gibt es keine Antworten, die zurückgesetzt werden können. Der Reset kann nicht gestartet werden.",
+      "preview-snapshot": "Die Anzahl ist eine Momentaufnahme. Ändert sich der Datenbestand, kann die tatsächliche Anzahl beim Start abweichen.",
+      "preview-required": "Vor dem Start: Bereich prüfen.",
+      "confirmation-impact": {
+        "v1": "Der 1. Autocoder-Lauf wird zurückgesetzt. Zusätzlich: manuelle Kodierung und 2. Autocoder-Lauf.",
+        "v2": "Die manuelle Kodierung wird zurückgesetzt. Zusätzlich: 2. Autocoder-Lauf.",
+        "v3": "Nur der 2. Autocoder-Lauf wird zurückgesetzt."
+      },
+      "cascade-impact": {
+        "v1": "Zusätzlich werden die manuelle Kodierung und der 2. Autocoder-Lauf im gewählten Bereich zurückgesetzt.",
+        "v2": "Zusätzlich wird der 2. Autocoder-Lauf im gewählten Bereich zurückgesetzt.",
+        "v3": "Der 1. Autocoder-Lauf und die manuelle Kodierung bleiben erhalten."
+      },
+      "units-hint": "Ohne Unit-Filter gelten die Variablen-IDs für alle Units im Arbeitsbereich.",
+      "selected-units": "Units: {{count}} ausgewählt",
+      "selected-variables": "Variablen: {{count}} ausgewählt",
+      "show-all-filters": "Alle Filter anzeigen",
+      "filter-details-title": "Ausgewählter Bereich",
+      "variables-title": "Variablen-IDs"
+    },
     "app": {
       "title": "IQB-Kodierbox",
       "session-data-load-failed": "Ihre Anmeldung wurde erkannt, aber die Sitzungsdaten konnten nicht geladen werden. Bitte laden Sie die Seite neu oder melden Sie sich erneut an."
@@ -3890,6 +3961,11 @@
       "ignore-whitespace": "Leerzeichen ignoriert",
       "not-aggregated": "nicht aggregiert"
     },
+    "scheme-editor-dialog": {
+      "downgrade": "Speichern ist gesperrt. Die Datei hat die VOCS-Datenversion {{original}}, der Schemer hat Version {{returned}} zurückgegeben. Aktualisieren Sie den Schemer und öffnen Sie die Datei erneut.",
+      "unknown-version": "Speichern ist gesperrt. Der Schemer hat keine gültige VOCS-Datenversion zurückgegeben. Aktualisieren Sie den Schemer und öffnen Sie die Datei erneut.",
+      "check-reference": "Prüfen Sie auch die in der Unit hinterlegte Schemer-Referenz ({{schemer}})."
+    },
     "coding-jobs": {
       "filter-training": "Nach Training filtern",
       "all-trainings": "Alle Trainings",
@@ -4062,6 +4138,8 @@
       "assigned-to": "Zugeordnet zu:"
     },
     "manual-coding-preparation-view": {
+      "calculate-analysis": "Antwortanalyse starten",
+      "calculation-queued": "Wartet auf Bearbeitung",
       "analysis-running": "Analyse läuft",
       "calculation-running": "Berechnung läuft...",
       "coded-value": "Kodiert (Code: {{assignedCode}})",
@@ -4108,7 +4186,13 @@
       "start-freshness-job-failed": "Failed to start coding freshness job",
       "restart-job-failed": "Failed to restart job {{jobId}}"
     },
+    "response-variable-analysis": {
+      "position-value": "Position {{position}}",
+      "boolean-option": "Boolesche Option"
+    },
     "variable-analysis-dialog": {
+      "results-expired": "Das gespeicherte Ergebnis ist abgelaufen.",
+      "recalculate": "Erneut berechnen",
       "results-tab": "Analyseergebnisse",
       "total-responses-column": "Antworten gesamt",
       "loading-distribution": "Lade Code-/Score-Verteilung...",
@@ -4181,12 +4265,18 @@
       "anchor-reset-failed": "Replay-Anchor konnte nicht zurückgesetzt werden",
       "schema-loading": "Kodierungsschema wird geladen..."
     },
+    "user-menu": {
+      "signed-in-as": "Angemeldet als {{login}}",
+      "permissions": "Berechtigungen",
+      "admin": "Sie dürfen Nutzerrechte und Arbeitsbereiche verwalten.",
+      "member": "Es gelten die Berechtigungen Ihrer zugewiesenen Arbeitsbereiche."
+    },
     "app-info": {
-      "intro-prefix": "Das",
+      "imprint": "Impressum",
+      "privacy": "Datenschutz",
+      "legal-links": "Rechtliche Informationen",
       "institute-name": "Institut zur Qualitätsentwicklung im Bildungswesen (IQB)",
-      "application-description": "betreibt auf diesen Seiten eine Anwendung für die Kodierung von Antworten aus Testungen.",
-      "version": "Version:",
-      "user": "Benutzer:"
+      "version": "Version {{version}}"
     },
     "error-message-display": {
       "consequences": "Konsequenzen:",
@@ -4213,7 +4303,15 @@
       "no-matching-jobs": "Für die gewählten Filter wurden keine Kodierjobs gefunden."
     },
     "user-workspaces": {
-      "login-required": "Bitte melden Sie sich an, um auf Ihre Arbeitsbereiche zuzugreifen."
+      "choose": "Arbeitsbereich auswählen",
+      "empty-title": "Keine Arbeitsbereiche verfügbar",
+      "purpose": "Mit der IQB-Kodierbox kodieren Sie Antworten aus Testungen.",
+      "login-required": "Bitte melden Sie sich an, um auf Ihre Arbeitsbereiche zuzugreifen.",
+      "sign-in-again": "Erneut anmelden",
+      "session-ended": "Ihre Sitzung ist abgelaufen. Offene Eingaben lassen sich erst nach der Anmeldung speichern.",
+      "search": "Arbeitsbereiche durchsuchen",
+      "no-matches": "Keine passenden Arbeitsbereiche gefunden.",
+      "unnamed": "Arbeitsbereich {{id}}"
     },
     "booklet-info-dialog": {
       "title": "Testheft-Information: {{bookletId}}",
@@ -4233,13 +4331,7 @@
       "units-title": "Aufgaben im Testheft"
     },
     "booklet-search-dialog": {
-      "title": "Booklet Suche",
-      "booklet-name": "Booklet Name",
-      "name-placeholder": "Booklet Name eingeben...",
-      "empty": "Keine Booklets gefunden.",
-      "delete-failed": "Fehler beim Löschen des Booklets: {{value1}}",
-      "delete-all-title": "Alle Booklets löschen",
-      "delete-all-confirmation": "Sind Sie sicher, dass Sie alle {{value1}} gefundenen Booklets löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden."
+      "empty": "Keine Booklets gefunden."
     },
     "content-pool-import-dialog": {
       "title": "ACP aus Content Pool importieren",
@@ -4370,7 +4462,12 @@
       "install-failed": "Installation fehlgeschlagen."
     },
     "process-overview": {
-      "pagination": "Seite der Prozesse auswählen"
+      "pagination": "Seite der Prozesse auswählen",
+      "test-files-upload": "Testdatei-Upload",
+      "test-files-upload-description": "Verarbeitung hochgeladener Testdateien und ZIP-Archive",
+      "uploaded-file-count": "Importiert",
+      "failed-file-count": "Fehlgeschlagen",
+      "conflict-count": "Konflikte"
     },
     "resource-packages-dialog": {
       "title": "Ressourcenpakete",
@@ -4555,7 +4652,7 @@
       "overwrite-failed": "Fehler beim Überschreiben der Dateien.",
       "upload-failed": "Fehler beim Hochladen der Dateien.",
       "file-types-required": "Keine Dateitypen ausgewählt.",
-      "zip-download-success": "ZIP-Datei wurde erfolgreich heruntergeladen.",
+      "zip-download-started": "ZIP-Download gestartet. Den Fortschritt sehen Sie in den Downloads Ihres Browsers.",
       "zip-download-failed": "Fehler beim Herunterladen der ZIP-Datei.",
       "no-test-takers-title": "Keine Testtaker gefunden",
       "create-test-takers-question": "Es wurden keine Testtaker-Dateien gefunden. Möchten Sie eine automatisch generierte Testtaker-Datei erstellen?",
@@ -4572,8 +4669,7 @@
       "size-1mb-to-10mb": "1MB - 10MB",
       "size-over-10mb": "> 10MB",
       "content-pool-upload-result": "Content-Pool-Upload Ergebnis",
-      "loading-list": "Dateiliste wird geladen...",
-      "empty-zip-response": "Leere ZIP-Antwort erhalten."
+      "loading-list": "Dateiliste wird geladen..."
     },
     "test-results-delete-preview-dialog": {
       "scope": "Betroffener Bereich",
@@ -4686,6 +4782,8 @@
       "start-upload": "Upload starten"
     },
     "test-results-upload-result-dialog": {
+      "coding-freshness-unavailable": "Der Kodierstand konnte noch nicht geladen werden.",
+      "retry-coding-freshness": "Kodierstand erneut laden",
       "refreshing-overview": "Übersicht wird aktualisiert",
       "log-import-title": "Hinweis zum Log-Import",
       "log-import-hint": "Logs werden nur bestehenden Testpersonen, Testheften und Aufgaben zugeordnet. Wenn die passenden Testergebnisse fehlen, legt der Import sie nicht automatisch an.",
@@ -4787,6 +4885,8 @@
       "no-category": "Ohne Kategorie"
     },
     "test-results": {
+      "flat-load-failed": "Testergebnisse konnten nicht geladen werden.",
+      "flat-load-retry": "Erneut laden",
       "import": "Import",
       "running": "Läuft...",
       "quick-search": "Schnellsuche",
@@ -4826,7 +4926,6 @@
       "value": "Value:",
       "empty-title": "Keine Testergebnisse vorhanden",
       "empty-description": "Laden Sie Antworten oder Logs hoch, um Testergebnisse anzuzeigen.",
-      "processing-files": "Verarbeite... {{progress}}% ({{completedCount}}/{{totalJobs}} Dateien)",
       "invalid-booklet": "Ungültiges Testheft",
       "invalid-person": "Keine gültige Testperson ausgewählt",
       "no-booklet-units": "Keine Units im Testheft vorhanden",
@@ -4850,11 +4949,13 @@
       "loading-unit-info": "Lade Unit-Informationen..."
     },
     "test-results-search": {
+      "load-failed": "Mindestens ein Suchbereich konnte nicht geladen werden.",
       "search-placeholder": "Code, Login, Testheft, Aufgabe, Variable oder Antwortwert",
       "search-scopes": "Suchbereiche",
       "minimum-search-length": "Geben Sie mindestens {{MIN_SEARCH_LENGTH}} Zeichen ein.",
       "no-matches": "Keine Treffer gefunden.",
       "result-count": "{{value1}} von {{value2}}",
+      "preview-count": "{{count}} Treffer in der Vorschau, weitere vorhanden",
       "open-browser": "Im Ergebnisbrowser öffnen",
       "start-replay": "Replay starten",
       "replay-unavailable": "Für diesen Treffer ist kein Replay verfügbar."
@@ -4897,25 +4998,6 @@
       "schemer": "Schemer:",
       "scheme-type": "Scheme Type:",
       "coding-scheme": "Kodierungsschema"
-    },
-    "unit-search-dialog": {
-      "booklets-title": "Booklets suchen",
-      "search-booklet": "Booklet suchen",
-      "booklet-placeholder": "Geben Sie den Namen des Booklets ein...",
-      "delete-filtered-units": "Alle {{value1}} gefilterten Aufgaben löschen",
-      "delete-filtered-responses": "Alle {{value1}} gefilterten Antworten löschen",
-      "delete-filtered-booklets": "Alle {{value1}} gefilterten Booklets löschen",
-      "delete-unit-confirmation": "Sind Sie sicher, dass Sie die Unit \"{{unitName}}\" ({{value2}}) löschen möchten? Alle zugehörigen Antworten werden ebenfalls gelöscht.",
-      "unit-deleted": "Unit erfolgreich gelöscht. Unit ID: {{deletedUnit}}",
-      "unit-delete-failed": "Fehler beim Löschen der Unit: {{value1}}",
-      "response-deleted": "Antwort erfolgreich gelöscht. Antwort ID: {{deletedResponse}}",
-      "response-delete-failed": "Fehler beim Löschen der Antwort: {{value1}}",
-      "delete-units-confirmation": "Sind Sie sicher, dass Sie alle {{value1}} gefilterten Aufgaben löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
-      "units-deleted": "{{deletedCount}} Aufgaben erfolgreich gelöscht.",
-      "units-delete-failed": "Fehler beim Löschen der Aufgaben: {{value1}}",
-      "delete-responses-confirmation": "Sind Sie sicher, dass Sie alle {{value1}} gefilterten Antworten löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
-      "delete-booklets-confirmation": "Sind Sie sicher, dass Sie alle {{value1}} gefilterten Booklets löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
-      "no-alias": "ohne Alias"
     },
     "duplicate-responses-validation-panel": {
       "title": "Duplikate-Prüfung",
@@ -5092,6 +5174,8 @@
       "delete-from-database": "Aus Datenbank löschen"
     },
     "impressum-dialog": {
+      "no-instance-policy": "Für diese Kodierbox wurde noch keine eigene Datenschutzerklärung hinterlegt.",
+      "unavailable": "Die Angaben dieser Instanz konnten nicht geladen werden. Hier sehen Sie die allgemeinen Kontaktinformationen.",
       "title": "IQB-Kodierbox - Impressum/Datenschutz"
     },
     "metadata-dialog": {
@@ -5276,6 +5360,7 @@
       "error-count": "fehler"
     },
     "test-results-export": {
+      "status-load-failed": "Der Exportstatus konnte nicht geladen werden. Öffnen Sie den Exportdialog erneut.",
       "start-failed": "Fehler beim Starten des Exports",
       "completed": "Export abgeschlossen",
       "cancel-failed": "Export konnte nicht abgebrochen werden",
@@ -5286,10 +5371,10 @@
     "test-results-import": {
       "completed-refreshing": "Der Import ist abgeschlossen. Lade die aktualisierten Ergebniszahlen.",
       "overview-loaded": "Die Ergebnisübersicht wurde geladen.",
-      "importing-responses": "Importiere Antworten... (0%)",
+      "importing-responses": "Antwortdatei wird hochgeladen",
       "uploading": "Ergebnisse werden hochgeladen...",
       "ready": "Ergebnis bereit",
-      "importing-logs": "Importiere Logs... (0%)"
+      "importing-logs": "Log-Datei wird hochgeladen"
     },
     "test-results-summary": {
       "controller-error": "Controller-Fehler",
@@ -5320,7 +5405,11 @@
       "chunked-logs-hint": "Die Log-Datei wird in Teilen übertragen.",
       "chunked-responses-hint": "Die Antwortdatei wird in Teilen übertragen.",
       "start-failed": "Fehler beim Upload-Start: {{message}}",
-      "processing": "Verarbeitung läuft",
+      "preparing-upload": "Import wird vorbereitet",
+      "transfer-complete": "Die Datei wurde übertragen und wird für den Import vorbereitet.",
+      "reading-file": "Datei wird eingelesen",
+      "reading-file-progress": "Datei wird eingelesen ({{progress}} %)",
+      "processing": "Daten werden verarbeitet",
       "accepted": "Die Datei wurde angenommen. Der Server verarbeitet die Upload-Jobs.",
       "status-unavailable": "Upload läuft möglicherweise weiter, aber der Status konnte gerade nicht gelesen werden.",
       "completed-refreshing": "Die Jobs sind abgeschlossen. Lade die aktualisierten Ergebniszahlen.",
@@ -5334,9 +5423,11 @@
       "log-quality-unavailable": "Logs importiert. Die Log-Qualität konnte nicht geprüft werden.",
       "waiting-for-results": "Die Jobs sind abgeschlossen. Warte auf die vollständigen Ergebnisdaten.",
       "job-failed": "Upload-Job {{value1}} ist fehlgeschlagen.",
-      "processing-jobs": "Der Server verarbeitet die Upload-Jobs.",
+      "processing-jobs": "Der Import läuft. Das Ergebnis wird anschließend angezeigt.",
       "logs-title": "Upload-Ergebnis (Logs)",
-      "reading-result": "Ergebnis wird gelesen"
+      "reading-result": "Ergebnis wird gelesen",
+      "preparing-result": "Ergebnis wird vorbereitet",
+      "loading-result-details": "Die Details für den Ergebnisdialog werden geladen."
     },
     "message-dialog": {
       "error-title": "Achtung: Fehler",

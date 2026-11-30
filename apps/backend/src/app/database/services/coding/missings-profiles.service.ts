@@ -18,6 +18,10 @@ export interface ResolvedMissingValue {
   score: number | null;
 }
 
+export type SnapshotMissingResolver = (
+  profileId: number | null, selector: { id: string } | { code: number }
+) => ResolvedMissingValue;
+
 export interface ResolvedMissingsProfile {
   id: number;
   label: string;
@@ -80,7 +84,7 @@ export class MissingsProfilesService {
 
       const profiles = await this.missingsProfileRepository.find({
         where: { workspace_id: workspaceId },
-        select: ['id', 'label']
+        select: { id: true, label: true }
       });
 
       return profiles.map(profile => ({ label: profile.label, id: profile.id }));
@@ -98,7 +102,7 @@ export class MissingsProfilesService {
     );
     const profiles = await this.missingsProfileRepository.find({
       where: { workspace_id: workspaceId },
-      select: ['id', 'label']
+      select: { id: true, label: true }
     });
 
     return profiles.map(profile => ({ label: profile.label, id: profile.id }));
@@ -362,6 +366,38 @@ export class MissingsProfilesService {
     };
   }
 
+  /** Resolve lazily from one read-only snapshot, without enriching stored defaults. */
+  async getMissingResolverForSnapshot(
+    workspaceId: number, manager: EntityManager
+  ): Promise<SnapshotMissingResolver> {
+    const entities = await manager.getRepository(MissingsProfile).find({ where: { workspace_id: workspaceId } });
+    const profiles = new Map(entities.map(entity => [entity.id, this.toDto(entity)]));
+    const defaultProfile = entities.find(entity => entity.label === this.defaultProfileLabel);
+    const missingsByProfile = new Map<number | null, MissingDto[]>();
+    return (profileId, selector) => {
+      const id = profileId === null || profileId === 0 ? defaultProfile?.id ?? null : profileId;
+      if (id !== null && (!Number.isInteger(id) || id < 1)) {
+        throw new BadRequestException(`Invalid missings profile id: ${id}`);
+      }
+      let missings = missingsByProfile.get(id);
+      if (!missings) {
+        const profile = id === null ? this.createDefaultMissingsProfile() : profiles.get(id);
+        if (!profile) throw new BadRequestException(`Missing profile ${id} not found`);
+        missings = (profile.label === this.defaultProfileLabel ?
+          this.synchronizeIqbStandardProfile(profile).profile : profile).parseMissings();
+        missingsByProfile.set(id, missings);
+      }
+      const missing = 'id' in selector ?
+        missings.find(entry => entry.id === selector.id) :
+        missings.find(entry => Number(entry.code) === selector.code);
+      if (!missing) {
+        const description = 'id' in selector ? `'${selector.id}'` : `code ${selector.code}`;
+        throw new BadRequestException(`Missing ${description} not found in profile ${id}`);
+      }
+      return this.assertMissingHasScore(missing);
+    };
+  }
+
   async getResolvedMissingsProfileForExport(
     workspaceId: number,
     profileId: number,
@@ -522,18 +558,6 @@ export class MissingsProfilesService {
       .filter(code => Number.isInteger(code) && code < 0));
   }
 
-  private isUniqueConstraintViolation(error: unknown): boolean {
-    if (typeof error !== 'object' || error === null) {
-      return false;
-    }
-
-    const databaseError = error as {
-      code?: unknown;
-      driverError?: { code?: unknown };
-    };
-    return databaseError.code === '23505' || databaseError.driverError?.code === '23505';
-  }
-
   async ensureDefaultMissingsProfile(
     workspaceId: number,
     manager?: EntityManager
@@ -541,46 +565,24 @@ export class MissingsProfilesService {
     try {
       const repository = manager?.getRepository(MissingsProfile) ||
         this.missingsProfileRepository;
-      const existingProfile = await repository.findOne({
-        where: { workspace_id: workspaceId, label: this.defaultProfileLabel }
-      });
+      const scope = { workspace_id: workspaceId, label: this.defaultProfileLabel };
+      const existing = await repository.findOne({ where: scope });
+      if (existing) return await this.enrichIqbStandardEntityIfNeeded(existing, manager);
 
-      if (existingProfile) {
-        const enriched = this.synchronizeIqbStandardProfile(this.toDto(existingProfile));
-        if (enriched.changed) {
-          existingProfile.missings = enriched.profile.missings as string;
-          const savedProfile = await repository.save(existingProfile);
-          return this.toDto(savedProfile);
-        }
-        return enriched.profile;
+      const profile = this.prepareProfileForStorage(this.createDefaultMissingsProfile());
+      const [inserted] = await repository.query<{ id: number }[]>(`
+        INSERT INTO public.missings_profile (workspace_id, label, missings)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (workspace_id, label) DO NOTHING
+        RETURNING id
+      `, [workspaceId, profile.label, profile.missings]);
+      if (inserted) {
+        profile.id = inserted.id;
+        return profile;
       }
 
-      const defaultProfile = this.prepareProfileForStorage(this.createDefaultMissingsProfile());
-      const profileEntity = new MissingsProfile();
-      profileEntity.workspace_id = workspaceId;
-      profileEntity.label = defaultProfile.label;
-      profileEntity.missings = defaultProfile.missings as string;
-
-      try {
-        const savedProfile = await repository.save(profileEntity);
-        return this.toDto(savedProfile);
-      } catch (error) {
-        if (!this.isUniqueConstraintViolation(error)) {
-          throw error;
-        }
-
-        const concurrentlyCreatedProfile = await repository.findOne({
-          where: { workspace_id: workspaceId, label: this.defaultProfileLabel }
-        });
-        if (!concurrentlyCreatedProfile) {
-          throw error;
-        }
-
-        return await this.enrichIqbStandardEntityIfNeeded(
-          concurrentlyCreatedProfile,
-          manager
-        );
-      }
+      const concurrentProfile = await repository.findOneByOrFail(scope);
+      return await this.enrichIqbStandardEntityIfNeeded(concurrentProfile, manager);
     } catch (error) {
       this.logger.error(`Error ensuring default missings profile for workspace ${workspaceId}: ${getErrorMessage(error)}`, getErrorStack(error));
       throw error;

@@ -1,6 +1,15 @@
 import 'reflect-metadata';
+import { ConfigService } from '@nestjs/config';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import express from 'express';
 import { Logger } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import { workspaceExportTicketProvider } from './workspace-download-ticket';
 import { WorkspaceTestResultsExportController } from './workspace-test-results-export.controller';
 import type { WorkspaceTestResultsService } from '../../database/services/test-results';
 import {
@@ -8,7 +17,8 @@ import {
   DatabaseExportJobResult
 } from '../database/database-export.processor';
 import { JobQueueService } from '../../job-queue/job-queue.service';
-import { CacheService } from '../../cache/cache.service';
+import type { CacheService } from '../../cache/cache.service';
+import { ExportArtifactService } from '../../database/services/coding/export-artifact.service';
 import { JournalService } from '../../database/services/shared';
 
 jest.mock('../../database/services/test-results', () => ({
@@ -16,6 +26,7 @@ jest.mock('../../database/services/test-results', () => ({
 }));
 
 describe('WorkspaceTestResultsExportController', () => {
+  const createTicket = () => workspaceExportTicketProvider.useFactory(new ConfigService({ JWT_SECRET: 'test-secret' }));
   const createController = (
     recordEvent = jest.fn().mockResolvedValue(undefined)
   ) => {
@@ -32,9 +43,10 @@ describe('WorkspaceTestResultsExportController', () => {
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       jobQueueService,
-      {} as CacheService,
+      {} as ExportArtifactService,
       journalService,
-      databaseExportQueue
+      databaseExportQueue,
+      createTicket()
     );
 
     return {
@@ -48,6 +60,8 @@ describe('WorkspaceTestResultsExportController', () => {
   it.each([
     'startWorkspaceDatabaseExportJob',
     'getWorkspaceDatabaseExportJobStatus',
+    'prepareDatabaseDownload',
+    'availableWorkspaceDatabaseExport',
     'downloadWorkspaceDatabaseExport'
   ] as const)('requires study-manager access for %s', methodName => {
     const handler = WorkspaceTestResultsExportController.prototype[methodName];
@@ -60,9 +74,10 @@ describe('WorkspaceTestResultsExportController', () => {
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       { deleteExportJob } as unknown as JobQueueService,
-      {} as CacheService,
+      {} as ExportArtifactService,
       {} as JournalService,
-      {} as Queue<DatabaseExportJobData>
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.deleteExportJob(7, '17')).rejects.toThrow('Failed to delete job');
@@ -71,6 +86,84 @@ describe('WorkspaceTestResultsExportController', () => {
     deleteExportJob.mockResolvedValue(true);
     await expect(controller.deleteExportJob(7, '18')).resolves.toMatchObject({ success: true });
     expect(deleteExportJob).toHaveBeenLastCalledWith('18', 7);
+  });
+
+  it('retains the completed file for repeated downloads and restricts preparation to its owner', async () => {
+    const { controller, databaseExportQueue } = createController();
+    const filePath = __filename;
+    const result = {
+      filePath, fileName: 'workspace.sqlite', requestedByUserId: 5, workspaceId: 7, createdAt: Date.now()
+    };
+    const job = {
+      data: { scope: 'workspace', workspaceId: 7, requestedByUserId: 5 }, id: 'job', returnvalue: result, getState: async () => 'completed'
+    };
+    Object.assign(databaseExportQueue, { getJob: jest.fn().mockResolvedValue(job), getCompleted: jest.fn().mockResolvedValue([job]) });
+    const url = '/api/admin/workspace/7/export/sqlite/job/job/download';
+    const prepare = { user: { id: '5' }, originalUrl: `${url}/prepare` };
+    const response = {
+      cookie: jest.fn(), json: jest.fn(), setHeader: jest.fn(), download: jest.fn()
+    };
+    await expect(controller.availableWorkspaceDatabaseExport(7, prepare as never)).resolves.toMatchObject({ readyJobId: 'job' });
+    await expect(controller.availableWorkspaceDatabaseExport(8, prepare as never)).resolves.not.toHaveProperty('readyJobId');
+    await expect(controller.prepareDatabaseDownload(7, 'job', { ...prepare, user: { id: '6' } } as never, response as never))
+      .rejects.toMatchObject({ status: 403 });
+    await controller.prepareDatabaseDownload(7, 'job', prepare as never, response as never);
+    const [key, value] = response.cookie.mock.calls[0];
+    const request = { originalUrl: `${url}/file`, get: () => `${key}=${value}` };
+    await controller.downloadPreparedDatabaseFile(7, 'job', request as never, response as never);
+    await controller.downloadPreparedDatabaseFile(7, 'job', request as never, response as never);
+    expect(response.download).toHaveBeenCalledTimes(2);
+    await expect(controller.downloadPreparedDatabaseFile(7, 'job', { ...request, get: () => '' } as never, response as never))
+      .rejects.toMatchObject({ status: 404 });
+    result.createdAt = 0;
+    await expect(controller.downloadPreparedDatabaseFile(7, 'job', request as never, response as never))
+      .rejects.toMatchObject({ status: 404 });
+  });
+
+  it('resumes an interrupted native SQLite download from the same completed file', async () => {
+    const { controller, databaseExportQueue } = createController();
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-sqlite-download-'));
+    const filePath = path.join(directory, 'export.sqlite');
+    const db = new DatabaseSync(filePath);
+    db.exec('CREATE TABLE answers (content BLOB); INSERT INTO answers VALUES (zeroblob(4194304))');
+    db.close();
+    const bytes = fs.readFileSync(filePath);
+    const result = {
+      filePath, fileName: 'export.sqlite', workspaceId: 7, requestedByUserId: 5, createdAt: Date.now()
+    };
+    Object.assign(databaseExportQueue, {
+      getJob: async () => ({
+        data: { scope: 'workspace', workspaceId: 7 }, returnvalue: result, getState: async () => 'completed'
+      })
+    });
+
+    const replica = createController();
+    Object.assign(replica.databaseExportQueue, { getJob: databaseExportQueue.getJob });
+    const app = express();
+    app.get('/prepare', (req, res) => controller.prepareDatabaseDownload(7, 'job', Object.assign(req, { user: { id: 5 } }) as never, res));
+    app.get('/file', (req, res) => replica.controller.downloadPreparedDatabaseFile(7, 'job', req, res));
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const prepare = await fetch(`${base}/prepare`);
+      const cookie = prepare.headers.getSetCookie()[0].split(';')[0];
+      const abort = new AbortController();
+      const first = await fetch(`${base}/file`, { headers: { cookie }, signal: abort.signal });
+      expect(first.status).toBe(200);
+      const { value } = await first.body!.getReader().read();
+      abort.abort();
+      const offset = value!.length;
+      expect(offset).toBeLessThan(bytes.length);
+      const rest = await fetch(`${base}/file`, { headers: { cookie, Range: `bytes=${offset}-` } });
+      expect(rest.status).toBe(206);
+      expect(rest.headers.get('content-range')).toBe(`bytes ${offset}-${bytes.length - 1}/${bytes.length}`);
+      expect(Buffer.concat([value!, Buffer.from(await rest.arrayBuffer())]).equals(bytes)).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => { server.close(() => resolve()); });
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it('does not expose server file paths in database export job status', async () => {
@@ -99,9 +192,10 @@ describe('WorkspaceTestResultsExportController', () => {
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       {} as JobQueueService,
-      {} as CacheService,
+      {} as ExportArtifactService,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      databaseExportQueue
+      databaseExportQueue,
+      createTicket()
     );
 
     const status = await controller.getWorkspaceDatabaseExportJobStatus(7, 'job-1');
@@ -249,16 +343,17 @@ describe('WorkspaceTestResultsExportController', () => {
       markExportJobCancelled: jest.fn().mockResolvedValue(true),
       cancelExportJob: jest.fn().mockResolvedValue(true)
     } as unknown as JobQueueService;
-    const cacheService = {
-      get: jest.fn(),
-      delete: jest.fn().mockResolvedValue(undefined)
-    } as unknown as CacheService;
+    const exportArtifacts = {
+      getArtifact: jest.fn(),
+      deleteArtifacts: jest.fn().mockResolvedValue(undefined)
+    } as unknown as ExportArtifactService;
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       jobQueueService,
-      cacheService,
+      exportArtifacts,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
@@ -267,8 +362,8 @@ describe('WorkspaceTestResultsExportController', () => {
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
-    expect(cacheService.get).not.toHaveBeenCalled();
-    expect(cacheService.delete).not.toHaveBeenCalled();
+    expect(exportArtifacts.getArtifact).not.toHaveBeenCalled();
+    expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();
   });
 
   it('does not report successful cancellation when queue cancellation was not accepted', async () => {
@@ -285,16 +380,17 @@ describe('WorkspaceTestResultsExportController', () => {
       markExportJobCancelled: jest.fn().mockResolvedValue(false),
       cancelExportJob: jest.fn().mockResolvedValue(false)
     } as unknown as JobQueueService;
-    const cacheService = {
-      get: jest.fn(),
-      delete: jest.fn()
-    } as unknown as CacheService;
+    const exportArtifacts = {
+      getArtifact: jest.fn(),
+      deleteArtifacts: jest.fn()
+    } as unknown as ExportArtifactService;
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       jobQueueService,
-      cacheService,
+      exportArtifacts,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
@@ -303,7 +399,7 @@ describe('WorkspaceTestResultsExportController', () => {
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
-    expect(cacheService.delete).not.toHaveBeenCalled();
+    expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();
   });
 
   it('does not clean up finished exports when a job completes during cancellation', async () => {
@@ -322,16 +418,17 @@ describe('WorkspaceTestResultsExportController', () => {
       markExportJobCancelled: jest.fn().mockResolvedValue(true),
       cancelExportJob: jest.fn().mockResolvedValue(true)
     } as unknown as JobQueueService;
-    const cacheService = {
-      get: jest.fn(),
-      delete: jest.fn()
-    } as unknown as CacheService;
+    const exportArtifacts = {
+      getArtifact: jest.fn(),
+      deleteArtifacts: jest.fn()
+    } as unknown as ExportArtifactService;
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       jobQueueService,
-      cacheService,
+      exportArtifacts,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
@@ -340,7 +437,117 @@ describe('WorkspaceTestResultsExportController', () => {
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
-    expect(cacheService.delete).not.toHaveBeenCalled();
+    expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();
+  });
+
+  it('offers a completed CSV only while its file exists, even if its metadata remains cached', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'test-results-export-'));
+    const fileName = 'results.csv';
+    const filePath = path.join(directory, fileName);
+    const job = {
+      id: 'job-1',
+      data: { workspaceId: 7, exportType: 'test-results' },
+      getState: jest.fn().mockResolvedValue('completed'),
+      timestamp: 12345,
+      progress: 100
+    };
+    const artifactService = new ExportArtifactService({
+      get: jest.fn().mockResolvedValue({ workspaceId: 7, filePath, fileName }),
+      getStrict: jest.fn().mockResolvedValue({ workspaceId: 7, filePath, fileName })
+    } as unknown as CacheService, {} as never);
+    const controller = new WorkspaceTestResultsExportController(
+      {} as WorkspaceTestResultsService,
+      {
+        getExportJobs: jest.fn().mockResolvedValue([job]),
+        getExportJob: jest.fn().mockResolvedValue(job)
+      } as unknown as JobQueueService,
+      artifactService,
+      {} as JournalService,
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
+    );
+    const response = { download: jest.fn() };
+
+    try {
+      fs.writeFileSync(filePath, 'response\n1\n');
+      await expect(controller.getExportJobs(7)).resolves.toEqual([
+        expect.objectContaining({ jobId: 'job-1', status: 'completed' })
+      ]);
+      await expect(controller.getExportJobStatus(7, 'job-1')).resolves.toMatchObject({ status: 'completed' });
+      await controller.downloadExportJobResult(7, 'job-1', response as never);
+      expect(response.download).toHaveBeenCalledWith(filePath, fileName);
+
+      fs.unlinkSync(filePath);
+      await expect(controller.getExportJobs(7)).resolves.toEqual([]);
+      await expect(controller.getExportJobStatus(7, 'job-1')).rejects.toMatchObject({ status: 404 });
+      await expect(controller.downloadExportJobResult(7, 'job-1', response as never))
+        .rejects.toThrow('Export result not found or expired');
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('propagates an artifact-cache read error from completed CSV status requests', async () => {
+    const job = {
+      id: 'job-1',
+      data: { workspaceId: 7, exportType: 'test-results' },
+      getState: jest.fn().mockResolvedValue('completed'),
+      timestamp: 12345,
+      progress: 100
+    };
+    const error = new Error('Redis temporarily unavailable');
+    const artifactService = new ExportArtifactService({
+      get: jest.fn().mockResolvedValue(null),
+      getStrict: jest.fn().mockRejectedValue(error)
+    } as unknown as CacheService, {} as never);
+    const controller = new WorkspaceTestResultsExportController(
+      {} as WorkspaceTestResultsService,
+      {
+        getExportJobs: jest.fn().mockResolvedValue([job]),
+        getExportJob: jest.fn().mockResolvedValue(job)
+      } as unknown as JobQueueService,
+      artifactService,
+      {} as JournalService,
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
+    );
+
+    await expect(controller.getExportJobStatus(7, 'job-1')).rejects.toBe(error);
+    await expect(controller.getExportJobs(7)).rejects.toBe(error);
+  });
+
+  it('reads one CSV job by ID and rejects jobs from other workspaces or export types', async () => {
+    const job = {
+      id: 'job-1',
+      data: { workspaceId: 7, exportType: 'test-logs' },
+      getState: jest.fn().mockResolvedValue('active'),
+      progress: { percentage: 52 },
+      timestamp: 12345
+    };
+    const getExportJob = jest.fn().mockResolvedValue(job);
+    const getArtifact = jest.fn();
+    const controller = new WorkspaceTestResultsExportController(
+      {} as WorkspaceTestResultsService,
+      { getExportJob } as unknown as JobQueueService,
+      { getArtifact } as unknown as ExportArtifactService,
+      {} as JournalService,
+      {} as Queue<DatabaseExportJobData>,
+      createTicket()
+    );
+
+    await expect(controller.getExportJobStatus(7, 'job-1')).resolves.toMatchObject({
+      jobId: 'job-1',
+      status: 'active',
+      progress: 52,
+      exportType: 'test-logs'
+    });
+    expect(getExportJob).toHaveBeenCalledWith('job-1');
+    expect(getArtifact).not.toHaveBeenCalled();
+    await expect(controller.getExportJobStatus(8, 'job-1')).rejects.toMatchObject({ status: 404 });
+    job.data.exportType = 'item-matrix';
+    await expect(controller.getExportJobStatus(7, 'job-1')).rejects.toMatchObject({ status: 404 });
+    getExportJob.mockResolvedValue(null);
+    await expect(controller.getExportJobStatus(7, 'job-1')).rejects.toMatchObject({ status: 404 });
   });
 
   it('maps cancelled test-results export jobs in the job list', async () => {
@@ -403,9 +610,10 @@ describe('WorkspaceTestResultsExportController', () => {
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
       jobQueueService,
-      {} as CacheService,
+      {} as ExportArtifactService,
       { recordEvent: jest.fn() } as unknown as JournalService,
-      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>
+      { getJob: jest.fn() } as unknown as Queue<DatabaseExportJobData>,
+      createTicket()
     );
 
     await expect(controller.getExportJobs(7)).resolves.toEqual(

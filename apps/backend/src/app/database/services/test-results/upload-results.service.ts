@@ -16,6 +16,7 @@ import {
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 import { Log, Person, Response } from '../shared';
 import { PersonService } from './person.service';
+import { UploadProgress } from './upload-progress';
 import {
   TestResultsUploadIssueDto,
   TestResultsUploadResultDto,
@@ -23,7 +24,7 @@ import {
   TestResultsUploadStatsDto
 } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { TestResultsUploadJobDto } from '../../../../../../../api-dto/files/test-results-upload-job.dto';
-import { JobQueueService, QueuedUploadFile, TestResultsUploadJobData } from '../../../job-queue/job-queue.service';
+import { JobQueueService, TestResultsUploadJobData, UploadQueueOptions } from '../../../job-queue/job-queue.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingAnalysisService } from '../coding/coding-analysis.service';
@@ -512,6 +513,13 @@ export class UploadResultsService {
 
     const statusCounts: Record<string, number> = {};
 
+    const progress = new UploadProgress(async update => {
+      try {
+        await job.updateProgress(update);
+      } catch (error) {
+        this.logger.warn(`Failed to update upload progress: ${getErrorMessage(error)}`);
+      }
+    });
     try {
       const validMimeTypes = [
         'text/csv',
@@ -528,25 +536,9 @@ export class UploadResultsService {
         let fileStream: Readable;
         if (file.path) {
           this.logger.log(`Reading from file: ${file.path}`);
+          await progress.setPhase('reading');
           fileStream = fs.createReadStream(file.path);
-
-          if (file.size) {
-            this.logger.log(`File size: ${file.size}`);
-            let bytesRead = 0;
-            let lastProgress = 0;
-            fileStream.on('data', (chunk: Buffer) => {
-              bytesRead += chunk.length;
-              const progress = Math.round((bytesRead / file.size) * 100);
-              if (progress > lastProgress) {
-                lastProgress = progress;
-                job.updateProgress(progress).catch(err => {
-                  this.logger.warn(`Failed to update job progress: ${err.message}`);
-                });
-              }
-            });
-          } else {
-            this.logger.warn(`File size missing for ${file.originalname}, progress tracking disabled.`);
-          }
+          progress.track(fileStream, file.size);
         } else {
           throw new Error('File path missing in job data');
         }
@@ -566,7 +558,7 @@ export class UploadResultsService {
           } finally {
             await handle.close();
           }
-          await this.handleCsvStream<Log>(fileStream, resultType, issues, file.originalname, async rowData => {
+          await this.handleCsvStream<Log>(fileStream, resultType, issues, file.originalname, progress, async rowData => {
             const bookletLogKeys = new Set(
               rowData
                 .filter(row => row.unitname === '' && row.bookletname)
@@ -651,7 +643,7 @@ export class UploadResultsService {
         } else if (resultType === 'responses') {
           let responsesImportMutatedData = false;
           try {
-            await this.handleCsvStream<Response>(fileStream, resultType, issues, file.originalname, async rowData => {
+            await this.handleCsvStream<Response>(fileStream, resultType, issues, file.originalname, progress, async rowData => {
               // ... (Same logic as uploadFile for responses)
               rowData.forEach((row, rowIndex) => {
                 importSummaryAgg.totalRows += 1;
@@ -812,6 +804,8 @@ export class UploadResultsService {
       issues.push({ level: 'error', message: `Processing error: ${getErrorMessage(e)}`, fileName: file.originalname });
     }
 
+    await progress.setPhase('processing');
+
     try {
       await this.connection.transaction(manager => JournalService.recordEventInTransaction(manager, {
         workspaceId,
@@ -927,7 +921,8 @@ export class UploadResultsService {
     overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
     scope: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response' = 'person',
     scopeFilters: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string } | undefined = undefined,
-    requestedByUserId?: number
+    requestedByUserId?: number,
+    options: UploadQueueOptions = {}
   ): Promise<TestResultsUploadJobDto[]> {
     if (!Array.isArray(originalFiles) || originalFiles.length === 0) {
       this.logger.error('The uploaded files parameter is not an array or is empty.');
@@ -936,8 +931,7 @@ export class UploadResultsService {
 
     this.logger.log(`Queueing upload jobs for workspace ${workspace_id} (files: ${originalFiles.length})`);
 
-    await this.jobQueueService.assertNoActiveUploadForWorkspace(workspace_id);
-    await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id);
+    await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id, options.manager);
 
     const MAX_FILES_LENGTH = 1000;
     if (originalFiles.length > MAX_FILES_LENGTH) {
@@ -945,28 +939,22 @@ export class UploadResultsService {
       throw new Error(`Too many files: ${originalFiles.length}`);
     }
 
-    const jobPromises = originalFiles.map(file => {
-      // Create lightweight job payload - prevent passing buffer to Redis
-      const jobFile: QueuedUploadFile = { ...file };
+    const files = originalFiles.map(file => {
+      const jobFile: TestResultsUploadJobData['file'] = { ...file };
       delete jobFile.buffer;
-
-      return this.jobQueueService.addUploadJob({
-        workspaceId: workspace_id,
-        requestedByUserId,
-        file: jobFile,
-        resultType,
-        overwriteExisting,
-        personMatchMode: personMatchMode || 'strict',
-        overwriteMode,
-        scope,
-        scopeFilters
-      });
+      return jobFile;
     });
-
-    const jobs = await Promise.all(jobPromises);
-    const jobDtos = jobs.map(job => ({ jobId: requireJobId(job) }));
-
-    return jobDtos;
+    const jobs = await this.jobQueueService.addUploadJobs({
+      workspaceId: workspace_id,
+      requestedByUserId,
+      resultType,
+      overwriteExisting,
+      personMatchMode: personMatchMode || 'strict',
+      overwriteMode,
+      scope,
+      scopeFilters
+    }, files, options);
+    return jobs.map(job => ({ jobId: requireJobId(job) }));
   }
 
   private normalizeLogCsvValue(value: string, key?: string): string {
@@ -985,6 +973,7 @@ export class UploadResultsService {
     resultType: 'logs' | 'responses',
     issues: TestResultsUploadIssueDto[],
     fileName: string,
+    progress: UploadProgress,
     onDataProcessed: (rowData: T[]) => Promise<void>,
     quotedLogCsv = false
   ): Promise<void> {
@@ -1029,8 +1018,10 @@ export class UploadResultsService {
           if (processInBatches && batch.length >= BATCH_SIZE) {
             stream.pause();
             try {
+              await progress.setPhase('processing');
               await onDataProcessed(batch);
               batch = [];
+              await progress.setPhase('reading');
             } catch (processError) {
               stream.destroy(toError(processError));
               reject(processError);
@@ -1045,6 +1036,7 @@ export class UploadResultsService {
               return;
             }
             if (batch.length > 0) {
+              await progress.setPhase('processing');
               await onDataProcessed(batch);
             }
             resolve();

@@ -315,6 +315,13 @@ build-db-image:
           --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
           --tag ${DB_IMAGE_NAME}:latest
         .
+    - docker build
+          --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY}
+          --build-arg POSTGRES_IMAGE=${POSTGRES17_BASE_IMAGE}
+          --file database/Postgres.Dockerfile
+          --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
+          --tag ${DB_IMAGE_NAME}:latest-pg17
+        .
     - docker push -q -a ${DB_IMAGE_NAME}
   after_script:
     - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
@@ -362,8 +369,10 @@ build-app:
   stage: build
   interruptible: true
   extends: .distributed
+  needs:
+    - install-dependencies
   rules:
-    - !reference [ .default_rules, rules ]
+    - !reference [ .quality_gate_rules, rules ]
   # A documentation-only follow-up can cancel the pipeline which first builds
   # a new CICD_BASE_IMAGE tag. Do not depend on that tag already being published.
   image: ${DOCKER_HUB_PROXY}${BASE_IMAGE}
@@ -371,10 +380,11 @@ build-app:
     - apt-get update -qq && apt-get install -y --no-install-recommends git
   script:
     - npx nx build frontend --configuration=production
-    - npx nx affected --base=HEAD~1 --target=build --exclude=frontend --parallel=3
+    - npx nx build backend
   artifacts:
     paths:
-      - dist
+      - dist/apps/frontend/
+      - dist/apps/backend/
 
 test-backend-container:
   stage: test
@@ -412,7 +422,7 @@ test-backend-container:
       then cat container-startup.log; echo 'Invalid production configuration unexpectedly started'; exit 1; fi
     - cat container-startup.log
     - grep -F 'JWT_SECRET must be a non-empty string' container-startup.log
-    - BACKEND_IMAGE=coding-box-backend:ci-${CI_JOB_ID} POSTGRES_TEST_IMAGE=${DOCKER_HUB_PROXY}postgres:14.22-alpine3.22 REDIS_TEST_IMAGE=${DOCKER_HUB_PROXY}redis:7.4-alpine sh scripts/qa/verify-backend-container.sh
+    - BACKEND_IMAGE=coding-box-backend:ci-${CI_JOB_ID} POSTGRES_TEST_IMAGE=${DOCKER_HUB_PROXY}postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20 REDIS_TEST_IMAGE=${DOCKER_HUB_PROXY}redis:7.4-alpine sh scripts/qa/verify-backend-container.sh
   artifacts:
     when: always
     paths:
@@ -523,7 +533,7 @@ test-backend:
   services:
     - name: ${DOCKER_HUB_PROXY}redis:7.4-alpine
       alias: bullmq-redis
-    - name: ${DOCKER_HUB_PROXY}postgres:14.22-alpine3.22@sha256:7161c8e7347ed8b4cdefc26087702336da5f467137cc964e611c85d745df6112
+    - name: ${DOCKER_HUB_PROXY}postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20
       alias: kappa-postgres
       variables:
         POSTGRES_USER: "kappa_test"
@@ -569,13 +579,14 @@ test-backend-integration:
   services:
     - name: ${DOCKER_HUB_PROXY}redis:7.4-alpine
       alias: integration-redis
-    - name: ${DOCKER_HUB_PROXY}postgres:14.22-alpine3.22@sha256:7161c8e7347ed8b4cdefc26087702336da5f467137cc964e611c85d745df6112
+    - name: ${DOCKER_HUB_PROXY}postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20
       alias: integration-postgres
       variables:
         POSTGRES_USER: "integration_test"
         POSTGRES_PASSWORD: "integration_test"
         POSTGRES_DB: "postgres"
   variables:
+    BACKEND_INTEGRATION_POSTGRES_VERSION: "14.25"
     BACKEND_INTEGRATION_TEST_DATABASE_URL: "postgresql://integration_test:integration_test@integration-postgres:5432/postgres"
     BULLMQ_TEST_REDIS_HOST: "integration-redis"
     BULLMQ_TEST_REDIS_PORT: "6379"
@@ -590,6 +601,20 @@ test-backend-integration:
       - coverage/apps/backend/integration-junit.xml
     reports:
       junit: coverage/apps/backend/integration-junit.xml
+
+test-backend-integration-postgres17:
+  extends: test-backend-integration
+  services:
+    - name: ${DOCKER_HUB_PROXY}redis:7.4-alpine
+      alias: integration-redis
+    - name: ${DOCKER_HUB_PROXY}${POSTGRES17_BASE_IMAGE}
+      alias: integration-postgres
+      variables:
+        POSTGRES_USER: "integration_test"
+        POSTGRES_PASSWORD: "integration_test"
+        POSTGRES_DB: "postgres"
+  variables:
+    BACKEND_INTEGRATION_POSTGRES_VERSION: "17.12"
 
 test-frontend:
   stage: test-units
@@ -643,7 +668,10 @@ test-browser:
     - npx nx run frontend:e2e --configuration=ci --browser=electron
     - npx nx run frontend:e2e-report --suites=component,browser
   after_script:
-    - npx nx run frontend:e2e-report --suites=component,browser
+    - |
+      if [ "$CI_JOB_STATUS" != "success" ]; then
+        npx nx run frontend:e2e-report --suites=component,browser
+      fi
   artifacts:
     when: always
     expire_in: 7 days
@@ -663,6 +691,8 @@ test-replay-live:
   allow_failure: false
   image: ${CYPRESS_IMAGE}
   variables:
+    REPLAY_E2E_PREBUILT: "true"
+    REPLAY_E2E_IMAGE_PREFIX: ${DOCKER_HUB_PROXY}
     REPLAY_E2E_CONNECT_HOST: docker
     REPLAY_E2E_PUBLISH_HOST: 0.0.0.0
   services:
@@ -673,6 +703,7 @@ test-replay-live:
       alias: docker
   needs:
     - install-dependencies
+    - build-app
   rules:
     - !reference [ .quality_gate_rules, rules ]
   before_script:
@@ -683,6 +714,7 @@ test-replay-live:
     - docker compose version
     - docker buildx version
     - timeout 120 sh -c 'until docker info; do sleep 2; done'
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then echo "${CI_DEPENDENCY_PROXY_PASSWORD}" | docker login -u "${CI_DEPENDENCY_PROXY_USER}" --password-stdin "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - npx cypress install
     - npx cypress verify
   script:
@@ -713,7 +745,6 @@ test-workflows-live:
   after_script:
     - npx nx run frontend:e2e-report --suites=workflows-live
   script:
-    - npx nx run frontend:test-e2e-harness
     - npx nx run frontend:e2e-workflows --configuration=production
 
 # Join the three disposable live jobs before publishing. Missing artifacts and
@@ -794,6 +825,13 @@ build-develop-commit-db-image:
           --file database/Postgres.Dockerfile
           --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
           --tag ${DB_IMAGE_NAME}:latest
+        .
+    - docker build
+          --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY}
+          --build-arg POSTGRES_IMAGE=${POSTGRES17_BASE_IMAGE}
+          --file database/Postgres.Dockerfile
+          --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
+          --tag ${DB_IMAGE_NAME}:latest-pg17
         .
     - docker push --quiet --all-tags ${DB_IMAGE_NAME}
   after_script:
@@ -1276,12 +1314,22 @@ scan-develop-commit-traefik-image:
       container_scanning: gl-container-scanning-report.json
 
 
+scan-db-image-postgres17:
+  extends: scan-main-commit-db-image-postgres17
+  allow_failure: false
+  rules:
+    - !reference [ .default_db_rules, rules ]
+  needs:
+    - build-db-image
+
 build-pre-release:
   stage: publish-images
   rules:
     - !reference [ .pre-release_rules, rules ]
   needs:
     - job: test-backend-integration
+      artifacts: false
+    - job: test-backend-integration-postgres17
       artifacts: false
     - job: test-backend
       artifacts: false
@@ -1298,6 +1346,8 @@ build-pre-release:
     - job: test-e2e-report
       artifacts: false
     - job: scan-main-commit-db-image
+      artifacts: false
+    - job: scan-main-commit-db-image-postgres17
       artifacts: false
     - job: scan-main-commit-liquibase-image
       artifacts: false
@@ -1325,15 +1375,18 @@ build-pre-release:
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
     - echo "${DOCKERHUB_PASSWORD}" | docker login -u ${DOCKERHUB_USER} --password-stdin
     - docker pull --quiet ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
+    - docker pull --quiet ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
     - docker pull --quiet ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA}
     - docker pull --quiet ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}
     - docker pull --quiet ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}
   script:
     - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-db:${CI_COMMIT_TAG}
+    - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17 iqbberlin/coding-box-db:${CI_COMMIT_TAG}-pg17
     - docker tag ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-liquibase:${CI_COMMIT_TAG}
     - docker tag ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-backend:${CI_COMMIT_TAG}
     - docker tag ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-frontend:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-db:${CI_COMMIT_TAG}
+    - docker push --quiet iqbberlin/coding-box-db:${CI_COMMIT_TAG}-pg17
     - docker push --quiet iqbberlin/coding-box-liquibase:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-backend:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-frontend:${CI_COMMIT_TAG}

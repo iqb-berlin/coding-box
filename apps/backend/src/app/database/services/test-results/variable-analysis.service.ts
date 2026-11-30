@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  ConflictException,
   Injectable,
   Logger,
   NotFoundException
@@ -118,19 +117,7 @@ export class VariableAnalysisService {
     }
     const analysisMode = options.analysisMode ?? 'values';
     const codingVersion = analysisMode === 'codes' ? options.codingVersion ?? 'v1' : undefined;
-    const existingJobs = await this.getAnalysisJobs(workspaceId);
-    const hasActiveJob = existingJobs.some(
-      j => j.status === 'pending' || j.status === 'processing'
-    );
-
-    if (hasActiveJob) {
-      throw new ConflictException(
-        `A variable analysis job is already in progress for workspace ${workspaceId}`
-      );
-    }
-
     const jobData: VariableAnalysisJobData = {
-      resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION,
       workspaceId,
       unitId,
       variableId,
@@ -180,7 +167,7 @@ export class VariableAnalysisService {
       variableId: job.data.variableId,
       analysisMode: job.data.analysisMode,
       codingVersion: job.data.codingVersion,
-      status: state === 'active' ? 'processing' : state, // Map 'active' to 'processing' to match previous enum if needed
+      status: state,
       progress,
       error: job.failedReason,
       timestamp: job.timestamp,
@@ -203,23 +190,17 @@ export class VariableAnalysisService {
     if (cacheKey) {
       const cachedResult = await this.getCachedResult(cacheKey);
       if (cachedResult) {
-        return this.withSchemaCodeVisibility(
-          cachedResult,
-          includeSchemaCodes
-        );
+        return this.withSchemaCodeVisibility(cachedResult, includeSchemaCodes);
       }
 
-      throw new BadRequestException(`Job with ID ${jobId} has no cached results`);
+      throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
     if (!this.isVariableAnalysisResult(job.returnvalue)) {
       throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
-    return this.withSchemaCodeVisibility(
-      job.returnvalue as VariableAnalysisResultDto,
-      includeSchemaCodes
-    );
+    return this.withSchemaCodeVisibility(job.returnvalue, includeSchemaCodes);
   }
 
   async getAnalysisResultsPage(
@@ -245,7 +226,7 @@ export class VariableAnalysisService {
         return cachedPage;
       }
 
-      throw new BadRequestException(`Job with ID ${jobId} has no cached results`);
+      throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
     if (!this.isVariableAnalysisResult(job.returnvalue)) {
@@ -365,7 +346,7 @@ export class VariableAnalysisService {
           variableId: job.data.variableId,
           analysisMode: job.data.analysisMode,
           codingVersion: job.data.codingVersion,
-          status: state === 'active' ? 'processing' : state,
+          status: state,
           progress,
           error: job.failedReason,
           timestamp: job.timestamp,
@@ -417,24 +398,8 @@ export class VariableAnalysisService {
     return `${this.RESULT_CACHE_KEY_PREFIX}:${workspaceId}:${randomUUID()}`;
   }
 
-  private async getCompletedAnalysisJob(
-    jobId: number | string,
-    workspaceId: number
-  ) {
-    const job = await this.jobQueueService.getVariableAnalysisJob(
-      jobId.toString()
-    );
-
-    if (!job) {
-      throw new NotFoundException(`Job with ID ${jobId} not found`);
-    }
-
-    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || job.data.workspaceId !== workspaceId) {
-      throw new NotFoundException(
-        `Job with ID ${jobId} not found in workspace ${workspaceId}`
-      );
-    }
-
+  private async getCompletedAnalysisJob(jobId: number | string, workspaceId: number) {
+    const job = await this.loadAnalysisJobForWorkspace(jobId, workspaceId);
     const state = await job.getState();
     if (state !== 'completed') {
       throw new BadRequestException(
@@ -442,13 +407,32 @@ export class VariableAnalysisService {
       );
     }
 
-    if (job.data.resultVersion !== VARIABLE_ANALYSIS_RESULT_VERSION) {
+    // BullMQ reads the state separately from the job snapshot.
+    const completedJob = job.returnvalue === null || job.returnvalue === undefined ?
+      await this.loadAnalysisJobForWorkspace(jobId, workspaceId) :
+      job;
+    const result: Partial<VariableAnalysisJobResult> | null | undefined =
+      completedJob.returnvalue;
+    if (result?.resultVersion !== VARIABLE_ANALYSIS_RESULT_VERSION) {
       throw new BadRequestException({
         code: 'VARIABLE_ANALYSIS_OUTDATED',
         message: 'Bitte starten Sie eine neue Antwortwertanalyse. Dieses Ergebnis wurde mit einer älteren Auswertung berechnet.'
       });
     }
 
+    return completedJob;
+  }
+
+  private async loadAnalysisJobForWorkspace(jobId: number | string, workspaceId: number) {
+    const job = await this.jobQueueService.getVariableAnalysisJob(jobId.toString());
+    if (!job) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
+    }
+    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || job.data.workspaceId !== workspaceId) {
+      throw new NotFoundException(
+        `Job with ID ${jobId} not found in workspace ${workspaceId}`
+      );
+    }
     return job;
   }
 
@@ -460,21 +444,16 @@ export class VariableAnalysisService {
       return dataCacheKey;
     }
 
-    if (this.isVariableAnalysisJobResult(returnvalue)) {
+    if (
+      typeof returnvalue === 'object' &&
+      returnvalue !== null &&
+      'cacheKey' in returnvalue &&
+      typeof returnvalue.cacheKey === 'string'
+    ) {
       return returnvalue.cacheKey;
     }
 
     return undefined;
-  }
-
-  private isVariableAnalysisJobResult(
-    value: unknown
-  ): value is VariableAnalysisJobResult {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      typeof (value as VariableAnalysisJobResult).cacheKey === 'string'
-    );
   }
 
   private isVariableAnalysisResult(
@@ -571,7 +550,7 @@ export class VariableAnalysisService {
         return cachedResult;
       }
 
-      throw new BadRequestException(`Job with ID ${jobId} has no cached results`);
+      throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
     if (!this.isVariableAnalysisResult(job.returnvalue)) {
@@ -1024,6 +1003,7 @@ export class VariableAnalysisService {
         analysisMode: combo.analysisMode,
         codingVersion: combo.codingVersion,
         value: row.value,
+        position: row.position,
         isEmptyValue: row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value),
         label: row.label,
         score: row.score,
@@ -1154,6 +1134,7 @@ export class VariableAnalysisService {
       this.compareRowValues(a.variableId, b.variableId) ||
       this.compareRowValues(a.schemaOrder, b.schemaOrder) ||
       this.compareRowValues(a.value, b.value) ||
+      this.compareRowValues(a.position, b.position) ||
       this.compareRowValues(a.label, b.label)
     );
   }
@@ -1196,6 +1177,7 @@ export class VariableAnalysisService {
         unitName: row.unitName,
         variableId: row.variableId,
         value: row.value,
+        position: row.position,
         isEmptyValue: row.isEmptyValue,
         label: row.label,
         score: row.score,
@@ -1253,6 +1235,7 @@ export class VariableAnalysisService {
         unitName: row.unitName,
         variableId: row.variableId,
         value: row.value,
+        position: row.position ?? '',
         label: row.label || '',
         analysisMode: row.analysisMode === 'codes' ? 'Codes' : 'Antwortwerte',
         codingVersion: row.analysisMode === 'codes' ? row.codingVersion ?? 'v1' : '',

@@ -236,7 +236,7 @@ describe('FileService', () => {
       const second = httpMock.expectOne(`${url}/upload-1/chunk/1`);
       expect(second.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
       second.flush({});
-      expect(progress).toHaveBeenLastCalledWith(67);
+      expect(progress).toHaveBeenLastCalledWith(66);
       const third = httpMock.expectOne(`${url}/upload-1/chunk/2`);
       expect(third.request.body.size).toBe(2);
       third.flush({});
@@ -248,6 +248,27 @@ describe('FileService', () => {
       expect(received).not.toHaveBeenCalled();
       complete.flush([]);
       expect(received).toHaveBeenCalledWith([]);
+    });
+
+    it('retries only finalization with the same upload ID after a conflict', () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const received = jest.fn();
+        service.uploadTestResultsChunked(1, file, 'responses', {}).subscribe(received);
+        httpMock.expectOne(`${url}/responses/init`).flush({ uploadId: 'retry', chunkSize: 10, totalChunks: 1 });
+        httpMock.expectOne(`${url}/retry/chunk/0`).flush({});
+        const first = httpMock.expectOne(`${url}/retry/complete`);
+        expect(first.request.headers.get('Authorization')).toBe('Bearer mock-token');
+        first.flush(null, { status: 409, statusText: 'Conflict' });
+        jest.mocked(localStorage.getItem).mockReturnValue('refreshed-token');
+        jest.advanceTimersByTime(1000);
+        const retry = httpMock.expectOne(`${url}/retry/complete`);
+        expect(retry.request.headers.get('Authorization')).toBe('Bearer refreshed-token');
+        retry.flush([{ jobId: 'job' }]);
+        expect(received).toHaveBeenCalledWith([{ jobId: 'job' }]);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('stops after a rejected chunk without reporting completion or sending later chunks', () => {

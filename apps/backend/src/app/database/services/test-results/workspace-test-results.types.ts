@@ -25,8 +25,6 @@ export type ResponseSearchSortBy =
 
 export type ResponseSearchSortDirection = 'asc' | 'desc';
 
-export const EFFECTIVE_CODING_STATUS_SORT_ALIAS = 'effective_coding_status_sort';
-
 export const EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS = 'effective_coding_status_output';
 
 export type WorkspaceOverviewStats = {
@@ -71,6 +69,7 @@ export type QuickSearchResult = {
   units: QuickSearchResultItem[];
   responses: QuickSearchResultItem[];
   totals: Record<QuickSearchResultKind, number>;
+  hasMoreResponses?: boolean;
 };
 
 export type FlatFrequenciesResult = Record<

@@ -62,6 +62,7 @@ describe('CodingManagementService', () => {
       getCodingResultsByVersionAsExcel: jest.fn(),
       startExportJob: jest.fn(),
       getExportJobStatus: jest.fn(),
+      prepareResultsCsvDownload: jest.fn(),
       downloadExportFile: jest.fn(),
       cancelExportJob: jest.fn()
     } as unknown as jest.Mocked<CodingExportService>;
@@ -177,6 +178,26 @@ describe('CodingManagementService', () => {
       expect(executionServiceMock.createCodingStatisticsJob).toHaveBeenCalledTimes(1);
     });
 
+    it('lets a slow job status request finish before polling again', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const status = new Subject<CodingJobStatus>();
+        executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId: 'slow-job', message: '' }));
+        executionServiceMock.getCodingStatisticsJobStatus.mockReturnValue(status);
+
+        service.fetchCodingStatistics('v1');
+        await jest.advanceTimersByTimeAsync(6000);
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
+        status.next({ status: 'completed', progress: 100, result: mockCodingStatistics } as CodingJobStatus);
+
+        let statistics: CodingStatistics | null | undefined;
+        service.codingStatistics$.subscribe(value => { statistics = value; });
+        expect(statistics).toEqual(mockCodingStatistics);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('should cancel view-bound statistics polling without cancelling other background operations', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
       try {
@@ -262,6 +283,19 @@ describe('CodingManagementService', () => {
   });
 
   describe('resetCodingVersion', () => {
+    it.each([
+      [undefined, undefined],
+      [['DHB003'], []],
+      [['DHB003', 'DHB004'], ['V1', 'V2']],
+      [[], ['V1']]
+    ])('forwards unit %j and variable %j filters to the reset service', (unitFilters, variableFilters) => {
+      versionServiceMock.resetCodingVersion.mockReturnValue(EMPTY);
+
+      service.resetCodingVersion('v1', unitFilters, variableFilters);
+
+      expect(versionServiceMock.resetCodingVersion).toHaveBeenCalledWith(1, 'v1', unitFilters, variableFilters);
+    });
+
     it('should keep the reset guard active after a transient polling error', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
       try {
@@ -286,7 +320,9 @@ describe('CodingManagementService', () => {
             }
           }));
 
-        service.resetCodingVersion('v1');
+        service.resetCodingVersion('v1', ['DHB003'], ['V1']);
+
+        expect(versionServiceMock.resetCodingVersion).toHaveBeenCalledWith(1, 'v1', ['DHB003'], ['V1']);
 
         expect(setJobRunningSpy).toHaveBeenCalledWith(
           1,
@@ -454,6 +490,25 @@ describe('CodingManagementService', () => {
   });
 
   describe('downloadCodingResults', () => {
+    it.each(['v1', 'v2', 'v3'] as const)('hands the %s CSV to the native download manager on HTTPS', async version => {
+      const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+      Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+      const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      try {
+        exportServiceMock.startExportJob.mockReturnValue(of({ jobId: 'saved', message: 'started' }));
+        exportServiceMock.getExportJobStatus.mockReturnValue(of({ status: 'completed', progress: 100 }) as never);
+        exportServiceMock.prepareResultsCsvDownload.mockReturnValue(of('/file'));
+        await service.downloadCodingResults(version, 'csv', 7, false);
+        expect(exportServiceMock.prepareResultsCsvDownload).toHaveBeenCalledWith(1, 'saved');
+        expect(exportServiceMock.downloadExportFile).not.toHaveBeenCalled();
+        expect(click).toHaveBeenCalled();
+      } finally {
+        click.mockRestore();
+        if (original) Object.defineProperty(window, 'isSecureContext', original);
+        else Reflect.deleteProperty(window, 'isSecureContext');
+      }
+    });
+
     it('should pass response value option to background export job', async () => {
       exportServiceMock.startExportJob.mockReturnValue(of({ jobId: 'job-1', message: 'started' }));
       exportServiceMock.getExportJobStatus.mockReturnValue(of({ status: 'completed', progress: 100 }) as never);

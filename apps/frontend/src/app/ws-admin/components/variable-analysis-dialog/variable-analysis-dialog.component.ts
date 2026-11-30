@@ -32,7 +32,7 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
-import { VariableAnalysisMode, VariableAnalysisCodingVersion, VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
+import { VariableAnalysisMode, VariableAnalysisCodingVersion } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import {
   VariableFrequency, VariableStatusCount, VariableCombo, VariableComboSummary, variableComboKey, variableStatusSummary, variableComboSummary, withVariableComboSummary, createVariableAnalysisRows, summarizeVariableAnalysisResponses
 } from './variable-analysis-projection';
@@ -52,80 +52,11 @@ import {
 } from '../../../shared/dialogs/confirm-dialog.component';
 import { getResponseStatusLabel } from '../../../shared/utils/response-status-metadata.util';
 
+import type { VariableAnalysisData } from './variable-analysis-dialog-data';
+
 export { VariableFrequency, VariableStatusCount, VariableCombo } from './variable-analysis-projection';
 
-export interface VariableAnalysisData {
-  unitId: number;
-  title: string;
-  workspaceId: number;
-  responses?: {
-    id: number;
-    unitid: number;
-    variableid: string;
-    status: string;
-    value: string;
-    subform: string;
-    code?: number;
-    score?: number;
-    codedstatus?: string;
-    expanded?: boolean;
-  }[];
-  analysisResults?: {
-    variableCombos: (VariableAnalysisOptions & {
-      unitId: number;
-      unitName: string;
-      variableId: string;
-      sourceVariableId?: string;
-      variableAlias?: string;
-      selectionSource?: string;
-      sourceType?: string;
-      isDerived?: boolean;
-      hasCodingScheme?: boolean;
-      totalCount?: number;
-      validCount?: number;
-      invalidCount?: number;
-      emptyCount?: number;
-      emptyPercentage?: number;
-      distinctValueCount?: number;
-      statusCounts?: VariableStatusCount[];
-    })[];
-    frequencies: {
-      [key: string]: {
-        unitId?: number;
-        unitName?: string;
-        variableId: string;
-        value: string;
-        isEmptyValue?: boolean;
-        label?: string;
-        score?: number;
-        code?: number | string;
-        schemaOrder?: number;
-        isFromSchema?: boolean;
-        isSchemaOnly?: boolean;
-        isSchemaSupplemental?: boolean;
-        count: number;
-        validOccurrenceCount?: number;
-        percentage: number;
-        percentageTotal?: number;
-        percentageValid?: number | null;
-        pointBiserial?: number | null;
-        codePbc?: number | null;
-        categoryPbc?: number | null;
-      }[];
-    };
-    total: number;
-    unfilteredTotal?: number;
-    rows?: VariableAnalysisTableRowDto[];
-    rowTotal?: number;
-    pageableRowTotal?: number;
-    unfilteredRowTotal?: number;
-    maxPage?: number;
-    page?: number;
-    pageSize?: number;
-    totalPages?: number;
-  };
-  jobs?: VariableAnalysisJobDto[];
-}
+export type { VariableAnalysisData } from './variable-analysis-dialog-data';
 
 type VariableAnalysisExportFormat = 'csv' | 'xlsx';
 
@@ -706,8 +637,11 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     });
   }
 
-  startNewAnalysis(): void {
+  startNewAnalysis(previous?: VariableAnalysisJobDto): void {
     if (this.isStartingJob() || this.activeJob()) return;
+    const mode = previous ? previous.analysisMode ?? 'values' : this.newAnalysisMode();
+    const codingVersion = previous ? previous.codingVersion ?? 'v1' : this.newCodingVersion();
+    this.expiredJob.set(null);
     this.isStartingJob.set(true);
     this.setResponseAnalysisGuardActive(true);
     this.isJobsLoading.set(true);
@@ -720,11 +654,11 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     this.variableAnalysisService
       .createAnalysisJob(
         this.data.workspaceId,
-        this.data.unitId,
-        undefined,
+        previous ? previous.unit_id : this.data.unitId,
+        previous?.variable_id,
         {
-          analysisMode: this.newAnalysisMode(),
-          codingVersion: this.newAnalysisMode() === 'codes' ? this.newCodingVersion() : undefined
+          analysisMode: mode,
+          codingVersion: mode === 'codes' ? codingVersion : undefined
         }
       ).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
@@ -919,7 +853,12 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     });
   }
 
+  protected readonly selectedTab = signal(0);
+  protected readonly expiredJob = signal<VariableAnalysisJobDto | null>(null);
+
   viewJobResults(jobId: number | string): void {
+    this.selectedTab.set(0);
+    this.expiredJob.set(null);
     this.currentAnalysisJobId = jobId;
     this.currentPage.set(0);
     this.isUsingServerSideResults = true;
@@ -1049,6 +988,14 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
           this.dismissResultsLoadingSnackBar(loadingSnackBar);
           this.isLoading.set(false);
+          if (error?.error?.code === 'VARIABLE_ANALYSIS_EXPIRED') {
+            const job = this.jobs().find(candidate => candidate.id === jobId);
+            this.clearCurrentAnalysisResults();
+            if (job) {
+              this.expiredJob.set(job);
+              return;
+            }
+          }
           const isOutdated = error?.error?.code === 'VARIABLE_ANALYSIS_OUTDATED';
           if (isOutdated) {
             this.clearCurrentAnalysisResults();
@@ -1154,6 +1101,7 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
       this.compareValues(a.variableId, b.variableId) ||
       this.compareValues(a.schemaOrder, b.schemaOrder) ||
       this.compareValues(a.value, b.value) ||
+      this.compareValues(a.position, b.position) ||
       this.compareValues(a.label, b.label);
   }
 

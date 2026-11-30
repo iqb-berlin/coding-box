@@ -1,4 +1,4 @@
-import { SelectQueryBuilder } from 'typeorm';
+import { DataSource, QueryRunner, SelectQueryBuilder } from 'typeorm';
 import { ResponseEntity } from '../../entities/response.entity';
 import { FlatResponseOptions } from './workspace-test-results.types';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -31,7 +31,7 @@ function parseResponseStatus(raw: string): number | null {
   return /^\d+$/.test(raw) ? Number(raw) : statusStringToNumber(raw);
 }
 
-export function normalizeFlatResponseFilters(options: FlatResponseOptions) {
+export function normalizeFlatResponseFilters(options: Omit<FlatResponseOptions, 'page' | 'limit'>) {
   const responseStatus = (options.responseStatus || '').trim();
   return {
     code: (options.code || '').trim(),
@@ -74,15 +74,30 @@ export function normalizeFlatResponseFilters(options: FlatResponseOptions) {
 
 export type FlatResponseFilters = ReturnType<typeof normalizeFlatResponseFilters>;
 type ResponseQuery = SelectQueryBuilder<ResponseEntity>;
-type QueryPurpose = 'rows' | 'count';
+type QueryPurpose = 'responses' | 'options';
 
-export function applyFlatResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, purpose: QueryPurpose): void {
-  applyFlatResponseTextFilters(qb, filters);
+export function applyFlatResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, purpose: QueryPurpose = 'responses'): void {
+  if (purpose === 'options') {
+    applyFilterOptionText(qb, filters);
+  } else {
+    applyFlatResponseTextFilters(qb, filters);
+  }
   applyResponseFilters(qb, filters, purpose);
   applyProcessingFilters(qb, filters);
   applyUnitProgressFilter(qb, filters);
-  applySessionFilters(qb, filters);
-  applyLongLoadingFilter(qb, filters);
+  applySessionFilters(qb, filters, purpose);
+}
+
+function applyFilterOptionText(qb: ResponseQuery, filters: FlatResponseFilters): void {
+  const {
+    code, group, login, booklet, unit, response
+  } = filters;
+  if (code) qb.andWhere('person.code ILIKE :code', { code: `%${code}%` });
+  if (group) qb.andWhere('person.group ILIKE :group', { group: `%${group}%` });
+  if (login) qb.andWhere('person.login ILIKE :login', { login: `%${login}%` });
+  if (booklet) qb.andWhere('bookletinfo.name ILIKE :booklet', { booklet: `%${booklet}%` });
+  if (unit) qb.andWhere('(unit.alias ILIKE :unit OR unit.name ILIKE :unit)', { unit: `%${unit}%` });
+  if (response) qb.andWhere('response.variableid ILIKE :response', { response: `%${response}%` });
 }
 
 function applyResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, purpose: QueryPurpose): void {
@@ -99,21 +114,26 @@ function applyResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, p
     }
   }
   if (responseValue) {
+    // Short terms have no searchable trigram. Read only the displayed prefix
+    // after the workspace join instead of inspecting values in other workspaces.
+    const predicate = responseValue.length < 3 ?
+      `CASE WHEN person.workspace_id = :workspaceId THEN SUBSTRING(response.value, 1, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ILIKE :responseValue END` :
+      `LEFT(response.value, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ILIKE :responseValue`;
     qb.andWhere(
-      `LEFT(response.value, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ILIKE :responseValue`,
+      predicate,
       { responseValue: `%${responseValue}%` }
     );
   }
   if (tags) {
-    if (purpose === 'rows') {
+    if (purpose === 'options') {
       qb.andWhere('unitTag.tag ILIKE :tags', { tags: `%${tags}%` });
     } else {
       qb.andWhere(
         `EXISTS (
           SELECT 1
-          FROM unit_tag count_unit_tag
-          WHERE count_unit_tag."unitId" = unit.id
-            AND count_unit_tag.tag ILIKE :tags
+          FROM unit_tag matching_tag
+          WHERE matching_tag."unitId" = unit.id
+            AND matching_tag.tag ILIKE :tags
         )`,
         { tags: `%${tags}%` }
       );
@@ -138,7 +158,10 @@ function applyResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, p
 
   if (hasValueOnly) {
     qb.andWhere(
-      "BTRIM(COALESCE(response.value, '')) <> '' AND BTRIM(COALESCE(response.value, '')) <> '[]'"
+      `CASE WHEN person.workspace_id = :workspaceId THEN
+        CASE WHEN BTRIM(SUBSTRING(response.value, 1, 16)) NOT IN ('', '[', '[]') THEN TRUE
+          ELSE BTRIM(response.value) NOT IN ('', '[]') END
+      END`
     );
   }
 }
@@ -221,7 +244,7 @@ function applyUnitProgressFilter(qb: ResponseQuery, filters: FlatResponseFilters
   }
 }
 
-function applySessionFilters(qb: ResponseQuery, filters: FlatResponseFilters): void {
+function applySessionFilters(qb: ResponseQuery, filters: FlatResponseFilters, purpose: QueryPurpose): void {
   // Dimensions deliberately use separate EXISTS clauses and can match different sessions.
   const {
     sessionBrowsers, sessionOs, sessionScreens, sessionIds
@@ -256,7 +279,7 @@ function applySessionFilters(qb: ResponseQuery, filters: FlatResponseFilters): v
       { sessionScreens }
     );
   }
-  if (sessionIds.length > 0) {
+  if (purpose !== 'options' && sessionIds.length > 0) {
     qb.andWhere(
       `EXISTS (
         SELECT 1 FROM session s
@@ -268,28 +291,54 @@ function applySessionFilters(qb: ResponseQuery, filters: FlatResponseFilters): v
   }
 }
 
-function applyLongLoadingFilter(qb: ResponseQuery, filters: FlatResponseFilters): void {
-  const { longLoadingOnly, longLoadingThresholdMs } = filters;
-  if (longLoadingOnly) {
-    qb.andWhere(
-      `(EXISTS (
-        SELECT 1
-        FROM session s
-        WHERE s.bookletid = "bookletEntity"."id"
-          AND COALESCE(s.loadcompletems, 0) >= :longLoadingThresholdMs
-      )
-      OR EXISTS (
-        SELECT 1
-        FROM unitlog ul_started
-        JOIN unitlog ul_ended ON ul_ended.unitid = ul_started.unitid
-        WHERE ul_started.unitid = unit.id
-          AND ul_started.key = 'STARTED'
-          AND ul_ended.key = 'ENDED'
-          AND (ul_ended.ts - ul_started.ts) >= :longLoadingThresholdMs
-      ))`,
-      { longLoadingThresholdMs }
-    );
+// A STARTED/ENDED pair passes exactly when the largest possible gap passes.
+const unitLoadingDuration = "MAX(ul.ts) FILTER (WHERE ul.key = 'ENDED') - MIN(ul.ts) FILTER (WHERE ul.key = 'STARTED')";
+
+export async function findLongLoadingUnitIds(
+  connection: DataSource | QueryRunner, workspaceId: number, thresholdMs: number
+): Promise<number[]> {
+  const rows: { unitid: number }[] = await connection.query(
+    `SELECT ul.unitid FROM unitlog ul
+     JOIN unit u ON u.id = ul.unitid
+     JOIN booklet b ON b.id = u.bookletid
+     JOIN persons p ON p.id = b.personid
+     WHERE p.workspace_id = $1 AND p.consider AND ul.key IN ('STARTED', 'ENDED')
+     GROUP BY ul.unitid
+     HAVING ${unitLoadingDuration} >= $2`,
+    [workspaceId, thresholdMs]
+  );
+  return rows.map(row => row.unitid);
+}
+
+export async function buildLongLoadingFilter(
+  connection: DataSource | QueryRunner, workspaceId: number, filters: FlatResponseFilters, purpose: QueryPurpose
+) {
+  if (!filters.longLoadingOnly) return undefined;
+
+  const parameters: { longLoadingThresholdMs: number; slowUnitIds?: number[] } = {
+    longLoadingThresholdMs: filters.longLoadingThresholdMs
+  };
+  const textFilters = [
+    filters.code, filters.group, filters.login, filters.booklet, filters.unit, filters.response, filters.responseValue, filters.tags
+  ];
+  let unitCondition: string;
+  if (textFilters.some(Boolean)) {
+    // With candidate units already narrowed, use the unitlog(unitid) index.
+    unitCondition = `EXISTS (
+      SELECT 1 FROM unitlog ul WHERE ul.unitid = unit.id AND ul.key IN ('STARTED', 'ENDED')
+      HAVING ${unitLoadingDuration} >= :longLoadingThresholdMs
+    )`;
+  } else {
+    // Broad filters reuse the same slow units across page, count and option queries.
+    parameters.slowUnitIds = await findLongLoadingUnitIds(connection, workspaceId, filters.longLoadingThresholdMs);
+    unitCondition = parameters.slowUnitIds.length ? 'unit.id = ANY(:slowUnitIds)' : 'FALSE';
   }
+  if (purpose === 'options') return { condition: unitCondition, parameters };
+
+  // Session loading qualifies all responses in a booklet only in the results table.
+  const sessionCondition = `EXISTS (SELECT 1 FROM session s WHERE s.bookletid = "bookletEntity"."id"
+    AND COALESCE(s.loadcompletems, 0) >= :longLoadingThresholdMs)`;
+  return { condition: `(${sessionCondition} OR ${unitCondition})`, parameters };
 }
 
 function applyProcessingDurationCategory(qb: ResponseQuery, filters: FlatResponseFilters): void {

@@ -2,10 +2,12 @@ import {
   Inject,
   Injectable, Logger
 } from '@nestjs/common';
+import type { ResponseStatusType } from '@iqbspecs/response/response.interface';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository
 } from 'typeorm';
+import { REPLAY_RESPONSE_CACHE_SUFFIX } from '../workspace/workspace-constants';
 import { CacheService } from '../../../cache/cache.service';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
@@ -13,6 +15,7 @@ import { ChunkEntity } from '../../entities/chunk.entity';
 import Persons from '../../entities/persons.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { Unit } from '../../entities/unit.entity';
+import { statusNumberToString } from '../../utils/response-status-converter';
 import {
   WorkspaceExclusionService,
   isExcludedByResolvedExclusions
@@ -57,7 +60,7 @@ export class TestResultsReplayService {
       workspaceId,
       connector,
       unitId
-    )}:v6`;
+    )}${REPLAY_RESPONSE_CACHE_SUFFIX}`;
     const cachedResponse = await this.cacheService.get<{
       responses: {
         id: string;
@@ -127,9 +130,7 @@ export class TestResultsReplayService {
         personWhere.group = group;
       }
 
-      const person = await this.personsRepository.findOne({
-        where: personWhere
-      });
+      const person = await this.personsRepository.findOne({ where: personWhere, select: { id: true } });
 
       if (!person) {
         throw new ReplayResourceNotFoundError('REPLAY_PERSON_NOT_FOUND');
@@ -144,6 +145,8 @@ export class TestResultsReplayService {
       }
 
       const booklet = await this.bookletRepository.findOne({
+        select: { id: true },
+        loadEagerRelations: false,
         where: {
           personid: person.id,
           infoid: bookletInfo.id
@@ -210,7 +213,7 @@ export class TestResultsReplayService {
     const responsesByChunk = new Map<string, Map<string, {
       id: string;
       value: unknown;
-      status: number;
+      status: ResponseStatusType;
       chunkTs: number;
     }>>();
 
@@ -221,7 +224,7 @@ export class TestResultsReplayService {
       const mappedResponse = {
         id: response.variableid,
         value: parseStoredResponseValue(response.value, response.variableid),
-        status: response.status,
+        status: statusNumberToString(response.status) ?? 'UNSET',
         chunkTs
       };
 

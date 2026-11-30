@@ -44,6 +44,13 @@ export const requestBodySchemas = {
     scoreMode: values('import', 'derive'),
     existingCodingMode: values('skip-conflicts', 'fill-empty', 'overwrite')
   }, ['file']),
+  StartAutocoding: object({
+    autoCoderRun: values(1, 2),
+    selection: either(
+      { ...object({ groupNames: { ...array(nonEmptyString), minItems: 1 } }, ['groupNames']), additionalProperties: false },
+      { ...object({ personIds: { ...array(positiveInteger), minItems: 1 } }, ['personIds']), additionalProperties: false }
+    )
+  }, ['selection', 'autoCoderRun']),
   BackgroundExportRequest: either(
     object({
       ...exportTransport,
@@ -324,6 +331,11 @@ export const requestBodySchemas = {
     unitFilters: array(string),
     variableFilters: array(string)
   }, ['version']),
+  WorkspaceCodingVersionController_previewReset: object({
+    version: values('v1', 'v2', 'v3'),
+    unitFilters: { ...array({ type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }), maxItems: 2000 },
+    variableFilters: { ...array({ type: 'string', minLength: 1, maxLength: 255, pattern: '\\S' }), maxItems: 2000 }
+  }, ['version', 'unitFilters', 'variableFilters']),
   WorkspaceCoderTrainingController_generateCoderTrainingPackages: object({
     selectedCoders: array(object({
       id: number,
@@ -548,3 +560,5 @@ export const requestBodySchemas = {
 export type RequestBodyName = keyof typeof requestBodySchemas;
 
 export type RequestBody<Name extends RequestBodyName> = InferRequest<typeof requestBodySchemas[Name]>;
+
+export type AutocodingSelection = RequestBody<'StartAutocoding'>['selection'];

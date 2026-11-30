@@ -59,6 +59,25 @@ describe('Zoneless asynchronous coding dialogs', () => {
     cy.get('coding-box-statistics-card .statistics-card').should('be.visible');
   }
 
+  it('shows the coding statistics after retrying a temporary status failure', () => {
+    const jobPath = '/api/admin/workspace/5/coding/statistics/job';
+    const statusPath = `${jobPath}/statistics-job`;
+    cy.intercept({ method: 'POST', pathname: jobPath }, {
+      body: { jobId: 'statistics-job', message: 'Started' }
+    });
+    cy.intercept({ method: 'GET', pathname: statusPath }, {
+      body: { status: 'completed', progress: 100, result: { totalResponses: 42, statusCounts: { CODING_COMPLETE: 42 } } }
+    }).as('completedStatistics');
+    cy.intercept({ method: 'GET', pathname: statusPath, times: 1 }, { statusCode: 503 }).as('temporaryFailure');
+
+    openManagement();
+    cy.get('coding-box-statistics-card .statistics-load-button').click();
+    cy.wait('@temporaryFailure');
+    cy.get('coding-box-statistics-card .loading-container').should('be.visible');
+    cy.wait('@completedStatistics');
+    cy.get('coding-box-statistics-card .statistics-card .statistic-value').first().invoke('text').should('match', /^\s*42\s*$/);
+  });
+
   it('renders delayed distribution rows and updates the page without another interaction', () => {
     cy.intercept({ method: 'GET', pathname: '/api/admin/workspace/5/coding/variable-analysis' }, request => {
       const page = Number(request.query.page);
@@ -157,6 +176,33 @@ describe('Zoneless asynchronous coding dialogs', () => {
     cy.wrap(null).should(() => { expect(oldReleased).to.equal(true); });
     cy.get('coding-box-variable-analysis-dialog table')
       .should('contain.text', 'REOPENED_DIALOG').and('not.contain.text', 'CLOSED_DIALOG');
+  });
+
+  it('downloads each CSV version from the coding overview through the browser', () => {
+    const base = '/api/admin/workspace/5/coding/export';
+    cy.intercept('GET', '**/coding/export-missings-profiles', { body: [{ id: 4, label: 'IQB-Standard' }] });
+    openManagement();
+    loadStatistics();
+    for (const version of ['v1', 'v2', 'v3']) {
+      const job = `${base}/job/job-${version}`;
+      const filename = `coding-results-${version}-${new Date().toISOString().slice(0, 10)}.csv`;
+      const csv = `version;code\n${version};0\n`;
+      cy.intercept('POST', base + '/start', req => {
+        expect(req.body).to.include({ version, format: 'csv', exportType: 'results-by-version' });
+        req.reply({ jobId: `job-${version}` });
+      });
+      cy.intercept('GET', job, { body: { status: 'completed', progress: 100 } });
+      cy.intercept('GET', job + '/download/prepare', { body: {} }).as(`prepare-${version}`);
+      cy.intercept({ method: 'GET', pathname: job + '/download/file', query: { version } }, {
+        headers: { 'content-disposition': `attachment; filename="${filename}"`, 'content-type': 'text/csv' }, body: csv
+      }).as(`file-${version}`);
+      cy.get('coding-box-statistics-card .download-results-button').click();
+      cy.get(`coding-box-download-coding-results-dialog mat-radio-button[value="${version}"] label`).click();
+      cy.contains('coding-box-download-coding-results-dialog button', 'Herunterladen').click();
+      cy.wait(`@prepare-${version}`);
+      cy.wait(`@file-${version}`);
+      cy.readFile(`cypress/downloads/${filename}`).should('equal', csv);
+    }
   });
 
   for (const outcome of ['loaded', 'failed']) {

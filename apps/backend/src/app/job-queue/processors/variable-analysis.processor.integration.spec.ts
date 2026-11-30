@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { Client } from 'pg';
 import { Job } from 'bullmq';
 import { DataSource, Repository } from 'typeorm';
@@ -23,11 +24,14 @@ const describeWithDatabase = databaseUrl ? describe : describe.skip;
 describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
   let client: Client;
   let processor: VariableAnalysisProcessor;
-  const dataSource = new DataSource({ type: 'postgres' });
+  const dataSource = new DataSource({
+    type: 'postgres', url: databaseUrl, entities: [resolve(__dirname, '../../database/entities/*.entity.ts')]
+  });
 
   beforeAll(async () => {
     client = new Client({ connectionString: databaseUrl });
     await client.connect();
+    await dataSource.initialize();
     await client.query(`
       CREATE TEMP TABLE analysis_person (id int, consider boolean);
       CREATE TEMP TABLE analysis_booklet (id int, person_id int);
@@ -38,6 +42,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
         code_v2 int, status_v2 int, score_v2 int,
         code_v3 int, status_v3 int, score_v3 int
       );
+      CREATE TEMP VIEW response AS SELECT * FROM analysis_response;
       INSERT INTO analysis_person SELECT n, true FROM generate_series(1, 8) n;
       INSERT INTO analysis_booklet SELECT n, n FROM generate_series(1, 8) n;
       INSERT INTO analysis_unit SELECT n, 'UNIT', n FROM generate_series(1, 8) n;
@@ -67,10 +72,10 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
 
   afterAll(async () => {
     await client?.end();
+    if (dataSource.isInitialized) await dataSource.destroy();
   });
 
-  const createQuery = () => dataSource.createQueryBuilder()
-    .from('analysis_response', 'response')
+  const createQuery = () => dataSource.getRepository(ResponseEntity).createQueryBuilder('response')
     .innerJoin('analysis_unit', 'unit', 'unit.id = response.unitid')
     .innerJoin('analysis_booklet', 'booklet', 'booklet.id = unit.booklet_id')
     .innerJoin('analysis_person', 'person', 'person.id = booklet.person_id')
@@ -85,7 +90,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     const summary = await client.query(`
       SELECT COUNT(*)::int AS total,
         COUNT(*) FILTER (WHERE "analysisValid")::int AS valid,
-        COUNT(*) FILTER (WHERE ${getEmptyVariableAnalysisValueSql('analysis_rows."rawValue"')})::int AS empty
+        COUNT(*) FILTER (WHERE analysis_rows."rawValueIsEmpty")::int AS empty
       FROM (${source.sql}) analysis_rows
     `, source.parameters);
     const frequencies = await client.query(`
@@ -142,7 +147,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     expect(values.map(isEmptyVariableAnalysisValue)).toEqual([true, false, false, true, true]);
   });
 
-  it('preserves empty-value flags through truncation, cached pages and CSV/XLSX exports', async () => {
+  it('serves newly computed results from a legacy queued job and preserves long empty values', async () => {
     const variableId = 'LONG_EMPTY';
     const values = [' '.repeat(500), ' '.repeat(501), ' '.repeat(1000), `${' '.repeat(1000)}x`];
     for (const [index, value] of values.entries()) {
@@ -183,10 +188,11 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     jest.spyOn(worker as unknown as { getAnalysisScope(): Promise<typeof entry[]> }, 'getAnalysisScope').mockResolvedValue([entry]);
     const job = {
       id: 'long-empty',
-      data: { workspaceId: 1, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION, ...options },
+      data: { workspaceId: 1, resultVersion: 10, ...options },
       updateProgress: jest.fn()
     } as unknown as Job<VariableAnalysisJobData>;
     const result = await worker.processWorkspaceJob(job);
+    expect(result.resultVersion).toBe(VARIABLE_ANALYSIS_RESULT_VERSION);
     const service = new VariableAnalysisService({
       getVariableAnalysisJob: async () => ({ data: job.data, getState: async () => 'completed', returnvalue: result })
     } as never, cache as never);
@@ -269,7 +275,11 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       multiple: true,
       hasCodingScheme: true,
       codes: [{ id: 0, label: 'Nullcode', score: 0 }, { id: 1, label: 'Eins', score: 1 }, { id: 2, label: 'Unbeobachtet' }],
-      values: [{ value: 'A', label: 'Alpha' }, { value: 'B', label: 'Beta' }]
+      values: [
+        { value: 'A', label: 'Alpha' },
+        { value: 'B', label: 'Beta' },
+        { value: '   ', label: 'Leeres Feld' }
+      ]
     }, options);
     const combo: VariableCombo = {
       ...options,
@@ -309,12 +319,15 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     expect(combo.emptyPercentage).toBe(50);
     const service = new VariableAnalysisService({
       getVariableAnalysisJob: async () => ({
-        data: { workspaceId: 1, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION },
+        data: { workspaceId: 1 },
         getState: async () => 'completed',
-        returnvalue: { variableCombos: [combo], frequencies, total: 1 }
+        returnvalue: {
+          resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION, variableCombos: [combo], frequencies, total: 1
+        }
       })
     } as never, {} as never);
-    const page = await service.getAnalysisResultsPage('job-1', 1);
+    const resultOptions = { includeSchemaCodes: options.analysisMode === 'values' };
+    const page = await service.getAnalysisResultsPage('job-1', 1, resultOptions);
     expect(page.rows?.length).toBeGreaterThan(0);
     page.rows?.forEach(row => expect(row).toMatchObject({ totalCount: 8, validCount, emptyCount: 4 }));
     if (options.analysisMode === 'codes') {
@@ -331,18 +344,27 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       expect(page.rows).toContainEqual(expect.objectContaining({
         value: 'A', count: 2, validOccurrenceCount: 2, percentageValid: 50
       }));
+      expect(page.rows!.filter(row => row.isEmptyValue)).toEqual([expect.objectContaining({
+        value: '', count: 4, validOccurrenceCount: 0, percentageValid: 0
+      })]);
+      expect(page.rows!.find(row => row.isEmptyValue)?.isSchemaOnly).not.toBe(true);
     }
 
-    const csv = await service.exportAnalysisResultsAsCsv('job-1', 1);
+    const csv = await service.exportAnalysisResultsAsCsv('job-1', 1, resultOptions);
     const [headers, ...csvRows] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(csvRows).toHaveLength(page.rows!.length);
     csvRows.forEach(row => {
       expect(row[headers.indexOf('Leere Rohwerte')]).toBe('4');
       expect(row[headers.indexOf('Leere Rohwerte (%)')]).toBe('50');
       expect(row[headers.indexOf('Antworten gültig')]).toBe(String(validCount));
-      if (options.analysisMode === 'values') expect(row[headers.indexOf('Wert ist leer')]).toBe('nein');
+      if (options.analysisMode === 'values') {
+        const isEmpty = row[headers.indexOf('Antwortwert/Kategorie oder Code')] === '';
+        expect(row[headers.indexOf('Wert ist leer')]).toBe(isEmpty ? 'ja' : 'nein');
+        if (isEmpty) expect(row[headers.indexOf('Anzahl Antworten')]).toBe('4');
+      }
     });
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx('job-1', 1) as unknown as ExcelJS.Buffer);
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx('job-1', 1, resultOptions) as unknown as ExcelJS.Buffer);
     const sheet = workbook.getWorksheet('Antwortwerte')!;
     const xlsxHeaders = sheet.getRow(1).values as string[];
     expect(sheet.rowCount).toBe(page.rows!.length + 1);
@@ -350,8 +372,86 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       expect(row.getCell(xlsxHeaders.indexOf('Leere Rohwerte')).value).toBe(4);
       expect(row.getCell(xlsxHeaders.indexOf('Leere Rohwerte (%)')).value).toBe(50);
       expect(row.getCell(xlsxHeaders.indexOf('Antworten gültig')).value).toBe(validCount);
-      if (options.analysisMode === 'values') expect(row.getCell(xlsxHeaders.indexOf('Wert ist leer')).value).toBe('nein');
+      if (options.analysisMode === 'values') {
+        const isEmpty = row.getCell(xlsxHeaders.indexOf('Antwortwert/Kategorie oder Code')).text === '';
+        expect(row.getCell(xlsxHeaders.indexOf('Wert ist leer')).value).toBe(isEmpty ? 'ja' : 'nein');
+        if (isEmpty) expect(row.getCell(xlsxHeaders.indexOf('Anzahl Antworten')).value).toBe(4);
+      }
     });
+  });
+
+  it('keeps the same Boolean position in cached pages, CSV and XLSX with and without literal "1"', async () => {
+    const variableId = 'BOOLEAN_POSITION';
+    await client.query(`INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      VALUES (600, 1, $1, '', '[true]', 3), (601, 2, $1, '', '["1"]', 3)`, [variableId]);
+    const variable: VariableDetailDto = {
+      id: variableId, alias: variableId, type: 'boolean', multiple: true, hasCodingScheme: false
+    };
+    const queryDatabase = async (sql: string, parameters: unknown[]) => (await client.query(sql, parameters)).rows;
+
+    for (const unitId of [1, undefined]) {
+      const combo: VariableCombo = {
+        analysisMode: 'values', unitId: 1, unitName: 'UNIT', variableId
+      };
+      const entry = {
+        ...getVariableAnalysisMetadata(variable),
+        combo,
+        comboKey: `1:${variableId}`,
+        logicalKey: `UNIT\u001F${variableId}`
+      };
+      const query = {
+        innerJoin: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        clone: () => (unitId === undefined ? createQuery() : createQuery().andWhere('unit.id = :unitId', { unitId }))
+      };
+      const cached = new Map<string, unknown>();
+      const cache = {
+        set: async (key: string, value: unknown) => { cached.set(key, value); return true; },
+        get: async (key: string) => cached.get(key)
+      };
+      const worker = new VariableAnalysisProcessor({
+        createQueryBuilder: () => query,
+        query: queryDatabase
+      } as unknown as Repository<ResponseEntity>, cache as never, {
+        resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
+      } as never, {} as never);
+      jest.spyOn(worker as unknown as { getAnalysisScope(): Promise<typeof entry[]> }, 'getAnalysisScope').mockResolvedValue([entry]);
+      const jobId = `boolean-position-${unitId ?? 'all'}`;
+      const job = {
+        id: jobId, data: { workspaceId: 1, analysisMode: 'values', unitId }, updateProgress: jest.fn()
+      } as unknown as Job<VariableAnalysisJobData>;
+      const result = await worker.processWorkspaceJob(job);
+      const service = new VariableAnalysisService({
+        getVariableAnalysisJob: async () => ({ data: job.data, getState: async () => 'completed', returnvalue: result })
+      } as never, cache as never);
+      const expectedCount = unitId === undefined ? 2 : 1;
+      const page = await service.getAnalysisResultsPage(jobId, 1);
+      expect(page.rows).toHaveLength(expectedCount);
+      expect(page.rows).toContainEqual(expect.objectContaining({ value: '1', position: 1, count: 1 }));
+      expect(page.frequencies[entry.comboKey]).toContainEqual(expect.objectContaining({ value: '1', position: 1, count: 1 }));
+      if (unitId === undefined) {
+        expect(page.rows).toContainEqual(expect.objectContaining({ value: '1', position: undefined, count: 1 }));
+        const first = await service.getAnalysisResultsPage(jobId, 1, { page: 1, pageSize: 1, sortBy: 'value' });
+        const second = await service.getAnalysisResultsPage(jobId, 1, { page: 2, pageSize: 1, sortBy: 'value' });
+        expect(first.rows).toEqual([expect.objectContaining({ value: '1', position: 1 })]);
+        expect(second.rows).toEqual([expect.objectContaining({ value: '1', position: undefined })]);
+      }
+
+      const columns = ['Antwortwert/Kategorie oder Code', 'Antwortposition', 'Anzahl Antworten'];
+      const csv = await service.exportAnalysisResultsAsCsv(jobId, 1);
+      const [headers, ...csvRows] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+      const expectedCsv = [['1', '1', '1'], ...(unitId === undefined ? [['1', '', '1']] : [])];
+      expect(csvRows.map(row => columns.map(header => row[headers.indexOf(header)])).sort()).toEqual(expectedCsv.sort());
+
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1) as unknown as ExcelJS.Buffer);
+      const sheet = workbook.getWorksheet('Antwortwerte')!;
+      const xlsxHeaders = sheet.getRow(1).values as string[];
+      const xlsxRows = sheet.getRows(2, expectedCount)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value));
+      const expectedXlsx = [['1', 1, 1], ...(unitId === undefined ? [['1', '', 1]] : [])];
+      expect(xlsxRows.sort()).toEqual(expectedXlsx.sort());
+    }
   });
 
   it.each([0, 4])('enriches manually assigned intended-incomplete code %i in v2 without an unobserved status duplicate', async code => {
@@ -404,7 +504,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     Object.defineProperty(worker, 'MAX_VALUES_PER_VARIABLE', { value: 1 });
     const job = {
       id: `manual-fallback-${code}`,
-      data: { workspaceId: 1, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION, ...options },
+      data: { workspaceId: 1, ...options },
       updateProgress: jest.fn()
     } as unknown as Job<VariableAnalysisJobData>;
     const result = await worker.processWorkspaceJob(job);
@@ -525,9 +625,9 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     const result = { variableCombos: [combo], frequencies, total: 1 };
     const service = new VariableAnalysisService({
       getVariableAnalysisJob: async () => ({
-        data: { workspaceId: 1, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION },
+        data: { workspaceId: 1 },
         getState: async () => 'completed',
-        returnvalue: result
+        returnvalue: { ...result, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION }
       })
     } as never, {} as never);
     const page = await service.getAnalysisResultsPage('job-1', 1);

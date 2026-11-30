@@ -4,7 +4,7 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { of, Subject } from 'rxjs';
+import { EMPTY, of, Subject } from 'rxjs';
 import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
 import { TestPersonCodingComponent } from './test-person-coding.component';
 import {
@@ -22,9 +22,10 @@ describe('Test person coding delayed responses without Zone.js', () => {
   let groups: Subject<WorkspaceGroupCodingStats[]>;
   let status: Subject<JobStatus | { error: string }>;
   let coding: Subject<{ jobId: string; message: string }>;
-  let testPersons: Subject<string[]>;
+  let testPersons: Subject<number[]>;
   let service: jest.Mocked<Partial<TestPersonCodingService>>;
-  const appService = { selectedWorkspaceId: 1 };
+  const workspaceChanges = new Subject<number>();
+  const appService = { selectedWorkspaceId: 1, selectedWorkspaceId$: workspaceChanges.asObservable() };
   const snackBar = { open: jest.fn() };
 
   beforeEach(async () => {
@@ -102,14 +103,21 @@ describe('Test person coding delayed responses without Zone.js', () => {
   });
 
   it('renders delayed job submission, polling progress and terminal status automatically', async () => {
-    fixture.componentInstance.codeTestPersons('delayed-group');
+    fixture.componentInstance.codeTestPersons({ groupNames: ['delayed-group'] });
     await fixture.whenStable();
     const codeAll = element().querySelector('.button-container button:last-child') as HTMLButtonElement;
     expect(codeAll.disabled).toBe(true);
+    expect(element().querySelector('.job-status-card')?.textContent).toContain(
+      translateGerman('ui-text.autocoder.checking-start')
+    );
     coding.next({ jobId: 'submitted-job', message: 'started' });
     coding.complete();
     await fixture.whenStable();
     expect(codeAll.disabled).toBe(false);
+    expect(element().querySelector('.job-status-card')?.textContent).toContain('Auftrags-ID: submitted-job');
+    expect(element().querySelector('.job-status-card')?.textContent).toContain(
+      translateGerman('ui-text.autocoder.loading-job-status')
+    );
     status.next({ status: 'processing', progress: 61, groupNames: 'delayed-group' });
     await fixture.whenStable();
     expect(element().querySelector('.job-status-card')?.textContent).toContain('61%');
@@ -122,7 +130,7 @@ describe('Test person coding delayed responses without Zone.js', () => {
   });
 
   it('re-enables submission after a delayed error', async () => {
-    fixture.componentInstance.codeTestPersons('delayed-group');
+    fixture.componentInstance.codeTestPersons({ groupNames: ['delayed-group'] });
     await fixture.whenStable();
     coding.error(new Error('coding timeout'));
     await fixture.whenStable();
@@ -149,6 +157,9 @@ describe('Test person coding delayed responses without Zone.js', () => {
   it('ignores a delayed status from the previous workspace', async () => {
     fixture.componentInstance.startJobStatusPolling('old-workspace-job');
     appService.selectedWorkspaceId = 2;
+    workspaceChanges.next(2);
+    await fixture.whenStable();
+    expect(element().querySelector('.job-status-card')).toBeNull();
     status.next({ status: 'completed', progress: 100 });
     await fixture.whenStable();
     expect(service.notifyAutoCodingCompleted).not.toHaveBeenCalled();
@@ -212,11 +223,11 @@ describe('Test person coding delayed responses without Zone.js', () => {
     codeAll.click();
     await fixture.whenStable();
     expect(codeAll.disabled).toBe(true);
-    testPersons.next(['person-1']);
+    testPersons.next([12]);
     testPersons.complete();
     await fixture.whenStable();
     expect(codeAll.disabled).toBe(true);
-    expect(service.codeTestPersons).toHaveBeenCalledWith(1, 'person-1', 1);
+    expect(service.codeTestPersons).toHaveBeenCalledWith(1, { personIds: [12] }, 1);
     coding.next({ jobId: 'all-persons-job', message: 'started' });
     coding.complete();
     await fixture.whenStable();
@@ -239,7 +250,7 @@ describe('Test person coding delayed responses without Zone.js', () => {
 
   it('unsubscribes from pending requests when destroyed', async () => {
     fixture.componentInstance.startJobStatusPolling('pending-job');
-    fixture.componentInstance.codeTestPersons('delayed-group');
+    fixture.componentInstance.codeTestPersons({ groupNames: ['delayed-group'] });
     await fixture.whenStable();
     fixture.destroy();
     expect(jobs.observed).toBe(false);
@@ -288,7 +299,7 @@ describe('Test person coding terminal feedback without Zone.js', () => {
       providers: [
         provideZonelessChangeDetection(),
         { provide: TestPersonCodingService, useValue: service },
-        { provide: AppService, useValue: { selectedWorkspaceId: 1 } },
+        { provide: AppService, useValue: { selectedWorkspaceId: 1, selectedWorkspaceId$: EMPTY } },
         { provide: TestResultService, useValue: {} },
         { provide: BackendMessageTranslatorService, useValue: { translateMessage: (message: string) => message } },
         { provide: MatDialog, useValue: { open: jest.fn() } }

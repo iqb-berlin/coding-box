@@ -3,9 +3,13 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
-  Brackets, In, Repository,
+  Brackets, Repository,
   SelectQueryBuilder
 } from 'typeorm';
+import {
+  CoverageResponse, countCoverageStatuses, CoverageResponseRow, mapCoverageRow
+} from './coding-coverage-row.util';
+import { getDefinitionVariables, loadDefinitionBundles } from './coding-definition-variables.util';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -48,22 +52,14 @@ type ResponseMatchingFlag =
   | 'IGNORE_CASE'
   | 'IGNORE_WHITESPACE';
 
-interface CoverageResponse {
-  responseId: number;
-  unitName: string;
-  variableId: string;
-  value: string | null;
-  codeV2: number | null;
-  statusV2: number | null;
-  statusV1: number | null;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  bookletName: string;
+interface CoverageAggregation {
+  threshold: number | null;
+  matchingFlags: ResponseMatchingFlag[];
 }
 
 interface CoverageResponseScope {
-  allResponses: CoverageResponse[];
+  aggregation: CoverageAggregation;
+  statusTotal: number;
   manualResponses: CoverageResponse[];
   responseAnalysisRawCases: number;
   excludedSourceSummary: ManualCodingExcludedSourceSummary;
@@ -258,7 +254,8 @@ export class CodingProgressService {
     const effectiveProgress = await this.getEffectiveCaseProgress(
       workspaceId,
       completedResponseIds,
-      responseScope.manualResponses
+      responseScope.manualResponses,
+      responseScope.aggregation
     );
     const completionPercentage =
       effectiveProgress.effectiveTotalCasesToCode > 0 ?
@@ -275,7 +272,7 @@ export class CodingProgressService {
       aggregationActive: effectiveProgress.aggregationActive,
       aggregationThreshold: effectiveProgress.aggregationThreshold,
       aggregatedDuplicateCases: effectiveProgress.aggregatedDuplicateCases,
-      statusTotalCasesToCode: responseScope.allResponses.length,
+      statusTotalCasesToCode: responseScope.statusTotal,
       responseAnalysisRawCases: responseScope.responseAnalysisRawCases,
       coveredSourceVariableCount:
         responseScope.excludedSourceSummary.coveredSourceVariableCount,
@@ -363,7 +360,8 @@ export class CodingProgressService {
     const effectiveProgress = await this.getEffectiveCaseProgress(
       workspaceId,
       appliedResponseIds,
-      responses
+      responses,
+      responseScope.aggregation
     );
     const completionPercentage =
       effectiveProgress.effectiveTotalCasesToCode > 0 ?
@@ -374,7 +372,8 @@ export class CodingProgressService {
     const deriveErrorProgress = await this.getDeriveErrorManualProgress(
       workspaceId,
       responses,
-      appliedResponseIds
+      appliedResponseIds,
+      responseScope.aggregation
     );
 
     return {
@@ -391,7 +390,7 @@ export class CodingProgressService {
       aggregationActive: effectiveProgress.aggregationActive,
       aggregationThreshold: effectiveProgress.aggregationThreshold,
       aggregatedDuplicateCases: effectiveProgress.aggregatedDuplicateCases,
-      statusTotalIncompleteResponses: responseScope.allResponses.length,
+      statusTotalIncompleteResponses: responseScope.statusTotal,
       responseAnalysisRawCases: responseScope.responseAnalysisRawCases,
       coveredSourceVariableCount:
         responseScope.excludedSourceSummary.coveredSourceVariableCount,
@@ -440,7 +439,8 @@ export class CodingProgressService {
       totalCasesToCode > 0 ? (uniqueCasesInJobs / totalCasesToCode) * 100 : 0;
     const effectiveCoverage = await this.getEffectiveCaseCoverage(
       workspaceId,
-      responseScope.manualResponses
+      responseScope.manualResponses,
+      responseScope.aggregation
     );
     const coveragePercentage =
       effectiveCoverage.effectiveTotalCasesToCode > 0 ?
@@ -461,7 +461,7 @@ export class CodingProgressService {
       aggregationActive: effectiveCoverage.aggregationActive,
       aggregationThreshold: effectiveCoverage.aggregationThreshold,
       aggregatedDuplicateCases: effectiveCoverage.aggregatedDuplicateCases,
-      statusTotalCasesToCode: responseScope.allResponses.length,
+      statusTotalCasesToCode: responseScope.statusTotal,
       responseAnalysisRawCases: responseScope.responseAnalysisRawCases,
       coveredSourceVariableCount:
         responseScope.excludedSourceSummary.coveredSourceVariableCount,
@@ -472,14 +472,15 @@ export class CodingProgressService {
 
   private async getEffectiveCaseCoverage(
     workspaceId: number,
-    providedResponses?: CoverageResponse[]
+    responses: CoverageResponse[],
+    aggregation: CoverageAggregation
   ): Promise<EffectiveCaseCoverage> {
-    const responses = providedResponses || (await this.getCoverageResponseScope(workspaceId)).manualResponses;
     const assignedResponseIds = await this.getAssignedCoverageResponseIds(workspaceId);
     const effectiveProgress = await this.getEffectiveCaseProgress(
       workspaceId,
       assignedResponseIds,
-      responses
+      responses,
+      aggregation
     );
 
     return {
@@ -494,9 +495,14 @@ export class CodingProgressService {
   }
 
   private async getCoverageResponseScope(workspaceId: number): Promise<CoverageResponseScope> {
-    const [allResponses, manualPoolResponses] = await Promise.all([
-      this.getCoverageResponses(workspaceId),
-      this.getCoverageResponses(workspaceId, true)
+    const [threshold, matchingFlags] = await Promise.all([
+      this.getAggregationThreshold(workspaceId), this.getResponseMatchingMode(workspaceId)
+    ]);
+    const aggregation = { threshold, matchingFlags };
+    const needsValues = threshold !== null && !matchingFlags.includes('NO_AGGREGATION');
+    const [statusCounts, manualPoolResponses] = await Promise.all([
+      this.getCoverageQuery(workspaceId, false).then(countCoverageStatuses),
+      this.getCoverageResponses(workspaceId, needsValues)
     ]);
     const codingIncompleteStatus = statusStringToNumber('CODING_INCOMPLETE');
     const intendedIncompleteStatus = statusStringToNumber('INTENDED_INCOMPLETE');
@@ -545,12 +551,9 @@ export class CodingProgressService {
     );
 
     return {
-      allResponses,
+      aggregation,
+      ...statusCounts,
       manualResponses,
-      responseAnalysisRawCases: allResponses.filter(response => (
-        response.statusV1 !== null &&
-        MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES.includes(response.statusV1)
-      )).length,
       excludedSourceSummary
     };
   }
@@ -558,7 +561,8 @@ export class CodingProgressService {
   private async getDeriveErrorManualProgress(
     workspaceId: number,
     responses: CoverageResponse[],
-    appliedResponseIds: Set<number>
+    appliedResponseIds: Set<number>,
+    aggregation: CoverageAggregation
   ): Promise<DeriveErrorManualProgress> {
     const deriveErrorStatus = statusStringToNumber('DERIVE_ERROR');
     const deriveErrorResponses = responses.filter(response => response.statusV1 === deriveErrorStatus);
@@ -570,7 +574,8 @@ export class CodingProgressService {
     const effectiveProgress = await this.getEffectiveCaseProgress(
       workspaceId,
       deriveErrorAppliedResponseIds,
-      deriveErrorResponses
+      deriveErrorResponses,
+      aggregation
     );
 
     return {
@@ -612,11 +617,10 @@ export class CodingProgressService {
   private async getEffectiveCaseProgress(
     workspaceId: number,
     completedResponseIds: Set<number>,
-    providedResponses?: CoverageResponse[]
+    responses: CoverageResponse[],
+    aggregation: CoverageAggregation
   ): Promise<EffectiveCaseProgress> {
-    const responses = providedResponses || await this.getCoverageResponses(workspaceId);
-    const aggregationThreshold = await this.getAggregationThreshold(workspaceId);
-    const matchingFlags = await this.getResponseMatchingMode(workspaceId);
+    const { threshold: aggregationThreshold, matchingFlags } = aggregation;
     const aggregationActive =
       aggregationThreshold !== null && !matchingFlags.includes('NO_AGGREGATION');
 
@@ -674,15 +678,11 @@ export class CodingProgressService {
     };
   }
 
-  private async getCoverageResponses(
-    workspaceId: number,
-    manualPoolOnly = false
-  ): Promise<CoverageResponse[]> {
-    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    const query = this.responseRepository
-      .createQueryBuilder('response')
+  private async getCoverageResponses(workspaceId: number, needsValues: boolean): Promise<CoverageResponse[]> {
+    const query = await this.getCoverageQuery(workspaceId, true);
+    const raw = await query
       .select('response.id', 'responseId')
-      .addSelect('response.value', 'value')
+      .addSelect(needsValues ? 'response.value' : 'NULL', 'value')
       .addSelect('response.code_v2', 'codeV2')
       .addSelect('response.status_v2', 'statusV2')
       .addSelect('response.status_v1', 'statusV1')
@@ -692,13 +692,21 @@ export class CodingProgressService {
       .addSelect("COALESCE(person.login, '')", 'personLogin')
       .addSelect("COALESCE(person.code, '')", 'personCode')
       .addSelect("COALESCE(person.group, '')", 'personGroup')
+      .orderBy('response.id', 'ASC')
+      .getRawMany<CoverageResponseRow>();
+    return raw.map(mapCoverageRow);
+  }
+
+  private async getCoverageQuery(workspaceId: number, manualPoolOnly: boolean): Promise<SelectQueryBuilder<ResponseEntity>> {
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const query = this.responseRepository
+      .createQueryBuilder('response')
       .leftJoin('response.unit', 'unit')
       .leftJoin('unit.booklet', 'booklet')
       .leftJoin('booklet.bookletinfo', 'bookletinfo')
       .leftJoin('booklet.person', 'person')
       .where('person.workspace_id = :workspaceId', { workspaceId })
-      .andWhere('person.consider = :consider', { consider: true })
-      .orderBy('response.id', 'ASC');
+      .andWhere('person.consider = :consider', { consider: true });
     this.applyManualProgressStatusFilter(query, 'andWhere');
 
     if (manualPoolOnly) {
@@ -733,21 +741,7 @@ export class CodingProgressService {
           'coverageResponses'
       }
     );
-    const raw = await query.getRawMany();
-
-    return raw.map(row => ({
-      responseId: Number(row.responseId),
-      value: row.value ?? null,
-      codeV2: row.codeV2 === null || row.codeV2 === undefined ? null : Number(row.codeV2),
-      statusV2: row.statusV2 === null || row.statusV2 === undefined ? null : Number(row.statusV2),
-      statusV1: row.statusV1 === null || row.statusV1 === undefined ? null : Number(row.statusV1),
-      variableId: row.variableId,
-      unitName: row.unitName,
-      bookletName: row.bookletName ?? '',
-      personLogin: row.personLogin ?? '',
-      personCode: row.personCode ?? '',
-      personGroup: row.personGroup ?? ''
-    }));
+    return query;
   }
 
   private async getAssignedCoverageResponseRows(workspaceId: number): Promise<number[]> {
@@ -1134,6 +1128,8 @@ export class CodingProgressService {
         where: { workspace_id: workspaceId }
       });
 
+      const bundlesById = await loadDefinitionBundles(this.variableBundleRepository, jobDefinitions, workspaceId);
+
       const coveredVariables = new Set<string>();
       const coverageByStatus = {
         draft: new Set<string>(),
@@ -1149,40 +1145,10 @@ export class CodingProgressService {
       for (const definition of jobDefinitions) {
         const definitionVariables = new Set<string>();
 
-        if (definition.assigned_variables) {
-          definition.assigned_variables.forEach(variable => {
-            const variableKey = getCoverageVariableKey(
-              variable.unitName,
-              variable.variableId
-            );
-            if (variablesNeedingCoding.has(variableKey)) {
-              definitionVariables.add(variableKey);
-            }
-          });
-        }
-
-        if (definition.assigned_variable_bundles) {
-          const bundleIds = definition.assigned_variable_bundles.map(
-            bundle => bundle.id
-          );
-          const variableBundles = await this.variableBundleRepository.find({
-            where: { id: In(bundleIds) }
-          });
-
-          variableBundles.forEach(bundle => {
-            if (bundle.variables) {
-              bundle.variables.forEach(variable => {
-                const variableKey = getCoverageVariableKey(
-                  variable.unitName,
-                  variable.variableId
-                );
-                if (variablesNeedingCoding.has(variableKey)) {
-                  definitionVariables.add(variableKey);
-                }
-              });
-            }
-          });
-        }
+        getDefinitionVariables(definition, bundlesById).forEach(variable => {
+          const variableKey = getCoverageVariableKey(variable.unitName, variable.variableId);
+          if (variablesNeedingCoding.has(variableKey)) definitionVariables.add(variableKey);
+        });
 
         definitionVariables.forEach(variableKey => {
           coveredVariables.add(variableKey);
@@ -1537,21 +1503,8 @@ export class CodingProgressService {
     applyResolvedExclusionsToQuery(query, exclusions, {
       parameterPrefix: 'variableCoverageResponses'
     });
-    const raw = await query.getRawMany();
-
-    return raw.map(row => ({
-      responseId: Number(row.responseId),
-      value: row.value ?? null,
-      codeV2: row.codeV2 === null || row.codeV2 === undefined ? null : Number(row.codeV2),
-      statusV2: row.statusV2 === null || row.statusV2 === undefined ? null : Number(row.statusV2),
-      statusV1: row.statusV1 === null || row.statusV1 === undefined ? null : Number(row.statusV1),
-      variableId: row.variableId,
-      unitName: row.unitName,
-      bookletName: row.bookletName ?? '',
-      personLogin: row.personLogin ?? '',
-      personCode: row.personCode ?? '',
-      personGroup: row.personGroup ?? ''
-    }));
+    const raw = await query.getRawMany<CoverageResponseRow>();
+    return raw.map(mapCoverageRow);
   }
 
   private async getCompletedCoveragePeersForResponses(
