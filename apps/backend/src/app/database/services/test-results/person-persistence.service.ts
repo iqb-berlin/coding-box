@@ -4,7 +4,6 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Brackets, EntityManager, In, Repository
 } from 'typeorm';
-import { ResponseStatusType } from '@iqbspecs/response/response.interface';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import {
   Log,
@@ -23,9 +22,10 @@ import { ChunkEntity } from '../../entities/chunk.entity';
 import { BookletLog } from '../../entities/bookletLog.entity';
 import { Session } from '../../entities/session.entity';
 import { UnitLog } from '../../entities/unitLog.entity';
-import { statusStringToNumber } from '../../utils/response-status-converter';
+import { NewUnitResponseBatch, ResponseInsertEntry, toResponseEntry } from './new-unit-response-batch';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { JournalService, RecordAuditJournalEventInput } from '../shared/journal.service';
+import { UnitLogImportBatch } from './unit-log-import-batch';
 
 export type TestResultsImportAuditContext = Pick<RecordAuditJournalEventInput,
 'workspaceId' | 'actorUserId' | 'actorType' | 'jobId' | 'correlationId'> & { source: 'upload' | 'testcenter' };
@@ -50,14 +50,6 @@ type ResponseProcessingResult = {
   addedResponseIds: number[];
 };
 
-type ResponseInsertEntry = {
-  unitid: number;
-  variableid: string;
-  status: number;
-  value: string | null;
-  subform: string;
-};
-
 /**
  * PersonPersistenceService
  *
@@ -71,6 +63,7 @@ type ResponseInsertEntry = {
 export class PersonPersistenceService {
   private readonly logger = new Logger(PersonPersistenceService.name);
   private importTransaction = false;
+  private newResponses?: NewUnitResponseBatch;
   private readonly importBookletInfos = new Map<string, BookletInfo>();
 
   constructor(
@@ -110,6 +103,7 @@ export class PersonPersistenceService {
       manager.getRepository(UnitLog)
     );
     service.importTransaction = true;
+    service.newResponses = new NewUnitResponseBatch(service.responseRepository);
     return service;
   }
 
@@ -212,22 +206,7 @@ export class PersonPersistenceService {
     audit?: TestResultsImportAuditContext
   ): Promise<TestResultsMutationSummary> {
     if (audit) {
-      if (audit.workspaceId !== workspace_id) throw new Error('Import audit workspace does not match');
-      const issueOffset = issues.length;
-      return this.personsRepository.manager.transaction(async manager => {
-        await manager.query("SET LOCAL statement_timeout = '120s'");
-        const result = await this.forImportTransaction(manager).processPersonBooklets(personList, workspace_id, overwriteMode, scope, issues);
-        await this.recordImportBatch(manager, audit, !issues.slice(issueOffset).some(issue => issue.level === 'error'), {
-          phase: 'responses',
-          personCount: personList.length,
-          overwriteMode,
-          savedResponses: result.savedResponseCount || 0,
-          deletedResponses: result.deletedResponseCount || 0,
-          addedUnitCount: result.addedUnitIds.length,
-          changedUnitCount: result.changedUnitIds.length
-        });
-        return result;
-      });
+      return this.processAuditedPersonBooklets(personList, workspace_id, overwriteMode, scope, issues, audit);
     }
     const mutationSummary = this.createMutationSummary();
     try {
@@ -333,6 +312,30 @@ export class PersonPersistenceService {
     return mutationSummary;
   }
 
+  private async processAuditedPersonBooklets(
+    personList: Person[], workspace_id: number, overwriteMode: 'skip' | 'merge' | 'replace',
+    scope: 'person' | 'workspace', issues: TestResultsUploadIssueDto[], audit: TestResultsImportAuditContext
+  ): Promise<TestResultsMutationSummary> {
+    if (audit.workspaceId !== workspace_id) throw new Error('Import audit workspace does not match');
+    const issueOffset = issues.length;
+    return this.personsRepository.manager.transaction(async manager => {
+      await manager.query("SET LOCAL statement_timeout = '120s'");
+      const service = this.forImportTransaction(manager);
+      const result = await service.processPersonBooklets(personList, workspace_id, overwriteMode, scope, issues);
+      await service.newResponses?.flush();
+      await this.recordImportBatch(manager, audit, !issues.slice(issueOffset).some(issue => issue.level === 'error'), {
+        phase: 'responses',
+        personCount: personList.length,
+        overwriteMode,
+        savedResponses: result.savedResponseCount || 0,
+        deletedResponses: result.deletedResponseCount || 0,
+        addedUnitCount: result.addedUnitIds.length,
+        changedUnitCount: result.changedUnitIds.length
+      });
+      return result;
+    });
+  }
+
   /**
    * Process a single booklet with transaction handling
    *
@@ -412,7 +415,7 @@ export class PersonPersistenceService {
 
                 if (targetUnit) {
                   await this.completeWrites([
-                    this.saveUnitLastState(unit, targetUnit, manager),
+                    this.saveUnitLastState(unit, targetUnit, manager, isNewUnit),
                     this.processChunks(unit, targetUnit, booklet, manager, isNewUnit)
                   ]);
                   const responseResult = await this.processSubforms(unit, targetUnit, overwriteMode, manager, isNewUnit);
@@ -473,11 +476,11 @@ export class PersonPersistenceService {
    * @param unit - The unit data with last state
    * @param savedUnit - The persisted unit entity
    */
-  async saveUnitLastState(unit: TcMergeUnit, savedUnit: Unit, manager?: EntityManager): Promise<void> {
+  async saveUnitLastState(unit: TcMergeUnit, savedUnit: Unit, manager?: EntityManager, isNewUnit = false): Promise<void> {
     if (!unit.laststate || Object.keys(unit.laststate).length === 0) return;
     const repository = manager?.getRepository(UnitLastState) || this.unitLastStateRepository;
     try {
-      const currentLastState = await repository.find({
+      const currentLastState = isNewUnit ? [] : await repository.find({
         where: { unitid: savedUnit.id }
       });
 
@@ -625,78 +628,53 @@ export class PersonPersistenceService {
       let totalResponsesDeleted = 0;
       const addedResponseIds: number[] = [];
       const writtenSubforms = new Set<string>();
+      // New units are undone by unit ID. Existing units still need individual response IDs.
+      const buffer = this.newResponses?.forUnit(isNewUnit, subforms);
+      if (!isNewUnit) await this.newResponses?.flush();
       for (const subform of subforms) {
-        if (subform.responses && subform.responses.length > 0) {
-          const responseEntries: ResponseInsertEntry[] = subform.responses.map(response => {
-            let value: string | null;
-            if (response.value === null) {
-              value = null;
-            } else if (typeof response.value === 'object' || Array.isArray(response.value)) {
-              // For objects and arrays, use JSON.stringify to properly serialize
-              value = JSON.stringify(response.value);
-            } else {
-              // For primitive values (string, number, boolean), convert to string without extra quotes
-              value = String(response.value);
-            }
+        if (!subform.responses?.length) continue;
+        const responseEntries = subform.responses.map(response => toResponseEntry(savedUnit.id, subform.id, response));
 
-            return {
-              unitid: Number(savedUnit.id),
-              variableid: response.id,
-              status: statusStringToNumber(response.status as ResponseStatusType) || 0,
-              value: value,
-              subform: subform.id
-            };
-          });
+        const couldContainResponses = !isNewUnit || writtenSubforms.has(subform.id);
+        const variables = Array.from(new Set(responseEntries.map(r => r.variableid)));
 
-          if (responseEntries.length > 0) {
-            const couldContainResponses = !isNewUnit || writtenSubforms.has(subform.id);
-            const variables = Array.from(new Set(responseEntries.map(r => r.variableid)));
-
-            if (couldContainResponses && overwriteMode === 'replace') {
-              const deleteResult = await repository
-                .createQueryBuilder()
-                .delete()
-                .from(ResponseEntity)
-                .where('unitid = :unitid', { unitid: savedUnit.id })
-                .andWhere('subform = :subform', { subform: subform.id })
-                .andWhere('variableid IN (:...variables)', { variables })
-                .execute();
-              totalResponsesDeleted += deleteResult.affected || 0;
-            }
-
-            let filteredEntries = responseEntries;
-            if (couldContainResponses && overwriteMode !== 'replace') {
-              const existing = await repository.find({
-                where: {
-                  unitid: Number(savedUnit.id),
-                  subform: subform.id,
-                  variableid: In(variables)
-                },
-                select: { variableid: true, subform: true }
-              });
-              const existingKeys = new Set(existing.map(r => `${r.variableid}@@${r.subform || ''}`));
-              filteredEntries = responseEntries.filter(r => {
-                const k = `${r.variableid}@@${r.subform || ''}`;
-                return !existingKeys.has(k);
-              });
-              totalResponsesSkipped += (responseEntries.length - filteredEntries.length);
-            }
-
-            if (filteredEntries.length === 0) {
-              continue;
-            }
-            const BATCH_SIZE = 1000;
-            for (let i = 0; i < filteredEntries.length; i += BATCH_SIZE) {
-              const batch = filteredEntries.slice(i, i + BATCH_SIZE);
-              const savedResponses = await repository.save(batch);
-              addedResponseIds.push(
-                ...(await this.collectSavedResponseIds(savedResponses, batch, repository, !!manager))
-              );
-            }
-            totalResponsesSaved += filteredEntries.length;
-            writtenSubforms.add(subform.id);
-          }
+        if (couldContainResponses && overwriteMode === 'replace') {
+          const deleteResult = await repository
+            .createQueryBuilder()
+            .delete()
+            .from(ResponseEntity)
+            .where('unitid = :unitid', { unitid: savedUnit.id })
+            .andWhere('subform = :subform', { subform: subform.id })
+            .andWhere('variableid IN (:...variables)', { variables })
+            .execute();
+          totalResponsesDeleted += deleteResult.affected || 0;
         }
+
+        let filteredEntries = responseEntries;
+        if (couldContainResponses && overwriteMode !== 'replace') {
+          const existing = await repository.find({
+            where: {
+              unitid: Number(savedUnit.id),
+              subform: subform.id,
+              variableid: In(variables)
+            },
+            select: { variableid: true, subform: true }
+          });
+          const existingKeys = new Set(existing.map(r => `${r.variableid}@@${r.subform || ''}`));
+          filteredEntries = responseEntries.filter(r => {
+            const k = `${r.variableid}@@${r.subform || ''}`;
+            return !existingKeys.has(k);
+          });
+          totalResponsesSkipped += (responseEntries.length - filteredEntries.length);
+        }
+
+        if (filteredEntries.length === 0) {
+          continue;
+        }
+        const ids = await this.insertResponses(filteredEntries, repository, !!manager, buffer);
+        ids.forEach(id => addedResponseIds.push(id));
+        totalResponsesSaved += filteredEntries.length;
+        writtenSubforms.add(subform.id);
       }
 
       return {
@@ -717,6 +695,22 @@ export class PersonPersistenceService {
         addedResponseIds: []
       };
     }
+  }
+
+  private async insertResponses(
+    entries: ResponseInsertEntry[], repository: Repository<ResponseEntity>, requireIds: boolean, buffer?: NewUnitResponseBatch
+  ): Promise<number[]> {
+    if (buffer) {
+      await buffer.add(entries);
+      return [];
+    }
+    const ids: number[] = [];
+    for (let i = 0; i < entries.length; i += 1000) {
+      const batch = entries.slice(i, i + 1000);
+      const saved = await repository.save(batch);
+      ids.push(...await this.collectSavedResponseIds(saved, batch, repository, requireIds));
+    }
+    return ids;
   }
 
   private async collectSavedResponseIds(
@@ -872,24 +866,14 @@ export class PersonPersistenceService {
     const issues: TestResultsUploadIssueDto[] = [];
 
     try {
-      const existingPersons = await this.personsRepository.find({
-        where: persons.map(({
-          group, code, login, workspace_id
-        }) => ({
-          group, code, login, workspace_id
-        })),
-        select: {
-          group: true, code: true, login: true, workspace_id: true, booklets: true
-        }
-      });
+      const existingPersons = await this.findLogPersons(persons);
+      const batch = this.importTransaction ?
+        await UnitLogImportBatch.load(existingPersons.map(person => person.id), this.unitRepository, this.unitLogRepository) : undefined;
 
+      const personKey = (p: Pick<Person, 'workspace_id' | 'group' | 'login' | 'code'>) => JSON.stringify([p.workspace_id, p.group, p.login, p.code]);
+      const personsByKey = new Map(existingPersons.map(p => [personKey(p), p]));
       for (const originalPerson of persons) {
-        const enrichedPerson = existingPersons.find(
-          p => p.group === originalPerson.group &&
-            p.code === originalPerson.code &&
-            p.login === originalPerson.login &&
-            p.workspace_id === originalPerson.workspace_id
-        );
+        const enrichedPerson = personsByKey.get(personKey(originalPerson));
 
         if (!enrichedPerson) {
           const message = `Person not found in database: ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}`;
@@ -902,36 +886,8 @@ export class PersonPersistenceService {
           continue;
         }
 
-        if (!originalPerson.booklets || originalPerson.booklets.length === 0) {
-          this.logger.debug(
-            `No booklets in import data for person ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}`
-          );
-          continue;
-        }
-
-        for (const booklet of originalPerson.booklets) {
-          if (!booklet || !booklet.id) {
-            continue;
-          }
-
-          const existingPerson = await this.personsRepository.findOne({
-            where: {
-              group: originalPerson.group,
-              login: originalPerson.login,
-              code: originalPerson.code,
-              workspace_id: originalPerson.workspace_id
-            }
-          });
-
-          if (!existingPerson) {
-            issues.push({
-              level: 'warning',
-              category: 'other',
-              message: `Person not found in database: ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}. Logs for booklet "${booklet.id}" will be skipped.`
-            });
-            continue;
-          }
-
+        for (const booklet of originalPerson.booklets || []) {
+          if (!booklet?.id) continue;
           const bookletInfo = await this.bookletInfoRepository.findOne({
             where: { name: booklet.id }
           });
@@ -949,7 +905,7 @@ export class PersonPersistenceService {
 
           const existingBooklet = await this.bookletRepository.findOne({
             where: {
-              personid: existingPerson.id,
+              personid: enrichedPerson.id,
               infoid: bookletInfo.id
             }
           });
@@ -982,7 +938,7 @@ export class PersonPersistenceService {
             }
 
             await this.storeBookletSessions(booklet, existingBooklet, overwriteExistingLogs);
-            const unitLogsResult = await this.processUnits(booklet, existingBooklet, originalPerson, overwriteExistingLogs, issues);
+            const unitLogsResult = await this.processUnits(booklet, existingBooklet, originalPerson, overwriteExistingLogs, issues, batch);
             totalLogsSaved += unitLogsResult.saved;
             totalLogsSkipped += unitLogsResult.skipped;
             success = success && unitLogsResult.success;
@@ -997,6 +953,7 @@ export class PersonPersistenceService {
         }
       }
 
+      await batch?.flush();
       this.logger.log(
         `Processed logs for ${totalBooklets} booklets: ` +
         `${totalLogsSaved} logs saved, ${totalLogsSkipped} logs skipped`
@@ -1022,6 +979,19 @@ export class PersonPersistenceService {
         issues: [...issues, { level: 'error', category: 'other', message: `Logs konnten nicht vollständig gespeichert werden: ${getErrorMessage(error)}` }]
       };
     }
+  }
+
+  private async findLogPersons(persons: Person[]): Promise<Persons[]> {
+    return persons.length ? this.personsRepository.find({
+      where: persons.map(({
+        group, code, login, workspace_id
+      }) => ({
+        group, code, login, workspace_id
+      })),
+      select: {
+        id: true, group: true, code: true, login: true, workspace_id: true
+      }
+    }) : [];
   }
 
   /**
@@ -1165,7 +1135,8 @@ export class PersonPersistenceService {
     existingBooklet: Booklet,
     person: Person,
     overwriteExistingLogs: boolean = true,
-    issues?: TestResultsUploadIssueDto[]
+    issues?: TestResultsUploadIssueDto[],
+    batch?: UnitLogImportBatch
   ): Promise<{ success: boolean; saved: number; skipped: number }> {
     let totalLogsSaved = 0;
     let totalLogsSkipped = 0;
@@ -1184,7 +1155,7 @@ export class PersonPersistenceService {
         continue;
       }
 
-      let existingUnit = await this.unitRepository.findOne({
+      let existingUnit = batch ? batch.resolve(existingBooklet.id, unit) : await this.unitRepository.findOne({
         where: {
           alias: unit.alias,
           name: unit.id,
@@ -1192,7 +1163,7 @@ export class PersonPersistenceService {
         }
       });
 
-      if (!existingUnit && unit.alias !== unit.id) {
+      if (!batch && !existingUnit && unit.alias !== unit.id) {
         existingUnit = await this.unitRepository.findOne({
           where: {
             alias: unit.id,
@@ -1214,7 +1185,8 @@ export class PersonPersistenceService {
         continue;
       }
 
-      const result = await this.saveUnitLogs(unit, existingUnit, overwriteExistingLogs);
+      const result = batch ? batch.add(existingUnit.id, unit.logs, overwriteExistingLogs) :
+        await this.saveUnitLogs(unit, existingUnit, overwriteExistingLogs);
       if (result.success) {
         totalLogsSaved += result.saved;
         totalLogsSkipped += result.skipped;

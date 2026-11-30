@@ -72,7 +72,19 @@ describe('Import batch audit atomicity', () => {
     });
     repositories.set(Booklet, { findOne: async () => ({ id: 2, personid: 1, infoid: 4 }) });
     repositories.set(BookletInfo, { findOne: async () => ({ id: 4, name: 'B' }) });
-    repositories.set(Unit, { manager, findOne: async () => ({ id: 5, name: 'U' }) });
+    const unit = {
+      id: 5, bookletid: 2, name: 'U', alias: 'U'
+    };
+    repositories.set(Unit, {
+      manager,
+      findOne: async () => unit,
+      createQueryBuilder: () => ({
+        select: jest.fn().mockReturnThis(),
+        innerJoin: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        getMany: async () => [unit]
+      })
+    });
     repositories.set(UnitLastState, { find: async () => [] });
     repositories.set(ChunkEntity, { delete: jest.fn() });
     const deleteQuery = {
@@ -99,7 +111,19 @@ describe('Import batch audit atomicity', () => {
       }
     });
     repositories.set(Session, { delete: jest.fn() });
-    repositories.set(UnitLog, { count: async () => 0, save: jest.fn(), delete: jest.fn() });
+    repositories.set(UnitLog, {
+      createQueryBuilder: () => ({
+        select: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        getRawMany: async () => [],
+        insert: jest.fn().mockReturnThis(),
+        values: (entries: Array<{ parameter: string }>) => ({
+          updateEntity: () => ({
+            execute: async () => { pending.logs.push(...entries.map(entry => entry.parameter)); }
+          })
+        })
+      })
+    });
     repositories.set(JournalEntry, {
       create: entry => entry,
       save: async (entry: JournalEntry) => {
@@ -199,6 +223,7 @@ describe('Import batch audit atomicity', () => {
     const f = fixture();
     f.person.booklets[0].units[0].logs.push({ ts: '101', key: 'u', parameter: 'unit-log' });
     expect(await f.service.processPersonLogs([f.person], [], [], true, audit)).toMatchObject({ success: true, totalLogsSaved: 2 });
+    expect(f.state().logs).toEqual(['new-log', 'unit-log']);
     expect(f.state().events).toEqual([expect.objectContaining({ details: expect.objectContaining({ savedLogs: 2 }) })]);
   });
 });

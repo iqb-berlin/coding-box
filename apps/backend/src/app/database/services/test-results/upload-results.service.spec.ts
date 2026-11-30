@@ -1116,7 +1116,13 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
       jest.spyOn(chunkRepository, 'delete').mockResolvedValue({} as never);
       jest.spyOn(chunkRepository, 'insert').mockResolvedValue({} as never);
       jest.spyOn(responseRepository, 'find').mockResolvedValue([]);
-      jest.spyOn(responseRepository, 'save').mockResolvedValue([] as never);
+      const responseInsert = {
+        insert: jest.fn().mockReturnThis(),
+        values: jest.fn().mockReturnThis(),
+        updateEntity: jest.fn().mockReturnThis(),
+        execute: jest.fn().mockResolvedValue({})
+      };
+      jest.spyOn(responseRepository, 'createQueryBuilder').mockReturnValue(responseInsert as never);
 
       const transactionRepositories = new Map<unknown, unknown>([
         [Unit, unitRepository], [UnitLastState, unitLastStateRepository],
@@ -1247,7 +1253,8 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
           variableid: expect.anything()
         })
       }));
-      expect(responseRepository.save).toHaveBeenCalledWith([
+      expect(responseInsert.execute).toHaveBeenCalledTimes(1);
+      expect(responseInsert.values).toHaveBeenCalledWith([
         expect.objectContaining({
           unitid: 202,
           variableid: 'VAR_1',

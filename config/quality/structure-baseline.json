@@ -853,24 +853,20 @@
     },
     "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
       "file": {
-        "max-lines": 1058
+        "max-lines": 1034
       },
       "functions": {
         "class PersonPersistenceService#1/method processBookletWithTransaction#1": {
           "max-lines-per-function": 106
         },
         "class PersonPersistenceService#1/method processPersonBooklets#1": {
-          "complexity": 27,
-          "max-depth": 5,
-          "max-lines-per-function": 114
+          "complexity": 26,
+          "max-depth": 5
         },
         "class PersonPersistenceService#1/method processPersonLogs#1": {
           "complexity": 21,
           "max-depth": 5,
-          "max-lines-per-function": 165
-        },
-        "class PersonPersistenceService#1/method saveSubformResponsesForUnit#1": {
-          "max-depth": 5
+          "max-lines-per-function": 132
         }
       }
     },
@@ -1010,7 +1006,7 @@
     },
     "apps/backend/src/app/database/services/test-results/testcenter.service.ts": {
       "file": {
-        "max-lines": 1424
+        "max-lines": 1422
       },
       "functions": {
         "class TestcenterService#1/method executeWorkspaceImport#1": {
@@ -1020,9 +1016,6 @@
         "class TestcenterService#1/method importFiles#1": {
           "complexity": 40,
           "max-lines-per-function": 256
-        },
-        "class TestcenterService#1/method importResponses#1": {
-          "max-lines-per-function": 102
         }
       }
     },

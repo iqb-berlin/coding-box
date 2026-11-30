@@ -329,6 +329,21 @@ export class TestcenterService {
     return { Authtoken: authToken };
   }
 
+  private async fetchReport<T>(kind: 'response' | 'log', endpoint: string, authToken: string, runId?: string): Promise<T[]> {
+    const started = performance.now();
+    try {
+      const { data } = await this.httpService.axiosRef.get<T[]>(endpoint, {
+        httpsAgent: agent,
+        timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
+        maxRedirects: 0,
+        headers: this.createHeaders(authToken)
+      });
+      return data;
+    } finally {
+      this.logger.log(`Testcenter report ${kind}, run ${runId || '-'}: HTTP ${Math.round(performance.now() - started)} ms`);
+    }
+  }
+
   private async importResponses(
     workspace_id: string,
     tc_workspace: string,
@@ -341,7 +356,6 @@ export class TestcenterService {
     audit?: TestResultsImportAuditContext
   ): Promise<Promise<{ issues: TestResultsUploadIssueDto[] }>[]> {
     this.logger.log('Import response data from TC');
-    const headersRequest = this.createHeaders(authToken);
     const chunks = this.createChunks(testGroups.split(','), 1);
 
     return [
@@ -356,16 +370,10 @@ export class TestcenterService {
 
             let rawResponses: Response[] = [];
             try {
-              const response = await this.httpService.axiosRef.get<Response[]>(endpoint, {
-                httpsAgent: agent,
-                timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
-                maxRedirects: 0,
-                headers: headersRequest
-              });
-              if (!Array.isArray(response.data)) {
+              rawResponses = await this.fetchReport<Response>('response', endpoint, authToken, importRunId);
+              if (!Array.isArray(rawResponses)) {
                 throw new Error('Das Testcenter hat keine gültige Antwortliste geliefert.');
               }
-              rawResponses = response.data;
             } catch (error) {
               this.logger.error(
                 `Error fetching response chunk from "${endpoint}": ${
@@ -457,7 +465,6 @@ export class TestcenterService {
     audit?: TestResultsImportAuditContext
   ): Promise<{ issues: TestResultsUploadIssueDto[] }> {
     this.logger.log('Import logs data from TC');
-    const headersRequest = this.createHeaders(authToken);
     const logsChunks = this.createChunks(testGroups.split(','), 1);
     const allLogData: Log[] = [];
     const importIssues: TestResultsUploadIssueDto[] = [];
@@ -467,15 +474,7 @@ export class TestcenterService {
       const logsUrl = `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tc_workspace}/report/log?dataIds=${chunk.join(',')}`;
 
       try {
-        const { data: logData } = await this.httpService.axiosRef.get<Log[]>(
-          logsUrl,
-          {
-            httpsAgent: agent,
-            timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
-            maxRedirects: 0,
-            headers: headersRequest
-          }
-        );
+        const logData = await this.fetchReport<Log>('log', logsUrl, authToken, importRunId);
         if (!Array.isArray(logData)) throw new Error('Das Testcenter hat keine gültige Logliste geliefert.');
         allLogData.push(...logData);
       } catch (error) {

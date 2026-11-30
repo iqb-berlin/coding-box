@@ -65,6 +65,16 @@ describe('PersonPersistenceService', () => {
     jest.spyOn(unitRepository, 'create').mockImplementation(entity => entity as Unit);
   });
 
+  it('writes the last state of a new unit without fetching existing state', async () => {
+    const states = createMock<Repository<UnitLastState>>();
+    const manager = { getRepository: () => states } as unknown as EntityManager;
+    await service.saveUnitLastState({
+      id: 'U', alias: 'U', logs: [], chunks: [], subforms: [], laststate: [{ key: 'state', value: 'initial' }]
+    }, { id: 42 } as Unit, manager, true);
+    expect(states.find).not.toHaveBeenCalled();
+    expect(states.insert).toHaveBeenCalledWith([{ unitid: 42, key: 'state', value: 'initial' }]);
+  });
+
   it('should process logs from input persons even if they are not in DB booklets array', async () => {
     const inputPersons: Person[] = [
       {

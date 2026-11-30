@@ -139,6 +139,76 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     if (dataSource?.isInitialized) await dataSource.destroy();
   });
 
+  it('commits audited response and log batches and preserves skip, merge and replace semantics', async () => {
+    const name = `batch-${Date.now()}`;
+    const { id: workspaceId } = await dataSource.getRepository(Workspace).save({ name });
+    cleanupWorkspaceIds.push(workspaceId);
+    const info = await bookletInfoRepository.save({ name, size: 0 });
+    cleanupBookletInfoIds.push(info.id);
+    const audit = { workspaceId, source: 'testcenter' as const, actorType: 'system' as const };
+    const person: Person = {
+      workspace_id: workspaceId,
+      group: name,
+      login: 'test',
+      code: '',
+      booklets: [{
+        id: name,
+        sessions: [],
+        logs: [],
+        units: [{
+          id: 'U',
+          alias: 'U',
+          chunks: [],
+          laststate: [{ key: 'state', value: 'initial' }],
+          subforms: [{
+            id: '',
+            responses: Array.from({ length: 1002 }, (_, i) => ({
+              id: `V${i}`, status: 'VALUE_CHANGED', value: String(i)
+            }))
+          }],
+          logs: [{ ts: '1', key: 'first', parameter: '' }]
+        }]
+      }]
+    };
+    const write = (mode: 'merge' | 'replace' | 'skip') => service.processPersonBooklets([structuredClone(person)], workspaceId, mode, 'person', [], audit);
+    const firstForm = person.booklets[0].units[0].subforms[0];
+    firstForm.responses.push({ id: 'X'.repeat(256), status: 'VALUE_CHANGED', value: 'invalid' });
+    await expect(write('skip')).rejects.toThrow();
+    expect(await personsRepository.countBy({ workspace_id: workspaceId })).toBe(0);
+    firstForm.responses.pop();
+    const result = await write('skip');
+    const [unitid] = result.addedUnitIds;
+    expect(result.savedResponseCount).toBe(1002);
+    expect(await responseRepository.countBy({ unitid })).toBe(1002);
+    const unit = person.booklets[0].units[0];
+    unit.laststate[0].value = 'updated';
+    unit.subforms[0].responses = [
+      { id: 'V0', status: 'VALUE_CHANGED', value: 'updated' },
+      { id: 'extra', status: 'VALUE_CHANGED', value: 'new' }
+    ];
+    const merge = await write('merge');
+    const extra = await responseRepository.findOneByOrFail({ unitid, variableid: 'extra' });
+    expect(merge.addedResponseIds).toEqual([extra.id]);
+    expect(merge.skippedExistingResponseCount).toBe(1);
+    expect((await write('replace')).deletedResponseCount).toBe(2);
+    expect((await responseRepository.findOneByOrFail({ unitid, variableid: 'V0' })).value).toBe('updated');
+    expect((await dataSource.getRepository(UnitLastState).findOneByOrFail({ unitid })).value).toBe('initial');
+    const writeLogs = (overwrite: boolean) => service.processPersonLogs([person], [], [], overwrite, audit);
+    const logs = dataSource.getRepository(UnitLog);
+    // Both input entries resolve to the same persisted unit via the alias fallback.
+    unit.alias = 'other';
+    person.booklets[0].units.push({ ...unit, logs: [{ ts: '2', key: 'last', parameter: '' }] });
+    expect(await writeLogs(false)).toMatchObject({ totalLogsSaved: 1, totalLogsSkipped: 1 });
+    expect((await logs.findOneByOrFail({ unitid })).key).toBe('first');
+    expect(await writeLogs(false)).toMatchObject({ totalLogsSaved: 0, totalLogsSkipped: 2 });
+    expect(await writeLogs(true)).toMatchObject({ totalLogsSaved: 2, totalLogsSkipped: 0 });
+    expect(await logs.findBy({ unitid })).toEqual([expect.objectContaining({ key: 'last' })]);
+    // A bad replacement must roll back the delete as well as the insert.
+    person.booklets[0].units[1].logs[0].ts = 'invalid';
+    await expect(writeLogs(true)).rejects.toThrow();
+    expect(await logs.findBy({ unitid })).toEqual([expect.objectContaining({ key: 'last' })]);
+  }, 30000);
+
   it('persists a merge upload with a new unit against the real Postgres schema', async () => {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const workspaceId = (await dataSource.getRepository(Workspace).save({ name: `merge-${suffix}` })).id;
