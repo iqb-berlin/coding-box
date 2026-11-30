@@ -22,7 +22,11 @@ Der Einrichtungsschritt erzeugt einen eigenen vertraulichen Client
 `realm-management/view-users` und prueft den Zugriff tatsaechlich am User-Endpunkt.
 Das generierte Secret wird erst nach erfolgreicher Pruefung in der App-env-Datei
 gespeichert (Dateirechte `0600`). Vorhandene Secrets werden nicht rotiert.
-Wiederholte Starts pruefen den bereits eingerichteten Lesezugang ohne Admin-Login.
+Wiederholte Starts pruefen den Lesezugang ohne Admin-Login. Das ausgestellte
+Diensttoken muss die effektiven Rollen unter `resource_access.realm-management.roles`
+enthalten: `view-users` und optional `query-users` und `query-groups`. Fehlt
+dieser Nachweis oder enthaelt das Token weitere Realm-Management-Rollen, bricht
+die automatische Einrichtung ab.
 
 Die Admin-Zugangsdaten werden nur zur Einrichtung aus `.env.dev` bzw. der
 Infrastrukturdatei `TRAEFIK_DIR/.env.traefik` gelesen. Sie werden weder in die
@@ -109,6 +113,8 @@ verwendet.
   Der Import legt keine neuen Adminrechte an und aendert nur Benutzernamen und
   mitgelieferte Vor-/Nachnamen. Deaktivierte oder geloeschte Konten werden nicht aus
   der Kodierbox geloescht. Dies ist eine Uebernahme, kein automatischer Rechteentzug.
+- Bei HTTP 401 erneuert der Import das Diensttoken und fordert dieselbe Seite
+  einmal erneut an. Ein weiterer Fehler beendet diesen Lauf.
 - Fehler brechen keine laufenden Anmeldungen ab. Der naechste Minutenlauf versucht
   die Uebernahme erneut. Protokolle enthalten Ereignisse und Zaehler, keine Secrets
   oder vollstaendigen Benutzerprofile.

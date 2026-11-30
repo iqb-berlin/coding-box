@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { syncEndpoints, updateSyncEnv, setupFromEnvFile } from './setup-user-sync.mjs';
+import { syncEndpoints, updateSyncEnv, setupFromEnvFile, verifySyncAccess } from './setup-user-sync.mjs';
 
 test('derives the realm and internal admin URL without replacing the public issuer', () => {
   assert.deepEqual(syncEndpoints({
@@ -32,6 +32,27 @@ test('env updates preserve unrelated settings and comments and are idempotent', 
   assert.equal(after, '# Keep me\nOIDC_ISSUER=https://login.test/realms/one\nKEYCLOAK_USER_SYNC_ENABLED=true\nKEYCLOAK_USER_SYNC_CLIENT_SECRET=synthetic-safe-secret\n');
   assert.equal(updateSyncEnv(after, settings), after);
   assert.throws(() => updateSyncEnv(before, { KEYCLOAK_USER_SYNC_CLIENT_SECRET: 'bad\nADMIN_PASSWORD=bad' }));
+});
+
+test('checks the effective management roles before using the service token', async t => {
+  const fetchMock = t.mock.method(globalThis, 'fetch');
+  const endpoints = { tokenUrl: 'https://login.test/token', usersUrl: 'https://login.test/users' };
+  const tokenFor = roles => `header.${Buffer.from(JSON.stringify({
+    resource_access: { 'realm-management': { roles } }
+  })).toString('base64url')}.signature`;
+  for (const token of ['opaque', 'header.invalid.signature', tokenFor(undefined),
+    tokenFor(['query-users']), tokenFor(['view-users', 'manage-users'])]) {
+    fetchMock.mock.mockImplementation(async () => Response.json({ access_token: token }));
+    await assert.rejects(verifySyncAccess(endpoints, 'sync', 'secret'), /read-only realm-management roles/);
+  }
+  const token = tokenFor(['view-users', 'query-users', 'query-groups']);
+  fetchMock.mock.mockImplementation(async (url, options) => {
+    if (url === endpoints.tokenUrl) return Response.json({ access_token: token });
+    assert.equal(options.headers.Authorization, `Bearer ${token}`);
+    return Response.json([]);
+  });
+  await verifySyncAccess(endpoints, 'sync', 'secret');
+  assert.equal(fetchMock.mock.callCount(), 7);
 });
 
 test('external OIDC and opt-out require neither admin credentials nor a Keycloak request', async () => {
@@ -74,6 +95,8 @@ for (const [variant, target, envName] of [
       await copyFile(fileURLToPath(new URL(`../make/${variant}.mk`, import.meta.url)), makefile);
       await copyFile(fileURLToPath(new URL('./setup-user-sync.sh', import.meta.url)),
         join(directory, 'scripts', 'keycloak', 'setup-user-sync.sh'));
+      const rootMakefile = join(directory, 'Makefile');
+      await copyFile(fileURLToPath(new URL('../../Makefile', import.meta.url)), rootMakefile);
       const envFile = join(directory, envName);
       await writeFile(envFile, 'KEYCLOAK_USER_SYNC_CLIENT_SECRET=\n');
       const log = join(directory, 'compose-secret.txt');
@@ -85,7 +108,7 @@ if (process.argv[2] === 'run') {
   fs.writeFileSync(process.env.FIXTURE_LOG, process.env.KEYCLOAK_USER_SYNC_CLIENT_SECRET || 'EMPTY');
 } else { process.exit(1); }
 `, { mode: 0o700 });
-      execFileSync('make', ['--no-print-directory', '-f', makefile, `CODING_BOX_BASE_DIR=${directory}`, target], {
+      execFileSync('make', ['--no-print-directory', '-f', rootMakefile, `CODING_BOX_BASE_DIR=${directory}`, target], {
         cwd: directory, stdio: ['ignore', 'pipe', 'pipe'],
         env: { ...process.env, PATH: `${join(directory, 'bin')}:${process.env.PATH}`,
           FIXTURE_ENV_FILE: envFile, FIXTURE_LOG: log }

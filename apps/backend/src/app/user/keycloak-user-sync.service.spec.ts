@@ -103,6 +103,29 @@ describe('KeycloakUserSyncService', () => {
     expect(runner.release).toHaveBeenCalledTimes(1);
   });
 
+  it('renews an expired token and continues at the same page', async () => {
+    const expired = throwError(() => ({ isAxiosError: true, response: { status: 401 } }));
+    http.post.mockReturnValueOnce(of({ data: { access_token: 'first' } }))
+      .mockReturnValueOnce(of({ data: { access_token: 'renewed' } }));
+    http.get.mockReturnValueOnce(of({ data: [profile] })).mockReturnValueOnce(expired)
+      .mockReturnValueOnce(of({ data: [{ ...profile, id: 'next' }] })).mockReturnValueOnce(of({ data: [] }));
+    await service.synchronize();
+    expect(http.get.mock.calls.map(([, options]) => [options.params.first, options.headers.Authorization])).toEqual([
+      [0, 'Bearer first'], [100, 'Bearer first'], [100, 'Bearer renewed'], [200, 'Bearer renewed']
+    ]);
+    expect(users.syncKeycloakUser.mock.calls.map(([user]) => user.identity)).toEqual(['subject', 'next']);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it.each([[401, 2], [403, 1]])('bounds token requests on persistent HTTP %i', async (status, attempts) => {
+    http.get.mockReturnValue(throwError(() => ({ isAxiosError: true, response: { status } })));
+    await service.synchronize();
+    expect(http.post).toHaveBeenCalledTimes(attempts);
+    expect(http.get).toHaveBeenCalledTimes(attempts);
+    expect(errors).toHaveBeenCalledWith({ event: 'keycloak-user-sync.failed', status });
+    expect(runner.release).toHaveBeenCalled();
+  });
+
   it('skips a conflicting account and still imports subsequent accounts', async () => {
     http.get.mockReturnValueOnce(of({ data: [profile, { ...profile, id: 'second' }] })).mockReturnValueOnce(of({ data: [] }));
     users.syncKeycloakUser.mockRejectedValueOnce(new Error('identity conflict'));

@@ -8,7 +8,10 @@ describe('User onboarding and live assignment lists', () => {
     });
     cy.intercept('GET', '**/api/admin/users/2/workspaces', { body: [5] });
     cy.intercept('GET', '**/api/admin/users/full', request => {
-      request.reply([{ id: 2, username: 'coder-existing' }, ...(imported ? [{ id: 7, username: 'coder-imported' }] : [])]);
+      request.reply([
+        { id: 2, username: imported ? 'coder-renamed' : 'coder-existing', isAdmin: imported },
+        ...(imported ? [{ id: 7, username: 'coder-imported' }] : [])
+      ]);
     }).as('directory');
     cy.clock(Date.now(), ['Date', 'setInterval', 'clearInterval']);
     cy.visit('/');
@@ -21,16 +24,23 @@ describe('User onboarding and live assignment lists', () => {
     cy.tick(30_000);
     cy.wait('@directory');
     cy.contains('coding-box-users-selection mat-row', 'coder-imported').should('be.visible');
-    cy.contains('coding-box-users-selection mat-row', 'coder-existing').find('input[type="checkbox"]').should('be.checked');
+    cy.contains('coding-box-users-selection mat-row', 'coder-renamed').find('input[type="checkbox"]').should('be.checked');
     cy.get('coding-box-users-selection coding-box-search-filter input').should('have.value', 'coder');
     cy.viewport(390, 844);
     cy.screenshot('user-onboarding-directory-mobile');
+    cy.get('coding-box-users-menu button').first().click();
+    cy.get('mat-dialog-content input[formControlName="username"]').should('have.value', 'coder-renamed');
+    cy.get('mat-dialog-content mat-checkbox input').should('be.checked');
   });
 
   it('moves a waiting coder to newly assigned jobs without logging in again', () => {
     let assigned = false;
+    let canCode = false;
     cy.mockKeycloakAuthentication('e2e-user', []);
     cy.stubWorkspace({ workspaceId: 5, isAdmin: false, accessLevel: 1 });
+    cy.intercept('GET', '**/api/admin/users/access/5', request => {
+      request.reply([{ id: 2, accessLevel: 1, canCode }]);
+    }).as('codingAccess');
     cy.intercept('GET', '**/api/auth-data?identity=e2e-user', request => {
       request.reply({ userId: 2, userName: 'e2e-user', isAdmin: false,
         workspaces: assigned ? [{ id: 5, name: 'Workspace' }] : [] });
@@ -48,6 +58,10 @@ describe('User onboarding and live assignment lists', () => {
     cy.screenshot('user-onboarding-waiting-desktop');
     cy.then(() => { assigned = true; });
     cy.contains('coding-box-user-workspaces button', 'Zuweisungen aktualisieren').should('not.exist');
+    cy.tick(30_000);
+    cy.wait('@codingAccess');
+    cy.contains('coding-box-user-workspaces a', 'Workspace').should('be.visible');
+    cy.then(() => { canCode = true; });
     cy.tick(30_000);
     cy.wait('@jobs');
     cy.location('hash').should('eq', '#/coding');

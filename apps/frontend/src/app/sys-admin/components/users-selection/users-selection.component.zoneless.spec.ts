@@ -141,6 +141,24 @@ describe('UsersSelectionComponent delayed lists', () => {
     expect(fixture.componentInstance.userObjectsDatasource.filteredData.map(user => user.id)).toEqual([8]);
   });
 
+  it('updates menu actions when a selected user changes or disappears from the directory', async () => {
+    const selectionChanged = jest.fn();
+    fixture.componentInstance.userSelectionChanged.subscribe(selectionChanged);
+    response.next([{ id: 7, username: 'old', isAdmin: false }]);
+    response.complete();
+    await fixture.whenStable();
+    const updatedUser = { id: 7, username: 'updated', isAdmin: true };
+    const refreshed = new Subject<UserFullDto[]>();
+    getUsersFull.mockReturnValue(refreshed);
+    window.dispatchEvent(new Event('focus'));
+    refreshed.next([updatedUser]);
+    await fixture.whenStable();
+    expect(selectionChanged).toHaveBeenLastCalledWith([updatedUser]);
+    refreshed.next([]);
+    await fixture.whenStable();
+    expect(selectionChanged).toHaveBeenLastCalledWith([]);
+  });
+
   it('keeps an edited selection while an automatic refresh adds another person', async () => {
     response.next([{ id: 7, username: 'existing-user' }]);
     response.complete();

@@ -57,7 +57,7 @@ export class HomeComponent implements OnInit {
   protected readonly appVersion = version;
   protected readonly authData = signal(AppService.defaultAuthData);
   protected readonly authBootstrapStatus = signal<AuthBootstrapStatus>('checking');
-  private isPersonalCodingJobsRedirectChecked = false;
+  private checkingCodingAccess = false;
   private authDataRefreshRequested = false;
   private navigationStarted = false;
   private authDataFailedQueryParamActive = false;
@@ -71,10 +71,7 @@ export class HomeComponent implements OnInit {
       if (authData) {
         this.authData.set(authData);
         this.workspaces.set(authData.workspaces);
-        if (this.authDataRefreshRequested && !this.navigationStarted &&
-          !this.isPersonalCodingJobsRedirectChecked && authData.userId > 0 && !authData.isAdmin) {
-          this.redirectPureCoderToPersonalCodingJobs(authData.userId);
-        }
+        if (this.authDataRefreshRequested) this.checkPersonalCodingAccess();
         if (authData.userId > 0) {
           this.resolveAuthDataFailedQueryParam();
         }
@@ -110,27 +107,26 @@ export class HomeComponent implements OnInit {
   }
 
   private refreshHomeAuthData(): void {
+    const previousAuthData = this.authData();
     this.appService.refreshAuthData().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      if (!this.navigationStarted && !this.isPersonalCodingJobsRedirectChecked &&
-        this.authData().userId > 0 &&
-        !this.authData().isAdmin) {
-        this.redirectPureCoderToPersonalCodingJobs(this.authData().userId);
-      }
+      // Fresh auth data already triggered the check through authData$.
+      if (this.authData() === previousAuthData) this.checkPersonalCodingAccess();
     });
   }
 
-  private redirectPureCoderToPersonalCodingJobs(userId: number): void {
-    if (!this.workspaces() || this.workspaces().length === 0) {
+  private checkPersonalCodingAccess(): void {
+    const { userId, isAdmin } = this.authData();
+    if (this.navigationStarted || this.checkingCodingAccess || userId <= 0 || isAdmin || !this.workspaces()?.length) {
       return;
     }
-    this.isPersonalCodingJobsRedirectChecked = true;
+    this.checkingCodingAccess = true;
 
     const workspaceIds = this.workspaces().map(workspace => workspace.id);
     const observables = workspaceIds.map(workspaceId => this.userService.getUsers(workspaceId, true));
 
     forkJoin(observables).pipe(catchError(() => of(null)), takeUntilDestroyed(this.destroyRef)).subscribe(responses => {
+      this.checkingCodingAccess = false;
       if (!responses || workspaceIds.join(',') !== this.workspaces().map(workspace => workspace.id).join(',')) {
-        this.isPersonalCodingJobsRedirectChecked = false;
         return;
       }
       if (this.navigationStarted || this.authData().userId !== userId || this.authData().isAdmin) {
@@ -139,6 +135,7 @@ export class HomeComponent implements OnInit {
 
       const currentUserAccess = getCurrentUserWorkspaceAccesses(responses, userId);
       if (hasOnlyPersonalCodingAccess(currentUserAccess)) {
+        this.navigationStarted = true;
         this.router.navigate(['/coding']);
       }
     });

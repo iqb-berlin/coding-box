@@ -56,21 +56,19 @@ export class KeycloakUserSyncService implements OnModuleInit {
       );
       locked = rows[0]?.locked === true;
       if (!locked) return;
-      const token = await this.getToken(this.config);
+      let token = await this.getToken(this.config);
       const seen = new Set<string>();
       let imported = 0;
       let skipped = 0;
       for (let first = 0; first < 100_000; first += PAGE_SIZE) {
-        const response = await firstValueFrom(this.http.get<unknown>(this.config.usersUrl, {
-          timeout: 10_000,
-          maxRedirects: 0,
-          headers: { Authorization: `Bearer ${token}` },
-          params: {
-            enabled: true, briefRepresentation: false, first, max: PAGE_SIZE
-          }
-        }));
-        if (!Array.isArray(response.data)) throw new Error('Invalid Keycloak directory response');
-        const page: unknown[] = response.data;
+        let page: unknown[];
+        try {
+          page = await this.getPage(this.config, token, first);
+        } catch (error) {
+          if (!isAxiosError(error) || error.response?.status !== 401) throw error;
+          token = await this.getToken(this.config);
+          page = await this.getPage(this.config, token, first);
+        }
         if (page.length === 0) {
           this.logger.log({ event: 'keycloak-user-sync.completed', imported, skipped });
           return;
@@ -125,6 +123,19 @@ export class KeycloakUserSyncService implements OnModuleInit {
       }
     }
     return { imported, skipped, newIds };
+  }
+
+  private async getPage(config: KeycloakUserSyncConfig, token: string, first: number): Promise<unknown[]> {
+    const response = await firstValueFrom(this.http.get<unknown>(config.usersUrl, {
+      timeout: 10_000,
+      maxRedirects: 0,
+      headers: { Authorization: `Bearer ${token}` },
+      params: {
+        enabled: true, briefRepresentation: false, first, max: PAGE_SIZE
+      }
+    }));
+    if (!Array.isArray(response.data)) throw new Error('Invalid Keycloak directory response');
+    return response.data;
   }
 
   private async getToken(config: KeycloakUserSyncConfig): Promise<string> {

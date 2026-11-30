@@ -54,6 +54,8 @@ async function request(url, { token, form, body, method = 'GET' } = {}) {
   try { return await response.json(); } catch { throw new Error('Keycloak returned an invalid JSON response.'); }
 }
 
+const readOnlyManagementRoles = new Set(['view-users', 'query-users', 'query-groups']);
+
 async function serviceToken(tokenUrl, clientId, secret) {
   const result = await request(tokenUrl, {
     method: 'POST', form: { grant_type: 'client_credentials', client_id: clientId, client_secret: secret }
@@ -64,6 +66,22 @@ async function serviceToken(tokenUrl, clientId, secret) {
 
 export async function verifySyncAccess({ tokenUrl, usersUrl }, clientId, secret) {
   const token = await serviceToken(tokenUrl, clientId, secret);
+  // Inspect the token returned directly by the configured provider. Keycloak
+  // authenticates this same token on the directory request below.
+  let roles;
+  try {
+    const parts = token.split('.');
+    if (parts.length === 3) {
+      const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      roles = claims.resource_access?.['realm-management']?.roles;
+    }
+  } catch {
+    // Opaque tokens and malformed claims cannot establish the read-only role set.
+  }
+  if (!Array.isArray(roles) || !roles.includes('view-users') ||
+      roles.some(role => !readOnlyManagementRoles.has(role))) {
+    throw new Error('The sync token must have only the expected read-only realm-management roles.');
+  }
   const users = await request(`${usersUrl}?enabled=true&max=1`, { token });
   if (!Array.isArray(users)) throw new Error('Keycloak returned no user directory.');
 }
@@ -114,7 +132,7 @@ export async function provisionSyncClient(endpoints, credentials, clientId = 'co
   const account = await api(`/clients/${client.id}/service-account-user`);
   const rolesPath = `/users/${account.id}/role-mappings/clients/${management.id}`;
   const assigned = await api(`${rolesPath}/composite`);
-  if (assigned.some(role => !['view-users', 'query-users', 'query-groups'].includes(role.name))) {
+  if (assigned.some(role => !readOnlyManagementRoles.has(role.name))) {
     throw new Error('The sync service account has unexpected administrative roles. Remove them before continuing.');
   }
   if (!assigned.some(role => role.name === 'view-users')) {

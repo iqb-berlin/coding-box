@@ -120,6 +120,7 @@ try {
   await adminApi(rolePath, { method: 'POST', body: JSON.stringify([writeRole]) });
   const beforeRejectedSetup = await readPrivateConfig(file);
   await assert.rejects(setupFromEnvFile(file, adminFile), /unexpected administrative roles/);
+  await assert.rejects(setupFromEnvFile(file, undefined, true), /read-only realm-management roles/);
   assert.equal(await readPrivateConfig(file), beforeRejectedSetup);
   await adminApi(rolePath, { method: 'DELETE', body: JSON.stringify([writeRole]) });
   console.log('PASS: setup rejects an overprivileged service account without changing the app configuration.');

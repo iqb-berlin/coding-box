@@ -170,7 +170,7 @@ describe('HomeComponent', () => {
     await fixture.whenStable();
 
     expect(fixture.nativeElement.querySelector('h2').textContent.trim()).toBe('Keine Arbeitsbereiche verfügbar');
-    expect(fixture.nativeElement.textContent).toContain('Ihnen sind noch keine Arbeitsbereiche zugewiesen.');
+    expect(fixture.nativeElement.textContent).toContain(translateGerman('home.no-user-workspaces'));
     expect(fixture.nativeElement.textContent).not.toContain(translateGerman('home.loading-user-workspaces'));
   });
 
@@ -325,6 +325,18 @@ describe('HomeComponent', () => {
     expect(routerNavigate).not.toHaveBeenCalledWith(['/coding']);
     authDataSubject.next({ ...defaultAuthData, userId: 7, workspaces: [{ id: 11 } as WorkspaceFullDto] });
     await fixture.whenStable();
+    expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
+  });
+
+  it('routes when coding is granted after workspace membership on the open home page', async () => {
+    authDataSubject.next({ ...defaultAuthData, userId: 7, workspaces: [{ id: 11 } as WorkspaceFullDto] });
+    getUsers.mockReturnValueOnce(of([{ id: 7, accessLevel: 1, canCode: false }]))
+      .mockReturnValueOnce(of([{ id: 7, accessLevel: 1, canCode: true }]));
+    createComponent();
+    expect(routerNavigate).not.toHaveBeenCalledWith(['/coding']);
+    window.dispatchEvent(new Event('focus'));
+    await fixture.whenStable();
+    expect(getUsers).toHaveBeenCalledTimes(2);
     expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
   });
 
