@@ -19,7 +19,12 @@ export function responseMatchesChunkCondition(
   const matchesVariable = (alias: string) => `${responseAlias}.variableid = ANY(string_to_array(COALESCE(${alias}.variables, ''), ','))`;
   return `(
       (${responseAlias}.source_chunk_key = ${chunkAlias}.key AND (
-        ${chunkAlias}.subform IS NULL OR ${chunkAlias}.subform = COALESCE(${responseAlias}.subform, '')
+        ${chunkAlias}.subform = COALESCE(${responseAlias}.subform, '')
+        OR (${chunkAlias}.subform IS NULL AND NOT EXISTS (
+          SELECT 1 FROM chunk exact_chunk
+          WHERE exact_chunk.unitid = ${responseAlias}.unitid AND exact_chunk.key = ${chunkAlias}.key
+            AND exact_chunk.subform = COALESCE(${responseAlias}.subform, '') AND ${matchesVariable('exact_chunk')}
+        ))
       ) AND ${matchesVariable(chunkAlias)})
       OR (${responseAlias}.source_chunk_key IS NULL AND ${chunkAlias}.subform IS NULL AND (
         ${matchesVariable(chunkAlias)} OR (
@@ -37,8 +42,10 @@ export function responseMatchesChunkCondition(
           AND (other_chunk.key, other_chunk.ts, other_chunk.type)
               IS DISTINCT FROM (${chunkAlias}.key, ${chunkAlias}.ts, ${chunkAlias}.type)
           AND (${matchesVariable('other_chunk')} OR (
-            COALESCE(${chunkAlias}.variables, '') = '' AND COALESCE(other_chunk.variables, '') = ''
-            AND other_chunk.key = ${chunkAlias}.key
+            COALESCE(other_chunk.variables, '') = ''
+            AND other_chunk.key = COALESCE(${responseAlias}.subform, '')
+            -- An explicit membership supersedes an empty wrapper only within the same part.
+            AND (other_chunk.key <> ${chunkAlias}.key OR COALESCE(${chunkAlias}.variables, '') = '')
           ))
       ))
     )`;

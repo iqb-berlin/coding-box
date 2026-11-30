@@ -74,13 +74,11 @@ export function chunkMemberships(chunks: Chunk[], fallback: Set<string>, onError
 }
 
 export function selectResponseFromUnit(unit: TcMergeUnit, variableId: string, subform: string): TcMergeUnit {
-  const omittedWrappers = new Set(unit.subforms
-    .filter(group => group.id !== subform && group.responses.some(response => response.id === variableId))
-    .map(group => group.legacySubform));
   const subforms = unit.subforms.filter(group => group.id === subform).map(group => ({
     ...group,
-    // A wrapper shared with an omitted answer no longer identifies a legacy case.
-    legacySubform: omittedWrappers.has(group.legacySubform) ? null : group.legacySubform,
+    // A response-scoped CSV can omit other forms even before filtering. Only
+    // a marked historical archive identifies the stored wrapper explicitly.
+    legacySubform: group.unresolvedArchive && !group.repeatsLegacyWrapper ? group.legacySubform : null,
     responses: group.responses.filter(response => response.id === variableId)
   })).filter(group => group.responses.length);
   const sources = new Set(subforms.map(group => group.sourceChunkKey));

@@ -60,14 +60,13 @@ function indexIncomingResponses(incoming: IncomingResponse[], mode: 'skip' | 'me
   return { unique, incomingParts };
 }
 
-function checkOmittedResponses(existing: ResponseEntity[], matched: Set<number>, incomingParts: Map<string, Set<string>>, previousChunks: ChunkEntity[]) {
-  const unscoped = chunkKeysByVariable(previousChunks.filter(chunk => chunk.subform == null));
+function checkOmittedResponses(existing: ResponseEntity[], matched: Set<number>, incomingParts: Map<string, Set<string>>, legacySources: Map<string, Set<string>>) {
   for (const row of existing) {
     const parts = incomingParts.get(row.variableid);
     if (matched.has(row.id) || !parts) continue;
     // Updating these memberships would discard the only timestamp evidence for
     // an omitted historical case. A complete original import can disambiguate it.
-    if (row.source_chunk_key == null || (parts.has(row.source_chunk_key) && unscoped.get(row.variableid)?.has(row.source_chunk_key))) {
+    if (row.source_chunk_key == null || (parts.has(row.source_chunk_key) && legacySources.get(row.variableid)?.has(row.source_chunk_key))) {
       throw new Error(`Datenteil für bestehende Antwort ${row.variableid} ist im Altbestand nicht eindeutig. Bitte die Originaldaten der Unit prüfen.`);
     }
   }
@@ -85,7 +84,7 @@ function checkArchiveMatch(item: IncomingResponse, row: ResponseEntity | undefin
 }
 
 export function matchImportedResponses(incoming: IncomingResponse[], existing: ResponseEntity[], mode: 'skip' | 'merge' | 'replace', previousChunks: ChunkEntity[]) {
-  const sources = chunkKeysByVariable(previousChunks);
+  const legacySources = chunkKeysByVariable(previousChunks.filter(chunk => chunk.subform == null));
   const { unique, incomingParts } = indexIncomingResponses(incoming, mode);
   const byVariable = new Map<string, ResponseEntity[]>();
   for (const row of existing) {
@@ -103,7 +102,7 @@ export function matchImportedResponses(incoming: IncomingResponse[], existing: R
         // Legacy identity came from the wrapper. A single known source part
         // can still contain several forms of the same variable.
         if (item.legacySubform === null || (row.subform ?? '') !== item.legacySubform) return false;
-        const parts = sources.get(row.variableid);
+        const parts = legacySources.get(row.variableid);
         if (!parts?.size) return true;
         return parts.has(item.chunkKey!) && Array.from(parts).every(part => incomingParts.get(row.variableid)!.has(part));
       }
@@ -122,7 +121,7 @@ export function matchImportedResponses(incoming: IncomingResponse[], existing: R
       inserts.push(entry);
     }
   }
-  checkOmittedResponses(existing, matched, incomingParts, previousChunks);
+  checkOmittedResponses(existing, matched, incomingParts, legacySources);
   return { matches, inserts, skipped: incoming.length - unique.size };
 }
 

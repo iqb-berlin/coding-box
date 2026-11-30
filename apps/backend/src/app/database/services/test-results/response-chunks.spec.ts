@@ -1,5 +1,5 @@
 import type { Chunk } from '../shared';
-import { chunkMemberships, extractResponseGroups } from './response-chunks';
+import { chunkMemberships, extractResponseGroups, selectResponseFromUnit } from './response-chunks';
 
 describe('response chunk parsing', () => {
   const chunk: Chunk = {
@@ -15,6 +15,16 @@ describe('response chunk parsing', () => {
     expect(groups.map(group => [group.id, group.responses])).toEqual([['L', [first]], ['R', [last]]]);
     expect(report).toHaveBeenCalledTimes(1);
     expect(report).toHaveBeenCalledWith(mixed, expect.objectContaining({ message: expect.stringContaining('Eintrag 2') }));
+  });
+
+  it('retains only explicit archive labels for historical matching in a response-scoped import', () => {
+    const raw = { ...chunk, subForm: 'wrapper', content: JSON.stringify([{ id: 'x', subform: 'R' }]) };
+    const select = (input: Chunk, form: string) => selectResponseFromUnit({
+      id: 'U', alias: 'U', chunks: [], logs: [], laststate: [], subforms: extractResponseGroups([input], jest.fn(), true)
+    }, 'x', form).subforms;
+    expect(select(raw, 'R')).toMatchObject([{ id: 'R', sourceChunkKey: 'page', legacySubform: null }]);
+    expect(select({ ...raw, subForm: 'R' }, 'R')).toMatchObject([{ legacySubform: null }]);
+    expect(select({ ...raw, codingBoxLegacySubform: 'wrapper' }, 'wrapper')).toMatchObject([{ legacySubform: 'wrapper' }]);
   });
 
   it('keeps a confirmed zero timestamp and omits an old CSV fallback with the same label', () => {

@@ -509,7 +509,8 @@ describePostgres('Testcenter import recovery against PostgreSQL', () => {
     const job = await addManualCases(cases);
     const filter = { variableId: 'x', subform: 'R' };
     try {
-      for (const csv of [normalized, await responseCsv(parts)]) {
+      const rightOnly = await responseCsv([part('page', 20, [answer('x', rightValue, 'R')])]);
+      for (const csv of [normalized, await responseCsv(parts), rightOnly]) {
         expect(await uploadCsv(csv, mode, workspaceId, filter)).toEqual([expect.stringContaining('nicht eindeutig')]);
         expect(await storedResponses()).toMatchObject([{
           id: left.id, value: 'left answer', subform: 'page', source_chunk_key: null, code_v2: 7
@@ -570,6 +571,53 @@ describePostgres('Testcenter import recovery against PostgreSQL', () => {
     const targets = await cleanup.resolveResponseCleanupTargets(workspaceId, { unitNames: ['U1'], answeredFrom: 15, answeredBefore: 25 });
     expect(targets.responseIds).toEqual([unique.id]);
     expect(targets.preview.responseCleanup?.unknownTimestampResponses).toBe(2);
+  });
+
+  it('counts a conflicting historical wrapper timestamp as unknown during cleanup', async () => {
+    rows = rows.slice(0, 1);
+    rows[0].responses = [part('A', 10, [answer('x', 'first', 'A')]), part('B', 30, [answer('x', 'second', 'B')])];
+    expect((await importRun(createService(), 'seed')).success).toBe(true);
+    const [a] = await storedResponses();
+    await repository(ResponseEntity).update({ unitid: a.unitid }, { source_chunk_key: null });
+    await repository(ChunkEntity).update({ unitid: a.unitid }, { subform: null });
+    await repository(ChunkEntity).update({ unitid: a.unitid, key: 'B' }, { variables: '' });
+
+    const cleanup = new TestResultsDeletionQueryService(repository(Persons), repository(Unit), repository(Booklet), connection, createMock());
+    const targets = await cleanup.resolveResponseCleanupTargets(workspaceId, { unitNames: ['U1'], answeredBefore: 20 });
+    expect(targets.responseIds).toEqual([a.id]);
+    expect(targets.preview.responseCleanup).toMatchObject({ unknownTimestampResponses: 1, samples: [{ responseId: a.id, answeredAt: 10 }] });
+  });
+
+  it('uses the exact subform timestamp for cleanup in a part with mixed provenance', async () => {
+    rows = rows.slice(0, 1);
+    const archive = [
+      { ...part('page', 10, [answer('x', 'confirmed', 'L')]), codingBoxLegacySubform: null },
+      { ...part('page', 30, [answer('x', 'historical')]), codingBoxLegacySubform: 'old' }
+    ];
+    expect(await uploadCsv(await responseCsv(archive), 'merge')).toEqual([]);
+    const [confirmed, historical] = await storedResponses();
+    const cleanup = new TestResultsDeletionQueryService(repository(Persons), repository(Unit), repository(Booklet), connection, createMock());
+    const targets = (answeredFrom: number, answeredBefore: number) => cleanup.resolveResponseCleanupTargets(
+      workspaceId, { unitNames: ['U1'], answeredFrom, answeredBefore }
+    );
+    expect((await targets(20, 40)).responseIds).toEqual([historical.id]);
+    expect((await targets(5, 20)).preview.responseCleanup?.samples).toMatchObject([{ responseId: confirmed.id, answeredAt: 10 }]);
+  });
+
+  it.each(['merge', 'replace'] as const)('recovers a historical part independently of a confirmed part on %s', async mode => {
+    rows = rows.slice(0, 1);
+    const archive = [
+      { ...part('A', 10, [answer('x', 'first')]), codingBoxLegacySubform: 'A' },
+      { ...part('B', 20, [answer('x', 'second', 'R')]), codingBoxLegacySubform: null }
+    ];
+    expect(await uploadCsv(await responseCsv(archive), 'merge')).toEqual([]);
+    const [historical, confirmed] = await storedResponses();
+    rows[0].responses = [part('A', 30, [answer('x', 'first', 'L')])];
+    expect((await importRun(createService(), 'only-A', mode)).success).toBe(true);
+    expect(await storedResponses()).toMatchObject([
+      { id: historical.id, subform: 'L', source_chunk_key: 'A' }, confirmed
+    ]);
+    expect(await repository(ChunkEntity).findBy({ unitid: historical.unitid, key: 'B' })).toMatchObject([{ subform: 'R', ts: '20' }]);
   });
 
   it.each(['merge', 'replace'] as const)('reconciles the wrapper-only fallback of the old CSV exporter on %s', async mode => {
