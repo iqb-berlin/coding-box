@@ -25,7 +25,7 @@ import { UnitLog } from '../../entities/unitLog.entity';
 import { NewUnitResponseBatch, ResponseInsertEntry, toResponseEntry } from './new-unit-response-batch';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { JournalService, RecordAuditJournalEventInput } from '../shared/journal.service';
-import { UnitLogImportBatch } from './unit-log-import-batch';
+import { matchLogPersons, UnitLogImportBatch } from './unit-log-import-batch';
 
 export type TestResultsImportAuditContext = Pick<RecordAuditJournalEventInput,
 'workspaceId' | 'actorUserId' | 'actorType' | 'jobId' | 'correlationId'> & { source: 'upload' | 'testcenter' };
@@ -851,7 +851,7 @@ export class PersonPersistenceService {
   }> {
     if (audit) {
       if (persons.some(person => person.workspace_id !== audit.workspaceId)) throw new Error('Import audit workspace does not match');
-      return this.personsRepository.manager.transaction(async manager => {
+      return this.personsRepository.manager.transaction('READ COMMITTED', async manager => {
         const result = await this.forImportTransaction(manager).processPersonLogs(persons, unitLogs, bookletLogs, overwriteExistingLogs);
         await this.recordImportBatch(manager, audit, result.success, {
           phase: 'logs', savedLogs: result.totalLogsSaved, skippedLogs: result.totalLogsSkipped, overwriteExistingLogs
@@ -866,16 +866,12 @@ export class PersonPersistenceService {
     const issues: TestResultsUploadIssueDto[] = [];
 
     try {
-      const existingPersons = await this.findLogPersons(persons);
+      const matchedPersons = await matchLogPersons(persons, this.personsRepository);
       const batch = this.importTransaction ?
-        await UnitLogImportBatch.load(existingPersons.map(person => person.id), this.unitRepository, this.unitLogRepository) : undefined;
+        await UnitLogImportBatch.load(matchedPersons, this.unitRepository, this.unitLogRepository) : undefined;
 
-      const personKey = (p: Pick<Person, 'workspace_id' | 'group' | 'login' | 'code'>) => JSON.stringify([p.workspace_id, p.group, p.login, p.code]);
-      const personsByKey = new Map(existingPersons.map(p => [personKey(p), p]));
-      for (const originalPerson of persons) {
-        const enrichedPerson = personsByKey.get(personKey(originalPerson));
-
-        if (!enrichedPerson) {
+      for (const { person: originalPerson, personId } of matchedPersons) {
+        if (personId === undefined) {
           const message = `Person not found in database: ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}`;
           this.logger.warn(message);
           issues.push({
@@ -905,7 +901,7 @@ export class PersonPersistenceService {
 
           const existingBooklet = await this.bookletRepository.findOne({
             where: {
-              personid: enrichedPerson.id,
+              personid: personId,
               infoid: bookletInfo.id
             }
           });
@@ -979,19 +975,6 @@ export class PersonPersistenceService {
         issues: [...issues, { level: 'error', category: 'other', message: `Logs konnten nicht vollständig gespeichert werden: ${getErrorMessage(error)}` }]
       };
     }
-  }
-
-  private async findLogPersons(persons: Person[]): Promise<Persons[]> {
-    return persons.length ? this.personsRepository.find({
-      where: persons.map(({
-        group, code, login, workspace_id
-      }) => ({
-        group, code, login, workspace_id
-      })),
-      select: {
-        id: true, group: true, code: true, login: true, workspace_id: true
-      }
-    }) : [];
   }
 
   /**
@@ -1155,6 +1138,7 @@ export class PersonPersistenceService {
         continue;
       }
 
+      if (batch && !unit.logs?.length) continue;
       let existingUnit = batch ? batch.resolve(existingBooklet.id, unit) : await this.unitRepository.findOne({
         where: {
           alias: unit.alias,
@@ -1213,7 +1197,7 @@ export class PersonPersistenceService {
    */
   async saveUnitLogs(
     unit: TcMergeUnit,
-    existingUnit: Unit,
+    existingUnit: Pick<Unit, 'id'>,
     overwriteExisting: boolean = true
   ): Promise<{ success: boolean; saved: number; skipped: number }> {
     if (!unit.logs || unit.logs.length === 0) {

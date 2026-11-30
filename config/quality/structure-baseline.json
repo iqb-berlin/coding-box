@@ -853,7 +853,7 @@
     },
     "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
       "file": {
-        "max-lines": 1034
+        "max-lines": 1020
       },
       "functions": {
         "class PersonPersistenceService#1/method processBookletWithTransaction#1": {
@@ -866,7 +866,7 @@
         "class PersonPersistenceService#1/method processPersonLogs#1": {
           "complexity": 21,
           "max-depth": 5,
-          "max-lines-per-function": 132
+          "max-lines-per-function": 129
         }
       }
     },

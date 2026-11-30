@@ -43,7 +43,8 @@ describe('Import batch audit atomicity', () => {
     const manager = {
       query: jest.fn().mockResolvedValue([]),
       getRepository: entity => repositories.get(entity),
-      transaction: async callback => {
+      transaction: async (isolationOrCallback, maybeCallback) => {
+        const callback = maybeCallback ?? isolationOrCallback;
         const snapshot = structuredClone(pending);
         depth += 1;
         try {
@@ -75,16 +76,8 @@ describe('Import batch audit atomicity', () => {
     const unit = {
       id: 5, bookletid: 2, name: 'U', alias: 'U'
     };
-    repositories.set(Unit, {
-      manager,
-      findOne: async () => unit,
-      createQueryBuilder: () => ({
-        select: jest.fn().mockReturnThis(),
-        innerJoin: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        getMany: async () => [unit]
-      })
-    });
+    const lockUnits = jest.fn().mockResolvedValue([unit]);
+    repositories.set(Unit, { manager, findOne: async () => unit, query: lockUnits });
     repositories.set(UnitLastState, { find: async () => [] });
     repositories.set(ChunkEntity, { delete: jest.fn() });
     const deleteQuery = {
@@ -111,19 +104,18 @@ describe('Import batch audit atomicity', () => {
       }
     });
     repositories.set(Session, { delete: jest.fn() });
-    repositories.set(UnitLog, {
-      createQueryBuilder: () => ({
-        select: jest.fn().mockReturnThis(),
-        where: jest.fn().mockReturnThis(),
-        getRawMany: async () => [],
-        insert: jest.fn().mockReturnThis(),
-        values: (entries: Array<{ parameter: string }>) => ({
-          updateEntity: () => ({
-            execute: async () => { pending.logs.push(...entries.map(entry => entry.parameter)); }
-          })
+    const unitLogQuery = jest.fn(() => ({
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      getRawMany: async () => [],
+      insert: jest.fn().mockReturnThis(),
+      values: (entries: Array<{ parameter: string }>) => ({
+        updateEntity: () => ({
+          execute: async () => { pending.logs.push(...entries.map(entry => entry.parameter)); }
         })
       })
-    });
+    }));
+    repositories.set(UnitLog, { createQueryBuilder: unitLogQuery });
     repositories.set(JournalEntry, {
       create: entry => entry,
       save: async (entry: JournalEntry) => {
@@ -134,7 +126,9 @@ describe('Import batch audit atomicity', () => {
     });
     const entities = [Persons, Booklet, Unit, UnitLastState, BookletInfo, ResponseEntity, ChunkEntity, BookletLog, Session, UnitLog];
     const service = new PersonPersistenceService(...entities.map(entity => repositories.get(entity)) as ConstructorParameters<typeof PersonPersistenceService>);
-    return { service, person, state: () => committed };
+    return {
+      service, person, lockUnits, unitLogQuery, state: () => committed
+    };
   }
 
   const audit = {
@@ -212,9 +206,11 @@ describe('Import batch audit atomicity', () => {
     expect(f.state()).toEqual({ responses: ['old-answer'], logs: ['old-log'], events: [] });
   });
 
-  it('commits overwritten logs with their batch event', async () => {
+  it('commits booklet-only logs with their batch event without querying units or unit logs', async () => {
     const f = fixture();
     expect(await f.service.processPersonLogs([f.person], [], [], true, audit)).toMatchObject({ success: true, totalLogsSaved: 1 });
+    expect(f.lockUnits).not.toHaveBeenCalled();
+    expect(f.unitLogQuery).not.toHaveBeenCalled();
     expect(f.state().logs).toEqual(['new-log']);
     expect(f.state().events).toEqual([expect.objectContaining({ details: expect.objectContaining({ phase: 'logs', savedLogs: 1 }) })]);
   });

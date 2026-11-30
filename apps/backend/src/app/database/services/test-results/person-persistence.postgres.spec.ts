@@ -1,4 +1,5 @@
 import { DataSource, Repository } from 'typeorm';
+import { UnitLogImportBatch } from './unit-log-import-batch';
 import { PersonPersistenceService } from './person-persistence.service';
 import Persons from '../../entities/persons.entity';
 import Workspace from '../../entities/workspace.entity';
@@ -208,6 +209,76 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     await expect(writeLogs(true)).rejects.toThrow();
     expect(await logs.findBy({ unitid })).toEqual([expect.objectContaining({ key: 'last' })]);
   }, 30000);
+
+  it.each([false, true])('serializes imports for the same unit with overwrite=%s', async overwrite => {
+    const name = `overlap-${Date.now()}`;
+    const { id: workspaceId } = await dataSource.getRepository(Workspace).save({ name });
+    cleanupWorkspaceIds.push(workspaceId);
+    const info = await bookletInfoRepository.save({ name, size: 0 });
+    cleanupBookletInfoIds.push(info.id);
+    const unit = {
+      id: 'U',
+      alias: 'alias',
+      chunks: [],
+      laststate: [],
+      subforms: [],
+      logs: [{ ts: '2', key: 'second', parameter: '' }]
+    };
+    const person: Person = {
+      workspace_id: workspaceId,
+      group: name,
+      login: 'test',
+      code: '',
+      booklets: [{
+        id: name, sessions: [], logs: [], units: [unit]
+      }]
+    };
+    const audit = { workspaceId, source: 'upload' as const, actorType: 'system' as const };
+    const { addedUnitIds: [unitid] } = await service.processPersonBooklets([person], workspaceId, 'skip', 'person', [], audit);
+    const { id: personId } = await personsRepository.findOneByOrFail({ workspace_id: workspaceId });
+    const { bookletid } = await unitRepository.findOneByOrFail({ id: unitid });
+    const fallback = await unitRepository.save({ bookletid, name: unit.id, alias: unit.id });
+    const idleUnit = await unitRepository.save({ bookletid, name: 'idle', alias: 'idle' });
+    person.booklets[0].units.push({
+      ...unit, id: idleUnit.name, alias: idleUnit.alias, logs: []
+    });
+    const holder = dataSource.createQueryRunner();
+    await holder.connect();
+    let observed: Promise<unknown> | undefined;
+    try {
+      await holder.startTransaction();
+      const first = await UnitLogImportBatch.load([{ person, personId }],
+        holder.manager.getRepository(Unit),
+        holder.manager.getRepository(UnitLog));
+      // Other imports can still write to the unused fallback and the unit without incoming logs.
+      await dataSource.query('SELECT id FROM unit WHERE id = ANY($1) FOR UPDATE NOWAIT', [[fallback.id, idleUnit.id]]);
+      const [{ pid }] = await holder.query('SELECT pg_backend_pid() AS pid');
+      const second = service.processPersonLogs([person], [], [], overwrite, audit);
+      observed = second.catch(() => undefined);
+      const deadline = Date.now() + 5000;
+      let blocked = false;
+      while (!blocked && Date.now() < deadline) {
+        const [row] = await dataSource.query(
+          'SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))) AS blocked', [pid]
+        );
+        blocked = row.blocked;
+        if (!blocked) await new Promise(resolve => { setTimeout(resolve, 20); });
+      }
+      expect(blocked).toBe(true);
+      first.add(unitid, [{ ts: '1', key: 'first', parameter: '' }], true);
+      await first.flush();
+      await holder.commitTransaction();
+
+      expect(await second).toMatchObject({ totalLogsSaved: overwrite ? 1 : 0, totalLogsSkipped: overwrite ? 0 : 1 });
+      expect(await dataSource.getRepository(UnitLog).findBy({ unitid })).toEqual([
+        expect.objectContaining({ key: overwrite ? 'second' : 'first' })
+      ]);
+    } finally {
+      if (holder.isTransactionActive) await holder.rollbackTransaction();
+      await holder.release();
+      await observed;
+    }
+  }, 15000);
 
   it('persists a merge upload with a new unit against the real Postgres schema', async () => {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
