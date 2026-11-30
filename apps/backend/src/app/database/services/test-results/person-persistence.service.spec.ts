@@ -53,6 +53,8 @@ describe('PersonPersistenceService', () => {
     bookletSessionRepository = module.get(getRepositoryToken(Session));
     chunkRepository = module.get(getRepositoryToken(ChunkEntity));
 
+    jest.spyOn(chunkRepository, 'delete').mockResolvedValue({ affected: 0, raw: [] });
+
     const repositories = new Map<unknown, unknown>([
       [Unit, unitRepository], [ResponseEntity, responseRepository],
       [UnitLastState, module.get(getRepositoryToken(UnitLastState))], [ChunkEntity, chunkRepository],
@@ -601,8 +603,8 @@ describe('PersonPersistenceService', () => {
     jest.spyOn(bookletRepository, 'findOne').mockResolvedValue({ id: 30 } as Booklet);
     jest.spyOn(unitRepository, 'findOne').mockResolvedValue(null);
     jest.spyOn(unitRepository, 'save').mockResolvedValue({ id: 99 } as Unit);
-    jest.spyOn(service, 'saveUnitLastState').mockResolvedValue(undefined);
-    jest.spyOn(service, 'processChunks').mockResolvedValue(undefined);
+    jest.spyOn(service, 'saveUnitLastState').mockResolvedValue(false);
+    jest.spyOn(service, 'processChunks').mockResolvedValue(false);
     jest.spyOn(responseRepository, 'find').mockResolvedValue([]);
     jest.spyOn(responseRepository, 'save').mockRejectedValue(new Error('disk full'));
     const issues = [];

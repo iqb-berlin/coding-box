@@ -79,7 +79,11 @@ describe('Import batch audit atomicity', () => {
     const lockUnits = jest.fn().mockResolvedValue([unit]);
     repositories.set(Unit, { manager, findOne: async () => unit, query: lockUnits });
     repositories.set(UnitLastState, { find: async () => [] });
-    repositories.set(ChunkEntity, { delete: jest.fn() });
+    const chunks = {
+      delete: jest.fn().mockResolvedValue({ affected: 0 }),
+      insert: jest.fn()
+    };
+    repositories.set(ChunkEntity, chunks);
     const deleteQuery = {
       delete: jest.fn().mockReturnThis(),
       from: jest.fn().mockReturnThis(),
@@ -132,7 +136,7 @@ describe('Import batch audit atomicity', () => {
     const entities = [Persons, Booklet, Unit, UnitLastState, BookletInfo, ResponseEntity, ChunkEntity, BookletLog, Session, UnitLog];
     const service = new PersonPersistenceService(...entities.map(entity => repositories.get(entity)) as ConstructorParameters<typeof PersonPersistenceService>);
     return {
-      service, person, lockUnits, unitLogQuery, state: () => committed
+      service, person, chunks, lockUnits, unitLogQuery, state: () => committed
     };
   }
 
@@ -144,6 +148,37 @@ describe('Import batch audit atomicity', () => {
     const f = fixture();
     const result = await f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit);
     expect(result.replacedCoding).toEqual([{ unitId: 5, version: 'v1' }]);
+  });
+
+  it('reports and audits a replaced chunk when the reimport contains no responses', async () => {
+    const f = fixture();
+    const unit = f.person.booklets[0].units[0];
+    unit.subforms[0].responses = [];
+    unit.chunks = [{
+      id: 'new', type: 'demo', ts: 2, variables: []
+    }];
+    f.chunks.delete.mockResolvedValue({ affected: 1 });
+
+    const result = await f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit);
+
+    expect(f.chunks.delete).toHaveBeenCalledWith({ unitid: 5 });
+    expect(f.chunks.insert).toHaveBeenCalledWith([{
+      unitid: 5, key: 'new', type: 'demo', ts: 2, variables: ''
+    }]);
+    expect(f.state().responses).toEqual(['old-answer']);
+    expect(result).toMatchObject({ changedUnitIds: [5], savedResponseCount: 0, deletedResponseCount: 0 });
+    expect(f.state().events[0].details).toMatchObject({ changedUnitCount: 1, savedResponses: 0, deletedResponses: 0 });
+  });
+
+  it.each([0, 2])('audits a reimport without incoming chunks when %i old chunks are deleted', async deletedChunks => {
+    const f = fixture();
+    f.person.booklets[0].units[0].subforms[0].responses = [];
+    f.chunks.delete.mockResolvedValue({ affected: deletedChunks });
+
+    const result = await f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit);
+
+    expect(result.changedUnitIds).toEqual(deletedChunks ? [5] : []);
+    expect(f.state().events[0].details).toMatchObject({ changedUnitCount: deletedChunks ? 1 : 0 });
   });
 
   it('rolls back replacement deletions and inserts when the batch audit fails', async () => {
@@ -167,7 +202,7 @@ describe('Import batch audit atomicity', () => {
     const stateWrite = jest.spyOn(PersonPersistenceService.prototype, 'saveUnitLastState')
       .mockRejectedValueOnce(new Error('last state failed'));
     const chunkWrite = jest.spyOn(PersonPersistenceService.prototype, 'processChunks')
-      .mockImplementationOnce(() => { chunksStarted(); return pendingChunks; });
+      .mockImplementationOnce(() => { chunksStarted(); return pendingChunks.then(() => false); });
     const f = fixture();
     let finished = false;
     const result = f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit)

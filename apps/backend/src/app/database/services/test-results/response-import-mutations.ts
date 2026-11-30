@@ -66,7 +66,8 @@ export function recordUnitResponseChanges(
   summary: TestResultsMutationSummary,
   unitId: number,
   isNewUnit: boolean,
-  responseResult: ResponseProcessingResult
+  responseResult: ResponseProcessingResult,
+  metadataReplaced: boolean
 ): void {
   summary.savedResponseCount = responseResult.saved;
   summary.deletedResponseCount = responseResult.deleted;
@@ -74,7 +75,7 @@ export function recordUnitResponseChanges(
   if (isNewUnit) {
     summary.addedUnitIds.push(unitId);
     summary.addedResponseCount += responseResult.saved;
-  } else if (responseResult.deleted > 0) {
+  } else if (responseResult.deleted > 0 || (metadataReplaced && responseResult.saved === 0)) {
     summary.changedUnitIds.push(unitId);
     summary.replacedCoding = responseResult.replacedCoding;
     summary.changedResponseCount += responseResult.saved + responseResult.deleted;

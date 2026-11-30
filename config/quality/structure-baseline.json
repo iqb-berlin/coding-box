@@ -853,7 +853,7 @@
     },
     "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
       "file": {
-        "max-lines": 968
+        "max-lines": 965
       },
       "functions": {
         "class PersonPersistenceService#1/method processPersonBooklets#1": {

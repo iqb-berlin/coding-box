@@ -94,12 +94,13 @@ export class PersonPersistenceService {
     return service;
   }
 
-  private async completeWrites(writes: Promise<unknown>[]): Promise<void> {
+  private async completeWrites<T>(writes: Promise<T>[]): Promise<T[]> {
     // Batch and unit transactions must wait for every write before rolling back.
     const results = await Promise.allSettled(writes);
-    for (const result of results) {
+    return results.map(result => {
       if (result.status === 'rejected') throw result.reason;
-    }
+      return result.value;
+    });
   }
 
   private recordImportBatch(manager: EntityManager, audit: TestResultsImportAuditContext,
@@ -401,13 +402,14 @@ export class PersonPersistenceService {
                 );
 
                 if (targetUnit) {
-                  await this.completeWrites([
+                  const metadataWrites = await this.completeWrites([
                     this.saveUnitLastState(unit, targetUnit, manager, isNewUnit),
                     this.processChunks(unit, targetUnit, booklet, manager, isNewUnit)
                   ]);
                   const responseResult = await this.processSubforms(unit, targetUnit, overwriteMode, manager, isNewUnit);
                   if (!responseResult.success) throw new Error('Antworten konnten nicht gespeichert werden.');
-                  recordUnitResponseChanges(summary, targetUnit.id, isNewUnit, responseResult);
+                  const metadataReplaced = overwriteMode === 'replace' && metadataWrites.includes(true);
+                  recordUnitResponseChanges(summary, targetUnit.id, isNewUnit, responseResult, metadataReplaced);
                 }
                 return summary;
               };
@@ -441,38 +443,27 @@ export class PersonPersistenceService {
     return info;
   }
 
-  /**
-   * Save unit last state entries
-   *
-   * @param unit - The unit data with last state
-   * @param savedUnit - The persisted unit entity
-   */
-  async saveUnitLastState(unit: TcMergeUnit, savedUnit: Unit, manager?: EntityManager, isNewUnit = false): Promise<void> {
-    if (!unit.laststate || Object.keys(unit.laststate).length === 0) return;
+  /** Returns true when this import inserts the unit's first saved state. */
+  async saveUnitLastState(unit: TcMergeUnit, savedUnit: Unit, manager?: EntityManager, isNewUnit = false): Promise<boolean> {
+    if (!unit.laststate || Object.keys(unit.laststate).length === 0) return false;
     const repository = manager?.getRepository(UnitLastState) || this.unitLastStateRepository;
     try {
       const currentLastState = isNewUnit ? [] : await repository.find({
         where: { unitid: savedUnit.id }
       });
 
-      if (currentLastState.length === 0 && unit.laststate) {
-        const lastStateEntries = Object.entries(unit.laststate).map(([, state]) => ({
-          unitid: savedUnit.id,
-          key: state.key,
-          value: state.value
-        }));
-
-        if (lastStateEntries.length > 0) {
-          await repository.insert(lastStateEntries);
-          if (lastStateEntries.length > 10) {
-            this.logger.log(`Saved ${lastStateEntries.length} laststate entries for unit ${unit.id}`);
-          }
-        }
+      if (currentLastState.length) return false;
+      const lastStateEntries = Object.values(unit.laststate).map(({ key, value }) => ({ unitid: savedUnit.id, key, value }));
+      await repository.insert(lastStateEntries);
+      if (lastStateEntries.length > 10) {
+        this.logger.log(`Saved ${lastStateEntries.length} laststate entries for unit ${unit.id}`);
       }
+      return true;
     } catch (error) {
       if (this.importTransaction) throw error;
       this.logger.error(`Failed to save last state for unit ${unit.id}: ${getErrorMessage(error)}`);
       if (manager) throw error;
+      return false;
     }
   }
 
@@ -517,16 +508,14 @@ export class PersonPersistenceService {
    */
   async processChunks(
     unit: TcMergeUnit, savedUnit: Unit, booklet: TcMergeBooklet, manager?: EntityManager, isNewUnit = false
-  ): Promise<void> {
+  ): Promise<boolean> {
     const repository = manager?.getRepository(ChunkEntity) || this.chunkRepository;
     try {
       // Always rewrite chunk rows for a unit to keep uploads idempotent
       // and avoid stale/duplicate chunk mappings in replay.
-      if (!isNewUnit) await repository.delete({ unitid: savedUnit.id });
-
-      if (!Array.isArray(unit.chunks) || unit.chunks.length === 0) {
-        return;
-      }
+      const removed = isNewUnit ? undefined : await repository.delete({ unitid: savedUnit.id });
+      const chunksDeleted = (removed?.affected ?? 0) > 0;
+      if (!Array.isArray(unit.chunks) || unit.chunks.length === 0) return chunksDeleted;
 
       const dedupeMap = new Map<string, {
         unitid: number;
@@ -564,16 +553,17 @@ export class PersonPersistenceService {
       });
 
       const chunkEntries = Array.from(dedupeMap.values());
-      if (chunkEntries.length > 0) {
-        await repository.insert(chunkEntries);
-        if (chunkEntries.length > 5) {
-          this.logger.log(`Saved ${chunkEntries.length} chunks for unit ${unit.id}`);
-        }
+      if (!chunkEntries.length) return chunksDeleted;
+      await repository.insert(chunkEntries);
+      if (chunkEntries.length > 5) {
+        this.logger.log(`Saved ${chunkEntries.length} chunks for unit ${unit.id}`);
       }
+      return true;
     } catch (error) {
       if (this.importTransaction) throw error;
       this.logger.error(`Failed to save chunks for unit ${unit.id} in booklet ${booklet.id}: ${getErrorMessage(error)}`);
       if (manager) throw error;
+      return false;
     }
   }
 

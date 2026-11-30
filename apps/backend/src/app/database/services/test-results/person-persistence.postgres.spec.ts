@@ -205,6 +205,15 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     });
     expect((await responseRepository.findOneByOrFail({ unitid, variableid: 'V0' })).value).toBe('updated');
     expect((await dataSource.getRepository(UnitLastState).findOneByOrFail({ unitid })).value).toBe('initial');
+    const chunks = dataSource.getRepository(ChunkEntity);
+    await chunks.insert({ unitid, key: 'old', variables: 'V0' });
+    unit.chunks = [{
+      id: 'new', type: 'demo', ts: 2, variables: []
+    }];
+    unit.subforms[0].responses = [];
+    expect(await write('replace')).toMatchObject({ changedUnitIds: [unitid], savedResponseCount: 0, deletedResponseCount: 0 });
+    expect((await chunks.findBy({ unitid })).map(chunk => chunk.key)).toEqual(['new']);
+    expect((await responseRepository.findOneByOrFail({ unitid, variableid: 'V0' })).value).toBe('updated');
     const writeLogs = (overwrite: boolean) => service.processPersonLogs([person], [], [], overwrite, audit);
     const logs = dataSource.getRepository(UnitLog);
     // Both input entries resolve to the same persisted unit via the alias fallback.
