@@ -241,6 +241,17 @@ describe('JobQueueService', () => {
     expect(queues[1].add).not.toHaveBeenCalled();
   });
 
+  it('creates a fresh statistics job after invalidation and reuses it within that generation', async () => {
+    const old = createJob({ workspaceId: 1, version: 'v2' });
+    queues[1].getJobs.mockResolvedValue([old]);
+    await expect(service.getActiveCodingStatisticsJob(1, 'v2', 1)).resolves.toBeUndefined();
+    const fresh = await service.addCodingStatisticsJob(1, 'v2', undefined, 1);
+    expect(fresh.data.generation).toBe(1);
+    queues[1].getJobs.mockResolvedValue([old, fresh]);
+    await expect(service.getActiveCodingStatisticsJob(1, 'v2', 1)).resolves.toBe(fresh);
+    await expect(service.addCodingStatisticsJob(1, 'v2', undefined, 1)).resolves.toBe(fresh);
+  });
+
   it('allows jobs when no duplicate active job exists', async () => {
     queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
 

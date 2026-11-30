@@ -42,7 +42,8 @@ describe('Workspace request contracts over HTTP', () => {
     const core = new WorkspaceCoreService(repository as never, {
       transaction: async callback => callback(manager)
     } as never, {
-      delete: jest.fn()
+      incr: jest.fn().mockResolvedValue(1),
+      delete: jest.fn().mockResolvedValue(true)
     } as never, {} as never, {} as never);
     const builder = Test.createTestingModule({
       controllers: [WorkspaceController, WorkspaceSettingsController, WorkspaceCodingCodebookController, WorkspaceCodingExportController],

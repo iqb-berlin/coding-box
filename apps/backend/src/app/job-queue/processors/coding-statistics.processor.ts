@@ -14,6 +14,7 @@ import { CodingStatisticsService } from '../../database/services/coding';
 export interface CodingStatisticsJobData {
   workspaceId: number;
   version?: 'v1' | 'v2' | 'v3';
+  generation?: number;
 }
 
 @Injectable()

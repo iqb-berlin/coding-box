@@ -66,12 +66,28 @@ describe('Statistics failure contracts', () => {
     expect(await response.json()).toMatchObject({ totalResponses: 0, statusCounts: {} });
   });
 
-  it('returns computed data when a best-effort cache write returns false', async () => {
+  it('returns computed data when Redis is unavailable during publication', async () => {
     repository.query.mockResolvedValue([{ statusValue: 5, isDerived: false, count: '3' }]);
-    cache.publishIfMarkerMatches.mockResolvedValue(false);
+    cache.publishIfMarkerMatches.mockRejectedValueOnce(new Error('Redis unavailable'));
     const response = await fetch(baseUrl);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ totalResponses: 3, statusCounts: { 5: 3 } });
+  });
+
+  it('recomputes the worker result when an import invalidates a running calculation', async () => {
+    cache.publishIfMarkerMatches.mockResolvedValueOnce(false);
+    repository.query.mockResolvedValueOnce([{ statusValue: 5, isDerived: false, count: '3' }]);
+    const job = { id: 'probe', data: { workspaceId: 47 }, updateProgress: jest.fn() };
+    await expect(new CodingStatisticsProcessor(statistics).processWorkspaceJob(job as never))
+      .resolves.toMatchObject({ totalResponses: 0 });
+    expect(repository.query).toHaveBeenCalledTimes(2);
+    expect(job.updateProgress).toHaveBeenCalledWith(100);
+  });
+
+  it('returns 503 when repeated invalidations prevent a stable result', async () => {
+    cache.publishIfMarkerMatches.mockResolvedValue(false);
+    expect((await fetch(baseUrl)).status).toBe(503);
+    expect(repository.query).toHaveBeenCalledTimes(3);
   });
 
   it('returns 404 for a missing or foreign job', async () => {

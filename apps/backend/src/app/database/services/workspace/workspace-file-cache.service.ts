@@ -9,7 +9,7 @@ import { CodingFileCacheService } from '../coding/coding-file-cache.service';
 import { CODING_PROCESS_CACHE_INVALIDATOR } from '../coding/coding-process-cache-invalidator.token';
 import type { CodingProcessCacheInvalidator } from '../coding/coding-process-cache-invalidator.token';
 import { CacheService } from '../../../cache/cache.service';
-import { EXCLUSION_CACHE_PREFIX } from './workspace-constants';
+import { invalidateWorkspaceExclusions } from './workspace-exclusion-cache.util';
 import { WorkspaceTestResultsService } from '../test-results/workspace-test-results.service';
 
 @Injectable()
@@ -31,7 +31,7 @@ export class WorkspaceFileCacheService {
   ): Promise<boolean> {
     const [metadata, exclusions] = await Promise.all([
       this.fileMetadata.invalidateMetadataCache(workspaceId),
-      this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceId}`)
+      invalidateWorkspaceExclusions(this.cacheService, workspaceId)
     ]);
     const stats = await this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceId);
     this.codingFileCacheService?.clearCaches();

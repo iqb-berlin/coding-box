@@ -65,7 +65,7 @@ function fixture() {
     createQueryBuilder: jest.fn()
   };
   const metadata = { invalidateMetadataCache: jest.fn(async () => { events.push('metadata'); return true; }) };
-  const cache = { delete: jest.fn(async () => { events.push('exclusion'); return true; }) };
+  const cache = { incr: jest.fn().mockResolvedValue(1), delete: jest.fn(async () => { events.push('exclusion'); return true; }) };
   const results = { invalidateWorkspaceStatsCache: jest.fn(async () => { events.push('stats'); return true; }) };
   const statusRedis = { on: jest.fn(), eval: jest.fn().mockResolvedValue(1) };
   const statistics = {

@@ -24,6 +24,7 @@ import {
   CodebookTrainingRequirementFilter
 } from '../../../../../api-dto/coding/codebook-content-setting';
 import { BackgroundExportRequest } from '../../../../../api-dto/coding/export-request.dto';
+import type { CodingStatisticsJobData } from './processors/coding-statistics.processor';
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
 import { readValidationTaskRecovery, validationTaskJobId } from './validation-task-queue-state';
 
@@ -116,10 +117,7 @@ export interface ValidationTaskJobData {
   taskId: number;
 }
 
-export interface CodingStatisticsJobData {
-  workspaceId: number;
-  version?: 'v1' | 'v2' | 'v3';
-}
+export type { CodingStatisticsJobData };
 
 export interface CodingAnalysisJobData {
   workspaceId: number;
@@ -679,17 +677,18 @@ export class JobQueueService {
   async addCodingStatisticsJob(
     workspaceId: number,
     version?: 'v1' | 'v2' | 'v3',
-    options?: JobsOptions
+    options?: JobsOptions,
+    generation = 0
   ): Promise<Job<CodingStatisticsJobData>> {
     const requestedVersion = this.normalizeCodingStatisticsVersion(version);
     const existing = await this.findActiveJob<CodingStatisticsJobData>(
       this.codingStatisticsQueue,
-      d => Number(d.workspaceId) === Number(workspaceId)
+      d => Number(d.workspaceId) === Number(workspaceId) && (
+        this.normalizeCodingStatisticsVersion(d.version) !== requestedVersion || (d.generation ?? 0) === generation
+      )
     );
     if (existing) {
-      const existingVersion = this.normalizeCodingStatisticsVersion(
-        existing.data?.version
-      );
+      const existingVersion = this.normalizeCodingStatisticsVersion(existing.data.version);
       if (existingVersion === requestedVersion) {
         this.logger.log(
           `Reusing coding statistics job ${existing.id} for workspace ${workspaceId} (version: ${requestedVersion})`
@@ -705,19 +704,20 @@ export class JobQueueService {
       `Adding coding statistics job for workspace ${workspaceId} (version: ${requestedVersion})`
     );
     return this.codingStatisticsQueue.add(
-      'coding-statistics', { workspaceId, version: requestedVersion }, withQueueJobId(options)
+      'coding-statistics', { workspaceId, version: requestedVersion, generation }, withQueueJobId(options)
     );
   }
 
   async getActiveCodingStatisticsJob(
     workspaceId: number,
-    version?: 'v1' | 'v2' | 'v3'
+    version?: 'v1' | 'v2' | 'v3',
+    generation = 0
   ): Promise<Job<CodingStatisticsJobData> | undefined> {
     const requestedVersion = this.normalizeCodingStatisticsVersion(version);
     return this.findActiveJob<CodingStatisticsJobData>(
       this.codingStatisticsQueue,
       d => Number(d.workspaceId) === Number(workspaceId) &&
-        this.normalizeCodingStatisticsVersion(d.version) === requestedVersion
+        this.normalizeCodingStatisticsVersion(d.version) === requestedVersion && (d.generation ?? 0) === generation
     );
   }
 

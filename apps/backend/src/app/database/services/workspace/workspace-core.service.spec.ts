@@ -173,6 +173,7 @@ describe('WorkspaceCoreService', () => {
     expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v4:1:v3');
     expect(cacheService.incr).toHaveBeenCalledWith('coding_incomplete_variables_version:1');
     expect(cacheService.incr).toHaveBeenCalledWith('coding-statistics:generation:1');
+    expect(cacheService.incr).toHaveBeenCalledWith('workspace-exclusions-1:generation');
     expect(cacheService.delete).toHaveBeenCalledWith('coding_incomplete_variables_v9:1');
     expect(cacheService.delete).toHaveBeenCalledWith('coding_incomplete_variables_scope_v2:1');
     expect(cacheService.delete).toHaveBeenCalledWith('flat_response_filter_options:version:1');

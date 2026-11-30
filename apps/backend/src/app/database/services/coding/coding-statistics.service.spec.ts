@@ -6,7 +6,7 @@ import { Job } from 'bullmq';
 import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
 import { WorkspaceFileMetadataService } from '../workspace/workspace-file-metadata.service';
 import FileUpload from '../../entities/file_upload.entity';
-import { getCodingStatisticsCacheKey } from './coding-statistics-cache-key.util';
+import { getCodingStatisticsCacheKey, getCodingStatisticsGenerationKey } from './coding-statistics-cache-key.util';
 import { CodingStatisticsService } from './coding-statistics.service';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CacheService } from '../../../cache/cache.service';
@@ -563,10 +563,7 @@ describe('CodingStatisticsService', () => {
       expect(mockCacheService.get).toHaveBeenCalledWith(
         'coding-statistics:schema-v5:1:v1'
       );
-      expect(mockJobQueueService.addCodingStatisticsJob).toHaveBeenCalledWith(
-        1,
-        'v1'
-      );
+      expect(mockJobQueueService.addCodingStatisticsJob).toHaveBeenCalledWith(1, 'v1', undefined, 0);
     });
 
     it('should return empty jobId when cache exists', async () => {
@@ -600,7 +597,7 @@ describe('CodingStatisticsService', () => {
       expect(mockJobQueueService.assertNoDependencyConflicts)
         .toHaveBeenCalledWith('coding-statistics', 1);
       expect(mockJobQueueService.getActiveCodingStatisticsJob)
-        .toHaveBeenCalledWith(1, 'v1');
+        .toHaveBeenCalledWith(1, 'v1', 0);
       expect(
         mockJobQueueService.assertNoDependencyConflicts.mock.invocationCallOrder[0]
       ).toBeLessThan(
@@ -644,8 +641,34 @@ describe('CodingStatisticsService', () => {
       ]);
 
       expect(firstResult).toEqual(secondResult);
-      expect(mockCacheService.get).toHaveBeenCalledTimes(1);
+      expect(mockCacheService.get.mock.calls.filter(([key]) => key === getCodingStatisticsCacheKey(1, 'v1'))).toHaveLength(1);
       expect(mockJobQueueService.addCodingStatisticsJob).toHaveBeenCalledTimes(1);
+    });
+
+    it('starts a new request if the generation changes while an older job is being looked up', async () => {
+      let generation = 1;
+      mockCacheService.get.mockImplementation(async <T>(key: string) => (
+        key === getCodingStatisticsGenerationKey(1) ? generation as T : null
+      ));
+      let signalLookup!: () => void;
+      let releaseLookup!: () => void;
+      const started = new Promise<void>(resolve => { signalLookup = resolve; });
+      const resume = new Promise<void>(resolve => { releaseLookup = resolve; });
+      mockJobQueueService.getActiveCodingStatisticsJob.mockImplementationOnce(async () => {
+        signalLookup();
+        await resume;
+        return { id: 'old' } as Job;
+      });
+      mockJobQueueService.addCodingStatisticsJob.mockResolvedValue({ id: 'fresh' } as Job);
+
+      const pending = service.createCodingStatisticsJob(1, 'v1');
+      await started;
+      generation += 1;
+      const current = service.createCodingStatisticsJob(1, 'v1');
+      releaseLookup();
+      await expect(pending).resolves.toMatchObject({ jobId: 'old' });
+      await expect(current).resolves.toMatchObject({ jobId: 'fresh' });
+      expect(mockJobQueueService.addCodingStatisticsJob).toHaveBeenCalledWith(1, 'v1', undefined, 2);
     });
 
     it('should read coding statistics job status only from the statistics queue', async () => {

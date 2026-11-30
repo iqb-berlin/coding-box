@@ -43,7 +43,7 @@ describe('WorkspaceFilesService.handleFile', () => {
       {} as unknown as CtorParams[7],
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
-      { delete: jest.fn() } as unknown as CtorParams[10],
+      { incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10],
       { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
       new WorkspaceFileMetadataService(({} as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
@@ -282,7 +282,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
       mockWorkspaceFileParsingService as unknown as CtorParams[7],
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
-      { delete: jest.fn().mockResolvedValue(true) } as unknown as CtorParams[10],
+      { incr: jest.fn().mockResolvedValue(1), delete: jest.fn().mockResolvedValue(true) } as unknown as CtorParams[10],
       mockWorkspaceTestResultsService as unknown as CtorParams[11],
       new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn().mockResolvedValue(true) } as unknown as CtorParams[10]) as never, (undefined) as never),
       mockCodingFreshnessService as unknown as CtorParams[13],
@@ -687,7 +687,7 @@ describe('WorkspaceFilesService.deleteTestFiles', () => {
       {} as unknown as CtorParams[7],
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
-      { delete: jest.fn() } as unknown as CtorParams[10],
+      { incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10],
       { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
       new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
@@ -799,7 +799,7 @@ describe('WorkspaceFilesService response deletion cache invalidation', () => {
       {} as unknown as CtorParams[7],
       mockWorkspaceResponseValidationService as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
-      { delete: jest.fn() } as unknown as CtorParams[10],
+      { incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10],
       mockWorkspaceTestResultsService as unknown as CtorParams[11],
       new WorkspaceFileMetadataService(({} as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
@@ -894,7 +894,7 @@ describe('WorkspaceFilesService.findAllFileTypes', () => {
       {} as unknown as CtorParams[7],
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
-      { delete: jest.fn() } as unknown as CtorParams[10],
+      { incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10],
       { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
       new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
@@ -981,7 +981,7 @@ describe('WorkspaceFilesService.findFiles', () => {
     {} as unknown as CtorParams[7],
     {} as unknown as CtorParams[8],
     {} as unknown as CtorParams[9],
-    { delete: jest.fn() } as unknown as CtorParams[10],
+    { incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10],
     { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
     new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
   );
@@ -1063,7 +1063,7 @@ describe('WorkspaceFilesService.downloadWorkspaceFilesAsZip', () => {
       {} as unknown as CtorParams[7],
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
-      { delete: jest.fn() } as unknown as CtorParams[10],
+      { incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10],
       { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
       new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ incr: jest.fn().mockResolvedValue(1), delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );

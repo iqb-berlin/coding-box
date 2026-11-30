@@ -1,5 +1,5 @@
 import {
-  Inject, Injectable, Logger, OnApplicationBootstrap
+  Inject, Injectable, Logger, OnApplicationBootstrap, ServiceUnavailableException
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -138,16 +138,19 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
 
     // Capture the generation before reading the metadata and responses used by this calculation.
     const generationKey = getCodingStatisticsGenerationKey(workspace_id);
-    const generation = await this.cacheService.get<number>(generationKey);
-    const result = await this.calculateCodingStatistics(workspace_id, version);
-    try {
-      await this.cacheService.publishIfMarkerMatches(cacheKey, result, this.CACHE_TTL_SECONDS, {
-        key: generationKey, value: generation
-      });
-    } catch (error) {
-      this.logger.warn(`Could not cache coding statistics for workspace ${workspace_id}: ${getErrorMessage(error)}`);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const generation = await this.cacheService.get<number>(generationKey);
+      const result = await this.calculateCodingStatistics(workspace_id, version);
+      try {
+        if (await this.cacheService.publishIfMarkerMatches(cacheKey, result, this.CACHE_TTL_SECONDS, {
+          key: generationKey, value: generation
+        })) return result;
+      } catch (error) {
+        this.logger.warn(`Could not cache coding statistics for workspace ${workspace_id}: ${getErrorMessage(error)}`);
+        return result;
+      }
     }
-    return result;
+    throw new ServiceUnavailableException('Coding statistics changed repeatedly during calculation. Please retry.');
   }
 
   private async calculateCodingStatistics(workspace_id: number, version: CodingStatisticsVersion): Promise<CodingStatistics> {
@@ -452,13 +455,14 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
     workspaceId: number,
     version: CodingStatisticsVersion = 'v1'
   ): Promise<{ jobId: string; message: string }> {
-    const requestKey = `${workspaceId}:${version}`;
+    const generation = (await this.cacheService.get<number>(getCodingStatisticsGenerationKey(workspaceId))) ?? 0;
+    const requestKey = `${workspaceId}:${version}:${generation}`;
     const inFlightRequest = this.statisticsJobRequests.get(requestKey);
     if (inFlightRequest) {
       return inFlightRequest;
     }
 
-    const request = this.createCodingStatisticsJobInternal(workspaceId, version)
+    const request = this.createCodingStatisticsJobInternal(workspaceId, version, generation)
       .finally(() => {
         if (this.statisticsJobRequests.get(requestKey) === request) {
           this.statisticsJobRequests.delete(requestKey);
@@ -470,7 +474,8 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
 
   private async createCodingStatisticsJobInternal(
     workspaceId: number,
-    version: CodingStatisticsVersion
+    version: CodingStatisticsVersion,
+    generation: number
   ): Promise<{ jobId: string; message: string }> {
     try {
       const cacheKey = getCodingStatisticsCacheKey(workspaceId, version);
@@ -486,10 +491,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
 
       await this.jobQueueService.assertNoDependencyConflicts('coding-statistics', workspaceId);
 
-      const activeJob = await this.jobQueueService.getActiveCodingStatisticsJob(
-        workspaceId,
-        version
-      );
+      const activeJob = await this.jobQueueService.getActiveCodingStatisticsJob(workspaceId, version, generation);
       if (activeJob) {
         this.logger.log(
           `Reusing active coding statistics job ${activeJob.id} for workspace ${workspaceId} (version: ${version})`
@@ -506,10 +508,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         `No cached coding statistics for workspace ${workspaceId} (version: ${version}), creating job to recalculate`
       );
 
-      const job = await this.jobQueueService.addCodingStatisticsJob(
-        workspaceId,
-        version
-      );
+      const job = await this.jobQueueService.addCodingStatisticsJob(workspaceId, version, undefined, generation);
       this.logger.log(
         `Created coding statistics job ${job.id} for workspace ${workspaceId}`
       );

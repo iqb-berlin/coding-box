@@ -310,34 +310,38 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     expect((await statistics.getCodingStatistics(workspace)).derivedVariableCount).toBe(1);
   });
 
+  function pauseFirstCacheWrite() {
+    let signalWrite!: () => void;
+    let resumeWrite!: () => void;
+    const writeStarted = new Promise<void>(resolve => { signalWrite = resolve; });
+    const writeAllowed = new Promise<void>(resolve => { resumeWrite = resolve; });
+    let paused = false;
+    const pauseWrite = async () => {
+      if (paused) return;
+      paused = true;
+      signalWrite();
+      await writeAllowed;
+    };
+    return { writeStarted, resumeWrite, pauseWrite };
+  }
+
   it.each(['statistics', 'file metadata'])('keeps current results when a %s cache write overlaps a Testcenter overwrite', async cacheWrite => {
     const { workspace } = await fixture();
     const unit = {
       workspace_id: workspace, file_id: 'UNIT', filename: 'unit.xml', file_type: 'Unit', file_size: 100, data: unitXml()
     };
     expect(await files.testCenterImport([unit])).toMatchObject({ uploaded: 1 });
-    let signalWrite!: () => void;
-    let resumeWrite!: () => void;
-    const writeStarted = new Promise<void>(resolve => { signalWrite = resolve; });
-    const writeAllowed = new Promise<void>(resolve => { resumeWrite = resolve; });
-    const pauseWrite = async () => {
-      signalWrite();
-      await writeAllowed;
-    };
+    const { writeStarted, resumeWrite, pauseWrite } = pauseFirstCacheWrite();
     if (cacheWrite === 'statistics') {
       const publish = cache.publishIfMarkerMatches.bind(cache);
-      jest.spyOn(cache, 'publishIfMarkerMatches').mockImplementationOnce(async (...args) => {
-        await pauseWrite();
+      jest.spyOn(cache, 'publishIfMarkerMatches').mockImplementation(async (...args) => {
+        if (args[0] === getCodingStatisticsCacheKey(workspace, 'v1')) await pauseWrite();
         return publish(...args);
       });
     } else {
       const set = cache.set.bind(cache);
-      let paused = false;
       jest.spyOn(cache, 'set').mockImplementation(async (key, value, ttl) => {
-        if (!paused && key.includes(':unit_variables:')) {
-          paused = true;
-          await pauseWrite();
-        }
+        if (key.includes(':unit_variables:')) await pauseWrite();
         return set(key, value, ttl);
       });
     }
@@ -351,10 +355,48 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     } finally {
       resumeWrite();
     }
-    expect((await before).totalResponses).toBe(1);
+    expect((await before).totalResponses).toBe(0);
     expect(await files.getUnitVariableMap(workspace)).toEqual(new Map([['UNIT', new Set(['OTHER'])]]));
     expect(await cache.get(getCodingStatisticsCacheKey(workspace, 'v1'))).toMatchObject({ totalResponses: 0 });
     expect((await statistics.getCodingStatistics(workspace)).totalResponses).toBe(0);
+  });
+
+  it('keeps updated testlet exclusions when an older booklet read finishes after import', async () => {
+    const { workspace } = await fixture();
+    const bookletId = `BOOKLET-${workspace}`;
+    await db.getRepository(Workspace).update(workspace, {
+      settings: { ignoredTestlets: [{ bookletId, testletId: 'T' }] }
+    });
+    const booklet = {
+      workspace_id: workspace,
+      file_id: bookletId,
+      filename: 'booklet.xml',
+      file_type: 'Booklet',
+      file_size: 100,
+      data: '<Booklet><Testlet id="T"><Unit id="UNIT"/></Testlet></Booklet>'
+    };
+    const unit = {
+      workspace_id: workspace, file_id: 'UNIT', filename: 'unit.xml', file_type: 'Unit', file_size: 100, data: unitXml()
+    };
+    expect(await files.testCenterImport([unit, booklet])).toMatchObject({ uploaded: 2 });
+    const exclusionKey = `${EXCLUSION_CACHE_PREFIX}${workspace}`;
+    const { writeStarted, resumeWrite, pauseWrite } = pauseFirstCacheWrite();
+    const publish = cache.publishIfMarkerMatches.bind(cache);
+    jest.spyOn(cache, 'publishIfMarkerMatches').mockImplementation(async (...args) => {
+      if (args[0] === exclusionKey) await pauseWrite();
+      return publish(...args);
+    });
+    const pending = statistics.getCodingStatistics(workspace);
+    try {
+      await writeStarted;
+      const changed = { ...booklet, data: '<Booklet><Testlet id="T"><Unit id="OTHER"/></Testlet></Booklet>' };
+      expect(await files.testCenterImport([changed], [bookletId])).toMatchObject({ uploaded: 1, issues: undefined });
+    } finally {
+      resumeWrite();
+    }
+    expect((await pending).totalResponses).toBe(1);
+    expect(await cache.get(exclusionKey)).toMatchObject({ testletIgnoredUnits: [{ bookletId, unitId: 'OTHER' }] });
+    expect((await statistics.getCodingStatistics(workspace)).totalResponses).toBe(1);
   });
 
   it('refreshes cached coding statistics and manual coding scope after a Testcenter Unit insert or overwrite', async () => {

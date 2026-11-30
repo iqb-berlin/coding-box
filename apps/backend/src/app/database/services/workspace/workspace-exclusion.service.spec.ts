@@ -14,8 +14,9 @@ const createService = (settings: WorkspaceSettingsDto = {}) => {
     find: jest.fn().mockResolvedValue([])
   };
   const cacheService = {
-    get: jest.fn().mockResolvedValue(undefined),
-    set: jest.fn().mockResolvedValue(undefined),
+    get: jest.fn().mockResolvedValue(null),
+    incr: jest.fn().mockResolvedValue(1),
+    publishIfMarkerMatches: jest.fn().mockResolvedValue(undefined),
     delete: jest.fn().mockResolvedValue(undefined)
   };
   const service = new WorkspaceExclusionService(
@@ -47,7 +48,7 @@ describe('WorkspaceExclusionService', () => {
     expect(cacheService.get).toHaveBeenCalledWith('workspace-exclusions-7');
     expect(workspaceRepository.findOne).not.toHaveBeenCalled();
     expect(fileUploadRepository.find).not.toHaveBeenCalled();
-    expect(cacheService.set).not.toHaveBeenCalled();
+    expect(cacheService.publishIfMarkerMatches).not.toHaveBeenCalled();
   });
 
   it('normalizes exclusions and resolves nested ignored testlets only in the selected booklet', async () => {
@@ -86,7 +87,7 @@ describe('WorkspaceExclusionService', () => {
     expect(fileUploadRepository.find).toHaveBeenCalledWith({
       where: { workspace_id: 7, file_type: 'Booklet' }
     });
-    expect(cacheService.set).toHaveBeenCalledWith('workspace-exclusions-7', expected, 3600);
+    expect(cacheService.publishIfMarkerMatches).toHaveBeenCalledWith('workspace-exclusions-7', expected, 3600, { key: 'workspace-exclusions-7:generation', value: null });
   });
 
   it('reads transactional settings and files through the supplied manager without using shared caches', async () => {
@@ -129,7 +130,7 @@ describe('WorkspaceExclusionService', () => {
     expect(workspaceRepository.findOne).not.toHaveBeenCalled();
     expect(fileUploadRepository.find).not.toHaveBeenCalled();
     expect(cacheService.get).not.toHaveBeenCalled();
-    expect(cacheService.set).not.toHaveBeenCalled();
+    expect(cacheService.publishIfMarkerMatches).not.toHaveBeenCalled();
   });
 
   it('preserves the workspace not-found error outside a transaction', async () => {
@@ -153,7 +154,7 @@ describe('WorkspaceExclusionService', () => {
     workspaceRepository.findOne.mockRejectedValue(error);
 
     await expect(service.resolveExclusionsForQueries(7)).rejects.toBe(error);
-    expect(cacheService.set).not.toHaveBeenCalled();
+    expect(cacheService.publishIfMarkerMatches).not.toHaveBeenCalled();
   });
 
   it('propagates booklet repository failures instead of dropping selected testlet exclusions', async () => {
@@ -164,13 +165,14 @@ describe('WorkspaceExclusionService', () => {
     fileUploadRepository.find.mockRejectedValue(error);
 
     await expect(service.resolveExclusionsForQueries(7)).rejects.toBe(error);
-    expect(cacheService.set).not.toHaveBeenCalled();
+    expect(cacheService.publishIfMarkerMatches).not.toHaveBeenCalled();
   });
 
   it('invalidates only the selected workspace exclusion cache', async () => {
     const { service, cacheService } = createService();
 
     await service.invalidateExclusionCache(7);
+    expect(cacheService.incr).toHaveBeenCalledWith('workspace-exclusions-7:generation');
     expect(cacheService.delete).toHaveBeenCalledTimes(1);
     expect(cacheService.delete).toHaveBeenCalledWith('workspace-exclusions-7');
   });

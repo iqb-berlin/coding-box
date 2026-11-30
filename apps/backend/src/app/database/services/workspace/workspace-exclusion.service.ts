@@ -7,6 +7,7 @@ import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/wo
 import FileUpload from '../../entities/file_upload.entity';
 import Workspace from '../../entities/workspace.entity';
 import { CacheService } from '../../../cache/cache.service';
+import { exclusionGenerationKey, invalidateWorkspaceExclusions } from './workspace-exclusion-cache.util';
 import { EXCLUSION_CACHE_PREFIX } from './workspace-constants';
 import {
   normalizeExclusionBookletId,
@@ -44,7 +45,7 @@ export class WorkspaceExclusionService {
   ) {}
 
   async invalidateExclusionCache(workspaceId: number): Promise<void> {
-    await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceId}`);
+    await invalidateWorkspaceExclusions(this.cacheService, workspaceId);
   }
 
   async getExclusions(
@@ -107,6 +108,8 @@ export class WorkspaceExclusionService {
       return cached;
     }
 
+    const generationKey = exclusionGenerationKey(workspaceId);
+    const generation = manager ? null : await this.cacheService.get<number>(generationKey);
     const exclusions = await this.getExclusions(workspaceId, manager);
 
     const globalIgnoredUnits = (exclusions.ignoredUnits || []).map(normalizeExclusionUnitId);
@@ -164,7 +167,11 @@ export class WorkspaceExclusionService {
 
     const result = { globalIgnoredUnits, ignoredBooklets, testletIgnoredUnits };
     if (!manager) {
-      await this.cacheService.set(cacheKey, result, 3600); // Cache for 1 hour
+      try {
+        await this.cacheService.publishIfMarkerMatches(cacheKey, result, 3600, { key: generationKey, value: generation });
+      } catch (error) {
+        this.logger.warn(`Could not cache exclusions for workspace ${workspaceId}: ${error}`);
+      }
     }
     return result;
   }

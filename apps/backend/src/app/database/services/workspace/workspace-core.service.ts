@@ -16,7 +16,7 @@ import { WorkspaceFullDto } from '../../../../../../../api-dto/workspaces/worksp
 import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/workspace-settings-dto';
 import { AdminWorkspaceNotFoundException } from '../../../exceptions/admin-workspace-not-found.exception';
 import { CacheService } from '../../../cache/cache.service';
-import { EXCLUSION_CACHE_PREFIX } from './workspace-constants';
+import { invalidateWorkspaceExclusions } from './workspace-exclusion-cache.util';
 
 import { WorkspaceStatsCacheService } from './workspace-stats-cache.service';
 import {
@@ -150,7 +150,7 @@ export class WorkspaceCoreService {
           await this.recordSettingsEvent(manager, workspaceData.id, Object.keys(workspaceData), actorUserId);
         });
       }
-      await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceData.id}`);
+      await invalidateWorkspaceExclusions(this.cacheService, workspaceData.id);
       if (settings) {
         await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceData.id);
         await this.invalidateCachesAffectedByExclusions(workspaceData.id);
@@ -215,7 +215,7 @@ export class WorkspaceCoreService {
       settings.ignoredUnits = ignoredUnits;
       workspace.settings = settings;
     }, ['ignoredUnits'], actorUserId);
-    await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceId}`);
+    await invalidateWorkspaceExclusions(this.cacheService, workspaceId);
     await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId);
     await this.invalidateCachesAffectedByExclusions(workspaceId);
   }
@@ -229,7 +229,7 @@ export class WorkspaceCoreService {
     await this.mutateAutocoderInputSettings(workspaceId, workspace => {
       workspace.settings = { ...(workspace.settings || {}), ...newSettings };
     }, Object.keys(newSettings), actorUserId);
-    await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceId}`);
+    await invalidateWorkspaceExclusions(this.cacheService, workspaceId);
     await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId);
     await this.invalidateCachesAffectedByExclusions(workspaceId);
   }
