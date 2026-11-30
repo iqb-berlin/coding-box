@@ -557,6 +557,57 @@ describePostgres('Testcenter import recovery against PostgreSQL', () => {
     expect(await repository(ChunkEntity).findBy({ unitid, variables: '' })).toEqual([]);
   });
 
+  it('excludes historical cases with ambiguous chunk timestamps from cleanup', async () => {
+    rows = rows.slice(0, 1);
+    const archive = [
+      part('part-a', 10, [answer('x', 'older', 'L')], 'L'),
+      part('part-b', 20, [answer('x', 'newer', 'R'), answer('y', 'unique', 'R')], 'R')
+    ];
+    expect(await uploadCsv(await responseCsv(archive), 'merge')).toEqual([]);
+    const stored = await storedResponses();
+    const unique = stored.find(row => row.variableid === 'y')!;
+    const cleanup = new TestResultsDeletionQueryService(repository(Persons), repository(Unit), repository(Booklet), connection, createMock());
+    const targets = await cleanup.resolveResponseCleanupTargets(workspaceId, { unitNames: ['U1'], answeredFrom: 15, answeredBefore: 25 });
+    expect(targets.responseIds).toEqual([unique.id]);
+    expect(targets.preview.responseCleanup?.unknownTimestampResponses).toBe(2);
+  });
+
+  it.each(['merge', 'replace'] as const)('reconciles the wrapper-only fallback of the old CSV exporter on %s', async mode => {
+    rows = rows.slice(0, 1);
+    // Without a variable membership the old exporter used the stored label as
+    // both the part ID and the subform, with default timestamp 0 and type state.
+    const archive = part('wrapper', 0, [answer('x', 'original', 'wrapper')], 'wrapper');
+    expect(await uploadCsv(await responseCsv([archive]), mode)).toEqual([]);
+    const [old] = await storedResponses();
+    const cases = [{ id: old.id, code: 7 }];
+    const job = await addManualCases(cases);
+    try {
+      rows[0].responses = [part('actual-part', 100, [answer('x', 'original', 'real-form')], 'wrapper')];
+      expect((await importRun(createService(), 'original-after-fallback', mode)).success).toBe(true);
+      expect(await storedResponses()).toMatchObject([{
+        id: old.id, subform: 'real-form', source_chunk_key: 'actual-part', value: 'original', code_v2: 7
+      }]);
+      expect(await manualCases(job)).toEqual(cases);
+      expect(await repository(ChunkEntity).findBy({ unitid: old.unitid })).toMatchObject([{ key: 'actual-part', variables: 'x' }]);
+    } finally {
+      await connection.query('DELETE FROM coding_job WHERE id=$1', [job]);
+    }
+  });
+
+  it('reports an invalid response entry and imports its valid neighbors', async () => {
+    rows = rows.slice(0, 1);
+    const chunk = part('page', 10, []);
+    chunk.content = JSON.stringify([answer('x', 'first'), null, answer('y', 'last')]);
+    rows[0].responses = [chunk];
+    const result = await importRun(createService(), 'invalid-entry');
+    expect(result.issues).toEqual(expect.arrayContaining([
+      expect.objectContaining({ level: 'warning', message: expect.stringContaining('page') })
+    ]));
+    const stored = await storedResponses();
+    expect(stored.map(row => [row.variableid, row.value])).toEqual([['x', 'first'], ['y', 'last']]);
+    expect(await repository(ChunkEntity).findBy({ unitid: stored[0].unitid })).toMatchObject([{ key: 'page', variables: 'x,y' }]);
+  });
+
   it('uses the response membership timestamp in cleanup previews after an empty part arrives', async () => {
     rows = rows.slice(0, 1);
     rows[0].responses = [part('page', 10, [answer('x', 'original')])];

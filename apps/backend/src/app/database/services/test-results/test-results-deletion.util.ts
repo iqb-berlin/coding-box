@@ -31,6 +31,15 @@ export function responseMatchesChunkCondition(
               AND ${matchesVariable('explicit_chunk')}
           )
         )
+      ) AND NOT EXISTS (
+        SELECT 1 FROM chunk other_chunk
+        WHERE other_chunk.unitid = ${responseAlias}.unitid AND other_chunk.subform IS NULL
+          AND (other_chunk.key, other_chunk.ts, other_chunk.type)
+              IS DISTINCT FROM (${chunkAlias}.key, ${chunkAlias}.ts, ${chunkAlias}.type)
+          AND (${matchesVariable('other_chunk')} OR (
+            COALESCE(${chunkAlias}.variables, '') = '' AND COALESCE(other_chunk.variables, '') = ''
+            AND other_chunk.key = ${chunkAlias}.key
+          ))
       ))
     )`;
 }

@@ -426,7 +426,7 @@ export class PersonService {
         }
 
         const parsedResponses = this.parseResponses(row.responses);
-        const subforms = this.extractSubforms(parsedResponses, fromCsv);
+        const subforms = this.extractSubforms(parsedResponses, fromCsv, issues);
         const variables = this.extractVariablesFromSubforms(subforms);
         const laststate = this.parseLastState(row.laststate, row, issues);
 
@@ -460,9 +460,11 @@ export class PersonService {
     }
   }
 
-  private extractSubforms(parsedResponses: Chunk[], fromCsv = false): TcMergeSubForms[] {
+  private extractSubforms(parsedResponses: Chunk[], fromCsv = false, issues: TestResultsUploadIssueDto[] = []): TcMergeSubForms[] {
     return extractResponseGroups(parsedResponses, (chunk, error) => {
-      this.logger.error(`Error parsing chunk content for chunk ID ${chunk.id}: ${getErrorMessage(error)}`);
+      const message = `Datenteil ${chunk.id}: ${getErrorMessage(error)}`;
+      this.logger.warn(message);
+      issues.push({ level: 'warning', category: 'other', message });
     }, fromCsv);
   }
 

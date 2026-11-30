@@ -5,22 +5,35 @@ import type {
 } from '../shared';
 import type { ChunkEntity } from '../../entities/chunk.entity';
 
+function parseChunkAnswers(chunk: Chunk, onError: (chunk: Chunk, error: unknown) => void): TcMergeResponse[] {
+  let content: unknown;
+  try {
+    content = JSON.parse(chunk.content);
+  } catch (error) {
+    onError(chunk, error);
+    return [];
+  }
+  if (!Array.isArray(content)) {
+    onError(chunk, new Error('Eine Liste von Antworten wurde erwartet.'));
+    return [];
+  }
+  return content.filter((response, index) => {
+    if (typeof response?.id === 'string' && response.id.trim()) return true;
+    onError(chunk, new Error(`Eintrag ${index + 1} ohne gültige Variablen-ID wurde übersprungen.`));
+    return false;
+  });
+}
+
 export function extractResponseGroups(chunks: Chunk[], onError: (chunk: Chunk, error: unknown) => void, fromCsv = false): TcMergeSubForms[] {
   return chunks.flatMap(chunk => {
     const sourceChunkKey = String(chunk.id || chunk.subForm || '');
     const unresolvedArchive = typeof chunk.codingBoxLegacySubform === 'string';
     const legacySubform = chunk.codingBoxLegacySubform === undefined ? (chunk.subForm || chunk.id || '') : chunk.codingBoxLegacySubform;
     const groups = new Map<string, TcMergeResponse[]>();
-    try {
-      const responses: TcMergeResponse[] = JSON.parse(chunk.content);
-      for (const response of responses) {
-        const id = chunk.codingBoxLegacySubform ?? response.subform ?? '';
-        if (!groups.has(id)) groups.set(id, []);
-        groups.get(id)!.push(response);
-      }
-    } catch (error) {
-      onError(chunk, error);
-      groups.clear();
+    for (const response of parseChunkAnswers(chunk, onError)) {
+      const id = chunk.codingBoxLegacySubform ?? response.subform ?? '';
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id)!.push(response);
     }
     if (!groups.size) groups.set('', []);
     // The old CSV exporter copied the first nonempty stored label to the
@@ -42,7 +55,12 @@ export function chunkMemberships(chunks: Chunk[], fallback: Set<string>, onError
   return chunks.flatMap(chunk => {
     // A synthetic archive envelope with no source metadata is not a stored part.
     if (typeof chunk.codingBoxLegacySubform === 'string' && !chunk.id && !chunk.responseType && !chunk.ts) return [];
-    return extractResponseGroups([chunk], onError, fromCsv).map(group => {
+    const groups = extractResponseGroups([chunk], onError, fromCsv);
+    // The old CSV exporter filled missing source metadata with the stored
+    // form, timestamp 0 and type state. Discard that provisional membership.
+    const memberships = groups.filter(group => !(group.repeatsLegacyWrapper &&
+      group.id === chunk.id && chunk.ts === 0 && chunk.responseType === 'state'));
+    return memberships.map(group => {
       const variables = group.responses.map(response => String(response.id || '').trim()).filter(Boolean);
       return {
         id: group.sourceChunkKey!,
