@@ -35,7 +35,8 @@ wait_for() {
     sleep 1
   done
 }
-wait_for docker exec "$prefix-db" pg_isready -U esm_test -d esm_test
+# The temporary PostgreSQL server used by initdb only listens on a Unix socket.
+wait_for docker exec "$prefix-db" pg_isready -h 127.0.0.1 -U esm_test -d esm_test
 wait_for docker exec "$prefix-redis" redis-cli ping
 # Execute the same SQL changesets used by the integration gate, in root order.
 sed -n 's/.*<include file="\([^"]*\)".*/\1/p' database/changelog/coding-box.changelog-root.xml |

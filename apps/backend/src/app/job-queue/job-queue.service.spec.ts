@@ -56,7 +56,8 @@ describe('JobQueueService', () => {
       queues[11] as never,
       validationTaskRepository as never,
       queues[12] as never,
-      queues[13] as never
+      queues[13] as never,
+      { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } as never
     );
   });
 
@@ -110,6 +111,7 @@ describe('JobQueueService', () => {
   it('adds and retrieves queue jobs', async () => {
     queues[0].getJobs.mockResolvedValue([]);
     queues[6].getJobs.mockResolvedValue([]);
+    queues[4].getJobs.mockResolvedValue([]);
 
     await expect(service.addTestPersonCodingJob({
       workspaceId: 1,
@@ -130,6 +132,8 @@ describe('JobQueueService', () => {
       workspaceId: 1, matchingFlags: [], threshold: 0, cacheKey: 'k'
     })).resolves.toHaveProperty('data.cacheKey', 'k');
     await expect(service.getCodingAnalysisJob('job-1')).resolves.toHaveProperty('id', 'job-1');
+    queues[9].getJobs.mockResolvedValue([]);
+    queues[9].add.mockImplementation(async (_name, data, opts) => ({ ...createJob(data), id: opts.jobId }));
     await expect(service.addVariableAnalysisJob({ workspaceId: 1, unitId: 2 })).resolves.toHaveProperty('data.unitId', 2);
     await expect(service.getVariableAnalysisJob('job-1')).resolves.toHaveProperty('id', 'job-1');
     queues[10].getJobs.mockResolvedValue([]);
@@ -490,6 +494,18 @@ describe('JobQueueService', () => {
     expect(recent.remove).not.toHaveBeenCalled();
   });
 
+  it('shows export percentages, messages and terminal cancellations', async () => {
+    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    queues[2].getJobs.mockResolvedValue([
+      { ...createJob({ workspaceId: 1 }, 'active'), progress: { percentage: 41, message: 'Writing CSV' } },
+      { ...createJob({ workspaceId: 1 }, 'failed'), failedReason: 'Export job job-1 was cancelled' }
+    ]);
+    expect(await service.getAllWorkspaceJobs(1)).toEqual([
+      expect.objectContaining({ status: 'active', progress: 41, data: expect.objectContaining({ progressMessage: 'Writing CSV' }) }),
+      expect.objectContaining({ status: 'cancelled' })
+    ]);
+  });
+
   it('covers all registered process overview queues', async () => {
     const workspaceJobs = await service.getAllWorkspaceJobs(1);
 
@@ -736,11 +752,9 @@ describe('JobQueueService', () => {
   });
 
   it('checks dependency conflicts and redis status', async () => {
-    await expect(service.assertNoActiveUploadForWorkspace(1)).rejects.toBeInstanceOf(ConflictException);
     await expect(service.assertNoDependencyConflicts('data-export', 1)).rejects.toBeInstanceOf(ConflictException);
 
     queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    await expect(service.assertNoActiveUploadForWorkspace(1)).resolves.toBeUndefined();
     await expect(service.assertNoDependencyConflicts('data-export', 1)).resolves.toBeUndefined();
 
     await expect(service.checkRedisConnection()).resolves.toMatchObject({ connected: true });

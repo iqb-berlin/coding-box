@@ -22,7 +22,7 @@ import {
   TestResultsUploadStatsDto
 } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { TestResultsUploadJobDto } from '../../../../../../../api-dto/files/test-results-upload-job.dto';
-import { JobQueueService, QueuedUploadFile, TestResultsUploadJobData } from '../../../job-queue/job-queue.service';
+import { JobQueueService, TestResultsUploadJobData, UploadQueueOptions } from '../../../job-queue/job-queue.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingAnalysisService } from '../coding/coding-analysis.service';
@@ -860,7 +860,8 @@ export class UploadResultsService {
     overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
     scope: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response' = 'person',
     scopeFilters: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string } | undefined = undefined,
-    requestedByUserId?: number
+    requestedByUserId?: number,
+    options: UploadQueueOptions = {}
   ): Promise<TestResultsUploadJobDto[]> {
     if (!Array.isArray(originalFiles) || originalFiles.length === 0) {
       this.logger.error('The uploaded files parameter is not an array or is empty.');
@@ -869,8 +870,7 @@ export class UploadResultsService {
 
     this.logger.log(`Queueing upload jobs for workspace ${workspace_id} (files: ${originalFiles.length})`);
 
-    await this.jobQueueService.assertNoActiveUploadForWorkspace(workspace_id);
-    await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id);
+    await this.jobQueueService.assertNoDependencyConflicts('test-results-upload', workspace_id, options.manager);
 
     const MAX_FILES_LENGTH = 1000;
     if (originalFiles.length > MAX_FILES_LENGTH) {
@@ -878,28 +878,22 @@ export class UploadResultsService {
       throw new Error(`Too many files: ${originalFiles.length}`);
     }
 
-    const jobPromises = originalFiles.map(file => {
-      // Create lightweight job payload - prevent passing buffer to Redis
-      const jobFile: QueuedUploadFile = { ...file };
+    const files = originalFiles.map(file => {
+      const jobFile: TestResultsUploadJobData['file'] = { ...file };
       delete jobFile.buffer;
-
-      return this.jobQueueService.addUploadJob({
-        workspaceId: workspace_id,
-        requestedByUserId,
-        file: jobFile,
-        resultType,
-        overwriteExisting,
-        personMatchMode: personMatchMode || 'strict',
-        overwriteMode,
-        scope,
-        scopeFilters
-      });
+      return jobFile;
     });
-
-    const jobs = await Promise.all(jobPromises);
-    const jobDtos = jobs.map(job => ({ jobId: requireJobId(job) }));
-
-    return jobDtos;
+    const jobs = await this.jobQueueService.addUploadJobs({
+      workspaceId: workspace_id,
+      requestedByUserId,
+      resultType,
+      overwriteExisting,
+      personMatchMode: personMatchMode || 'strict',
+      overwriteMode,
+      scope,
+      scopeFilters
+    }, files, options);
+    return jobs.map(job => ({ jobId: requireJobId(job) }));
   }
 
   private normalizeLogCsvValue(value: string, key?: string): string {
