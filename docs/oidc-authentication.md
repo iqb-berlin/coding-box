@@ -135,8 +135,9 @@ an instruction to reimport an existing realm.
 - Before first start, set strong private admin/database credentials in `.env.dev`
   or the private installation and `CODING_BOX_ADMIN_*` in the realm configuration.
   Do not retain fixed example passwords as operational defaults.
-- The IQB theme is in [themes/iqb](../config/keycloak/themes/iqb), selected through
-  the client's `login_theme` attribute.
+- The development client selects the Kodierbox theme through its `login_theme`
+  attribute. See the [theme documentation](../config/keycloak/README.md#lokale-entwicklung)
+  for updating an existing development environment.
 
 ### 2.3 Deployment
 
