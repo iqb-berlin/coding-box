@@ -6,6 +6,13 @@ import { parseString } from 'fast-csv';
 import { DataSource } from 'typeorm';
 import FileUpload from '../../entities/file_upload.entity';
 import { ResponseEntity } from '../../entities/response.entity';
+import { CodingJob } from '../../entities/coding-job.entity';
+import { CodingJobVariable } from '../../entities/coding-job-variable.entity';
+import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
+import { CoderTrainingDiscussionResult } from '../../entities/coder-training-discussion-result.entity';
+import User from '../../entities/user.entity';
+import { createCodingExportService } from './coding-export-test.factory';
+import type { CodingListService } from './coding-list.service';
 import { Setting } from '../../entities/setting.entity';
 import { CODING_INCOMPLETE_STATUS } from '../../utils/manual-coding-candidate.util';
 import type { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
@@ -27,6 +34,7 @@ describePostgres('Coding exports with one PostgreSQL connection', () => {
   const expected = [['FIRST', '2', 'anchor-FIRST'], ['SECOND', '3', 'anchor-SECOND']];
   let db: DataSource;
   let workspaceId: number;
+  let exclusions: WorkspaceExclusionService;
   let service: CodingListStreamService;
 
   beforeAll(async () => {
@@ -55,7 +63,7 @@ describePostgres('Coding exports with one PostgreSQL connection', () => {
       getUnitVariableMap: async () => new Map([['UNIT', new Set(variables)]]),
       getDerivedVariablesBySourceMap: async () => new Map()
     } as unknown as WorkspaceFileMetadataReader;
-    const exclusions = {
+    exclusions = {
       resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
     } as unknown as WorkspaceExclusionService;
     const profiles = { getResolvedMissingsProfileForExport: async () => ({ byId: new Map(), byCode: new Map() }) } as unknown as MissingsProfilesService;
@@ -96,6 +104,32 @@ describePostgres('Coding exports with one PostgreSQL connection', () => {
       rows.push([row.variable_id, row.variable_page, row.variable_anchor]);
     }
     expect(rows).toEqual(expected);
+  });
+
+  it('exports original answers without a coding tuple when response values are requested', async () => {
+    const raw = await fixture.workspace('Raw answers export');
+    const id = await fixture.response(raw.workspaceId, 'UNIT', 'RAW', 'raw');
+    await db.getRepository(ResponseEntity).update(id, { value: 'Original answer' });
+    const ignored = await fixture.response(raw.workspaceId, 'UNIT', 'RAW', 'ignored');
+    await db.getRepository(ResponseEntity).update(ignored, { value: 'Excluded answer' });
+    await db.query("UPDATE persons SET consider=false WHERE workspace_id=$1 AND login='ignored'", [raw.workspaceId]);
+    const exporter = createCodingExportService(
+      db.getRepository(ResponseEntity), db.getRepository(CodingJob), db.getRepository(CodingJobVariable), db.getRepository(CodingJobUnit), db.getRepository(CoderTrainingDiscussionResult), db.getRepository(User), {} as CodingListService, exclusions
+    );
+    for (const includeValues of [false, true]) {
+      const buffer = await exporter.exportCodingResultsAggregated(
+        raw.workspaceId, false, false, false, false, 'new-row-per-variable', false, true, '', undefined, false, undefined, [], [], [], undefined, includeValues
+      );
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.read(Readable.from([buffer]));
+      const sheet = workbook.worksheets[0];
+      expect(sheet.rowCount).toBe(includeValues ? 3 : 1);
+      if (includeValues) {
+        expect([sheet.getRow(2).getCell(6).text, sheet.getRow(3).getCell(6).text].sort()).toEqual(['', 'Original answer']);
+        expect(sheet.getRow(2).getCell(5).text).toBe('RAW');
+        expect(sheet.getRow(2).getCell(7).text).toBe('');
+      }
+    }
   });
 
   it('fails the export when PostgreSQL cannot read the page metadata', async () => {

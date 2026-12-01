@@ -95,10 +95,10 @@
     </div>
   </div>
 
-  @if (codingFreshnessSummary()?.hasChangedCodedResults) {
+  @if (codingReviewMessage(); as message) {
     <div class="coding-freshness-banner">
       <mat-icon>warning</mat-icon>
-      <span>{{ 'ui-text.test-results-summary.coded-results-changed' | translate }}</span>
+      <span>{{ message | translate }}</span>
       <a mat-button routerLink="../coding/management">{{ 'ui-text.test-results-summary.go-to-coding-overview' | translate }}</a>
     </div>
   }

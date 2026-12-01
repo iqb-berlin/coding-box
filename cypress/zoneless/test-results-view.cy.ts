@@ -98,6 +98,8 @@ describe('zoneless test-results view', () => {
               after,
               delta,
               responseStatusCounts: {},
+              // A resumed job may contain a summary saved by the previous backend.
+              codingFreshness: leaveView ? { workspaceId: 5, currentRevision: 0, items: [] } : undefined,
               issues: [],
               importedResponses: true
             } : undefined

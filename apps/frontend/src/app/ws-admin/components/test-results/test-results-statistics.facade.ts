@@ -1,5 +1,5 @@
 import {
-  DestroyRef, Injectable, inject, signal
+  DestroyRef, Injectable, computed, inject, signal
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -50,6 +50,13 @@ export class TestResultsStatisticsFacade {
 
   private readonly codingFreshnessSummaryState = signal<CodingFreshnessSummaryDto | null>(null);
   readonly codingFreshnessSummary = this.codingFreshnessSummaryState.asReadonly();
+  readonly codingReviewMessage = computed(() => {
+    const summary = this.codingFreshnessSummary();
+    if (summary?.hasChangedCodedResults) return 'ui-text.test-results-summary.coded-results-changed';
+    const needsReview = summary?.items.some(item => item.unitCount > 0 &&
+      (item.state === 'STALE' || item.state === 'MANUAL_REVIEW_REQUIRED'));
+    return needsReview ? 'ui-text.test-results-summary.coding-review-required' : null;
+  });
 
   private readonly autoRefreshCodingStatusState = signal<boolean>(true);
   readonly autoRefreshCodingStatus = this.autoRefreshCodingStatusState.asReadonly();

@@ -28,7 +28,7 @@ export function loadUploadCodingContext(
   shouldLoadCodingFreshness: boolean
 ): Observable<UploadCodingContext> {
   const completedCodingFreshness = getLatestCodingFreshness(completedResults);
-  return completedCodingFreshness || !shouldLoadCodingFreshness ?
+  return completedCodingFreshness?.hasChangedCodedResults !== undefined || !shouldLoadCodingFreshness ?
     of({ codingFreshness: completedCodingFreshness, codingFreshnessLoadFailed: false }) :
     codingService.getCodingFreshness(workspaceId, { reportErrors: true }).pipe(
       timeout(RESULT_DETAILS_TIMEOUT_MS),

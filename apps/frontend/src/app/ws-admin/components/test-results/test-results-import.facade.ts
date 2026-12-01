@@ -253,7 +253,7 @@ export class TestResultsImportFacade {
           }
 
           let codingFreshness = payload.uploadResult?.codingFreshness || null;
-          if (!codingFreshness && workspaceId) {
+          if (codingFreshness?.hasChangedCodedResults === undefined && workspaceId) {
             codingFreshness = await this.statistics.fetchCodingFreshnessSummary(workspaceId);
           }
           if (cancelled) return;

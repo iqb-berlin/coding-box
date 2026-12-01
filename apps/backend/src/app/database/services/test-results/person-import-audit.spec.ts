@@ -84,20 +84,14 @@ describe('Import batch audit atomicity', () => {
       insert: jest.fn()
     };
     repositories.set(ChunkEntity, chunks);
-    const deleteQuery = {
-      delete: jest.fn().mockReturnThis(),
-      from: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      returning: jest.fn().mockReturnThis(),
-      execute: async () => {
-        const raw = pending.responses.map(() => ({ v1: true, v2: false, v3: false }));
-        pending.responses = [];
-        return { affected: raw.length, raw };
-      }
-    };
     repositories.set(ResponseEntity, {
-      createQueryBuilder: () => deleteQuery,
+      query: async () => {
+        const deleted = pending.responses.length;
+        pending.responses = [];
+        return [{
+          deleted, v1: deleted > 0, v2: false, v3: false
+        }];
+      },
       save: async (entries: Array<{ value: string }>) => {
         if (options.failResponseSave) throw new Error('response transformation failed');
         pending.responses.push(...entries.map(entry => entry.value));

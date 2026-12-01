@@ -275,7 +275,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   readonly isLoadingLogAnomalySummary = this.statistics.isLoadingLogAnomalySummary;
   readonly logAnomalySummaryLoadFailed = this.statistics.logAnomalySummaryLoadFailed;
   readonly logAnomalySummaryRequested = this.statistics.logAnomalySummaryRequested;
-  readonly codingFreshnessSummary = this.statistics.codingFreshnessSummary;
+  protected readonly codingReviewMessage = this.statistics.codingReviewMessage;
   readonly isLoadingCodingFreshnessStatus = this.statistics.isLoadingCodingFreshnessStatus;
 
   readonly exportJobId = this.exports.exportJobId;

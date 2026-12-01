@@ -5371,6 +5371,7 @@
     },
     "test-results-summary": {
       "go-to-coding-overview": "Zur Kodierübersicht",
+      "coding-review-required": "Der Kodierstand muss geprüft werden.",
       "coded-results-changed": "Bereits kodierte Testergebnisse wurden geändert. Bitte prüfen Sie den Kodierstand.",
       "controller-error": "Controller-Fehler",
       "no-completion": "Kein Abschluss",

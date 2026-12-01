@@ -1,4 +1,4 @@
-import { SelectQueryBuilder, ObjectLiteral } from 'typeorm';
+import type { WhereExpressionBuilder } from 'typeorm';
 
 export type ResolvedWorkspaceExclusions = {
   globalIgnoredUnits: string[];
@@ -60,8 +60,8 @@ export function isExcludedByResolvedExclusions(
   return false;
 }
 
-export function applyResolvedExclusionsToQuery<T extends ObjectLiteral>(
-  qb: SelectQueryBuilder<T>,
+export function applyResolvedExclusionsToQuery(
+  qb: WhereExpressionBuilder,
   exclusions: ResolvedWorkspaceExclusions,
   options: ExclusionQueryOptions = {}
 ): void {

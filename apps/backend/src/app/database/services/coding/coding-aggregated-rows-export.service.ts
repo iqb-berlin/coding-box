@@ -11,7 +11,7 @@ import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
 import {
-  createStreamingWorkbookTarget, getStreamingWorkbookBuffer, getCurrentCodingTuplePresenceCondition, getCurrentAutocodingCandidateCondition
+  createStreamingWorkbookTarget, getStreamingWorkbookBuffer, getExportResponsePresenceCondition, getCurrentAutocodingCandidateCondition
 } from './coding-export.util';
 import { CodingExportQueryService } from './coding-export-query.service';
 import { CodingExportFormattingService } from './coding-export-formatting.service';
@@ -116,7 +116,7 @@ export class CodingAggregatedRowsExportService {
         .addSelect('response.variableid', 'variableId')
         .where('person.workspace_id = :workspaceId', { workspaceId })
         .andWhere('person.consider = :consider', { consider: true })
-        .andWhere(getCurrentCodingTuplePresenceCondition('response'));
+        .andWhere(getExportResponsePresenceCondition('response', includeResponseValues, exclusions));
       applyResolvedExclusionsToQuery(autoVariables, exclusions);
       const autoVariableRows = await autoVariables
         .groupBy('unit.name')
@@ -259,6 +259,7 @@ export class CodingAggregatedRowsExportService {
         .innerJoin('resp.unit', 'unit')
         .innerJoin('unit.booklet', 'booklet')
         .innerJoin('booklet.person', 'person')
+        .leftJoin('booklet.bookletinfo', 'bookletinfo')
         .select('person.id', 'personId')
         .addSelect('unit.name', 'unitName')
         .addSelect('resp.variableid', 'variableId')
@@ -272,7 +273,7 @@ export class CodingAggregatedRowsExportService {
         .addSelect('resp.score_v1', 'score_v1')
         .where('person.id IN (:...ids)', { ids: batchPersonIds })
         .andWhere(getCurrentAutocodingCandidateCondition('resp'))
-        .andWhere(getCurrentCodingTuplePresenceCondition('resp'))
+        .andWhere(getExportResponsePresenceCondition('resp', includeResponseValues, exclusions))
         .getRawMany();
 
       // Group data by person and variable
@@ -332,7 +333,6 @@ export class CodingAggregatedRowsExportService {
             personResponseValues.set(compositeKey, row.responseValue ?? '');
           }
         }
-        const coderName = 'AUTO';
         if (!personData.has(pid)) personData.set(pid, new Map());
         const varMap = personData.get(pid)!;
         if (!varMap.has(compositeKey)) varMap.set(compositeKey, new Map());
@@ -340,7 +340,7 @@ export class CodingAggregatedRowsExportService {
         const currentCoding = getCurrentCoding(row);
         const rawCode = currentCoding.code;
         const rawScore = currentCoding.score;
-        coderMap.set(coderName, {
+        coderMap.set('AUTO', {
           code: mapCodeForExport(this.formatting.toIntegerOrNull(rawCode)),
           score: this.formatting.toIntegerOrNull(rawScore),
           comment: null,

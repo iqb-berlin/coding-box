@@ -472,6 +472,7 @@ describe('TestResultsUploadStateService', () => {
           uniqueUnits: 2,
           uniqueResponses: 3
         },
+        codingFreshness: { workspaceId: 1, currentRevision: 1, items: [] },
         before: batch.beforeOverview,
         after: {
           testPersons: 1,

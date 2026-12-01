@@ -1218,7 +1218,7 @@ describe('TestResultsComponent', () => {
     codingFreshness$.next({ items: [] });
     codingFreshness$.complete();
 
-    expect(component.codingFreshnessSummary()).toBeNull();
+    expect(statisticsFacade().codingFreshnessSummary()).toBeNull();
     expect(component.isLoadingCodingFreshnessStatus()).toBe(false);
   });
 
@@ -1380,12 +1380,16 @@ describe('TestResultsComponent', () => {
     windowOpenSpy.mockRestore();
   });
 
-  it('should show Testcenter import results when overview loads with zero delta', async () => {
+  it.each([undefined, false])('uses a current Testcenter summary after a zero-delta import with stored flag %s', async storedFlag => {
     const dialog = TestBed.inject(MatDialog) as unknown as { open: jest.Mock };
     const testResultService = TestBed.inject(TestResultService) as unknown as {
       getWorkspaceOverview: jest.Mock;
       invalidateCache: jest.Mock;
     };
+    const statistics = TestBed.inject(CodingStatisticsService) as unknown as { getCodingFreshness: jest.Mock };
+    statistics.getCodingFreshness.mockReturnValue(of({
+      workspaceId: 1, currentRevision: 3, hasChangedCodedResults: true, items: []
+    }));
     const progressClose = jest.fn();
     const overview = {
       testPersons: 45,
@@ -1419,6 +1423,7 @@ describe('TestResultsComponent', () => {
               codingFreshness: {
                 workspaceId: 1,
                 currentRevision: 0,
+                hasChangedCodedResults: storedFlag,
                 items: []
               }
             }
@@ -1447,6 +1452,10 @@ describe('TestResultsComponent', () => {
     expect(resultCall?.[1]).toEqual(expect.objectContaining({
       data: expect.objectContaining({
         result: expect.objectContaining({
+          codingFreshness: expect.objectContaining({
+            currentRevision: storedFlag === undefined ? 3 : 0,
+            hasChangedCodedResults: storedFlag === undefined
+          }),
           overviewPending: false,
           delta: expect.objectContaining({
             testPersons: 0,
@@ -1517,7 +1526,7 @@ describe('TestResultsComponent', () => {
     expect(dialog.open.mock.calls.some(([type]) => type === TestResultsUploadResultDialogComponent)).toBe(false);
   });
 
-  it('shows the coding overview link only when changed coded results need review', () => {
+  it('links to the coding overview for changed results and stale coding while keeping first imports quiet', () => {
     const statistics = statisticsFacade();
     statistics.acceptWorkspaceOverview({
       testPersons: 1,
@@ -1542,6 +1551,12 @@ describe('TestResultsComponent', () => {
     const page = fixture.nativeElement as HTMLElement;
     expect(page.querySelector('.coding-freshness-banner')).toBeNull();
     expect(page.textContent).not.toContain('Zur Kodierübersicht');
+    statistics.acceptImportedFreshness({
+      ...summary, hasChangedCodedResults: false, items: [{ ...summary.items[0], state: 'STALE' }]
+    });
+    fixture.detectChanges();
+    expect(page.querySelector('.coding-freshness-banner')?.textContent).toContain('Der Kodierstand muss geprüft werden.');
+    expect(page.querySelector('.coding-freshness-banner a')?.getAttribute('href')).toContain('coding/management');
     statistics.acceptImportedFreshness({ ...summary, hasChangedCodedResults: true });
     fixture.detectChanges();
     expect(page.querySelector('.coding-freshness-banner')?.textContent).toContain('Bereits kodierte Testergebnisse wurden geändert');

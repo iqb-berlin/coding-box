@@ -1,5 +1,7 @@
 import { PassThrough } from 'stream';
 import ExcelJS from 'exceljs';
+import { Brackets } from 'typeorm';
+import { applyResolvedExclusionsToQuery, ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
 import { StreamingWorkbookTarget } from './coding-export.types';
 
 export const getCurrentCodingTuplePresenceCondition = (
@@ -13,6 +15,17 @@ export const getCurrentCodingTuplePresenceCondition = (
   ${responseAlias}.code_v1 IS NOT NULL OR
   ${responseAlias}.score_v1 IS NOT NULL
 )`;
+
+export function getExportResponsePresenceCondition(
+  alias: string, includeResponseValues: boolean, exclusions: ResolvedWorkspaceExclusions
+): string | Brackets {
+  const hasCoding = getCurrentCodingTuplePresenceCondition(alias);
+  if (!includeResponseValues) return hasCoding;
+  return new Brackets(query => query.where(hasCoding).orWhere(new Brackets(raw => {
+    raw.where(`${alias}.is_autocoder_generated IS NOT TRUE AND person.consider IS TRUE`);
+    applyResolvedExclusionsToQuery(raw, exclusions);
+  })));
+}
 
 export const getCurrentAutocodingCandidateCondition = (
   responseAlias: string

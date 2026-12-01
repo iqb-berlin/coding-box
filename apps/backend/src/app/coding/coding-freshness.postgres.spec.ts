@@ -7,6 +7,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { CacheService } from '../cache/cache.service';
 import { CodingUnitFreshness } from '../database/entities/coding-unit-freshness.entity';
+import { ResponseEntity } from '../database/entities/response.entity';
+import { deleteReplacedResponses } from '../database/services/test-results/replaced-response-coding';
 import { CodingFreshnessService } from '../database/services/coding/coding-freshness.service';
 import { CodingFreshnessModule } from './coding-freshness.module';
 
@@ -177,6 +179,41 @@ describePostgres('Standalone coding freshness module with PostgreSQL', () => {
     await service.markUnitsStaleAfterCodingSchemeChange(f.workspace, { manualCodingSchemeRefs: ['UNIT'] });
     expect(await jobState(f.job)).toMatchObject({ freshness_status: 'review_required' });
     expect(await service.getScope(f.workspace, ['v2'], ['MANUAL_REVIEW_REQUIRED'])).toMatchObject({ unitIds: [f.unit] });
+  });
+
+  it('retains the manual review and marks the completed job when an unapplied zero is replaced', async () => {
+    const f = await fixture();
+    await db.query("UPDATE coding_job SET status='completed' WHERE id=$1", [f.job]);
+    await db.query('UPDATE coding_job_unit SET code=0, score=0 WHERE coding_job_id=$1', [f.job]);
+    await db.query("UPDATE response SET subform='' WHERE id=$1", [f.response]);
+    await db.transaction(async manager => {
+      const removed = await deleteReplacedResponses(manager.getRepository(ResponseEntity), f.unit, '', ['VAR']);
+      expect(removed).toEqual({
+        deleted: 1, v1: false, v2: true, v3: false
+      });
+      await manager.getRepository(ResponseEntity).insert({
+        unitid: f.unit, variableid: 'VAR', subform: '', status: 3, value: 'changed'
+      });
+    });
+    expect(await jobState(f.job)).toMatchObject({
+      freshness_status: 'stale_source', freshness_reason: 'RESULT_UPDATED', freshness_affected_responses: 1
+    });
+    await service.markUnitsStaleAfterResultChange(f.workspace, [f.unit], 'RESULT_UPDATED', [{ unitId: f.unit, version: 'v2' }]);
+    await service.markVersionCurrent(f.workspace, [f.unit], 'v1');
+    expect((await service.getSummary(f.workspace)).hasChangedCodedResults).toBe(true);
+    expect(await service.getScope(f.workspace, ['v2'], ['MANUAL_REVIEW_REQUIRED'])).toMatchObject({ unitIds: [f.unit] });
+  });
+
+  it('rolls back both the manual job warning and its graded assignment when replacement fails', async () => {
+    const f = await fixture();
+    await db.query("UPDATE response SET subform='s' WHERE id=$1", [f.response]);
+    await expect(db.transaction(async manager => {
+      await deleteReplacedResponses(manager.getRepository(ResponseEntity), f.unit, 's', ['VAR']);
+      throw new Error('replacement failed');
+    })).rejects.toThrow('replacement failed');
+    expect(await jobState(f.job)).toMatchObject({ freshness_status: 'current' });
+    expect(await db.query('SELECT code,score FROM coding_job_unit WHERE response_id=$1', [f.response]))
+      .toEqual([{ code: 1, score: 1 }]);
   });
 
   it('distinguishes a first import, an explicit zero-point result and a replaced coding', async () => {

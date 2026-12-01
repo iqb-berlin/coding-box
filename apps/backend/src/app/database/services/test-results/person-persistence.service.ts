@@ -29,8 +29,8 @@ import { matchLogPersons, UnitLogImportBatch } from './unit-log-import-batch';
 import {
   TestResultsMutationSummary, ResponseProcessingResult, createMutationSummary, mergeMutationSummary, recordUnitResponseChanges
 } from './response-import-mutations';
-import { ReplacedCoding, UnitCodingPresence } from '../coding/coding-freshness.types';
-import { codingPresenceSql } from '../coding/coding-freshness.util';
+import { ReplacedCoding } from '../coding/coding-freshness.types';
+import { deleteReplacedResponses } from './replaced-response-coding';
 
 export type { TestResultsMutationSummary } from './response-import-mutations';
 
@@ -602,19 +602,9 @@ export class PersonPersistenceService {
 
         if (couldContainResponses && overwriteMode === 'replace') {
           const versions = ['v1', 'v2', 'v3'] as const;
-          const deleteResult = await repository
-            .createQueryBuilder()
-            .delete()
-            .from(ResponseEntity)
-            .where('unitid = :unitid', { unitid: savedUnit.id })
-            .andWhere('subform = :subform', { subform: subform.id })
-            .andWhere('variableid IN (:...variables)', { variables })
-            .returning(versions.map(version => `(${codingPresenceSql(version)}) AS ${version}`).join(', '))
-            .execute();
-          const removed = deleteResult.raw as UnitCodingPresence[];
-          versions.filter(version => removed.some(row => row[version]))
-            .forEach(version => replacedVersions.add(version));
-          totalResponsesDeleted += deleteResult.affected || 0;
+          const removed = await deleteReplacedResponses(repository, savedUnit.id, subform.id, variables);
+          versions.filter(version => removed[version]).forEach(version => replacedVersions.add(version));
+          totalResponsesDeleted += removed.deleted;
         }
 
         let filteredEntries = responseEntries;
