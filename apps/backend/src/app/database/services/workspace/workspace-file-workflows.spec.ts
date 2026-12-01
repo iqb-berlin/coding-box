@@ -161,6 +161,28 @@ describe('workspace file workflow boundaries', () => {
     }), ['file_id', 'workspace_id']);
   });
 
+  it.each(['iqb-schemer', 'iqb-schemer-2'])('stores a renamed API 4 module under its declared ID %s', async id => {
+    const f = fixture();
+    const metadata = {
+      type: 'SCHEMER',
+      id,
+      version: '2.10.0-dev.0',
+      metadataVersion: '3.1',
+      specVersion: '4.0',
+      name: [{ lang: 'de', value: 'Schemer' }]
+    };
+    const html = file('renamed.html', `<script type="application/ld+json">${JSON.stringify(metadata)}</script>`, 'text/html');
+    const fileId = `${id.toUpperCase()}-2.10.0`;
+    f.lockedFiles.existsBy.mockResolvedValue(true);
+    const conflict = await f.service.uploadTestFiles(7, [html], false);
+    expect(conflict.conflicts).toEqual([{ fileId, filename: 'renamed.html', fileType: 'Schemer' }]);
+    const uploaded = await f.service.uploadTestFiles(7, [html], true, [fileId]);
+    expect(uploaded.uploaded).toBe(1);
+    expect(f.lockedFiles.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      file_id: fileId, file_type: 'Schemer', structured_data: { metadata }
+    }), ['file_id', 'workspace_id']);
+  });
+
   it.each(['read', 'insert', 'upsert'])('reports an HTML %s error without a fallback write', async operation => {
     const f = fixture();
     const error = new Error(`database ${operation} failed`);

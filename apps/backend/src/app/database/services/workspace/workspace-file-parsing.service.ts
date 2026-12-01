@@ -282,7 +282,14 @@ export class WorkspaceFileParsingService {
     const release = typeof version === 'string' || typeof version === 'number' ?
       /^(\d+(?:\.\d+){0,2})(?:[-+]\S+)?$/.exec(String(version)) : null;
     if (typeof id !== 'string' || !id.trim() || !release) return undefined;
-    const fileId = this.normalizePlayerId(`${id}-${release[1]}`);
+    let fileId: string | undefined;
+    if (metadata.type === 'SCHEMER' && isSchemer && /^[A-Za-z][A-Za-z0-9_-]*$/.test(id)) {
+      // The 3.1 contract supplies the ID separately. Digits in the ID belong to the module.
+      const [major, minor = '0', patch = '0'] = release[1].split('.');
+      fileId = `${id.toUpperCase()}-${major}.${minor}.${patch}`;
+    } else {
+      fileId = this.normalizePlayerId(`${id}-${release[1]}`);
+    }
     return fileId ? {
       fileId, fileType: isSchemer ? 'Schemer' : 'Resource', metadata, kind
     } : undefined;
