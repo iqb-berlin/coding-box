@@ -75,12 +75,15 @@ export function recordUnitResponseChanges(
   if (isNewUnit) {
     summary.addedUnitIds.push(unitId);
     summary.addedResponseCount += responseResult.saved;
-  } else if (responseResult.deleted > 0 || (metadataReplaced && responseResult.saved === 0)) {
+    return;
+  }
+  if (responseResult.deleted === 0) {
+    summary.addedResponseIds?.push(...responseResult.addedResponseIds);
+  }
+  if (responseResult.deleted > 0 || metadataReplaced) {
     summary.changedUnitIds.push(unitId);
     summary.replacedCoding = responseResult.replacedCoding;
     summary.changedResponseCount += responseResult.saved + responseResult.deleted;
-  } else {
-    summary.addedResponseIds?.push(...responseResult.addedResponseIds);
   }
 }
 

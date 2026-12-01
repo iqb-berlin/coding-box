@@ -198,6 +198,15 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     const added = await write('replace');
     expect(added.changedUnitIds).toEqual([]);
     expect(added.addedResponseIds).toEqual([(await responseRepository.findOneByOrFail({ unitid, variableid: 'new-variable' })).id]);
+    unit.chunks = [{
+      id: 'updated', type: 'state', ts: 1, variables: ['another-variable']
+    }];
+    unit.subforms[0].responses = [{ id: 'another-variable', status: 'VALUE_CHANGED', value: 'extra' }];
+    const mixed = await write('replace');
+    const inserted = await responseRepository.findOneByOrFail({ unitid, variableid: 'another-variable' });
+    expect(mixed.changedUnitIds).toEqual([unitid]);
+    expect(mixed.addedResponseIds).toEqual([inserted.id]);
+    unit.chunks = [];
     unit.subforms[0].responses = previousResponses;
     expect(await write('replace')).toMatchObject({
       deletedResponseCount: 2,

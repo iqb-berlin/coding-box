@@ -407,11 +407,11 @@
     },
     "apps/backend/src/app/database/services/coding/coding-freshness.service.ts": {
       "file": {
-        "max-lines": 864
+        "max-lines": 860
       },
       "functions": {
         "class CodingFreshnessService#1/method markUnitsStaleAfterCodingSchemeChange#1": {
-          "max-lines-per-function": 109
+          "max-lines-per-function": 105
         }
       }
     },

@@ -12,6 +12,7 @@ import {
   CodingFreshnessImpactDto, CodingFreshnessGroupDto, CodingFreshnessScopeDto, CodingFreshnessState, CodingFreshnessSummaryDto, CodingFreshnessVersion
 } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { statusStringToNumber } from '../../utils/response-status-converter';
+import { getNonCodingIssueReviewJobSqlCondition } from './coding-job-type.util';
 import { getCodingVariableIdCandidateSql } from './coding-response-candidate.util';
 import {
   UnitCodingPresence, FreshnessSummaryRow, FreshnessScopeRow, ImportedResponseScopeRow, DeleteImpactRow
@@ -604,7 +605,8 @@ export class CodingFreshnessQueryService {
   async getUnitCodingPresence(
     workspaceId: number,
     unitIds: number[],
-    manager?: EntityManager
+    manager?: EntityManager,
+    includeManualJobCoding = false
   ): Promise<Map<number, UnitCodingPresence>> {
     const ids = uniquePositiveIds(unitIds);
     const presenceByUnit = new Map<number, UnitCodingPresence>();
@@ -613,6 +615,16 @@ export class CodingFreshnessQueryService {
       return presenceByUnit;
     }
 
+    const manualPresence = this.existsVersionExpression('v2');
+    const manualJobCoding = `EXISTS (
+      SELECT 1 FROM response assigned
+      JOIN coding_job_unit cju ON cju.response_id = assigned.id
+      JOIN coding_job cj ON cj.id = cju.coding_job_id
+      WHERE assigned.unitid = response.unitid AND cj.workspace_id = :workspaceId
+        AND COALESCE(cju.workspace_id, cj.workspace_id) = :workspaceId
+        AND cj.training_id IS NULL AND ${getNonCodingIssueReviewJobSqlCondition('cj')}
+        AND (cju.code IS NOT NULL OR cju.score IS NOT NULL)
+    )`;
     const presenceRows = await collectChunked(ids, this.ID_QUERY_BATCH_SIZE, async chunkIds => {
       const responseRepository = manager ?
         manager.getRepository(ResponseEntity) :
@@ -621,7 +633,7 @@ export class CodingFreshnessQueryService {
         .createQueryBuilder('response')
         .select('response.unitid', 'unitId')
         .addSelect(this.existsVersionExpression('v1'), 'v1')
-        .addSelect(this.existsVersionExpression('v2'), 'v2')
+        .addSelect(includeManualJobCoding ? `${manualPresence} OR ${manualJobCoding}` : manualPresence, 'v2')
         .addSelect(this.existsVersionExpression('v3'), 'v3')
         .innerJoin('response.unit', 'unit')
         .innerJoin('unit.booklet', 'booklet')

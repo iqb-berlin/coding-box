@@ -315,11 +315,7 @@ export class CodingFreshnessService {
       workspaceId,
       manager
     );
-    const unitPresence = await this.queries.getUnitCodingPresence(
-      workspaceId,
-      allUnitIds,
-      manager
-    );
+    const unitPresence = await this.queries.getUnitCodingPresence(workspaceId, allUnitIds, manager, true);
     const rows: FreshnessUpsert[] = [];
 
     if (includedAutoCodingUnitIds.length > 0) {

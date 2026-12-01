@@ -150,7 +150,7 @@ describePostgres('Standalone coding freshness module with PostgreSQL', () => {
     expect(await jobState(f.job)).toMatchObject({ freshness_status: 'stale_source', freshness_reason: 'RESULT_ADDED' });
   });
 
-  it('repairs audited raw imports and preserves explicitly assigned zero scores on existing responses', async () => {
+  it('preserves historical zeros even when a restore gives responses and the import event the same transaction ID', async () => {
     const { workspace, unit } = await fixture();
     await db.transaction(async manager => {
       await manager.query(`INSERT INTO journal_entries(workspace_id,user_id,action_type,entity_type,event_type,details)
@@ -159,14 +159,24 @@ describePostgres('Standalone coding freshness module with PostgreSQL', () => {
         VALUES ($1,'raw',3,0,0), ($1,'later-scored',3,0,0)`, [unit]);
     });
     await db.query("UPDATE response SET code_v1=0, score_v1=0 WHERE unitid=$1 AND variableid='later-scored'", [unit]);
+    await db.query("UPDATE workspace SET name='Renamed after restore' WHERE id=$1", [workspace]);
     const migration = readFileSync(path.resolve('database/changelog/coding-box.changelog-import-coding-state.sql'), 'utf8');
     await db.query(migration.split('-- changeset coding-box:preserve-outstanding-result-changes')[0]);
     const values = await db.query(`SELECT variableid,code_v1::int,score_v1::int FROM response
       WHERE unitid=$1 AND variableid IN ('raw','later-scored') ORDER BY variableid`, [unit]);
     expect(values).toEqual([
       { variableid: 'later-scored', code_v1: 0, score_v1: 0 },
-      { variableid: 'raw', code_v1: null, score_v1: null }
+      { variableid: 'raw', code_v1: 0, score_v1: 0 }
     ]);
+  });
+
+  it('includes unapplied manual job codes when coding instructions change', async () => {
+    const f = await fixture();
+    await db.query("UPDATE coding_job SET status='completed' WHERE id=$1", [f.job]);
+    await db.query('UPDATE coding_job_unit SET code=0, score=0 WHERE coding_job_id=$1', [f.job]);
+    await service.markUnitsStaleAfterCodingSchemeChange(f.workspace, { manualCodingSchemeRefs: ['UNIT'] });
+    expect(await jobState(f.job)).toMatchObject({ freshness_status: 'review_required' });
+    expect(await service.getScope(f.workspace, ['v2'], ['MANUAL_REVIEW_REQUIRED'])).toMatchObject({ unitIds: [f.unit] });
   });
 
   it('distinguishes a first import, an explicit zero-point result and a replaced coding', async () => {
