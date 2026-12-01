@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Booklet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-  xsi:noNamespaceSchemaLocation="https://w3id.org/iqb/spec/testcenter-booklet-xml/18.0">
+  xsi:noNamespaceSchemaLocation="https://raw.githubusercontent.com/iqb-specifications/testcenter-booklet-xml/refs/tags/18.0/testcenter-booklet-xml.xsd">
   <Metadata>
     <Id>BOOKLET-REPLAY</Id>
     <Label>Replay integration booklet</Label>
