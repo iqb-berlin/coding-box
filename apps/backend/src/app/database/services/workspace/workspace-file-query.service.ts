@@ -19,6 +19,10 @@ type WorkspaceUnitVisibility = {
   visibleUnitIds: Set<string> | null;
 };
 
+export function workspaceFilePagination(page: number, limit: number) {
+  return { page: Math.max(1, page), limit: Math.min(Math.max(1, limit), 10000) };
+}
+
 @Injectable()
 export class WorkspaceFileQueryService {
   private readonly logger = new Logger(WorkspaceFileQueryService.name);
@@ -107,9 +111,7 @@ export class WorkspaceFileQueryService {
       searchText,
       regexSearch
     } = options || {};
-    const MAX_LIMIT = 10000;
-    const validPage = Math.max(1, page);
-    const validLimit = Math.min(Math.max(1, limit), MAX_LIMIT);
+    const { page: validPage, limit: validLimit } = workspaceFilePagination(page, limit);
 
     const runFindFiles = async (
       queryRunner?: QueryRunner

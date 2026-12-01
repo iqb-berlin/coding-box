@@ -1,14 +1,15 @@
 import {
   Controller,
-  Get,
+  Delete, Get, HttpCode, NotFoundException, Post,
   Param,
   UseGuards
 } from '@nestjs/common';
 import {
-  ApiOkResponse,
+  ApiBearerAuth, ApiConflictResponse, ApiInternalServerErrorResponse, ApiNotFoundResponse, ApiOkResponse,
   ApiParam,
   ApiTags
 } from '@nestjs/swagger';
+import { httpErrorSchema } from '../../http/http-error.schema';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceId } from './workspace.decorator';
@@ -17,6 +18,8 @@ import { CodingStatisticsService } from '../../database/services/coding';
 import { CodingStatistics } from '../../database/services/shared';
 
 @ApiTags('Admin Workspace Coding')
+@ApiInternalServerErrorResponse({ description: 'The job store could not process the request.', schema: httpErrorSchema })
+@ApiBearerAuth()
 @Controller('admin/workspace')
 export class WorkspaceCodingJobController {
   constructor(
@@ -25,6 +28,7 @@ export class WorkspaceCodingJobController {
   ) { }
 
   @Get(':workspace_id/coding/job/:jobId')
+  @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
@@ -36,6 +40,7 @@ export class WorkspaceCodingJobController {
   @ApiOkResponse({
     description: 'Job status retrieved successfully.',
     schema: {
+      required: ['status', 'progress'],
       type: 'object',
       properties: {
         status: {
@@ -76,23 +81,18 @@ export class WorkspaceCodingJobController {
   async getJobStatus(
     @WorkspaceId() workspaceId: number,
     @Param('jobId') jobId: string
-  ): Promise<
-      | {
-        status: string;
-        progress: number;
-        result?: CodingStatistics;
-        error?: string;
-      }
-      | { error: string }
-  > {
+  ): Promise<{ status: string; progress: number; result?: CodingStatistics; error?: string }> {
     const status = await this.codingStatisticsService.getJobStatus(jobId, workspaceId);
     if (!status) {
-      return { error: `Job with ID ${jobId} not found` };
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
     }
     return status;
   }
 
-  @Get(':workspace_id/coding/job/:jobId/cancel')
+  @Post(':workspace_id/coding/job/:jobId/cancel')
+  @HttpCode(200)
+  @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
+  @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
@@ -104,6 +104,7 @@ export class WorkspaceCodingJobController {
   @ApiOkResponse({
     description: 'Job cancellation request processed.',
     schema: {
+      required: ['success', 'message'],
       type: 'object',
       properties: {
         success: {
@@ -125,7 +126,9 @@ export class WorkspaceCodingJobController {
     return this.codingStatisticsService.cancelJob(jobId, workspaceId);
   }
 
-  @Get(':workspace_id/coding/job/:jobId/delete')
+  @Delete(':workspace_id/coding/job/:jobId')
+  @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
+  @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
@@ -137,6 +140,7 @@ export class WorkspaceCodingJobController {
   @ApiOkResponse({
     description: 'Job deletion request processed.',
     schema: {
+      required: ['success', 'message'],
       type: 'object',
       properties: {
         success: {
@@ -337,7 +341,10 @@ export class WorkspaceCodingJobController {
     return this.bullJobManagementService.getBullJobs(workspace_id);
   }
 
-  @Get(':workspace_id/coding/job/:jobId/pause')
+  @Post(':workspace_id/coding/job/:jobId/pause')
+  @HttpCode(200)
+  @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
+  @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
@@ -349,6 +356,7 @@ export class WorkspaceCodingJobController {
   @ApiOkResponse({
     description: 'Job pause request processed.',
     schema: {
+      required: ['success', 'message'],
       type: 'object',
       properties: {
         success: {
@@ -369,7 +377,10 @@ export class WorkspaceCodingJobController {
     return this.bullJobManagementService.pauseJob(jobId, workspaceId);
   }
 
-  @Get(':workspace_id/coding/job/:jobId/resume')
+  @Post(':workspace_id/coding/job/:jobId/resume')
+  @HttpCode(200)
+  @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
+  @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
@@ -381,6 +392,7 @@ export class WorkspaceCodingJobController {
   @ApiOkResponse({
     description: 'Job resume request processed.',
     schema: {
+      required: ['success', 'message'],
       type: 'object',
       properties: {
         success: {
@@ -401,7 +413,10 @@ export class WorkspaceCodingJobController {
     return this.bullJobManagementService.resumeJob(jobId, workspaceId);
   }
 
-  @Get(':workspace_id/coding/job/:jobId/restart')
+  @Post(':workspace_id/coding/job/:jobId/restart')
+  @HttpCode(200)
+  @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
+  @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
@@ -413,6 +428,7 @@ export class WorkspaceCodingJobController {
   @ApiOkResponse({
     description: 'Job restart request processed.',
     schema: {
+      required: ['success', 'message'],
       type: 'object',
       properties: {
         success: {

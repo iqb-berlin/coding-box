@@ -114,9 +114,9 @@ export async function verifyJobIsolation(state) {
     assert.equal(foreignStatistics.body.statusCode, 404);
     assert.equal(foreignStatistics.body.message, 'Coding statistics job not found');
     const foreignJob = await request(`${other}/coding/job/${statisticsId}`);
-    assert.equal(foreignJob.status, 200);
-    assert.deepEqual(Object.keys(foreignJob.body), ['error']);
-    assert.match(foreignJob.body.error, /not found/);
+    assert.equal(foreignJob.status, 404);
+    assert.equal(foreignJob.body.statusCode, 404);
+    assert.match(foreignJob.body.message, /not found/);
     const ownerStatistics = await request(`${owner}${statisticsPath}`);
     assert.equal(ownerStatistics.status, 200);
     assert.deepEqual(ownerStatistics.body, completedStatistics);

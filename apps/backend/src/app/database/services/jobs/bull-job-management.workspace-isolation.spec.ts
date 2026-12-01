@@ -58,7 +58,7 @@ describe('BullJobManagementService workspace isolation', () => {
         service, queue, freshness, readiness
       } = createService(job);
 
-      await expect(service[operation]('17', 1)).resolves.toMatchObject({ success: false });
+      await expect(service[operation]('17', 1)).rejects.toMatchObject({ status: 404 });
       expect(queue.getWorkspaceJob).toHaveBeenCalledWith(1, 'test-person-coding', '17');
       expect(job.getState).not.toHaveBeenCalled();
       expect(job.updateData).not.toHaveBeenCalled();
@@ -111,10 +111,7 @@ describe('BullJobManagementService workspace isolation', () => {
       new BadRequestException('Auto-Coding 1 ist veraltet. Manuelle Prüfung ist erforderlich.')
     );
 
-    await expect(service.restartJob('17', 1)).resolves.toMatchObject({
-      success: false,
-      message: expect.stringContaining('Manuelle Prüfung ist erforderlich')
-    });
+    await expect(service.restartJob('17', 1)).rejects.toThrow('Manuelle Prüfung ist erforderlich');
     expect(freshness.assertAutoCodingRunCanStart).toHaveBeenCalledWith(1, 2);
     expect(readiness.assertAutoCodingCanProcess).not.toHaveBeenCalled();
     expect(queue.addTestPersonCodingJob).not.toHaveBeenCalled();
@@ -133,10 +130,7 @@ describe('BullJobManagementService workspace isolation', () => {
       new BadRequestException('Das Kodierschema für die gewählte Aufgabe ist ungültig.')
     );
 
-    await expect(service.restartJob('17', 1)).resolves.toMatchObject({
-      success: false,
-      message: expect.stringContaining('Kodierschema')
-    });
+    await expect(service.restartJob('17', 1)).rejects.toThrow('Kodierschema');
     expect(queue.addTestPersonCodingJob).not.toHaveBeenCalled();
     expect(queue.deleteTestPersonCodingJob).not.toHaveBeenCalled();
     expect(job.updateData).not.toHaveBeenCalled();
@@ -149,10 +143,7 @@ describe('BullJobManagementService workspace isolation', () => {
     const { service, queue, freshness } = createService(job);
     freshness.isRevisionCurrent.mockResolvedValue(false);
 
-    await expect(service.restartJob('17', 1)).resolves.toMatchObject({
-      success: false,
-      message: expect.stringContaining('Bitte starten Sie einen neuen Autocoder-Lauf')
-    });
+    await expect(service.restartJob('17', 1)).rejects.toThrow('Bitte starten Sie einen neuen Autocoder-Lauf');
     expect(freshness.isRevisionCurrent).toHaveBeenCalledWith(1, 9);
     expect(queue.addTestPersonCodingJob).not.toHaveBeenCalled();
     expect(queue.deleteTestPersonCodingJob).not.toHaveBeenCalled();
@@ -172,7 +163,7 @@ describe('BullJobManagementService workspace isolation', () => {
       service, queue, freshness, readiness
     } = createService(job);
 
-    await expect(service.restartJob('17', 1)).resolves.toMatchObject({ success: false });
+    await expect(service.restartJob('17', 1)).rejects.toMatchObject({ status: 409 });
     expect(freshness.assertAutoCodingRunCanStart).not.toHaveBeenCalled();
     expect(readiness.assertAutoCodingCanProcess).not.toHaveBeenCalled();
     expect(freshness.isRevisionCurrent).not.toHaveBeenCalled();
@@ -187,7 +178,7 @@ describe('BullJobManagementService workspace isolation', () => {
       service, queue, freshness, readiness
     } = createService(job);
 
-    await expect(service.restartJob('17', 1)).resolves.toMatchObject({ success: false });
+    await expect(service.restartJob('17', 1)).rejects.toMatchObject({ status: 409 });
     expect(queue.addTestPersonCodingJob).not.toHaveBeenCalled();
     expect(queue.deleteTestPersonCodingJob).not.toHaveBeenCalled();
     expect(freshness.assertAutoCodingRunCanStart).not.toHaveBeenCalled();
@@ -202,7 +193,7 @@ describe('BullJobManagementService workspace isolation', () => {
         service, queue, freshness, readiness
       } = createService(job);
 
-      await expect(service.restartJob('17', 1)).resolves.toMatchObject({ success: false });
+      await expect(service.restartJob('17', 1)).rejects.toMatchObject({ status: 409 });
       expect(queue.addTestPersonCodingJob).not.toHaveBeenCalled();
       expect(queue.deleteTestPersonCodingJob).not.toHaveBeenCalled();
       expect(freshness.isRevisionCurrent).not.toHaveBeenCalled();
@@ -216,7 +207,7 @@ describe('BullJobManagementService workspace isolation', () => {
       service, queue, freshness, readiness
     } = createService(job);
 
-    await expect(service.restartJob('17', 1)).resolves.toMatchObject({ success: false });
+    await expect(service.restartJob('17', 1)).rejects.toMatchObject({ status: 409 });
     expect(queue.addTestPersonCodingJob).not.toHaveBeenCalled();
     expect(queue.deleteTestPersonCodingJob).not.toHaveBeenCalled();
     expect(freshness.assertAutoCodingRunCanStart).not.toHaveBeenCalled();

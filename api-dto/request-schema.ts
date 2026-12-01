@@ -9,6 +9,7 @@ export interface RequestSchema {
   additionalProperties?: boolean | RequestSchema;
   minimum?: number;
   maximum?: number;
+  minItems?: number;
   minLength?: number;
   pattern?: string;
 }
@@ -51,7 +52,6 @@ type ObjectBody<S, P> = {
 
 export type InferRequest<S> =
   S extends { enum: readonly (infer V)[] } ? V :
-  S extends { anyOf: readonly (infer V)[] } ? InferRequest<V> :
   S extends { type: 'string' } ? string :
   S extends { type: 'number' | 'integer' } ? number :
   S extends { type: 'boolean' } ? boolean :
@@ -59,4 +59,5 @@ export type InferRequest<S> =
   S extends { type: 'array'; items: infer I } ? InferRequest<I>[] :
   S extends { type: 'object'; properties: infer P } ? ObjectBody<S, P> :
   S extends { type: 'object'; additionalProperties: infer A extends RequestSchema } ? Record<string, InferRequest<A>> :
-  S extends { type: 'object' } ? Record<string, unknown> : unknown;
+  S extends { type: 'object' } ? Record<string, unknown> :
+  S extends { anyOf: readonly (infer V)[] } ? InferRequest<V> : unknown;

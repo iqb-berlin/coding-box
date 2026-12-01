@@ -1,5 +1,5 @@
 import {
-  Inject, Injectable, Logger, OnApplicationBootstrap
+  ConflictException, NotFoundException, Inject, Injectable, Logger, OnApplicationBootstrap, InternalServerErrorException
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -400,7 +400,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         `Error getting job status: ${getErrorMessage(error)}`,
         getErrorStack(error)
       );
-      return null;
+      throw error;
     }
   }
 
@@ -528,75 +528,35 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
     jobId: string,
     workspaceId: number
   ): Promise<{ success: boolean; message: string }> {
-    try {
-      const bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'test-person-coding', jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
-
-      const state = await bullJob.getState();
-      if (state === 'completed' || state === 'failed') {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} cannot be cancelled because it is already ${state}`
-        };
-      }
-
-      if (state === 'active') {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} is currently being processed and cannot be cancelled. Please wait for it to complete or use pause instead.`
-        };
-      }
-
-      const result = await this.jobQueueService.cancelTestPersonCodingJob(
-        jobId, workspaceId
-      );
-      if (result) {
-        this.logger.log(`Job ${jobId} has been cancelled successfully`);
-        return {
-          success: true,
-          message: `Job ${jobId} has been cancelled successfully`
-        };
-      }
-      return { success: false, message: `Failed to cancel job ${jobId}` };
-    } catch (error) {
-      this.logger.error(`Error cancelling job: ${getErrorMessage(error)}`, getErrorStack(error));
-      return {
-        success: false,
-        message: `Error cancelling job: ${getErrorMessage(error)}`
-      };
-    }
+    await this.jobQueueService.cancelTestPersonCodingJob(jobId, workspaceId);
+    this.logger.log(`Job ${jobId} has been cancelled successfully`);
+    return { success: true, message: `Job ${jobId} has been cancelled successfully` };
   }
 
   async deleteJob(
     jobId: string,
     workspaceId: number
   ): Promise<{ success: boolean; message: string }> {
-    try {
-      const bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'test-person-coding', jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
+    const bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'test-person-coding', jobId);
+    if (!bullJob) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
+    }
 
-      const result = await this.jobQueueService.deleteTestPersonCodingJob(
-        jobId, workspaceId
-      );
-      if (result) {
-        this.logger.log(`Job ${jobId} has been deleted successfully`);
-        return {
-          success: true,
-          message: `Job ${jobId} has been deleted successfully`
-        };
-      }
-      return { success: false, message: `Failed to delete job ${jobId}` };
-    } catch (error) {
-      this.logger.error(`Error deleting job: ${getErrorMessage(error)}`, getErrorStack(error));
+    if (await bullJob.getState() === 'active') {
+      throw new ConflictException('An active job cannot be deleted.');
+    }
+
+    const result = await this.jobQueueService.deleteTestPersonCodingJob(
+      jobId, workspaceId
+    );
+    if (result) {
+      this.logger.log(`Job ${jobId} has been deleted successfully`);
       return {
-        success: false,
-        message: `Error deleting job: ${getErrorMessage(error)}`
+        success: true,
+        message: `Job ${jobId} has been deleted successfully`
       };
     }
+    throw new InternalServerErrorException(`Failed to delete job ${jobId}`);
   }
 
   /**

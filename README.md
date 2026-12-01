@@ -169,7 +169,8 @@ npm run start-backend
 ### Zugriff auf die Anwendung
 
 * Frontend: [http://localhost:4200](http://localhost:4200)
-* Backend Swagger UI: [http://localhost:3333/api](http://localhost:3333/api)
+* Backend Swagger UI: [http://localhost:3333/api/docs](http://localhost:3333/api/docs)
+* [API-Umstellung für Testcenter-Import und Hintergrundjobs](docs/backend-api-validation.md#workspace-client-migration)
 
 ---
 

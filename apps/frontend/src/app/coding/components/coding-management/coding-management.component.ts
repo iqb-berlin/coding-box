@@ -1382,7 +1382,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private isTerminalJobStatus(status?: string | null): boolean {
-    return ['completed', 'failed', 'cancelled', 'paused'].includes(status || '');
+    return ['completed', 'failed', 'cancelled', 'paused', 'not-found'].includes(status || '');
   }
 
   protected fetchCodingList(): void {

@@ -46,6 +46,8 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
 import { BackendMessageTranslatorService } from '../../services/backend-message-translator.service';
 import { TestPersonCodingJobResultDialogComponent } from '../test-person-coding-job-result-dialog/test-person-coding-job-result-dialog.component';
 
+export type ObservedJobStatus = JobStatus['status'] | 'not-found';
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-person-coding',
@@ -121,7 +123,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
   readonly jobStatus = signal<JobStatus | null>(null);
   jobStatusInterval: number | null = null;
   lastObservedJobId: string | null = null;
-  private observedJobStatuses = new Map<string, JobStatus['status']>();
+  private observedJobStatuses = new Map<string, ObservedJobStatus>();
   private hasShownJobStatusPollingError = false;
 
   private jobsRequestId = 0;
@@ -376,8 +378,10 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
             );
           }
 
+          if (status.notFound) this.rememberJobStatus(jobId, 'not-found');
           if (this.isFreshnessCodingJob(jobId)) {
-            return;
+            if (!status.notFound) return;
+            this.setFreshnessCodingGuard(jobId, false);
           }
 
           this.stopJobStatusPolling();
@@ -391,7 +395,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
   private applyJobStatus(jobId: string, status: JobStatus): void {
     this.jobStatus.set(status);
-    this.rememberJobStatus(jobId, status);
+    this.rememberJobStatus(jobId, status.status);
     this.updateFreshnessCodingGuardFromStatus(jobId, status);
 
     if (
@@ -446,7 +450,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
     }
   }
 
-  getLastObservedJobStatus(jobId?: string | null): JobStatus['status'] | null {
+  getLastObservedJobStatus(jobId?: string | null): ObservedJobStatus | null {
     if (jobId) {
       return this.observedJobStatuses.get(jobId) ?? null;
     }
@@ -467,9 +471,9 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
     this.hasShownJobStatusPollingError = false;
   }
 
-  private rememberJobStatus(jobId: string, status: JobStatus): void {
+  private rememberJobStatus(jobId: string, status: ObservedJobStatus): void {
     this.lastObservedJobId = jobId;
-    this.observedJobStatuses.set(jobId, status.status);
+    this.observedJobStatuses.set(jobId, status);
   }
 
   private handleAutoCodingCompleted(jobId?: string): void {

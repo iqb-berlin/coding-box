@@ -577,21 +577,26 @@ export class TestPersonCodingService {
     return 'Failed to start test persons coding';
   }
 
+  private jobActionFailure(error: HttpErrorResponse, fallback: string) {
+    const message = error.status >= 400 && error.status < 500 ? this.extractBackendErrorMessage(error) : fallback;
+    return of({ success: false, message });
+  }
+
   getJobStatus(
     workspaceId: number,
     jobId: string
-  ): Observable<JobStatus | { error: string }> {
+  ): Observable<JobStatus | { error: string; notFound?: boolean }> {
     if (!this.hasJobId(jobId)) {
       return of({ error: this.uiTranslate('ui-text.coding-execution.status-job-id-missing') });
     }
 
     return this.http
-      .get<JobStatus | { error: string }>(
+      .get<JobStatus>(
         `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}`,
-        { headers: this.authHeader }
+        { headers: this.authHeader, context: suppressGlobalHttpErrorContext() }
       )
       .pipe(
-        catchError(() => of({ error: `Failed to get status for job ${jobId}` }))
+        catchError((error: HttpErrorResponse) => of({ error: `Failed to get status for job ${jobId}`, notFound: error.status === 404 }))
       );
   }
 
@@ -603,15 +608,10 @@ export class TestPersonCodingService {
       return of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.cancel-job-id-missing') });
     }
 
-    return this.http
-      .get<{ success: boolean; message: string }>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/cancel`,
-        { headers: this.authHeader }
-      )
-      .pipe(
-        catchError(() => of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.cancel-job-failed', { jobId: jobId }) })
-        )
-      );
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/cancel`;
+    return this.http.post<{ success: boolean; message: string }>(url, {}, { headers: this.authHeader }).pipe(
+      catchError(error => this.jobActionFailure(error, this.uiTranslate('ui-text.test-person-coding.cancel-job-failed', { jobId })))
+    );
   }
 
   deleteJob(
@@ -622,15 +622,10 @@ export class TestPersonCodingService {
       return of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.delete-job-id-missing') });
     }
 
-    return this.http
-      .get<{ success: boolean; message: string }>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/delete`,
-        { headers: this.authHeader }
-      )
-      .pipe(
-        catchError(() => of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.delete-job-failed', { jobId: jobId }) })
-        )
-      );
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}`;
+    return this.http.delete<{ success: boolean; message: string }>(url, { headers: this.authHeader }).pipe(
+      catchError(error => this.jobActionFailure(error, this.uiTranslate('ui-text.test-person-coding.delete-job-failed', { jobId })))
+    );
   }
 
   exportCodingListAsCsv(workspaceId: number): Observable<Blob> {
@@ -970,15 +965,10 @@ export class TestPersonCodingService {
       return of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.restart-job-id-missing') });
     }
 
-    return this.http
-      .get<{ success: boolean; message: string; jobId?: string }>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/restart`,
-        { headers: this.authHeader }
-      )
-      .pipe(
-        catchError(() => of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.restart-job-failed', { jobId: jobId }) })
-        )
-      );
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/restart`;
+    return this.http.post<{ success: boolean; message: string; jobId?: string }>(url, {}, { headers: this.authHeader }).pipe(
+      catchError(error => this.jobActionFailure(error, this.uiTranslate('ui-text.test-person-coding.restart-job-failed', { jobId })))
+    );
   }
 
   validateCodingCompleteness(
@@ -1547,16 +1537,9 @@ export class TestPersonCodingService {
 
   private pollFreshnessCodingGuard(workspaceId: number, jobId: string): void {
     this.getJobStatus(workspaceId, jobId)
-      .pipe(
-        catchError(() => of({ error: `Failed to get status for job ${jobId}` }))
-      )
       .subscribe(status => {
-        if (!('status' in status)) {
-          this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
-          return;
-        }
-
-        if (!this.isTerminalCodingJobStatus(status.status)) {
+        const finished = 'status' in status ? this.isTerminalCodingJobStatus(status.status) : status.notFound;
+        if (!finished) {
           this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
           return;
         }

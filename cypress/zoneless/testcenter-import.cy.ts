@@ -44,12 +44,12 @@ describe('zoneless Testcenter import with delayed responses', () => {
         }
       }).as('progress');
       let attempts = 0;
-      cy.intercept('GET', '**/api/admin/workspace/5/importWorkspaceFiles?*', request => {
+      cy.intercept('POST', '**/api/admin/workspace/5/importWorkspaceFiles', request => {
         attempts += 1;
-        expect(request.query.definitions).to.equal('true');
-        expect(request.query.responses).to.equal('false');
-        expect(request.query.server).to.equal(testcenter.id);
-        expect(request.query.url).to.equal(encodeURIComponent(testcenter.url));
+        expect(request.body.options.definitions).to.equal(true);
+        expect(request.body.options.responses).to.equal(false);
+        expect(request.body.server).to.equal(testcenter.id);
+        expect(request.body.url).to.equal(testcenter.url);
         request.reply(attempts === 1 ? {
           delay: 1500, statusCode: 400, body: { message: 'delayed upload failure' }
         } : {

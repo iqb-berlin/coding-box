@@ -1,10 +1,9 @@
 import {
-  BadRequestException, Controller, Get, Param, Query, Req, UseGuards,
-  ParseBoolPipe
+  Controller, Get, HttpCode, Param, Post, Query, Req, UseGuards
 } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
-  ApiOkResponse,
+  ApiBearerAuth, ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -17,10 +16,8 @@ import {
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { TestGroupsInfoDto } from '../../../../../../api-dto/files/test-groups-info.dto';
-import {
-  ImportOptionsDto as ImportOptions,
-  TestResultsOverwriteMode
-} from '../../../../../../api-dto/files/import-options.dto';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import { ValidatedBody } from '../../http/validated-body.decorator';
 import { ImportWorkspaceFilesProgressDto } from '../../../../../../api-dto/files/import-workspace-progress.dto';
 import { TestGroupsLoadProgressDto } from '../../../../../../api-dto/files/test-groups-load-progress.dto';
 
@@ -28,6 +25,7 @@ import { CacheService } from '../../cache/cache.service';
 import { JobQueueService } from '../../job-queue/job-queue.service';
 
 @ApiTags('Admin Workspace Test Center')
+@ApiBearerAuth()
 @Controller('admin/workspace')
 export class WorkspaceTestCenterController {
   constructor(
@@ -35,17 +33,6 @@ export class WorkspaceTestCenterController {
     private cacheService: CacheService,
     private jobQueueService: JobQueueService
   ) {}
-
-  private decodeTestcenterUrl(url: string): string {
-    try {
-      return decodeURIComponent(url);
-    } catch (error) {
-      if (error instanceof URIError) {
-        throw new BadRequestException('Invalid URL encoding');
-      }
-      throw error;
-    }
-  }
 
   private async invalidateFlatResponseFilterOptionsCache(
     workspaceId: number
@@ -66,7 +53,8 @@ export class WorkspaceTestCenterController {
     );
   }
 
-  @Get(':workspace_id/importWorkspaceFiles')
+  @Post(':workspace_id/importWorkspaceFiles')
+  @HttpCode(200)
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiOperation({
     summary: 'Import workspace files',
@@ -77,156 +65,36 @@ export class WorkspaceTestCenterController {
     required: true,
     description: 'ID of the workspace'
   })
-  @ApiQuery({ name: 'server', required: true, description: 'Server address' })
-  @ApiQuery({
-    name: 'url',
-    required: true,
-    description: 'URL of the test center'
-  })
-  @ApiQuery({
-    name: 'tc_workspace',
-    required: true,
-    description: 'Test center workspace ID'
-  })
-  @ApiQuery({
-    name: 'token',
-    required: true,
-    description: 'Authentication token'
-  })
-  @ApiQuery({
-    name: 'definitions',
-    required: false,
-    description: 'Include definitions'
-  })
-  @ApiQuery({
-    name: 'responses',
-    required: false,
-    description: 'Include responses'
-  })
-  @ApiQuery({ name: 'logs', required: false, description: 'Include logs' })
-  @ApiQuery({ name: 'player', required: false, description: 'Include player' })
-  @ApiQuery({ name: 'units', required: false, description: 'Include units' })
-  @ApiQuery({
-    name: 'codings',
-    required: false,
-    description: 'Include codings'
-  })
-  @ApiQuery({
-    name: 'testTakers',
-    required: false,
-    description: 'Include test takers'
-  })
-  @ApiQuery({
-    name: 'testGroups',
-    required: false,
-    description: 'Include test groups'
-  })
-  @ApiQuery({
-    name: 'booklets',
-    required: false,
-    description: 'Include booklets'
-  })
-  @ApiQuery({
-    name: 'metadata',
-    required: false,
-    description: 'Include metadata'
-  })
-  @ApiQuery({
-    name: 'overwriteFileIds',
-    required: false,
-    description:
-      'Semicolon-separated list of file_ids to overwrite for testFiles imports'
-  })
-  @ApiQuery({
-    name: 'overwriteExistingLogs',
-    required: false,
-    description: 'Whether to overwrite existing logs',
-    type: Boolean
-  })
-  @ApiQuery({
-    name: 'importRunId',
-    required: false,
-    description: 'Optional run id to provide upload progress during import'
-  })
-  @ApiQuery({
-    name: 'responseOverwriteMode',
-    required: false,
-    description:
-      'Overwrite mode for imported responses: skip (default), merge, or replace'
-  })
   @ApiOkResponse({ description: 'Files imported successfully', type: Object })
   @ApiBadRequestResponse({ description: 'Failed to import files' })
   async importWorkspaceFiles(
     @Param('workspace_id') workspace_id: string,
-    @Query('server') server: string,
-    @Query('url') url: string,
-    @Query('tc_workspace') tc_workspace: string,
-    @Query('token') token: string,
-    @Query('definitions') definitions: string,
-    @Query('responses') responses: string,
-    @Query('logs') logs: string,
-    @Query('player') player: string,
-    @Query('units') units: string,
-    @Query('codings') codings: string,
-    @Query('testTakers') testTakers: string,
-    @Query('testGroups') testGroups: string,
-    @Query('booklets') booklets: string,
-    @Query('metadata') metadata: string,
-    @Query('overwriteFileIds') overwriteFileIds: string,
-    @Query('overwriteExistingLogs', new ParseBoolPipe({ optional: true })) overwriteExistingLogs: boolean | undefined,
-    @Query('importRunId') importRunId: string,
-    @Query('responseOverwriteMode') responseOverwriteMode: string,
+    @ValidatedBody('TestcenterImportRequest') body: RequestBody<'TestcenterImportRequest'>,
     @Req() request?: { user: { id: number } }
   ): Promise<Result> {
-    const importOptions: ImportOptions = {
-      definitions: definitions,
-      responses: responses,
-      units: units,
-      player: player,
-      codings: codings,
-      logs: logs,
-      booklets: booklets,
-      testTakers: testTakers,
-      metadata: metadata
-    };
-
-    const overwriteLogs = overwriteExistingLogs === true;
-    const overwriteIds = (overwriteFileIds || '')
-      .split(';')
-      .map(s => s.trim())
-      .filter(Boolean);
-    const normalizedResponseOverwriteMode =
-      this.normalizeResponseOverwriteMode(responseOverwriteMode);
-
-    const result = await (
-      this.testCenterService as unknown as {
-        importWorkspaceFiles: (
-          workspaceId: string,
-          tcWorkspace: string,
-          serverId: string,
-          tcUrl: string,
-          authToken: string,
-          opts: ImportOptions,
-          groups: string,
-          overwriteExistingLogs: boolean,
-          overwriteFileIds?: string[],
-          importRunId?: string,
-          responseOverwriteMode?: TestResultsOverwriteMode,
-          actorUserId?: number
-        ) => Promise<Result>;
-      }
-    ).importWorkspaceFiles(
+    const { options } = body;
+    const result = await this.testCenterService.importWorkspaceFiles(
       workspace_id,
-      tc_workspace,
-      server,
-      this.decodeTestcenterUrl(url),
-      token,
-      importOptions,
-      testGroups,
-      overwriteLogs,
-      overwriteIds.length ? overwriteIds : undefined,
-      importRunId,
-      normalizedResponseOverwriteMode,
+      body.testCenterWorkspace,
+      body.server,
+      body.url,
+      body.token,
+      {
+        responses: String(!!options.responses),
+        definitions: String(!!options.definitions),
+        units: String(!!options.units),
+        player: String(!!options.player),
+        codings: String(!!options.codings),
+        logs: String(!!options.logs),
+        testTakers: String(!!options.testTakers),
+        booklets: String(!!options.booklets),
+        metadata: String(!!options.metadata)
+      },
+      body.testGroups,
+      body.overwriteExistingLogs ?? false,
+      body.overwriteFileIds,
+      body.importRunId,
+      body.responseOverwriteMode,
       request?.user.id
     );
 
@@ -246,20 +114,6 @@ export class WorkspaceTestCenterController {
     }
 
     return result;
-  }
-
-  private normalizeResponseOverwriteMode(
-    responseOverwriteMode?: string
-  ): TestResultsOverwriteMode {
-    const normalized = (responseOverwriteMode || '').toLowerCase();
-    if (
-      normalized === 'merge' ||
-      normalized === 'replace' ||
-      normalized === 'skip'
-    ) {
-      return normalized;
-    }
-    return 'skip';
   }
 
   @Get(':workspace_id/importWorkspaceFiles/progress')
@@ -318,7 +172,8 @@ export class WorkspaceTestCenterController {
     );
   }
 
-  @Get(':workspace_id/importWorkspaceFiles/testGroups')
+  @Post(':workspace_id/importWorkspaceFiles/testGroups')
+  @HttpCode(200)
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   @ApiOperation({
     summary: 'Get test groups for import',
@@ -329,27 +184,6 @@ export class WorkspaceTestCenterController {
     required: true,
     description: 'ID of the workspace'
   })
-  @ApiQuery({ name: 'server', required: true, description: 'Server address' })
-  @ApiQuery({
-    name: 'url',
-    required: true,
-    description: 'URL of the test center'
-  })
-  @ApiQuery({
-    name: 'tc_workspace',
-    required: true,
-    description: 'Test center workspace ID'
-  })
-  @ApiQuery({
-    name: 'token',
-    required: true,
-    description: 'Authentication token'
-  })
-  @ApiQuery({
-    name: 'importRunId',
-    required: false,
-    description: 'Optional run id to provide progress while loading test groups'
-  })
   @ApiOkResponse({
     description: 'Test groups retrieved successfully',
     type: [TestGroupsInfoDto]
@@ -357,19 +191,10 @@ export class WorkspaceTestCenterController {
   @ApiBadRequestResponse({ description: 'Failed to retrieve test groups' })
   async getImportTestcenterGroups(
     @Param('workspace_id') workspace_id: string,
-    @Query('server') server: string,
-    @Query('url') url: string,
-    @Query('tc_workspace') tc_workspace: string,
-    @Query('token') token: string,
-    @Query('importRunId') importRunId: string
+    @ValidatedBody('TestcenterGroupsRequest') body: RequestBody<'TestcenterGroupsRequest'>
   ): Promise<TestGroupsInfoDto[]> {
     return this.testCenterService.getTestgroups(
-      workspace_id,
-      tc_workspace,
-      server,
-      this.decodeTestcenterUrl(url),
-      token,
-      importRunId
+      workspace_id, body.testCenterWorkspace, body.server, body.url, body.token, body.importRunId
     );
   }
 }

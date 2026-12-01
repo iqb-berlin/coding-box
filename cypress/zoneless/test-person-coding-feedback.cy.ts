@@ -31,6 +31,67 @@ describe('zoneless auto-coding job feedback when the list answers first', () => 
     cy.then(() => { expect(unexpectedRequests).to.deep.equal([]); });
   });
 
+  it('deletes a completed job through the list action and refreshes the list', () => {
+    const job = { jobId: 'finished-job', status: 'completed', progress: 100, autoCoderRun: 1 };
+    let deleted = false;
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/jobs', request => {
+      request.reply({ body: deleted ? [] : [job] });
+    }).as('jobList');
+    cy.intercept('DELETE', '**/api/admin/workspace/5/coding/job/finished-job', request => {
+      deleted = true;
+      request.reply({ body: { success: true, message: 'Job deleted' } });
+    }).as('deleteJob');
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.window().then(window => { window.location.hash = '/workspace-admin/5/coding/management'; });
+    cy.get('coding-box-coding-management .action-buttons-toolbar button').contains('Automatisch Kodieren').click();
+    cy.wait('@jobList');
+    cy.contains('tr', job.jobId).find('button[aria-label="Auftrag löschen"]').click();
+    cy.wait('@deleteJob');
+    cy.wait('@jobList');
+    cy.contains('tr', job.jobId).should('not.exist');
+  });
+
+  it('ends tracking when a missing freshness job dialog closes', () => {
+    const jobId = 'removed-freshness-job';
+    const startButton = 'Auto-Coding 1 für 1 Aufgabenbearbeitung starten';
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/freshness', { body: {
+      workspaceId: 5, currentRevision: 2,
+      items: [{ version: 'v1', state: 'PENDING', unitCount: 1, affectedResponseCount: 1 }]
+    } });
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/applied-results-overview*', {
+      body: { totalIncompleteResponses: 0, appliedResponses: 0, remainingResponses: 0 }
+    });
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/freshness/scope*', { body: {
+      workspaceId: 5, currentRevision: 2, unitCount: 1, personCount: 1, groupCount: 1,
+      affectedResponseCount: 1, versions: ['v1'], states: ['PENDING'], unitIds: [1],
+      personIds: [1], groupNames: ['delayed-group'], groups: []
+    } });
+    cy.intercept('POST', '**/api/admin/workspace/5/coding/statistics/job*', { body: { jobId: '' } });
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/statistics?*', { body: { totalResponses: 1, statusCounts: {} } });
+    cy.intercept('POST', '**/api/admin/workspace/5/coding/freshness/code', {
+      body: { jobId, unitCount: 1 }
+    });
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/jobs', { body: [] });
+    cy.intercept('GET', `**/api/admin/workspace/5/coding/job/${jobId}`, {
+      statusCode: 404, body: { message: 'Job not found' }
+    }).as('missingJob');
+
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.window().then(window => { window.location.hash = '/workspace-admin/5/coding/management'; });
+    cy.contains('button', 'Status aktualisieren').click();
+    cy.contains('button', startButton).click();
+    cy.wait('@missingJob');
+    cy.get('mat-snack-bar-container').should('contain.text', jobId);
+    cy.clock(Date.now(), ['setInterval', 'clearInterval']);
+    cy.get('coding-box-test-person-coding-dialog .close-button').click();
+    cy.get('coding-box-test-person-coding-dialog').should('not.exist');
+    cy.contains('button', startButton).should('be.enabled');
+    cy.tick(6000);
+    cy.get('@missingJob.all').should('have.length', 1);
+  });
+
   for (const outcome of ['completed', 'failed'] as const) {
     it(`automatically shows the ${outcome === 'completed' ? 'warning' : 'error'} from the earlier job list`, () => {
       const jobId = `list-first-${outcome}`;

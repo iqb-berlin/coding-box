@@ -147,14 +147,6 @@
         }
       }
     },
-    "apps/backend/src/app/admin/workspace/workspace-test-center.controller.ts": {
-      "file": {},
-      "functions": {
-        "class WorkspaceTestCenterController#1/method importWorkspaceFiles#1": {
-          "max-lines-per-function": 177
-        }
-      }
-    },
     "apps/backend/src/app/admin/workspace/workspace-test-results-analysis.controller.ts": {
       "file": {},
       "functions": {
@@ -1010,7 +1002,7 @@
     },
     "apps/backend/src/app/database/services/test-results/testcenter.service.ts": {
       "file": {
-        "max-lines": 1424
+        "max-lines": 1419
       },
       "functions": {
         "class TestcenterService#1/method executeWorkspaceImport#1": {
@@ -1022,7 +1014,7 @@
           "max-lines-per-function": 256
         },
         "class TestcenterService#1/method importResponses#1": {
-          "max-lines-per-function": 102
+          "max-lines-per-function": 101
         }
       }
     },
@@ -1187,7 +1179,7 @@
     },
     "apps/backend/src/app/job-queue/job-queue.service.ts": {
       "file": {
-        "max-lines": 1179
+        "max-lines": 1149
       },
       "functions": {
         "class JobQueueService#1/method getJobsForWorkspaceDeletion#1": {
@@ -1406,7 +1398,7 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1599
+        "max-lines": 1582
       },
       "functions": {
         "class TestPersonCodingService#1/method importExternalCodingWithProgress#1": {

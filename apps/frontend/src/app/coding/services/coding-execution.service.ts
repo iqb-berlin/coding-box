@@ -74,15 +74,7 @@ export class CodingExecutionService {
       };
       error?: string;
     }>(
-        `${this.serverUrl}admin/workspace/${workspace_id}/coding/job/${jobId}`,
-        {}
-      )
-      .pipe(
-        catchError(() => of({
-          status: 'failed' as const,
-          progress: 0,
-          error: 'Failed to get job status'
-        }))
+        `${this.serverUrl}admin/workspace/${workspace_id}/coding/job/${jobId}`
       );
   }
 

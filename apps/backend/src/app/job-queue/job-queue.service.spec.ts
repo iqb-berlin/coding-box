@@ -160,7 +160,6 @@ describe('JobQueueService', () => {
   });
 
   it.each([
-    'cancelTestPersonCodingJob',
     'deleteTestPersonCodingJob',
     'cancelExportJob',
     'markExportJobCancelled',
@@ -277,23 +276,10 @@ describe('JobQueueService', () => {
     await expect(service.addExportJob({ workspaceId: 1, userId: 2, exportType: 'coding-list' })).resolves.toHaveProperty('data.exportType', 'coding-list');
   });
 
-  it('persists retry suppression when cancelling an active coding job', async () => {
-    const activeJob = createJob({ workspaceId: 1, personIds: ['p1'], autoCoderRun: 1 }, 'active');
-    queues[0].getJob.mockResolvedValue(activeJob);
-
-    await expect(service.cancelTestPersonCodingJob('job-1', 1)).resolves.toBe(true);
-
-    expect(activeJob.updateData).toHaveBeenCalledWith({
-      workspaceId: 1, personIds: ['p1'], autoCoderRun: 1, skipRetries: true
-    });
-    expect(activeJob.remove).not.toHaveBeenCalled();
-  });
-
   it('cancels and deletes jobs across queues', async () => {
     await expect(service.cancelJob('test-person-coding', 'job-1', 1)).resolves.toBe(true);
     await expect(service.cancelJob('unknown', 'job-1', 1)).resolves.toBe(false);
     await expect(service.deleteJob('test-person-coding', 'job-1', 1)).resolves.toBe(true);
-    await expect(service.cancelTestPersonCodingJob('job-1', 1)).resolves.toBe(true);
     await expect(service.deleteTestPersonCodingJob('job-1', 1)).resolves.toBe(true);
     await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
     await expect(service.markExportJobCancelled('job-1', 1)).resolves.toBe(true);
@@ -401,7 +387,6 @@ describe('JobQueueService', () => {
 
     await expect(service.cancelJob('test-person-coding', 'missing', 1)).resolves.toBe(false);
     await expect(service.deleteJob('test-person-coding', 'missing', 1)).resolves.toBe(false);
-    await expect(service.cancelTestPersonCodingJob('missing', 1)).resolves.toBe(false);
     await expect(service.deleteTestPersonCodingJob('missing', 1)).resolves.toBe(false);
     await expect(service.cancelExportJob('missing', 1)).resolves.toBe(false);
     await expect(service.markExportJobCancelled('missing', 1)).resolves.toBe(false);

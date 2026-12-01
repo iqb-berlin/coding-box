@@ -44,15 +44,15 @@ describe('ImportService', () => {
     jest.useFakeTimers();
     const onError = jest.fn();
     const options: ImportOptions = {
-      responses: 'true',
-      definitions: 'false',
-      units: 'false',
-      player: 'false',
-      codings: 'false',
-      logs: 'false',
-      testTakers: 'false',
-      booklets: 'false',
-      metadata: 'false'
+      responses: true,
+      definitions: false,
+      units: false,
+      player: false,
+      codings: false,
+      logs: false,
+      testTakers: false,
+      booklets: false,
+      metadata: false
     };
     try {
       service.importWorkspaceFiles(1, 'tc', '1', '', 'token', options, ['g1'], false, undefined, 'run').subscribe({ error: onError });
@@ -79,6 +79,17 @@ describe('ImportService', () => {
     }
   });
 
+  it('posts the original Testcenter URL and token in the group request body', () => {
+    const url = 'https://example.invalid/a%20b';
+    service.importTestcenterGroups(1, 'tc', '', url, 'test-token', 'run').subscribe();
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/1/importWorkspaceFiles/testGroups`);
+    expect(req.request.method).toBe('POST');
+    expect(req.request.body).toEqual({
+      testCenterWorkspace: 'tc', server: '', url, token: 'test-token', importRunId: 'run'
+    });
+    req.flush([]);
+  });
+
   describe('importWorkspaceFiles', () => {
     it('should send import request with all options', () => {
       const options: ImportOptions = {
@@ -98,15 +109,11 @@ describe('ImportService', () => {
           expect(res).toBeDefined();
         });
 
-      const req = httpMock.expectOne(request => request.url === `${mockServerUrl}admin/workspace/${mockWorkspaceId}/importWorkspaceFiles` &&
-        request.params.get('tc_workspace') === 'ws1' &&
-        request.params.get('testGroups') === 'g1' &&
-        request.params.get('responses') === 'true' &&
-        request.params.get('responseOverwriteMode') === 'skip'
-      );
-      expect(req.request.method).toBe('GET');
-      expect(req.request.params.get('definitions')).toBe('true');
-      expect(req.request.params.get('logs')).toBe('true');
+      const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/importWorkspaceFiles`);
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body).toMatchObject({
+        testCenterWorkspace: 'ws1', token: 'tok', testGroups: ['g1'], options, responseOverwriteMode: 'skip'
+      });
       req.flush({});
     });
 
@@ -140,11 +147,11 @@ describe('ImportService', () => {
       });
 
       const req = httpMock.expectOne(
-        request => request.params.get('responseOverwriteMode') === 'merge'
+        request => request.body.responseOverwriteMode === 'merge'
       );
-      expect(req.request.method).toBe('GET');
-      expect(req.request.params.get('definitions')).toBe('false');
-      expect(req.request.params.get('logs')).toBe('false');
+      expect(req.request.method).toBe('POST');
+      expect(req.request.body.options.definitions).toBe(false);
+      expect(req.request.body.options.logs).toBe(false);
       req.flush({});
     });
   });

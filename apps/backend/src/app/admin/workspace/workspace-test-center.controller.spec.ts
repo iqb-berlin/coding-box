@@ -13,7 +13,17 @@ describe('WorkspaceTestCenterController import completion', () => {
     };
     const controller = new WorkspaceTestCenterController(service as never, cache as never, {} as never);
     const actual = await controller.importWorkspaceFiles(
-      '1', '1', '', 'tc', 'token', 'false', 'true', 'false', 'false', 'false', 'false', 'false', 'g1', 'false', 'false', '', true, 'run', 'skip'
+      '1', {
+        testCenterWorkspace: 'tc',
+        server: '1',
+        url: '',
+        token: 'token',
+        options: { responses: true },
+        testGroups: ['g1'],
+        overwriteExistingLogs: true,
+        importRunId: 'run',
+        responseOverwriteMode: 'skip'
+      }
     );
     expect(actual.success).toBe(success);
     expect(cache.incr).toHaveBeenCalled();

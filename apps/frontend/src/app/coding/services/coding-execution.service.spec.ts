@@ -59,6 +59,14 @@ describe('CodingExecutionService', () => {
     req.flush(mockRes);
   });
 
+  it.each([404, 500])('preserves HTTP %i when querying a coding job', status => {
+    const error = jest.fn();
+    service.getCodingJobStatus(1, 'job1').subscribe({ error });
+    httpMock.expectOne(`${mockServerUrl}admin/workspace/1/coding/job/job1`)
+      .flush({ message: 'Unavailable' }, { status, statusText: 'Request failed' });
+    expect(error).toHaveBeenCalledWith(expect.objectContaining({ status }));
+  });
+
   it('should not request coding job status without a job id', () => {
     service.getCodingJobStatus(1, '').subscribe(res => {
       expect(res).toEqual({
