@@ -317,18 +317,34 @@ describe('CodingResultsComparisonComponent', () => {
       responseId: 1,
       unitName: 'UNIT',
       variableId: 'VAR',
-      testperson: 'person',
-      discussionCode: null,
-      discussionScore: null,
-      discussionNotes: null,
-      discussionSource: null,
+      testPerson: 'person',
+      discussionCode: 6,
+      discussionScore: 1,
+      discussionNotes: 'Saved comment',
+      discussionSource: 'manual' as const,
       coders: [{
         jobId: 1, coderName: 'Coder 1', code: '7', score: 2
       }]
     };
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(of(withinComparisonPage([row])));
+    component.loadComparison();
+
+    const expectDiscussionFields = (readOnly: boolean) => {
+      fixture.detectChanges();
+      const code: HTMLInputElement = fixture.nativeElement.querySelector('.discussion-input input');
+      const notes: HTMLTextAreaElement = fixture.nativeElement.querySelector('.discussion-notes textarea');
+      expect(code.disabled).toBe(false);
+      expect(notes.disabled).toBe(false);
+      expect(code.readOnly).toBe(readOnly);
+      expect(notes.readOnly).toBe(readOnly);
+      expect(code.value).toBe('6');
+      expect(notes.value).toBe('Saved comment');
+    };
+
     for (const creatorUserId of [null, 8]) {
       component.availableTrainings.set([{ id: 5, creatorUserId } as CoderTraining]);
       expect(component.canEditDiscussion).toBe(false);
+      expectDiscussionFields(true);
       component.onDiscussionCodeInput(row, '7');
       component.onDiscussionNotesInput(row, 'Changed');
       component.onDiscussionCodeBlur(row);
@@ -336,6 +352,7 @@ describe('CodingResultsComparisonComponent', () => {
     }
     component.availableTrainings.set([{ id: 5, creatorUserId: 7 } as CoderTraining]);
     expect(component.canEditDiscussion).toBe(true);
+    expectDiscussionFields(false);
     component.onDiscussionCodeInput(row, '7');
     component.onDiscussionCodeBlur(row);
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalled();

@@ -219,6 +219,32 @@ describe('CodingJobDefinitionsComponent', () => {
     expect(overlayElement.querySelector('.danger-menu-item')).toBeTruthy();
   });
 
+  it.each([7, 8, null])('renders menu actions for a level 2 user with definition owner %s', async creatorUserId => {
+    const permissions = TestBed.inject(CodingPermissionsService);
+    jest.mocked(permissions.canEdit).mockImplementation(definition => definition.creatorUserId === 7);
+    component.jobDefinitions.set([{
+      id: 42,
+      status: 'approved',
+      creatorUserId,
+      createdJobsCount: 1,
+      blockingCreatedJobsCount: 0
+    }]);
+    fixture.detectChanges();
+
+    const trigger: HTMLButtonElement = fixture.nativeElement.querySelector('.more-actions-button');
+    trigger.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const menu = overlayContainer.getContainerElement();
+    const action = (name: string) => menu.querySelector<HTMLButtonElement>(
+      `button[aria-label^="coding-job-definitions.actions.${name}:"]`
+    );
+    expect(action('refresh')?.disabled).toBe(creatorUserId !== 7);
+    expect(action('delete')?.disabled).toBe(creatorUserId !== 7);
+    expect(action('distribution-summary')?.disabled).toBe(false);
+  });
+
   describe.each([
     {
       role: 'level 2 owner',

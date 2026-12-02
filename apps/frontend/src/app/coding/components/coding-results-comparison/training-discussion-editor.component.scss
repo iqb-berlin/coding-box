@@ -5,6 +5,10 @@
   gap: 6px;
   min-width: 180px;
 
+  [readonly] {
+    background-color: #eee;
+  }
+
   .discussion-input {
     width: 100%;
   }
