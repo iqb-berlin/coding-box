@@ -6,6 +6,10 @@ describe('Zoneless training comparison', () => {
   let unexpectedRequests: string[];
   let responseGateReleases: Array<() => void>;
   const coders = [{ jobId: 11, coderName: 'Coder 1' }, { jobId: 12, coderName: 'Coder 2' }];
+  const training = {
+    id: 7, workspace_id: 5, label: 'Synthetic training', jobsCount: 2, assigned_coders: [11, 12],
+    created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-01T10:00:00.000Z'
+  };
   const comparison: WithinTrainingCodingComparisonPageDto = {
     data: [{
       responseId: 501, unitName: 'UNIT', variableId: 'VAR',
@@ -56,10 +60,7 @@ describe('Zoneless training comparison', () => {
     cy.intercept('GET', '**/api/admin/workspace/5/coding/aggregation-settings', { body: { flags: [], threshold: 2 } });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/job-definitions', { body: [] });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/coder-trainings', {
-      body: [{
-        id: 7, workspace_id: 5, label: 'Synthetic training', jobsCount: 2, assigned_coders: [11, 12],
-        created_at: '2026-10-01T10:00:00.000Z', updated_at: '2026-10-01T10:00:00.000Z'
-      }]
+      body: [training]
     }).as('trainings');
     cy.intercept('GET', '**/api/admin/workspace/5/coding/coder-trainings/7/comparison-freshness', { body: null });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/compare-within-training?*', { delay: 300, body: comparison }).as('comparison');
@@ -93,6 +94,58 @@ describe('Zoneless training comparison', () => {
     cy.wait('@comparison');
     cy.get('@dialog').find('.discussion-input input').should('exist');
   }
+
+  it('lets a coding manager read a long comment from another manager’s training by keyboard', () => {
+    const notes = 'First line\nSecond line\nThird line\nFourth line\nFinal line';
+    const { Keys } = Cypress.Keyboard;
+    cy.mockKeycloakAuthentication('e2e-user', []);
+    cy.stubWorkspace({ workspaceId: 5, isAdmin: false, accessLevel: 2 });
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/coder-trainings', {
+      body: [{ ...training, creatorUserId: 11 }]
+    }).as('trainings');
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/compare-within-training?*', {
+      body: {
+        ...comparison,
+        data: [{ ...comparison.data[0], discussionCode: 1, discussionScore: 1, discussionNotes: notes, discussionSource: 'manual' }]
+      }
+    }).as('comparison');
+
+    openComparison();
+    cy.get('@dialog').closest('mat-dialog-container')
+      .should('have.class', 'mdc-dialog--open')
+      .and('not.have.class', 'mdc-dialog--opening');
+    cy.focused().should($focused => {
+      expect($focused.closest('coding-box-coding-results-comparison')).to.have.length(1);
+    });
+    cy.get('@dialog').find('td.mat-column-replay button').focus().should('be.focused');
+    cy.press(Keys.TAB);
+    cy.get('@dialog').find<HTMLInputElement>('.discussion-input input').should($code => {
+      expect($code).to.be.focused;
+      expect($code[0].readOnly).to.equal(true);
+      expect($code).to.have.css('background-color', 'rgb(238, 238, 238)');
+    });
+    cy.press(Keys.SPACE);
+    cy.focused().should('have.value', '1');
+
+    cy.press(Keys.TAB);
+    cy.get('@dialog').find<HTMLTextAreaElement>('.discussion-notes textarea').as('notes').should($notes => {
+      const field = $notes[0];
+      expect($notes).to.be.focused;
+      expect(field.readOnly).to.equal(true);
+      expect(field.value).to.equal(notes);
+      expect(field.scrollHeight).to.be.greaterThan(field.clientHeight);
+      expect($notes).to.have.css('background-color', 'rgb(238, 238, 238)');
+    });
+    cy.press(Keys.PAGEDOWN);
+    cy.press(Keys.PAGEDOWN);
+    cy.get<HTMLTextAreaElement>('@notes').should($notes => {
+      const field = $notes[0];
+      expect(field.scrollTop + field.clientHeight).to.be.at.least(field.scrollHeight - 1);
+    });
+    cy.press(Keys.SPACE);
+    cy.get('@notes').should('have.value', notes);
+    cy.press(Keys.TAB);
+  });
 
   it('previews and applies discussion results through the confirmation dialog without another UI interaction', () => {
     const previewGate = createResponseGate();

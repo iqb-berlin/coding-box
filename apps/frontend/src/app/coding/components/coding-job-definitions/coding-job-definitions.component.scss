@@ -384,7 +384,7 @@
     margin: 4px 0;
   }
 
-  .danger-menu-item {
+  .danger-menu-item:not(:disabled) {
     color: #b42318;
 
     mat-icon {

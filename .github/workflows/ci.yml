@@ -47,6 +47,9 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --prefer-offline --no-fund
+        env:
+          # The Bookworm image includes headers for the pinned Node version.
+          npm_package_config_node_gyp_nodedir: /usr/local
       - name: Archive Linux dependencies
         run: |
           apt-get update -qq && apt-get install -y --no-install-recommends zstd

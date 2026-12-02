@@ -190,7 +190,7 @@
                     <button
                       mat-menu-item
                       type="button"
-                      [disabled]="isRefreshingDefinition(definition)"
+                      [disabled]="!permissions.canEdit(definition) || isRefreshingDefinition(definition)"
                       (click)="refreshDefinition(definition)"
                       [matTooltip]="'coding-job-definitions.actions.refresh-tooltip' | translate"
                       [attr.aria-label]="getActionAriaLabel('refresh', definition)">
@@ -203,6 +203,7 @@
                     mat-menu-item
                     type="button"
                     class="danger-menu-item"
+                    [disabled]="!permissions.canEdit(definition)"
                     (click)="deleteDefinition(definition)"
                     [matTooltip]="getDeleteDefinitionTooltip(definition)"
                     [attr.aria-label]="getActionAriaLabel('delete', definition)">
