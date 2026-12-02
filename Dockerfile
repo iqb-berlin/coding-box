@@ -14,6 +14,9 @@ RUN npm --version
 WORKDIR /usr/src/coding-box-base
 COPY . .
 
+# Use the image's Node headers for native builds here and in the backend dependencies stage.
+ENV npm_package_config_node_gyp_nodedir=/usr/local
+
 # Install dependencies
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --no-fund
