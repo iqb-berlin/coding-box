@@ -19,15 +19,17 @@ export function getVariableAnalysisMetadata(
   variable: VariableDetailDto,
   options: VariableAnalysisOptions = {}
 ): VariableAnalysisMetadata {
-  const categoryDefinitions: VariableAnalysisCategoryDefinition[] = options.analysisMode === 'codes' ?
-    getAssignedCodeDefinitions(variable.codes || [], options.codingVersion) : getExplicitSchemaValues(variable);
-
   if (options.analysisMode === 'codes') {
     return {
-      type: variable.type, multiple: variable.multiple === true, categoryDefinitions, valuesByPosition: []
+      type: variable.type,
+      multiple: variable.multiple === true,
+      categoryDefinitions: getAssignedCodeDefinitions(variable.codes || [], options.codingVersion),
+      valuesByPosition: []
     };
   }
 
+  const schemaValues = getExplicitSchemaValues(variable);
+  const categoryDefinitions: VariableAnalysisCategoryDefinition[] = schemaValues.filter(definition => !definition.isObservedOnly);
   const variableValues = variable.values || [];
   const valuePositionLabels = variable.valuePositionLabels || [];
   const booleanMultiple = variable.type === 'boolean' && variable.multiple === true;
@@ -57,6 +59,8 @@ export function getVariableAnalysisMetadata(
       { value: definition.value, label: valueInfo.label, order: index } : definition);
   });
   valuesByPosition.forEach(appendCategory);
+  // A declared metadata value can also appear with zero occurrences.
+  schemaValues.filter(definition => definition.isObservedOnly).forEach(appendCategory);
 
   return {
     coding: variable.coding,
@@ -77,6 +81,18 @@ export function enrichSchemaValueDefinition(
     score: definition?.score,
     code: definition?.code,
     order: definition?.order ?? schemaValue.order,
-    isFromSchema: definition?.isFromSchema
+    isFromSchema: definition?.isFromSchema,
+    schemaMatch: definition?.schemaMatch
+  };
+}
+
+export function getFrequencySchemaMetadata(definition?: SchemaValueDefinition) {
+  return {
+    label: definition?.label,
+    score: definition?.score,
+    code: definition?.code,
+    schemaOrder: definition?.order,
+    isFromSchema: definition?.isFromSchema,
+    schemaMatch: definition?.schemaMatch
   };
 }

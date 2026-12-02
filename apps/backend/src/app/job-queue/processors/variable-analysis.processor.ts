@@ -34,7 +34,8 @@ import { VariableAnalysisOptions } from '../../../../../../api-dto/coding/variab
 import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue } from '../../../../../../api-dto/coding/variable-analysis-rules';
 import { resolveSchemaValue, SchemaValueDefinition } from './variable-analysis-schema.util';
 import {
-  enrichSchemaValueDefinition, getVariableAnalysisMetadata, VariableAnalysisCategoryDefinition, VariableAnalysisMetadata
+  enrichSchemaValueDefinition, getFrequencySchemaMetadata, getVariableAnalysisMetadata,
+  VariableAnalysisCategoryDefinition, VariableAnalysisMetadata
 } from './variable-analysis-metadata.util';
 import { formatAssignedCodeKey } from './variable-analysis-code.util';
 import { getEmptyVariableAnalysisValueSql, getVariableAnalysisColumns } from './variable-analysis-query.util';
@@ -495,11 +496,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           variableId: row.variableId,
           value: this.formatValuePreview(row.value || '', this.parseCount(row.valueLength), row.valueHash),
           isEmptyValue: row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value),
-          label: definition?.label,
-          score: definition?.score,
-          code: definition?.code,
-          schemaOrder: definition?.order,
-          isFromSchema: definition?.isFromSchema,
+          ...getFrequencySchemaMetadata(definition),
           count,
           validOccurrenceCount: this.parseCount(row.validCount),
           percentage: 0
@@ -1208,11 +1205,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           value: valuePreview,
           position: schemaValue.position,
           isEmptyValue: entry.multiple ? count === 0 && schemaCode.value.trim() === '' : isEmptyVariableAnalysisValue(schemaCode.value),
-          label: schemaCode.label,
-          score: schemaCode.score,
-          code: schemaCode.code,
-          schemaOrder: schemaCode.order,
-          isFromSchema: schemaCode.isFromSchema,
+          ...getFrequencySchemaMetadata(schemaCode),
           isSchemaOnly: count === 0,
           isSchemaSupplemental: true,
           count,
@@ -1235,6 +1228,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       existingRow.score = existingRow.score ?? schemaCode.score;
       existingRow.code = existingRow.code ?? schemaCode.code;
       existingRow.isFromSchema = existingRow.isFromSchema || schemaCode.isFromSchema;
+      existingRow.schemaMatch ??= schemaCode.schemaMatch;
     }
     existingRow.schemaOrder = existingRow.schemaOrder ?? schemaCode.order;
     existingRow.validOccurrenceCount =

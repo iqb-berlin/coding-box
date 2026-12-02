@@ -1,5 +1,5 @@
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
-import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue } from '../../../../../../../api-dto/coding/variable-analysis-rules';
+import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue, VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
 import { VariableAnalysisTableRowDto } from '../../../shared/services/response/variable-analysis.service';
 import { getResponseStatusLabel, getResponseStatusMetadata } from '../../../shared/utils/response-status-metadata.util';
 import { UiTranslator } from '../../../shared/utils/ui-translator';
@@ -16,6 +16,7 @@ export interface VariableFrequency {
   code?: number | string;
   schemaOrder?: number;
   isFromSchema?: boolean;
+  schemaMatch?: VariableAnalysisSchemaMatch;
   isSchemaOnly?: boolean;
   isSchemaSupplemental?: boolean;
   count: number;
@@ -184,6 +185,7 @@ export function createVariableAnalysisRows(
         code: frequency.code,
         schemaOrder: frequency.schemaOrder,
         isFromSchema: frequency.isFromSchema,
+        schemaMatch: frequency.schemaMatch,
         isSchemaOnly: frequency.isSchemaOnly,
         isSchemaSupplemental: frequency.isSchemaSupplemental,
         count: frequency.count,

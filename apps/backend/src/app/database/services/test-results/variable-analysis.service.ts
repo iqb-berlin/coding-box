@@ -12,6 +12,7 @@ import { isEmptyVariableAnalysisValue } from '../../../../../../../api-dto/codin
 import { requireJobId, numericJobProgress } from '../../../job-queue/job-queue.util';
 import {
   VariableAnalysisResultDto,
+  VARIABLE_ANALYSIS_LEGACY_CODE_RESULT_VERSION,
   VARIABLE_ANALYSIS_RESULT_VERSION,
   VariableCombo
 } from '../../../admin/variable-analysis/dto/variable-analysis-result.dto';
@@ -21,13 +22,14 @@ import { statusNumberToString } from '../../utils/response-status-converter';
 import {
   JobQueueService,
   VariableAnalysisJobData,
-  VariableAnalysisJobResult,
   VariableAnalysisResultCacheManifest
 } from '../../../job-queue/job-queue.service';
 import { VariableFrequencyDto } from '../../../admin/variable-analysis/dto/variable-frequency.dto';
 import { VariableAnalysisJobDto } from '../../../admin/variable-analysis/dto/variable-analysis-job.dto';
 import { CacheService } from '../../../cache/cache.service';
-import { VARIABLE_ANALYSIS_EXPORT_COLUMNS, VariableAnalysisExportCell, VariableAnalysisExportRow } from './variable-analysis-export-columns';
+import {
+  VARIABLE_ANALYSIS_EXPORT_COLUMNS, VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS, VariableAnalysisExportCell, VariableAnalysisExportRow
+} from './variable-analysis-export-columns';
 
 interface NormalizedVariableAnalysisPaging {
   page: number;
@@ -411,9 +413,9 @@ export class VariableAnalysisService {
     const completedJob = job.returnvalue === null || job.returnvalue === undefined ?
       await this.loadAnalysisJobForWorkspace(jobId, workspaceId) :
       job;
-    const result: Partial<VariableAnalysisJobResult> | null | undefined =
-      completedJob.returnvalue;
-    if (result?.resultVersion !== VARIABLE_ANALYSIS_RESULT_VERSION) {
+    const resultVersion: number | undefined = completedJob.returnvalue?.resultVersion;
+    const isCompatibleCodeResult = resultVersion === VARIABLE_ANALYSIS_LEGACY_CODE_RESULT_VERSION && completedJob.data.analysisMode === 'codes';
+    if (resultVersion !== VARIABLE_ANALYSIS_RESULT_VERSION && !isCompatibleCodeResult) {
       throw new BadRequestException({
         code: 'VARIABLE_ANALYSIS_OUTDATED',
         message: 'Bitte starten Sie eine neue Antwortwertanalyse. Dieses Ergebnis wurde mit einer älteren Auswertung berechnet.'
@@ -991,6 +993,7 @@ export class VariableAnalysisService {
           null);
 
       return {
+        ...row,
         unitId: combo.unitId,
         unitName: combo.unitName,
         variableId: combo.variableId,
@@ -1002,24 +1005,11 @@ export class VariableAnalysisService {
         hasCodingScheme: combo.hasCodingScheme,
         analysisMode: combo.analysisMode,
         codingVersion: combo.codingVersion,
-        value: row.value,
-        position: row.position,
         isEmptyValue: row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value),
-        label: row.label,
-        score: row.score,
-        code: row.code,
-        schemaOrder: row.schemaOrder,
-        isFromSchema: row.isFromSchema,
-        isSchemaOnly: row.isSchemaOnly,
-        isSchemaSupplemental: row.isSchemaSupplemental,
-        count: row.count,
         validOccurrenceCount,
         percentage: percentageTotal,
         percentageTotal,
         percentageValid,
-        pointBiserial: row.pointBiserial,
-        codePbc: row.codePbc,
-        categoryPbc: row.categoryPbc,
         totalCount,
         validCount,
         invalidCount,
@@ -1184,6 +1174,7 @@ export class VariableAnalysisService {
         code: row.code,
         schemaOrder: row.schemaOrder,
         isFromSchema: row.isFromSchema,
+        schemaMatch: row.schemaMatch,
         isSchemaOnly: row.isSchemaOnly,
         isSchemaSupplemental: row.isSchemaSupplemental,
         count: row.count,
@@ -1243,6 +1234,7 @@ export class VariableAnalysisService {
         isEmptyValue: row.isEmptyValue ? 'ja' : 'nein',
         code: row.code ?? '',
         isFromSchema: row.isFromSchema ? 'ja' : 'nein',
+        schemaMatch: row.schemaMatch ? VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS[row.schemaMatch] : '',
         count: row.count,
         validOccurrenceCount: row.validOccurrenceCount ?? 0,
         percentageTotal: this.roundPercentage(row.percentageTotal ?? row.percentage),

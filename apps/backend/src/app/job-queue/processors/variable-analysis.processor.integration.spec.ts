@@ -81,6 +81,53 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     .innerJoin('analysis_person', 'person', 'person.id = booklet.person_id')
     .where('person.consider = :consider', { consider: true });
 
+  const processVariable = async (
+    variable: VariableDetailDto,
+    options: VariableAnalysisOptions,
+    rankingLimit?: number
+  ) => {
+    const combo: VariableCombo = {
+      ...options, unitId: 1, unitName: 'UNIT', variableId: variable.id
+    };
+    const entry = {
+      ...getVariableAnalysisMetadata(variable, options),
+      combo,
+      comboKey: `1:${variable.id}`,
+      logicalKey: `UNIT\u001F${variable.id}`
+    };
+    // Keep the worker's aggregation and cache writes. Stub workspace discovery.
+    const query = {
+      innerJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      clone: () => createQuery()
+    };
+    const cached = new Map<string, unknown>();
+    const cache = {
+      set: async (key: string, value: unknown) => { cached.set(key, value); return true; },
+      get: async (key: string) => cached.get(key)
+    };
+    const worker = new VariableAnalysisProcessor({
+      createQueryBuilder: () => query,
+      query: async (sql: string, parameters: unknown[]) => (await client.query(sql, parameters)).rows
+    } as unknown as Repository<ResponseEntity>, cache as never, {
+      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
+    } as never, {} as never);
+    jest.spyOn(worker as unknown as { getAnalysisScope(): Promise<typeof entry[]> }, 'getAnalysisScope').mockResolvedValue([entry]);
+    if (rankingLimit !== undefined) Object.defineProperty(worker, 'MAX_VALUES_PER_VARIABLE', { value: rankingLimit });
+    const jobId = variable.id;
+    const job = {
+      id: jobId,
+      data: { workspaceId: 1, ...options },
+      updateProgress: jest.fn()
+    } as unknown as Job<VariableAnalysisJobData>;
+    const result = await worker.processWorkspaceJob(job);
+    const service = new VariableAnalysisService({
+      getVariableAnalysisJob: async () => ({ data: job.data, getState: async () => 'completed', returnvalue: result })
+    } as never, cache as never);
+    return { jobId, service };
+  };
+
   const analyze = async (options: VariableAnalysisOptions, variableId = 'VAR') => {
     const query = createQuery();
     const internals = processor as unknown as {
@@ -454,63 +501,85 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     }
   });
 
+  it('retains a literal fallback value outside the top twenty in the page and exports', async () => {
+    const variableId = 'RARE_FALLBACK';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      SELECT 600 + 2 * value_number + unit_id, unit_id, $1, value_number::text, 'Antwort ' || value_number, 3
+      FROM generate_series(1, 20) AS value_number CROSS JOIN generate_series(1, 2) AS unit_id
+      UNION ALL SELECT 600, 3, $1, '', '1', 3
+    `, [variableId]);
+    const { jobId, service } = await processVariable({
+      id: variableId,
+      alias: variableId,
+      type: 'string',
+      hasCodingScheme: true,
+      values: [{ value: '2', label: 'Hinterlegte Antwort' }],
+      coding: {
+        id: variableId,
+        sourceType: 'BASE',
+        codes: [
+          {
+            id: 8,
+            score: 1,
+            ruleSets: [{
+              ruleOperatorAnd: true,
+              rules: [
+                { method: 'NUMERIC_MATCH', parameters: ['0\n1\n2\n3'] },
+                { method: 'NUMERIC_MORE_THAN', parameters: ['2'] }
+              ]
+            }]
+          },
+          {
+            id: 0, type: 'RESIDUAL_AUTO', label: 'Alle anderen Antworten', score: 0
+          }
+        ]
+      }
+    }, { analysisMode: 'values' });
+    const page = await service.getAnalysisResultsPage(jobId, 1);
+    expect(page.rows).toHaveLength(21);
+    expect(page.rows?.find(row => row.value === '1')).toMatchObject({
+      count: 1, validOccurrenceCount: 1, code: 0, schemaMatch: 'fallback', totalCount: 41, hiddenValueCount: 0
+    });
+    const includeSchemaCodes = { includeSchemaCodes: true };
+    const withUnobserved = await service.getAnalysisResultsPage(jobId, 1, includeSchemaCodes);
+    expect(withUnobserved.rows).toHaveLength(23);
+    expect(withUnobserved.rows?.map(row => row.value)).not.toContain('0');
+    expect(withUnobserved.rows?.find(row => row.value === '2')).toMatchObject({ count: 0, isSchemaOnly: true });
+    expect(withUnobserved.rows?.find(row => row.value === '3')).toMatchObject({ count: 0, schemaMatch: 'rule' });
+
+    const columns = ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung'];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1);
+    const [headers, ...rows] = csv.split(/\r?\n/).map(row => row.split(';'));
+    expect(rows.map(row => columns.map(header => row[headers.indexOf(header)]))).toContainEqual(['1', '1', 'Restkategorie']);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.getRows(2, 21)?.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toContainEqual(['1', 1, 'Restkategorie']);
+  });
+
   it.each([0, 4])('enriches manually assigned intended-incomplete code %i in v2 without an unobserved status duplicate', async code => {
     const variableId = `MANUAL_FALLBACK_${code}`;
     await client.query(`INSERT INTO analysis_response
       (id, unitid, variableid, subform, value, status, code_v2, status_v2, score_v2)
       VALUES (500, 1, $1, '', 'manual', 3, $2, 5, 2),
         (501, 2, $1, '', 'other', 3, 1, 5, 0)`, [variableId, code]);
-    const options = { analysisMode: 'codes' as const, codingVersion: 'v2' as const };
-    const combo: VariableCombo = {
-      ...options, unitId: 1, unitName: 'UNIT', variableId
-    };
-    const entry = {
-      ...getVariableAnalysisMetadata({
-        id: variableId,
-        alias: variableId,
-        type: 'string',
-        hasCodingScheme: true,
-        codes: [
-          {
-            id: code, label: 'Manuelle Restkategorie', score: 2, type: 'INTENDED_INCOMPLETE', manualInstruction: 'Sonstige Antwort'
-          },
-          { id: 1, label: 'Andere Antwort', score: 0 },
-          { id: 99, label: 'Unbeobachtet', score: 3 }
-        ]
-      }, options),
-      combo,
-      comboKey: `1:${variableId}`,
-      logicalKey: `UNIT\u001F${variableId}`
-    };
-    const query = {
-      innerJoin: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      clone: () => createQuery()
-    };
-    const cached = new Map<string, unknown>();
-    const cache = {
-      set: async (key: string, value: unknown) => { cached.set(key, value); return true; },
-      get: async (key: string) => cached.get(key)
-    };
-    const worker = new VariableAnalysisProcessor({
-      createQueryBuilder: () => query,
-      query: async (sql: string, parameters: unknown[]) => (await client.query(sql, parameters)).rows
-    } as unknown as Repository<ResponseEntity>, cache as never, {
-      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
-    } as never, {} as never);
-    jest.spyOn(worker as unknown as { getAnalysisScope(): Promise<typeof entry[]> }, 'getAnalysisScope').mockResolvedValue([entry]);
     // Code 4 falls outside this ranking limit and must retain its actual count via supplementation.
-    Object.defineProperty(worker, 'MAX_VALUES_PER_VARIABLE', { value: 1 });
-    const job = {
-      id: `manual-fallback-${code}`,
-      data: { workspaceId: 1, ...options },
-      updateProgress: jest.fn()
-    } as unknown as Job<VariableAnalysisJobData>;
-    const result = await worker.processWorkspaceJob(job);
-    const service = new VariableAnalysisService({
-      getVariableAnalysisJob: async () => ({ data: job.data, getState: async () => 'completed', returnvalue: result })
-    } as never, cache as never);
+    const { jobId, service } = await processVariable({
+      id: variableId,
+      alias: variableId,
+      type: 'string',
+      hasCodingScheme: true,
+      codes: [
+        {
+          id: code, label: 'Manuelle Restkategorie', score: 2, type: 'INTENDED_INCOMPLETE', manualInstruction: 'Sonstige Antwort'
+        },
+        { id: 1, label: 'Andere Antwort', score: 0 },
+        { id: 99, label: 'Unbeobachtet', score: 3 }
+      ]
+    }, { analysisMode: 'codes', codingVersion: 'v2' }, 1);
     const expected = {
       value: String(code),
       label: 'Manuelle Restkategorie',
@@ -524,22 +593,22 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       invalidCount: 0,
       hiddenValueCount: 0
     };
-    const page = await service.getAnalysisResultsPage(job.id!, 1);
+    const page = await service.getAnalysisResultsPage(jobId, 1);
     expect(page.rows).toHaveLength(2);
     expect(page.rows).toContainEqual(expect.objectContaining(expected));
-    const withUnobserved = await service.getAnalysisResultsPage(job.id!, 1, { includeSchemaCodes: true });
+    const withUnobserved = await service.getAnalysisResultsPage(jobId, 1, { includeSchemaCodes: true });
     expect(withUnobserved.rows).toHaveLength(3);
     expect(withUnobserved.rows).toContainEqual(expect.objectContaining(expected));
     expect(withUnobserved.rows).toContainEqual(expect.objectContaining({ value: '99', count: 0, isSchemaOnly: true }));
 
     const columns = ['Antwortwert/Kategorie oder Code', 'Label', 'Score', 'Anzahl Antworten', 'Anzahl gültiger Antworten', 'Anteil gesamt (%)', 'Anteil gültig (%)'];
     const expectedExport = [String(code), 'Manuelle Restkategorie', 2, 1, 1, 50, 50];
-    const csv = await service.exportAnalysisResultsAsCsv(job.id!, 1, { includeSchemaCodes: true });
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, { includeSchemaCodes: true });
     const [headers, ...csvRows] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
     expect(csvRows).toHaveLength(3);
     expect(csvRows.map(row => columns.map(header => row[headers.indexOf(header)]))).toContainEqual(expectedExport.map(String));
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(job.id!, 1, { includeSchemaCodes: true }) as unknown as ExcelJS.Buffer);
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, { includeSchemaCodes: true }) as unknown as ExcelJS.Buffer);
     const sheet = workbook.getWorksheet('Antwortwerte')!;
     const xlsxHeaders = sheet.getRow(1).values as string[];
     expect(sheet.rowCount).toBe(4);

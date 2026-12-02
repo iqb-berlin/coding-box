@@ -738,15 +738,18 @@ describe('VariableAnalysisDialogComponent', () => {
       });
     });
 
-    it('marks observed answers from the schema without marking zero-count placeholders', () => {
+    it('displays rule matches and fallback categories separately', () => {
       component.data.analysisResults = {
         variableCombos: [{
-          unitId: 10, unitName: 'Unit 10', variableId: 'VAR1', totalCount: 2
+          unitId: 10, unitName: 'Unit 10', variableId: 'VAR1', totalCount: 3
         }],
         frequencies: {
           '10:VAR1': [
             {
-              unitId: 10, variableId: 'VAR1', value: 'Hai', count: 2, percentage: 100, score: 1, code: 0, isFromSchema: true
+              unitId: 10, variableId: 'VAR1', value: 'Hai', count: 2, percentage: 200 / 3, score: 1, code: 0, isFromSchema: true, schemaMatch: 'rule'
+            },
+            {
+              unitId: 10, variableId: 'VAR1', value: 'Elefant', count: 1, percentage: 100 / 3, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
             },
             {
               unitId: 10, variableId: 'VAR1', value: '', count: 0, percentage: 0, isSchemaOnly: true
@@ -757,11 +760,19 @@ describe('VariableAnalysisDialogComponent', () => {
       };
       component.analyzeVariables();
       fixture.detectChanges();
-      expect(fixture.nativeElement.querySelectorAll('.schema-chip')).toHaveLength(1);
+      const chips = Array.from(fixture.nativeElement.querySelectorAll('.schema-chip') as NodeListOf<HTMLElement>);
+      expect(chips).toHaveLength(2);
+      expect(chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'Hai')?.textContent?.trim())
+        .toBe('ui-text.response-variable-analysis.schema-rule');
+      expect(chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'Elefant')?.textContent?.trim())
+        .toBe('ui-text.response-variable-analysis.schema-fallback');
       expect(fixture.nativeElement.querySelector('.mat-column-code').textContent).toContain('variable-analysis.code-column');
       expect(fixture.nativeElement.querySelector('.schema-chip').closest('tr').querySelector('.mat-column-code').textContent.trim()).toBe('0');
       expect(component.analysisRows().find(row => row.value === 'Hai')).toMatchObject({
-        isFromSchema: true, count: 2, score: 1, code: 0
+        isFromSchema: true, schemaMatch: 'rule', count: 2, score: 1, code: 0
+      });
+      expect(component.analysisRows().find(row => row.value === 'Elefant')).toMatchObject({
+        isFromSchema: true, schemaMatch: 'fallback', count: 1, score: 0, code: 0
       });
     });
 

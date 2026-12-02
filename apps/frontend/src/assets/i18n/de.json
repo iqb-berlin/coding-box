@@ -1776,7 +1776,7 @@
     "analyzing-variables": "Analysiere Häufigkeiten...",
     "info-title": "Was zeigt diese Analyse?",
     "info-description": "Analysiert Antwortwerte und Antwortkategorien oder vergebene Codes eines gewählten Kodierlaufs. Jeder Auftrag wertet eine dieser Grundlagen aus. Die Bezugsgrößen gelten jeweils für eine Aufgabe und Variable.",
-    "info-schema-values": "Das Kodierschema ordnet Antworten einem Code und einem Score (Punktwert) zu. Die Kennzeichnung Schema zeigt eine solche Zuordnung für den angezeigten Antwortwert. Mit dem Schalter können ausdrücklich hinterlegte, nicht beobachtete Antwortalternativen mit Anzahl 0 ergänzt werden. Aus ganzen Wertebereichen oder regulären Ausdrücken werden keine zusätzlichen Antworten erzeugt.",
+    "info-schema-values": "Das Kodierschema ordnet Antworten einem Code und einem Score (Punktwert) zu. „Schema-Regel“ zeigt, dass eine konkrete Regel für den angezeigten Antwortwert zutrifft. „Restkategorie“ zeigt, dass keine Regel zutrifft und das Schema die Antwort der Restkategorie zuordnet. Bei Mehrfachantworten gilt der Code für die gesamte Antwortliste. Mit dem Schalter können ausdrücklich hinterlegte, nicht beobachtete Antwortalternativen mit Anzahl 0 ergänzt werden.",
     "info-valid-count": "Gültige Anzahl zählt die Antworten, deren Antwort- bzw. Kodierstatus für die Auswertung gültig ist. Sie sagt nicht, wie oft eine Antwort richtig war: Auch eine falsche Antwort mit Score 0 kann gültig sein.",
     "results-outdated": "Bitte starten Sie eine neue Antwortwertanalyse. Dieses Ergebnis wurde mit einer älteren Auswertung berechnet.",
     "info-feature-frequencies-title": "Antwortwert-Häufigkeiten",
@@ -1810,7 +1810,6 @@
     "percentage-total-column": "Prozent gesamt",
     "percentage-valid-column": "Prozent gültig",
     "metric-column": "Kennwert",
-    "schema-only": "Schema",
     "table-page-label": "Analysezeilen Seiten",
     "empty-value": "[Leer]",
     "total-cases": "Antworten",
@@ -4195,7 +4194,9 @@
     },
     "response-variable-analysis": {
       "position-value": "Position {{position}}",
-      "boolean-option": "Boolesche Option"
+      "boolean-option": "Boolesche Option",
+      "schema-rule": "Schema-Regel",
+      "schema-fallback": "Restkategorie"
     },
     "variable-analysis-dialog": {
       "results-expired": "Das gespeicherte Ergebnis ist abgelaufen.",

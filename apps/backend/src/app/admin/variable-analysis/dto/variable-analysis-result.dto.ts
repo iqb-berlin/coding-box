@@ -1,7 +1,8 @@
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import { VariableFrequencyDto } from './variable-frequency.dto';
 
-export const VARIABLE_ANALYSIS_RESULT_VERSION = 12;
+export const VARIABLE_ANALYSIS_RESULT_VERSION = 13;
+export const VARIABLE_ANALYSIS_LEGACY_CODE_RESULT_VERSION = 12;
 
 export interface VariableCombo extends VariableAnalysisOptions {
   unitId: number;

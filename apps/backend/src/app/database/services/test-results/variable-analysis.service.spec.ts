@@ -1,12 +1,13 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
+import type { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import { VariableAnalysisService } from './variable-analysis.service';
 import { VARIABLE_ANALYSIS_RESULT_VERSION } from '../../../admin/variable-analysis/dto/variable-analysis-result.dto';
 
 const createJob = (
   overrides: Partial<{
     id: string;
-    data: {
+    data: VariableAnalysisOptions & {
       workspaceId: number;
       unitId?: number;
       variableId?: string;
@@ -108,11 +109,17 @@ describe('VariableAnalysisService', () => {
     });
   });
 
-  it.each([undefined, 4, 5, 6, 7, 8, 9, 10, 11].flatMap(resultVersion => ([
+  it.each([
+    ...[undefined, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(resultVersion => ({ resultVersion, analysisMode: undefined })),
+    { resultVersion: 12, analysisMode: 'values' as const },
+    { resultVersion: 11, analysisMode: 'codes' as const }
+  ].flatMap(({ resultVersion, analysisMode }) => ([
     'getAnalysisResults', 'getAnalysisResultsPage', 'exportAnalysisResultsAsCsv', 'exportAnalysisResultsAsXlsx'
-  ] as const).map(method => ({ method, resultVersion }))))('$method requires recalculation of results from version $resultVersion', async ({ method, resultVersion }) => {
+  ] as const).map(method => ({ method, resultVersion, analysisMode }))))('$method requires recalculation of version $resultVersion in mode $analysisMode', async ({
+    method, resultVersion, analysisMode
+  }) => {
     jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({
-      data: { workspaceId: 1, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION },
+      data: { workspaceId: 1, analysisMode, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION },
       returnvalue: { resultVersion }
     }));
     await expect(service[method]('job-1', 1)).rejects.toMatchObject({
@@ -225,13 +232,13 @@ describe('VariableAnalysisService', () => {
       frequencies: {
         '1:VAR': [
           {
-            variableId: 'VAR', value: 'Hai', count: 2, validOccurrenceCount: 2, percentage: 200 / 3, score: 1, code: 1, schemaOrder: 0, isFromSchema: true
+            variableId: 'VAR', value: 'Hai', count: 2, validOccurrenceCount: 2, percentage: 200 / 3, score: 1, code: 1, schemaOrder: 0, isFromSchema: true, schemaMatch: 'rule'
           },
           {
-            variableId: 'VAR', value: 'Elefant', count: 1, validOccurrenceCount: 1, percentage: 100 / 3, score: 0, code: 0, schemaOrder: 1, isFromSchema: true, isSchemaSupplemental: true
+            variableId: 'VAR', value: 'Elefant', count: 1, validOccurrenceCount: 1, percentage: 100 / 3, score: 0, code: 0, schemaOrder: 1, isFromSchema: true, schemaMatch: 'fallback'
           },
           {
-            variableId: 'VAR', value: 'Zebra', count: 0, validOccurrenceCount: 0, percentage: 0, score: 0, code: 0, schemaOrder: 1, isFromSchema: true, isSchemaOnly: true, isSchemaSupplemental: true
+            variableId: 'VAR', value: 'Zebra', count: 0, validOccurrenceCount: 0, percentage: 0, score: 0, code: 0, schemaOrder: 2, isFromSchema: true, schemaMatch: 'rule', isSchemaOnly: true, isSchemaSupplemental: true
           }
         ]
       },
@@ -250,11 +257,12 @@ describe('VariableAnalysisService', () => {
     const page = await service.getAnalysisResultsPage('job-1', 1);
     expect(page.rows?.map(row => row.value)).toEqual(['Hai', 'Elefant']);
     expect(page.rows?.find(row => row.value === 'Elefant')).toMatchObject({
-      count: 1, validOccurrenceCount: 1, score: 0, code: 0, isFromSchema: true
+      count: 1, validOccurrenceCount: 1, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
     });
+    expect(page.frequencies['1:VAR'].map(row => row.schemaMatch)).toEqual(['rule', 'fallback']);
     const withMissing = await service.getAnalysisResultsPage('job-1', 1, { includeSchemaCodes: true });
     expect(withMissing.rows?.find(row => row.value === 'Zebra')).toMatchObject({
-      count: 0, score: 0, code: 0, isFromSchema: true
+      count: 0, score: 0, code: 0, isFromSchema: true, schemaMatch: 'rule'
     });
     const csv = await service.exportAnalysisResultsAsCsv('job-1', 1);
     expect(csv).not.toContain('Zebra');
@@ -264,6 +272,7 @@ describe('VariableAnalysisService', () => {
     expect(elephant[header.indexOf('Score')]).toBe('0');
     expect(elephant[header.indexOf('Code')]).toBe('0');
     expect(elephant[header.indexOf('Zuordnung aus Kodierschema')]).toBe('ja');
+    expect(csvRows.map(row => row[header.indexOf('Art der Schema-Zuordnung')])).toEqual(['Schema-Regel', 'Restkategorie']);
     const buffer = await service.exportAnalysisResultsAsXlsx('job-1', 1, { includeSchemaCodes: true });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
@@ -274,6 +283,8 @@ describe('VariableAnalysisService', () => {
     expect(zebra.getCell(headers.indexOf('Score')).value).toBe(0);
     expect(zebra.getCell(headers.indexOf('Zuordnung aus Kodierschema')).value).toBe('ja');
     expect(zebra.getCell(headers.indexOf('Code')).value).toBe(0);
+    expect(sheet!.getRows(2, 3)!.map(row => row.getCell(headers.indexOf('Art der Schema-Zuordnung')).value))
+      .toEqual(['Schema-Regel', 'Restkategorie', 'Schema-Regel']);
   });
 
   it.each([
@@ -1391,7 +1402,11 @@ describe('VariableAnalysisService', () => {
     expect(jobQueueService.addVariableAnalysisJob).not.toHaveBeenCalled();
   });
 
-  it('keeps code analysis provenance and zero scores in both exports and result pages', async () => {
+  it.each([
+    { resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION, storage: 'inline' },
+    { resultVersion: 12, storage: 'inline' },
+    { resultVersion: 12, storage: 'chunked' }
+  ])('opens and exports $storage code results from version $resultVersion', async ({ resultVersion, storage }) => {
     const result = {
       total: 1,
       variableCombos: [{
@@ -1403,14 +1418,35 @@ describe('VariableAnalysisService', () => {
         }]
       }
     };
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({ data: { workspaceId: 1 }, returnvalue: result }));
+    const cacheKey = 'variable-analysis:1:job-1';
+    const manifest = {
+      storage: 'chunked', workspaceId: 1, total: 1, variableComboChunks: 1, frequencyChunks: 1
+    };
+    const returnvalue = storage === 'chunked' ? { ...manifest, cacheKey } : result;
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({
+      data: { workspaceId: 1, analysisMode: 'codes', codingVersion: 'v2' },
+      returnvalue: { ...returnvalue, resultVersion }
+    }));
+    if (storage === 'chunked') {
+      cacheService.get.mockImplementation(async (key: string) => {
+        if (key === cacheKey) return manifest;
+        if (key === `${cacheKey}:variable-combos:0`) return result.variableCombos;
+        if (key === `${cacheKey}:frequencies:0`) return Object.entries(result.frequencies);
+        return undefined;
+      });
+    } else {
+      await expect(service.getAnalysisResults('job-1', 1)).resolves.toMatchObject(result);
+    }
     const page = await service.getAnalysisResultsPage('job-1', 1);
     expect(page.rows?.[0]).toMatchObject({
-      analysisMode: 'codes', codingVersion: 'v2', score: 0, invalidCount: 1
+      analysisMode: 'codes', codingVersion: 'v2', value: '0', score: 0, count: 1, invalidCount: 1
     });
     const csv = await service.exportAnalysisResultsAsCsv('job-1', 1);
     expect(csv).toContain(';Codes;v2;');
-    expect(csv).toContain(';0;Incorrect;;0;');
+    const [csvHeaders, csvRow] = csv.split(/\r?\n/).map(row => row.split(';'));
+    expect(csvRow[csvHeaders.indexOf('Antwortwert/Kategorie oder Code')]).toBe('0');
+    expect(csvRow[csvHeaders.indexOf('Score')]).toBe('0');
+    expect(csvRow[csvHeaders.indexOf('Art der Schema-Zuordnung')]).toBe('');
     const workbook = new ExcelJS.Workbook();
     const bytes = await service.exportAnalysisResultsAsXlsx('job-1', 1);
     await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]);
@@ -1418,6 +1454,7 @@ describe('VariableAnalysisService', () => {
     const headers = sheet.getRow(1).values as string[];
     expect(sheet.getRow(2).getCell(headers.indexOf('Score')).value).toBe(0);
     expect(sheet.getRow(2).getCell(headers.indexOf('Kodierlauf')).value).toBe('v2');
+    expect(sheet.getRow(2).getCell(headers.indexOf('Art der Schema-Zuordnung')).value).toBe('');
   });
   it('keeps regular and intended-incomplete zero codes separate in CSV and XLSX', async () => {
     jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({

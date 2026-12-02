@@ -1,3 +1,10 @@
+import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
+
+export const VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS: Record<VariableAnalysisSchemaMatch, string> = {
+  rule: 'Schema-Regel',
+  fallback: 'Restkategorie'
+};
+
 export const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [
   { header: 'Unit-ID', key: 'unitId', width: 12 },
   { header: 'Unit-Name', key: 'unitName', width: 24 },
@@ -25,7 +32,8 @@ export const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [
   { header: 'Punktbiseriale Korrelation', key: 'pointBiserial', width: 26 },
   { header: 'Code-PBC', key: 'codePbc', width: 14 },
   { header: 'Kategorie-PBC', key: 'categoryPbc', width: 16 },
-  { header: 'Antwortposition', key: 'position', width: 16 }
+  { header: 'Antwortposition', key: 'position', width: 16 },
+  { header: 'Art der Schema-Zuordnung', key: 'schemaMatch', width: 26 }
 ] as const;
 
 type VariableAnalysisExportColumnKey =

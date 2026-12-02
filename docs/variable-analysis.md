@@ -6,10 +6,14 @@ die Auswertungsgrundlage gewählt:
 - **Antwortwerte und Kategorien**: gespeicherte Rohwerte; Mehrfachantworten werden
   in einzelne Antwortkategorien aufgelöst. Labels stammen aus passenden Kodierregeln oder den Wert- und
   Positionsmetadaten der Unit. Eine passende Kodierregel ergänzt Code, Score und
-  die Kennzeichnung „Schema“, auch bei beobachteten Werten aus einem Zahlenbereich.
+  die Kennzeichnung „Schema-Regel“, auch bei beobachteten Werten aus einem Zahlenbereich.
+  Greift die automatische Restkategorie, etwa vom Typ `RESIDUAL_AUTO` oder
+  `INTENDED_INCOMPLETE`, erscheint „Restkategorie“ mit deren Label, Code und Score.
   Dabei wird die Regel auf den Antwortwert angewendet; eine bloße Übereinstimmung
   zwischen Rohwert und Code-ID begründet keine Zuordnung. Nicht beobachtete,
   ausdrücklich hinterlegte Antwortalternativen können mit Anzahl 0 ergänzt werden.
+  Bei Mehrfachantworten gilt ein Schemacode für die gesamte Antwortliste.
+  Die einzelnen Kategorien erscheinen mit ihren Wert- und Positionslabels.
 - **Vergebene Codes**: `code_v1`, `code_v2` oder `code_v3` des ausgewählten
   Kodierlaufs. Labels und optionale Scores stammen aus den Code-Definitionen des
   Kodierschemas. Eine Mehrfachantwort liefert in dieser Auswertung einen
@@ -20,12 +24,9 @@ Auch beim ersten Öffnen ohne vorhandene Aufträge beginnt die Berechnung erst m
 
 Jeder Auftrag speichert seine Grundlage und seinen Kodierlauf. Beim Laden eines
 vorhandenen Ergebnisses bleibt diese Zuordnung erhalten. Eine geänderte Auswahl
-gilt für den nächsten Auftrag. Nach dem Update müssen bestehende Analysen neu
-gestartet werden: Bereits gespeicherte Ergebnisse werden nicht neu berechnet.
-Alte Aufträge ohne Auswertungsgrundlage werden in der Auftragsliste als
-Antwortwertanalysen behandelt. Ergebnisse älterer Berechnungsversionen können
-nicht mehr geöffnet oder exportiert werden; die Oberfläche fordert eine neue
-Analyse an.
+gilt für den nächsten Auftrag. Alte Aufträge ohne Auswertungsgrundlage werden in
+der Auftragsliste als Antwortwertanalysen behandelt. Bei einem veralteten Ergebnis
+fordert die Oberfläche eine neue Analyse an.
 
 ## Zählung und Gültigkeit
 
@@ -106,9 +107,10 @@ Die Statusübersicht zeigt pro Variable einmal die vollständige Verteilung auf
 der aktuellen Ergebnisseite. Bei Antwortwerten verwendet sie den ursprünglichen
 Antwortstatus, bei Codes den Status des gewählten Kodierlaufs. Sie ist keine
 Statusverteilung einzelner Wertzeilen. CSV und XLSX kennzeichnen Grundlage und
-Kodierlauf und enthalten dieselben Bezugsgrößen. Der Dateiname wird beim Start des
-Exports festgelegt und behält diese Zuordnung auch beim Wechsel zu einem anderen
-Analyseergebnis während des Downloads.
+Kodierlauf und enthalten dieselben Bezugsgrößen. Die Spalte „Art der Schema-Zuordnung“
+gibt für Antwortwerte „Schema-Regel“ oder „Restkategorie“ aus, wenn eine Zuordnung
+vorliegt. Der Dateiname wird beim Start des Exports festgelegt und behält diese
+Zuordnung auch beim Wechsel zu einem anderen Analyseergebnis während des Downloads.
 
 „Fehlend/ungültig“ und „Leere Rohwerte“ dürfen gleich groß sein: zum Beispiel bei
 100 Antworten mit 90 gültigen, nicht leeren Antworten und 10 leeren Antworten.
@@ -128,8 +130,9 @@ Wertzeile wiederholt.
 
 „Weitere Werte nicht enthalten“ zählt unterschiedliche beobachtete Werte ohne
 eigene enthaltene Zeile, nicht die Anzahl der zugehörigen Antworten. Regulär
-werden die 20 häufigsten Werte gespeichert; beobachtete Werte aus den
-hinterlegten Definitionen kommen zusätzlich hinzu. Beispiel: 25 unterschiedliche
+werden die 20 häufigsten Werte gespeichert. Beobachtete Werte aus den
+hinterlegten Definitionen kommen zusätzlich hinzu, auch wenn sie in die
+Restkategorie fallen. Beispiel: 25 unterschiedliche
 Werte, davon 20 enthalten, ergeben 5 weitere Werte. Suche und Leerwertfilter wählen ganze Variablen aus. Alle berücksichtigten
 Antwortdatensätze der jeweiligen Variable bleiben
 in den Nennern für die Prozentwerte enthalten; die sichtbaren Häufigkeiten müssen
@@ -154,6 +157,9 @@ Version 10 müssen nach der Bereitstellung neu berechnet werden. Für wartende J
 zählt die Version, mit der der Worker das Ergebnis tatsächlich berechnet.
 Berechnungsversion 12 trennt boolesche Positionen von gleichlautenden Textwerten.
 Ergebnisse bis einschließlich Version 11 müssen dafür neu berechnet werden.
+Berechnungsversion 13 unterscheidet Regeltreffer und Restkategorien. Ältere
+Antwortwertanalysen müssen dafür neu berechnet werden. Ergebnisse für vergebene
+Codes aus Version 12 lassen sich bis zum Cache-Ablauf öffnen und exportieren.
 
 Codeanalysen gruppieren intern nach einem Schlüssel aus Kodierstatus und Code.
 Erst nach Schema-Ergänzung und Prozentberechnung entsteht daraus der sichtbare

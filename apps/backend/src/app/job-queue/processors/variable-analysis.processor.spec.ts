@@ -440,7 +440,10 @@ describe('VariableAnalysisProcessor', () => {
         id: 1, label: 'Gesuchte Antwort', score: 1, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Hai\nhai\nHay'] }] }]
       },
       {
-        id: 4, label: 'Andere Tiere', score: 0, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Elefant', 'Zebra', 'Löwe'] }] }]
+        id: 4, label: 'Weitere Tiere', score: 0, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Zebra', 'Löwe'] }] }]
+      },
+      {
+        id: 0, type: 'RESIDUAL_AUTO' as const, label: 'Andere Tiere', score: 0
       }
     ];
     const { processor, cacheService, responseRepository } = createProcessor({
@@ -478,9 +481,6 @@ describe('VariableAnalysisProcessor', () => {
           },
           {
             unitName: 'UNIT', variableId: 'VAR', value: 'Hay', count: '1', validCount: '1'
-          },
-          {
-            unitName: 'UNIT', variableId: 'VAR', value: 'Elefant', count: '1', validCount: '1'
           }
         ],
         [{
@@ -497,25 +497,25 @@ describe('VariableAnalysisProcessor', () => {
     const rows = entries[0][1];
     expect(rows).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        value: 'Hai', count: 2, validOccurrenceCount: 2, score: 1, code: 1, isFromSchema: true
+        value: 'Hai', count: 2, validOccurrenceCount: 2, score: 1, code: 1, isFromSchema: true, schemaMatch: 'rule'
       }),
       expect.objectContaining({
         value: 'Hay', count: 1, score: 1, isFromSchema: true
       }),
       expect.objectContaining({
-        value: 'Elefant', count: 1, validOccurrenceCount: 1, score: 0, isFromSchema: true
+        value: 'Elefant', count: 1, validOccurrenceCount: 1, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
       }),
       expect.objectContaining({
         value: 'hai', count: 0, score: 1, isFromSchema: true, isSchemaOnly: true
       }),
       expect.objectContaining({
-        value: 'Zebra', count: 0, score: 0, isFromSchema: true, isSchemaOnly: true
+        value: 'Zebra', count: 0, score: 0, isFromSchema: true, isSchemaOnly: true, schemaMatch: 'rule'
       })
     ]));
     expect(rows.map(row => row.value)).not.toEqual(expect.arrayContaining(['1', '4']));
     const schemaQuery = responseRepository.query.mock.calls.find(([sql]) => String(sql).includes('jsonb_to_recordset'));
     expect(JSON.parse(schemaQuery?.[1].at(-1))).toEqual([
-      'Hai', 'hai', 'Hay', 'Elefant', 'Zebra', 'Löwe'
+      'Hai', 'hai', 'Hay', 'Zebra', 'Löwe'
     ].map(value => ({ logicalKey: 'UNIT\u001FVAR', value })));
   });
 

@@ -1,4 +1,6 @@
 import { CodingFactory } from '@iqb/responses';
+import type { CodeData } from '@iqbspecs/coding-scheme';
+import type { VariableAnalysisSchemaMatch } from '../../../../../../api-dto/coding/variable-analysis-rules';
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
 
 export interface SchemaValueDefinition {
@@ -8,11 +10,16 @@ export interface SchemaValueDefinition {
   code?: number | string;
   order: number;
   isFromSchema?: boolean;
-  /** Alternative persisted status of the same code; do not add an unobserved duplicate. */
+  schemaMatch?: VariableAnalysisSchemaMatch;
+  /** Includes this candidate only when it has at least one observation. */
   isObservedOnly?: boolean;
 }
 
 type AnalysisVariable = Pick<VariableDetailDto, 'coding' | 'type' | 'multiple'>;
+
+function isAutomaticFallback(code: CodeData): boolean {
+  return code.type === 'RESIDUAL_AUTO' || code.type === 'INTENDED_INCOMPLETE';
+}
 
 /** Resolve the complete raw answer using the same rule engine as autocoding. */
 export function resolveSchemaValue(
@@ -21,7 +28,7 @@ export function resolveSchemaValue(
 ): SchemaValueDefinition | undefined {
   const { coding } = variable;
   // A whole-response code cannot be assigned to individual array categories.
-  if (!coding?.codes?.length || variable.multiple || variable.type === 'json' || variable.type === 'attachment') {
+  if (!coding?.codes?.length || variable.multiple || ['json', 'attachment'].includes(variable.type)) {
     return undefined;
   }
   const responseValue = variable.type === 'boolean' && value !== null && ['true', 'false'].includes(value) ?
@@ -31,32 +38,31 @@ export function resolveSchemaValue(
     status: 'VALUE_CHANGED' as const,
     value: responseValue
   };
-  const result = CodingFactory.code(response, coding);
+  // The result's code and status alone can be identical for a rule and a fallback.
+  // The coding engine uses the last automatic fallback if no rule matches.
+  const fallbackCode = coding.codes.filter(isAutomaticFallback).pop();
+  const ruleCodes = fallbackCode ? coding.codes.filter(code => !isAutomaticFallback(code)) : coding.codes;
+  const ruleResult = CodingFactory.code(response, { ...coding, codes: ruleCodes });
+  const fallback = ruleResult.status === 'CODING_INCOMPLETE' || ruleResult.status === 'NO_CODING' ?
+    fallbackCode : undefined;
+  const result = fallback ? CodingFactory.code(response, { ...coding, codes: [fallback] }) : ruleResult;
   if (!['CODING_COMPLETE', 'INVALID', 'INTENDED_INCOMPLETE'].includes(result.status)) {
     return undefined;
   }
   const codeId = ['INVALID', 'INTENDED_INCOMPLETE'].includes(result.status) ?
     result.status : result.code;
-  let order = coding.codes.findIndex(code => code.id === codeId);
-  if (result.status === 'INTENDED_INCOMPLETE') {
-    const fallbackOrder = coding.codes.findIndex(code => code.id === result.code && code.type === 'INTENDED_INCOMPLETE');
-    // Matched special IDs are returned as code 0, which may also be a numeric fallback ID.
-    const matchedSpecialCode = order >= 0 && coding.codes[order].type !== 'INTENDED_INCOMPLETE' &&
-      CodingFactory.code(response, { ...coding, codes: [coding.codes[order]] }).status === 'INTENDED_INCOMPLETE';
-    if (fallbackOrder >= 0 && (result.code !== 0 || !matchedSpecialCode)) {
-      order = fallbackOrder;
-    }
-  }
-  if (order < 0) {
+  const code = fallback ?? ruleCodes.find(entry => entry.id === codeId);
+  if (!code) {
     return undefined;
   }
   return {
     value: value ?? '',
-    label: coding.codes[order].label || String(coding.codes[order].id),
+    label: code.label || String(code.id),
     score: result.score,
-    code: coding.codes[order].id,
-    order,
-    isFromSchema: true
+    code: code.id,
+    order: coding.codes.indexOf(code),
+    isFromSchema: true,
+    schemaMatch: fallback ? 'fallback' : 'rule'
   };
 }
 
@@ -67,6 +73,7 @@ export function getExplicitSchemaValues(variable: AnalysisVariable): SchemaValue
   }
   const candidates = new Set<string>();
   variable.coding?.codes?.forEach(code => {
+    if (isAutomaticFallback(code)) return;
     code.ruleSets?.forEach(ruleSet => {
       ruleSet.rules.forEach(rule => {
         if (rule.method === 'MATCH' || rule.method === 'NUMERIC_MATCH') {
@@ -81,6 +88,7 @@ export function getExplicitSchemaValues(variable: AnalysisVariable): SchemaValue
   });
   return [...candidates].flatMap(value => {
     const definition = resolveSchemaValue(value, variable);
-    return definition ? [definition] : [];
+    if (!definition) return [];
+    return [definition.schemaMatch === 'fallback' ? { ...definition, isObservedOnly: true } : definition];
   });
 }
