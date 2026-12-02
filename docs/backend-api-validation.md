@@ -8,6 +8,24 @@ updated to `3e9ce1d027ad439727b97d68d2e9bbbc3b6c233d`, including merged #1036.
 There are no changed-file overlaps with #1036; backend, shared DTO and build/test
 configuration index entries remained byte-identical during this base update.
 
+## Workspace client migration
+
+The following routes are relative to `/api/admin/workspace/{workspace_id}`. Deploy the Angular client and backend together. External clients using the old GET actions need to migrate with that deployment.
+
+| Operation | Method and path |
+| --- | --- |
+| Start Testcenter import | `POST /importWorkspaceFiles` |
+| Retrieve Testcenter groups | `POST /importWorkspaceFiles/testGroups` |
+| Read progress | `GET /importWorkspaceFiles/progress?importRunId=…` or `GET /importWorkspaceFiles/testGroups/progress?importRunId=…` |
+| Read coding job status | `GET /coding/job/{jobId}` |
+| Cancel, pause, resume or restart a coding job | `POST /coding/job/{jobId}/cancel`, `/pause`, `/resume` or `/restart` |
+| Delete a coding job | `DELETE /coding/job/{jobId}` |
+| Cancel a test result or log export | `POST /results/export/jobs/{jobId}/cancel` |
+
+Both Testcenter POSTs accept a JSON body with `testCenterWorkspace` (formerly `tc_workspace`), `server`, `url`, `token` and an optional `importRunId`. Send the original URL as a string. Keep the Kodierbox session in the existing Authorization header. For the import, also send an `options` object with boolean flags and a `testGroups` array. Enabling `responses` or `logs` requires at least one group. An empty list is valid for file-only imports. The optional `overwriteFileIds` is an array, `overwriteExistingLogs` is a boolean, and `responseOverwriteMode` accepts `skip` (default), `merge` or `replace`.
+
+A successful job command returns HTTP 200. A job absent from the requested workspace returns 404. An incompatible job state returns 409. Coding job cancellation removes a pending job. If the worker has already claimed or finished it, cancellation returns 409 and preserves the job. Stop polling on 404. A 5xx indicates a server failure and allows a status read to be retried. The JSON error includes a `requestId` for diagnosis.
+
 ## Request contracts
 
 - The API bootstrap installs a global validation pipe. Decorated DTOs, nested

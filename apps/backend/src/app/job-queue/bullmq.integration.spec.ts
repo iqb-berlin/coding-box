@@ -222,6 +222,25 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     await waiting.waitUntilFinished(events, 5_000);
   });
 
+  it.each([{}, { priority: 2 }, { delay: 60000 }])('removes only pending jobs owned by the workspace: %j', async opts => {
+    await queue.pause();
+    const job = await service.addTestPersonCodingJob({ workspaceId: 5, personIds: ['1'], autoCoderRun: 1 }, opts);
+    const id = requireJobId(job);
+    await expect(service.cancelTestPersonCodingJob(id, 4)).rejects.toMatchObject({ status: 404 });
+    await expect(service.cancelTestPersonCodingJob('id', 5)).rejects.toMatchObject({ status: 404 });
+    await service.cancelTestPersonCodingJob(id, 5);
+    expect(await queue.getJob(id)).toBeUndefined();
+    await expect(service.cancelTestPersonCodingJob(id, 5)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('preserves the result when the worker finishes before cancellation', async () => {
+    const job = await service.addTestPersonCodingJob({ workspaceId: 5, personIds: ['1'], autoCoderRun: 1 });
+    await job.waitUntilFinished(events, 5000);
+    const id = requireJobId(job);
+    await expect(service.cancelTestPersonCodingJob(id, 5)).rejects.toMatchObject({ status: 409 });
+    expect((await queue.getJob(id))?.returnvalue).toEqual(result);
+  });
+
   it('retains normal retry/backoff behavior', async () => {
     run.mockRejectedValueOnce(new Error('temporary failure')).mockResolvedValue(result);
     const job = await service.addTestPersonCodingJob({ workspaceId: 4, personIds: ['1'], autoCoderRun: 1 }, {
@@ -248,12 +267,9 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     try {
       const external = await queue.getJob(requireJobId(job));
       if (!external) throw new Error('Active job is missing');
-      if (flag === 'skipRetries') {
-        await expect(service.cancelTestPersonCodingJob(requireJobId(job), 5)).resolves.toBe(true);
-        expect((await queue.getJob(requireJobId(job)))?.data.skipRetries).toBe(true);
-      } else {
-        await external.updateData({ ...external.data, [flag]: true });
-      }
+      await expect(service.cancelTestPersonCodingJob(requireJobId(job), 5)).rejects.toMatchObject({ status: 409 });
+      expect((await queue.getJob(requireJobId(job)))?.data.skipRetries).toBeUndefined();
+      await external.updateData({ ...external.data, [flag]: true });
     } finally {
       release();
     }

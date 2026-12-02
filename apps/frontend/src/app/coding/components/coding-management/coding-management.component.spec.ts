@@ -1231,9 +1231,9 @@ describe('CodingManagementComponent', () => {
         .toHaveBeenCalledWith(1, 'freshness-job-1');
     });
 
-    it('should not resume parent freshness polling when the dialog reports a terminal status for the started job', () => {
+    it.each(['failed', 'not-found'] as const)('ends tracking when the dialog reports %s for the started job', jobStatus => {
       jest.useFakeTimers();
-      const afterClosed$ = new Subject<{ initialJobId: string; jobId: string; jobStatus: 'failed' }>();
+      const afterClosed$ = new Subject<{ initialJobId: string; jobId: string; jobStatus: typeof jobStatus }>();
       const dialogRef = {
         afterClosed: jest.fn().mockReturnValue(afterClosed$),
         close: jest.fn()
@@ -1255,7 +1255,7 @@ describe('CodingManagementComponent', () => {
         afterClosed$.next({
           initialJobId: 'freshness-job-1',
           jobId: 'freshness-job-1',
-          jobStatus: 'failed'
+          jobStatus
         });
         afterClosed$.complete();
 

@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Job } from 'bullmq';
 import {
   JobQueueService,
@@ -94,10 +95,7 @@ describe('BullJobManagementService', () => {
         createFailedJob(invalidData)
       );
 
-      await expect(service.restartJob('old-job', 7)).resolves.toEqual({
-        success: false,
-        message: 'Error restarting job: autoCoderRun must be 1 or 2'
-      });
+      await expect(service.restartJob('old-job', 7)).rejects.toThrow('autoCoderRun must be 1 or 2');
 
       expect(jobQueueService.addTestPersonCodingJob).not.toHaveBeenCalled();
       expect(jobQueueService.deleteTestPersonCodingJob).not.toHaveBeenCalled();
@@ -137,24 +135,15 @@ describe('BullJobManagementService', () => {
     job.updateData = jest.fn();
     const { service } = createService(job);
 
-    await expect(service.pauseJob('old-job', 7)).resolves.toEqual({
-      success: false, message: 'Job with ID old-job cannot be paused because it is completed'
-    });
+    await expect(service.pauseJob('old-job', 7)).rejects.toThrow('Job with ID old-job cannot be paused because it is completed');
     expect(job.updateData).not.toHaveBeenCalled();
   });
 
   it('keeps the failed job when a conflicting dependency prevents its restart', async () => {
     const job = createFailedJob({ workspaceId: 7, personIds: ['11'], autoCoderRun: 2 });
     const { service, jobQueueService } = createService(job);
-    jobQueueService.assertNoDependencyConflicts.mockRejectedValue(new Error('reset job active'));
-    jest.spyOn(
-      (service as unknown as { logger: { error: (message: string, stack?: string) => void } }).logger,
-      'error'
-    ).mockImplementation(() => undefined);
-
-    await expect(service.restartJob('old-job', 7)).resolves.toEqual({
-      success: false, message: 'Error restarting job: reset job active'
-    });
+    jobQueueService.assertNoDependencyConflicts.mockRejectedValue(new ConflictException('reset job active'));
+    await expect(service.restartJob('old-job', 7)).rejects.toMatchObject({ status: 409, message: 'reset job active' });
     expect(jobQueueService.assertNoDependencyConflicts).toHaveBeenCalledWith('test-person-coding', 7);
     expect(jobQueueService.addTestPersonCodingJob).not.toHaveBeenCalled();
     expect(jobQueueService.deleteTestPersonCodingJob).not.toHaveBeenCalled();

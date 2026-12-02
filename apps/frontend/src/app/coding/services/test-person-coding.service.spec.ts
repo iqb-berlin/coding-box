@@ -723,7 +723,7 @@ describe('TestPersonCodingService', () => {
 
       service.getJobStatus(mockWorkspaceId, mockJobId).subscribe(response => {
         expect(response).toEqual({
-          error: `Failed to get status for job ${mockJobId}`
+          error: `Failed to get status for job ${mockJobId}`, notFound: false
         });
       });
 
@@ -747,7 +747,7 @@ describe('TestPersonCodingService', () => {
   });
 
   describe('cancelJob', () => {
-    it('should send a GET request to cancel job', () => {
+    it('should send a POST request to cancel job', () => {
       const mockJobId = 'job-123';
       const mockResponse = {
         success: true,
@@ -761,7 +761,7 @@ describe('TestPersonCodingService', () => {
       const req = httpMock.expectOne(
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/${mockJobId}/cancel`
       );
-      expect(req.request.method).toBe('GET');
+      expect(req.request.method).toBe('POST');
       req.flush(mockResponse);
     });
 
@@ -793,6 +793,24 @@ describe('TestPersonCodingService', () => {
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/ /cancel`
       );
     });
+  });
+
+  it('deletes the job resource and reports a state conflict from the server', () => {
+    const result = jest.fn();
+    service.deleteJob(mockWorkspaceId, '17').subscribe(result);
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/17`);
+    expect(req.request.method).toBe('DELETE');
+    req.flush({ message: 'Job is active' }, { status: 409, statusText: 'Conflict' });
+    expect(result).toHaveBeenCalledWith({ success: false, message: 'Job is active' });
+  });
+
+  it('posts the restart command and returns the new job ID', () => {
+    const result = jest.fn();
+    service.restartJob(mockWorkspaceId, '17').subscribe(result);
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/17/restart`);
+    expect(req.request.method).toBe('POST');
+    req.flush({ success: true, message: 'Restarted', jobId: '18' });
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({ jobId: '18' }));
   });
 
   describe('getAllJobs', () => {
@@ -1959,6 +1977,23 @@ describe('TestPersonCodingService', () => {
           false,
           jobId
         );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('releases the guard and stops polling when the tracked job is gone', () => {
+      jest.useFakeTimers();
+      try {
+        const jobId = 'removed';
+        const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/${jobId}`;
+        const running = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, jobId);
+        jest.advanceTimersByTime(5000);
+        httpMock.expectOne(url).flush({}, { status: 404, statusText: 'Not Found' });
+        expect(running).toHaveBeenLastCalledWith(mockWorkspaceId, 'freshness-coding', false, jobId);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
       } finally {
         jest.useRealTimers();
       }

@@ -1,8 +1,15 @@
+import Ajv from 'ajv';
 import { ExecutionContext, INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SchemaObject, SwaggerModule } from '@nestjs/swagger';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { WorkspaceSettingsService } from '../workspace/workspace-settings.service';
+import { WorkspaceFilesController } from '../admin/workspace/workspace-files.controller';
+import { WorkspaceTestResultsExportController } from '../admin/workspace/workspace-test-results-export.controller';
+import { WorkspaceCodingJobController } from '../admin/workspace/workspace-coding-job.controller';
+import { BullJobManagementService } from '../database/services/jobs';
+import { CodingStatisticsService } from '../database/services/coding';
+import { WorkspaceFilesService } from '../database/services/workspace';
 import { WorkspaceController } from '../admin/workspace/workspace.controller';
 import { WorkspaceCodingExportController } from '../admin/workspace/workspace-coding-export.controller';
 import { JobQueueService } from '../job-queue/job-queue.service';
@@ -22,6 +29,9 @@ describe('Workspace request contracts over HTTP', () => {
   let app: INestApplication;
   let baseUrl: string;
   let log: jest.SpyInstance;
+  const exportJob = jest.fn();
+  const codingStatus = jest.fn();
+  const jobAction = jest.fn(async () => ({ success: true, message: 'Applied' }));
   const repository = {
     findOne: jest.fn().mockResolvedValue({ id: 47, name: 'Original' }),
     save: jest.fn(async value => value)
@@ -45,13 +55,19 @@ describe('Workspace request contracts over HTTP', () => {
       delete: jest.fn()
     } as never, {} as never, {} as never);
     const builder = Test.createTestingModule({
-      controllers: [WorkspaceController, WorkspaceSettingsController, WorkspaceCodingCodebookController, WorkspaceCodingExportController],
+      controllers: [WorkspaceController, WorkspaceSettingsController, WorkspaceCodingCodebookController, WorkspaceCodingExportController,
+        WorkspaceFilesController, WorkspaceTestResultsExportController, WorkspaceCodingJobController],
       providers: [
         WorkspaceSettingsService,
+        { provide: CodingStatisticsService, useValue: { getJobStatus: codingStatus, cancelJob: jobAction, deleteJob: jobAction } },
+        { provide: BullJobManagementService, useValue: { pauseJob: jobAction, resumeJob: jobAction, restartJob: jobAction } },
+        { provide: WorkspaceFilesService, useValue: { findFiles: async () => [[], 0, []] } },
         {
           provide: JobQueueService,
           useValue: {
-            getExportJob: jest.fn().mockRejectedValue(new Error('EACCES: /srv/private/export.zip')),
+            getExportJob: exportJob,
+            markExportJobCancelled: jest.fn().mockResolvedValue(true),
+            cancelExportJob: jest.fn().mockResolvedValue(true),
             getCodebookGenerationJob: jest.fn().mockRejectedValue(new Error('EACCES: /srv/private/codebook.docx'))
           }
         },
@@ -81,6 +97,10 @@ describe('Workspace request contracts over HTTP', () => {
     log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
+  });
+
+  beforeEach(() => {
+    exportJob.mockReset().mockRejectedValue(new Error('EACCES: /srv/private/export.zip'));
   });
 
   afterAll(async () => { await app.close(); log.mockRestore(); });
@@ -135,6 +155,61 @@ describe('Workspace request contracts over HTTP', () => {
     const body = await response.json();
     expect(body.message).toBe('Internal server error');
     expect(JSON.stringify(body)).not.toMatch(/EACCES|\/srv\/private/);
+  });
+
+  it.each([
+    ['', 1, 20], ['?page=2&limit=5', 2, 5], ['?page=0&limit=10001', 1, 10000]
+  ])('returns numeric pagination for files%s', async (query, page, limit) => {
+    const response = await fetch(`${baseUrl}/api/admin/workspace/47/files${query}`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ page, limit });
+  });
+
+  it.each(['cancel', 'delete', 'restart', 'pause', 'resume'])('rejects GET for job action %s', async action => {
+    const response = await fetch(`${baseUrl}/api/admin/workspace/47/coding/job/17/${action}`);
+    expect(response.status).toBe(404);
+  });
+
+  it.each([
+    ['DELETE', ''], ['POST', '/cancel'], ['POST', '/pause'], ['POST', '/resume'], ['POST', '/restart']
+  ])('executes job command %s job/17%s in its workspace', async (method, suffix) => {
+    jobAction.mockClear();
+    const response = await fetch(`${baseUrl}/api/admin/workspace/47/coding/job/17${suffix}`, { method });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true });
+    expect(jobAction).toHaveBeenCalledWith('17', 47);
+  });
+
+  it.each([200, 404, 409, 500])('matches the OpenAPI response for export cancellation with status %i', async status => {
+    if (status === 404) exportJob.mockResolvedValue(null);
+    if (status === 200 || status === 409) {
+      exportJob.mockResolvedValue({
+        data: { workspaceId: 47, exportType: 'test-results' },
+        getState: async () => (status === 409 ? 'completed' : 'active')
+      });
+    }
+    const route = '/api/admin/workspace/{workspace_id}/results/export/jobs/{jobId}/cancel';
+    const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
+    const expected = document.paths[route].post?.responses[status];
+    if (!expected || '$ref' in expected) throw new Error('Missing OpenAPI response');
+    const schema = expected.content?.['application/json']?.schema;
+    if (!schema) throw new Error('Missing response schema');
+
+    const response = await fetch(baseUrl + route.replace('{workspace_id}', '47').replace('{jobId}', '17'), { method: 'POST' });
+    const body = await response.json();
+    expect(response.status).toBe(status);
+    expect(new Ajv().validate(schema, body)).toBe(true);
+    if (status === 200) expect(body.success).toBe(true);
+    else expect(body.statusCode).toBe(status);
+  });
+
+  it('distinguishes a missing coding job from an unavailable job store', async () => {
+    const url = `${baseUrl}/api/admin/workspace/47/coding/job/17`;
+    codingStatus.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('Redis offline'));
+    expect((await fetch(url)).status).toBe(404);
+    const failed = await fetch(url);
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toMatchObject({ statusCode: 500, message: 'Internal server error' });
   });
 
   it('documents the same required ID and bounds as runtime validation', () => {

@@ -320,11 +320,6 @@ export class TestcenterService {
     return annotatedGroups;
   }
 
-  private createChunks<T>(array: T[], size: number): T[][] {
-    return Array.from({ length: Math.ceil(array.length / size) }, (_, i) => array.slice(i * size, i * size + size)
-    );
-  }
-
   private createHeaders(authToken: string): { Authtoken: string } {
     return { Authtoken: authToken };
   }
@@ -335,14 +330,13 @@ export class TestcenterService {
     server: string,
     url: string,
     authToken: string,
-    testGroups: string,
+    testGroups: string[],
     responseOverwriteMode: TestResultsOverwriteMode = 'skip',
     importRunId?: string,
     audit?: TestResultsImportAuditContext
   ): Promise<Promise<{ issues: TestResultsUploadIssueDto[] }>[]> {
     this.logger.log('Import response data from TC');
     const headersRequest = this.createHeaders(authToken);
-    const chunks = this.createChunks(testGroups.split(','), 1);
 
     return [
       Promise.resolve().then(async () => {
@@ -350,9 +344,9 @@ export class TestcenterService {
         try {
           const PERSON_BATCH_SIZE = 50;
 
-          for (const chunk of chunks) {
+          for (const group of testGroups) {
             await this.updateResultImportPhase(workspace_id, importRunId, 'fetching-responses');
-            const endpoint = `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tc_workspace}/report/response?dataIds=${chunk.join(',')}`;
+            const endpoint = `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tc_workspace}/report/response?dataIds=${encodeURIComponent(group)}`;
 
             let rawResponses: Response[] = [];
             try {
@@ -451,20 +445,19 @@ export class TestcenterService {
     server: string,
     url: string,
     authToken: string,
-    testGroups: string,
+    testGroups: string[],
     overwriteExistingLogs: boolean = true,
     importRunId?: string,
     audit?: TestResultsImportAuditContext
   ): Promise<{ issues: TestResultsUploadIssueDto[] }> {
     this.logger.log('Import logs data from TC');
     const headersRequest = this.createHeaders(authToken);
-    const logsChunks = this.createChunks(testGroups.split(','), 1);
     const allLogData: Log[] = [];
     const importIssues: TestResultsUploadIssueDto[] = [];
 
-    for (const chunk of logsChunks) {
+    for (const group of testGroups) {
       await this.updateResultImportPhase(workspace_id, importRunId, 'fetching-logs');
-      const logsUrl = `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tc_workspace}/report/log?dataIds=${chunk.join(',')}`;
+      const logsUrl = `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tc_workspace}/report/log?dataIds=${encodeURIComponent(group)}`;
 
       try {
         const { data: logData } = await this.httpService.axiosRef.get<Log[]>(
@@ -995,13 +988,14 @@ export class TestcenterService {
     url: string,
     authToken: string,
     importOptions: ImportOptions,
-    testGroups: string,
+    groups: string | string[],
     overwriteExistingLogs: boolean = true,
     overwriteFileIds?: string[],
     importRunId?: string,
     responseOverwriteMode: TestResultsOverwriteMode = 'skip',
     actorUserId?: number
   ): Promise<Result> {
+    const testGroups = typeof groups === 'string' ? groups.split(',') : groups;
     if (importOptions.responses !== 'true' && importOptions.logs !== 'true') {
       return this.executeWorkspaceImport(workspace_id, tc_workspace, server, url, authToken, importOptions, testGroups, overwriteExistingLogs, overwriteFileIds, importRunId, responseOverwriteMode, actorUserId);
     }
@@ -1031,7 +1025,7 @@ export class TestcenterService {
           startedAt: now,
           updatedAt: now,
           phaseStartedAt: now,
-          currentGroup: testGroups
+          currentGroup: testGroups.join(',')
         };
         try {
           await this.connection.getRepository(TestcenterImportRun).insert({
@@ -1079,7 +1073,7 @@ export class TestcenterService {
     url: string,
     authToken: string,
     importOptions: ImportOptions,
-    testGroups: string,
+    testGroups: string[],
     overwriteExistingLogs: boolean,
     overwriteFileIds: string[] | undefined,
     importRunId: string | undefined,
@@ -1218,7 +1212,7 @@ export class TestcenterService {
       }
       result.success = !result.issues?.some(issue => issue.level === 'error') &&
         (!shouldImportFiles || result.success);
-      if (result.success) result.importedGroups = testGroups.split(',').map(g => g.trim()).filter(Boolean);
+      if (result.success) result.importedGroups = testGroups.map(g => g.trim()).filter(Boolean);
       return result;
     } catch (error) {
       this.logger.error(

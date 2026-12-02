@@ -244,13 +244,6 @@ const booleanQueries = [
   },
   {
     method: 'GET',
-    route: '/api/admin/workspace/7/importWorkspaceFiles',
-    flags: [
-      'overwriteExistingLogs'
-    ]
-  },
-  {
-    method: 'GET',
     route: '/api/admin/workspace/7/test-results/flat-responses',
     flags: [
       'regexSearch'

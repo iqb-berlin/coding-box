@@ -7,6 +7,11 @@ const positiveInteger = { type: 'integer', minimum: 1, maximum: 2147483647 } as 
 const nonNegativeInteger = { type: 'integer', minimum: 0, maximum: 2147483647 } as const;
 const percentage = { type: 'number', minimum: 0, maximum: 100 } as const;
 
+const testcenterSource = {
+  testCenterWorkspace: nonEmptyString, server: string, url: string, token: nonEmptyString, importRunId: string
+};
+const requiredTestcenterSource = ['testCenterWorkspace', 'server', 'url', 'token'] as const;
+
 const exportTransport = {
   authToken: string,
   serverUrl: string,
@@ -125,6 +130,32 @@ export const requestBodySchemas = {
     server: string,
     url: string
   }, ['username', 'password', 'server', 'url']),
+  TestcenterGroupsRequest: {
+    ...object(testcenterSource, requiredTestcenterSource),
+    additionalProperties: false
+  },
+  TestcenterImportRequest: {
+    ...object({
+      ...testcenterSource,
+      options: {
+        ...object({
+          responses: boolean, definitions: boolean, units: boolean, player: boolean, codings: boolean,
+          logs: boolean, testTakers: boolean, booklets: boolean, metadata: boolean
+        }),
+        additionalProperties: false
+      },
+      testGroups: array(nonEmptyString),
+      overwriteExistingLogs: boolean,
+      overwriteFileIds: array(nonEmptyString),
+      responseOverwriteMode: values('skip', 'merge', 'replace')
+    }, [...requiredTestcenterSource, 'options', 'testGroups']),
+    // Result and log requests need groups. File-only imports may leave the list empty.
+    anyOf: [
+      object({ testGroups: { ...array(nonEmptyString), minItems: 1 } }),
+      object({ options: object({ responses: { enum: [false] }, logs: { enum: [false] } }) })
+    ],
+    additionalProperties: false
+  },
   TestcenterInstanceInput: {
     ...object({ label: nonEmptyString, baseUrl: nonEmptyString }, ['label', 'baseUrl']),
     additionalProperties: false

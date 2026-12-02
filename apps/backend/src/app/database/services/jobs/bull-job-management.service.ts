@@ -1,10 +1,12 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException, ConflictException, NotFoundException, Inject, Injectable, Logger
+} from '@nestjs/common';
 import { Job } from 'bullmq';
 import { mapJobStateToStatus, extractJobResult } from './bull-job-result.util';
+import { requireAutoCoderRun } from '../../../job-queue/auto-coder-run.util';
 import { requireJobId } from '../../../job-queue/job-queue.util';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { JobQueueService, TestPersonCodingJobData } from '../../../job-queue/job-queue.service';
-import { requireAutoCoderRun } from '../../../job-queue/auto-coder-run.util';
 import { CodingStatistics } from '../shared';
 
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
@@ -24,85 +26,63 @@ export class BullJobManagementService {
   ) {}
 
   async pauseJob(jobId: string, workspaceId: number): Promise<{ success: boolean; message: string }> {
-    try {
-      const bullJob = await this.jobQueueService.getWorkspaceJob<TestPersonCodingJobData>(workspaceId, 'test-person-coding', jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
-
-      const state = await bullJob.getState();
-      if (state !== 'active' && state !== 'waiting' && state !== 'prioritized' && state !== 'delayed') {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} cannot be paused because it is ${state}`
-        };
-      }
-
-      const updatedData = {
-        ...bullJob.data,
-        isPaused: true
-      };
-
-      await bullJob.updateData(updatedData);
-      this.logger.log(`Job ${jobId} has been paused successfully`);
-
-      return { success: true, message: `Job ${jobId} has been paused successfully` };
-    } catch (error) {
-      this.logger.error(`Error pausing job: ${getErrorMessage(error)}`, getErrorStack(error));
-      return { success: false, message: `Error pausing job: ${getErrorMessage(error)}` };
+    const bullJob = await this.jobQueueService.getWorkspaceJob<TestPersonCodingJobData>(workspaceId, 'test-person-coding', jobId);
+    if (!bullJob) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
     }
+
+    const state = await bullJob.getState();
+    if (state !== 'active' && state !== 'waiting' && state !== 'prioritized' && state !== 'delayed') {
+      throw new ConflictException(`Job with ID ${jobId} cannot be paused because it is ${state}`);
+    }
+
+    const updatedData = {
+      ...bullJob.data,
+      isPaused: true
+    };
+
+    await bullJob.updateData(updatedData);
+    this.logger.log(`Job ${jobId} has been paused successfully`);
+
+    return { success: true, message: `Job ${jobId} has been paused successfully` };
   }
 
   async resumeJob(jobId: string, workspaceId: number): Promise<{ success: boolean; message: string }> {
-    try {
-      const bullJob = await this.jobQueueService.getWorkspaceJob<TestPersonCodingJobData>(workspaceId, 'test-person-coding', jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
-
-      if (!bullJob.data.isPaused) {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} is not paused and cannot be resumed`
-        };
-      }
-
-      const { isPaused, ...restData } = bullJob.data;
-      await bullJob.updateData(restData);
-
-      this.logger.log(`Job ${jobId} has been resumed successfully`);
-      return { success: true, message: `Job ${jobId} has been resumed successfully` };
-    } catch (error) {
-      this.logger.error(`Error resuming job: ${getErrorMessage(error)}`, getErrorStack(error));
-      return { success: false, message: `Error resuming job: ${getErrorMessage(error)}` };
+    const bullJob = await this.jobQueueService.getWorkspaceJob<TestPersonCodingJobData>(workspaceId, 'test-person-coding', jobId);
+    if (!bullJob) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
     }
+
+    if (!bullJob.data.isPaused) {
+      throw new ConflictException(`Job with ID ${jobId} is not paused and cannot be resumed`);
+    }
+
+    const { isPaused, ...restData } = bullJob.data;
+    await bullJob.updateData(restData);
+
+    this.logger.log(`Job ${jobId} has been resumed successfully`);
+    return { success: true, message: `Job ${jobId} has been resumed successfully` };
   }
 
   async restartJob(jobId: string, workspaceId: number): Promise<{ success: boolean; message: string; jobId?: string }> {
+    const bullJob = await this.jobQueueService.getWorkspaceJob<TestPersonCodingJobData>(workspaceId, 'test-person-coding', jobId);
+    if (!bullJob) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
+    }
+
+    const state = await bullJob.getState();
+    if (state !== 'failed') {
+      throw new ConflictException(`Job with ID ${jobId} is not failed and cannot be restarted`);
+    }
+
+    const sourceRevision = bullJob.data.freshnessSourceRevision;
+    if (sourceRevision !== undefined && (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0)) {
+      throw new ConflictException('Der Job kann nicht neu gestartet werden: Die geplante Datenrevision ist ungültig.');
+    }
+
+    const autoCoderRun = bullJob.data.autoCoderRun;
     try {
-      const bullJob = await this.jobQueueService.getWorkspaceJob<TestPersonCodingJobData>(workspaceId, 'test-person-coding', jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
-
-      const state = await bullJob.getState();
-      if (state !== 'failed') {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} is not failed and cannot be restarted`
-        };
-      }
-
-      const autoCoderRun = requireAutoCoderRun(bullJob.data.autoCoderRun);
-
-      const sourceRevision = bullJob.data.freshnessSourceRevision;
-      if (sourceRevision !== undefined && (!Number.isSafeInteger(sourceRevision) || sourceRevision < 0)) {
-        return {
-          success: false,
-          message: 'Der Job kann nicht neu gestartet werden: Die geplante Datenrevision ist ungültig.'
-        };
-      }
-
+      requireAutoCoderRun(autoCoderRun);
       await this.jobQueueService.assertNoDependencyConflicts('test-person-coding', bullJob.data.workspaceId);
       await this.codingFreshnessService.assertAutoCodingRunCanStart(workspaceId, autoCoderRun);
       await this.codingReadinessService.assertAutoCodingCanProcess(workspaceId, {
@@ -110,32 +90,29 @@ export class BullJobManagementService {
         unitIds: bullJob.data.unitIds,
         autoCoderRun
       });
-
-      if (sourceRevision !== undefined && !await this.codingFreshnessService.isRevisionCurrent(workspaceId, sourceRevision)) {
-        return {
-          success: false,
-          message: 'Der Job kann nicht neu gestartet werden, weil sich die Testdaten oder Kodierschemata seit seiner Planung geändert haben. Bitte starten Sie einen neuen Autocoder-Lauf.'
-        };
-      }
-
-      const newJob = await this.jobQueueService.addTestPersonCodingJob({
-        ...bullJob.data,
-        isPaused: false,
-        autoCoderRun
-      });
-
-      await this.jobQueueService.deleteTestPersonCodingJob(jobId, workspaceId);
-
-      this.logger.log(`Job ${jobId} has been restarted as job ${newJob.id}`);
-      return {
-        success: true,
-        message: `Job ${jobId} has been restarted as job ${newJob.id}`,
-        jobId: requireJobId(newJob)
-      };
     } catch (error) {
-      this.logger.error(`Error restarting job: ${getErrorMessage(error)}`, getErrorStack(error));
-      return { success: false, message: `Error restarting job: ${getErrorMessage(error)}` };
+      if (error instanceof BadRequestException) throw new ConflictException(error.message);
+      throw error;
     }
+
+    if (sourceRevision !== undefined && !await this.codingFreshnessService.isRevisionCurrent(workspaceId, sourceRevision)) {
+      throw new ConflictException('Der Job kann nicht neu gestartet werden, weil sich die Testdaten oder Kodierschemata seit seiner Planung geändert haben. Bitte starten Sie einen neuen Autocoder-Lauf.');
+    }
+
+    const newJob = await this.jobQueueService.addTestPersonCodingJob({
+      ...bullJob.data,
+      isPaused: false,
+      autoCoderRun
+    });
+
+    await this.jobQueueService.deleteTestPersonCodingJob(jobId, workspaceId);
+
+    this.logger.log(`Job ${jobId} has been restarted as job ${newJob.id}`);
+    return {
+      success: true,
+      message: `Job ${jobId} has been restarted as job ${newJob.id}`,
+      jobId: requireJobId(newJob)
+    };
   }
 
   mapJobStateToStatus(state: string): 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused' {

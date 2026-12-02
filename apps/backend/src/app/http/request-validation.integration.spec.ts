@@ -56,7 +56,7 @@ describe('HTTP request validation and exception handling', () => {
   const uploadCache = { set: jest.fn() };
   const bundles = { createVariableBundle: jest.fn() };
   const users = { updateUsersAccess: jest.fn() };
-  const testcenter = { getTestgroups: jest.fn() };
+  const testcenter = { getTestgroups: jest.fn(), importWorkspaceFiles: jest.fn() };
   const analysis = { saveAggregationSettings: jest.fn() };
   let logError: jest.SpyInstance;
 
@@ -261,20 +261,46 @@ describe('HTTP request validation and exception handling', () => {
     }
   );
 
-  it('omits Testcenter query credentials from logs when group retrieval fails', async () => {
+  it('accepts typed imports and rejects the former GET and string flags', async () => {
+    const route = 'admin/workspace/47/importWorkspaceFiles';
+    const input = {
+      testCenterWorkspace: 'tc',
+      server: '',
+      url: 'https://example.invalid/a%20b',
+      token: 'test-token',
+      options: { definitions: true },
+      testGroups: [],
+      overwriteFileIds: ['a;b'],
+      importRunId: 'run'
+    };
+    expect((await fetch(`${baseUrl}/api/${route}`)).status).toBe(404);
+    expect((await post(route, { ...input, overwriteExistingLogs: 'false' })).status).toBe(400);
+    expect((await post(route, { ...input, options: { definitions: 'true' } })).status).toBe(400);
+    for (const options of [{ responses: true }, { logs: true }, { definitions: true, logs: true }]) {
+      expect((await post(route, { ...input, options })).status).toBe(400);
+    }
+    expect(testcenter.importWorkspaceFiles).not.toHaveBeenCalled();
+    testcenter.importWorkspaceFiles.mockResolvedValue({ success: false });
+    expect((await post(route, input)).status).toBe(200);
+    expect(testcenter.importWorkspaceFiles).toHaveBeenCalledWith(
+      '47', 'tc', '', input.url, input.token, expect.objectContaining({ definitions: 'true', logs: 'false' }), [], false, ['a;b'], 'run', undefined, 7
+    );
+    expect((await post(route, { ...input, options: { responses: true, logs: true }, testGroups: ['g1'] })).status).toBe(200);
+  });
+
+  it('omits Testcenter credentials from logs when group retrieval fails', async () => {
     const token = 'synthetic-testcenter-token';
     const error = new Error('Testcenter unavailable');
     testcenter.getTestgroups.mockRejectedValue(error);
-    const query = new URLSearchParams({
-      tc_workspace: '1', server: '', url: encodeURIComponent('https://example.invalid'), token
+    const response = await post('admin/workspace/47/importWorkspaceFiles/testGroups', {
+      testCenterWorkspace: '1', server: '', url: 'https://example.invalid', token
     });
-    const response = await fetch(`${baseUrl}/api/admin/workspace/47/importWorkspaceFiles/testGroups?${query}`);
     const body = await response.json();
     expect(response.status).toBe(500);
     expect(body.message).toBe('Internal server error');
     expect(testcenter.getTestgroups).toHaveBeenCalledWith('47', '1', '', 'https://example.invalid', token, undefined);
     expect(logError).toHaveBeenCalledWith(
-      expect.stringContaining(`[${body.requestId}] GET /api/admin/workspace/47/importWorkspaceFiles/testGroups failed with 500`),
+      expect.stringContaining(`[${body.requestId}] POST /api/admin/workspace/47/importWorkspaceFiles/testGroups failed with 500`),
       error.stack
     );
     expect(JSON.stringify(logError.mock.calls)).not.toContain(token);
@@ -293,10 +319,10 @@ describe('HTTP request validation and exception handling', () => {
     expect(analysis.saveAggregationSettings).not.toHaveBeenCalled();
   });
 
-  it('returns 400 for malformed Testcenter URL encoding before calling the service', async () => {
-    const response = await fetch(`${baseUrl}/api/admin/workspace/47/importWorkspaceFiles/testGroups?url=%25`);
+  it('returns 400 for an incomplete Testcenter source before calling the service', async () => {
+    const response = await post('admin/workspace/47/importWorkspaceFiles/testGroups', { url: 'https://example.invalid' });
     expect(response.status).toBe(400);
-    expect((await response.json()).message).toBe('Invalid URL encoding');
+    expect((await response.json()).message).toBe('Invalid request body');
     expect(testcenter.getTestgroups).not.toHaveBeenCalled();
   });
 

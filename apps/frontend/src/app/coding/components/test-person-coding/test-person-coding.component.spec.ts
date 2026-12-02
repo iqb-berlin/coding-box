@@ -97,6 +97,26 @@ describe('TestPersonCodingComponent', () => {
     }
   });
 
+  it('remembers a 404 for the dialog after observing a running job', () => {
+    const jobId = 'freshness-job-1';
+    fixture.componentRef.setInput('initialJobId', jobId);
+    jest.useFakeTimers();
+    try {
+      mockTestPersonCodingService.getJobStatus!
+        .mockReturnValueOnce(of({ status: 'processing', progress: 10 }))
+        .mockReturnValueOnce(of({ error: 'Job missing', notFound: true }));
+      component.startJobStatusPolling(jobId);
+      expect(component.getLastObservedJobStatus(jobId)).toBe('processing');
+
+      jest.advanceTimersByTime(6000);
+      expect(component.getLastObservedJobStatus(jobId)).toBe('not-found');
+      expect(component.activeJobId()).toBeNull();
+      expect(mockTestPersonCodingService.getJobStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('should keep freshness job polling active after a transient status error', () => {
     fixture.componentRef.setInput('initialJobId', 'freshness-job-1');
     jest.useFakeTimers();

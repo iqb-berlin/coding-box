@@ -393,10 +393,7 @@ describe('WorkspaceTestResultsExportController', () => {
       createTicket()
     );
 
-    await expect(controller.cancelExportJob(7, 'job-1')).resolves.toEqual({
-      success: false,
-      message: 'Export job cancellation could not be requested'
-    });
+    await expect(controller.cancelExportJob(7, 'job-1')).rejects.toMatchObject({ status: 500 });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith('job-1', 7);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 7);
     expect(exportArtifacts.deleteArtifacts).not.toHaveBeenCalled();

@@ -666,22 +666,23 @@ describe('CodingStatisticsService', () => {
     });
 
     it('should cancel job successfully', async () => {
-      const mockJob: Partial<Job> = {
-        data: { workspaceId: 1 },
-        getState: jest.fn().mockResolvedValue('waiting')
-      };
-      mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(
-        mockJob as Job
-      );
-      mockJobQueueService.cancelTestPersonCodingJob.mockResolvedValue(true);
+      mockJobQueueService.cancelTestPersonCodingJob.mockResolvedValue(undefined);
 
       const result = await service.cancelJob('job-123', 1);
 
       expect(result.success).toBe(true);
     });
 
+    it('propagates a conflict when the worker claimed the job first', async () => {
+      const conflict = new ConflictException('Job is already active');
+      mockJobQueueService.cancelTestPersonCodingJob.mockRejectedValueOnce(conflict);
+
+      await expect(service.cancelJob('job-123', 1)).rejects.toBe(conflict);
+      expect(mockJobQueueService.cancelTestPersonCodingJob).toHaveBeenCalledWith('job-123', 1);
+    });
+
     it('should delete job successfully', async () => {
-      const mockJob: Partial<Job> = { data: { workspaceId: 1 } };
+      const mockJob: Partial<Job> = { data: { workspaceId: 1 }, getState: jest.fn().mockResolvedValue('completed') };
       mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(
         mockJob as Job
       );
@@ -735,11 +736,9 @@ describe('CodingStatisticsService', () => {
 
       await expect(service.getJobStatus('17', 1)).resolves.toBeNull();
       await expect(service.getCodingStatisticsJobStatus('17', 1)).resolves.toBeNull();
-      await expect(service.cancelJob('17', 1)).resolves.toMatchObject({ success: false });
-      await expect(service.deleteJob('17', 1)).resolves.toMatchObject({ success: false });
+      await expect(service.deleteJob('17', 1)).rejects.toMatchObject({ status: 404 });
       expect(foreignJob.getState).not.toHaveBeenCalled();
       expect(readForeignProgress).not.toHaveBeenCalled();
-      expect(mockJobQueueService.cancelTestPersonCodingJob).not.toHaveBeenCalled();
       expect(mockJobQueueService.deleteTestPersonCodingJob).not.toHaveBeenCalled();
     });
   });
@@ -1108,6 +1107,7 @@ describe('CodingStatisticsService', () => {
       const failure = new Error('Redis unavailable');
       mockJobQueueService.getWorkspaceJob.mockRejectedValue(failure);
       await expect(service.getCodingStatisticsJobStatus('job-123', 1)).rejects.toBe(failure);
+      await expect(service.getJobStatus('job-123', 1)).rejects.toBe(failure);
     });
 
     it('should handle null job result', async () => {

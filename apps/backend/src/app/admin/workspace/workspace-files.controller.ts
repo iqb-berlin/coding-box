@@ -40,6 +40,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { FileDownloadDto } from '../../../../../../api-dto/files/file-download.dto';
+import { workspaceFilePagination } from '../../database/services/workspace/workspace-file-query.service';
 import { WorkspaceFilesService, WorkspaceCoreService } from '../../database/services/workspace';
 import { TestFilesUploadResultDto } from '../../../../../../api-dto/files/test-files-upload-result.dto';
 import { PersonService } from '../../database/services/test-results';
@@ -85,6 +86,13 @@ export class WorkspaceFilesController {
 
   @Get(':workspace_id/files')
   @ApiExtraModels(FilesInListDto)
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', default: 1 } })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Page size, clamped to 1–10000.',
+    schema: { type: 'integer', default: 20 }
+  })
   @ApiTags('admin workspace')
   @ApiBearerAuth()
   @ApiOperation({
@@ -124,8 +132,8 @@ export class WorkspaceFilesController {
   @RequireAccessLevel(3)
   async findFiles(
     @Param('workspace_id') workspace_id: number,
-    @Query('page') page: number = 1,
-    @Query('limit') limit: number = 20,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number = 1,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number = 20,
     @Query('fileType') fileType?: string,
     @Query('fileSize') fileSize?: string,
     @Query('searchText') searchText?: string,
@@ -145,10 +153,10 @@ export class WorkspaceFilesController {
     try {
       const effectiveRegexSearch = regexSearch === true &&
         await this.workspaceSettings.isRegexSearchEnabled(workspace_id);
+      const pagination = workspaceFilePagination(page, limit);
       const [files, total, fileTypes] =
         await this.workspaceFilesService.findFiles(workspace_id, {
-          page,
-          limit,
+          ...pagination,
           fileType,
           fileSize,
           searchText,
@@ -157,8 +165,7 @@ export class WorkspaceFilesController {
       return {
         data: files,
         total,
-        page,
-        limit,
+        ...pagination,
         fileTypes
       };
     } catch (error) {

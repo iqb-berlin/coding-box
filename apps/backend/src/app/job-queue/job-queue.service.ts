@@ -16,6 +16,7 @@ import {
 } from './workspace-result-job-start';
 import { isCancelledExport } from './exceptions/export-job-cancelled.exception';
 import { VariableAnalysisOptions } from '../../../../../api-dto/coding/variable-analysis-options';
+import { cancelPendingCodingJob } from './cancel-pending-coding-job';
 import { overviewProgress, sanitizeJobData } from './job-queue-overview';
 import { ContentPoolJobData, ContentPoolJobResult, validateContentPoolJobData } from '../admin/content-pool/content-pool-job';
 import { requireJobId, withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
@@ -783,45 +784,8 @@ export class JobQueueService {
     return jobs.filter(job => jobMatchesWorkspace(job, workspaceId));
   }
 
-  async cancelTestPersonCodingJob(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, 'test-person-coding', jobId);
-    if (!job) {
-      this.logger.warn(`Job with ID ${jobId} not found`);
-      return false;
-    }
-
-    try {
-      const state = await job.getState();
-
-      if (state === 'waiting' || state === 'prioritized' || state === 'delayed') {
-        await job.remove();
-        this.logger.log(
-          `Job ${jobId} has been cancelled and removed from queue`
-        );
-        return true;
-      }
-
-      if (state === 'active') {
-        await job.updateData({ ...job.data, skipRetries: true });
-        this.logger.log(
-          `Job ${jobId} is active, further retries disabled`
-        );
-        return true;
-      }
-
-      if (state === 'completed' || state === 'failed') {
-        this.logger.log(`Job ${jobId} is already ${state}, no action needed`);
-        return true;
-      }
-
-      // Fallback: try to remove
-      await job.remove();
-      this.logger.log(`Job ${jobId} has been cancelled`);
-      return true;
-    } catch (error) {
-      this.logger.error(`Error cancelling job: ${getErrorMessage(error)}`, getErrorStack(error));
-      return false;
-    }
+  async cancelTestPersonCodingJob(jobId: string, workspaceId: number): Promise<void> {
+    await cancelPendingCodingJob(this.testPersonCodingQueue, jobId, workspaceId);
   }
 
   async deleteTestPersonCodingJob(jobId: string, workspaceId: number): Promise<boolean> {

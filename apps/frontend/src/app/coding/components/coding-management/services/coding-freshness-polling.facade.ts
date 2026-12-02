@@ -72,6 +72,11 @@ export class CodingFreshnessPollingFacade {
     ).subscribe(status => {
       if (!('status' in status)) {
         this.reportError(status.error);
+        if (status.notFound) {
+          this.backend.invalidateCodingStatusCache(workspaceId);
+          this.backend.setFreshnessCodingGuardRunning(workspaceId, jobId, false);
+          this.stop();
+        }
         return;
       }
       this.hasShownError = false;

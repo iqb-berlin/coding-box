@@ -6,13 +6,16 @@ import { CodingFreshnessPollingFacade, FreshnessJobCompletion } from './coding-f
 
 describe('CodingFreshnessPollingFacade', () => {
   let facade: CodingFreshnessPollingFacade;
-  let backend: { getJobStatus: jest.Mock; trackFreshnessCodingGuardUntilComplete: jest.Mock };
+  let backend: { getJobStatus: jest.Mock; trackFreshnessCodingGuardUntilComplete: jest.Mock;
+    invalidateCodingStatusCache: jest.Mock; setFreshnessCodingGuardRunning: jest.Mock };
   let app: { selectedWorkspaceId: number; selectedWorkspaceId$: Subject<number> };
 
   beforeEach(() => {
     jest.useFakeTimers();
     backend = {
       getJobStatus: jest.fn().mockReturnValue(of({ status: 'processing', progress: 25 })),
+      invalidateCodingStatusCache: jest.fn(),
+      setFreshnessCodingGuardRunning: jest.fn(),
       trackFreshnessCodingGuardUntilComplete: jest.fn()
     };
     app = { selectedWorkspaceId: 1, selectedWorkspaceId$: new Subject<number>() };
@@ -110,6 +113,15 @@ describe('CodingFreshnessPollingFacade', () => {
     jest.advanceTimersByTime(8000);
     expect(errors).toEqual(['Unavailable', 'Unavailable again']);
     expect(facade.isPolling()).toBe(true);
+  });
+
+  it('releases an absent job and stops view polling', () => {
+    backend.getJobStatus.mockReturnValue(of({ error: 'Job not found', notFound: true }));
+    facade.start('missing', 1);
+    jest.advanceTimersByTime(6000);
+    expect(backend.getJobStatus).toHaveBeenCalledTimes(1);
+    expect(backend.setFreshnessCodingGuardRunning).toHaveBeenCalledWith(1, 'missing', false);
+    expect(facade.isPolling()).toBe(false);
   });
 
   it('keeps polling after an observable error', () => {

@@ -1,5 +1,5 @@
 import {
-  BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, Logger, NotFoundException, Param, Post, Req, Res, UseGuards, ParseIntPipe
+  BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, InternalServerErrorException, Logger, NotFoundException, Param, Post, Req, Res, UseGuards, ParseIntPipe
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, Queue } from 'bullmq';
@@ -19,6 +19,7 @@ import { WORKSPACE_SQLITE_RETENTION_MS } from '../database/database-export-reten
 import { isTestDataCsvExport, requireJobId, withQueueJobId } from '../../job-queue/job-queue.util';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { ValidatedBody } from '../../http/validated-body.decorator';
+import { httpErrorSchema } from '../../http/http-error.schema';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { WorkspaceGuard } from './workspace.guard';
@@ -602,6 +603,10 @@ export class WorkspaceTestResultsExportController {
   }
 
   @Post(':workspace_id/results/export/jobs/:jobId/cancel')
+  @HttpCode(200)
+  @ApiResponse({ status: 404, description: 'Export job not found in this workspace.', schema: httpErrorSchema })
+  @ApiResponse({ status: 409, description: 'The export job has already finished.', schema: httpErrorSchema })
+  @ApiResponse({ status: 500, description: 'Cancellation could not be processed.', schema: httpErrorSchema })
   @ApiOperation({
     summary: 'Cancel export job',
     description: 'Cancels an active or queued test results/logs export job'
@@ -613,7 +618,8 @@ export class WorkspaceTestResultsExportController {
   })
   @ApiParam({ name: 'jobId', type: String, description: 'ID of the job' })
   @ApiOkResponse({
-    description: 'Job cancellation requested successfully.'
+    description: 'Job cancellation requested successfully.',
+    schema: { type: 'object', required: ['success', 'message'], properties: { success: { type: 'boolean' }, message: { type: 'string' } } }
   })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
@@ -623,23 +629,19 @@ export class WorkspaceTestResultsExportController {
     @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
     const job = await this.jobQueueService.getExportJob(jobId);
-    if (!job) {
-      return { success: false, message: 'Export job not found' };
-    }
-
-    if (
+    if (!job ||
       job.data.workspaceId !== Number(workspace_id) ||
       !isTestDataCsvExport(job.data.exportType)
     ) {
-      throw new BadRequestException('Invalid export job for this workspace.');
+      throw new NotFoundException('Export job not found');
     }
 
     const state = await job.getState();
     if (state === 'completed') {
-      return { success: false, message: 'Job already completed' };
+      throw new ConflictException('Job already completed');
     }
     if (state === 'failed' && !job.data.isCancelled) {
-      return { success: false, message: 'Job already failed' };
+      throw new ConflictException('Job already failed');
     }
 
     const marked = await this.jobQueueService.markExportJobCancelled(jobId, workspace_id);
@@ -653,14 +655,11 @@ export class WorkspaceTestResultsExportController {
           message: 'Export job cancellation requested'
         };
       }
-      return { success: false, message: 'Job already completed' };
+      throw new ConflictException('Job already completed');
     }
 
     if (!marked && !cancelled) {
-      return {
-        success: false,
-        message: 'Export job cancellation could not be requested'
-      };
+      throw new InternalServerErrorException('Export job cancellation could not be requested');
     }
 
     return {
