@@ -1,3 +1,5 @@
+import type { Interception } from 'cypress/types/net-stubbing';
+
 describe('Filtered coding version reset', () => {
   let unexpectedRequests: string[];
 
@@ -21,6 +23,7 @@ describe('Filtered coding version reset', () => {
     cy.intercept('GET', '**/api/admin/workspace/5/coding/statistics?*', {
       body: { totalResponses: 2, statusCounts: { CODING_COMPLETE: 2 } }
     }).as('statistics');
+    cy.intercept('GET', '**/coding/reset-version/units', { body: ['DHB003', 'MGV090'] }).as('units');
     cy.intercept('POST', '**/api/admin/workspace/5/coding/reset-version/preview', { body: { jobId: 'preview-1' } }).as('preview');
     cy.intercept('GET', '**/api/admin/workspace/5/coding/reset-version/preview/preview-1', { body: {
       status: 'completed', result: { status: 'valid', unknownUnits: [], unknownVariables: [], affectedResponseCount: 1,
@@ -114,7 +117,9 @@ describe('Filtered coding version reset', () => {
 
     cy.get('@dialog').contains('mat-radio-button', 'Gefilterter Reset').click();
     cy.get('@dialog').find('.confirm-button').should('be.disabled');
-    fillFilter('unit', ' DHB003; DHB003');
+    cy.get('@dialog').find('input[placeholder="Unit suchen"]').type('hb0');
+    cy.wait('@units');
+    cy.get('mat-option').should('have.length', 1).contains('DHB003').click();
     checkScope();
     cy.get('@dialog').find('.scope-summary').should('be.visible').and('contain.text', 'Units: DHB003')
       .and('contain.text', 'alle Variablen der betroffenen Units');
@@ -246,6 +251,27 @@ describe('Filtered coding version reset', () => {
     cy.get('@dialog').find('.confirm-button').should('be.disabled');
     cy.get('@dialog').find('.confirmation-count').should('contain.text', 'Bereich prüfen');
     cy.get('@preview.all').should('have.length', 1);
+  });
+
+  it('starts a new global check while the selected unit is still being checked', () => {
+    cy.intercept('POST', '**/coding/reset-version/preview', req => {
+      req.reply({ jobId: req.body.unitFilters.length ? 'first' : 'preview-1' });
+    }).as('startCheck');
+    cy.intercept('GET', '**/coding/reset-version/preview/first', { body: { status: 'processing' } }).as('processing');
+    cy.get('@dialog').contains('mat-radio-button', 'Gefilterter Reset').click();
+    fillFilter('unit', 'MGV090');
+    cy.get('@dialog').find('.check-scope-button').click();
+    cy.wait('@processing');
+    cy.get('@dialog').contains('mat-radio-button', 'Globaler Reset').click();
+    cy.get('@dialog').find('.check-scope-button').click();
+    cy.get('@dialog').find('.confirm-button').should('be.enabled');
+    cy.get<Interception[]>('@startCheck.all').should(requests => {
+      const [first, second] = requests.map(entry => entry.request.body);
+      expect(first.unitFilters).to.deep.equal(['MGV090']);
+      expect(second.unitFilters).to.deep.equal([]);
+      expect(second.dialog.id).to.equal(first.dialog.id);
+      expect(second.dialog.sequence).to.be.greaterThan(first.dialog.sequence);
+    });
   });
 
   it('completes a preview when status responses take longer than the polling interval', () => {

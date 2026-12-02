@@ -134,10 +134,43 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
       const job = await service.addResetCodingPreviewJob({ workspaceId: 7, scope });
       await expect(job.waitUntilFinished(previewEvents, 5_000)).resolves.toMatchObject({ affectedResponseCount: 123 });
       expect(await previewQueue.getGlobalConcurrency()).toBe(1);
-      expect(previewRun).toHaveBeenCalledWith(7, scope);
+      expect(previewRun).toHaveBeenCalledWith(7, scope, expect.any(Function));
       await expect(service.getWorkspaceJob(8, 'coding-reset-preview', requireJobId(job))).resolves.toBeNull();
     } finally {
       await previewEvents.close();
+    }
+  });
+
+  it('signals an active preview and runs the replacement through the same worker', async () => {
+    const eventsForPreview = new QueueEvents('coding-reset-preview', options);
+    await eventsForPreview.waitUntilReady();
+    let started!: () => void;
+    const processing = new Promise<void>(resolve => { started = resolve; });
+    previewRun.mockImplementationOnce(async (_workspaceId, _scope, superseded: () => Promise<boolean>) => {
+      started();
+      for (let attempt = 0; attempt < 100; attempt++) {
+        if (await superseded()) throw new Error('Superseded preview');
+        await new Promise(resolve => { setTimeout(resolve, 20); });
+      }
+      throw new Error('Preview was never superseded');
+    });
+    try {
+      const data = {
+        workspaceId: 7,
+        requestedByUserId: 'admin',
+        dialog: { id: 'tab', sequence: 1 },
+        scope: { version: 'v1' as const, unitFilters: ['MGV090'], variableFilters: [] }
+      };
+      const first = await service.addResetCodingPreviewJob(data);
+      await processing;
+      const stopped = expect(first.waitUntilFinished(eventsForPreview, 5000)).rejects.toThrow('Superseded preview');
+      const replacement = await service.addResetCodingPreviewJob({
+        ...data, dialog: { id: 'tab', sequence: 2 }, scope: { ...data.scope, unitFilters: [] }
+      });
+      await stopped;
+      await expect(replacement.waitUntilFinished(eventsForPreview, 5000)).resolves.toMatchObject({ affectedResponseCount: 123 });
+    } finally {
+      await eventsForPreview.close();
     }
   });
 

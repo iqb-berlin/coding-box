@@ -19,6 +19,7 @@ const createJob = (
 });
 
 const createQueue = (job = createJob()) => ({
+  remove: jest.fn().mockResolvedValue(0),
   setGlobalConcurrency: jest.fn().mockResolvedValue(1),
   add: jest.fn().mockImplementation(async (_name, data) => ({ ...job, data })),
   getJob: jest.fn().mockResolvedValue(job),
@@ -71,8 +72,35 @@ describe('JobQueueService', () => {
     queues[13].getJobs.mockResolvedValue([createJob(data)]);
     await expect(service.addResetCodingPreviewJob(data)).resolves.toHaveProperty('id', 'job-1');
     expect(queues[13].add).not.toHaveBeenCalled();
-    await expect(service.addResetCodingPreviewJob({ ...data, scope: { ...data.scope, unitFilters: ['other'] } }))
+    const active = createJob(data, 'active');
+    queues[13].getJobs.mockResolvedValue([active]);
+    await service.addResetCodingPreviewJob({ ...data, scope: { ...data.scope, unitFilters: ['other'] } });
+    expect(active.updateData).toHaveBeenCalledWith({ ...data, superseded: true });
+  });
+
+  it('replaces only an older check from the same user, workspace and dialog', async () => {
+    const data = {
+      workspaceId: 7,
+      requestedByUserId: 'admin',
+      dialog: { id: 'tab', sequence: 2 },
+      scope: { version: 'v1' as const, unitFilters: [], variableFilters: [] }
+    };
+    const previous = createJob({
+      ...data, dialog: { id: 'tab', sequence: 1 }, scope: { ...data.scope, unitFilters: ['MGV090'] }
+    });
+    const others = [
+      { workspaceId: 8 }, { requestedByUserId: 'another-admin' }, { dialog: { id: 'other-tab', sequence: 1 } }
+    ].map((change, i) => ({ ...createJob({ ...previous.data, ...change }), id: `other-${i}` }));
+    queues[13].getJobs.mockResolvedValue([...others, previous]);
+    queues[13].remove.mockResolvedValue(1);
+    await service.addResetCodingPreviewJob(data);
+    expect(queues[13].remove.mock.calls).toEqual([[previous.id]]);
+    expect(previous.updateData).not.toHaveBeenCalled();
+
+    queues[13].getJobs.mockResolvedValue([createJob(data)]);
+    await expect(service.addResetCodingPreviewJob({ ...data, dialog: { id: 'tab', sequence: 1 } }))
       .rejects.toBeInstanceOf(ConflictException);
+    expect(queues[13].add).toHaveBeenCalledTimes(1);
   });
 
   it('snapshots jobs from every state and resolves legacy validation-task ownership before deletion', async () => {
@@ -488,6 +516,22 @@ describe('JobQueueService', () => {
     expect(await service.getAllWorkspaceJobs(1)).toEqual([
       expect.objectContaining({ status: 'active', progress: 41, data: expect.objectContaining({ progressMessage: 'Writing CSV' }) }),
       expect.objectContaining({ status: 'cancelled' })
+    ]);
+  });
+
+  it('shows an interrupted preview as cancelled and retains genuine preview errors', async () => {
+    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    const failedReason = 'canceling statement due to user request';
+    queues[13].getJobs.mockResolvedValue([
+      { ...createJob({ workspaceId: 1, superseded: true }, 'failed'), failedReason },
+      { ...createJob({ workspaceId: 1 }, 'failed'), failedReason: 'statement timeout' },
+      createJob({ workspaceId: 1, superseded: true }, 'active')
+    ]);
+
+    expect(await service.getAllWorkspaceJobs(1)).toMatchObject([
+      { status: 'cancelled', failedReason: undefined },
+      { status: 'failed', failedReason: 'statement timeout' },
+      { status: 'active', failedReason: undefined }
     ]);
   });
 

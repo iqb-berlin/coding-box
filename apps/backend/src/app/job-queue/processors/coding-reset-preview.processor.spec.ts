@@ -11,7 +11,7 @@ describe('CodingResetPreviewProcessor', () => {
     const job = { data: { workspaceId: 5, scope }, updateProgress: jest.fn() };
     await expect(processor.processWorkspaceJob(job as unknown as Job<ResetCodingPreviewJobData>))
       .resolves.toMatchObject({ affectedResponseCount: 123 });
-    expect(preview).toHaveBeenCalledWith(5, scope);
+    expect(preview).toHaveBeenCalledWith(5, scope, expect.any(Function));
     expect(job.updateProgress.mock.calls).toEqual([[0], [100]]);
   });
 });

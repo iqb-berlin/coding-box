@@ -716,13 +716,14 @@ describe('CodingFreshnessService', () => {
       createQueryBuilder: jest.fn().mockReturnValue(unitQb)
     } as unknown as EntityManager;
 
-    await service.clearVersionsAfterReset(1, ['v2'], ['UNIT_A'], ['VAR_A'], { unitIds: [10, 10, 0], manager });
+    await service.clearVersionsAfterReset(1, ['v2'], ['MGV090 '], ['VAR_A'], { unitIds: [10, 10, 0], manager });
 
     expect(manager.getRepository).toHaveBeenCalledWith(CodingUnitFreshness);
     expect(deleteQb.where).toHaveBeenCalledWith('workspace_id = :workspaceId', { workspaceId: 1 });
     expect(deleteQb.andWhere).toHaveBeenCalledWith('version IN (:...versions)', { versions: ['v2'] });
     expect(deleteQb.andWhere).toHaveBeenCalledWith('unit_id IN (:...resetUnitIds)', { resetUnitIds: [10] });
     expect(deleteQb.andWhere).toHaveBeenCalledWith('unit_id IN (:...unitIds)', { unitIds: [10, 20] });
+    expect(unitQb.andWhere).toHaveBeenCalledWith('unit.name IN (:...unitNames)', { unitNames: ['MGV090 '] });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(freshnessRepository.createQueryBuilder).not.toHaveBeenCalled();
     expect(connection.createQueryBuilder).not.toHaveBeenCalled();
@@ -820,14 +821,14 @@ describe('CodingFreshnessService', () => {
     const sourceUnitIds = await service.markExistingAutoCodingVersionsPendingAfterResetScope(
       1,
       ['v1', 'v2', 'v3'],
-      ['UNIT_A'],
+      ['MGV090 '],
       ['VAR_A']
     );
 
     expect(sourceUnitIds).toEqual([10]);
     expect(scopeQb.andWhere).toHaveBeenCalledWith(
       'unit.name IN (:...unitNames)',
-      { unitNames: ['UNIT_A'] }
+      { unitNames: ['MGV090 '] }
     );
     expect(scopeQb.andWhere).toHaveBeenCalledWith(
       'response.variableid IN (:...variableIds)',
@@ -1046,18 +1047,18 @@ describe('CodingFreshnessService', () => {
       'RESET',
       'stale_source',
       {
-        unitNames: ['UNIT_A', 'UNIT_A', ''],
+        unitNames: ['MGV090 ', 'MGV090 ', ''],
         variableIds: ['VAR_1']
       }
     );
 
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining('cju.unit_name = ANY($4::text[])'),
-      [1, 'stale_source', 'RESET', ['UNIT_A'], ['VAR_1']]
+      [1, 'stale_source', 'RESET', ['MGV090 '], ['VAR_1']]
     );
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining('cju.variable_id = ANY($5::text[])'),
-      [1, 'stale_source', 'RESET', ['UNIT_A'], ['VAR_1']]
+      [1, 'stale_source', 'RESET', ['MGV090 '], ['VAR_1']]
     );
   });
 

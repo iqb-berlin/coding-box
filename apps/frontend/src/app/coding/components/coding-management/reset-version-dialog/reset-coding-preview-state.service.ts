@@ -4,6 +4,7 @@ import {
 import {
   exhaustMap, Subscription, switchMap, takeWhile, timeout, timer
 } from 'rxjs';
+import { v4 as uuid } from 'uuid';
 import { CodingVersionService } from '../../../services/coding-version.service';
 import { ResetCodingPreviewResult, ResetCodingScope } from '../../../../../../../../api-dto/coding/reset-coding-preview.dto';
 
@@ -13,6 +14,8 @@ const REQUEST_TIMEOUT_MS = 30_000;
 export class ResetCodingPreviewState implements OnDestroy {
   private readonly backend = inject(CodingVersionService);
   private subscription?: Subscription;
+  private readonly dialogId = uuid();
+  private sequence = 0;
   private scopeKey = '';
   private workspaceId = 0;
   private scope: ResetCodingScope | null = null;
@@ -45,7 +48,8 @@ export class ResetCodingPreviewState implements OnDestroy {
     this.failed.set(false);
     this.result.set(null);
     const workspaceId = this.workspaceId;
-    this.subscription = this.backend.previewReset(workspaceId, this.scope).pipe(
+    this.sequence += 1;
+    this.subscription = this.backend.previewReset(workspaceId, this.scope, { id: this.dialogId, sequence: this.sequence }).pipe(
       timeout(REQUEST_TIMEOUT_MS),
       switchMap(({ jobId }) => timer(0, 1500).pipe(
         exhaustMap(() => this.backend.getResetPreview(workspaceId, jobId).pipe(timeout(REQUEST_TIMEOUT_MS))),
