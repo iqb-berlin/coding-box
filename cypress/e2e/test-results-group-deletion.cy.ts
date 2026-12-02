@@ -63,6 +63,21 @@ describe('test-result group deletion over multiple pages', () => {
     cy.wait('@overview');
     cy.wait('@persons').its('request.query.page').should('equal', '1');
     cy.get('.persons-table mat-row').should('have.length', 50);
+    cy.intercept({ method: 'POST', url: '**/api/admin/workspace/5/test-results/delete-preview', times: 1 }, {
+      statusCode: 500, body: { message: 'Internal server error' }
+    }).as('failedPreview');
+    cy.contains('button', 'Alle Personen des Arbeitsbereichs löschen').click();
+    cy.wait('@failedPreview');
+    cy.get('.delete-progress-container').scrollIntoView().should('be.visible')
+      .and('contain.text', 'Die Löschvorschau konnte nicht berechnet werden.');
+    cy.contains('Backend nicht verfügbar').should('not.exist');
+    cy.get('coding-box-test-results-delete-preview-dialog').should('not.exist');
+    cy.contains('button', 'Neue Löschvorschau').click();
+    cy.wait('@preview').its('request.body.scope').should('equal', 'filteredPersons');
+    cy.contains('button', 'Löschung starten').should('be.disabled');
+    cy.contains('button', 'Abbrechen').click();
+    cy.get('@delete.all').should('have.length', 0);
+
     cy.get('.persons-table mat-header-cell input[type=checkbox]').check({ force: true }).should('be.checked');
     cy.contains('button', 'Gruppen der Auswahl löschen').click();
     cy.wait('@preview').its('request.body').should('deep.equal', { scope: 'groups', groups: ['G1'] });

@@ -357,7 +357,7 @@ export class TestResultService {
       .post<TestResultsDeletePreviewDto>(
         `${this.serverUrl}admin/workspace/${workspaceId}/test-results/delete-preview`,
         request,
-        {}
+        { context: suppressGlobalHttpErrorContext() }
       )
       .pipe(
         catchError(() => of(null))

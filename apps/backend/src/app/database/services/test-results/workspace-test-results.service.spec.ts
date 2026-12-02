@@ -272,7 +272,7 @@ describe('WorkspaceTestResultsService', () => {
         expect(target.limit).not.toHaveBeenCalled();
         expect(result.scope).toBe(scope);
         const countQueries = (dataSource.createQueryBuilder as jest.Mock).mock.results;
-        expect(countQueries[0].value.where).toHaveBeenCalledWith('person.id IN (:...ids)', { ids });
+        expect(countQueries[0].value.where).toHaveBeenCalledWith('person.id = ANY(:ids)', { ids });
         if (scope === 'filteredGroups') {
           expect(matching.andWhere).toHaveBeenCalledWith(
             expect.stringContaining('matchingPerson.code ILIKE :searchText'), { searchText: '%needle%' }
