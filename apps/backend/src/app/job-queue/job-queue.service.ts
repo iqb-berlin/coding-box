@@ -993,7 +993,7 @@ export class JobQueueService {
   // --- Reset Coding Version Queue Methods ---
 
   async addResetCodingPreviewJob(data: ResetCodingPreviewJobData): Promise<Job<ResetCodingPreviewJobData>> {
-    return addCodingResetPreviewJob(this.resetPreviewQueue, data);
+    return addCodingResetPreviewJob(this.resetPreviewQueue, data, this.database);
   }
 
   async addResetCodingVersionJob(

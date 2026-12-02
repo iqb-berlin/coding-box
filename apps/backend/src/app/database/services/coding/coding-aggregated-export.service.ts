@@ -433,7 +433,7 @@ export class CodingAggregatedExportService {
           }
         }
 
-        if (includeReplayUrl && (req || serverUrl)) {
+        if (includeReplayUrl) {
           let replayUrl = '';
           for (const vKey of variables) {
             if (modalValues.has(vKey)) {

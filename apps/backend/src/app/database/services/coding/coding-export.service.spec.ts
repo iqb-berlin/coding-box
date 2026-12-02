@@ -1927,7 +1927,7 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     expect(userRepository.findBy).toHaveBeenCalledTimes(1);
   });
 
-  it('scopes variable export helper queries to the current workspace', async () => {
+  it('exports workspace-scoped variable results with replay links using only the frontend URL', async () => {
     const createQueryBuilder = (rawRows: unknown[] = []) => {
       const qb = {
         innerJoin: jest.fn().mockReturnThis(),
@@ -1997,26 +1997,40 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       codingJobUnitRepository as unknown as Repository<CodingJobUnit>,
       { find: jest.fn() } as unknown as Repository<CoderTrainingDiscussionResult>,
       { findBy: jest.fn() } as unknown as Repository<User>,
-      {} as CodingListService,
+      { getVariablePageMap: jest.fn().mockResolvedValue(new Map([['VAR', '3']])) } as unknown as CodingListService,
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    await service.exportCodingResultsByVariable(
-      7,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      '',
-      undefined,
-      false,
-      undefined,
-      undefined,
-      [5]
-    );
+    const previousUrl = process.env.FRONTEND_URL;
+    try {
+      process.env.FRONTEND_URL = 'https://coding.example.test';
+      const buffer = await service.exportCodingResultsByVariable(
+        7,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        '',
+        undefined,
+        false,
+        undefined,
+        undefined,
+        [5]
+      );
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+      const sheet = workbook.worksheets[0];
+      const replayColumn = (sheet.getRow(1).values as unknown[]).indexOf('Replay URL');
+      expect(sheet.getRow(2).getCell(replayColumn).value).toBe(
+        'https://coding.example.test/#/replay/login-a@code-a@group-a@BOOKLET-A/UNIT/3/VAR?workspaceId=7'
+      );
+    } finally {
+      if (previousUrl === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = previousUrl;
+    }
 
     expect(personIdsQuery.innerJoin).toHaveBeenCalledWith('booklet.bookletinfo', 'bookletinfo');
     expect(personIdsQuery.andWhere).toHaveBeenCalledWith('person.workspace_id = :workspaceId', { workspaceId: 7 });

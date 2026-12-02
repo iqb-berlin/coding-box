@@ -78,6 +78,7 @@ describe('CodingManagementService', () => {
     } as unknown as jest.Mocked<ResponseService>;
 
     appServiceMock = {
+      serverUrl: '/api/',
       selectedWorkspaceId: 1
     } as unknown as jest.Mocked<AppService>;
 
@@ -501,6 +502,28 @@ describe('CodingManagementService', () => {
         await service.downloadCodingResults(version, 'csv', 7, false);
         expect(exportServiceMock.prepareResultsCsvDownload).toHaveBeenCalledWith(1, 'saved');
         expect(exportServiceMock.downloadExportFile).not.toHaveBeenCalled();
+        expect(click).toHaveBeenCalled();
+      } finally {
+        click.mockRestore();
+        if (original) Object.defineProperty(window, 'isSecureContext', original);
+        else Reflect.deleteProperty(window, 'isSecureContext');
+      }
+    });
+
+    it('downloads the CSV as a blob when a proxy rewrites the API prefix', async () => {
+      Object.defineProperty(appServiceMock, 'serverUrl', { value: '/box/api/' });
+      const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+      Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+      const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      try {
+        exportServiceMock.startExportJob.mockReturnValue(of({ jobId: 'saved', message: 'started' }));
+        exportServiceMock.getExportJobStatus.mockReturnValue(of({ status: 'completed', progress: 100 }) as never);
+        exportServiceMock.downloadExportFile.mockReturnValue(of(new Blob(['csv'])));
+        global.URL.createObjectURL = jest.fn(() => 'blob:csv');
+        global.URL.revokeObjectURL = jest.fn();
+        await service.downloadCodingResults('v1', 'csv', 7, false);
+        expect(exportServiceMock.downloadExportFile).toHaveBeenCalledWith(1, 'saved');
+        expect(exportServiceMock.prepareResultsCsvDownload).not.toHaveBeenCalled();
         expect(click).toHaveBeenCalled();
       } finally {
         click.mockRestore();

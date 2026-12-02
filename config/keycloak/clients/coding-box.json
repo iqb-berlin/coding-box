@@ -4,16 +4,17 @@
   "description": "",
   "rootUrl": "",
   "adminUrl": "",
-  "baseUrl": "",
+  "baseUrl": "http://localhost:4200/",
   "surrogateAuthRequired": false,
   "enabled": true,
   "alwaysDisplayInConsole": false,
   "clientAuthenticatorType": "client-secret",
   "redirectUris": [
-    "*"
+    "http://localhost:3333/api/auth/callback",
+    "http://localhost:4200/"
   ],
   "webOrigins": [
-    "*"
+    "http://localhost:4200"
   ],
   "notBefore": 0,
   "bearerOnly": false,

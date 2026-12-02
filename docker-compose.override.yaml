@@ -30,6 +30,8 @@ services:
     ports:
       - "8080:8080"
     environment:
+      CODING_BOX_CALLBACK_URL: http:${OAUTH2_REDIRECT_URL}
+      CODING_BOX_WEB_ORIGIN: http://${SERVER_NAME}:${HTTP_PORT}
       KC_HOSTNAME: ${SERVER_NAME}
       KC_HTTP_ENABLED: 'true'
       KC_HOSTNAME_STRICT_HTTPS: 'false'

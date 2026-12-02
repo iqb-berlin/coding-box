@@ -134,12 +134,9 @@ describe('CodebookGenerationService', () => {
         id: 2,
         file_id: 'UNIT-B.VOCS',
         filename: 'unit-b.vocs',
-        data: JSON.stringify({
-          version: '3.0',
-          variableCodings: [
-            { id: 'VAR_C', sourceType: 'BASE', codes: [] }
-          ]
-        }),
+        data: JSON.stringify([
+          { id: 'VAR_C', sourceType: 'BASE', codes: [] }
+        ]),
         structured_data: null
       }
     ]);

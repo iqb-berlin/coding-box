@@ -65,6 +65,13 @@ describe('Kodierbox adapter to shared CodebookGenerator', () => {
     expect(paragraphs).toEqual(expected);
   });
 
+  it('exports historical array-form VOCS with the same variables as the object form', async () => {
+    const historical = { ...unit, scheme: JSON.stringify(JSON.parse(unit.scheme).variableCodings) };
+    const [legacy, current] = await Promise.all([historical, unit].map(input => CodebookGenerator.generateCodebook([input], options, [])));
+    expect(JSON.parse(legacy.toString())[0].variables.length).toBeGreaterThan(0);
+    expect(legacy).toEqual(current);
+  });
+
   it('keeps the training scope before applying shared manual code filtering', async () => {
     const buffer = await CodebookGenerator.generateCodebook([unit], { ...options, trainingRequirement: 'required' }, []);
     const [result] = JSON.parse(buffer.toString());

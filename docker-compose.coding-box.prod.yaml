@@ -28,6 +28,7 @@ services:
         condition: service_healthy
     environment:
       APP_ROLE: api
+      FRONTEND_URL: ${FRONTEND_URL:-https://${SERVER_NAME}}
       PUBLIC_IMPRINT_URL: ${PUBLIC_IMPRINT_URL:-}
       # API ingress passes through one proxy; the API has no public host port.
       HTTP_TRUSTED_PROXIES: ${HTTP_TRUSTED_PROXIES:-1}
@@ -63,6 +64,7 @@ services:
         condition: service_healthy
     environment:
       APP_ROLE: export-worker
+      FRONTEND_URL: ${FRONTEND_URL:-https://${SERVER_NAME}}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       REDIS_PREFIX: ${REDIS_PREFIX:-coding-box}
@@ -88,6 +90,8 @@ services:
     restart: always
 
   frontend:
+    environment:
+      BACKEND_URL: ${BACKEND_URL:-/api/}
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.frontend.entrypoints=websecure"

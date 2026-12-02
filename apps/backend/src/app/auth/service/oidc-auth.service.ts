@@ -8,6 +8,8 @@ import { AuthFailureException } from '../auth-failure.exception';
 import { AuthErrorCode } from '../../../../../../api-dto/auth-error-dto';
 import { isHttpEndpoint, logAuthProviderFailure } from '../auth-provider-errors';
 
+import { OidcRoleClaims } from '../oidc-admin-role';
+
 export interface OidcConfiguration {
   issuer: string;
   account_endpoint: string;
@@ -27,22 +29,19 @@ export interface OidcTokenResponse {
   id_token?: string;
 }
 
-export interface OidcUserInfo {
+export interface OidcUserInfo extends OidcRoleClaims {
   sub: string;
   preferred_username: string;
   given_name?: string;
   family_name?: string;
   email?: string;
-  realm_access?: {
-    roles: string[];
-  };
 }
 
 @Injectable()
 export class OidcAuthService {
   private readonly logger = new Logger(OidcAuthService.name);
   private readonly oidcConfiguration: OidcConfiguration;
-  private readonly oAuth2ClientId: string;
+  readonly oAuth2ClientId: string;
   private readonly oAuth2ClientSecret?: string;
   private readonly pkceTtlSeconds = 5 * 60;
   private readonly tokenExchangeTtlSeconds = 60;

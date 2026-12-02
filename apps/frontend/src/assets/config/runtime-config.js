@@ -1,3 +1,1 @@
-window.RUNTIME_CONFIG = {
-  backendUrl: 'api/'
-};
+window.RUNTIME_CONFIG = { backendUrl: '/api/' };

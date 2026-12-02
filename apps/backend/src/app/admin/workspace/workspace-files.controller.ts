@@ -73,7 +73,6 @@ function readZipFileTypes(fileTypes?: string[]): string[] {
 @Controller('admin/workspace')
 export class WorkspaceFilesController {
   private readonly logger = new Logger(WorkspaceFilesController.name);
-  private readonly zipDownload = new WorkspaceZipDownload();
 
   constructor(
     private readonly workspaceFilesService: WorkspaceFilesService,
@@ -81,7 +80,8 @@ export class WorkspaceFilesController {
     private readonly personService: PersonService,
     private readonly codingStatisticsService: CodingStatisticsService,
     private readonly codingValidationService: CodingValidationService,
-    private readonly workspaceSettings: WorkspaceSettingsService
+    private readonly workspaceSettings: WorkspaceSettingsService,
+    private readonly zipDownload: WorkspaceZipDownload
   ) { }
 
   @Get(':workspace_id/files')

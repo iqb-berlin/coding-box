@@ -15,7 +15,7 @@ describe('DatabaseExportService', () => {
   let http: HttpTestingController;
   let snackBar: { open: jest.Mock };
   let app: { selectedWorkspaceId: number; selectedWorkspaceId$: Subject<number> };
-  const baseUrl = 'http://test/api/admin/database/export/sqlite';
+  const baseUrl = '/api/admin/database/export/sqlite';
 
   beforeEach(() => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
@@ -25,7 +25,7 @@ describe('DatabaseExportService', () => {
       imports: [TranslateModule.forRoot()],
       providers: [
         DatabaseExportService, provideHttpClient(), provideHttpClientTesting(),
-        { provide: SERVER_URL, useValue: 'http://test/api/' },
+        { provide: SERVER_URL, useValue: '/api/' },
         { provide: AppService, useValue: app },
         { provide: MatSnackBar, useValue: snackBar }
       ]
@@ -96,7 +96,7 @@ describe('DatabaseExportService', () => {
   });
 
   it('restores the workspace artifact and retries a download without creating a job', () => {
-    const url = 'http://test/api/admin/workspace/5/export/sqlite';
+    const url = '/api/admin/workspace/5/export/sqlite';
     const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
     Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
     try {
@@ -117,7 +117,7 @@ describe('DatabaseExportService', () => {
   });
 
   it('waits for discovery and follows the existing export through completion', async () => {
-    const url = 'http://test/api/admin/workspace/5/export/sqlite';
+    const url = '/api/admin/workspace/5/export/sqlite';
     service.restoreWorkspace(5);
     const discovery = http.expectOne(`${url}/available`);
     expect(service.canStart()).toBe(false);
@@ -134,7 +134,7 @@ describe('DatabaseExportService', () => {
 
   it('releases the start button after discovery fails', () => {
     service.restoreWorkspace(5);
-    http.expectOne('http://test/api/admin/workspace/5/export/sqlite/available').flush(null, { status: 503, statusText: 'Unavailable' });
+    http.expectOne('/api/admin/workspace/5/export/sqlite/available').flush(null, { status: 503, statusText: 'Unavailable' });
     expect(service.canStart()).toBe(true);
   });
 
@@ -189,7 +189,7 @@ describe('DatabaseExportService', () => {
     service.start({ kind: 'system' });
     service.start({ kind: 'workspace', workspaceId: 5 });
     http.expectOne(`${baseUrl}/job`);
-    http.expectNone('http://test/api/admin/workspace/5/export/sqlite/job');
+    http.expectNone('/api/admin/workspace/5/export/sqlite/job');
   });
 
   it('uses the active language for the fallback message and close action', async () => {
@@ -204,7 +204,7 @@ describe('DatabaseExportService', () => {
 
   it('cancels a workspace request immediately when the workspace changes, including A to B to A', () => {
     service.start({ kind: 'workspace', workspaceId: 5 });
-    const start = http.expectOne('http://test/api/admin/workspace/5/export/sqlite/job');
+    const start = http.expectOne('/api/admin/workspace/5/export/sqlite/job');
     app.selectedWorkspaceId = 6;
     app.selectedWorkspaceId$.next(6);
     app.selectedWorkspaceId = 5;
@@ -243,7 +243,7 @@ describe('DatabaseExportService', () => {
     service.start({ kind: 'system' });
     scoped.start({ kind: 'workspace', workspaceId: 5 });
     const system = http.expectOne(`${baseUrl}/job`);
-    const workspace = http.expectOne('http://test/api/admin/workspace/5/export/sqlite/job');
+    const workspace = http.expectOne('/api/admin/workspace/5/export/sqlite/job');
     injector.destroy();
     expect(workspace.cancelled).toBe(true);
     expect(system.cancelled).toBe(false);

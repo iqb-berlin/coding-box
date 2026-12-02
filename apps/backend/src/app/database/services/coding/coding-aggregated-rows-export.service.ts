@@ -407,7 +407,7 @@ export class CodingAggregatedRowsExportService {
             row[COMMENTS_HEADER] = comments.join(' | ');
           }
 
-          if (includeReplayUrl && (req || serverUrl)) {
+          if (includeReplayUrl) {
             const unitName = variableUnitNames.get(vKey) || '';
             const variableId = vKey.split('_').slice(1).join('_');
             row['Replay URL'] = await this.replay.generateReplayUrlWithPageLookup(req, p.login, p.code, p.group || '', p.bookletName || '', unitName, variableId, workspaceId, authToken, serverUrl);

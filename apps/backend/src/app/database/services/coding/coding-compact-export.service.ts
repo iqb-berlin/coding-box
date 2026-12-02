@@ -507,7 +507,7 @@ export class CodingCompactExportService {
     const pseudoCoderMapping = anonymizeCoders && usePseudoCoders ?
       buildCoderNameMapping(codingEntries.map(([coderName]) => coderName), true) :
       null;
-    const replayUrl = includeReplayUrl && (req || serverUrl) ?
+    const replayUrl = includeReplayUrl ?
       await this.replay.generateReplayUrlWithPageLookup(
         req,
         group.login,

@@ -11,7 +11,7 @@ import {
 import { SERVER_URL } from '../../injection-tokens';
 import { AppService } from '../../core/services/app.service';
 import { takeUntilWorkspaceChanged } from '../utils/workspace-request.operator';
-import { downloadInBrowser, prepareBrowserDownload } from '../utils/browser-download';
+import { canPrepareBrowserDownload, downloadInBrowser, prepareBrowserDownload } from '../utils/browser-download';
 import { extractHttpErrorMessage } from '../utils/http-error-message.util';
 
 type DatabaseExportScope = { kind: 'system' } | { kind: 'workspace'; workspaceId: number };
@@ -104,7 +104,7 @@ export class DatabaseExportService {
     const url = `${this.serverUrl}/admin/workspace/${file.workspaceId}/export/sqlite/job/${file.jobId}/download`;
     this.preparation?.unsubscribe();
     this.errorState.set(null);
-    const transfer: Observable<string | Blob> = window.isSecureContext ?
+    const transfer: Observable<string | Blob> = canPrepareBrowserDownload(this.serverUrl) ?
       prepareBrowserDownload(this.http, url) :
       this.http.get(url, { responseType: 'blob' });
     this.preparation = transfer.pipe(takeUntilWorkspaceChanged(this.app, file.workspaceId)).subscribe({

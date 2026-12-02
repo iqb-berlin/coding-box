@@ -179,7 +179,7 @@
       "file": {},
       "functions": {
         "class AuthController#1/method callback#1": {
-          "complexity": 33,
+          "complexity": 30,
           "max-lines-per-function": 105
         }
       }
@@ -322,7 +322,7 @@
       "file": {},
       "functions": {
         "class CodingAggregatedExportService#1/method exportCodingResultsAggregated#1": {
-          "complexity": 67,
+          "complexity": 65,
           "max-depth": 5,
           "max-lines-per-function": 375
         }
@@ -332,7 +332,7 @@
       "file": {},
       "functions": {
         "class CodingAggregatedRowsExportService#1/method exportAggregatedNewRowPerVariable#1": {
-          "complexity": 80,
+          "complexity": 78,
           "max-depth": 5,
           "max-lines-per-function": 344
         },
@@ -361,7 +361,7 @@
       "file": {},
       "functions": {
         "class CodingCoderExportService#1/method exportCodingResultsByCoder#1": {
-          "complexity": 75,
+          "complexity": 73,
           "max-depth": 6,
           "max-lines-per-function": 348
         }
@@ -380,12 +380,12 @@
       "file": {},
       "functions": {
         "class CodingDetailedExportService#1/method exportCodingResultsDetailed#1": {
-          "complexity": 92,
+          "complexity": 90,
           "max-depth": 6,
           "max-lines-per-function": 408
         },
         "class CodingDetailedExportService#1/method exportCodingResultsDetailed#1/function flushManagerRowIfNeeded#1": {
-          "complexity": 24
+          "complexity": 22
         }
       }
     },
@@ -688,7 +688,7 @@
       "file": {},
       "functions": {
         "class CodingVariableExportService#1/method exportCodingResultsByVariable#1": {
-          "complexity": 82,
+          "complexity": 80,
           "max-depth": 6,
           "max-lines-per-function": 319
         }

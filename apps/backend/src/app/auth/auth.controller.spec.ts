@@ -38,6 +38,7 @@ describe('AuthController', () => {
     delete process.env.FRONTEND_URL;
 
     oidcAuthService = {
+      oAuth2ClientId: 'coding-box',
       getIssuer: jest.fn().mockReturnValue(issuer),
       generatePkcePair: jest.fn().mockReturnValue({
         codeVerifier: 'code-verifier',
@@ -152,6 +153,20 @@ describe('AuthController', () => {
     expect(json).not.toHaveBeenCalled();
   });
 
+  it('returns a production browser login to the configured frontend across origins', async () => {
+    process.env.OAUTH2_REDIRECT_URL = '//api.example.test/api/auth/callback';
+    process.env.FRONTEND_URL = 'https://app.example.test';
+    const target = 'https://app.example.test/#/workspace/1';
+
+    await controller.login(response, target, browserChallenge);
+    const [state] = oidcAuthService.storePkceVerifier!.mock.calls[0];
+    expect(oidcAuthService.getAuthorizationUrl).toHaveBeenCalledWith(
+      state, 'https://api.example.test/api/auth/callback', 'code-challenge'
+    );
+    await controller.callback('auth-code', state, response);
+    expect(redirect).toHaveBeenLastCalledWith('https://app.example.test/?auth_code=exchange-code#/workspace/1');
+  });
+
   it('allows the local frontend origin as a login redirect in development', async () => {
     process.env.NODE_ENV = 'development';
     process.env.OAUTH2_REDIRECT_URL = '//localhost:3333/api/auth/callback';
@@ -187,6 +202,16 @@ describe('AuthController', () => {
     expect(redirect).toHaveBeenCalledWith(
       'https://app.example.test/workspace/1?error=authentication_failed&auth_error=configuration-error'
     );
+  });
+
+  it('applies roles from the configured client when the browser signs in', async () => {
+    oidcAuthService.getUserInfo?.mockResolvedValue({
+      sub: 'subject',
+      preferred_username: 'tester',
+      resource_access: { 'coding-box': { roles: ['System-Admin'] } }
+    });
+    await controller.callback('auth-code', encodedState('https://app.example.test/'), response);
+    expect(authService.storeOidcProviderUser).toHaveBeenCalledWith(expect.objectContaining({ isAdmin: true }));
   });
 
   it('keeps the existing user id when a renamed OIDC user logs in through the callback and JWT guard', async () => {

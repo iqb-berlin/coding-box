@@ -71,7 +71,7 @@ import { FileDownloadDto } from '../../../../../../../api-dto/files/file-downloa
 import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import { ContentDialogComponent } from '../../../shared/dialogs/content-dialog/content-dialog.component';
 import { ConfirmDialogComponent } from '../../../shared/dialogs/confirm-dialog.component';
-import { downloadInBrowser } from '../../../shared/utils/browser-download';
+import { canPrepareBrowserDownload, downloadInBrowser } from '../../../shared/utils/browser-download';
 import {
   TestFilesUploadConflictsDialogComponent,
   TestFilesUploadConflictsDialogResult
@@ -956,7 +956,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
 
       const workspaceId = this.appService.selectedWorkspaceId;
       this.isDownloadingAllFiles.set(true);
-      const transfer: Observable<string | Blob> = window.isSecureContext ?
+      const transfer: Observable<string | Blob> = canPrepareBrowserDownload(this.appService.serverUrl) ?
         this.fileBackendService.prepareWorkspaceZip(workspaceId, result.fileTypes) :
         this.fileBackendService.downloadWorkspaceFilesAsZip(workspaceId, result.fileTypes);
       transfer.pipe(
