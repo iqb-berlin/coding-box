@@ -51,17 +51,22 @@ export class WorkspaceResourceFileUploadService {
       // Avoid sending the HTML for known conflicts. A parallel file in the same
       // batch can still claim the key between this check and the insert.
       const conflict = overwriteExisting ? undefined : { ...target, conflict: true };
-      if (await fileUploadRepository.existsBy({ file_id: fileId, workspace_id: workspaceId })) {
+      const key = { file_id: fileId, workspace_id: workspaceId };
+      if (await fileUploadRepository.existsBy(key)) {
         return conflict;
       }
       const inserted = await fileUploadRepository.createQueryBuilder()
         .insert()
         .into(FileUpload)
         .values(row)
-        .onConflict('("file_id", "workspace_id") DO NOTHING')
+        .orIgnore()
         .returning('file_id')
         .execute();
       if (inserted.raw.length === 0) {
+        // PostgreSQL may have ignored a different unique constraint (e.g. the primary key).
+        if (!await fileUploadRepository.existsBy(key)) {
+          throw new Error(`HTML-Datei „${fileId}“ konnte nicht gespeichert werden.`);
+        }
         return conflict;
       }
     }

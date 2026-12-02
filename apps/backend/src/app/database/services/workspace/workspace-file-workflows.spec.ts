@@ -24,7 +24,6 @@ function fixture() {
     into: jest.fn().mockReturnThis(),
     values: jest.fn().mockReturnThis(),
     orIgnore: jest.fn().mockReturnThis(),
-    onConflict: jest.fn().mockReturnThis(),
     returning: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue([]),
     execute: jest.fn(async () => { events.push('execute'); return { affected: 1, raw: [{ file_id: 'NEW' }] }; })
@@ -249,6 +248,17 @@ describe('workspace file workflow boundaries', () => {
     expect(result.issues).toBeUndefined();
     expect(f.query.execute).toHaveBeenCalledTimes(operation === 'insert' ? 1 : 0);
     expect(f.lockedFiles.upsert).toHaveBeenCalledTimes(operation === 'upsert' ? 1 : 0);
+  });
+
+  it.each([true, false])('only reports an ignored insert as an upload conflict if the target exists: %s', async exists => {
+    const f = fixture();
+    f.lockedFiles.existsBy.mockResolvedValueOnce(false).mockResolvedValueOnce(exists);
+    f.query.execute.mockResolvedValueOnce({ affected: 0, raw: [] });
+    const result = await f.service.uploadTestFiles(7, [file('new.html', '<html/>', 'text/html')], false);
+    expect(f.query.orIgnore).toHaveBeenCalledTimes(1);
+    expect(result.uploaded).toBe(0);
+    expect(result.failed).toBe(exists ? 0 : 1);
+    expect(result.conflicts || []).toHaveLength(exists ? 1 : 0);
   });
 
   it('checks overwrite permission for the decoded fallback key and explains a successful fallback', async () => {
