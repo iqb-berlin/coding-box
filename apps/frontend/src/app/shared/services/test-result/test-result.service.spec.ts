@@ -74,6 +74,15 @@ describe('TestResultService', () => {
     });
   });
 
+  it('handles a failed deletion preview locally without submitting a deletion job', () => {
+    const result = jest.fn();
+    service.previewDeleteTestResults(mockWorkspaceId, { scope: 'filteredPersons' }).subscribe(result);
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/delete-preview`);
+    expect(req.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
+    req.flush('Error', { status: 500, statusText: 'Server Error' });
+    expect(result).toHaveBeenCalledWith(null);
+  });
+
   describe('getFlatResponses', () => {
     it('should fetch flat responses with parameters', () => {
       const mockResponse = {

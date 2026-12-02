@@ -3,6 +3,9 @@ import { DataSource, Repository } from 'typeorm';
 import { createWorkspaceTestResultsService } from './workspace-test-results-test.factory';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { WorkspaceStatsCacheService } from '../workspace/workspace-stats-cache.service';
+import { CodingFreshnessQueryService } from '../coding/coding-freshness-query.service';
+import { CodingFreshnessService } from '../coding/coding-freshness.service';
+import { CodingUnitFreshness } from '../../entities/coding-unit-freshness.entity';
 import Persons from '../../entities/persons.entity';
 import Workspace from '../../entities/workspace.entity';
 import { Booklet } from '../../entities/booklet.entity';
@@ -47,7 +50,10 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
     await db.query(`CREATE TABLE "${schema}".booklet (id INTEGER, personid INTEGER, infoid INTEGER)`);
     await db.query(`CREATE TABLE "${schema}".bookletinfo (id INTEGER, name VARCHAR)`);
     await db.query(`CREATE TABLE "${schema}".unit (id INTEGER, bookletid INTEGER, name VARCHAR, alias VARCHAR)`);
-    await db.query(`CREATE TABLE "${schema}".response (id INTEGER, unitid INTEGER, is_autocoder_generated BOOLEAN)`);
+    await db.query(`CREATE TABLE "${schema}".response (id INTEGER, unitid INTEGER, is_autocoder_generated BOOLEAN,
+      status_v1 INTEGER, code_v1 INTEGER, score_v1 INTEGER,
+      status_v2 INTEGER, code_v2 INTEGER, score_v2 INTEGER,
+      status_v3 INTEGER, code_v3 INTEGER, score_v3 INTEGER)`);
     // G1 spans pages 1 and 2, G2 spans pages 2 and 3. Each group has one
     // person matching the code filter, so expansion must include non-matches.
     await db.query(`INSERT INTO "${schema}".persons (code, login, "group", workspace_id, consider)
@@ -62,6 +68,7 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
     await db.query(`INSERT INTO "${schema}".persons (code, login, "group", workspace_id, consider)
       SELECT 'review-' || n, 'login', 'Batch-' || n, 3, true FROM generate_series(1, 40) n`);
     persons = db.getRepository(Persons);
+    const impact = new CodingFreshnessQueryService(db.getRepository(CodingUnitFreshness), db.getRepository(ResponseEntity), db);
     service = createWorkspaceTestResultsService(
       persons,
       db.getRepository(Unit),
@@ -81,7 +88,10 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
       {} as never,
       {} as never,
       { resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] }) } as never,
-      createMock<WorkspaceStatsCacheService>()
+      createMock<WorkspaceStatsCacheService>(),
+      createMock<CodingFreshnessService>({
+        getDeleteImpactForUnitIds: (workspaceId, unitIds) => impact.getDeleteImpactForUnitIds(workspaceId, unitIds)
+      })
     );
   });
 
@@ -102,6 +112,29 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
     expect(preview.persons).toBe(130);
     expect(preview.groups.sort()).toEqual(['G1', 'G2']);
     expect(preview.label).toContain('einschließlich aller Gruppenmitglieder');
+  });
+
+  it('previews persons and coding counts beyond the PostgreSQL bind parameter limit', async () => {
+    await db.query(`INSERT INTO "${schema}".persons (code, login, "group", workspace_id, consider)
+      SELECT 'P' || n, 'login', 'large', 4, true FROM generate_series(1, 65536) n`);
+    await db.query(`INSERT INTO "${schema}".bookletinfo VALUES (1, 'Booklet')`);
+    await db.query(`INSERT INTO "${schema}".booklet
+      SELECT 1, id, 1 FROM "${schema}".persons WHERE workspace_id = 4 AND code = 'P1'`);
+    await db.query(`INSERT INTO "${schema}".unit SELECT n, 1, 'Unit', NULL FROM generate_series(1, 65536) n`);
+    await db.query(`INSERT INTO "${schema}".response (id, unitid, score_v1, code_v2, status_v3) VALUES
+      (1, 1, 0, NULL, NULL), (2, 1, 1, 0, NULL), (3, 65536, NULL, NULL, 0)`);
+
+    const preview = await service.previewDeleteTestResults(4, { scope: 'filteredPersons' });
+    expect(preview).toMatchObject({
+      persons: 65536,
+      booklets: 1,
+      units: 1,
+      responses: 3,
+      groups: ['large'],
+      codingImpact: {
+        affectedUnits: 2, autoCodingV1: 2, manualCodingV2: 1, autoCodingV3: 1
+      }
+    });
   });
 
   it('retains the complete group count beyond thirty groups', async () => {

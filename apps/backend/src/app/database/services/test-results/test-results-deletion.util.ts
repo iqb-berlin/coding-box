@@ -69,13 +69,13 @@ export function applyDeleteTargetFilter(
 ): void {
   switch (kind) {
     case 'persons':
-      query.where('person.id IN (:...ids)', { ids });
+      query.where('person.id = ANY(:ids)', { ids });
       break;
     case 'booklets':
-      query.where('booklet.id IN (:...ids)', { ids });
+      query.where('booklet.id = ANY(:ids)', { ids });
       break;
     case 'units':
-      query.where('unit.id IN (:...ids)', { ids });
+      query.where('unit.id = ANY(:ids)', { ids });
       break;
     default:
       query.where('1 = 0');

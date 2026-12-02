@@ -478,11 +478,11 @@ export class TestResultsDeletionQueryService {
       .from(Booklet, 'booklet');
 
     if (kind === 'persons') {
-      query.where('booklet.personid IN (:...ids)', { ids });
+      query.where('booklet.personid = ANY(:ids)', { ids });
     } else {
       query
         .innerJoin(Unit, 'unit', 'unit.bookletid = booklet.id')
-        .where('unit.id IN (:...ids)', { ids });
+        .where('unit.id = ANY(:ids)', { ids });
     }
 
     const rows = await query.getRawMany<{ id: number | string }>();
@@ -509,9 +509,9 @@ export class TestResultsDeletionQueryService {
     if (kind === 'persons') {
       query
         .innerJoin(Booklet, 'booklet', 'booklet.id = unit.bookletid')
-        .where('booklet.personid IN (:...ids)', { ids });
+        .where('booklet.personid = ANY(:ids)', { ids });
     } else {
-      query.where('unit.bookletid IN (:...ids)', { ids });
+      query.where('unit.bookletid = ANY(:ids)', { ids });
     }
 
     const rows = await query.getRawMany<{ id: number | string }>();
@@ -528,13 +528,13 @@ export class TestResultsDeletionQueryService {
       .from(Booklet, 'booklet');
 
     if (kind === 'persons') {
-      query.where('booklet.personid IN (:...ids)', { ids });
+      query.where('booklet.personid = ANY(:ids)', { ids });
     } else if (kind === 'booklets') {
-      query.where('booklet.id IN (:...ids)', { ids });
+      query.where('booklet.id = ANY(:ids)', { ids });
     } else {
       query
         .innerJoin(Unit, 'unit', 'unit.bookletid = booklet.id')
-        .where('unit.id IN (:...ids)', { ids });
+        .where('unit.id = ANY(:ids)', { ids });
     }
 
     const rows = await query.getRawMany<{ id: number | string }>();
@@ -614,7 +614,7 @@ export class TestResultsDeletionQueryService {
             .createQueryBuilder('person')
             .select(['person.id'])
             .where('person.workspace_id = :workspaceId', { workspaceId })
-            .andWhere('person.id IN (:...personIds)', {
+            .andWhere('person.id = ANY(:personIds)', {
               personIds: normalizedRequest.personIds
             })
             .getMany();
@@ -879,21 +879,21 @@ export class TestResultsDeletionQueryService {
         .leftJoin(Booklet, 'booklet', 'booklet.personid = person.id')
         .leftJoin(BookletInfo, 'bookletinfo', 'bookletinfo.id = booklet.infoid')
         .leftJoin(Unit, 'unit', 'unit.bookletid = booklet.id')
-        .where('person.id IN (:...ids)', { ids });
+        .where('person.id = ANY(:ids)', { ids });
     } else if (kind === 'booklets') {
       query
         .from(Booklet, 'booklet')
         .leftJoin(Persons, 'person', 'person.id = booklet.personid')
         .leftJoin(BookletInfo, 'bookletinfo', 'bookletinfo.id = booklet.infoid')
         .leftJoin(Unit, 'unit', 'unit.bookletid = booklet.id')
-        .where('booklet.id IN (:...ids)', { ids });
+        .where('booklet.id = ANY(:ids)', { ids });
     } else {
       query
         .from(Unit, 'unit')
         .leftJoin(Booklet, 'booklet', 'booklet.id = unit.bookletid')
         .leftJoin(Persons, 'person', 'person.id = booklet.personid')
         .leftJoin(BookletInfo, 'bookletinfo', 'bookletinfo.id = booklet.infoid')
-        .where('unit.id IN (:...ids)', { ids });
+        .where('unit.id = ANY(:ids)', { ids });
     }
 
     const raw = await query.getRawOne<{

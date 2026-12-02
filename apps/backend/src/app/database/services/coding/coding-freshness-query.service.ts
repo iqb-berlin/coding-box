@@ -149,7 +149,7 @@ export class CodingFreshnessQueryService {
       .innerJoin('unit.booklet', 'booklet')
       .innerJoin('booklet.person', 'person')
       .where('person.workspace_id = :workspaceId', { workspaceId })
-      .andWhere('response.unitid IN (:...unitIds)', { unitIds: ids })
+      .andWhere('response.unitid = ANY(:unitIds)', { unitIds: ids })
       .getRawOne<DeleteImpactRow>();
 
     return {
