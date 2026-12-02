@@ -16,7 +16,9 @@ import { applyResolvedExclusionsToQuery, isExcludedByResolvedExclusions, Workspa
 import { formatCodingTestPersonFromUnit, generateCodingProgressKey } from './coding-progress-key.util';
 import { CodingJobFreshnessImpactDto } from '../../../../../../../api-dto/coding/job-refresh.dto';
 import { CodingFreshnessService } from './coding-freshness.service';
-import { applyNonCodingIssueReviewJobFilter, CODING_JOB_TYPE_CODING_ISSUE_REVIEW, isCodingIssueReviewJobType } from './coding-job-type.util';
+import {
+  applyNonCodingIssueReviewJobFilter, getCodingJobTrainingFilter, CODING_JOB_TYPE_CODING_ISSUE_REVIEW, isCodingIssueReviewJobType
+} from './coding-job-type.util';
 import {
   CodingJobIssueSummary, CodingJobListFilters, CodingJobCountRow, JOB_DEFINITION_DELETE_READY_STATUSES
 } from './coding-job.types';
@@ -172,7 +174,7 @@ export class CodingJobQueryService {
         job_type: CODING_JOB_TYPE_CODING_ISSUE_REVIEW,
         source_coding_job_id: sourceCodingJob.id
       },
-      relations: ['codingJobCoders']
+      relations: { codingJobCoders: true }
     })) ?? [];
   }
 
@@ -283,7 +285,7 @@ export class CodingJobQueryService {
   ): Promise<number[]> {
     const codingJob = await this.codingJobRepository.findOne({
       where: { id: codingJobId },
-      select: ['id', 'workspace_id', 'job_type']
+      select: { id: true, workspace_id: true, job_type: true }
     });
 
     if (!codingJob || this.isCodingIssueReviewJob(codingJob)) {
@@ -352,7 +354,7 @@ export class CodingJobQueryService {
       this.codingJobUnitRepository;
     const codingJob = await codingJobRepository.findOne({
       where: { id: jobId },
-      select: ['id', 'workspace_id']
+      select: { id: true, workspace_id: true }
     });
 
     if (!codingJob) {
@@ -570,17 +572,13 @@ export class CodingJobQueryService {
         jobName: `%${normalizedJobName}%`
       });
     }
-    if (filters.scope === 'training') {
+    const training = getCodingJobTrainingFilter(filters);
+    if (training === 'training') {
       queryBuilder.andWhere('coding_job.training_id IS NOT NULL');
-    } else if (filters.scope === 'productive') {
+    } else if (training === 'productive') {
       queryBuilder.andWhere('coding_job.training_id IS NULL');
-    }
-    if (filters.trainingId === 'none') {
-      queryBuilder.andWhere('coding_job.training_id IS NULL');
-    } else if (typeof filters.trainingId === 'number') {
-      queryBuilder.andWhere('coding_job.training_id = :trainingId', {
-        trainingId: filters.trainingId
-      });
+    } else if (typeof training === 'number') {
+      queryBuilder.andWhere('coding_job.training_id = :trainingId', { trainingId: training });
     }
     this.applyNonCodingIssueReviewJobFilter(
       queryBuilder,
@@ -669,7 +667,7 @@ export class CodingJobQueryService {
         job_type: CODING_JOB_TYPE_CODING_ISSUE_REVIEW,
         source_coding_job_id: In(sourceIssueJobIds)
       },
-      select: ['id', 'source_coding_job_id']
+      select: { id: true, source_coding_job_id: true }
     })) ?? [];
     const reviewJobSourceJobIds = new Map<number, number>();
     reviewJobs.forEach(job => {
@@ -934,12 +932,6 @@ export class CodingJobQueryService {
       };
     }
 
-    await this.codingFreshnessService?.reconcileAppliedManualCodingJobs(
-      workspaceId,
-      'RESET',
-      'current'
-    );
-
     const jobWhere: Record<string, unknown> = { workspace_id: workspaceId };
     if (filteredJobIds) {
       jobWhere.id = In(filteredJobIds);
@@ -953,15 +945,14 @@ export class CodingJobQueryService {
     if (normalizedJobName) {
       jobWhere.name = ILike(`%${normalizedJobName}%`);
     }
-    if (filters.scope === 'training') {
+    const training = getCodingJobTrainingFilter(filters);
+    if (typeof training === 'number') {
+      jobWhere.training_id = training;
+    } else if (training === 'training') {
       jobWhere.training_id = Not(IsNull());
-    } else if (filters.scope === 'productive') {
-      jobWhere.training_id = IsNull();
-    }
-    if (filters.trainingId === 'none') {
-      jobWhere.training_id = IsNull();
-    } else if (typeof filters.trainingId === 'number') {
-      jobWhere.training_id = filters.trainingId;
+    } else {
+      if (training === 'productive') jobWhere.training_id = IsNull();
+      await this.codingFreshnessService?.reconcileAppliedManualCodingJobs(workspaceId, 'RESET', 'current');
     }
 
     const visibleJobWhere = this.withoutCodingIssueReviewJobWhere(jobWhere);
@@ -972,7 +963,7 @@ export class CodingJobQueryService {
 
     const jobs = await this.codingJobRepository.find({
       where: visibleJobWhere,
-      relations: ['training'],
+      relations: { training: true },
       order: this.getCodingJobListOrder(filters),
       skip,
       take
@@ -997,7 +988,7 @@ export class CodingJobQueryService {
           }),
           this.codingJobVariableBundleRepository.find({
             where: { coding_job_id: In(jobIds) },
-            relations: ['variable_bundle']
+            relations: { variable_bundle: true }
           }),
           this.getCodingJobProgressByJobIds(jobIds, workspaceId),
           filters.includeIssueSummary ?
@@ -1114,7 +1105,7 @@ export class CodingJobQueryService {
 
     const codingJob = await this.codingJobRepository.findOne({
       where: whereClause,
-      relations: ['training']
+      relations: { training: true }
     });
     if (!codingJob) {
       if (workspaceId !== undefined) {
@@ -1171,7 +1162,7 @@ export class CodingJobQueryService {
   ): Promise<CodingJob> {
     const codingJob = await this.getCodingJobRepository(manager).findOne({
       where: { id, workspace_id: workspaceId },
-      relations: ['training']
+      relations: { training: true }
     });
 
     if (!codingJob) {
@@ -1194,7 +1185,7 @@ export class CodingJobQueryService {
   async getCodingJobsByCoder(coderId: number): Promise<CodingJob[]> {
     const codingJobCoders = await this.codingJobCoderRepository.find({
       where: { user_id: coderId },
-      relations: ['coding_job']
+      relations: { coding_job: true }
     });
 
     return codingJobCoders
@@ -1227,7 +1218,7 @@ export class CodingJobQueryService {
   > {
     const codingJob = await this.codingJobRepository.findOne({
       where: { id },
-      relations: ['training']
+      relations: { training: true }
     });
 
     if (!codingJob) {
@@ -1250,7 +1241,7 @@ export class CodingJobQueryService {
     const codingJobVariableBundles =
       await this.codingJobVariableBundleRepository.find({
         where: { coding_job_id: id },
-        relations: ['variable_bundle']
+        relations: { variable_bundle: true }
       });
 
     const assignedVariableBundles = codingJobVariableBundles
@@ -1271,7 +1262,7 @@ export class CodingJobQueryService {
   async hasCodingIssues(codingJobId: number): Promise<boolean> {
     const codingJob = await this.codingJobRepository.findOne({
       where: { id: codingJobId },
-      select: ['id', 'workspace_id', 'job_type']
+      select: { id: true, workspace_id: true, job_type: true }
     });
     if (!codingJob) {
       return false;
