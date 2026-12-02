@@ -409,15 +409,12 @@ export class JobQueueService {
     job: Job,
     validationTask?: ProcessOverviewValidationTask
   ): ProcessDto['status'] {
+    if (queueName === 'coding-reset-preview' && bullState === 'failed' && job.data?.superseded === true) return 'cancelled';
     if (queueName === 'data-export' && isCancelledExport(bullState, job)) return 'cancelled';
     if (queueName === 'database-export' && job.data?.isCancelled) return 'cancelled';
     if (queueName === 'validation-task') return this.mapValidationTaskStatus(validationTask?.status, bullState);
 
-    if (
-      queueName === 'test-person-coding' &&
-      bullState === 'completed' &&
-      job.data?.isPaused === true
-    ) {
+    if (queueName === 'test-person-coding' && bullState === 'completed' && job.data?.isPaused === true) {
       return 'paused';
     }
 
@@ -993,7 +990,7 @@ export class JobQueueService {
   // --- Reset Coding Version Queue Methods ---
 
   async addResetCodingPreviewJob(data: ResetCodingPreviewJobData): Promise<Job<ResetCodingPreviewJobData>> {
-    return addCodingResetPreviewJob(this.resetPreviewQueue, data);
+    return addCodingResetPreviewJob(this.database, this.resetPreviewQueue, data);
   }
 
   async addResetCodingVersionJob(

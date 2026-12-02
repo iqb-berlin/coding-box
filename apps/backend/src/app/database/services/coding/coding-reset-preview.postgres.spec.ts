@@ -1,7 +1,10 @@
 import { writeFileSync } from 'node:fs';
+import type { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { CodingResetPreviewService } from './coding-reset-preview.service';
 import { ResetCodingScope } from '../../../../../../../api-dto/coding/reset-coding-preview.dto';
+import { addCodingResetPreviewJob } from '../../../job-queue/coding-reset-preview-queue.util';
+import { withPostgresLockSession } from '../shared/postgres-lock-session.util';
 
 const describePostgres = process.env.RESET_PREVIEW_TEST_DATABASE_URL ? describe : describe.skip;
 
@@ -18,7 +21,7 @@ describePostgres('Reset preview against isolated PostgreSQL data', () => {
       schema,
       entities: [`${__dirname}/../../entities/*.entity.ts`],
       synchronize: false,
-      extra: { options: `-c search_path=${schema}`, max: 3 }
+      extra: { options: `-c search_path=${schema} -c lock_timeout=5s`, max: 1, connectionTimeoutMillis: 1000 }
     });
     await db.initialize();
     await db.query(`CREATE SCHEMA ${schema}`);
@@ -51,6 +54,65 @@ describePostgres('Reset preview against isolated PostgreSQL data', () => {
       await db.destroy();
     }
   });
+
+  it('lists only distinct imported unit names from the requested workspace', async () => {
+    await expect(service.listUnits(1)).resolves.toEqual(['Excluded', 'U1', 'U2']);
+    await expect(service.listUnits(2)).resolves.toEqual(['Foreign']);
+  });
+
+  it('keeps imported names that differ only by a trailing space separate in the picker and counts', async () => {
+    await db.query(`
+      INSERT INTO persons VALUES (4,3,TRUE);
+      INSERT INTO booklet VALUES (4,4);
+      INSERT INTO unit VALUES (5,4,'MGV090'),(6,4,'MGV090 ');
+      INSERT INTO response (id,unitid,variableid,status,status_v1) VALUES
+        (11,5,'V1',3,8),(12,6,'V1',3,8),(13,6,'V2',3,8);
+    `);
+    await expect(service.listUnits(3)).resolves.toEqual(expect.arrayContaining(['MGV090', 'MGV090 ']));
+    for (const [unitName, count] of [['MGV090', 1], ['MGV090 ', 2]] as const) {
+      await expect(service.preview(3, { version: 'v1', unitFilters: [unitName], variableFilters: [] }))
+        .resolves.toMatchObject({ status: 'valid', affectedResponseCount: count });
+    }
+  });
+
+  it('admits a replacement with a single pool connection while the old count is blocked', async () => {
+    const original = { workspaceId: 1, scope: { version: 'v1' as const, unitFilters: [], variableFilters: [] } };
+    let superseded = false;
+    const activeJob = {
+      id: 'active', data: original, updateData: async (data: { superseded: boolean }) => { superseded = data.superseded; }
+    };
+    const queue = {
+      setGlobalConcurrency: jest.fn(),
+      getJobs: async () => [activeJob],
+      remove: async () => 0,
+      add: async () => ({ id: 'replacement' })
+    };
+
+    await withPostgresLockSession(db, async blocker => {
+      await blocker.startTransaction();
+      let completed: Promise<unknown> | undefined;
+      try {
+        await blocker.query('LOCK TABLE response IN ACCESS EXCLUSIVE MODE');
+        completed = service.preview(1, original.scope, async () => superseded).catch(error => error);
+        // Wait until PostgreSQL confirms that the preview is inside the blocked query.
+        const deadline = Date.now() + 3000;
+        while (true) {
+          const [row] = await blocker.query("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'response'::regclass AND NOT granted) AS blocked");
+          if (row.blocked) break;
+          if (Date.now() >= deadline) throw new Error('Preview did not reach the locked response table');
+          await new Promise(resolve => { setTimeout(resolve, 20); });
+        }
+        await expect(addCodingResetPreviewJob(db, queue as unknown as Queue, {
+          ...original, scope: { ...original.scope, unitFilters: ['U1'] }
+        })).resolves.toMatchObject({ id: 'replacement' });
+        await expect(completed).resolves.toMatchObject({ driverError: { code: '57014' } });
+      } finally {
+        await blocker.rollbackTransaction();
+        await completed;
+      }
+    });
+    await expect(service.preview(1, { ...original.scope, unitFilters: ['U1'] })).resolves.toMatchObject({ status: 'valid' });
+  }, 10_000);
 
   it.each([
     ['v1', 6, 5, 3], ['v2', 3, 2, 2], ['v3', 2, 1, 2]

@@ -1,5 +1,8 @@
 import { DataSource } from 'typeorm';
+import { withPostgresLockSession } from '../shared/postgres-lock-session.util';
 import { CodingResetPreviewService } from './coding-reset-preview.service';
+
+jest.mock('../shared/postgres-lock-session.util', () => ({ withPostgresLockSession: jest.fn() }));
 
 describe('CodingResetPreviewService', () => {
   const scope = { version: 'v2' as const, unitFilters: ['DHB003'], variableFilters: ['V1'] };
@@ -13,10 +16,12 @@ describe('CodingResetPreviewService', () => {
   };
   const manager = { query: jest.fn(), getRepository: jest.fn(() => ({ createQueryBuilder: () => builder })) };
   const transaction = jest.fn(async (_isolation, run) => run(manager));
-  const service = new CodingResetPreviewService({ transaction } as unknown as DataSource);
+  const createEntityManager = jest.fn(() => ({ transaction }));
+  const service = new CodingResetPreviewService({ createEntityManager } as unknown as DataSource);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.mocked(withPostgresLockSession).mockImplementation((_source, run) => run({} as never));
     manager.query.mockResolvedValue([]);
     builder.getRawOne.mockResolvedValue({ affected: '1234567', reset: '1234566', deleted: '2' });
   });

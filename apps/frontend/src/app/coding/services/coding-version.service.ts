@@ -4,6 +4,7 @@ import { Observable, catchError, of } from 'rxjs';
 import { SERVER_URL } from '../../injection-tokens';
 import { suppressGlobalHttpErrorContext } from '../../core/interceptors/http-error-context';
 import { ResetCodingPreviewJobStatus, ResetCodingScope } from '../../../../../../api-dto/coding/reset-coding-preview.dto';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 
 export const RESET_VERSION_JOB_STATUS_POLL_ERROR = 'Failed to get reset job status';
 
@@ -33,8 +34,13 @@ export class CodingVersionService {
   readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
 
-  previewReset(workspaceId: number, scope: ResetCodingScope): Observable<{ jobId: string }> {
-    return this.http.post<{ jobId: string }>(`${this.serverUrl}admin/workspace/${workspaceId}/coding/reset-version/preview`, scope, { context: suppressGlobalHttpErrorContext() });
+  getResetUnits(workspaceId: number): Observable<string[]> {
+    return this.http.get<string[]>(`${this.serverUrl}admin/workspace/${workspaceId}/coding/reset-version/units`,
+      { context: suppressGlobalHttpErrorContext() });
+  }
+
+  previewReset(workspaceId: number, scope: ResetCodingScope, dialog?: RequestBody<'WorkspaceCodingVersionController_previewReset'>['dialog']): Observable<{ jobId: string }> {
+    return this.http.post<{ jobId: string }>(`${this.serverUrl}admin/workspace/${workspaceId}/coding/reset-version/preview`, { ...scope, dialog }, { context: suppressGlobalHttpErrorContext() });
   }
 
   getResetPreview(workspaceId: number, jobId: string): Observable<ResetCodingPreviewJobStatus> {
