@@ -32,6 +32,7 @@ describe('AppComponent', () => {
   let appService: {
     appLogo: { bodyBackground: string; data: string; alt: string };
     dataLoading: boolean;
+    loadLogoSettings: jest.Mock;
     authData$: Observable<AuthDataDto>;
     processMessagePost: jest.Mock;
     loadAuthenticatedUser: jest.Mock;
@@ -78,6 +79,7 @@ describe('AppComponent', () => {
     appService = {
       appLogo: { bodyBackground: '', data: '', alt: '' },
       dataLoading: false,
+      loadLogoSettings: jest.fn(),
       authData$: of(AppService.defaultAuthData),
       processMessagePost: jest.fn(),
       loadAuthenticatedUser: jest.fn().mockReturnValue(of(true)),
@@ -129,6 +131,12 @@ describe('AppComponent', () => {
 
   afterEach(() => {
     window.history.replaceState(null, '', '/');
+  });
+
+  it('uses a neutral background before the first replay navigation completes', () => {
+    jest.spyOn(TestBed.inject(LocationStrategy), 'path').mockReturnValue('/replay/person/unit');
+    const view = TestBed.createComponent(AppComponent);
+    expect(view.componentInstance.appBackground()).toBe('white');
   });
 
   it('reads the shared session and reflects clearing it without maintaining a second login flag', async () => {
