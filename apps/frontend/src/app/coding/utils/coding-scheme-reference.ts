@@ -70,7 +70,9 @@ function parseSchemerId(value: string) {
 }
 
 function readSchemerVersion(file: FilesInListDto) {
-  const canonical = file.file_id ? parseSchemerId(file.file_id) : null;
+  // Normalized upload keys end in a three-part release, even when the module ID ends in digits.
+  const key = file.file_id?.replace(/^([a-z][a-z0-9_-]*)-(\d+\.\d+\.\d+)$/i, '$1@$2');
+  const canonical = key ? parseSchemerId(key) : null;
   const filename = parseSchemerId(file.filename);
   const module = (canonical ?? filename)?.module;
   if (module && file.schemerVersion) {
