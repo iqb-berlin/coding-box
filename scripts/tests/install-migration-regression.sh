@@ -284,6 +284,7 @@ EOF
   git init -q
   touch config/frontend/default.conf.template
   cat >.env.coding-box <<'EOF'
+REGISTRY_PATH=
 SERVER_NAME=prod.example
 OIDC_PROVIDER_URL=https://login.${SERVER_NAME}
 DOCKER_HOST=ssh://ops@${SERVER_NAME}

@@ -547,7 +547,7 @@ test-backend:
   script:
     - apt-get update -qq && apt-get install -y --no-install-recommends postgresql-client
     - node --test scripts/qa/junit-reporter.test.cjs
-    - npx nx exec -- bash "$CI_PROJECT_DIR/scripts/tests/install-migration-regression.sh"
+    - bash "$CI_PROJECT_DIR/scripts/tests/install-migration-regression.sh"
     - npx nx run backend:typecheck
     - npx nx run backend:verify-runtime-package
     - npx nx test backend --configuration=ci --maxWorkers=2 --passWithNoTests=false
