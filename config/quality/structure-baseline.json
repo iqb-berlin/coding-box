@@ -839,7 +839,7 @@
     },
     "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
       "file": {
-        "max-lines": 1058
+        "max-lines": 1037
       },
       "functions": {
         "class PersonPersistenceService#1/method processBookletWithTransaction#1": {
@@ -971,14 +971,6 @@
         },
         "class TestResultsQueryService#1/method quickSearchTestResults#1": {
           "max-lines-per-function": 157
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/test-results/test-results-replay.service.ts": {
-      "file": {},
-      "functions": {
-        "class TestResultsReplayService#1/method findUnitResponse#1": {
-          "max-lines-per-function": 160
         }
       }
     },

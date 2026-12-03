@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { MoreThan } from 'typeorm';
 import { REPLAY_RESPONSE_CACHE_SUFFIX } from '../database/services/workspace/workspace-constants';
 import { ResponseCacheSchedulerService } from './response-cache-scheduler.service';
@@ -127,6 +127,14 @@ describe('ResponseCacheSchedulerService', () => {
       `responses:47:login-a@code-a@group-a@BOOKLET-A:UNIT-NAME${REPLAY_RESPONSE_CACHE_SUFFIX}`
     );
     expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledTimes(4);
+  });
+
+  it('skips ambiguous replay data during warmup and still caches the other responses', async () => {
+    const { service, workspaceTestResultsService, cacheService } = createService();
+    workspaceTestResultsService.findUnitResponse.mockRejectedValueOnce(new ConflictException());
+    await service.cacheAllResponses();
+    expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledTimes(4);
+    expect(cacheService.set).toHaveBeenCalledTimes(3);
   });
 
   it('projects only warmup columns and caches each page before loading the next one', async () => {
