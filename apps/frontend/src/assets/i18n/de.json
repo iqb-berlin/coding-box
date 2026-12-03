@@ -5355,6 +5355,7 @@
       "page-not-found": "Keine valide Seite mit der ID \"{{value1}}\" gefunden",
       "page-unavailable": "Seite mit der ID \"{{value1}}\" kann nicht ausgewählt werden",
       "token-invalid": "Das Authentisierungs-Token ist ungültig",
+      "ambiguous-chunk-reimport": "Die gespeicherten Antwortteile lassen sich diesem Kodierfall nicht eindeutig zuordnen. Bitte die ursprünglichen Testdaten mit der Option „Fehlende Antwortwerte ergänzen“ erneut importieren.",
       "unknown-unit-error": "Unbekannter Fehler für Aufgabe \"{{value1}}\" von Testperson \"{{value2}}\"",
       "token-expired": "Das Authentisierungs-Token ist abgelaufen",
       "unknown-unit": "Unbekannte Unit-ID",

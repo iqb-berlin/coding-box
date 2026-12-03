@@ -220,7 +220,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.subscribeRouter();
   }
 
-  private openErrorSnackBar(message: string, action: string) {
+  private openErrorSnackBar(message: string, action: string, resetOnDismiss = true) {
     const routerRunId = this.routerRunId;
     const snackbarRef = this.errorSnackBar
       .open(message, action, { panelClass: ['snackbar-error'] });
@@ -230,9 +230,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
         return;
       }
       this.errorSnackbarRef = null;
-      if (!this.isCurrentRouterRun(routerRunId)) {
-        return;
-      }
+      if (!resetOnDismiss || !this.isCurrentRouterRun(routerRunId)) return;
       this.resetUnitData();
       this.setIsLoaded();
     });
@@ -255,10 +253,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private getReplayRequestAuthToken(): string | undefined {
     return this.authToken || undefined;
-  }
-
-  private canLoadReplayWithCurrentAuth(workspaceId: number): boolean {
-    return this.replayAuth.canLoad(workspaceId);
   }
 
   private async refreshExpiredReplayAuthToken(
@@ -526,11 +520,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private async loadRouteUnitData(): Promise<void> {
     const workspaceId = this.workspaceId();
-    if (!this.canLoadReplayWithCurrentAuth(workspaceId)) {
+    if (!this.replayAuth.canLoad(workspaceId)) {
       this.storeErrorInStatistics('QueryError');
       ReplayComponent.throwError('QueryError');
     }
-    await this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
+    await this.loadAndApplyUnitData(workspaceId);
   }
 
   private static throwError(message: string): void {
@@ -592,7 +586,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       try {
         this.unitId.set(unitIdInput.currentValue);
         this.setTestPerson(this.testPersonInput() || '');
-        await this.loadAndApplyUnitData(this.appService.selectedWorkspaceId, this.getReplayRequestAuthToken());
+        await this.loadAndApplyUnitData(this.appService.selectedWorkspaceId);
       } catch (error) {
         this.setIsLoaded();
         this.catchError(error as HttpErrorResponse);
@@ -644,32 +638,31 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return replayAttempt === this.replayAttempt;
   }
 
-  private navigationContext(workspaceId: number, unit = this.currentReplayUnit()): ReplayNavigationContext {
+  private navigationContext(workspaceId: number, target?: UnitsReplayUnit): ReplayNavigationContext {
+    const unit = target ?? this.currentReplayUnit();
     return {
       workspaceId,
-      testPerson: this.testPerson(),
-      unitId: this.unitId(),
+      testPerson: target?.testPerson || this.testPerson(),
+      unitId: target?.name ?? this.unitId(),
       responseId: unit?.responseId ?? unit?.progressResponseId ?? this.originResponseId() ?? undefined
     };
   }
 
-  private async loadAndApplyUnitData(workspace: number, authToken?: string, context = this.navigationContext(workspace)): Promise<boolean> {
+  private async loadAndApplyUnitData(workspace: number, target?: UnitsReplayUnit, responsesOnly = false): Promise<boolean> {
     const attempt = this.replayAttempt;
+    const context = this.navigationContext(workspace, target);
+    const token = this.getReplayRequestAuthToken();
     this.isLoaded.next(false);
-    const result = await this.replayPayload.loadFull(context, attempt, authToken, this.isCodingMode());
+    const full = responsesOnly ? null : await this.replayPayload.loadFull(context, attempt, token, this.isCodingMode());
+    const result = responsesOnly ? await this.replayPayload.loadResponse(context, attempt, token) : full;
     if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
-    this.setUnitProperties(result.value, result.runId, context, attempt);
-    this.setIsLoaded();
-    return true;
-  }
-
-  private async loadAndApplyReplayResponse(workspace: number, authToken?: string, context = this.navigationContext(workspace)): Promise<boolean> {
-    const attempt = this.replayAttempt;
-    this.isLoaded.next(false);
-    const result = await this.replayPayload.loadResponse(context, attempt, authToken);
-    if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
-    this.responses.set(result.value.response);
-    this.appliedReplayContext = context;
+    if (target) this.selectNavigationUnit(target);
+    if (full) {
+      this.setUnitProperties(full.value, full.runId, context, attempt);
+    } else {
+      this.responses.set(result.value.response);
+      this.appliedReplayContext = context;
+    }
     this.setIsLoaded();
     return true;
   }
@@ -690,7 +683,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return '';
   }
 
-  private getErrorMessages(): ErrorMessages {
+  private getErrorMessages(unitId = this.unitId(), testPerson = this.testPerson()): ErrorMessages {
     return {
       QueryError: this.uiTranslate('ui-text.replay.token-missing'),
       ParamsError: this.uiTranslate('ui-text.replay.invalid-url-parameters'),
@@ -698,37 +691,30 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       UnitIdError: this.uiTranslate('ui-text.replay.unknown-unit'),
       TestPersonError: this.uiTranslate('ui-text.replay.invalid-person'),
       PlayerError: this.uiTranslate('ui-text.replay.invalid-player'),
-      ResponsesError: this.uiTranslate('ui-text.replay.responses-load-failed', { value1: this.unitId(), value2: this.testPerson() }),
+      409: this.uiTranslate('ui-text.replay.ambiguous-chunk-reimport'),
+      ResponsesError: this.uiTranslate('ui-text.replay.responses-load-failed', { value1: unitId, value2: testPerson }),
       notInList: this.uiTranslate('ui-text.replay.page-not-found', { value1: this.page() || '' }),
       notCurrent: this.uiTranslate('ui-text.replay.page-unavailable', { value1: this.page() || '' }),
       tokenExpired: this.uiTranslate('ui-text.replay.token-expired'),
       tokenInvalid: this.uiTranslate('ui-text.replay.token-invalid'),
-      unknown: this.uiTranslate('ui-text.replay.unknown-unit-error', { value1: this.unitId() || '', value2: this.testPerson() || '' })
+      unknown: this.uiTranslate('ui-text.replay.unknown-unit-error', { value1: unitId, value2: testPerson })
     };
   }
 
-  private catchError(error: HttpErrorResponse): void {
-    let messageKey: keyof ErrorMessages;
-
-    if (error.status === 401) {
-      messageKey = '401' as keyof ErrorMessages;
-    } else if (error.status === 404 && this.unitId() && this.testPerson()) {
-      messageKey = 'ResponsesError' as keyof ErrorMessages;
-    } else {
-      messageKey = error.message as keyof ErrorMessages;
-    }
-
-    const message = error.status === 403 ? this.translateService.instant('error-forbidden') :
-      this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
-    // The interceptor owns session and permission feedback for these responses.
+  private catchError(error: HttpErrorResponse, target?: ReplayNavigationContext): void {
+    const messages = this.getErrorMessages(target?.unitId, target?.testPerson);
+    let key = error.message as keyof ErrorMessages;
+    if (error.status === 401 || error.status === 409) key = error.status;
+    if (error.status === 404 && (target || (this.unitId() && this.testPerson()))) key = 'ResponsesError';
+    const message = error.status === 403 ? this.translateService.instant('error-forbidden') : messages[key] || messages.unknown;
     if (error.status !== 401 && error.status !== 403) {
-      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
+      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'), !target);
     }
-    this.storeErrorInStatistics(message);
-    this.resetUnitData();
+    this.storeErrorInStatistics(message, target);
+    if (!target) this.resetUnitData();
   }
 
-  private storeErrorInStatistics(errorMessage: string): void {
+  private storeErrorInStatistics(errorMessage: string, target?: ReplayNavigationContext): void {
     const replayAttempt = this.replayAttempt;
     if (!replayAttempt.tryFinalizeStatistics()) {
       return;
@@ -740,7 +726,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       false,
       replayAttempt.getDurationMilliseconds(now),
       errorMessage,
-      now
+      now,
+      target
     );
   }
 
@@ -775,7 +762,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     success: boolean,
     duration: number,
     errorMessage?: string,
-    visibleTime: number = performance.now()
+    visibleTime: number = performance.now(),
+    target?: ReplayNavigationContext
   ): void {
     const workspaceId = this.getWorkspaceIdFromToken();
     if (!workspaceId) return;
@@ -784,11 +772,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       testPersonLogin,
       testPersonCode,
       bookletId
-    } = this.parseTestPersonData();
+    } = this.parseTestPersonData(target?.testPerson);
     const replayUrl = this.getReplayStatisticsUrl();
 
     this.replayBackendService.storeReplayStatistics(workspaceId, {
-      unitId: this.unitId() || 'unknown',
+      unitId: target?.unitId || this.unitId() || 'unknown',
       bookletId,
       testPersonLogin,
       testPersonCode,
@@ -849,13 +837,13 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return this.workspaceId() || null;
   }
 
-  private parseTestPersonData(): { testPersonLogin: string; testPersonCode: string; bookletId: string } {
+  private parseTestPersonData(testPerson = this.testPerson()): { testPersonLogin: string; testPersonCode: string; bookletId: string } {
     let testPersonLogin = '';
     let testPersonCode = '';
     let bookletId = '';
 
-    if (this.testPerson()) {
-      const parts = this.testPerson().split('@');
+    if (testPerson) {
+      const parts = testPerson.split('@');
       if (parts.length >= 3) {
         testPersonLogin = parts[0];
         testPersonCode = parts[1];
@@ -867,28 +855,30 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   async handleUnitChanged(unit: UnitsReplayUnit): Promise<void> {
-    if (this.isCodingInteractionBlockedByReAuthentication()) return;
-    if (!this.canLeaveCurrentCodingCase()) return;
-    await this.applyUnitChanged(unit);
-  }
-
-  private canLeaveCurrentCodingCase(): boolean {
-    if (this.isCodingReadOnly()) return true;
-    return this.codeSelectorComponent()?.canLeaveCurrentUnit() ?? true;
-  }
-
-  private async applyUnitChanged(unit: UnitsReplayUnit): Promise<void> {
-    if (!unit) return;
-
+    if (!unit || this.isCodingInteractionBlockedByReAuthentication()) return;
+    if (!this.isCodingReadOnly() && this.codeSelectorComponent()?.canLeaveCurrentUnit() === false) return;
     this.anchorHighlight.cancel();
-    const replayAttempt = this.beginReplayAttempt(performance.now());
-    this.selectNavigationUnit(unit);
+    const attempt = this.beginReplayAttempt(performance.now());
     const workspaceId = this.workspaceId() || this.getWorkspaceIdFromAuthToken(this.authToken);
-    const load = this.canLoadReplayWithCurrentAuth(workspaceId) ?
-      this.loadNavigationTarget(this.navigationContext(workspaceId, unit), replayAttempt) :
-      true;
-    const applied = typeof load === 'boolean' ? load : await load;
-    if (applied && this.isCurrentReplayAttempt(replayAttempt)) this.updateNavigationIndex(unit);
+    const context = this.navigationContext(workspaceId, unit);
+    try {
+      if (!this.replayAuth.canLoad(workspaceId)) return;
+      const strategy = decideReplayNavigationStrategy(this.appliedReplayContext, context, this.responses()?.subformResponseIds);
+      if (strategy === 'direct-page-navigation') {
+        const page = unit.variablePage || (this.isCodingMode() ? '0' : this.page());
+        attempt.startDirectPageNavigation();
+        if (!page || this.unitPlayerComponent()?.navigateToPage(page)) {
+          this.selectNavigationUnit(unit);
+          return;
+        }
+      }
+      await this.loadAndApplyUnitData(workspaceId, unit, strategy === 'load-responses');
+    } catch (error) {
+      if (this.isCurrentReplayAttempt(attempt)) {
+        this.setIsLoaded();
+        this.catchError(error as HttpErrorResponse, context);
+      }
+    }
   }
 
   private selectNavigationUnit(unit: UnitsReplayUnit): void {
@@ -907,28 +897,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.setTestPerson(unit.testPerson);
     }
     this.unitId.set(unit.name);
-  }
-
-  private loadNavigationTarget(context: ReplayNavigationContext, attempt: ReplayAttemptContext): boolean | Promise<boolean> {
-    const strategy = decideReplayNavigationStrategy(this.appliedReplayContext, context, this.responses()?.subformResponseIds);
-    switch (strategy) {
-      case 'direct-page-navigation': {
-        const page = this.page();
-        this.invalidateUnitPayloadRequests();
-        attempt.startDirectPageNavigation();
-        return !page || this.unitPlayerComponent()?.navigateToPage(page) ||
-          this.loadAndApplyUnitData(context.workspaceId, this.getReplayRequestAuthToken(), context);
-      }
-      case 'load-responses':
-        return this.loadAndApplyReplayResponse(context.workspaceId, this.getReplayRequestAuthToken(), context);
-      case 'load-full-payload':
-        return this.loadAndApplyUnitData(context.workspaceId, this.getReplayRequestAuthToken(), context);
-      default:
-        throw new Error(`Unsupported replay navigation strategy: ${strategy}`);
-    }
-  }
-
-  private updateNavigationIndex(unit: UnitsReplayUnit): void {
     const unitsData = this.unitsData();
     if (!unitsData) return;
 

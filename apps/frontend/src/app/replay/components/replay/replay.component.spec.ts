@@ -343,21 +343,20 @@ describe('ReplayComponent', () => {
     expect(await pending).toBe(false);
   });
 
-  it.each(['loadAndApplyUnitData', 'loadAndApplyReplayResponse'] as const)(
-    'rechecks ownership after the final promise boundary in %s', async method => {
+  it.each([false, true])(
+    'rechecks ownership after the final promise boundary (responsesOnly=%s)', async responsesOnly => {
       const firstReply = new Subject<unknown>();
       const latestReply = new Subject<unknown>();
-      const backend = method === 'loadAndApplyUnitData' ?
-        replayBackendService.getReplayPayload : replayBackendService.getReplayResponse;
+      const backend = responsesOnly ? replayBackendService.getReplayResponse : replayBackendService.getReplayPayload;
       backend.mockReturnValueOnce(firstReply).mockReturnValueOnce(latestReply);
-      const owner = component as unknown as Record<typeof method, (workspace: number) => Promise<boolean>>;
-      const first = owner[method](42);
+      const owner = component as unknown as { loadAndApplyUnitData(workspace: number, target: undefined, responsesOnly: boolean): Promise<boolean> };
+      const first = owner.loadAndApplyUnitData(42, undefined, responsesOnly);
       const payload = {
         unitDef: [{ data: 'latest' }], player: [{ data: 'latest' }], response: { responses: [] }, vocs: []
       };
       firstReply.next({ ...payload, response: { responses: [{ id: 'stale', content: 'obsolete' }] } });
       await Promise.resolve();
-      const latest = owner[method](42);
+      const latest = owner.loadAndApplyUnitData(42, undefined, responsesOnly);
       expect(await first).toBe(false);
       latestReply.next(payload);
       expect(await latest).toBe(true);
@@ -1008,6 +1007,42 @@ describe('ReplayComponent', () => {
       }));
     expect(replayState.replayAttempt.getServerTimings()).toBeUndefined();
     expect(replayState.replayAttempt.tryFinalizeStatistics()).toBe(true);
+  });
+
+  it.each(['unit-123', 'second-unit'])('retains the active case while loading %s and after a replay conflict', async targetName => {
+    const reply = new Subject<never>();
+    replayBackendService.getReplayResponse.mockReturnValue(reply);
+    replayBackendService.getReplayPayload.mockReturnValue(reply);
+    component.codingService.currentVariableId = 'FIRST';
+    component.page.set('1');
+    component.anchor.set('first-anchor');
+    const original = component.responses();
+    const pending = component.handleUnitChanged({
+      id: 42,
+      responseId: 42,
+      name: targetName,
+      alias: null,
+      bookletId: 0,
+      testPerson: 'valid@test@other',
+      variableId: 'SECOND',
+      variablePage: '2',
+      variableAnchor: 'second-anchor'
+    });
+    const expectOriginalCase = () => {
+      expect(component.responses()).toBe(original);
+      expect(component.unitId()).toBe('unit-123');
+      expect(component.testPerson()).toBe('valid@test@person');
+      expect(component.codingService.currentVariableId).toBe('FIRST');
+      expect(component.anchor()).toBe('first-anchor');
+      expect(component.page()).toBe('1');
+    };
+    expectOriginalCase();
+    reply.error(new HttpErrorResponse({ status: 409 }));
+    await pending;
+    expectOriginalCase();
+    expect(snackBar.open).toHaveBeenCalledWith(
+      translateGerman('ui-text.replay.ambiguous-chunk-reimport'), expect.any(String), expect.any(Object)
+    );
   });
 
   it('should load only responses when the test person changes within the same unit', async () => {

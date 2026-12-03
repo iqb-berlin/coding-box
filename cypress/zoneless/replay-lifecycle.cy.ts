@@ -185,6 +185,15 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.wait('@drawing');
     frame().find('circle').should('have.attr', 'cx', '10');
     cy.get('coding-box-code-selector [data-code-id="1"]').should('have.class', 'selected');
+    cy.intercept({ method: 'GET', pathname: '**/replay-response/**', query: { responseId: '42' }, times: 1 }, {
+      statusCode: 409, body: { message: 'Original replay chunk is ambiguous.' }
+    }).as('legacyConflict');
+    cy.get('coding-box-code-selector .next-button').click();
+    cy.wait('@legacyConflict');
+    cy.contains('mat-snack-bar-container', 'Fehlende Antwortwerte ergänzen').find('button').click();
+    frame().find('circle').should('have.attr', 'cx', '10');
+    cy.get('coding-box-code-selector .current-position').should('have.text', '1');
+    cy.get('coding-box-code-selector textarea').should('have.value', 'Viewed');
     cy.get('coding-box-code-selector .next-button').click();
     cy.wait('@drawing');
     frame().find('circle').should('have.attr', 'cx', '30');

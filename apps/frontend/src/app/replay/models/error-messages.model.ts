@@ -2,6 +2,7 @@ export interface ErrorMessages {
   QueryError: string;
   ParamsError: string;
   401: string;
+  409: string;
   UnitIdError: string;
   TestPersonError: string;
   PlayerError: string;

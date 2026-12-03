@@ -23,6 +23,7 @@ import { AuthRequestCancelledError } from './auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from './auth-refresh-unavailable.error';
 import { getAuthProviderFailureCode } from './auth-provider-failure';
 import {
+  LOCALLY_HANDLED_HTTP_STATUSES,
   SUPPRESS_AUTH_ERROR_REDIRECT,
   SUPPRESS_FORBIDDEN_HTTP_ERROR,
   SUPPRESS_GLOBAL_HTTP_ERROR
@@ -84,7 +85,7 @@ export const authInterceptor: HttpInterceptorFn = (
                 };
                 const staleSessionAuthError = isStaleSessionAuthError(req, modifiedReq, error.status, serverUrl, session);
                 suppressGlobalErrorMessage = req.context.get(SUPPRESS_GLOBAL_HTTP_ERROR) ||
-                  suppressBackendLoginAuthDataError || staleSessionAuthError;
+                  req.context.get(LOCALLY_HANDLED_HTTP_STATUSES).includes(error.status) || suppressBackendLoginAuthDataError || staleSessionAuthError;
 
                 if (suppressBackendLoginAuthDataError || staleSessionAuthError ||
                   (req.context.get(SUPPRESS_GLOBAL_HTTP_ERROR) && req.context.get(SUPPRESS_AUTH_ERROR_REDIRECT))) {

@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
 import {
   Observable, catchError, forkJoin, map, shareReplay, throwError, timeout
 } from 'rxjs';
@@ -7,7 +7,7 @@ import { AuthService } from '../../core/services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
 import type { ReplayUnitResponseDto } from '../../../../../../api-dto/coding/replay-unit-response.dto';
 import { FilesDto } from '../../../../../../api-dto/files/files.dto';
-import { suppressGlobalAndAuthRedirectHttpErrorContext } from '../../core/interceptors/http-error-context';
+import { LOCALLY_HANDLED_HTTP_STATUSES, suppressGlobalAndAuthRedirectHttpErrorContext } from '../../core/interceptors/http-error-context';
 import { CodingScheme } from '../../models/coding-interfaces';
 import { withReplayAttemptHeader } from '../utils/replay-request-correlation';
 
@@ -331,7 +331,8 @@ export class ReplayBackendService {
     const headers = withReplayAttemptHeader(authHeaders, replayAttemptId);
     let params = new HttpParams().set('replayPart', 'response');
     if (responseId !== undefined) params = params.set('responseId', responseId);
-    return this.http.get<ReplayResponsePayload>(url, { headers, params });
+    const context = new HttpContext().set(LOCALLY_HANDLED_HTTP_STATUSES, [409]);
+    return this.http.get<ReplayResponsePayload>(url, { headers, params, context });
   }
 
   getReplayFrequencyByUnit(
