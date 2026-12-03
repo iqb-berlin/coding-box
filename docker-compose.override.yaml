@@ -42,11 +42,13 @@ services:
       KEYCLOAK_ADMIN: ${ADMIN_NAME}
       KEYCLOAK_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       KEYCLOAK_LOGLEVEL: DEBUG
+      CODING_BOX_LOGIN_THEME: kodierbox
     env_file:
       - ./config/keycloak/realm/coding-box-realm.config
     volumes:
       - "./config/keycloak/realm/coding-box-realm.json:/opt/keycloak/data/import/coding-box-realm.json"
       - "./config/keycloak/themes/iqb:/opt/keycloak/themes/iqb"
+      - "./config/keycloak/themes/kodierbox:/opt/keycloak/themes/kodierbox:ro"
     networks:
       - application-network
 

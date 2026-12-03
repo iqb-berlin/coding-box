@@ -635,6 +635,7 @@ test-frontend:
     - !reference [ .quality_gate_rules, rules ]
   script:
     - npx nx run frontend:test-quality-gates
+    - node --test scripts/tests/maintenance-routing.test.mjs
     - npx nx run frontend:test --configuration=ci --maxWorkers=2
     - npx nx run frontend:e2e-coverage
   variables:

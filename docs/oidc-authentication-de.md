@@ -141,8 +141,9 @@ für die Entwicklung. Bei einem manuellen Produktivimport die Callback-Adresse u
 - Vor dem ersten Start eigene starke Admin-/Datenbankzugänge in `.env.dev` bzw.
   der privaten Installation und `CODING_BOX_ADMIN_*` in der Realm-Konfiguration
   setzen. Keine festen Beispielpasswörter als Betriebsvorgabe übernehmen.
-- Das IQB-Theme liegt unter [themes/iqb](../config/keycloak/themes/iqb) und wird
-  über das Client-Attribut `login_theme` ausgewählt.
+- Der Entwicklungsclient wählt das Kodierbox-Theme über das Attribut
+  `login_theme` aus. Hinweise zur Umstellung bestehender Entwicklungsumgebungen
+  stehen in der [Theme-Dokumentation](../config/keycloak/README.md#lokale-entwicklung).
 
 ### 2.3 Deployment
 

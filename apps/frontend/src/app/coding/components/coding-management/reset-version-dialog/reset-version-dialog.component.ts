@@ -14,6 +14,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatRadioModule } from '@angular/material/radio';
 import { TranslateModule } from '@ngx-translate/core';
 import { DecimalPipe } from '@angular/common';
+import { ResetUnitPickerComponent } from './reset-unit-picker.component';
 import { ResetFilterDetailsDialogComponent } from './reset-filter-details-dialog.component';
 import { ResetCodingPreviewState } from './reset-coding-preview-state.service';
 import { ResetCodingPreviewComponent } from './reset-coding-preview.component';
@@ -61,6 +62,7 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
     MatFormFieldModule,
     MatInputModule,
     MatRadioModule,
+    ResetUnitPickerComponent,
     TranslateModule
   ],
   template: `
@@ -99,8 +101,9 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
         @if (scope() === 'filtered') {
           <div class="filter-fields">
             <p>{{ 'coding-management.reset-dialog.filter-help' | translate }}</p>
+            <coding-box-reset-unit-picker [workspaceId]="data.workspaceId" [unitFilters]="unitFilters()" [(pickedUnits)]="pickedUnits" />
             <mat-form-field appearance="outline" subscriptSizing="dynamic">
-              <mat-label>{{ 'coding-management.reset-dialog.units-label' | translate }}</mat-label>
+              <mat-label>{{ 'ui-text.reset-version-dialog.enter-units' | translate }}</mat-label>
               <textarea matInput rows="2" data-cy="reset-unit-filters"
                 [ngModel]="unitInput()" (ngModelChange)="unitInput.set($event)"
                 [placeholder]="'coding-management.reset-dialog.units-placeholder' | translate"></textarea>
@@ -552,8 +555,9 @@ export class ResetVersionDialogComponent {
   resultImpactKey: string;
   protected readonly scope = signal<'global' | 'filtered'>('global');
   protected readonly unitInput = signal('');
+  protected readonly pickedUnits = signal<string[]>([]);
   protected readonly variableInput = signal('');
-  protected readonly unitFilters = computed(() => this.parseFilters(this.unitInput()));
+  protected readonly unitFilters = computed(() => [...new Set([...this.pickedUnits(), ...this.parseFilters(this.unitInput())])]);
   protected readonly variableFilters = computed(() => this.parseFilters(this.variableInput()));
   protected readonly compactFilterSummary = computed(() => (
     [this.unitFilters(), this.variableFilters()].some(filters => filters.length > 3 || filters.join(', ').length > 40)

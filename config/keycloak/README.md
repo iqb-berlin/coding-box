@@ -11,6 +11,24 @@ Die Styles des Eltern-Themes werden vor `css/kodierbox.css` geladen. Das Logo
 stammt aus `apps/frontend/src/assets/images/IQB-LogoA.png`; bei einem neuen
 Anwendungslogo auch `themes/kodierbox/login/resources/img/iqb-logo.png` ersetzen.
 
+## Lokale Entwicklung
+
+`docker-compose.override.yaml` bindet das Theme ein und setzt
+`CODING_BOX_LOGIN_THEME` für den Realm-Import auf `kodierbox`. Der gemeinsame
+Realm-Export verwendet `iqb` als Standardwert.
+
+In einer bestehenden Entwicklungsumgebung den Keycloak-Container mit dem
+Theme-Mount neu erstellen:
+
+```sh
+docker compose --env-file .env.dev up -d --no-deps keycloak
+```
+
+Anschließend in der lokalen Keycloak-Admin-Konsole im Realm `coding-box` unter
+**Clients > coding-box > Settings > Login theme** `kodierbox` auswählen und
+speichern. Keycloak überspringt den Startimport für bestehende Realms. Die
+Umstellung erfolgt damit direkt an der vorhandenen Client-Konfiguration.
+
 ## Lokale Vorschau
 
 Im Repository-Verzeichnis starten:
@@ -49,12 +67,9 @@ docker compose -f config/keycloak/docker-compose.theme-preview.yaml down
 
 ## In Bestehenden Keycloak Einbinden
 
-Das Theme muss in dem Keycloak-Container verfuegbar sein, auf den die
-Anwendung ueber `KEYCLOAK_URL` verweist. Die Kodierbox-Compose-Dateien enthalten
-keinen eigenen Keycloak-Service; dieser wird in der Traefik-Installation
-betrieben. Die Exporte unter `local/realm/iqb.json` und `remote/realm/iqb.json`
-betreffen den Infrastruktur-Realm `iqb` und aktivieren das Theme nicht fuer
-den Anwendungs-Realm `coding-box`.
+Das Theme muss in dem Keycloak-Container verfuegbar sein, den die Anwendung
+als Anmeldeanbieter verwendet. Bei der Bereitstellung mit Traefik wird
+Keycloak in der Traefik-Installation betrieben.
 
 In der Traefik-Compose-Konfiguration kann
 `config/keycloak/docker-compose.theme.yaml` als zusaetzliches Override verwendet

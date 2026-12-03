@@ -1,9 +1,7 @@
 import { CodingFreshnessVersion } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 
 export function uniqueStrings(values: string[]): string[] {
-  return Array.from(new Set(values
-    .map(value => value?.trim())
-    .filter((value): value is string => Boolean(value))));
+  return [...new Set(values.filter(Boolean))];
 }
 
 export function uniqueVersions(versions: CodingFreshnessVersion[]): CodingFreshnessVersion[] {

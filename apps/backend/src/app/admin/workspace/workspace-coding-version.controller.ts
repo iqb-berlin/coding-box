@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceId } from './workspace.decorator';
+import { CodingResetPreviewService } from '../../database/services/coding/coding-reset-preview.service';
 import { CodingStatisticsService } from '../../database/services/coding';
 import { JournalService } from '../../database/services/shared';
 import { JobQueueService } from '../../job-queue/job-queue.service';
@@ -34,8 +35,17 @@ export class WorkspaceCodingVersionController {
   constructor(
     private codingStatisticsService: CodingStatisticsService,
     private journalService: JournalService,
-    private jobQueueService: JobQueueService
+    private jobQueueService: JobQueueService,
+    private previews: CodingResetPreviewService
   ) { }
+
+  @Get(':workspace_id/coding/reset-version/units')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiOkResponse({ description: 'Distinct imported unit names for the reset filter.', type: [String] })
+  listResetUnits(@WorkspaceId() workspaceId: number): Promise<string[]> {
+    return this.previews.listUnits(workspaceId);
+  }
 
   @Post(':workspace_id/coding/reset-version/preview')
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
@@ -48,14 +58,20 @@ export class WorkspaceCodingVersionController {
   })
   async previewReset(
     @WorkspaceId() workspaceId: number,
-    @ValidatedBody('WorkspaceCodingVersionController_previewReset') body: RequestBody<'WorkspaceCodingVersionController_previewReset'>
+    @ValidatedBody('WorkspaceCodingVersionController_previewReset') body: RequestBody<'WorkspaceCodingVersionController_previewReset'>,
+    @Req() request: RequestWithUser
   ): Promise<{ jobId: string }> {
     const scope: ResetCodingScope = {
       version: body.version,
-      unitFilters: [...new Set(body.unitFilters.map(value => value.trim()).filter(Boolean))].sort(),
-      variableFilters: [...new Set(body.variableFilters.map(value => value.trim()).filter(Boolean))].sort()
+      unitFilters: [...new Set(body.unitFilters)].sort(),
+      variableFilters: [...new Set(body.variableFilters)].sort()
     };
-    const job = await this.jobQueueService.addResetCodingPreviewJob({ workspaceId, scope });
+    const job = await this.jobQueueService.addResetCodingPreviewJob({
+      workspaceId,
+      scope,
+      dialog: body.dialog,
+      requestedByUserId: request.user.id
+    });
     return { jobId: requireJobId(job) };
   }
 

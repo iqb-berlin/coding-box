@@ -1,24 +1,47 @@
 import { Logger } from '@nestjs/common';
 import { WorkspaceCodingVersionController } from './workspace-coding-version.controller';
+import { CodingResetPreviewService } from '../../database/services/coding/coding-reset-preview.service';
 import { CodingStatisticsService } from '../../database/services/coding';
 import { JournalService } from '../../database/services/shared';
 import { JobQueueService } from '../../job-queue/job-queue.service';
 
 describe('WorkspaceCodingVersionController', () => {
-  it('queues a normalized read-only preview separately from actual resets', async () => {
+  const previews = { listUnits: jest.fn() } as unknown as CodingResetPreviewService;
+  it('deduplicates and sorts exact filter values for a read-only preview', async () => {
     const addResetCodingPreviewJob = jest.fn().mockResolvedValue({ id: 'preview' });
-    const controller = new WorkspaceCodingVersionController({} as CodingStatisticsService, {} as JournalService, { addResetCodingPreviewJob } as unknown as JobQueueService);
+    const controller = new WorkspaceCodingVersionController({} as CodingStatisticsService, {} as JournalService, { addResetCodingPreviewJob } as unknown as JobQueueService, previews);
     await expect(controller.previewReset(7, {
-      version: 'v1', unitFilters: [' DHB003 ', 'DHB003'], variableFilters: ['V2', 'V1']
-    })).resolves.toEqual({ jobId: 'preview' });
+      version: 'v1', unitFilters: ['DHB003', 'DHB003'], variableFilters: ['V2', 'V1']
+    }, { user: { id: 'user-1' } } as never)).resolves.toEqual({ jobId: 'preview' });
     expect(addResetCodingPreviewJob).toHaveBeenCalledWith({
-      workspaceId: 7, scope: { version: 'v1', unitFilters: ['DHB003'], variableFilters: ['V1', 'V2'] }
+      workspaceId: 7, requestedByUserId: 'user-1', scope: { version: 'v1', unitFilters: ['DHB003'], variableFilters: ['V1', 'V2'] }
     });
+  });
+
+  it('uses the selected imported identifier verbatim in both preview and reset jobs', async () => {
+    const queue = {
+      addResetCodingPreviewJob: jest.fn().mockResolvedValue({ id: 'preview' }),
+      addResetCodingVersionJob: jest.fn().mockResolvedValue({ id: 'reset' }),
+      assertNoDependencyConflicts: jest.fn()
+    };
+    const controller = new WorkspaceCodingVersionController(
+      {} as CodingStatisticsService,
+      { recordEvent: jest.fn() } as unknown as JournalService,
+      queue as unknown as JobQueueService,
+      previews
+    );
+    const request = { user: { id: 'admin' } } as never;
+    const selection = { version: 'v1' as const, unitFilters: ['MGV090 '], variableFilters: [] };
+    await controller.previewReset(7, selection, request);
+    await controller.resetCodingVersion(7, selection, request);
+
+    expect(queue.addResetCodingPreviewJob.mock.calls[0][0].scope).toEqual(selection);
+    expect(queue.addResetCodingVersionJob.mock.calls[0][0]).toMatchObject(selection);
   });
 
   it('does not disclose preview results from another workspace', async () => {
     const getWorkspaceJob = jest.fn().mockResolvedValue(null);
-    const controller = new WorkspaceCodingVersionController({} as CodingStatisticsService, {} as JournalService, { getWorkspaceJob } as unknown as JobQueueService);
+    const controller = new WorkspaceCodingVersionController({} as CodingStatisticsService, {} as JournalService, { getWorkspaceJob } as unknown as JobQueueService, previews);
     await expect(controller.getResetPreview(7, 'foreign')).resolves.toEqual({ status: 'not_found' });
     expect(getWorkspaceJob).toHaveBeenCalledWith(7, 'coding-reset-preview', 'foreign');
   });
@@ -28,7 +51,8 @@ describe('WorkspaceCodingVersionController', () => {
     const controller = new WorkspaceCodingVersionController(
       {} as CodingStatisticsService,
       {} as JournalService,
-      { getWorkspaceJob } as unknown as JobQueueService
+      { getWorkspaceJob } as unknown as JobQueueService,
+      previews
     );
 
     await expect(controller.getResetJobStatus(7, '17')).resolves.toMatchObject({
@@ -47,7 +71,8 @@ describe('WorkspaceCodingVersionController', () => {
     const controller = new WorkspaceCodingVersionController(
       {} as CodingStatisticsService,
       {} as JournalService,
-      { getWorkspaceJob: jest.fn().mockResolvedValue(job) } as unknown as JobQueueService
+      { getWorkspaceJob: jest.fn().mockResolvedValue(job) } as unknown as JobQueueService,
+      previews
     );
 
     await expect(controller.getResetJobStatus(7, '17')).resolves.toMatchObject({
@@ -69,7 +94,8 @@ describe('WorkspaceCodingVersionController', () => {
     const controller = new WorkspaceCodingVersionController(
       {} as CodingStatisticsService,
       journalService,
-      jobQueueService
+      jobQueueService,
+      previews
     );
 
     await expect(

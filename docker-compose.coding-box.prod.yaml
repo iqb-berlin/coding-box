@@ -102,6 +102,15 @@ services:
       - "traefik.http.routers.frontend.tls.domains[0].sans=www.${SERVER_NAME}"
       - "traefik.http.routers.frontend.middlewares=security-headers"
       - "traefik.http.routers.frontend.service=frontend"
+      # Keep the base router for API proxying and for installations without the error service.
+      - "traefik.http.routers.frontend-pages.entrypoints=websecure"
+      - "traefik.http.routers.frontend-pages.rule=(Host(`www.${SERVER_NAME}`) || Host(`${SERVER_NAME}`)) && !PathPrefix(`/api`)"
+      - "traefik.http.routers.frontend-pages.tls=true"
+      - "traefik.http.routers.frontend-pages.middlewares=security-headers,coding-box-errors"
+      - "traefik.http.routers.frontend-pages.service=frontend"
+      - "traefik.http.middlewares.coding-box-errors.errors.status=502-504"
+      - "traefik.http.middlewares.coding-box-errors.errors.service=maintenance-page@docker"
+      - "traefik.http.middlewares.coding-box-errors.errors.query=/"
       - "traefik.http.services.frontend.loadbalancer.server.port=8080"
       - "traefik.docker.network=app-net"
     image: ${REGISTRY_PATH:-ghcr.io/iqb-berlin/}${REGISTRY_PATH:+iqbberlin/}coding-box-frontend:${TAG}

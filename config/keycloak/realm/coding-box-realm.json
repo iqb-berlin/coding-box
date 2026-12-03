@@ -704,7 +704,7 @@
       "attributes": {
         "access.token.lifespan": "4579200",
         "client.secret.creation.time": "1741615058",
-        "login_theme": "iqb",
+        "login_theme": "${CODING_BOX_LOGIN_THEME:iqb}",
         "post.logout.redirect.uris": "${CODING_BOX_WEB_ORIGIN}/",
         "oauth2.device.authorization.grant.enabled": "false",
         "backchannel.logout.revoke.offline.tokens": "false",

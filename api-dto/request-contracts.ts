@@ -363,6 +363,7 @@ export const requestBodySchemas = {
     variableFilters: array(string)
   }, ['version']),
   WorkspaceCodingVersionController_previewReset: object({
+    dialog: object({ id: { type: 'string', minLength: 1, maxLength: 64 }, sequence: positiveInteger }, ['id', 'sequence']),
     version: values('v1', 'v2', 'v3'),
     unitFilters: { ...array({ type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }), maxItems: 2000 },
     variableFilters: { ...array({ type: 'string', minLength: 1, maxLength: 255, pattern: '\\S' }), maxItems: 2000 }

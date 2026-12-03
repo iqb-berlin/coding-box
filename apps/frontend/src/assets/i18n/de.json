@@ -2054,7 +2054,7 @@
       "scope-label": "Bereich des Resets",
       "scope-global": "Globaler Reset – gesamter Arbeitsbereich",
       "scope-filtered": "Gefilterter Reset – bestimmte Units oder Variablen",
-      "filter-help": "Geben Sie die exakten Unit-Namen bzw. Variablen-IDs ein. Trennen Sie mehrere Werte durch Kommas, Semikolons oder Zeilenumbrüche. Groß- und Kleinschreibung wird berücksichtigt.",
+      "filter-help": "Wählen Sie Units über die Suche aus oder geben Sie Unit-Namen und Variablen-IDs direkt ein. Trennen Sie mehrere Werte durch Kommas, Semikolons oder Zeilenumbrüche. Groß- und Kleinschreibung wird berücksichtigt.",
       "units-label": "Unit-Namen",
       "units-placeholder": "z. B. DHB003",
       "variables-label": "Variablen-IDs (optional)",
@@ -3676,6 +3676,13 @@
       "open-replay-in-current-tab": "Replay hier öffnen"
     },
     "reset-version-dialog": {
+      "search-units": "Unit suchen",
+      "loading-units": "Units werden geladen …",
+      "unit-selection": "Ausgewählte Unit-Namen",
+      "enter-units": "Weitere Unit-Namen eingeben",
+      "remove-unit": "{{unit}} entfernen",
+      "no-matching-units": "Keine weiteren passenden Units",
+      "unit-list-error": "Unit-Liste konnte nicht geladen werden. Sie können Unit-Namen direkt eingeben.",
       "preview-help": "Prüfen Sie den gewählten Bereich vor dem Zurücksetzen. Die Prüfung startet nur auf Knopfdruck und verändert keine Daten.",
       "process-label": "Reset-Vorschau",
       "process-description": "Prüft die gewählten Units und Variablen und zählt betroffene Antworten, ohne Ergebnisse zu verändern.",

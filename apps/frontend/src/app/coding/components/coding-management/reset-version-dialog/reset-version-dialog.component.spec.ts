@@ -1,6 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
+import { MatAutocompleteHarness } from '@angular/material/autocomplete/testing';
+import { of } from 'rxjs';
 import { signal } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
+import { CodingVersionService } from '../../../services/coding-version.service';
 import { ResetCodingPreviewState } from './reset-coding-preview-state.service';
 import { GermanTranslationsTestingModule } from '../../../../../testing/german-translations';
 import {
@@ -35,6 +39,7 @@ describe('ResetVersionDialogComponent', () => {
         GermanTranslationsTestingModule
       ],
       providers: [
+        { provide: CodingVersionService, useValue: { getResetUnits: () => of(['DHB003', 'MGV090']) } },
         { provide: MatDialogRef, useValue: dialogRefMock },
         { provide: MAT_DIALOG_DATA, useValue: { workspaceId: 5, ...data } }
       ]
@@ -155,6 +160,19 @@ describe('ResetVersionDialogComponent', () => {
     fixture.nativeElement.querySelector('.confirm-button').click();
 
     expect(dialogRefMock.close).toHaveBeenCalledWith({ unitFilters: ['DHB003'], variableFilters: [] });
+  });
+
+  it('searches and adds multiple workspace units while keeping their exact names', async () => {
+    const { component, fixture } = await setup({ version: 'v1', versionLabel: '' });
+    await selectScope(fixture, 'filtered');
+    const picker = await TestbedHarnessEnvironment.loader(fixture).getHarness(MatAutocompleteHarness);
+    await picker.focus();
+    await picker.enterText('gv0');
+    await picker.selectOption({ text: 'MGV090' });
+    await picker.enterText('dhb');
+    await picker.selectOption({ text: 'DHB003' });
+    component.onConfirm();
+    expect(dialogRefMock.close).toHaveBeenCalledWith({ unitFilters: ['MGV090', 'DHB003'], variableFilters: [] });
   });
 
   it('normalizes both filters without changing names, case or embedded spaces', async () => {
