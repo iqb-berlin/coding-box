@@ -867,17 +867,17 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       if (strategy === 'direct-page-navigation') {
         const page = unit.variablePage || (this.isCodingMode() ? '0' : this.page());
         attempt.startDirectPageNavigation();
-        if (!page || this.unitPlayerComponent()?.navigateToPage(page)) {
+        if (!page) {
           this.selectNavigationUnit(unit);
           return;
         }
+        if (this.unitPlayerComponent()?.navigateToPage(page, () => this.selectNavigationUnit(unit))) return;
       }
       await this.loadAndApplyUnitData(workspaceId, unit, strategy === 'load-responses');
     } catch (error) {
-      if (this.isCurrentReplayAttempt(attempt)) {
-        this.setIsLoaded();
-        this.catchError(error as HttpErrorResponse, context);
-      }
+      if (!this.isCurrentReplayAttempt(attempt)) return;
+      this.setIsLoaded();
+      this.catchError(error as HttpErrorResponse, context);
     }
   }
 

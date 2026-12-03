@@ -159,6 +159,32 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
   });
 
+  it('moves the highlight to the next coding variable on the same player page', () => {
+    const cases = ['VAR1', 'VAR2'].map((variableId, index) => ({
+      responseId: 41 + index, progressResponseId: 41 + index, unitName: 'UNIT', variableId, variableAnchor: variableId, variablePage: '0',
+      personLogin: 'personA', personCode: 'code', bookletName: 'booklet'
+    }));
+    const sections = cases.map(({ variableId }) =>
+      `<aspect-section><div><span data-element-alias="${variableId}">${variableId}</span></div></aspect-section>`);
+    replayPlayer = player.replace('<main></main>', `<main></main>${sections.join('')}`);
+    cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
+      units: cases, progress: { 'response:41::personA@code@booklet::booklet::UNIT::VAR1': { id: 1, label: 'Correct' } },
+      notes: {}, job: { status: 'active' }, serverTimings: {}
+    } });
+    cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
+    cy.intercept('GET', '**/replay-response/**', { body: { response: {
+      subformResponseIds: [41, 42], responses: [{ id: 'answer', content: JSON.stringify('Answer A') }]
+    } } }).as('subform');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0/VAR1?workspaceId=5&codingJobId=77&mode=coding&auth=${token()}`);
+    cy.wait('@subform');
+    const highlight = '[data-coding-box-anchor-highlight="true"]';
+    frame().find(highlight).should('have.length', 1).and('have.text', 'VAR1');
+    cy.get('coding-box-code-selector .next-button').click();
+    cy.get('coding-box-code-selector .current-position').should('have.text', '2');
+    frame().find(highlight).should('have.length', 1).and('have.text', 'VAR2');
+    cy.get('@subform.all').should('have.length', 1);
+  });
+
   it('keeps two responses with the same person, unit and variable independently editable', () => {
     const drawings = new Map([[41, { point: [10, 20] }], [42, { point: [30, 40] }]]);
     cy.intercept('GET', '**/replay-response/**', request => {

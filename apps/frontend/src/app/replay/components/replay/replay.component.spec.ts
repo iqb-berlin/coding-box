@@ -972,16 +972,41 @@ describe('ReplayComponent', () => {
     expect(component.codingService.currentVariableId).toBe('VAR_2');
   });
 
+  it('highlights the newly selected variable when the player already displays its page', async () => {
+    fixture.detectChanges();
+    const player = fixture.debugElement.query(By.directive(UnitPlayerComponent)).componentInstance as UnitPlayerComponent;
+    Object.assign(player, { currentPageId: '1', postMessageTarget: { postMessage: jest.fn() } });
+    component.page.set('1');
+    component.anchor.set('first-anchor');
+    const highlight = jest.spyOn(domUtils, 'highlightAspectSectionWithAnchor')
+      .mockReturnValue([document.createElement('aspect-section')]);
+
+    await component.handleUnitChanged({
+      id: 2,
+      name: 'unit-123',
+      alias: null,
+      bookletId: 0,
+      testPerson: 'valid@test@person',
+      variableId: 'SECOND',
+      variableAnchor: 'second-anchor',
+      variablePage: '1'
+    });
+
+    expect(highlight).toHaveBeenCalledTimes(1);
+    expect(highlight).toHaveBeenCalledWith(player.hostingIframe()?.nativeElement, 'second-anchor');
+    expect(component.codingService.currentVariableId).toBe('SECOND');
+  });
+
   it('should navigate within the loaded unit without requesting its payload again', async () => {
     replayBackendService.getReplayPayload.mockClear();
-    const navigateToPage = jest.fn().mockReturnValue(true);
+    fixture.detectChanges();
+    const player = fixture.debugElement.query(By.directive(UnitPlayerComponent)).componentInstance as UnitPlayerComponent;
+    const postMessage = jest.fn();
+    Object.assign(player, { postMessageTarget: { postMessage } });
     const replayState = component as unknown as {
       replayAttempt: ReplayAttemptContext;
     };
     const previousAttempt = replayState.replayAttempt;
-    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
-      navigateToPage
-    } as unknown as UnitPlayerComponent);
 
     await component.handleUnitChanged({
       id: 1,
@@ -994,7 +1019,8 @@ describe('ReplayComponent', () => {
       variablePage: '2'
     });
 
-    expect(navigateToPage).toHaveBeenCalledWith('2');
+    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ target: '2' }), '*');
+    expect(component.anchor()).toBe('ANCHOR_2');
     expect(replayBackendService.getReplayPayload).not.toHaveBeenCalled();
     expect(replayBackendService.getReplayResponse).not.toHaveBeenCalled();
     expect(replayState.replayAttempt).not.toBe(previousAttempt);
@@ -1009,7 +1035,12 @@ describe('ReplayComponent', () => {
     expect(replayState.replayAttempt.tryFinalizeStatistics()).toBe(true);
   });
 
-  it.each(['unit-123', 'second-unit'])('retains the active case while loading %s and after a replay conflict', async targetName => {
+  it.each([
+    ['unit-123', 'valid@test@person', undefined],
+    ['unit-123', 'valid@test@other', 42],
+    ['second-unit', 'valid@test@other', 42]
+  ] as const)('retains the active case when loading %s for %s (response %s) fails', async (targetName, targetPerson, responseId) => {
+    fixture.detectChanges();
     const reply = new Subject<never>();
     replayBackendService.getReplayResponse.mockReturnValue(reply);
     replayBackendService.getReplayPayload.mockReturnValue(reply);
@@ -1019,11 +1050,11 @@ describe('ReplayComponent', () => {
     const original = component.responses();
     const pending = component.handleUnitChanged({
       id: 42,
-      responseId: 42,
+      responseId,
       name: targetName,
       alias: null,
       bookletId: 0,
-      testPerson: 'valid@test@other',
+      testPerson: targetPerson,
       variableId: 'SECOND',
       variablePage: '2',
       variableAnchor: 'second-anchor'
