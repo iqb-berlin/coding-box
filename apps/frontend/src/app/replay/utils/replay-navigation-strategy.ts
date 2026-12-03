@@ -32,6 +32,7 @@ export function decideReplayNavigationStrategy(
 }
 
 export function findReplayUnitIndex(units: readonly UnitsReplayUnit[], target: UnitsReplayUnit): number {
+  if (target.responseId !== undefined) return units.findIndex(unit => unit.responseId === target.responseId);
   return units.findIndex(unit => (
     unit.progressResponseId === target.progressResponseId &&
     unit.name === target.name &&

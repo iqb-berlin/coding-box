@@ -56,7 +56,6 @@ import { ReplayRouteSessionService } from './replay-route-session.service';
 import { ReplayAttemptContext } from '../../utils/replay-attempt-context';
 import {
   decideReplayNavigationStrategy,
-  findReplayUnitIndex,
   ReplayNavigationContext
 } from '../../utils/replay-navigation-strategy';
 
@@ -137,7 +136,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return units?.units[units.currentUnitIndex];
   });
 
-  readonly currentUnitIndex = signal<number>(0);
   readonly totalUnits = signal<number>(0);
   private readonly replayAuth = inject(ReplayAuthSessionService);
 
@@ -164,6 +162,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   private replayAttempt = new ReplayAttemptContext();
   protected readonly reloadKey = signal<number>(0);
   readonly workspaceId = signal<number>(0);
+  private linkedResponseId?: number;
   readonly originResponseId = signal<number | null>(null);
   protected readonly reviewCodeSelections = signal<ReviewCodeSelection[]>([]);
   private readonly replayPayload = inject(ReplayPayloadFacade);
@@ -413,7 +412,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       if (restored === null || !this.isCurrentRouterRun(runId)) return;
       this.applyReplayDisplayOptions(query);
       if (!this.validateReplayAuthToken()) return;
-      await this.loadRoutePayload(params, restored);
+      await this.loadRoutePayload(params, restored, !!query.codingJobId && this.isCodingMode());
     } catch (error) {
       if (!this.isCurrentRouterRun(runId)) return;
       if (!this.unitsData()) this.totalUnits.set(0);
@@ -438,6 +437,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
     this.isCodingMode.set(query.mode === 'coding' || this.isReviewMode() || this.isCodingIssueReviewMode() || this.isCodingDecisionMode());
     this.isBookletReplayMode.set(query.mode === 'booklet-view' || query.mode === 'booklet');
+    this.linkedResponseId = query.responseId ? Number(query.responseId) : undefined;
     this.originResponseId.set(query.originResponseId ? Number(query.originResponseId) : null);
     this.reviewCodeSelections.set(this.deserializeReviewCodeSelections(query.reviewCodeSelections));
   }
@@ -467,9 +467,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.isReviewMode.set(this.isReviewMode() || (!this.isCodingIssueReviewMode() && units.name.includes(' - Review: ')));
     this.codingService.isReviewMode = this.isReviewMode();
     this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
-    this.currentUnitIndex.set(units.currentUnitIndex);
     this.totalUnits.set(units.units.length);
-    const unit = units.units[this.currentUnitIndex()];
+    const unit = units.units[units.currentUnitIndex];
     if (unit?.variableAnchor) this.anchor.set(unit.variableAnchor);
     if (unit?.variableId) this.codingService.currentVariableId = unit.variableId;
     if (unit?.variablePage) this.page.set(unit.variablePage);
@@ -496,12 +495,21 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return false;
   }
 
-  private async loadRoutePayload(params: Params, restored: boolean): Promise<void> {
+  private async loadRoutePayload(params: Params, restored: boolean, jobSession: boolean): Promise<void> {
     const url = this.route.snapshot.url;
     this.isPrintMode.set(url.length > 0 && url[0].path === 'print-view');
     const testPersonInput = this.testPersonInput();
     const unitIdInput = this.unitIdInput();
-    if (restored && !this.isPrintMode()) {
+    if (jobSession && !this.isPrintMode()) {
+      const unit = restored ? this.currentReplayUnit() : this.routeSession.findEntryUnit(params, this.linkedResponseId);
+      if (!unit) {
+        this.setIsLoaded();
+        this.openErrorSnackBar(this.translateService.instant('coding.my-coding-jobs.no-matching-responses'), this.uiTranslate('deferred-view.close'));
+        return;
+      }
+      this.selectNavigationUnit(unit);
+      await this.loadRouteUnitData();
+    } else if (restored && !this.isPrintMode()) {
       await this.loadRouteUnitData();
     } else if (this.isPrintMode() && params.unitId) {
       this.unitId.set(params.unitId);
@@ -644,7 +652,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       workspaceId,
       testPerson: target?.testPerson || this.testPerson(),
       unitId: target?.name ?? this.unitId(),
-      responseId: unit?.responseId ?? unit?.progressResponseId ?? this.originResponseId() ?? undefined
+      responseId: unit ? unit.responseId ?? unit.progressResponseId : this.linkedResponseId ?? this.originResponseId() ?? undefined
     };
   }
 
@@ -897,14 +905,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.setTestPerson(unit.testPerson);
     }
     this.unitId.set(unit.name);
-    const unitsData = this.unitsData();
-    if (!unitsData) return;
-
-    const currentUnitIndex = findReplayUnitIndex(unitsData.units, unit);
-    if (currentUnitIndex < 0) return;
-
-    this.unitsData.set({ ...unitsData, currentUnitIndex });
-    this.currentUnitIndex.set(currentUnitIndex + 1);
+    this.routeSession.selectUnit(unit);
   }
 
   checkPageError(pageError: 'notInList' | 'notCurrent' | null): void {
@@ -946,7 +947,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       codingJobId: this.codingService.codingJobId,
       mode: this.isCodingDecisionMode() ? 'coding-decision' : 'coding',
       unitsData: this.unitsData(),
-      currentUnitIndex: this.currentUnitIndex(),
       testPerson: this.testPerson(),
       unitId: this.unitId(),
       page: this.page(),
@@ -957,12 +957,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private restoreReplayRecoveryDraft(): Promise<boolean> {
     return this.replayRecovery.restore(this.recoveryContext(), draft => {
-      const units = this.unitsData();
-      if (units && Number.isInteger(draft.currentUnitIndex)) {
-        const index = Math.min(Math.max(draft.currentUnitIndex, 0), Math.max(units.units.length - 1, 0));
-        this.unitsData.set({ ...units, currentUnitIndex: index });
-        this.currentUnitIndex.set(index);
-      }
+      this.routeSession.restoreUnitIndex(draft.currentUnitIndex, draft.responseId);
       if (draft.testPerson) this.testPerson.set(draft.testPerson);
       if (draft.unitId) this.unitId.set(draft.unitId);
       this.page.set(draft.page ?? this.page());

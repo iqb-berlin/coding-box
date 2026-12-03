@@ -236,26 +236,38 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.get('coding-box-code-selector textarea').should('have.value', 'Viewed');
   });
 
-  it('loads the first open response for the person in a reopened job URL', () => {
+  it('reloads the remaining open case after the case in the URL has been coded', () => {
     const cases = ['personA', 'personB'].map((personLogin, index) => ({
-      responseId: 41 + index, unitName: 'UNIT', variableId: 'VAR1', variablePage: '0',
+      responseId: 41 + index, progressResponseId: 41 + index, unitName: index === 0 ? 'FIRST' : 'UNIT', variableId: 'VAR1', variablePage: '0',
       personLogin, personCode: 'code', bookletName: 'booklet'
     }));
+    let firstCaseCoded = false;
     cy.intercept('GET', '**/coding-job/77/replay-session*', request => {
-      const onlyOpen = new URL(request.url).searchParams.get('onlyOpen') === 'true';
+      expect(new URL(request.url).searchParams.get('onlyOpen')).to.equal('true');
+      if (firstCaseCoded) request.alias = 'remainingSession';
       request.reply({ body: {
-        units: onlyOpen ? cases.slice(1) : cases,
+        units: firstCaseCoded ? cases.slice(1) : cases,
         progress: {}, notes: {}, job: { status: 'active' }, serverTimings: {}
       } });
     });
     cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
-    cy.visit(`/#/replay/personB@code@booklet/UNIT/0/VAR1?workspaceId=5&onlyOpen=true&mode=coding&codingJobId=77&auth=${token(true)}`);
+    cy.intercept('POST', '**/coding-job/77/progress', request => {
+      firstCaseCoded = true;
+      request.reply({ body: {} });
+    }).as('codeFirst');
+    cy.visit(`/#/replay/personA@code@booklet/FIRST/0/VAR1?responseId=41&workspaceId=5&onlyOpen=true&mode=coding&codingJobId=77&auth=${token(true)}`);
+    cy.wait('@response');
+    frame().should('contain.text', 'Answer A');
+    cy.get('coding-box-code-selector [data-code-id="1"]').click();
+    cy.wait('@codeFirst').its('request.body.responseId').should('equal', 41);
+    cy.reload();
+    cy.wait('@remainingSession');
+    frame().should('contain.text', 'Answer B');
     cy.wait('@response').then(({ request }) => {
       const url = new URL(request.url);
       expect(decodeURIComponent(url.pathname)).to.include('/personB@code@booklet/UNIT');
       expect(url.searchParams.get('responseId')).to.equal('42');
     });
-    frame().should('contain.text', 'Answer B');
   });
 
   it('restores unsaved coding notes and the selected case before loading the player', () => {

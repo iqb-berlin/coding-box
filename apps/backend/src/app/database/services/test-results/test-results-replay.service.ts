@@ -7,7 +7,6 @@ import {
   Repository
 } from 'typeorm';
 import type { ReplayUnitResponseDto } from '../../../../../../../api-dto/coding/replay-unit-response.dto';
-import { REPLAY_RESPONSE_CACHE_SUFFIX } from '../workspace/workspace-constants';
 import { CacheService } from '../../../cache/cache.service';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
@@ -74,11 +73,12 @@ export class TestResultsReplayService {
     unitId: string,
     responseId?: number
   ): Promise<ReplayUnitResponseDto> {
+    const suffix = await this.cacheService.getReplayResponseCacheSuffix(workspaceId);
     const unitCacheKey = `${this.cacheService.generateUnitResponseCacheKey(
       workspaceId,
       connector,
       unitId
-    )}${REPLAY_RESPONSE_CACHE_SUFFIX}`;
+    )}${suffix}`;
     let cacheKey = unitCacheKey;
     if (responseId === undefined) {
       const cached = await this.cacheService.get<ReplayUnitResponseDto>(cacheKey);

@@ -9,6 +9,7 @@ import { Job } from 'bullmq';
 import { DataSource } from 'typeorm';
 import type { VariableCodingData } from '@iqbspecs/coding-scheme';
 import type { EmptyResponseDto } from '../../../../../../../api-dto/coding/response-analysis.dto';
+import { WorkspaceStatsCacheService } from '../workspace/workspace-stats-cache.service';
 import { CacheService } from '../../../cache/cache.service';
 import type { CodingAnalysisJobData } from '../../../job-queue/job-queue.service';
 import { CodingAnalysisProcessor } from '../../../job-queue/processors/coding-analysis.processor';
@@ -73,13 +74,22 @@ describePostgres('GeoGebra responses in manual coding preparation', () => {
       typeof target === 'function' ? [[getRepositoryToken(target), db.getRepository(target)] as const] : []
     )));
     module = await Test.createTestingModule({
-      providers: [TestResultsReplayService, PersonPersistenceService, CodingResultsService, EmptyResponseSelectionService,
+      providers: [WorkspaceStatsCacheService, TestResultsReplayService, PersonPersistenceService, CodingResultsService, EmptyResponseSelectionService,
         CodingAnalysisProcessor, CodingJobResponsesService, CodingAggregationPeerService, CodingJobAggregationService]
     }).useMocker(token => {
       if (repositories.has(token as string)) return repositories.get(token as string);
       if (token === CacheService) {
         return {
           publishIfMarkerMatches: publishAnalysis,
+          getReplayResponseCacheSuffix: CacheService.prototype.getReplayResponseCacheSuffix,
+          getNumber: (key: string, fallback: number) => cacheEntries.get(key) ?? fallback,
+          incr: (key: string) => {
+            const next = Number(cacheEntries.get(key) ?? 0) + 1;
+            cacheEntries.set(key, next);
+            return next;
+          },
+          delete: jest.fn().mockResolvedValue(true),
+          deleteByPattern: jest.fn().mockResolvedValue(true),
           generateUnitResponseCacheKey: (...parts: unknown[]) => JSON.stringify(parts),
           get: (key: string) => cacheEntries.get(key),
           set: (key: string, value: unknown) => cacheEntries.set(key, value)
@@ -202,6 +212,25 @@ describePostgres('GeoGebra responses in manual coding preparation', () => {
     ts,
     responseType: 'state',
     content: JSON.stringify([{ id: variable, value, status: 'VALUE_CHANGED' }])
+  });
+
+  it('reloads a cached drawing and its new reason after a merge import', async () => {
+    const drawing = replayChunk('drawing', 'A', 'drawing', 'first', 1);
+    const { unit, imported, replay } = await importReplayChunks([drawing]);
+    const target = await db.manager.findOneByOrFail(ResponseEntity, { unitid: unit.id, variableid: 'drawing' });
+    expect((await replay(target.id)).responses.map(part => part.id)).toEqual(['drawing']);
+    expect((await replay()).responses.map(part => part.id)).toEqual(['drawing']);
+
+    imported.subforms = new PersonDataProcessingService().extractSubforms([
+      drawing, replayChunk('details', 'A', 'reason', 'because', 2)
+    ]);
+    expect(await module.get(PersonPersistenceService).processSubforms(imported, unit, 'merge'))
+      .toMatchObject({ saved: 1, skipped: 1 });
+    await module.get(WorkspaceStatsCacheService).invalidateWorkspaceStatsCache(workspace.id);
+    for (const result of [await replay(target.id), await replay()]) {
+      const details = result.responses.find(part => part.id === 'details');
+      expect(JSON.parse(details!.content)).toEqual([{ id: 'reason', value: 'because', status: 'VALUE_CHANGED' }]);
+    }
   });
 
   it('keeps the shared reason in A and uses the local override in B', async () => {

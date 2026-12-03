@@ -14,6 +14,7 @@ describe('Replay route session initialization', () => {
   let loader: { load: jest.Mock; discard: jest.Mock; getRequestKey: jest.Mock; retainOnly: jest.Mock; clear: jest.Mock };
   let coding: {
     loadSavedCodingProgress: jest.Mock; applyReplayCodingSession: jest.Mock; updateCodingJobStatus: jest.Mock;
+    normalizeCodingTestPerson: ReplayCodingService['normalizeCodingTestPerson'];
     isCompletedJobReview: boolean; isCodingJobFinalized: boolean;
   };
 
@@ -29,6 +30,7 @@ describe('Replay route session initialization', () => {
       loadSavedCodingProgress: jest.fn().mockResolvedValue(undefined),
       applyReplayCodingSession: jest.fn(),
       updateCodingJobStatus: jest.fn(),
+      normalizeCodingTestPerson: ReplayCodingService.prototype.normalizeCodingTestPerson,
       isCompletedJobReview: false,
       isCodingJobFinalized: false
     };
@@ -41,6 +43,19 @@ describe('Replay route session initialization', () => {
   });
 
   afterEach(() => localStorage.clear());
+
+  it('selects the linked response when two open cases share the same route', () => {
+    const route = { testPerson: 'p@c@@b', unitId: 'UNIT', anchor: 'drawing' };
+    const cases = [41, 42].map(responseId => ({
+      id: responseId, responseId, testPerson: 'p@c@b', name: 'UNIT', variableId: 'drawing', alias: null, bookletId: 1
+    }));
+    service.unitsData.set({ ...units, units: cases });
+    expect(service.findEntryUnit(route)).toEqual(cases[0]);
+    const linked = service.findEntryUnit(route, 42);
+    expect(linked).toEqual(cases[1]);
+    service.selectUnit(linked!);
+    expect(service.unitsData()?.currentUnitIndex).toBe(1);
+  });
 
   it('prefers embedded units over job requests and booklet storage', async () => {
     localStorage.setItem('booklet', JSON.stringify({ ...units, id: 88 }));

@@ -31,6 +31,7 @@ describe('ResponseCacheSchedulerService', () => {
 
   const createService = () => {
     const cacheService = {
+      getReplayResponseCacheSuffix: jest.fn().mockResolvedValue(`${REPLAY_RESPONSE_CACHE_SUFFIX}:6`),
       generateUnitResponseCacheKey: jest.fn((workspaceId: number, connector: string, unitId: string) => (
         `responses:${workspaceId}:${connector}:${unitId}`
       )),
@@ -124,7 +125,7 @@ describe('ResponseCacheSchedulerService', () => {
     );
     expect(cacheService.exists).toHaveBeenCalledTimes(4);
     expect(cacheService.exists).toHaveBeenCalledWith(
-      `responses:47:login-a@code-a@group-a@BOOKLET-A:UNIT-NAME${REPLAY_RESPONSE_CACHE_SUFFIX}`
+      `responses:47:login-a@code-a@group-a@BOOKLET-A:UNIT-NAME${REPLAY_RESPONSE_CACHE_SUFFIX}:6`
     );
     expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledTimes(4);
   });
@@ -157,7 +158,7 @@ describe('ResponseCacheSchedulerService', () => {
     const firstUnitPage = Array.from({ length: 500 }, (_, i) => ({
       ...unit, id: i + 501, alias: unit.name
     }));
-    const cachedKeys = new Set([`responses:47:login-a@code-a@BOOKLET-A:ALREADY-CACHED${REPLAY_RESPONSE_CACHE_SUFFIX}`]);
+    const cachedKeys = new Set([`responses:47:login-a@code-a@BOOKLET-A:ALREADY-CACHED${REPLAY_RESPONSE_CACHE_SUFFIX}:6`]);
     cacheService.exists.mockImplementation(async key => cachedKeys.has(key));
     cacheService.set.mockImplementation(async key => {
       cachedKeys.add(key);

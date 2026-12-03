@@ -7,6 +7,7 @@ import { UnitsReplay } from '../../services/units-replay.service';
 export type ReplayRecoveryMode = 'coding' | 'coding-decision';
 
 export interface ReplayRecoveryDraft {
+  responseId?: number;
   workspaceId: number;
   codingJobId: number | null;
   mode?: ReplayRecoveryMode;
@@ -25,7 +26,6 @@ export interface ReplayRecoveryContext {
   codingJobId: number | null;
   mode: ReplayRecoveryMode;
   unitsData: UnitsReplay | null;
-  currentUnitIndex: number;
   testPerson: string;
   unitId: string;
   page?: string;
@@ -61,7 +61,8 @@ export class ReplayRecoveryService {
       workspaceId: context.workspaceId,
       codingJobId: context.codingJobId,
       mode: context.mode,
-      currentUnitIndex: context.unitsData?.currentUnitIndex ?? context.currentUnitIndex,
+      responseId: context.unitsData?.units[context.unitsData.currentUnitIndex]?.responseId,
+      currentUnitIndex: context.unitsData?.currentUnitIndex ?? 0,
       testPerson: context.testPerson,
       unitId: context.unitId,
       page: context.page,

@@ -1424,12 +1424,21 @@ describe('ReplayComponent', () => {
       .toHaveBeenCalledWith(47, 77, 'valid-token', true, expect.any(String));
   });
 
-  it('should initialize coding replay from one session request', async () => {
+  it('loads the selected response from a direct result link', async () => {
+    routeQueryParams = { auth: 'valid-token', workspaceId: '47', responseId: '42' };
+    component.subscribeRouter();
+    await fixture.whenStable();
+    expect(replayBackendService.getReplayPayload).toHaveBeenLastCalledWith(
+      47, routeParams.testPerson, routeParams.unitId, 'valid-token', false, expect.any(String), 42
+    );
+  });
+
+  it('loads the remaining open case from the session when the URL case has been coded', async () => {
     routeParams = {
       page: '0',
       testPerson: 'valid@test@person',
-      unitId: 'unit-123',
-      anchor: 'VAR1'
+      unitId: 'closed-unit',
+      anchor: 'CLOSED_VAR'
     };
     routeQueryParams = {
       auth: 'valid-token',
@@ -1444,8 +1453,8 @@ describe('ReplayComponent', () => {
         unitName: 'unit-123',
         unitAlias: 'Unit 123',
         variableId: 'VAR1',
-        variableAnchor: 'VAR1',
-        variablePage: '0',
+        variableAnchor: 'drawing',
+        variablePage: '2',
         bookletName: 'Booklet 1',
         personLogin: 'valid',
         personCode: 'test',
@@ -1489,6 +1498,12 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
+    expect(replayBackendService.getReplayPayload).toHaveBeenLastCalledWith(
+      47, 'valid@test@Booklet 1', 'unit-123', 'valid-token', true, expect.any(String), 1
+    );
+    expect(component.page()).toBe('2');
+    expect(component.anchor()).toBe('drawing');
+    expect(component.codingService.currentVariableId).toBe('VAR1');
     expect(
       codingJobBackendServiceMock.getReplayCodingSession
     ).toHaveBeenCalledWith(47, 77, 'valid-token', true, expect.any(String));
@@ -1574,7 +1589,7 @@ describe('ReplayComponent', () => {
           variableId: 'VAR1',
           variableAnchor: 'VAR1',
           variablePage: '0',
-          bookletName: 'Booklet 1',
+          bookletName: 'person',
           personLogin: 'valid',
           personCode: 'test',
           personGroup: '',
@@ -1588,7 +1603,7 @@ describe('ReplayComponent', () => {
           variableId: 'VAR2',
           variableAnchor: 'VAR2',
           variablePage: '1',
-          bookletName: 'Booklet 1',
+          bookletName: 'person',
           personLogin: 'valid',
           personCode: 'test',
           personGroup: '',
@@ -2201,7 +2216,8 @@ describe('ReplayComponent', () => {
     sessionRecoveryService.saveDraft('replay-active-coding-state', {
       workspaceId: 47,
       codingJobId: 77,
-      currentUnitIndex: 1,
+      currentUnitIndex: 0,
+      responseId: 2,
       testPerson: 'valid@test@person',
       unitId: 'unit-new',
       page: '1',

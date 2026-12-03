@@ -803,7 +803,7 @@ export class ReplayCodingService implements OnDestroy {
     return codingProgressKeyForResponse(`${normalizedTestPerson}::${bookletId}::${unitId}::${variableId}`, responseId);
   }
 
-  private normalizeCodingTestPerson(testPerson: string): string {
+  normalizeCodingTestPerson(testPerson: string): string {
     const normalizedTestPerson = (testPerson || '').trim();
     const parts = normalizedTestPerson.split('@');
 

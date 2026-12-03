@@ -105,6 +105,7 @@ describe('WorkspaceTestResultsService', () => {
   let codingValidationService: CodingValidationService;
   let codingStatisticsService: CodingStatisticsService;
   let cacheService: {
+    getReplayResponseCacheSuffix: jest.Mock;
     generateUnitResponseCacheKey: jest.Mock;
     get: jest.Mock;
     set: jest.Mock;
@@ -157,6 +158,7 @@ describe('WorkspaceTestResultsService', () => {
     } as unknown as JournalService;
 
     cacheService = {
+      getReplayResponseCacheSuffix: jest.fn().mockResolvedValue(':v9:0'),
       generateUnitResponseCacheKey: jest.fn((workspaceId: number, connector: string, unitId: string) => `${workspaceId}:${connector}:${unitId}`),
       get: jest.fn().mockResolvedValue(null),
       set: jest.fn().mockResolvedValue(undefined),
