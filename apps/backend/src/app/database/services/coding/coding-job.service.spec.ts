@@ -5483,7 +5483,7 @@ describe('CodingJobService', () => {
     expect(firstBundleVariablesGetter).toHaveBeenCalledTimes(1);
   });
 
-  it('resolves bundle navigation and coding status within each repeated subform', async () => {
+  it('prefers local bundle responses and shares only unambiguous player parts across subforms', async () => {
     const person = { login: 'login', code: 'code', group: 'group' };
     const unit = { name: 'UNIT', booklet: { person, bookletinfo: { name: 'BOOKLET' } } };
     const otherUnit = { ...unit, name: 'OTHER' };
@@ -5491,7 +5491,19 @@ describe('CodingJobService', () => {
       { id: 41, variableid: 'X', subform: 'A' }, { id: 42, variableid: 'Y', subform: 'A' },
       { id: 43, variableid: 'X', subform: 'B' }, { id: 44, variableid: 'Y', subform: 'B' },
       { id: 45, variableid: 'onlyA', subform: 'A' }, { id: 46, variableid: 'shared', subform: '' },
-      { id: 47, variableid: 'Z', subform: 'independent' }
+      { id: 47, variableid: 'Z', subform: 'independent' },
+      {
+        id: 48, variableid: 'reason', subform: 'reason-part', chunk_has_subform: false
+      },
+      {
+        id: 49, variableid: 'reason', subform: 'B', chunk_has_subform: true
+      },
+      {
+        id: 50, variableid: 'ambiguous', subform: 'part-one', chunk_has_subform: false
+      },
+      {
+        id: 51, variableid: 'ambiguous', subform: 'part-two', chunk_has_subform: false
+      }
     ].map(row => ({
       ...row,
       unit: row.id === 47 ? otherUnit : unit,
@@ -5516,7 +5528,9 @@ describe('CodingJobService', () => {
     codingJobVariableBundleRepository.find.mockResolvedValue([{ variable_bundle_id: 9 }]);
     variableBundleRepository.find.mockResolvedValue([{
       id: 9,
-      variables: responses.slice(2).map(row => ({ unitName: row.unit.name, variableId: row.variableid }))
+      variables: ['X', 'Y', 'onlyA', 'shared', 'Z', 'reason', 'ambiguous'].map(variableId => ({
+        unitName: variableId === 'Z' ? otherUnit.name : unit.name, variableId
+      }))
     }]);
     codingJobUnitRepository.find.mockResolvedValueOnce(units).mockResolvedValueOnce([]);
     responseRepository.createQueryBuilder.mockReturnValue({
@@ -5529,10 +5543,12 @@ describe('CodingJobService', () => {
     const bundleTargets = (id: number) => result.find(row => row.responseId === id)?.bundleContext?.variables
       .map(variable => [variable.responseId, variable.status]);
     expect(bundleTargets(42)).toEqual([
-      [41, 'manual-coded'], [42, 'manual-open'], [45, 'manual-open'], [46, 'manual-open'], [47, 'manual-open']
+      [41, 'manual-coded'], [42, 'manual-open'], [45, 'manual-open'], [46, 'manual-open'], [47, 'manual-open'],
+      [48, 'manual-open'], [null, 'not-available']
     ]);
     expect(bundleTargets(43)).toEqual([
-      [43, 'manual-open'], [44, 'manual-open'], [null, 'not-available'], [46, 'manual-open'], [47, 'manual-open']
+      [43, 'manual-open'], [44, 'manual-open'], [null, 'not-available'], [46, 'manual-open'], [47, 'manual-open'],
+      [49, 'manual-open'], [null, 'not-available']
     ]);
     expect(bundleTargets(44)).toEqual(bundleTargets(43));
   });

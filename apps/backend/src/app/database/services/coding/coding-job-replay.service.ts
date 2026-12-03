@@ -766,9 +766,14 @@ export class CodingJobReplayService {
   private resolveBundleSubform(responses: Map<string, ResponseEntity> | undefined, subform: string, sameUnit: boolean) {
     if (!responses) return undefined;
     const local = responses.get(subform) ?? responses.get('');
+    if (local) return local;
+    // A chunk without an explicit subform is stored under its player part ID.
+    // Share it across subforms only when the variable has one such source.
+    const shared = Array.from(responses.values()).filter(row => row.chunk_has_subform === false);
+    if (shared.length === 1) return shared[0];
     // Different units in a bundle may use independent subform names.
-    if (!local && !sameUnit && responses.size === 1) return responses.values().next().value;
-    return local;
+    if (!sameUnit && responses.size === 1) return responses.values().next().value;
+    return undefined;
   }
 
   private indexBundleResponses(
