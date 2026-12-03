@@ -83,6 +83,7 @@ describePostgres('Reset preview against isolated PostgreSQL data', () => {
     };
     const queue = {
       setGlobalConcurrency: jest.fn(),
+      isPaused: async () => false,
       getJobs: async () => [activeJob],
       remove: async () => 0,
       add: async () => ({ id: 'replacement' })
