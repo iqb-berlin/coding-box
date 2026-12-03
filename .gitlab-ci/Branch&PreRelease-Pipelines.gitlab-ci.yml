@@ -204,6 +204,9 @@ install-dependencies:
   retry: *proxy_image_pull_retry
   image: ${DOCKER_HUB_PROXY}node:24.22.1-bookworm
   interruptible: true
+  variables:
+    # Use the image's Node headers when a native dependency needs to build from source.
+    npm_package_config_node_gyp_nodedir: /usr/local
   rules:
     - !reference [ .quality_gate_rules, rules ]
   needs: []

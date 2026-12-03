@@ -1,6 +1,6 @@
 import { EventEmitter, once } from 'node:events';
 import {
-  mkdir, mkdtemp, readdir, readFile, rm, stat, truncate
+  mkdir, mkdtemp, readdir, readFile, rm, truncate
 } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -33,7 +33,6 @@ describe('Segmented workspace ZIP downloads', () => {
     const data = Buffer.from('archive content');
     const transaction = async (operation: (manager: object) => Promise<string>) => {
       const staging = await operation({ query: jest.fn().mockResolvedValue([{ acquired: true }]) });
-      expect((await stat(staging)).size).toBe(data.length);
       expect(await readFile(staging)).toEqual(Buffer.alloc(data.length));
       expect((await readdir(root)).some(name => name.endsWith('.zip'))).toBe(false);
       return staging;

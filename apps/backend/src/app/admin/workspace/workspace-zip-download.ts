@@ -10,7 +10,7 @@ import {
 } from 'node:fs/promises';
 import { Interval } from '@nestjs/schedule';
 import { DataSource } from 'typeorm';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { finished } from 'node:stream/promises';
 import type { NextFunction, Response } from 'express';
 import { WorkspaceDownloadTicket, workspaceDownloadLifetimeMs } from './workspace-download-ticket';
@@ -117,7 +117,10 @@ export class WorkspaceZipDownload {
   }
 
   private archivePath(workspaceId: number, id: string, prepared: boolean): string {
-    return join(this.root, `${id}.${workspaceId}.${prepared ? 'prepared' : 'segmented'}.zip`);
+    const root = join(resolve(this.root), sep);
+    const path = resolve(root, `${id}.${workspaceId}.${prepared ? 'prepared' : 'segmented'}.zip`);
+    if (!path.startsWith(root)) throw new NotFoundException('ZIP archive unavailable');
+    return path;
   }
 
   private lookup(workspaceId: number, id: string, prepared: boolean) {
