@@ -1534,7 +1534,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/variable-analysis-dialog/variable-analysis-dialog.component.ts": {
       "file": {
-        "max-lines": 1088
+        "max-lines": 1066
       },
       "functions": {
         "class VariableAnalysisDialogComponent#1/method analyzeVariables#1": {

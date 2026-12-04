@@ -7,12 +7,6 @@
     <!-- Analysis Results Tab -->
     <mat-tab label="{{ 'ui-text.variable-analysis-dialog.results-tab' | translate }}">
       <div class="dialog-content">
-        @if (isLoading()) {
-        <div class="loading-container">
-          <mat-spinner diameter="40"></mat-spinner>
-          <p>{{ 'variable-analysis.analyzing-variables' | translate }}</p>
-        </div>
-        } @else {
         <div class="result-controls analysis-options">
           <mat-form-field appearance="outline">
             <mat-label>{{ 'variable-analysis.new-analysis-mode' | translate }}</mat-label>
@@ -109,11 +103,12 @@
         <div class="result-controls">
           <mat-form-field appearance="outline" class="search-field">
             <mat-label>{{ 'variable-analysis.search-variables' | translate }}</mat-label>
-            <input matInput type="text" [(ngModel)]="searchText" (input)="onSearchChange($event)"
+            <input #searchField matInput type="text" [ngModel]="searchInput()" (ngModelChange)="onSearchChange($event)"
               placeholder="{{ 'variable-analysis.search-placeholder' | translate }}">
             <mat-icon matSuffix>search</mat-icon>
-            @if (searchText()) {
-            <button mat-icon-button matSuffix (click)="clearSearch()" [attr.aria-label]="'ui-text.job-bundle-selection.clear' | translate">
+            @if (searchInput()) {
+            <button mat-icon-button matSuffix type="button" (click)="clearSearch(searchField)"
+              [attr.aria-label]="'ui-text.job-bundle-selection.clear' | translate">
               <mat-icon>close</mat-icon>
             </button>
             }
@@ -126,7 +121,20 @@
           </mat-slide-toggle>
         </div>
 
-        @if (analysisRows().length === 0) {
+        <div [class.loading-container]="isLoading()">
+          @if (isLoading()) {
+          <mat-spinner diameter="40" aria-hidden="true"></mat-spinner>
+          }
+          <div role="status" aria-live="polite" aria-atomic="true">
+            @if (isLoading() && !announcesResultsLoadingInSnackBar()) {
+            <p>{{ 'variable-analysis.loading-results' | translate }}</p>
+            }
+          </div>
+          @if (isLoading() && announcesResultsLoadingInSnackBar()) {
+          <p aria-hidden="true">{{ 'variable-analysis.loading-results' | translate }}</p>
+          }
+        </div>
+        @if (!isLoading() && analysisRows().length === 0) {
         <div class="empty-state">
           <mat-icon class="empty-icon">info</mat-icon>
           <p>
@@ -139,7 +147,7 @@
           </button>
           }
         </div>
-        } @else {
+        } @else if (!isLoading()) {
         <div class="variables-container">
           <p class="analysis-context">
             <strong>{{ (resultAnalysisMode() === 'codes' ? 'variable-analysis.mode-codes' : 'variable-analysis.mode-values') | translate }}</strong>
@@ -320,7 +328,6 @@
             [attr.aria-label]="'variable-analysis.table-page-label' | translate">
           </mat-paginator>
         </div>
-        }
         }
       </div>
     </mat-tab>
