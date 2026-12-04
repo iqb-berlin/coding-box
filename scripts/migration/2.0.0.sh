@@ -88,6 +88,7 @@ append_env_value() {
       return 1
     fi
     printf "\n%s='%s'\n" "${key}" "${value}" >>"${env_file}" || return 1
+    printf -v "${key}" '%s' "${value}"
   fi
 }
 
@@ -102,9 +103,142 @@ validate_unique_auth_keys() {
   ' "$1"
 }
 
+# 1.17.4 already shipped the issuer and JWKS URL beside the legacy settings.
+is_legacy_oidc_config() {
+  local env_file="$1" key issuer
+  local keys
+  keys=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?(OIDC_[A-Z0-9_]+)[[:space:]]*=.*/\2/p' "$env_file")
+  [[ -n "$keys" ]] || return 0
+  has_env_key "$env_file" OIDC_ISSUER && has_env_key "$env_file" OIDC_JWKS_URI || return 1
+  [[ -n "${KEYCLOAK_URL-}" && -n "${KEYCLOAK_REALM-}" ]] || return 1
+  issuer="${KEYCLOAK_URL%/}/realms/${KEYCLOAK_REALM}"
+  while IFS= read -r key; do
+    case "$key" in
+      OIDC_ISSUER) [[ "$OIDC_ISSUER" == "$issuer" ]] || return 1 ;;
+      OIDC_JWKS_URI) [[ "$OIDC_JWKS_URI" == "$issuer/protocol/openid-connect/certs" ]] || return 1 ;;
+      *) return 1 ;;
+    esac
+  done <<<"$keys"
+}
+
+# Compose evaluates dotenv assignments in file order. Repair required forward
+# references for auth, but retain the original binding of defaults and of any
+# setting used outside the auth configuration (for example POSTGRES_DB).
+order_auth_settings() {
+  local env_file="$1"
+  awk '
+    function binding(i, n,   key) {
+      if (prior[i,n]) return prior[i,n]
+      key = name[i,n]
+      # Only a unique definition can repair an unbound forward reference.
+      if (firstDef[key] == lastDef[key]) return firstDef[key]
+      return 0
+    }
+    function mark(i, group,   n, dep) {
+      if (!i || group[i]) return
+      group[i] = 1
+      for (n = 1; n <= refs[i]; n++) {
+        dep = binding(i,n)
+        mark(dep, group)
+      }
+    }
+    function precedes(first, second) {
+      prerequisites[second, ++count[second]] = first
+    }
+    function emit(i,   n) {
+      if (emitted[i]) return
+      if (visiting[i]) {
+        printf "Cannot resolve the environment dependency at line %d while preserving existing settings.\n", i > "/dev/stderr"
+        exit 1
+      }
+      visiting[i] = 1
+      for (n = 1; n <= count[i]; n++) emit(prerequisites[i,n])
+      delete visiting[i]
+      emitted[i] = 1
+      order[++total] = i
+      if (i != total) changed = 1
+    }
+    {
+      lines[NR] = $0
+      assignment = $0
+      sub(/^[[:space:]]*(export[[:space:]]+)?/, "", assignment)
+      if (assignment !~ /^[A-Za-z_][A-Za-z_0-9]*=/) next
+      key = assignment
+      sub(/=.*/, "", key)
+      # The RHS sees the preceding assignment, including for self references.
+      keyAt[NR] = key
+      prevDef[NR] = lastDef[key]
+      if (prevDef[NR]) nextDef[prevDef[NR]] = NR
+      else firstDef[key] = NR
+      lastDef[key] = NR
+      if (key ~ /^(KEYCLOAK_|OIDC_|OAUTH2_)/ || key == "FRONTEND_URL" || key == "BACKEND_URL") auth[NR] = 1
+      sub(/^[^=]*=/, "", assignment)
+      if (substr(assignment, 1, 1) == "\047") next
+      # A hash inside a double-quoted value is literal. Strip only trailing
+      # text after the closing quote, accounting for escaped quotes.
+      if (substr(assignment, 1, 1) == "\"") {
+        if (match(assignment, /^"([^"\\]|\\.)*"/)) assignment = substr(assignment, 1, RLENGTH)
+      } else sub(/[[:space:]]+#.*/, "", assignment)
+      gsub(/\\[$]|[$][$]/, "", assignment)
+      depth = conditional = 0
+      while (match(assignment, /[$][{]?[A-Za-z_][A-Za-z_0-9]*|[}]/)) {
+        ref = substr(assignment, RSTART, RLENGTH)
+        assignment = substr(assignment, RSTART + RLENGTH)
+        if (ref == "}") {
+          if (conditional == depth) conditional = 0
+          if (depth) depth--
+          continue
+        }
+        if (substr(ref, 2, 1) == "{") {
+          depth++
+          if (!conditional && substr(assignment, 1, 1) != "}") conditional = depth
+        }
+        sub(/^[$][{]?/, "", ref)
+        n = ++refs[NR]
+        name[NR,n] = ref
+        prior[NR,n] = (ref == key ? prevDef[NR] : lastDef[ref])
+        optional[NR,n] = conditional
+      }
+    }
+    END {
+      for (i = 1; i <= NR; i++) if (auth[i]) mark(i, authTree)
+      for (i = 1; i <= NR; i++) if (!authTree[i]) mark(i, preserve)
+      for (i = 1; i <= NR; i++) {
+        if (prevDef[i]) precedes(prevDef[i], i)
+        # Keep unrelated settings and their shared prerequisites in file order.
+        if (preserve[i]) {
+          if (previous) precedes(previous, i)
+          previous = i
+        }
+        for (n = 1; n <= refs[i]; n++) {
+          ref = name[i,n]
+          dep = binding(i,n)
+          # A read must stay before the next overwrite of its visible value.
+          if (firstDef[ref] != lastDef[ref]) {
+            overwrite = dep ? nextDef[dep] : firstDef[ref]
+            if (overwrite && overwrite != i) precedes(i, overwrite)
+            if (!dep && authTree[i] && !optional[i,n] && ref != keyAt[i]) {
+              printf "Ambiguous forward reference to %s at line %d.\n", ref, i > "/dev/stderr"
+              exit 1
+            }
+          }
+          if (!dep || dep == i) continue
+          # A later default must stay later. Only an unconditional auth
+          # reference needs its definition moved ahead of the consumer.
+          if (dep < i || (authTree[i] && !optional[i,n])) precedes(dep, i)
+          else precedes(i, dep)
+        }
+      }
+      for (i = 1; i <= NR; i++) emit(i)
+      if (changed) for (i = 1; i <= total; i++) print lines[order[i]]
+    }
+  ' "$env_file" >"$env_file.bak" || return 1
+  if [[ -s "$env_file.bak" ]]; then mv "$env_file.bak" "$env_file"; fi
+}
+
 prepare_oidc_settings() {
   local env_file="$1" key issuer
-  if ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?OIDC_[A-Z0-9_]+[[:space:]]*=' "${env_file}"; then
+  if is_legacy_oidc_config "${env_file}"; then
     # Translate an explicitly configured legacy Keycloak installation, including
     # its context path and realm. Do not guess a new provider or create a client.
     if [[ ! "${KEYCLOAK_URL-}" =~ ^https?:// || -z "${KEYCLOAK_REALM-}" || -z "${KEYCLOAK_CLIENT_ID-}" ]]; then
@@ -138,9 +272,8 @@ prepare_oidc_settings() {
     append_env_value "${env_file}" OAUTH2_REDIRECT_URL "//${SERVER_NAME}/api/auth/callback" || return 1
   fi
 
-  # Resolve appended legacy entries before checking the complete login contract.
-  # As before, the operator-provided environment file must be trusted Bash input.
-  source "${env_file}" || return 1
+  # append_env_value sets new keys in this shell. Reading the file a second
+  # time would resolve early defaults against assignments at the end of it.
   for key in OIDC_ISSUER OIDC_JWKS_URI OIDC_AUTHORIZATION_ENDPOINT OIDC_TOKEN_ENDPOINT \
     OIDC_USERINFO_ENDPOINT OIDC_END_SESSION_ENDPOINT OAUTH2_CLIENT_ID OAUTH2_REDIRECT_URL; do
     if ! has_env_key "${env_file}" "${key}" || [[ -z "${!key-}" ]]; then
@@ -176,9 +309,7 @@ update_environment_file() (
   trap 'rm -f "${candidate}" "${candidate}.bak" "${original}"; rmdir "${backup_dir}" 2>/dev/null || true' EXIT
   cp "${env_file}" "${original}" || return 1
   cp "${original}" "${candidate}" || return 1
-  source "${candidate}" || return 1
-  # Legacy templates reference SERVER_NAME before its assignment. Resolve those
-  # forward references using the now loaded installation values before deriving URLs.
+  order_auth_settings "${candidate}" || return 1
   source "${candidate}" || return 1
   prepare_oidc_settings "${candidate}" || return 1
   ensure_secure_jwt_secret "${candidate}" "${JWT_SECRET-}" || return 1

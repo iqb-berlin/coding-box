@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { WorkspaceSettingsService } from '../workspace/workspace-settings.service';
 import { Setting } from '../database/entities/setting.entity';
+import { WorkspaceZipDownload } from '../admin/workspace/workspace-zip-download';
 import { WorkspaceFilesController } from '../admin/workspace/workspace-files.controller';
 import { WorkspaceFilesService } from '../database/services/workspace/workspace-files.service';
 import { WorkspaceCoreService } from '../database/services/workspace/workspace-core.service';
@@ -28,6 +29,7 @@ describe('Workspace multipart uploads', () => {
       controllers: [WorkspaceFilesController],
       providers: [
         WorkspaceSettingsService,
+        { provide: WorkspaceZipDownload, useValue: {} },
         { provide: WorkspaceFilesService, useValue: filesService },
         { provide: WorkspaceCoreService, useValue: {} },
         { provide: getRepositoryToken(Setting), useValue: {} },

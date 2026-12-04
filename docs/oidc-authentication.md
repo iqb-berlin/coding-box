@@ -109,8 +109,8 @@ and the explicitly supported legacy migration; it does not replace active
 
 The complete [realm file](../config/keycloak/realm/coding-box-realm.json) consumes
 variables from the [realm configuration](../config/keycloak/realm/coding-box-realm.config).
-The separate [client export](../config/keycloak/clients/coding-box.json) is not
-an instruction to reimport an existing realm.
+The separate [client export](../config/keycloak/clients/coding-box.json) contains localhost URLs
+for development. For a manual production import, enter the deployed callback and frontend origin.
 
 - Realm `coding-box`; `CODING_BOX_CLIENT_ID` and `OAUTH2_CLIENT_ID` must match the
   client actually configured in the provider.
@@ -119,13 +119,18 @@ an instruction to reimport an existing realm.
 - The shipped client is public (`publicClient: true`); service accounts are
   disabled. A confidential client needs matching client authentication and
   `OAUTH2_CLIENT_SECRET`; a client-credentials service does not expand API rights.
-- The export contains wildcard redirect URIs and origins. Restrict these to the
-  actual callback and browser origins before operation. The backend allows the
-  callback origin and an explicitly configured
-  `FRONTEND_URL` origin. Development also allows the derived `HTTP_PORT` origin
+- The realm import takes the exact callback from `CODING_BOX_CALLBACK_URL` and the browser
+  origin from `CODING_BOX_WEB_ORIGIN`. The frontend root is the return address for account management.
+  The installer sets both values for production. The backend allows the
+  callback origin and the public frontend origin. Production Compose defaults
+  `FRONTEND_URL` to `https://${SERVER_NAME}`. For separate hosts, set `FRONTEND_URL` to the browser
+  origin and `BACKEND_URL` to the API base URL in `.env.coding-box`.
+  The API and export worker also use `FRONTEND_URL` for replay links.
+  Development also allows the derived `HTTP_PORT` origin
   and localhost/127.0.0.1 on that port. Align those runtime settings and the
   provider allowlist with the actual frontend.
-- `admin` in `realm_access.roles` controls administrator status. Workspace
+- Administrator roles are `admin`, `sys-admin`, `system-admin` and `administrator`,
+  case-insensitive, in the realm or the configured client. Workspace
   membership, access levels and job assignments remain separate application checks.
 - The realm's access-token default is 300 seconds. The shipped client overrides
   it with `access.token.lifespan=4579200` (53 days). Check effective client settings
@@ -482,17 +487,16 @@ The three active consumers read claims from different responses:
 
 | Consumer | Source and required mapping |
 | --- | --- |
-| Backend callback | Userinfo with a nonempty `sub`; `preferred_username` is passed to local user creation, along with optional names/email. `admin` in `realm_access.roles` sets this call's admin information. The configured issuer is stored as the identity source. |
-| Backend bearer | RS256 access JWT using configured JWKS; exact issuer and matching `azp` or `aud`. `sub` is required; a missing/empty `preferred_username` falls back to `sub` here. Names/email and `realm_access.roles` are read from the access token. |
-| Frontend | Profile fields and `realm_access.roles` are decoded from the stored access token. Claims present only in the ID token or userinfo do not populate this path. The frontend does not replace server-side authorization. |
+| Backend callback | Userinfo with a nonempty `sub`; `preferred_username` is passed to local user creation, along with optional names/email. The backend reads the administrator roles listed below from userinfo. The configured issuer is stored as the identity source. |
+| Backend bearer | RS256 access JWT using configured JWKS; exact issuer and matching `azp` or `aud`. `sub` is required; a missing/empty `preferred_username` falls back to `sub` here. Names, email and administrator roles are read from the access token. |
+| Frontend | Profile fields and `realm_access.roles` are decoded from the stored access token. The admin view also uses the `isAdmin` flag returned by the backend. |
 
 For another provider, explicitly configure roles and profile fields in **userinfo
 and access tokens**, or adapt the respective consumers. Supply a stable, nonempty
 `preferred_username` for the intended callback; that path does not have the bearer
-fallback to `sub` described above. `realm_access.roles` must be an array of role
-names; the administrator role is exactly `admin`.
-There is no general configurable claim mapper: `groups`, top-level `roles` or
-`resource_access` are not automatically translated to `realm_access.roles`.
+fallback to `sub` described above. The backend accepts `admin`, `system-admin`,
+`sys-admin` and `administrator` case-insensitively. It checks the role arrays in
+`realm_access.roles` and `resource_access[OAUTH2_CLIENT_ID].roles`.
 A new provider integration must keep local identity and expected roles consistent
 across all three paths.
 

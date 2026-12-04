@@ -66,6 +66,9 @@ export class CodingExportReplayService {
     authToken: string,
     serverUrl?: string
   ): Promise<string> {
+    if (!req && !serverUrl && !process.env.FRONTEND_URL?.trim()) {
+      return '';
+    }
     const [variablePage, variableAnchor] = await Promise.all([
       this.getVariablePage(unitName, variableId, workspaceId),
       this.getVariableAnchor(unitName, variableId, workspaceId)
@@ -84,12 +87,8 @@ export class CodingExportReplayService {
       });
     }
 
-    if (!serverUrl) {
-      return '';
-    }
-
     return generateReplayUrl({
-      serverUrl,
+      serverUrl: serverUrl || '',
       loginName,
       loginCode,
       loginGroup: group,

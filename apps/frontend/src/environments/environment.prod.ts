@@ -1,10 +1,7 @@
-// Standardkonfiguration, die durch Laufzeitkonfiguration überschrieben werden kann
-const defaultConfig = {
-  production: true,
-  backendUrl: '/api/'
-};
+const runtime = globalThis as typeof globalThis & { RUNTIME_CONFIG?: { backendUrl?: string } };
+const backendUrl = runtime.RUNTIME_CONFIG?.backendUrl?.trim() || '/api/';
 
-// Überschreiben der Standardkonfiguration mit Laufzeitkonfiguration, falls vorhanden
 export const environment = {
-  ...defaultConfig
+  production: true,
+  backendUrl: `${backendUrl.replace(/\/+$/, '')}/`
 };

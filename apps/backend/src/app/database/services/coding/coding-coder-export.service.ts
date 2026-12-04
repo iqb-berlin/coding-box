@@ -387,7 +387,7 @@ export class CodingCoderExportService {
             continue;
           }
 
-          if (includeReplayUrl && (req || serverUrl)) {
+          if (includeReplayUrl) {
             const firstVar = variableColumns.find(v => pData[`_metadata_${v.key}`]);
             if (firstVar) {
               const meta = pData[`_metadata_${firstVar.key}`] as { bookletName: string, unitName: string, variableId: string };

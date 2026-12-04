@@ -367,7 +367,7 @@ export class CodingVariableExportService {
             'Test Person Group': p.group || ''
           };
 
-          if (includeReplayUrl && (req || serverUrl)) {
+          if (includeReplayUrl) {
             row['Replay URL'] = await this.replay.generateReplayUrlWithPageLookup(req, p.login, p.code, p.group || '', p.bookletName || '', unitName, variableId, workspaceId, authToken, serverUrl);
           }
 

@@ -24,6 +24,7 @@ export interface ResetCodingVersionJobData {
 async function enqueuePreview(queue: Queue, data: ResetCodingPreviewJobData): Promise<Job<ResetCodingPreviewJobData>> {
   // This limit also applies when several backend replicas are running.
   await queue.setGlobalConcurrency(1);
+  if (await queue.isPaused()) throw new ConflictException('Reset previews are temporarily paused.');
   const jobs = await queue.getJobs(['active', 'waiting', 'prioritized', 'delayed']);
   const current = jobs.filter(job => job && !job.data.superseded);
   const existing = current.find(job => job.data.workspaceId === data.workspaceId &&

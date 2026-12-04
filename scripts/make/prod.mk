@@ -4,12 +4,46 @@ CMD ?= status
 include $(CODING_BOX_BASE_DIR)/.env.coding-box
 CODING_BOX_IMAGE_PREFIX := $(if $(REGISTRY_PATH),$(REGISTRY_PATH)iqbberlin/,ghcr.io/iqb-berlin/)
 
-# Docker Compose strips dotenv quotes, while GNU Make preserves them when it
-# includes the same file. Normalize this value before exporting it to Compose.
+# Make keeps dotenv quotes in this flag when exporting it to Compose.
 EXPORT_WORKER_PGOPTIONS := $(subst ",,$(EXPORT_WORKER_PGOPTIONS))
-
-# exports all variables (especially those of the included .env.coding-box file!)
 .EXPORT_ALL_VARIABLES:
+
+# Let Compose evaluate auth settings, their aliases and settings sharing those
+# aliases. Exporting any of them from Make can override a file-order default.
+# Other recipe environment variables and explicit command-line overrides remain available.
+define coding_box_auth_keys
+function visit(key,    n) {
+  if (seen[key]++) return;
+  if (key in defined) print key;
+  for (n = 1; n <= degree[key]; n++) visit(neighbor[key,n]);
+}
+{
+  sub(/^[[:space:]]*(export[[:space:]]+)?/, "");
+  if ($$0 !~ /^[A-Za-z_][A-Za-z_0-9]*=/) next;
+  key = substr($$0, 1, index($$0, "=") - 1);
+  defined[key] = 1;
+  value = substr($$0, index($$0, "=") + 1);
+  if (substr(value, 1, 1) == "\047") next;
+  if (substr(value, 1, 1) == "\"") {
+    if (match(value, /^"([^"\\]|\\.)*"/)) value = substr(value, 1, RLENGTH);
+  } else sub(/[[:space:]]+#.*/, "", value);
+  gsub(/\\[$$]|[$$][$$]/, "", value);
+  while (match(value, /[$$][{]?[A-Za-z_][A-Za-z_0-9]*/)) {
+    ref = substr(value, RSTART, RLENGTH);
+    value = substr(value, RSTART + RLENGTH);
+    sub(/^[$$][{]?/, "", ref);
+    neighbor[key,++degree[key]] = ref;
+    neighbor[ref,++degree[ref]] = key;
+  }
+}
+END {
+  for (key in defined) if (key ~ /^(OIDC_|OAUTH2_|KEYCLOAK_)/ || key == "FRONTEND_URL" || key == "BACKEND_URL") visit(key);
+}
+endef
+# The Docker and Compose clients themselves read these settings from their
+# process environment, including for commands that do not load an env file.
+CODING_BOX_AUTH_KEYS := $(filter-out DOCKER_% COMPOSE_%,$(shell awk '$(coding_box_auth_keys)' "$(CODING_BOX_BASE_DIR)/.env.coding-box"))
+unexport coding_box_auth_keys CODING_BOX_AUTH_KEYS $(foreach key,$(CODING_BOX_AUTH_KEYS),$(if $(filter file,$(origin $(key))),$(key)))
 
 # prevents collisions of make target names with possible file names
 .PHONY: coding-box-up coding-box-down coding-box-start coding-box-stop coding-box-status coding-box-logs\
@@ -29,7 +63,8 @@ coding-box-up:
 			$(CODING_BOX_BASE_DIR)/config/frontend/default.conf.http-template\
 			$(CODING_BOX_BASE_DIR)/config/frontend/default.conf.template;\
 	fi
-	@if ! test $(shell docker network ls -q --filter name=app-net);\
+	@network_id=$$(docker network ls -q --filter name=app-net) || exit $$?;\
+	if test -z "$$network_id";\
 		then docker network create app-net;\
 	fi
 	@if test $(REGISTRY_PATH); then printf "Login %s\n" $(REGISTRY_PATH); docker login $(REGISTRY_PATH); fi
@@ -108,8 +143,9 @@ coding-box-volumes-prune:
 
 # Remove all unused (not just dangling) images!
 coding-box-images-clean: .EXPORT_ALL_VARIABLES
-	if test "$(shell docker images -f 'reference=$(CODING_BOX_IMAGE_PREFIX)coding-box-*' -q)";\
-		then docker rmi $(shell docker images -f 'reference=$(CODING_BOX_IMAGE_PREFIX)coding-box-*' -q);\
+	@images=$$(docker images -f 'reference=$(CODING_BOX_IMAGE_PREFIX)coding-box-*' -q) || exit $$?;\
+	if test -n "$$images";\
+		then docker rmi $$images;\
 	fi
 
 # Outputs the count of changesets that have not been deployed

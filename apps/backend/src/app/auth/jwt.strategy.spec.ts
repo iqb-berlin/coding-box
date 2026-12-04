@@ -20,7 +20,10 @@ describe('JwtStrategy', () => {
     } as unknown as ConfigService, usersService as unknown as UsersService);
   };
 
-  it('accepts tokens issued for the configured client through azp', async () => {
+  it.each([
+    { realm_access: { roles: ['admin'] } },
+    { resource_access: { 'coding-box': { roles: ['Administrator'] } } }
+  ])('accepts administrator roles for a token issued to the configured client', async claims => {
     const strategy = createStrategy();
 
     await expect(strategy.validate({
@@ -31,7 +34,7 @@ describe('JwtStrategy', () => {
       email: 'tester@example.test',
       given_name: 'Test',
       family_name: 'User',
-      realm_access: { roles: ['admin'] }
+      ...claims
     })).resolves.toEqual(expect.objectContaining({
       id: 42,
       userId: 42,

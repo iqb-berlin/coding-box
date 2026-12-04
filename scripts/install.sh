@@ -15,12 +15,13 @@ declare OPTIONAL_PACKAGES=("make -v")
 declare TRAEFIK_DIR
 declare TRAEFIK_REPO_URL="https://raw.githubusercontent.com/iqb-berlin/traefik"
 declare TRAEFIK_REPO_API="https://api.github.com/repos/iqb-berlin/traefik"
-declare ARE_KEYCLOAK_SERVICES_UP=false
+declare realm_source_dir=config/keycloak
 
 set_env_value() {
   local env_file="$1"
   local env_key="$2"
   local env_value="$3"
+  env_value=$(printf '%s' "$env_value" | sed 's/[\\&|]/\\&/g')
   sed -i.bak "s|^${env_key}=.*|${env_key}=${env_value}|" "${env_file}" && rm "${env_file}.bak"
 }
 
@@ -293,7 +294,11 @@ download_files() {
   download_file "docker-compose.${APP_NAME}.prod.yaml" "docker-compose.${APP_NAME}.prod.yaml"
   download_file ".env.${APP_NAME}.template" ".env.${APP_NAME}.template"
   download_file "config/frontend/default.conf.http-template" "config/frontend/default.conf.http-template"
-  download_file "config/keycloak/${APP_NAME}-realm.json" "config/keycloak/realm/${APP_NAME}-realm.json"
+  if [[ -n "$TRAEFIK_DIR" && "$TRAEFIK_DIR" -ef "$APP_DIR" ]]; then
+    # Stage the new realm separately until the operator chooses whether to replace it.
+    realm_source_dir=$(mktemp -d "backup/temp/realm.XXXXXX")
+  fi
+  download_file "${realm_source_dir}/${APP_NAME}-realm.json" "config/keycloak/realm/${APP_NAME}-realm.json"
   download_file "config/keycloak/${APP_NAME}-realm.config.template" "config/keycloak/realm/${APP_NAME}-realm.config.template"
   download_file "scripts/make/${APP_NAME}.mk" scripts/make/prod.mk
   download_file "scripts/update_${APP_NAME}.sh" scripts/update.sh
@@ -302,77 +307,98 @@ download_files() {
   printf "Downloads done!\n\n"
 }
 
-import_keycloak_realm() {
-  # Copy Coding Box realm
-  declare realm_file="${TRAEFIK_DIR}/config/keycloak/${APP_NAME}-realm.json"
-  if test -e "${realm_file}"; then
-    declare is_realm_override
-    read -p "Keycloak realm (${realm_file}) already exists! Do you want to replace it? [Y/n] " -er -n 1 is_realm_override
-    if [[ ! ${is_realm_override} =~ ^[nN]$ ]]; then
-      printf -- "- " && rm -v "${realm_file}"
-      printf -- "- " && cp -v config/keycloak/${APP_NAME}-realm.json "${realm_file}"
+configure_realm_client() {
+  local config="$1" client_id="$2" secret="$3" redirect="$4" origin="$5"
+  # Production callbacks use the configured scheme-relative URL (see AuthController).
+  local callback_pattern='^//[a-zA-Z0-9.-]+(:[0-9]+)?/[^[:space:]?#*\\]*$'
+  local origin_pattern='^https://[a-zA-Z0-9.-]+(:[0-9]+)?$'
+  if [[ ! "$redirect" =~ $callback_pattern || ! "$origin" =~ $origin_pattern ]]; then
+    printf >&2 'Expected an exact callback URL and frontend origin.\n'
+    return 1
+  fi
+  set_env_value "$config" CODING_BOX_CLIENT_ID "$client_id"
+  set_env_value "$config" CODING_BOX_CLIENT_SECRET "$secret"
+  set_env_value "$config" CODING_BOX_CALLBACK_URL "https:${redirect}"
+  set_env_value "$config" CODING_BOX_WEB_ORIGIN "$origin"
+}
+
+select_realm_file() {
+  local source_file="$1" destination="$2" replace
+  if [[ -e "$destination" && ! "$source_file" -ef "$destination" ]]; then
+    read -p "Keycloak file ($destination) already exists! Do you want to replace it? [Y/n] " -er -n 1 replace || return 1
+    if [[ "$replace" =~ ^[nN]$ ]]; then source_file="$destination"; fi
+  fi
+  printf '%s\n' "$source_file"
+}
+
+install_realm_file() (
+  local source_file="$1" destination="$2" candidate
+  [[ "$source_file" -ef "$destination" ]] && return 0
+  candidate=$(mktemp "${destination}.XXXXXX")
+  trap 'rm -f "$candidate"' EXIT
+  cp "$source_file" "$candidate"
+  if [[ "$destination" == *.json ]]; then chmod 644 "$candidate"; fi
+  mv -f "$candidate" "$destination"
+)
+
+import_keycloak_realm() (
+  local realm_file="${TRAEFIK_DIR}/config/keycloak/${APP_NAME}-realm.json"
+  local realm_config="${TRAEFIK_DIR}/config/keycloak/${APP_NAME}-realm.config"
+  local selected_realm selected_config key
+  selected_realm=$(select_realm_file "${realm_source_dir}/${APP_NAME}-realm.json" "$realm_file") || return 1
+  selected_config=$(select_realm_file "${realm_source_dir}/${APP_NAME}-realm.config" "$realm_config") || return 1
+  for key in CODING_BOX_CALLBACK_URL CODING_BOX_WEB_ORIGIN; do
+    if grep -Fq '${'"$key"'}' "$selected_realm" && ! grep -Eq "^$key=[^[:space:]]+$" "$selected_config"; then
+      printf >&2 'The selected realm requires %s. Add it to %s or select the generated configuration.\n' "$key" "$selected_config"
+      return 1
     fi
-  else
-    cp config/keycloak/${APP_NAME}-realm.json "${realm_file}"
-  fi
-
-  # Copy Coding Box realm configuration
-  declare realm_config="${TRAEFIK_DIR}/config/keycloak/${APP_NAME}-realm.config"
-  if test -e "${realm_config}"; then
-    declare is_config_override
-    read -p "Keycloak realm configuration (${realm_config}) already exists! Do you want to replace it? [Y/n] " -er -n 1 is_config_override
-    if [[ ! ${is_config_override} =~ ^[nN]$ ]]; then
-      printf -- "- " && rm -v "${realm_config}"
-      printf -- "- " && cp -v config/keycloak/${APP_NAME}-realm.config "${realm_config}"
-    fi
-  else
-    cp config/keycloak/${APP_NAME}-realm.config "${realm_config}"
-  fi
-
-  # Start/Stop Keycloak Services
-  if [ "$(docker compose \
-      --env-file "${TRAEFIK_DIR}/.env.traefik" \
-      --file "${TRAEFIK_DIR}/docker-compose.traefik.yaml" \
-      --file "${TRAEFIK_DIR}/docker-compose.traefik.prod.yaml" \
-    ps -q keycloak keycloak-db | wc -l)" != 2 ]; then
-    printf "\nOne or more Keycloak services are down ...\n"
-
-    printf -- "- Starting Keycloak DB\n"
-    docker compose \
-        --progress quiet \
-        --env-file "${TRAEFIK_DIR}/.env.traefik" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.yaml" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.prod.yaml" \
-      up --detach keycloak-db
-    sleep 15 # waiting keycloak started completely
-    printf "Keycloak DB is up.\n\n"
-  else
-    printf "Keycloak services are up ...\n"
-    ARE_KEYCLOAK_SERVICES_UP=true
-
-    # Stop Keycloak
-    printf -- "- Shutting down all Keycloak services except Keycloak DB\n"
-    docker compose \
-        --progress quiet \
-        --env-file "${TRAEFIK_DIR}/.env.traefik" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.yaml" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.prod.yaml" \
-      down keycloak
-    printf "Only Keycloak DB is up.\n\n"
-  fi
+  done
+  install_realm_file "$selected_realm" "$realm_file"
+  install_realm_file "$selected_config" "$realm_config"
 
   # Import Coding Box Realm
   printf "Import Keycloak realm ...\n"
   declare keycloak_version keycloak_admin_name keycloak_admin_password keycloak_db_name keycloak_db_root \
     keycloak_db_root_password keycloak_container_realm_file
 
-  keycloak_version=$(grep -oP 'quay.io/keycloak/keycloak:\K[^*]*' "${TRAEFIK_DIR}/docker-compose.traefik.yaml")
-  keycloak_admin_name=$(grep -oP 'ADMIN_NAME=\K[^*]*' "${TRAEFIK_DIR}/.env.traefik")
-  keycloak_admin_password=$(grep -oP 'ADMIN_PASSWORD=\K[^*]*' "${TRAEFIK_DIR}/.env.traefik")
-  keycloak_db_name=$(grep -oP 'POSTGRES_DB=\K[^*]*' "${TRAEFIK_DIR}/.env.traefik")
-  keycloak_db_root=$(grep -oP 'POSTGRES_USER=\K[^*]*' "${TRAEFIK_DIR}/.env.traefik")
-  keycloak_db_root_password=$(grep -oP 'POSTGRES_PASSWORD=\K[^*]*' "${TRAEFIK_DIR}/.env.traefik")
+  keycloak_version=$(sed -nE 's|^.*quay.io/keycloak/keycloak:([^"[:space:]#]+).*|\1|p' "${TRAEFIK_DIR}/docker-compose.traefik.yaml")
+  local traefik_env="${TRAEFIK_DIR}/.env.traefik"
+  keycloak_admin_name=$(sed -n 's/^.*ADMIN_NAME=//p' "$traefik_env")
+  keycloak_admin_password=$(sed -n 's/^.*ADMIN_PASSWORD=//p' "$traefik_env")
+  keycloak_db_name=$(sed -n 's/^.*POSTGRES_DB=//p' "$traefik_env")
+  keycloak_db_root=$(sed -n 's/^.*POSTGRES_USER=//p' "$traefik_env")
+  keycloak_db_root_password=$(sed -n 's/^.*POSTGRES_PASSWORD=//p' "$traefik_env")
+  local setting
+  for setting in keycloak_version keycloak_admin_name keycloak_admin_password keycloak_db_name keycloak_db_root keycloak_db_root_password; do
+    if [[ -z "${!setting}" ]]; then printf >&2 'Missing Keycloak setting: %s\n' "$setting"; return 1; fi
+  done
   keycloak_container_realm_file="/opt/keycloak/data/import/${APP_NAME}-realm.json"
+
+  compose=(docker compose --env-file "${TRAEFIK_DIR}/.env.traefik"
+    --file "${TRAEFIK_DIR}/docker-compose.traefik.yaml"
+    --file "${TRAEFIK_DIR}/docker-compose.traefik.prod.yaml")
+  local running
+  running=$("${compose[@]}" ps --status running --services keycloak keycloak-db)
+  restart_keycloak=false
+  stop_db=false
+  restore_keycloak_services() {
+    local status=$?
+    trap - EXIT
+    if "$restart_keycloak"; then "${compose[@]}" start keycloak || status=1; fi
+    if "$stop_db"; then "${compose[@]}" stop keycloak-db || status=1; fi
+    exit "$status"
+  }
+  trap restore_keycloak_services EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  if ! grep -Fxq keycloak-db <<<"$running"; then
+    stop_db=true
+    "${compose[@]}" up --detach --wait keycloak-db
+  fi
+  if grep -Fxq keycloak <<<"$running"; then
+    restart_keycloak=true
+    "${compose[@]}" stop keycloak
+  fi
 
   docker run \
       --rm \
@@ -392,27 +418,7 @@ import_keycloak_realm() {
 
   printf "Keycloak realm imported.\n\n"
 
-  # Start/Stop Keycloak Services
-  if ! ${ARE_KEYCLOAK_SERVICES_UP}; then
-    printf "Shutting down Keycloak DB ...\n"
-    docker compose \
-        --progress quiet \
-        --env-file "${TRAEFIK_DIR}/.env.traefik" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.yaml" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.prod.yaml" \
-      down keycloak-db
-    printf "Keycloak DB is down again.\n\n"
-  else
-    printf "Starting Keycloak Services ...\n"
-    docker compose \
-        --progress quiet \
-        --env-file "${TRAEFIK_DIR}/.env.traefik" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.yaml" \
-        --file "${TRAEFIK_DIR}/docker-compose.traefik.prod.yaml" \
-      up --detach keycloak
-    printf "All Keycloak Services are up again.\n\n"
-  fi
-}
+)
 
 customize_settings() {
   # Activate environment file
@@ -494,7 +500,7 @@ customize_settings() {
 
   if [[ ! ${is_keycloak} =~ [nN] ]]; then
     # Init coding box realm configuration
-    cp config/keycloak/${APP_NAME}-realm.config.template config/keycloak/${APP_NAME}-realm.config
+    cp "config/keycloak/${APP_NAME}-realm.config.template" "${realm_source_dir}/${APP_NAME}-realm.config"
 
     ### Realm Admin
     printf "\nKeycloak Realm Admin\n"
@@ -508,7 +514,7 @@ customize_settings() {
     env_vars_realm_admin[coding_box_admin_password]=$(tr -dc 'a-zA-Z0-9' </dev/urandom | fold -w 16 | head -n 1)
 
     sed -i.bak "s|^SERVER_NAME=.*|SERVER_NAME=${server_name}|" \
-      "config/keycloak/${APP_NAME}-realm.config" && rm "config/keycloak/${APP_NAME}-realm.config.bak"
+      "${realm_source_dir}/${APP_NAME}-realm.config" && rm "${realm_source_dir}/${APP_NAME}-realm.config.bak"
 
     declare env_var_realm_admin
     for env_var_realm_admin in "${env_vars_order_realm_admin[@]}"; do
@@ -518,13 +524,13 @@ customize_settings() {
 
       read -p "${admin_env_var_name}: " -er -i "${admin_env_var_value}" admin_env_var_value
       sed -i.bak "s|^${admin_env_var_name}=.*|${admin_env_var_name}=${admin_env_var_value}|" \
-        "config/keycloak/${APP_NAME}-realm.config" && rm "config/keycloak/${APP_NAME}-realm.config.bak"
+        "${realm_source_dir}/${APP_NAME}-realm.config" && rm "${realm_source_dir}/${APP_NAME}-realm.config.bak"
     done
 
     realm_admin_created_timestamp=$(date --utc +"%s%3N")
     sed -i.bak \
       "s|CODING_BOX_ADMIN_CREATED_TIMESTAMP=.*|CODING_BOX_ADMIN_CREATED_TIMESTAMP=${realm_admin_created_timestamp}|" \
-      "config/keycloak/${APP_NAME}-realm.config" && rm "config/keycloak/${APP_NAME}-realm.config.bak"
+      "${realm_source_dir}/${APP_NAME}-realm.config" && rm "${realm_source_dir}/${APP_NAME}-realm.config.bak"
 
     ### OpenID Connect
     printf "\nOpenID Connect Configuration\n"
@@ -538,25 +544,6 @@ customize_settings() {
     env_vars_oidc[oidc_end_session_endpoint]=https://keycloak.${server_name}/realms/coding-box/protocol/openid-connect/logout
     env_vars_oidc[oidc_jwks_uri]=https://keycloak.${server_name}/realms/coding-box/protocol/openid-connect/certs
 
-    declare env_var_oidc
-    for env_var_oidc in "${env_vars_order_oidc[@]}"; do
-      declare oidc_env_var_name oidc_env_var_value
-      oidc_env_var_name=$(printf %s "${env_var_oidc}" | tr '[:lower:]' '[:upper:]')
-      oidc_env_var_value="${env_vars_oidc[${env_var_oidc}]}"
-
-      read -p "${oidc_env_var_name}: " -er -i "${oidc_env_var_value}" oidc_env_var_value
-      sed -i.bak "s|^${oidc_env_var_name}=.*|${oidc_env_var_name}=${oidc_env_var_value}|" \
-        ".env.${APP_NAME}" && rm ".env.${APP_NAME}.bak"
-    done
-
-    sed -i.bak "s|CODING_BOX_CLIENT_ID=.*|CODING_BOX_CLIENT_ID=${env_vars_oidc[oauth2_client_id]}|" \
-      "config/keycloak/${APP_NAME}-realm.config" && rm "config/keycloak/${APP_NAME}-realm.config.bak"
-    sed -i.bak "s|CODING_BOX_CLIENT_SECRET=.*|CODING_BOX_CLIENT_SECRET=${env_vars_oidc[oauth2_client_secret]}|" \
-      "config/keycloak/${APP_NAME}-realm.config" && rm "config/keycloak/${APP_NAME}-realm.config.bak"
-
-    printf "\nKeycloak Realm Import\n"
-    import_keycloak_realm
-
   else
     env_vars_oidc[oidc_provider_url]=https://oidc_provider_url
     env_vars_oidc[oidc_issuer]=https://oidc_provider_url/oidc_issuer_path
@@ -566,18 +553,28 @@ customize_settings() {
     env_vars_oidc[oidc_userinfo_endpoint]=https://oidc_provider_url/oidc_userinfo_path
     env_vars_oidc[oidc_end_session_endpoint]=https://oidc_provider_url/oidc_end_session_path
     env_vars_oidc[oidc_jwks_uri]=https://oidc_provider_url/oidc_jwks_path
-
-    declare env_var_oidc
-    for env_var_oidc in "${env_vars_order_oidc[@]}"; do
-      declare oidc_env_var_name oidc_env_var_value
-      oidc_env_var_value="${env_vars_oidc[${env_var_oidc}]}"
-      oidc_env_var_name=$(printf %s "${env_var_oidc}" | tr '[:lower:]' '[:upper:]')
-
-      read -p "${oidc_env_var_name}: " -er -i "${oidc_env_var_value}" oidc_env_var_value
-      sed -i.bak "s|^${oidc_env_var_name}=.*|${oidc_env_var_name}=${oidc_env_var_value}|" \
-        ".env.${APP_NAME}" && rm ".env.${APP_NAME}.bak"
-    done
   fi
+
+  declare env_var_oidc
+  for env_var_oidc in "${env_vars_order_oidc[@]}"; do
+    declare oidc_env_var_name oidc_env_var_value
+    oidc_env_var_name=$(printf %s "${env_var_oidc}" | tr '[:lower:]' '[:upper:]')
+    oidc_env_var_value="${env_vars_oidc[${env_var_oidc}]}"
+
+    read -p "${oidc_env_var_name}: " -er -i "${oidc_env_var_value}" oidc_env_var_value
+    env_vars_oidc[$env_var_oidc]="$oidc_env_var_value"
+    set_env_value ".env.${APP_NAME}" "$oidc_env_var_name" "$oidc_env_var_value"
+  done
+
+  if [[ ! ${is_keycloak} =~ [nN] ]]; then
+    configure_realm_client "${realm_source_dir}/${APP_NAME}-realm.config" \
+      "${env_vars_oidc[oauth2_client_id]}" "${env_vars_oidc[oauth2_client_secret]}" \
+      "${env_vars_oidc[oauth2_redirect_url]}" "https://${server_name}"
+
+    printf "\nKeycloak Realm Import\n"
+    import_keycloak_realm
+  fi
+  if [[ "$realm_source_dir" == backup/temp/realm.* ]]; then rm -r "$realm_source_dir"; fi
 
   # Setup makefiles
   sed -i.bak "s|^${MAKE_BASE_DIR_NAME} :=.*|${MAKE_BASE_DIR_NAME} := \\${APP_DIR}|" \

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/swagger';
 import { Response } from 'express';
 import { randomBytes } from 'crypto';
+import { hasOidcAdminRole } from './oidc-admin-role';
 import { OAuth2ClientCredentialsService, ClientCredentialsTokenResponse } from './service/oauth2-client-credentials.service';
 import { OidcAuthService, OidcTokenResponse, OidcUserInfo } from './service/oidc-auth.service';
 import { AuthService } from './service/auth.service';
@@ -347,7 +348,7 @@ export class AuthController {
         lastName: userInfo.family_name,
         email: userInfo.email || '',
         issuer: this.oidcAuthService.getIssuer(),
-        isAdmin: userInfo.realm_access?.roles?.includes('admin') || false
+        isAdmin: hasOidcAdminRole(userInfo, this.oidcAuthService.oAuth2ClientId)
       };
 
       // Store user in database but use OpenID Connect Provider access token directly

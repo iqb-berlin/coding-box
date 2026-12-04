@@ -34,6 +34,8 @@ COPY --chown=nginx:root --from=base /usr/src/coding-box-base/dist/apps/${PROJECT
 COPY --chown=nginx:root config/frontend/50x.html /usr/share/nginx/html/50x.html
 COPY --chown=nginx:root config/frontend/iqb-logo-red.svg /usr/share/nginx/html/iqb-logo-red.svg
 
+COPY --chmod=755 config/frontend/runtime-config.sh /docker-entrypoint.d/40-runtime-config.sh
+
 EXPOSE 8080 8443
 
 CMD ["nginx", "-g", "daemon off;"]

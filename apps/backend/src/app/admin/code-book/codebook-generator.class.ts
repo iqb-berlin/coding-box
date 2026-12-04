@@ -11,6 +11,7 @@ export class CodebookGenerator {
       try { scheme = unit.scheme ? JSON.parse(unit.scheme) : null; } catch {
         throw new BadRequestException(`Ungültiges Kodierschema für Aufgabe ${unit.key}.`);
       }
+      if (Array.isArray(scheme)) scheme = { variableCodings: scheme };
       if (scheme && !Array.isArray(scheme.variableCodings)) {
         throw new BadRequestException(`Ungültiges Kodierschema für Aufgabe ${unit.key}.`);
       }

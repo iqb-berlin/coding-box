@@ -7,7 +7,7 @@ import {
 } from 'rxjs/operators';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { downloadInBrowser } from '../../shared/utils/browser-download';
+import { canPrepareBrowserDownload, downloadInBrowser } from '../../shared/utils/browser-download';
 import { CodingExecutionService } from './coding-execution.service';
 import { CodingStatisticsService } from './coding-statistics.service';
 import {
@@ -618,7 +618,7 @@ export class CodingManagementService {
 
       // Poll for status
       const ext = this.getCodingResultsDownloadExtension(format, includeGeoGebraFiles);
-      const file = await this.pollJobAndProgress('coding-results', workspaceId, jobId, this.downloadProgress$, ext === 'csv' && window.isSecureContext);
+      const file = await this.pollJobAndProgress('coding-results', workspaceId, jobId, this.downloadProgress$, ext === 'csv' && canPrepareBrowserDownload(this.appService.serverUrl));
       downloadInBrowser(typeof file === 'string' ? `${file}?version=${version}` : file, `coding-results-${version}-${this.getDateString()}.${ext}`);
       this.showSuccessSnackbar(this.translateService.instant(typeof file === 'string' ?
         'coding-management.download-dialog.download-started' : 'coding-management.download-dialog.download-complete'));

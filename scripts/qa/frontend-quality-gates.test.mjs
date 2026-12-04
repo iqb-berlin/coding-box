@@ -571,7 +571,9 @@ test('the actual backend job checks its complete suite and rejects test failures
       '--withTarget=test', '--json']);
     assert.deepEqual(JSON.parse(affected.stdout), []);
 
-    const script = config['test-backend'].script.filter(command => command.startsWith('npx ')).join('\n');
+    const script = config['test-backend'].script
+      .filter(command => /^(?:bash|npx) /.test(command))
+      .join('\n');
     succeed('sh', ['-eu', '-c', script]);
     assert.equal(readFileSync(join(directory, 'migration.tested'), 'utf8'), 'checked');
     assert.equal(readFileSync(join(directory, 'backend.tested'), 'utf8'), 'checked');

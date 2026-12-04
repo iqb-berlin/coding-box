@@ -1,6 +1,9 @@
+import { DataSource } from 'typeorm';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HttpModule } from '@nestjs/axios';
+import { WorkspaceZipDownload } from '../workspace/workspace-zip-download';
+import { WorkspaceDownloadTicket, workspaceExportTicketProvider } from '../workspace/workspace-download-ticket';
 import { WorkspaceSettingsModule } from '../../workspace/workspace-settings.module';
 import { DatabaseModule } from '../../database/database.module';
 import { WorkspaceModule } from '../../workspace/workspace.module';
@@ -41,7 +44,13 @@ import { Setting } from '../../database/entities/setting.entity';
     WorkspaceContentPoolController
   ],
   providers: [
-    GithubReleasesService
+    GithubReleasesService,
+    workspaceExportTicketProvider,
+    {
+      provide: WorkspaceZipDownload,
+      inject: [WorkspaceDownloadTicket, DataSource],
+      useFactory: (ticket: WorkspaceDownloadTicket, db: DataSource) => new WorkspaceZipDownload(ticket, db)
+    }
   ]
 })
 export class WorkspaceFilesAdminModule { }

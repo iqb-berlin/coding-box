@@ -30,7 +30,7 @@ import {
   EXTERNAL_REPLAY_WORKSPACE_TOKEN_SCOPES
 } from '../../../core/services/auth-session.config';
 import { WorkspaceSettingsService } from '../workspace/workspace-settings.service';
-import { downloadInBrowser } from '../../utils/browser-download';
+import { canPrepareBrowserDownload, downloadInBrowser } from '../../utils/browser-download';
 import type { PsychometricDomainCandidatesDto } from '../../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import {
   BackgroundExportRequest,
@@ -447,7 +447,7 @@ export class ExportJobService implements OnDestroy {
 
     this.updateJob(jobId, { status: 'downloading', progress: 0 });
     const ext = this.getDownloadExtension(exportType, fileName);
-    const transfer: Observable<string | Blob> = window.isSecureContext && exportType === 'results-by-version' && ext === 'csv' ?
+    const transfer: Observable<string | Blob> = canPrepareBrowserDownload(this.appService.serverUrl) && exportType === 'results-by-version' && ext === 'csv' ?
       this.codingJobBackendService.prepareResultsCsvDownload(workspaceId, jobId) :
       this.codingJobBackendService.downloadExportFile(workspaceId, jobId);
     const subscription = transfer.subscribe({

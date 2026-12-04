@@ -38,6 +38,7 @@ export function generateReplayUrl(params: ReplayUrlParams): string {
     workspaceId
   } = params;
 
+  const frontendUrl = process.env.FRONTEND_URL?.trim().replace(/\/+$/, '') || serverUrl;
   const encodedLoginName = encodeURIComponent(loginName);
   const encodedLoginCode = encodeURIComponent(loginCode);
   const encodedLoginGroup = encodeURIComponent(loginGroup || '');
@@ -54,7 +55,7 @@ export function generateReplayUrl(params: ReplayUrlParams): string {
   }
   const query = queryParams.toString();
 
-  return `${serverUrl}/#/replay/${encodedLoginName}@${encodedLoginCode}@${encodedLoginGroup}@${encodedBookletId}/${encodedUnitId}/${encodedVariablePage}/${encodedVariableAnchor}${query ? `?${query}` : ''}`;
+  return `${frontendUrl}/#/replay/${encodedLoginName}@${encodedLoginCode}@${encodedLoginGroup}@${encodedBookletId}/${encodedUnitId}/${encodedVariablePage}/${encodedVariableAnchor}${query ? `?${query}` : ''}`;
 }
 
 /**

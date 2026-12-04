@@ -198,7 +198,7 @@ export class CodingDetailedExportService {
           escapeCsvField('')
         );
 
-        if (includeReplayUrl && (req || serverUrl)) {
+        if (includeReplayUrl) {
           const bookletName = currentCaseRepresentative.bookletName || '';
           const replayUnitName = currentCaseRepresentative.responseUnitName || unitName;
           const replayUrl = await this.replay.generateReplayUrlWithPageLookup(req, personLogin, personCode, personGroup, bookletName, replayUnitName, currentCaseRepresentative.variableId, workspaceId, authToken, serverUrl);
@@ -445,7 +445,7 @@ export class CodingDetailedExportService {
             escapeCsvField(codeIssueValue)
           );
 
-          if (includeReplayUrl && (req || serverUrl)) {
+          if (includeReplayUrl) {
             const replayUnitName = unit.responseUnitName || unitName;
             const replayUrl = await this.replay.generateReplayUrlWithPageLookup(req, personLogin, personCode, personGroup, bookletName, replayUnitName, unit.variableId, workspaceId, authToken, serverUrl);
             rowFields.push(escapeCsvField(replayUrl));

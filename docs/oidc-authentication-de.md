@@ -110,8 +110,8 @@ unterstützte Legacy-Migration; es ersetzt nicht die aktive `OIDC_*`-Konfigurati
 
 Die vollständige [Realm-Datei](../config/keycloak/realm/coding-box-realm.json)
 verwendet Variablen aus der [Realm-Konfiguration](../config/keycloak/realm/coding-box-realm.config).
-Der eigenständige [Client-Export](../config/keycloak/clients/coding-box.json)
-ist kein notwendiger erneuter Import in einen bestehenden Realm.
+Der eigenständige [Client-Export](../config/keycloak/clients/coding-box.json) enthält localhost-Adressen
+für die Entwicklung. Bei einem manuellen Produktivimport die Callback-Adresse und den Frontend-Origin der Installation eintragen.
 
 - Realm `coding-box`; `CODING_BOX_CLIENT_ID` und `OAUTH2_CLIENT_ID` müssen zum
   tatsächlich eingerichteten Client passen.
@@ -120,13 +120,18 @@ ist kein notwendiger erneuter Import in einen bestehenden Realm.
 - Der ausgelieferte Client ist öffentlich (`publicClient: true`), Service Accounts
   sind deaktiviert. Ein vertraulicher Client benötigt passende Client-Authentifizierung
   und `OAUTH2_CLIENT_SECRET`; ein Client-Credentials-Dienst erweitert keine API-Rechte.
-- Der Export enthält Wildcards für Redirects/Origins. Für den Betrieb die konkrete
-  Callback-Adresse und die erlaubten Browser-Origins begrenzen. Das Backend erlaubt
-  die Callback-Origin sowie eine ausdrücklich konfigurierte
-  `FRONTEND_URL`-Origin. In Entwicklung kommen die abgeleitete `HTTP_PORT`-Origin
+- Der Realm-Import übernimmt die genaue Callback-Adresse aus `CODING_BOX_CALLBACK_URL`
+  und den Browser-Origin aus `CODING_BOX_WEB_ORIGIN`. Die Startseite ist die Rücksprungadresse der Kontoverwaltung.
+  Der Installer setzt beide Werte für den Betrieb. Das Backend erlaubt
+  die Callback-Origin und die öffentliche Frontend-Origin. Produktions-Compose verwendet für
+  `FRONTEND_URL` standardmäßig `https://${SERVER_NAME}`. Bei getrennten Hosts in
+  `.env.coding-box` die Browser-Origin als `FRONTEND_URL` und die API-Basis als `BACKEND_URL` setzen.
+  API und Export-Worker verwenden `FRONTEND_URL` auch für Replay-Links.
+  In Entwicklung kommen die abgeleitete `HTTP_PORT`-Origin
   und localhost/127.0.0.1 auf diesem Port hinzu. Diese Laufzeitwerte und die
   Provider-Allowlist müssen zum tatsächlichen Frontend passen.
-- `admin` in `realm_access.roles` steuert Administratorrechte. Workspace-Mitgliedschaft,
+- Administratorrechte ergeben sich aus `admin`, `sys-admin`, `system-admin` oder `administrator`
+  im Realm oder am konfigurierten Client. Groß- und Kleinschreibung sind gleichwertig. Workspace-Mitgliedschaft,
   Zugriffslevel und Jobzuweisung bleiben eigenständige Anwendungsberechtigungen.
 - Die Realm-Vorgabe für Access-Tokens ist 300 Sekunden. Der ausgelieferte Client
   überschreibt sie mit `access.token.lifespan=4579200` (53 Tage). Die tatsächliche
@@ -491,19 +496,18 @@ Die drei aktiven Verbraucher lesen Claims aus unterschiedlichen Antworten:
 
 | Verbraucher | Quelle und benötigte Zuordnung |
 | --- | --- |
-| Backend-Callback | Userinfo mit nichtleerem `sub`; `preferred_username` wird an die lokale Benutzeranlage weitergegeben, optionale Namen/E-Mail ebenfalls. `realm_access.roles` mit `admin` setzt die Admininformation dieses Aufrufs. Der konfigurierte Issuer wird als Herkunft gespeichert. |
-| Backend-Bearer | RS256-Access-JWT über konfigurierte JWKS; exakter Issuer und passendes `azp` oder `aud`. `sub` ist erforderlich, ein fehlender/leerer `preferred_username` fällt hier auf `sub` zurück. Namen/E-Mail und `realm_access.roles` werden aus dem Access-Token gelesen. |
-| Frontend | Profilfelder und `realm_access.roles` werden aus dem gespeicherten Access-Token dekodiert. Claims ausschließlich im ID-Token oder in Userinfo füllen diesen Pfad nicht. Das Frontend ersetzt keine serverseitige Berechtigungsprüfung. |
+| Backend-Callback | Userinfo mit nichtleerem `sub`; `preferred_username` wird an die lokale Benutzeranlage weitergegeben, optionale Namen/E-Mail ebenfalls. Die unten genannten Adminrollen werden aus Userinfo gelesen. Der konfigurierte Issuer wird als Herkunft gespeichert. |
+| Backend-Bearer | RS256-Access-JWT über konfigurierte JWKS; exakter Issuer und passendes `azp` oder `aud`. `sub` ist erforderlich, ein fehlender/leerer `preferred_username` fällt hier auf `sub` zurück. Namen, E-Mail und Adminrollen werden aus dem Access-Token gelesen. |
+| Frontend | Profilfelder und `realm_access.roles` werden aus dem gespeicherten Access-Token dekodiert. Für die Adminansicht berücksichtigt das Frontend zusätzlich das vom Backend gelieferte `isAdmin`. |
 
 Für einen anderen Provider deshalb Rollen und Profilfelder gezielt in **Userinfo
 und Access-Token** konfigurieren beziehungsweise die jeweiligen Verbraucher
 anpassen. Für den vorgesehenen Callback einen stabilen, nichtleeren
 `preferred_username` bereitstellen; dort gibt es den oben genannten
-Bearer-Fallback auf `sub` nicht. `realm_access.roles` muss ein Array von
-Rollenbezeichnungen sein, die Adminrolle heißt exakt `admin`.
-Es gibt keinen allgemeinen konfigurierbaren Claim-Mapper; Claims wie
-`groups`, ein oberstes `roles` oder `resource_access` werden nicht automatisch in
-`realm_access.roles` übersetzt. Eine neue Provideranbindung muss die lokale
+Bearer-Fallback auf `sub` nicht. Das Backend akzeptiert `admin`, `system-admin`,
+`sys-admin` und `administrator` unabhängig von Groß- und Kleinschreibung. Es prüft
+die Rollenlisten in `realm_access.roles` und `resource_access[OAUTH2_CLIENT_ID].roles`.
+Eine neue Provideranbindung muss die lokale
 Identität und die erwarteten Rollen über alle drei Pfade konsistent halten.
 
 Die [lokale Benutzerzuordnung](../apps/backend/src/app/database/services/users/users.service.ts)

@@ -8,6 +8,8 @@ import { AuthFailureException } from './auth-failure.exception';
 import { isHttpEndpoint, JwksEndpointFailure, logAuthProviderFailure } from './auth-provider-errors';
 import { RequestWithRequestId } from '../http/request-id';
 
+import { hasOidcAdminRole, OidcRoleClaims } from './oidc-admin-role';
+
 function createSecretProvider(issuer: string | undefined, jwksUri: string | undefined, clientId: string | undefined) {
   const logger = new Logger(JwtStrategy.name);
   const configured = isHttpEndpoint(issuer) && isHttpEndpoint(jwksUri) && !!clientId?.trim();
@@ -44,7 +46,7 @@ function createSecretProvider(issuer: string | undefined, jwksUri: string | unde
   };
 }
 
-interface OidcJwtPayload {
+interface OidcJwtPayload extends OidcRoleClaims {
   sub?: string;
   iss?: string;
   preferred_username?: string;
@@ -53,7 +55,6 @@ interface OidcJwtPayload {
   email?: string;
   aud?: string | string[];
   azp?: string;
-  realm_access?: { roles: string[] };
 }
 
 @Injectable()
@@ -86,7 +87,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
     const identity = this.getIdentity(payload);
     const username = this.getUsername(payload, identity);
-    const isAdmin = payload.realm_access?.roles?.includes('admin') || false;
+    const isAdmin = hasOidcAdminRole(payload, this.oAuth2ClientId);
     const userId = await this.usersService.createOidcProviderUser({
       identity,
       issuer: payload.iss || '',

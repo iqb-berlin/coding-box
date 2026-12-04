@@ -374,7 +374,8 @@ export class CodebookGenerationService {
     }
 
     try {
-      const scheme = JSON.parse(unit.scheme) as {
+      const parsed = JSON.parse(unit.scheme);
+      const scheme = (Array.isArray(parsed) ? { variableCodings: parsed } : parsed) as {
         variableCodings?: Array<{
           id?: string;
           alias?: string;
