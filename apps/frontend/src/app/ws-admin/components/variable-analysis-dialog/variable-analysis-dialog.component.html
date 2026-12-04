@@ -7,12 +7,6 @@
     <!-- Analysis Results Tab -->
     <mat-tab label="{{ 'ui-text.variable-analysis-dialog.results-tab' | translate }}">
       <div class="dialog-content">
-        @if (isLoading()) {
-        <div class="loading-container">
-          <mat-spinner diameter="40"></mat-spinner>
-          <p>{{ 'variable-analysis.analyzing-variables' | translate }}</p>
-        </div>
-        } @else {
         <div class="result-controls analysis-options">
           <mat-form-field appearance="outline">
             <mat-label>{{ 'variable-analysis.new-analysis-mode' | translate }}</mat-label>
@@ -126,7 +120,12 @@
           </mat-slide-toggle>
         </div>
 
-        @if (analysisRows().length === 0) {
+        @if (isLoading()) {
+        <div class="loading-container" role="status">
+          <mat-spinner diameter="40"></mat-spinner>
+          <p>{{ 'variable-analysis.loading-results' | translate }}</p>
+        </div>
+        } @else if (analysisRows().length === 0) {
         <div class="empty-state">
           <mat-icon class="empty-icon">info</mat-icon>
           <p>
@@ -320,7 +319,6 @@
             [attr.aria-label]="'variable-analysis.table-page-label' | translate">
           </mat-paginator>
         </div>
-        }
         }
       </div>
     </mat-tab>

@@ -275,6 +275,40 @@ describe('VariableAnalysisDialogComponent', () => {
       expect(component.variableCombos()[0].variableId).toBe('VAR1');
     });
 
+    it('keeps the search field focused while loading filtered results', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+      const pendingResults = new Subject<VariableAnalysisResultPageDto>();
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValueOnce(pendingResults);
+      input.focus();
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      try {
+        input.value = 'VA';
+        input.dispatchEvent(new Event('input'));
+        jest.advanceTimersByTime(300);
+        fixture.detectChanges();
+
+        expect(component.isLoading()).toBe(true);
+        expect(document.activeElement).toBe(input);
+
+        input.value += 'R2';
+        input.dispatchEvent(new Event('input'));
+        jest.advanceTimersByTime(300);
+        fixture.detectChanges();
+
+        expect(mockVariableAnalysisService.getAnalysisResultsPage).toHaveBeenLastCalledWith(
+          1, 1, expect.objectContaining({ search: 'VAR2' })
+        );
+        expect(component.isLoading()).toBe(false);
+        expect(document.activeElement).toBe(input);
+        expect(input.value).toBe('VAR2');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('should render filtered analysis table rows', async () => {
       const getAnalysisTableText = (): string => (
         fixture.nativeElement.querySelector('.analysis-table')?.textContent || ''
