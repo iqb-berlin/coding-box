@@ -73,8 +73,7 @@ export class UnitsReplayComponent {
     const compositeKey = this.codingService.generateCompositeKey(
       currentUnit.testPerson || '',
       currentUnit.name,
-      currentUnit.variableId || '',
-      currentUnit.progressResponseId
+      currentUnit.variableId || ''
     );
 
     const hasSelection = this.codingService.selectedCodes.has(compositeKey);

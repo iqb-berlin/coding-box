@@ -6,8 +6,6 @@ import {
   Logger,
   NotFoundException,
   Param,
-  ParseIntPipe,
-  Query,
   Res,
   Req,
   ServiceUnavailableException,
@@ -15,11 +13,9 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  ApiConflictResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
-  ApiQuery,
   ApiServiceUnavailableResponse,
   ApiTags
 } from '@nestjs/swagger';
@@ -43,9 +39,15 @@ import {
 } from '../../database/services/test-results';
 import FileUpload from '../../database/entities/file_upload.entity';
 import { FilesDto } from '../../../../../../api-dto/files/files.dto';
-import type { ReplayUnitResponseDto } from '../../../../../../api-dto/coding/replay-unit-response.dto';
 import { ReplayErrorDto } from '../../../../../../api-dto/coding/replay-error.dto';
 import { isPostgresConnectionTimeout } from '../../database/postgres-connection-timeout';
+
+interface ReplayUnitResponsePayload {
+  responses: {
+    id: string;
+    content: string;
+  }[];
+}
 
 interface ReplayAssetsPayload {
   unitDef: FilesDto[];
@@ -54,7 +56,7 @@ interface ReplayAssetsPayload {
 }
 
 interface ReplayResponsePayload {
-  response: ReplayUnitResponseDto;
+  response: ReplayUnitResponsePayload;
   serverTimings: Record<string, number>;
 }
 
@@ -139,7 +141,6 @@ export class WorkspaceCodingReplayController {
     description: 'A required replay resource was not found.',
     type: ReplayErrorDto
   })
-  @ApiConflictResponse({ description: 'The original response import is required to resolve an ambiguous player chunk.' })
   @ApiServiceUnavailableResponse({ description: 'The optional PostgreSQL connection deadline was exceeded.' })
   async getReplayPayload(
     @WorkspaceId() workspaceId: number,
@@ -247,9 +248,6 @@ export class WorkspaceCodingReplayController {
     type: String,
     description: 'Unit alias/ID'
   })
-  @ApiQuery({
-    name: 'responseId', required: false, type: Number, description: 'Selects the coding case and its subform'
-  })
   @ApiOkResponse({
     description: 'Replay response retrieved successfully.'
   })
@@ -257,14 +255,12 @@ export class WorkspaceCodingReplayController {
     description: 'A required replay response resource was not found.',
     type: ReplayErrorDto
   })
-  @ApiConflictResponse({ description: 'The original response import is required to resolve an ambiguous player chunk.' })
   @ApiServiceUnavailableResponse({ description: 'The optional PostgreSQL connection deadline was exceeded.' })
   async getReplayResponse(
     @WorkspaceId() workspaceId: number,
     @Param('testPerson') testPerson: string,
     @Param('unitId') unitId: string,
-    @Res({ passthrough: true }) res: Response,
-    @Query('responseId', new ParseIntPipe({ optional: true })) responseId?: number
+    @Res({ passthrough: true }) res: Response
   ): Promise<ReplayResponsePayload> {
     const startedAt = performance.now();
     const timings: Record<string, number> = {};
@@ -274,8 +270,7 @@ export class WorkspaceCodingReplayController {
         workspaceId,
         testPerson,
         unitId,
-        timings,
-        responseId
+        timings
       );
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
       const serverTimings = this.withTotalTiming(timings, totalMs);
@@ -355,8 +350,7 @@ export class WorkspaceCodingReplayController {
     workspaceId: number,
     testPerson: string,
     unitId: string,
-    timings: Record<string, number>,
-    responseId?: number
+    timings: Record<string, number>
   ): Promise<ReplayResponsePayload> {
     const response = await this.timed(
       timings,
@@ -364,8 +358,7 @@ export class WorkspaceCodingReplayController {
       () => this.workspaceTestResultsService.findUnitResponse(
         workspaceId,
         testPerson,
-        unitId,
-        responseId
+        unitId
       )
     );
 

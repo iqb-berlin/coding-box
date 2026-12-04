@@ -16,7 +16,6 @@ import { authInterceptor } from './auth.interceptor';
 import { AuthRequestCancelledError } from './auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from './auth-refresh-unavailable.error';
 import {
-  LOCALLY_HANDLED_HTTP_STATUSES,
   SUPPRESS_AUTH_ERROR_REDIRECT,
   SUPPRESS_GLOBAL_HTTP_ERROR
 } from './http-error-context';
@@ -348,15 +347,6 @@ describe('authInterceptor', () => {
     expect(appService.requireReAuthentication).toHaveBeenCalledWith('/home');
     expect(appService.addErrorMessage).not.toHaveBeenCalled();
     expect(snackBar.open).not.toHaveBeenCalled();
-  });
-
-  it.each([[409, 0], [404, 1]])('reports HTTP %s globally only when the view does not handle it', async (status, count) => {
-    const url = '/api/admin/workspace/5/replay-response/person/unit';
-    const context = new HttpContext().set(LOCALLY_HANDLED_HTTP_STATUSES, [409]);
-    http.get(url, { context }).subscribe({ error: () => undefined });
-    await Promise.resolve();
-    httpMock.expectOne(url).flush({}, { status, statusText: 'Request failed' });
-    expect(appService.addErrorMessage).toHaveBeenCalledTimes(count);
   });
 
   it.each([500, 504, 999])('leaves a locally handled HTTP %s failure to the requesting view', async status => {

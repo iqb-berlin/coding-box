@@ -4,12 +4,12 @@ import {
   Brackets,
   EntityManager,
   In,
+  IsNull,
   QueryRunner,
   Repository,
   SelectQueryBuilder
 } from 'typeorm';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
-import { jobProgressKey } from '../../../../../../../api-dto/coding/coding-progress-key';
 import { JournalService } from '../shared/journal.service';
 import { readEntityBatchesById } from '../shared/postgres-query-batches.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -20,9 +20,12 @@ import { CodingStatisticsService } from './coding-statistics.service';
 import { CodingAnalysisService } from './coding-analysis.service';
 import {
   buildAggregationGroups,
-  getAggregationVariableKey,
-  toAggregationCandidate
+  getAggregationVariableKey
 } from './aggregation-metrics.util';
+import {
+  formatCodingTestPerson,
+  generateCodingProgressKey
+} from './coding-progress-key.util';
 import { CodingFreshnessService } from './coding-freshness.service';
 import {
   lockWorkspaceTestResultsMutationInTransaction,
@@ -177,9 +180,19 @@ export class CodingResultsService {
       const openIssueReviewResponseIds = new Set(
         await this.codingJobService.getOpenCodingIssueReviewResponseIds(codingJobId)
       );
+      const getProgressKeyForUnit = (unit: typeof codingJobUnits[number]) => {
+        const testPerson = formatCodingTestPerson({
+          login: unit.personLogin,
+          code: unit.personCode,
+          group: unit.personGroup || undefined,
+          booklet: unit.bookletName
+        });
+
+        return generateCodingProgressKey(testPerson, unit.unitName, unit.variableId);
+      };
       const unitRequiresIssueReview = (unit: typeof codingJobUnits[number]) => (
         openIssueReviewResponseIds.has(unit.responseId) ||
-        this.requiresCodingIssueReview(codingProgress[jobProgressKey(unit)])
+        this.requiresCodingIssueReview(codingProgress[getProgressKeyForUnit(unit)])
       );
       const reviewResponseIds = new Set(codingJobUnits
         .filter(unitRequiresIssueReview)
@@ -215,7 +228,7 @@ export class CodingResultsService {
       let overwrittenExistingCount = 0;
 
       for (const unit of codingJobUnits) {
-        const progressKey = jobProgressKey(unit);
+        const progressKey = getProgressKeyForUnit(unit);
         const progress = codingProgress[progressKey];
 
         if (unitRequiresIssueReview(unit)) {
@@ -397,7 +410,6 @@ export class CodingResultsService {
                 .select([
                   'response.id',
                   'response.value',
-                  'response.status',
                   'response.variableid',
                   'response.status_v2',
                   'response.code_v2',
@@ -421,7 +433,15 @@ export class CodingResultsService {
               const candidates = await candidateQuery.getMany();
 
               const groups = buildAggregationGroups(
-                candidates.map(candidate => toAggregationCandidate(candidate, unitName, variableId)),
+                candidates.map(candidate => ({
+                  responseId: candidate.id,
+                  unitName: candidate.unit?.name || unitName,
+                  variableId: candidate.variableid,
+                  value: candidate.value,
+                  statusV2: candidate.status_v2,
+                  codeV2: candidate.code_v2,
+                  scoreV2: candidate.score_v2
+                })),
                 matchingFlags,
                 aggregationThreshold,
                 derivedVariableMap
@@ -550,7 +570,9 @@ export class CodingResultsService {
               responseUpdate.protectExistingV2 ?
                 {
                   id: responseUpdate.responseId,
-                  ...uncodedV2Criteria
+                  status_v2: IsNull(),
+                  code_v2: IsNull(),
+                  score_v2: IsNull()
                 } :
                 responseUpdate.responseId,
               {
@@ -815,7 +837,7 @@ export class CodingResultsService {
   /**
    * Apply coding to all empty responses in a workspace
    * Sets status_v2 = CODING_COMPLETE and resolves MIR code/score from the default missings profile.
-   * Only updates effectively empty responses without a V2 status.
+   * Only updates effectively empty responses without a V2 status, code, or score.
    */
   async applyEmptyResponseCoding(workspaceId: number): Promise<{
     success: boolean;

@@ -1,4 +1,4 @@
-import { ConflictException, Logger } from '@nestjs/common';
+import { Logger } from '@nestjs/common';
 import { MoreThan } from 'typeorm';
 import { REPLAY_RESPONSE_CACHE_SUFFIX } from '../database/services/workspace/workspace-constants';
 import { ResponseCacheSchedulerService } from './response-cache-scheduler.service';
@@ -31,7 +31,6 @@ describe('ResponseCacheSchedulerService', () => {
 
   const createService = () => {
     const cacheService = {
-      getReplayResponseCacheSuffix: jest.fn().mockResolvedValue(`${REPLAY_RESPONSE_CACHE_SUFFIX}:6`),
       generateUnitResponseCacheKey: jest.fn((workspaceId: number, connector: string, unitId: string) => (
         `responses:${workspaceId}:${connector}:${unitId}`
       )),
@@ -125,17 +124,9 @@ describe('ResponseCacheSchedulerService', () => {
     );
     expect(cacheService.exists).toHaveBeenCalledTimes(4);
     expect(cacheService.exists).toHaveBeenCalledWith(
-      `responses:47:login-a@code-a@group-a@BOOKLET-A:UNIT-NAME${REPLAY_RESPONSE_CACHE_SUFFIX}:6`
+      `responses:47:login-a@code-a@group-a@BOOKLET-A:UNIT-NAME${REPLAY_RESPONSE_CACHE_SUFFIX}`
     );
     expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledTimes(4);
-  });
-
-  it('skips ambiguous replay data during warmup and still caches the other responses', async () => {
-    const { service, workspaceTestResultsService, cacheService } = createService();
-    workspaceTestResultsService.findUnitResponse.mockRejectedValueOnce(new ConflictException());
-    await service.cacheAllResponses();
-    expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledTimes(4);
-    expect(cacheService.set).toHaveBeenCalledTimes(3);
   });
 
   it('projects only warmup columns and caches each page before loading the next one', async () => {
@@ -158,7 +149,7 @@ describe('ResponseCacheSchedulerService', () => {
     const firstUnitPage = Array.from({ length: 500 }, (_, i) => ({
       ...unit, id: i + 501, alias: unit.name
     }));
-    const cachedKeys = new Set([`responses:47:login-a@code-a@BOOKLET-A:ALREADY-CACHED${REPLAY_RESPONSE_CACHE_SUFFIX}:6`]);
+    const cachedKeys = new Set([`responses:47:login-a@code-a@BOOKLET-A:ALREADY-CACHED${REPLAY_RESPONSE_CACHE_SUFFIX}`]);
     cacheService.exists.mockImplementation(async key => cachedKeys.has(key));
     cacheService.set.mockImplementation(async key => {
       cachedKeys.add(key);

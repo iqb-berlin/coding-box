@@ -112,8 +112,6 @@ describePostgres('Chunk and unit last-state identities in PostgreSQL', () => {
 
     const cache = createMock<CacheService>({
       get: jest.fn(async (key: string) => (key === 'test:v6' ? { responses: [{ id: 'old-incomplete-result' }] } : null)),
-      getReplayResponseCacheSuffix: CacheService.prototype.getReplayResponseCacheSuffix,
-      getNumber: (_key, fallback) => Promise.resolve(fallback),
       generateUnitResponseCacheKey: () => 'test'
     });
     const exclusions = new WorkspaceExclusionService(repo(Workspace), repo(FileUpload), cache);

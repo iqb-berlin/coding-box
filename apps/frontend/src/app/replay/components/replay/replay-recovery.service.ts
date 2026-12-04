@@ -1,5 +1,4 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
-import { parseCodingProgressKey } from '../../../../../../../api-dto/coding/coding-progress-key';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { ReplayCodingRecoverySnapshot, ReplayCodingService, SavedCode } from '../../services/replay-coding.service';
 import { UnitsReplay } from '../../services/units-replay.service';
@@ -7,7 +6,6 @@ import { UnitsReplay } from '../../services/units-replay.service';
 export type ReplayRecoveryMode = 'coding' | 'coding-decision';
 
 export interface ReplayRecoveryDraft {
-  responseId?: number;
   workspaceId: number;
   codingJobId: number | null;
   mode?: ReplayRecoveryMode;
@@ -26,6 +24,7 @@ export interface ReplayRecoveryContext {
   codingJobId: number | null;
   mode: ReplayRecoveryMode;
   unitsData: UnitsReplay | null;
+  currentUnitIndex: number;
   testPerson: string;
   unitId: string;
   page?: string;
@@ -61,8 +60,7 @@ export class ReplayRecoveryService {
       workspaceId: context.workspaceId,
       codingJobId: context.codingJobId,
       mode: context.mode,
-      responseId: context.unitsData?.units[context.unitsData.currentUnitIndex]?.responseId,
-      currentUnitIndex: context.unitsData?.currentUnitIndex ?? 0,
+      currentUnitIndex: context.unitsData?.currentUnitIndex ?? context.currentUnitIndex,
       testPerson: context.testPerson,
       unitId: context.unitId,
       page: context.page,
@@ -125,7 +123,7 @@ export class ReplayRecoveryService {
     let notified = false;
 
     selectedCodes.forEach((selectedCode, compositeKey) => {
-      const keyParts = parseCodingProgressKey(compositeKey);
+      const keyParts = this.parseRecoveryCompositeKey(compositeKey);
       if (!keyParts) {
         return;
       }
@@ -146,7 +144,7 @@ export class ReplayRecoveryService {
     });
 
     notesByCompositeKey.forEach((notes, compositeKey) => {
-      const keyParts = parseCodingProgressKey(compositeKey);
+      const keyParts = this.parseRecoveryCompositeKey(compositeKey);
       if (!keyParts) {
         return;
       }
@@ -175,5 +173,18 @@ export class ReplayRecoveryService {
       }
     });
     return selectedCodes;
+  }
+
+  private parseRecoveryCompositeKey(compositeKey: string): { testPerson: string; unitId: string; variableId: string } | null {
+    const parts = compositeKey.split('::');
+    if (parts.length < 4) {
+      return null;
+    }
+
+    return {
+      testPerson: parts[0],
+      unitId: parts[2],
+      variableId: parts[3]
+    };
   }
 }

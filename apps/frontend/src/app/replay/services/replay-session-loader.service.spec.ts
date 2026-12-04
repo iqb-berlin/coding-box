@@ -120,8 +120,7 @@ describe('ReplaySessionLoaderService', () => {
         name: 'Coding-Job: 77',
         currentUnitIndex: 0,
         units: [{
-          id: 1,
-          responseId: 1,
+          id: 0,
           name: 'unit-1',
           alias: 'Unit 1',
           bookletId: 0,

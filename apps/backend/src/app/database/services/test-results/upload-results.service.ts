@@ -839,8 +839,8 @@ export class UploadResultsService {
       });
     }
 
-    const invalidationPending = await this.invalidateWorkspaceOverviewCache(workspaceId, issues);
-    overviewPending ||= invalidationPending;
+    overviewPending = overviewPending ||
+      await this.invalidateWorkspaceOverviewCache(workspaceId, issues);
 
     const afterStats = await this.readWorkspaceUploadStats(workspaceId, 'after', issues);
     const after = afterStats.stats;

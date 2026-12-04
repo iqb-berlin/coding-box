@@ -46,7 +46,7 @@ import {
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { CodeSelectedEvent } from '../../../models/coding-interfaces';
 import { ReplaySessionLoaderService } from '../../services/replay-session-loader.service';
-import { ReplayRecoveryContext, ReplayRecoveryService } from './replay-recovery.service';
+import { ReplayRecoveryContext, ReplayRecoveryDraft, ReplayRecoveryService } from './replay-recovery.service';
 import { ReplayPayloadFacade } from './replay-payload.facade';
 import { ReplayAnchorHighlightService } from './replay-anchor-highlight.service';
 import { ReplayPanelResizeDirective } from './replay-panel-resize.directive';
@@ -56,6 +56,7 @@ import { ReplayRouteSessionService } from './replay-route-session.service';
 import { ReplayAttemptContext } from '../../utils/replay-attempt-context';
 import {
   decideReplayNavigationStrategy,
+  findReplayUnitIndex,
   ReplayNavigationContext
 } from '../../utils/replay-navigation-strategy';
 
@@ -131,11 +132,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   readonly isBookletReplayMode = signal<boolean>(false); // for replays without coding features
   readonly isReviewMode = signal<boolean>(false);
   readonly isCodingIssueReviewMode = signal<boolean>(false);
-  private readonly currentReplayUnit = computed(() => {
-    const units = this.unitsData();
-    return units?.units[units.currentUnitIndex];
-  });
-
+  readonly currentUnitIndex = signal<number>(0);
   readonly totalUnits = signal<number>(0);
   private readonly replayAuth = inject(ReplayAuthSessionService);
 
@@ -162,7 +159,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   private replayAttempt = new ReplayAttemptContext();
   protected readonly reloadKey = signal<number>(0);
   readonly workspaceId = signal<number>(0);
-  private linkedResponseId?: number;
   readonly originResponseId = signal<number | null>(null);
   protected readonly reviewCodeSelections = signal<ReviewCodeSelection[]>([]);
   private readonly replayPayload = inject(ReplayPayloadFacade);
@@ -194,7 +190,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     });
     this.unregisterRecoveryProvider = this.sessionRecoveryService.registerProvider({
       key: this.replayRecovery.key,
-      capture: () => this.replayRecovery.capture(this.recoveryContext())
+      capture: () => this.createReplayRecoveryDraft()
     });
     this.authBootstrapSubscription = this.appService.authBootstrapStatus$.subscribe(status => {
       if (status === 'session-expired') {
@@ -219,7 +215,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.subscribeRouter();
   }
 
-  private openErrorSnackBar(message: string, action: string, resetOnDismiss = true) {
+  private openErrorSnackBar(message: string, action: string) {
     const routerRunId = this.routerRunId;
     const snackbarRef = this.errorSnackBar
       .open(message, action, { panelClass: ['snackbar-error'] });
@@ -229,7 +225,9 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
         return;
       }
       this.errorSnackbarRef = null;
-      if (!resetOnDismiss || !this.isCurrentRouterRun(routerRunId)) return;
+      if (!this.isCurrentRouterRun(routerRunId)) {
+        return;
+      }
       this.resetUnitData();
       this.setIsLoaded();
     });
@@ -252,6 +250,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private getReplayRequestAuthToken(): string | undefined {
     return this.authToken || undefined;
+  }
+
+  private canLoadReplayWithCurrentAuth(workspaceId: number): boolean {
+    return this.replayAuth.canLoad(workspaceId);
   }
 
   private async refreshExpiredReplayAuthToken(
@@ -412,7 +414,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       if (restored === null || !this.isCurrentRouterRun(runId)) return;
       this.applyReplayDisplayOptions(query);
       if (!this.validateReplayAuthToken()) return;
-      await this.loadRoutePayload(params, restored, !!query.codingJobId && this.isCodingMode());
+      await this.loadRoutePayload(params, restored);
     } catch (error) {
       if (!this.isCurrentRouterRun(runId)) return;
       if (!this.unitsData()) this.totalUnits.set(0);
@@ -437,7 +439,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
     this.isCodingMode.set(query.mode === 'coding' || this.isReviewMode() || this.isCodingIssueReviewMode() || this.isCodingDecisionMode());
     this.isBookletReplayMode.set(query.mode === 'booklet-view' || query.mode === 'booklet');
-    this.linkedResponseId = query.responseId ? Number(query.responseId) : undefined;
     this.originResponseId.set(query.originResponseId ? Number(query.originResponseId) : null);
     this.reviewCodeSelections.set(this.deserializeReviewCodeSelections(query.reviewCodeSelections));
   }
@@ -467,8 +468,9 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.isReviewMode.set(this.isReviewMode() || (!this.isCodingIssueReviewMode() && units.name.includes(' - Review: ')));
     this.codingService.isReviewMode = this.isReviewMode();
     this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
+    this.currentUnitIndex.set(units.currentUnitIndex);
     this.totalUnits.set(units.units.length);
-    const unit = units.units[units.currentUnitIndex];
+    const unit = units.units[this.currentUnitIndex()];
     if (unit?.variableAnchor) this.anchor.set(unit.variableAnchor);
     if (unit?.variableId) this.codingService.currentVariableId = unit.variableId;
     if (unit?.variablePage) this.page.set(unit.variablePage);
@@ -495,21 +497,12 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return false;
   }
 
-  private async loadRoutePayload(params: Params, restored: boolean, jobSession: boolean): Promise<void> {
+  private async loadRoutePayload(params: Params, restored: boolean): Promise<void> {
     const url = this.route.snapshot.url;
     this.isPrintMode.set(url.length > 0 && url[0].path === 'print-view');
     const testPersonInput = this.testPersonInput();
     const unitIdInput = this.unitIdInput();
-    if (jobSession && !this.isPrintMode()) {
-      const unit = restored ? this.currentReplayUnit() : this.routeSession.findEntryUnit(params, this.linkedResponseId);
-      if (!unit) {
-        this.setIsLoaded();
-        this.openErrorSnackBar(this.translateService.instant('coding.my-coding-jobs.no-matching-responses'), this.uiTranslate('deferred-view.close'));
-        return;
-      }
-      this.selectNavigationUnit(unit);
-      await this.loadRouteUnitData();
-    } else if (restored && !this.isPrintMode()) {
+    if (restored && !this.isPrintMode()) {
       await this.loadRouteUnitData();
     } else if (this.isPrintMode() && params.unitId) {
       this.unitId.set(params.unitId);
@@ -528,11 +521,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private async loadRouteUnitData(): Promise<void> {
     const workspaceId = this.workspaceId();
-    if (!this.replayAuth.canLoad(workspaceId)) {
+    if (!this.canLoadReplayWithCurrentAuth(workspaceId)) {
       this.storeErrorInStatistics('QueryError');
       ReplayComponent.throwError('QueryError');
     }
-    await this.loadAndApplyUnitData(workspaceId);
+    await this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
   }
 
   private static throwError(message: string): void {
@@ -594,7 +587,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       try {
         this.unitId.set(unitIdInput.currentValue);
         this.setTestPerson(this.testPersonInput() || '');
-        await this.loadAndApplyUnitData(this.appService.selectedWorkspaceId);
+        await this.loadAndApplyUnitData(this.appService.selectedWorkspaceId, this.getReplayRequestAuthToken());
       } catch (error) {
         this.setIsLoaded();
         this.catchError(error as HttpErrorResponse);
@@ -616,7 +609,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.reloadKey.update(value => value + 1);
     this.responses.set(unitData.response);
     replayAttempt.recordPayloadServerTimings(unitData.serverTimings);
-    this.appliedReplayContext = context ?? this.navigationContext(this.workspaceId() || this.appService.selectedWorkspaceId);
+    this.appliedReplayContext = context ?? {
+      workspaceId: this.workspaceId() || this.appService.selectedWorkspaceId,
+      testPerson: this.testPerson(),
+      unitId: this.unitId()
+    };
 
     const vocsData = unitData.vocs[0]?.data;
     if (this.isCodingMode() && unitData.codingScheme !== undefined) {
@@ -646,31 +643,29 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return replayAttempt === this.replayAttempt;
   }
 
-  private navigationContext(workspaceId: number, target?: UnitsReplayUnit): ReplayNavigationContext {
-    const unit = target ?? this.currentReplayUnit();
-    return {
-      workspaceId,
-      testPerson: target?.testPerson || this.testPerson(),
-      unitId: target?.name ?? this.unitId(),
-      responseId: unit ? unit.responseId ?? unit.progressResponseId : this.linkedResponseId ?? this.originResponseId() ?? undefined
+  private async loadAndApplyUnitData(workspace: number, authToken?: string): Promise<boolean> {
+    const attempt = this.replayAttempt;
+    const context: ReplayNavigationContext = {
+      workspaceId: workspace, testPerson: this.testPerson(), unitId: this.unitId()
     };
+    this.isLoaded.next(false);
+    const result = await this.replayPayload.loadFull(context, attempt, authToken, this.isCodingMode());
+    if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
+    this.setUnitProperties(result.value, result.runId, context, attempt);
+    this.setIsLoaded();
+    return true;
   }
 
-  private async loadAndApplyUnitData(workspace: number, target?: UnitsReplayUnit, responsesOnly = false): Promise<boolean> {
+  private async loadAndApplyReplayResponse(workspace: number, authToken?: string): Promise<boolean> {
     const attempt = this.replayAttempt;
-    const context = this.navigationContext(workspace, target);
-    const token = this.getReplayRequestAuthToken();
+    const context: ReplayNavigationContext = {
+      workspaceId: workspace, testPerson: this.testPerson(), unitId: this.unitId()
+    };
     this.isLoaded.next(false);
-    const full = responsesOnly ? null : await this.replayPayload.loadFull(context, attempt, token, this.isCodingMode());
-    const result = responsesOnly ? await this.replayPayload.loadResponse(context, attempt, token) : full;
+    const result = await this.replayPayload.loadResponse(context, attempt, authToken);
     if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
-    if (target) this.selectNavigationUnit(target);
-    if (full) {
-      this.setUnitProperties(full.value, full.runId, context, attempt);
-    } else {
-      this.responses.set(result.value.response);
-      this.appliedReplayContext = context;
-    }
+    this.responses.set(result.value.response);
+    this.appliedReplayContext = context;
     this.setIsLoaded();
     return true;
   }
@@ -691,7 +686,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return '';
   }
 
-  private getErrorMessages(unitId = this.unitId(), testPerson = this.testPerson()): ErrorMessages {
+  private getErrorMessages(): ErrorMessages {
     return {
       QueryError: this.uiTranslate('ui-text.replay.token-missing'),
       ParamsError: this.uiTranslate('ui-text.replay.invalid-url-parameters'),
@@ -699,30 +694,37 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       UnitIdError: this.uiTranslate('ui-text.replay.unknown-unit'),
       TestPersonError: this.uiTranslate('ui-text.replay.invalid-person'),
       PlayerError: this.uiTranslate('ui-text.replay.invalid-player'),
-      409: this.uiTranslate('ui-text.replay.ambiguous-chunk-reimport'),
-      ResponsesError: this.uiTranslate('ui-text.replay.responses-load-failed', { value1: unitId, value2: testPerson }),
+      ResponsesError: this.uiTranslate('ui-text.replay.responses-load-failed', { value1: this.unitId(), value2: this.testPerson() }),
       notInList: this.uiTranslate('ui-text.replay.page-not-found', { value1: this.page() || '' }),
       notCurrent: this.uiTranslate('ui-text.replay.page-unavailable', { value1: this.page() || '' }),
       tokenExpired: this.uiTranslate('ui-text.replay.token-expired'),
       tokenInvalid: this.uiTranslate('ui-text.replay.token-invalid'),
-      unknown: this.uiTranslate('ui-text.replay.unknown-unit-error', { value1: unitId, value2: testPerson })
+      unknown: this.uiTranslate('ui-text.replay.unknown-unit-error', { value1: this.unitId() || '', value2: this.testPerson() || '' })
     };
   }
 
-  private catchError(error: HttpErrorResponse, target?: ReplayNavigationContext): void {
-    const messages = this.getErrorMessages(target?.unitId, target?.testPerson);
-    let key = error.message as keyof ErrorMessages;
-    if (error.status === 401 || error.status === 409) key = error.status;
-    if (error.status === 404 && (target || (this.unitId() && this.testPerson()))) key = 'ResponsesError';
-    const message = error.status === 403 ? this.translateService.instant('error-forbidden') : messages[key] || messages.unknown;
-    if (error.status !== 401 && error.status !== 403) {
-      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'), !target);
+  private catchError(error: HttpErrorResponse): void {
+    let messageKey: keyof ErrorMessages;
+
+    if (error.status === 401) {
+      messageKey = '401' as keyof ErrorMessages;
+    } else if (error.status === 404 && this.unitId() && this.testPerson()) {
+      messageKey = 'ResponsesError' as keyof ErrorMessages;
+    } else {
+      messageKey = error.message as keyof ErrorMessages;
     }
-    this.storeErrorInStatistics(message, target);
-    if (!target) this.resetUnitData();
+
+    const message = error.status === 403 ? this.translateService.instant('error-forbidden') :
+      this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
+    // The interceptor owns session and permission feedback for these responses.
+    if (error.status !== 401 && error.status !== 403) {
+      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
+    }
+    this.storeErrorInStatistics(message);
+    this.resetUnitData();
   }
 
-  private storeErrorInStatistics(errorMessage: string, target?: ReplayNavigationContext): void {
+  private storeErrorInStatistics(errorMessage: string): void {
     const replayAttempt = this.replayAttempt;
     if (!replayAttempt.tryFinalizeStatistics()) {
       return;
@@ -734,8 +736,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       false,
       replayAttempt.getDurationMilliseconds(now),
       errorMessage,
-      now,
-      target
+      now
     );
   }
 
@@ -748,7 +749,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       player: this.unitPlayerComponent,
       anchor: this.anchor,
       page: this.page,
-      currentUnit: this.currentReplayUnit
+      currentUnit: () => {
+        const unitsData = this.unitsData();
+        return unitsData?.units[unitsData.currentUnitIndex];
+      }
     });
 
     const replayAttempt = this.replayAttempt;
@@ -770,8 +774,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     success: boolean,
     duration: number,
     errorMessage?: string,
-    visibleTime: number = performance.now(),
-    target?: ReplayNavigationContext
+    visibleTime: number = performance.now()
   ): void {
     const workspaceId = this.getWorkspaceIdFromToken();
     if (!workspaceId) return;
@@ -780,11 +783,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       testPersonLogin,
       testPersonCode,
       bookletId
-    } = this.parseTestPersonData(target?.testPerson);
+    } = this.parseTestPersonData();
     const replayUrl = this.getReplayStatisticsUrl();
 
     this.replayBackendService.storeReplayStatistics(workspaceId, {
-      unitId: target?.unitId || this.unitId() || 'unknown',
+      unitId: this.unitId() || 'unknown',
       bookletId,
       testPersonLogin,
       testPersonCode,
@@ -845,13 +848,13 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return this.workspaceId() || null;
   }
 
-  private parseTestPersonData(testPerson = this.testPerson()): { testPersonLogin: string; testPersonCode: string; bookletId: string } {
+  private parseTestPersonData(): { testPersonLogin: string; testPersonCode: string; bookletId: string } {
     let testPersonLogin = '';
     let testPersonCode = '';
     let bookletId = '';
 
-    if (testPerson) {
-      const parts = testPerson.split('@');
+    if (this.testPerson()) {
+      const parts = this.testPerson().split('@');
       if (parts.length >= 3) {
         testPersonLogin = parts[0];
         testPersonCode = parts[1];
@@ -863,30 +866,28 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   async handleUnitChanged(unit: UnitsReplayUnit): Promise<void> {
-    if (!unit || this.isCodingInteractionBlockedByReAuthentication()) return;
-    if (!this.isCodingReadOnly() && this.codeSelectorComponent()?.canLeaveCurrentUnit() === false) return;
+    if (this.isCodingInteractionBlockedByReAuthentication()) return;
+    if (!this.canLeaveCurrentCodingCase()) return;
+    await this.applyUnitChanged(unit);
+  }
+
+  private canLeaveCurrentCodingCase(): boolean {
+    if (this.isCodingReadOnly()) return true;
+    return this.codeSelectorComponent()?.canLeaveCurrentUnit() ?? true;
+  }
+
+  private async applyUnitChanged(unit: UnitsReplayUnit): Promise<void> {
+    if (!unit) return;
+
     this.anchorHighlight.cancel();
-    const attempt = this.beginReplayAttempt(performance.now());
+    const replayAttempt = this.beginReplayAttempt(performance.now());
+    this.selectNavigationUnit(unit);
     const workspaceId = this.workspaceId() || this.getWorkspaceIdFromAuthToken(this.authToken);
-    const context = this.navigationContext(workspaceId, unit);
-    try {
-      if (!this.replayAuth.canLoad(workspaceId)) return;
-      const strategy = decideReplayNavigationStrategy(this.appliedReplayContext, context, this.responses()?.subformResponseIds);
-      if (strategy === 'direct-page-navigation') {
-        const page = unit.variablePage || (this.isCodingMode() ? '0' : this.page());
-        attempt.startDirectPageNavigation();
-        if (!page) {
-          this.selectNavigationUnit(unit);
-          return;
-        }
-        if (this.unitPlayerComponent()?.navigateToPage(page, () => this.selectNavigationUnit(unit))) return;
-      }
-      await this.loadAndApplyUnitData(workspaceId, unit, strategy === 'load-responses');
-    } catch (error) {
-      if (!this.isCurrentReplayAttempt(attempt)) return;
-      this.setIsLoaded();
-      this.catchError(error as HttpErrorResponse, context);
-    }
+    const load = this.canLoadReplayWithCurrentAuth(workspaceId) ?
+      this.loadNavigationTarget(workspaceId, replayAttempt) :
+      true;
+    const applied = typeof load === 'boolean' ? load : await load;
+    if (applied && this.isCurrentReplayAttempt(replayAttempt)) this.updateNavigationIndex(unit);
   }
 
   private selectNavigationUnit(unit: UnitsReplayUnit): void {
@@ -905,7 +906,40 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.setTestPerson(unit.testPerson);
     }
     this.unitId.set(unit.name);
-    this.routeSession.selectUnit(unit);
+  }
+
+  private loadNavigationTarget(workspaceId: number, attempt: ReplayAttemptContext): boolean | Promise<boolean> {
+    const strategy = decideReplayNavigationStrategy(this.appliedReplayContext, {
+      workspaceId,
+      testPerson: this.testPerson(),
+      unitId: this.unitId()
+    });
+    switch (strategy) {
+      case 'direct-page-navigation': {
+        const page = this.page();
+        this.invalidateUnitPayloadRequests();
+        attempt.startDirectPageNavigation();
+        return !page || this.unitPlayerComponent()?.navigateToPage(page) ||
+          this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
+      }
+      case 'load-responses':
+        return this.loadAndApplyReplayResponse(workspaceId, this.getReplayRequestAuthToken());
+      case 'load-full-payload':
+        return this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
+      default:
+        throw new Error(`Unsupported replay navigation strategy: ${strategy}`);
+    }
+  }
+
+  private updateNavigationIndex(unit: UnitsReplayUnit): void {
+    const unitsData = this.unitsData();
+    if (!unitsData) return;
+
+    const currentUnitIndex = findReplayUnitIndex(unitsData.units, unit);
+    if (currentUnitIndex < 0) return;
+
+    this.unitsData.set({ ...unitsData, currentUnitIndex });
+    this.currentUnitIndex.set(currentUnitIndex + 1);
   }
 
   checkPageError(pageError: 'notInList' | 'notCurrent' | null): void {
@@ -947,6 +981,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       codingJobId: this.codingService.codingJobId,
       mode: this.isCodingDecisionMode() ? 'coding-decision' : 'coding',
       unitsData: this.unitsData(),
+      currentUnitIndex: this.currentUnitIndex(),
       testPerson: this.testPerson(),
       unitId: this.unitId(),
       page: this.page(),
@@ -955,9 +990,18 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     };
   }
 
+  private createReplayRecoveryDraft(): ReplayRecoveryDraft | null {
+    return this.replayRecovery.capture(this.recoveryContext());
+  }
+
   private restoreReplayRecoveryDraft(): Promise<boolean> {
     return this.replayRecovery.restore(this.recoveryContext(), draft => {
-      this.routeSession.restoreUnitIndex(draft.currentUnitIndex, draft.responseId);
+      const units = this.unitsData();
+      if (units && Number.isInteger(draft.currentUnitIndex)) {
+        const index = Math.min(Math.max(draft.currentUnitIndex, 0), Math.max(units.units.length - 1, 0));
+        this.unitsData.set({ ...units, currentUnitIndex: index });
+        this.currentUnitIndex.set(index);
+      }
       if (draft.testPerson) this.testPerson.set(draft.testPerson);
       if (draft.unitId) this.unitId.set(draft.unitId);
       this.page.set(draft.page ?? this.page());
@@ -992,10 +1036,9 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     if (this.isCodingReadOnly()) return;
 
     const context = this.replayMessageContext();
-    const progressResponseId = this.currentReplayUnit()?.progressResponseId;
     let savedCode: { code?: string; score?: number } | null;
     try {
-      savedCode = await this.codingService.handleCodeSelected(event, this.testPerson(), this.unitId(), this.workspaceId(), this.unitsData(), progressResponseId);
+      savedCode = await this.codingService.handleCodeSelected(event, this.testPerson(), this.unitId(), this.workspaceId(), this.unitsData());
     } catch (error) {
       return;
     }
@@ -1008,7 +1051,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
         variableId: event.variableId,
         code: savedCode.code,
         score: savedCode.score ?? null,
-        notes: this.codingService.getNotes(context.testPerson, context.unitId, event.variableId, progressResponseId),
+        notes: this.codingService.getNotes(context.testPerson, context.unitId, event.variableId),
         responseId: context.responseId
       }, '*');
 
@@ -1021,7 +1064,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   protected getCoderNotes(): string {
-    return this.codingService.getNotes(this.testPerson(), this.unitId(), this.codingService.currentVariableId, this.currentReplayUnit()?.progressResponseId);
+    return this.codingService.getNotes(this.testPerson(), this.unitId(), this.codingService.currentVariableId);
   }
 
   onNotesChanged(notes: string): void {
@@ -1034,8 +1077,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.unitId(),
       variableId,
       notes,
-      this.unitsData(),
-      this.currentReplayUnit()?.progressResponseId
+      this.unitsData()
     ).catch(() => undefined);
     this.replayNotesCommitSubject.next({ variableId, notes, context: this.replayMessageContext() });
   }
@@ -1142,7 +1184,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   protected getPreSelectedCodeId(variableId: string): number | null {
-    return this.codingService.getPreSelectedCodeId(this.testPerson(), this.unitId(), variableId, this.currentReplayUnit()?.progressResponseId);
+    return this.codingService.getPreSelectedCodeId(this.testPerson(), this.unitId(), variableId);
   }
 
   protected getCurrentCodingCaseKey(): string {
@@ -1151,11 +1193,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       return '';
     }
 
-    return this.codingService.generateCompositeKey(this.testPerson(), this.unitId(), variableId, this.currentReplayUnit()?.progressResponseId);
+    return this.codingService.generateCompositeKey(this.testPerson(), this.unitId(), variableId);
   }
 
   protected getPreSelectedCodingIssueOptionId(variableId: string): number | null {
-    return this.codingService.getPreSelectedCodingIssueOptionId(this.testPerson(), this.unitId(), variableId, this.currentReplayUnit()?.progressResponseId);
+    return this.codingService.getPreSelectedCodingIssueOptionId(this.testPerson(), this.unitId(), variableId);
   }
 
   protected async pauseCodingJob(): Promise<void> {
@@ -1264,15 +1306,15 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const activeElement = document.activeElement as HTMLElement | null;
     const inputFocused = !!activeElement && ['INPUT', 'TEXTAREA'].includes(activeElement.tagName);
     const units = this.unitsData();
-    const currentUnit = this.currentReplayUnit();
+    const currentUnit = units?.units[units.currentUnitIndex];
     const variableId = currentUnit?.variableId || this.codingService.currentVariableId;
     const navigationKey = ['Enter', 'ArrowRight'].includes(keyboardEvent.key);
     const authenticationBlocked = this.isCodingInteractionBlockedByReAuthentication();
     const codingMode = this.isCodingMode() && !!units;
-    const hasSelection = !inputFocused && !authenticationBlocked && codingMode && navigationKey &&
+    const hasSelection = !inputFocused && !authenticationBlocked && codingMode && !!units && navigationKey &&
       !this.codingService.hasSaveError && (keyboardEvent.key !== 'Enter' || !!variableId) &&
       this.codingService.selectedCodes.has(this.codingService.generateCompositeKey(
-        this.testPerson(), currentUnit?.name || this.unitId(), variableId, currentUnit?.progressResponseId
+        this.testPerson(), currentUnit?.name || this.unitId(), variableId
       ));
     const action = replayKeyboardAction({
       key: keyboardEvent.key,

@@ -103,8 +103,7 @@ describe('WorkspaceCodingReplayController', () => {
       12,
       'person@code@booklet',
       'unit-1',
-      res,
-      42
+      res
     );
 
     expect(result).toEqual({
@@ -117,8 +116,7 @@ describe('WorkspaceCodingReplayController', () => {
     expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledWith(
       12,
       'person@code@booklet',
-      'unit-1',
-      42
+      'unit-1'
     );
     expect(workspacePlayerService.findUnitDef).not.toHaveBeenCalled();
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
@@ -155,8 +153,7 @@ describe('WorkspaceCodingReplayController', () => {
     expect(workspaceTestResultsService.findUnitResponse).toHaveBeenCalledWith(
       12,
       'person@code@booklet',
-      'unit-1',
-      undefined
+      'unit-1'
     );
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
     expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization');

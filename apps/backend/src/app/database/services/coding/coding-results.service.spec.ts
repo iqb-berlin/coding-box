@@ -1,4 +1,3 @@
-import AdmZip from 'adm-zip';
 import {
   Brackets, EntityManager, In, IsNull, Repository
 } from 'typeorm';
@@ -287,24 +286,6 @@ describe('CodingResultsService', () => {
       17,
       queryRunner.manager
     );
-  });
-
-  it('applies distinct saved codes to repeated cases in the same job', async () => {
-    const [unit] = await codingJobService.getCodingJobUnits(10);
-    codingJobService.getCodingJobUnits.mockResolvedValueOnce([41, 42].map(id => ({
-      ...unit, responseId: id, progressResponseId: id
-    })));
-    codingJobService.getCodingProgress.mockResolvedValueOnce({
-      'response:41::person@code@booklet::booklet::UNIT::VAR': {
-        id: 1, score: 0, code: '1', label: 'First'
-      },
-      'response:42::person@code@booklet::booklet::UNIT::VAR': {
-        id: 2, score: 1, code: '2', label: 'Second'
-      }
-    });
-    await expect(service.applyCodingResults(17, 10)).resolves.toMatchObject({ success: true });
-    expect(queryRunner.manager.update).toHaveBeenCalledWith(ResponseEntity, 41, expect.objectContaining({ code_v2: 1 }));
-    expect(queryRunner.manager.update).toHaveBeenCalledWith(ResponseEntity, 42, expect.objectContaining({ code_v2: 2 }));
   });
 
   it('resolves manually selected MIR missing from the coding job profile', async () => {
@@ -1254,43 +1235,6 @@ describe('CodingResultsService', () => {
         autocoder_invalidated_version: null
       }
     );
-  });
-
-  it.each([false, true])('keeps displayed drawings separate during result application with overwriteExisting=%s', async overwriteExisting => {
-    const archive = new AdmZip();
-    archive.addFile('geogebra.xml', Buffer.from('<geogebra/>'));
-    const value = archive.toBuffer().toString('base64');
-    codingJobService.getAggregationSettingsForCodingJob.mockResolvedValue({
-      aggregationEnabled: true,
-      aggregationThreshold: 2,
-      responseMatchingFlags: [],
-      aggregationSettingsVersion: 1,
-      fromJobSnapshot: true
-    });
-    const edited = {
-      id: 99, value, variableid: 'VAR', status: statusStringToNumber('VALUE_CHANGED'), unit: { id: 1, name: 'UNIT' }
-    };
-    const viewed = {
-      ...edited,
-      id: 100,
-      status: statusStringToNumber('DISPLAYED'),
-      status_v2: overwriteExisting ? statusStringToNumber('CODING_COMPLETE') : null,
-      code_v2: overwriteExisting ? -98 : null,
-      unit: { id: 2, name: 'UNIT' }
-    };
-    const siblings = createQueryBuilderMock([edited, viewed]);
-    (responseRepository.createQueryBuilder as jest.Mock)
-      .mockReturnValueOnce(createQueryBuilderMock([edited]))
-      .mockReturnValueOnce(createQueryBuilderMock([{ unitName: 'UNIT', variableId: 'VAR' }]))
-      .mockReturnValueOnce(siblings);
-
-    await expect(service.applyCodingResults(17, 10, { overwriteExisting })).resolves.toMatchObject({
-      success: true,
-      updatedResponsesCount: 1,
-      overwrittenExistingCount: 0
-    });
-    expect(siblings.select).toHaveBeenCalledWith(expect.arrayContaining(['response.status']));
-    expect(queryRunner.manager.update).not.toHaveBeenCalledWith(ResponseEntity, 100, expect.anything());
   });
 
   it('does not propagate aggregated results when the saved threshold is not reached', async () => {

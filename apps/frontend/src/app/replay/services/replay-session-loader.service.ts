@@ -1,7 +1,10 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { firstValueFrom, ReplaySubject, takeUntil } from 'rxjs';
-import { CodingJobBackendService } from '../../coding/services/coding-job-backend.service';
+import {
+  CodingJobBackendService,
+  CodingJobUnitDto
+} from '../../coding/services/coding-job-backend.service';
 import type {
   ReplayCodingSessionDto,
   ReplayCodingSessionUnitDto
@@ -203,15 +206,13 @@ export class ReplaySessionLoaderService {
 
   private createUnitsData(
     codingJobId: number,
-    units: ReplayCodingSessionUnitDto[]
+    units: Array<ReplayCodingSessionUnitDto | CodingJobUnitDto>
   ): UnitsReplay {
     return {
       id: codingJobId,
       name: `Coding-Job: ${codingJobId}`,
       units: units.map((unit, index) => ({
-        id: unit.responseId ?? index,
-        responseId: unit.responseId,
-        progressResponseId: unit.progressResponseId,
+        id: index,
         name: unit.unitName,
         alias: unit.unitAlias,
         bookletId: 0,

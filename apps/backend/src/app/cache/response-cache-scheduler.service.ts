@@ -1,9 +1,8 @@
-import {
-  ConflictException, Injectable, Logger, Optional
-} from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MoreThan, Repository } from 'typeorm';
+import { REPLAY_RESPONSE_CACHE_SUFFIX } from '../database/services/workspace/workspace-constants';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
 import { CacheService } from './cache.service';
 import Persons from '../database/entities/persons.entity';
@@ -45,6 +44,7 @@ interface ResponseCacheWarmupItem {
 @Injectable()
 export class ResponseCacheSchedulerService {
   private readonly logger = new Logger(ResponseCacheSchedulerService.name);
+  private readonly responseCacheVersionSuffix = REPLAY_RESPONSE_CACHE_SUFFIX;
   private cacheAllResponsesInFlight: Promise<void> | null = null;
 
   constructor(
@@ -222,13 +222,12 @@ export class ResponseCacheSchedulerService {
     units: ResponseCacheUnitRow[],
     connectorsByBooklet: ReadonlyMap<number, string[]>
   ): Promise<number> {
-    const suffix = await this.cacheService.getReplayResponseCacheSuffix(workspaceId);
     const itemsByKey = new Map<string, ResponseCacheWarmupItem>();
     for (const unit of units) {
       const unitIds = [...new Set([unit.name, unit.alias].filter((id): id is string => !!id))];
       for (const connector of connectorsByBooklet.get(unit.bookletId) ?? []) {
         for (const unitId of unitIds) {
-          const cacheKey = `${this.cacheService.generateUnitResponseCacheKey(workspaceId, connector, unitId)}${suffix}`;
+          const cacheKey = `${this.cacheService.generateUnitResponseCacheKey(workspaceId, connector, unitId)}${this.responseCacheVersionSuffix}`;
           itemsByKey.set(cacheKey, { connector, unitId, cacheKey });
         }
       }
@@ -286,10 +285,6 @@ export class ResponseCacheSchedulerService {
       await this.cacheService.set(cacheKey, response);
       this.logger.debug(`Cached response: workspace=${workspaceId}, testPerson=${connector}, unitId=${unitId}`);
     } catch (error) {
-      if (error instanceof ConflictException) {
-        this.logger.debug(`Skipping ambiguous replay until reimport: workspace=${workspaceId}, unitId=${unitId}`);
-        return;
-      }
       this.logger.error(`Error fetching response for caching: ${getErrorMessage(error)}`, getErrorStack(error));
       if (retries > 0) {
         this.logger.warn(`Retrying cache operation for workspace=${workspaceId}, testPerson=${connector}, unitId=${unitId}. Retries left: ${retries}`);

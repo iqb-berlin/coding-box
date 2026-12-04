@@ -13,6 +13,7 @@ import { CodingJobVariableBundle } from '../../entities/coding-job-variable-bund
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { VariableBundle } from '../../entities/variable-bundle.entity';
 import { applyResolvedExclusionsToQuery, isExcludedByResolvedExclusions, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
+import { formatCodingTestPersonFromUnit, generateCodingProgressKey } from './coding-progress-key.util';
 import { CodingJobFreshnessImpactDto } from '../../../../../../../api-dto/coding/job-refresh.dto';
 import { CodingFreshnessService } from './coding-freshness.service';
 import {
@@ -104,6 +105,14 @@ export class CodingJobQueryService {
         job_type: Not(CODING_JOB_TYPE_CODING_ISSUE_REVIEW)
       }
     ];
+  }
+
+  getCodingJobUnitProgressKey(unit: CodingJobUnit): string {
+    return generateCodingProgressKey(
+      formatCodingTestPersonFromUnit(unit),
+      unit.unit_name,
+      unit.variable_id
+    );
   }
 
   codingJobUnitRequiresIssueReview(unit: CodingJobUnit): boolean {
@@ -212,7 +221,7 @@ export class CodingJobQueryService {
     const sourceIssueKeys = new Set(
       sourceUnits
         .filter(unit => this.codingJobUnitRequiresIssueReview(unit))
-        .map(unit => unit.response_id)
+        .map(unit => this.getCodingJobUnitProgressKey(unit))
     );
 
     if (sourceIssueKeys.size === 0) {
@@ -225,9 +234,9 @@ export class CodingJobQueryService {
       reviewUnits
         .filter(unit => (
           this.codingJobUnitCanOverlayIssueReview(unit) &&
-          sourceIssueKeys.has(unit.response_id)
+          sourceIssueKeys.has(this.getCodingJobUnitProgressKey(unit))
         ))
-        .map(unit => [unit.response_id, unit])
+        .map(unit => [this.getCodingJobUnitProgressKey(unit), unit])
     );
 
     if (reviewUnitsByKey.size === 0) {
@@ -240,7 +249,7 @@ export class CodingJobQueryService {
       }
 
       const reviewUnit = reviewUnitsByKey.get(
-        unit.response_id
+        this.getCodingJobUnitProgressKey(unit)
       );
       if (!reviewUnit) {
         return unit;
@@ -296,7 +305,7 @@ export class CodingJobQueryService {
     }
 
     const issueKeys = new Set(
-      issueUnits.map(unit => unit.response_id)
+      issueUnits.map(unit => this.getCodingJobUnitProgressKey(unit))
     );
     const reviewUnits =
       await this.getCodingIssueReviewUnitsForSource(codingJob);
@@ -304,9 +313,9 @@ export class CodingJobQueryService {
       reviewUnits
         .filter(unit => (
           this.codingJobUnitCanOverlayIssueReview(unit) &&
-          issueKeys.has(unit.response_id)
+          issueKeys.has(this.getCodingJobUnitProgressKey(unit))
         ))
-        .map(unit => [unit.response_id, unit])
+        .map(unit => [this.getCodingJobUnitProgressKey(unit), unit])
     );
     const responseIds = Array.from(reviewUnitsByKey.values())
       .filter(matchesReviewUnit)
@@ -619,7 +628,7 @@ export class CodingJobQueryService {
 
     const sourceUnits = await visibleIssueUnitsQuery.getMany();
     const sourceIssueUnitsByJobId = new Map<number, CodingJobUnit[]>();
-    const sourceIssueKeysByJobId = new Map<number, Set<number>>();
+    const sourceIssueKeysByJobId = new Map<number, Set<string>>();
 
     sourceUnits.forEach(unit => {
       const summary = summaries.get(unit.coding_job_id);
@@ -642,8 +651,8 @@ export class CodingJobQueryService {
       sourceIssueUnitsByJobId.set(unit.coding_job_id, sourceIssueUnits);
 
       const sourceIssueKeys =
-        sourceIssueKeysByJobId.get(unit.coding_job_id) ?? new Set<number>();
-      sourceIssueKeys.add(unit.response_id);
+        sourceIssueKeysByJobId.get(unit.coding_job_id) ?? new Set<string>();
+      sourceIssueKeys.add(this.getCodingJobUnitProgressKey(unit));
       sourceIssueKeysByJobId.set(unit.coding_job_id, sourceIssueKeys);
     });
 
@@ -699,7 +708,7 @@ export class CodingJobQueryService {
           return;
         }
 
-        const progressKey = unit.response_id;
+        const progressKey = this.getCodingJobUnitProgressKey(unit);
         if (!sourceIssueKeysByJobId.get(sourceJobId)?.has(progressKey)) {
           return;
         }
@@ -720,7 +729,7 @@ export class CodingJobQueryService {
       }
 
       sourceIssueUnits.forEach(sourceUnit => {
-        const progressKey = sourceUnit.response_id;
+        const progressKey = this.getCodingJobUnitProgressKey(sourceUnit);
         const effectiveUnit =
           reviewUnitsBySourceJobAndKey.get(`${jobId}:${progressKey}`) ??
           sourceUnit;

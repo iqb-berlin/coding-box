@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import Redis from 'ioredis';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
-import { REPLAY_RESPONSE_CACHE_SUFFIX, replayResponseCacheVersionKey } from '../database/services/workspace/workspace-constants';
 import { ValidationResultDto } from '../../../../../api-dto/coding/validation-result.dto';
 
 export const VALIDATION_CACHE_KEY_PREFIX = 'validation:v2';
@@ -37,11 +36,6 @@ export class CacheService {
       );
       return 0;
     }
-  }
-
-  async getReplayResponseCacheSuffix(workspaceId: number): Promise<string> {
-    const version = await this.getNumber(replayResponseCacheVersionKey(workspaceId), 0);
-    return `${REPLAY_RESPONSE_CACHE_SUFFIX}:${version}`;
   }
 
   generateFlatResponseFilterOptionsVersionKey(workspaceId: number): string {

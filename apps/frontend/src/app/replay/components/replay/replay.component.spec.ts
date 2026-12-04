@@ -343,20 +343,21 @@ describe('ReplayComponent', () => {
     expect(await pending).toBe(false);
   });
 
-  it.each([false, true])(
-    'rechecks ownership after the final promise boundary (responsesOnly=%s)', async responsesOnly => {
+  it.each(['loadAndApplyUnitData', 'loadAndApplyReplayResponse'] as const)(
+    'rechecks ownership after the final promise boundary in %s', async method => {
       const firstReply = new Subject<unknown>();
       const latestReply = new Subject<unknown>();
-      const backend = responsesOnly ? replayBackendService.getReplayResponse : replayBackendService.getReplayPayload;
+      const backend = method === 'loadAndApplyUnitData' ?
+        replayBackendService.getReplayPayload : replayBackendService.getReplayResponse;
       backend.mockReturnValueOnce(firstReply).mockReturnValueOnce(latestReply);
-      const owner = component as unknown as { loadAndApplyUnitData(workspace: number, target: undefined, responsesOnly: boolean): Promise<boolean> };
-      const first = owner.loadAndApplyUnitData(42, undefined, responsesOnly);
+      const owner = component as unknown as Record<typeof method, (workspace: number) => Promise<boolean>>;
+      const first = owner[method](42);
       const payload = {
         unitDef: [{ data: 'latest' }], player: [{ data: 'latest' }], response: { responses: [] }, vocs: []
       };
       firstReply.next({ ...payload, response: { responses: [{ id: 'stale', content: 'obsolete' }] } });
       await Promise.resolve();
-      const latest = owner.loadAndApplyUnitData(42, undefined, responsesOnly);
+      const latest = owner[method](42);
       expect(await first).toBe(false);
       latestReply.next(payload);
       expect(await latest).toBe(true);
@@ -847,21 +848,6 @@ describe('ReplayComponent', () => {
     component.unitId.set('unit-123');
     component.codingService.currentVariableId = 'VAR1';
 
-    const units = {
-      id: 77,
-      name: 'job',
-      currentUnitIndex: 0,
-      units: [{
-        id: 42,
-        name: 'unit-123',
-        alias: null,
-        bookletId: 0,
-        variableId: 'VAR1',
-        progressResponseId: 42
-      }]
-    };
-    component.unitsData.set(units);
-
     component.onNotesChanged('note');
     await Promise.resolve();
 
@@ -871,8 +857,7 @@ describe('ReplayComponent', () => {
       'unit-123',
       'VAR1',
       'note',
-      units,
-      42
+      null
     );
   });
 
@@ -972,41 +957,16 @@ describe('ReplayComponent', () => {
     expect(component.codingService.currentVariableId).toBe('VAR_2');
   });
 
-  it('highlights the newly selected variable when the player already displays its page', async () => {
-    fixture.detectChanges();
-    const player = fixture.debugElement.query(By.directive(UnitPlayerComponent)).componentInstance as UnitPlayerComponent;
-    Object.assign(player, { currentPageId: '1', postMessageTarget: { postMessage: jest.fn() } });
-    component.page.set('1');
-    component.anchor.set('first-anchor');
-    const highlight = jest.spyOn(domUtils, 'highlightAspectSectionWithAnchor')
-      .mockReturnValue([document.createElement('aspect-section')]);
-
-    await component.handleUnitChanged({
-      id: 2,
-      name: 'unit-123',
-      alias: null,
-      bookletId: 0,
-      testPerson: 'valid@test@person',
-      variableId: 'SECOND',
-      variableAnchor: 'second-anchor',
-      variablePage: '1'
-    });
-
-    expect(highlight).toHaveBeenCalledTimes(1);
-    expect(highlight).toHaveBeenCalledWith(player.hostingIframe()?.nativeElement, 'second-anchor');
-    expect(component.codingService.currentVariableId).toBe('SECOND');
-  });
-
   it('should navigate within the loaded unit without requesting its payload again', async () => {
     replayBackendService.getReplayPayload.mockClear();
-    fixture.detectChanges();
-    const player = fixture.debugElement.query(By.directive(UnitPlayerComponent)).componentInstance as UnitPlayerComponent;
-    const postMessage = jest.fn();
-    Object.assign(player, { postMessageTarget: { postMessage } });
+    const navigateToPage = jest.fn().mockReturnValue(true);
     const replayState = component as unknown as {
       replayAttempt: ReplayAttemptContext;
     };
     const previousAttempt = replayState.replayAttempt;
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
+      navigateToPage
+    } as unknown as UnitPlayerComponent);
 
     await component.handleUnitChanged({
       id: 1,
@@ -1019,8 +979,7 @@ describe('ReplayComponent', () => {
       variablePage: '2'
     });
 
-    expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({ target: '2' }), '*');
-    expect(component.anchor()).toBe('ANCHOR_2');
+    expect(navigateToPage).toHaveBeenCalledWith('2');
     expect(replayBackendService.getReplayPayload).not.toHaveBeenCalled();
     expect(replayBackendService.getReplayResponse).not.toHaveBeenCalled();
     expect(replayState.replayAttempt).not.toBe(previousAttempt);
@@ -1033,47 +992,6 @@ describe('ReplayComponent', () => {
       }));
     expect(replayState.replayAttempt.getServerTimings()).toBeUndefined();
     expect(replayState.replayAttempt.tryFinalizeStatistics()).toBe(true);
-  });
-
-  it.each([
-    ['unit-123', 'valid@test@person', undefined],
-    ['unit-123', 'valid@test@other', 42],
-    ['second-unit', 'valid@test@other', 42]
-  ] as const)('retains the active case when loading %s for %s (response %s) fails', async (targetName, targetPerson, responseId) => {
-    fixture.detectChanges();
-    const reply = new Subject<never>();
-    replayBackendService.getReplayResponse.mockReturnValue(reply);
-    replayBackendService.getReplayPayload.mockReturnValue(reply);
-    component.codingService.currentVariableId = 'FIRST';
-    component.page.set('1');
-    component.anchor.set('first-anchor');
-    const original = component.responses();
-    const pending = component.handleUnitChanged({
-      id: 42,
-      responseId,
-      name: targetName,
-      alias: null,
-      bookletId: 0,
-      testPerson: targetPerson,
-      variableId: 'SECOND',
-      variablePage: '2',
-      variableAnchor: 'second-anchor'
-    });
-    const expectOriginalCase = () => {
-      expect(component.responses()).toBe(original);
-      expect(component.unitId()).toBe('unit-123');
-      expect(component.testPerson()).toBe('valid@test@person');
-      expect(component.codingService.currentVariableId).toBe('FIRST');
-      expect(component.anchor()).toBe('first-anchor');
-      expect(component.page()).toBe('1');
-    };
-    expectOriginalCase();
-    reply.error(new HttpErrorResponse({ status: 409 }));
-    await pending;
-    expectOriginalCase();
-    expect(snackBar.open).toHaveBeenCalledWith(
-      translateGerman('ui-text.replay.ambiguous-chunk-reimport'), expect.any(String), expect.any(Object)
-    );
   });
 
   it('should load only responses when the test person changes within the same unit', async () => {
@@ -1114,8 +1032,7 @@ describe('ReplayComponent', () => {
       'valid@test@other',
       'unit-123',
       'valid-token',
-      expect.any(String),
-      undefined
+      expect.any(String)
     );
     expect(replayBackendService.getReplayPayload).not.toHaveBeenCalled();
     expect(replayComponent.reloadKey()).toBe(initialReloadKey);
@@ -1424,21 +1341,12 @@ describe('ReplayComponent', () => {
       .toHaveBeenCalledWith(47, 77, 'valid-token', true, expect.any(String));
   });
 
-  it('loads the selected response from a direct result link', async () => {
-    routeQueryParams = { auth: 'valid-token', workspaceId: '47', responseId: '42' };
-    component.subscribeRouter();
-    await fixture.whenStable();
-    expect(replayBackendService.getReplayPayload).toHaveBeenLastCalledWith(
-      47, routeParams.testPerson, routeParams.unitId, 'valid-token', false, expect.any(String), 42
-    );
-  });
-
-  it('loads the remaining open case from the session when the URL case has been coded', async () => {
+  it('should initialize coding replay from one session request', async () => {
     routeParams = {
       page: '0',
       testPerson: 'valid@test@person',
-      unitId: 'closed-unit',
-      anchor: 'CLOSED_VAR'
+      unitId: 'unit-123',
+      anchor: 'VAR1'
     };
     routeQueryParams = {
       auth: 'valid-token',
@@ -1453,8 +1361,8 @@ describe('ReplayComponent', () => {
         unitName: 'unit-123',
         unitAlias: 'Unit 123',
         variableId: 'VAR1',
-        variableAnchor: 'drawing',
-        variablePage: '2',
+        variableAnchor: 'VAR1',
+        variablePage: '0',
         bookletName: 'Booklet 1',
         personLogin: 'valid',
         personCode: 'test',
@@ -1498,12 +1406,6 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
-    expect(replayBackendService.getReplayPayload).toHaveBeenLastCalledWith(
-      47, 'valid@test@Booklet 1', 'unit-123', 'valid-token', true, expect.any(String), 1
-    );
-    expect(component.page()).toBe('2');
-    expect(component.anchor()).toBe('drawing');
-    expect(component.codingService.currentVariableId).toBe('VAR1');
     expect(
       codingJobBackendServiceMock.getReplayCodingSession
     ).toHaveBeenCalledWith(47, 77, 'valid-token', true, expect.any(String));
@@ -1589,7 +1491,7 @@ describe('ReplayComponent', () => {
           variableId: 'VAR1',
           variableAnchor: 'VAR1',
           variablePage: '0',
-          bookletName: 'person',
+          bookletName: 'Booklet 1',
           personLogin: 'valid',
           personCode: 'test',
           personGroup: '',
@@ -1603,7 +1505,7 @@ describe('ReplayComponent', () => {
           variableId: 'VAR2',
           variableAnchor: 'VAR2',
           variablePage: '1',
-          bookletName: 'person',
+          bookletName: 'Booklet 1',
           personLogin: 'valid',
           personCode: 'test',
           personGroup: '',
@@ -2216,8 +2118,7 @@ describe('ReplayComponent', () => {
     sessionRecoveryService.saveDraft('replay-active-coding-state', {
       workspaceId: 47,
       codingJobId: 77,
-      currentUnitIndex: 0,
-      responseId: 2,
+      currentUnitIndex: 1,
       testPerson: 'valid@test@person',
       unitId: 'unit-new',
       page: '1',
@@ -2251,8 +2152,7 @@ describe('ReplayComponent', () => {
       'unit-new',
       'valid-token',
       true,
-      expect.any(String),
-      2
+      expect.any(String)
     );
     expect(replayBackendService.getReplayPayload).not.toHaveBeenCalledWith(
       47,
@@ -2260,8 +2160,7 @@ describe('ReplayComponent', () => {
       'unit-old',
       'valid-token',
       true,
-      expect.any(String),
-      1
+      expect.any(String)
     );
     expect(component.unitId()).toBe('unit-new');
     expect(component.codingService.currentVariableId).toBe('NEW_VAR');

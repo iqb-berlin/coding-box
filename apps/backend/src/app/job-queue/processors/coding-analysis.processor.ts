@@ -20,7 +20,7 @@ import {
 } from '../../database/services/workspace/workspace-exclusion.service';
 import {
   createAggregationSummary,
-  isAggregatableResponse,
+  isAggregatableValue,
   isDerivedAggregationVariable,
   normalizeAggregationValue
 } from '../../database/services/coding/aggregation-metrics.util';
@@ -211,7 +211,7 @@ export class CodingAnalysisProcessor extends WorkspaceWorkerHost implements OnMo
       const emptyIds = new Set(emptyResponses.map(row => row.id));
       const candidates: DuplicateCandidate[] = [];
       for (const row of rows) {
-        if (emptyIds.has(row.id) || !isAggregatableResponse(row) ||
+        if (emptyIds.has(row.id) || !isAggregatableValue(row.value) ||
           isDerivedAggregationVariable(emptyResponseContext.derivedVariableMap, row.unitName, row.variableid)) continue;
 
         candidates.push([

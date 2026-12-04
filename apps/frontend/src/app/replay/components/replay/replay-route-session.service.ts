@@ -3,8 +3,7 @@ import { Params } from '@angular/router';
 import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { ReplayCodingService } from '../../services/replay-coding.service';
 import { ReplaySessionLoadError, ReplaySessionLoadRequest, ReplaySessionLoaderService } from '../../services/replay-session-loader.service';
-import { findReplayUnitIndex } from '../../utils/replay-navigation-strategy';
-import { UnitsReplay, UnitsReplayUnit } from '../../services/units-replay.service';
+import { UnitsReplay } from '../../services/units-replay.service';
 import { ReplayAttemptContext } from '../../utils/replay-attempt-context';
 
 /** Owns route session sources, cache identity and once-per-job initialization. */
@@ -20,10 +19,8 @@ export class ReplayRouteSessionService {
   prepare(params: Params, authToken: string, attempt: ReplayAttemptContext): boolean {
     const request = this.sessionRequest(params, authToken, attempt);
     const retainedKey = this.loader.retainOnly(request);
-    const retained = retainedKey !== null && this.unitsData()?.id === Number(params.codingJobId) &&
+    return retainedKey !== null && this.unitsData()?.id === Number(params.codingJobId) &&
       this.loadedUnitsKey === retainedKey;
-    if (!retained) this.unitsData.set(null);
-    return retained;
   }
 
   async load(
@@ -37,33 +34,6 @@ export class ReplayRouteSessionService {
     if (request) return this.loadSession(request, attempt, isCurrent);
     if (params.bookletKey) return this.readUnits(() => localStorage.getItem(params.bookletKey));
     return null;
-  }
-
-  findEntryUnit(params: Params, responseId?: number): UnitsReplayUnit | undefined {
-    const data = this.unitsData();
-    if (!data) return undefined;
-    const canonicalPerson = this.coding.normalizeCodingTestPerson(params.testPerson);
-    const match = responseId === undefined ?
-      data.units.find(unit => unit.testPerson === canonicalPerson && unit.name === params.unitId &&
-        (!params.anchor || unit.variableAnchor === params.anchor || unit.variableId === params.anchor)) :
-      data.units.find(unit => unit.responseId === responseId);
-    return match ?? data.units[data.currentUnitIndex];
-  }
-
-  selectUnit(unit: UnitsReplayUnit): void {
-    const data = this.unitsData();
-    if (!data) return;
-    const index = findReplayUnitIndex(data.units, unit);
-    if (index >= 0) this.unitsData.set({ ...data, currentUnitIndex: index });
-  }
-
-  restoreUnitIndex(savedIndex: number, responseId?: number): void {
-    const data = this.unitsData();
-    if (!data || !Number.isInteger(savedIndex)) return;
-    const index = responseId === undefined ?
-      Math.min(Math.max(savedIndex, 0), Math.max(data.units.length - 1, 0)) :
-      data.units.findIndex(unit => unit.responseId === responseId);
-    if (index >= 0) this.unitsData.set({ ...data, currentUnitIndex: index });
   }
 
   hasLoadedProgress(workspaceId: number, jobId: number): boolean {

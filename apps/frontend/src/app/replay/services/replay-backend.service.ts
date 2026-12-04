@@ -1,19 +1,24 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpContext, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   Observable, catchError, forkJoin, map, shareReplay, throwError, timeout
 } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
-import type { ReplayUnitResponseDto } from '../../../../../../api-dto/coding/replay-unit-response.dto';
 import { FilesDto } from '../../../../../../api-dto/files/files.dto';
-import { LOCALLY_HANDLED_HTTP_STATUSES, suppressGlobalAndAuthRedirectHttpErrorContext } from '../../core/interceptors/http-error-context';
+import { suppressGlobalAndAuthRedirectHttpErrorContext } from '../../core/interceptors/http-error-context';
 import { CodingScheme } from '../../models/coding-interfaces';
 import { withReplayAttemptHeader } from '../utils/replay-request-correlation';
 
 const REPLAY_ASSETS_REQUEST_TIMEOUT_MS = 120_000;
 
-export type ReplayUnitResponse = ReplayUnitResponseDto;
+export type ReplayUnitResponse = {
+  unit_state?: { CURRENT_PAGE_ID?: string };
+  responses: {
+    id: string;
+    content: string;
+  }[];
+};
 
 export type ReplayTimingMap = Record<string, number | null>;
 export type ReplayStatisticsSource = 'internal' | 'external';
@@ -132,8 +137,7 @@ export class ReplayBackendService {
     unitId: string,
     authToken?: string,
     includeCodingScheme = false,
-    replayAttemptId?: string,
-    responseId?: number
+    replayAttemptId?: string
   ): Observable<ReplayPayload> {
     return forkJoin({
       assetsEntry: this.getReplayAssetsCacheValue(
@@ -147,8 +151,7 @@ export class ReplayBackendService {
         testPerson,
         unitId,
         authToken,
-        replayAttemptId,
-        responseId
+        replayAttemptId
       )
     }).pipe(
       map(({ assetsEntry, responsePayload }) => ({
@@ -321,18 +324,15 @@ export class ReplayBackendService {
     testPerson: string,
     unitId: string,
     authToken?: string,
-    replayAttemptId?: string,
-    responseId?: number
+    replayAttemptId?: string
   ): Observable<ReplayResponsePayload> {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/replay-response/${encodeURIComponent(testPerson)}/${encodeURIComponent(unitId)}`;
     const authHeaders = authToken ?
       { Authorization: `Bearer ${authToken}` } :
       this.authHeader;
     const headers = withReplayAttemptHeader(authHeaders, replayAttemptId);
-    let params = new HttpParams().set('replayPart', 'response');
-    if (responseId !== undefined) params = params.set('responseId', responseId);
-    const context = new HttpContext().set(LOCALLY_HANDLED_HTTP_STATUSES, [409]);
-    return this.http.get<ReplayResponsePayload>(url, { headers, params, context });
+    const params = new HttpParams().set('replayPart', 'response');
+    return this.http.get<ReplayResponsePayload>(url, { headers, params });
   }
 
   getReplayFrequencyByUnit(

@@ -1,7 +1,5 @@
 import { createHash } from 'crypto';
 import { AggregationSummaryDto } from '../../../../../../../api-dto/coding/response-analysis.dto';
-import type { ResponseEntity } from '../../entities/response.entity';
-import { hasGeoGebraConstruction, isDisplayedGeoGebraResponse } from './geogebra-response.util';
 
 export type AggregationMatchingFlag =
   | 'NO_AGGREGATION'
@@ -14,7 +12,6 @@ export interface AggregationSourceResponse {
   unitName: string;
   variableId: string;
   value: string | null;
-  status?: number | null;
 }
 
 export interface AggregationGroup<T extends AggregationSourceResponse> {
@@ -22,22 +19,7 @@ export interface AggregationGroup<T extends AggregationSourceResponse> {
   responses: T[];
 }
 
-export function toAggregationCandidate(response: ResponseEntity, unitName: string, variableId: string) {
-  return {
-    responseId: response.id,
-    unitName: response.unit?.name || unitName,
-    variableId: response.variableid || variableId,
-    value: response.value,
-    status: response.status,
-    statusV2: response.status_v2,
-    codeV2: response.code_v2,
-    scoreV2: response.score_v2
-  };
-}
-
 export interface ManualCodingDeduplicationResponse extends AggregationSourceResponse {
-  unitId?: number;
-  subform?: string | null;
   personLogin?: string | null;
   personCode?: string | null;
   personGroup?: string | null;
@@ -59,7 +41,6 @@ export interface AggregationPeerValueCandidate {
   unitName: string;
   variableId: string;
   value: string | null;
-  status?: number | null;
 }
 
 export interface AggregationPeerLookupKey {
@@ -77,7 +58,7 @@ export function buildAggregationPeerLookupKeys(
   const lookupKeys = new Map<string, AggregationPeerLookupKey>();
 
   candidates.forEach(candidate => {
-    if (!isAggregatableResponse(candidate)) {
+    if (!isAggregatableValue(candidate.value)) {
       return;
     }
 
@@ -155,10 +136,6 @@ export function isAggregatableValue(value: string | null): boolean {
   );
 }
 
-export function isAggregatableResponse(response: Pick<AggregationSourceResponse, 'value' | 'status'>): boolean {
-  return isAggregatableValue(response.value) && !isDisplayedGeoGebraResponse(response);
-}
-
 export function isDerivedAggregationVariable(
   derivedVariableMap: Map<string, Set<string>>,
   unitName: string,
@@ -217,7 +194,7 @@ export function buildAggregationPeerKeys<T extends AggregationSourceResponse>(
 
   responses.forEach(response => {
     if (
-      !isAggregatableResponse(response) ||
+      !isAggregatableValue(response.value) ||
       isDerivedAggregationVariable(
         derivedVariableMap,
         response.unitName,
@@ -240,16 +217,9 @@ export function buildAggregationPeerKeys<T extends AggregationSourceResponse>(
 }
 
 export function getManualCodingDeduplicationKey(
-  response: ManualCodingDeduplicationResponse,
-  isDerived = false
+  response: ManualCodingDeduplicationResponse
 ): string {
-  if (isDerived && (response.unitId == null || hasGeoGebraConstruction(response.value))) return `derived:${response.responseId}`;
   const valueHash = createHash('sha1').update(response.value || '').digest('hex');
-  if (isDerived) {
-    // Derived scalar values are comparable only when they came from the same source scope.
-    return JSON.stringify([response.unitId, response.subform || '', response.variableId, valueHash]);
-  }
-  const valueKey = isDisplayedGeoGebraResponse(response) ? `${valueHash}:displayed-geogebra` : valueHash;
   return [
     response.personLogin || '',
     response.personCode || '',
@@ -257,24 +227,17 @@ export function getManualCodingDeduplicationKey(
     response.bookletName || '',
     response.unitName.toUpperCase(),
     response.variableId,
-    valueKey
+    valueHash
   ].join('::');
 }
 
-export function manualCodingKeyForVariables(derivedVariables: Map<string, Set<string>>) {
-  return (response: ManualCodingDeduplicationResponse) => getManualCodingDeduplicationKey(
-    response, isDerivedAggregationVariable(derivedVariables, response.unitName, response.variableId)
-  );
-}
-
 export function deduplicateManualCodingResponses<T extends ManualCodingDeduplicationResponse>(
-  responses: T[],
-  keyFor: (response: NoInfer<T>) => string = getManualCodingDeduplicationKey
+  responses: T[]
 ): T[] {
   const dedupedByPersonValue = new Map<string, T>();
 
   for (const response of responses) {
-    const key = keyFor(response);
+    const key = getManualCodingDeduplicationKey(response);
     const existing = dedupedByPersonValue.get(key);
     if (!existing || response.responseId < existing.responseId) {
       dedupedByPersonValue.set(key, response);
@@ -292,31 +255,30 @@ export function countEffectiveManualCodingCases<T extends ManualCodingDeduplicat
   derivedVariableMap: Map<string, Set<string>>,
   activeResponseIds?: ReadonlySet<number>
 ): EffectiveManualCodingCaseCounts {
-  const keyFor = manualCodingKeyForVariables(derivedVariableMap);
   const assignedDeduplicationKeys = new Set(
     responses
       .filter(response => assignedResponseIds.has(response.responseId))
-      .map(keyFor)
+      .map(response => getManualCodingDeduplicationKey(response))
   );
-  const dedupedResponses = deduplicateManualCodingResponses(responses, keyFor);
+  const dedupedResponses = deduplicateManualCodingResponses(responses);
   const assignedDedupedResponseIds = new Set(
     dedupedResponses
       .filter(response => (
         assignedResponseIds.has(response.responseId) ||
-        assignedDeduplicationKeys.has(keyFor(response))
+        assignedDeduplicationKeys.has(getManualCodingDeduplicationKey(response))
       ))
       .map(response => response.responseId)
   );
   const activeDeduplicationKeys = activeResponseIds ? new Set(
     responses
       .filter(response => activeResponseIds.has(response.responseId))
-      .map(keyFor)
+      .map(response => getManualCodingDeduplicationKey(response))
   ) : null;
   const activeDedupedResponseIds = activeResponseIds ? new Set(
     dedupedResponses
       .filter(response => (
         activeResponseIds.has(response.responseId) ||
-        activeDeduplicationKeys?.has(keyFor(response))
+        activeDeduplicationKeys?.has(getManualCodingDeduplicationKey(response))
       ))
       .map(response => response.responseId)
   ) : null;
@@ -373,7 +335,7 @@ export function buildAggregationGroups<T extends AggregationSourceResponse>(
     );
     const keepSeparate =
       !aggregationActive ||
-      !isAggregatableResponse(response) ||
+      !isAggregatableValue(response.value) ||
       isDerivedAggregationVariable(
         derivedVariableMap,
         response.unitName,

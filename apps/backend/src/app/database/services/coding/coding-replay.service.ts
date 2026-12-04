@@ -16,7 +16,6 @@ import { CodingListService } from './coding-list.service';
 import { CodingReplayAnchorService } from './coding-replay-anchor.service';
 
 interface ReplayMetadata {
-  responseId: number;
   unitName: string;
   variableId: string;
   variableAnchor: string;
@@ -211,7 +210,6 @@ export class CodingReplayService {
         const variableAnchor = anchorMap.get(item.variableId) || item.variableAnchor;
         const replayUrl = this.createReplayUrl(
           {
-            responseId: item.responseId,
             unitName: item.unitName,
             variableId: item.variableId,
             variableAnchor,
@@ -237,7 +235,6 @@ export class CodingReplayService {
   private getMetadataFromResponse(response: ResponseEntity): ReplayMetadata {
     const person = response.unit?.booklet?.person;
     return {
-      responseId: response.id,
       unitName: response.unit?.name || '',
       variableId: response.variableid || '',
       variableAnchor: response.variableid || '',
@@ -257,7 +254,6 @@ export class CodingReplayService {
     }
 
     return {
-      responseId: responseMetadata.responseId,
       unitName: responseMetadata.unitName || codingJobUnit.unit_name || '',
       variableId: responseMetadata.variableId || codingJobUnit.variable_id || '',
       variableAnchor: codingJobUnit.variable_anchor || responseMetadata.variableAnchor || codingJobUnit.variable_id || '',
@@ -363,7 +359,6 @@ export class CodingReplayService {
   ): string {
     return generateReplayUrl({
       serverUrl,
-      responseId: metadata.responseId,
       loginName: metadata.personLogin,
       loginCode: metadata.personCode,
       loginGroup: metadata.personGroup,

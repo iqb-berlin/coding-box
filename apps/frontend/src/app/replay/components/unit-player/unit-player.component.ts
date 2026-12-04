@@ -728,7 +728,7 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
     }
   }
 
-  navigateToPage(pageId: string, onAccepted?: () => void): boolean {
+  navigateToPage(pageId: string): boolean {
     if (!pageId || !this.postMessageTarget) {
       return false;
     }
@@ -737,7 +737,6 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
     this.hasEmittedResponseVisible = false;
     this.restartPageValidation(pageId);
     this.sendPageNavigationMessage(pageId);
-    onAccepted?.();
     if (isCurrentPage) {
       this.notifyResponseVisible();
     }

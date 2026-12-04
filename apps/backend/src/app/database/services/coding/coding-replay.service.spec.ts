@@ -126,26 +126,9 @@ describe('CodingReplayService', () => {
         variablePage: '2',
         variableAnchor: 'var1',
         authToken: 'token123',
-        workspaceId: 1,
-        responseId: 1
+        workspaceId: 1
       });
       expect(mockCodingJobUnitRepository.createQueryBuilder).not.toHaveBeenCalled();
-    });
-
-    it('generates distinct direct links for two subforms of the same variable', async () => {
-      const row = {
-        variableid: 'drawing',
-        unit: { name: 'UNIT', booklet: { person: { workspace_id: 1, login: 'p', code: 'c' }, bookletinfo: { name: 'b' } } }
-      };
-      mockResponseRepository.findOne.mockResolvedValueOnce({ ...row, id: 41, subform: 'A' })
-        .mockResolvedValueOnce({ ...row, id: 42, subform: 'B' });
-      mockCodingListService.getVariablePageMap.mockResolvedValue(new Map());
-      const real = jest.requireActual<typeof replayUrlUtil>('../../../utils/replay-url.util');
-      jest.mocked(replayUrlUtil.generateReplayUrl).mockImplementationOnce(real.generateReplayUrl).mockImplementationOnce(real.generateReplayUrl);
-      const urls = await Promise.all([41, 42].map(id => service.generateReplayUrlForResponse(1, id, 'http://example.com', '')));
-      const routes = urls.map(({ replayUrl }) => new URL(new URL(replayUrl).hash.slice(1), 'http://example.com'));
-      expect(routes[0].pathname).toBe(routes[1].pathname);
-      expect(routes.map(route => route.searchParams.get('responseId'))).toEqual(['41', '42']);
     });
 
     it('should throw error when response not found', async () => {
@@ -231,8 +214,7 @@ describe('CodingReplayService', () => {
         variablePage: '3',
         variableAnchor: 'anchor1',
         authToken: 'token',
-        workspaceId: 1,
-        responseId: 1
+        workspaceId: 1
       });
     });
 

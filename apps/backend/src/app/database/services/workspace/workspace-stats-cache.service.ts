@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { CacheService } from '../../../cache/cache.service';
-import { FLAT_FREQUENCIES_CACHE_PREFIX, OVERVIEW_STATS_CACHE_PREFIX, replayResponseCacheVersionKey } from './workspace-constants';
+import { FLAT_FREQUENCIES_CACHE_PREFIX, OVERVIEW_STATS_CACHE_PREFIX } from './workspace-constants';
 import { getCodingReadinessCachePattern, getCodingReadinessCacheVersionKey } from '../coding/coding-readiness-cache-key.util';
 
 /** Workspace mutations can invalidate result caches without loading result queries or coding workflows. */
@@ -14,7 +14,6 @@ export class WorkspaceStatsCacheService {
       this.cacheService.deleteByPattern(`${FLAT_FREQUENCIES_CACHE_PREFIX}${workspaceId}-*`),
       this.cacheService.delete(`flat_response_filter_options:version:${workspaceId}`),
       this.cacheService.deleteByPattern(`flat_response_filter_options:${workspaceId}:*`),
-      this.cacheService.incr(replayResponseCacheVersionKey(workspaceId)),
       this.cacheService.incr(getCodingReadinessCacheVersionKey(workspaceId)),
       this.cacheService.deleteByPattern(getCodingReadinessCachePattern(workspaceId))
     ]);

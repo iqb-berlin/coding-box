@@ -259,29 +259,25 @@ export class CodingJobAggregationService {
 
   deduplicateSlimResponsesForManualCoding(
     responses: SlimResponse[],
-    assignedResponseIds: Set<number>,
-    isDerivedResponse: (response: SlimResponse) => boolean
+    assignedResponseIds: Set<number>
   ): {
     responses: SlimResponse[];
     assignedResponseIds: Set<number>;
   } {
     const responsesWithCaseFields =
       this.withManualCodingDeduplicationFields(responses);
-    const keyFor = (response: SlimResponse & ManualCodingDeduplicationResponse) => (
-      getManualCodingDeduplicationKey(response, isDerivedResponse(response))
-    );
     const assignedDeduplicationKeys = new Set(
       responsesWithCaseFields
         .filter(response => assignedResponseIds.has(response.responseId))
-        .map(keyFor)
+        .map(response => getManualCodingDeduplicationKey(response))
     );
     const dedupedResponses =
-      deduplicateManualCodingResponses(responsesWithCaseFields, keyFor);
+      deduplicateManualCodingResponses(responsesWithCaseFields);
     const assignedDedupedResponseIds = new Set(
       dedupedResponses
         .filter(response => (
           assignedResponseIds.has(response.responseId) ||
-          assignedDeduplicationKeys.has(keyFor(response))
+          assignedDeduplicationKeys.has(getManualCodingDeduplicationKey(response))
         ))
         .map(response => response.responseId)
     );
@@ -302,8 +298,7 @@ export class CodingJobAggregationService {
       await this.getDerivedVariableMapForAggregation(workspaceId);
     const dedupedResponses = this.deduplicateSlimResponsesForManualCoding(
       responses,
-      new Set(),
-      response => derivedVariableMap.get(response.unitName.toUpperCase())?.has(response.variableid) ?? false
+      new Set()
     ).responses;
     const groups = buildAggregationGroups(
       this.withManualCodingDeduplicationFields(dedupedResponses),

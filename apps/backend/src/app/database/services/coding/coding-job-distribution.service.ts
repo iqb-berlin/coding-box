@@ -606,7 +606,8 @@ export class CodingJobDistributionService {
       responses,
       assignedResponseIds: effectiveAssignedResponseIds
     } = this.aggregation.deduplicateSlimResponsesForManualCoding(
-      allItemResponses, assignedResponseIds, isDerivedResponse
+      allItemResponses,
+      assignedResponseIds
     );
     const filteredResponses: SlimResponse[] = [];
     const caseStatusesByResponseId = new Map<number, DistributionVariableUsageCaseStatus>();

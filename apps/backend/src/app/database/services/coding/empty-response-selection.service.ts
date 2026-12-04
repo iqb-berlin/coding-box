@@ -15,10 +15,10 @@ import {
 } from '../../utils/manual-coding-candidate.util';
 import { statusNumberToString } from '../../utils/response-status-converter';
 import {
-  isAggregatableResponse,
+  isAggregatableValue,
   isDerivedAggregationVariable
 } from './aggregation-metrics.util';
-import { displayedResponseStatus } from './geogebra-response.util';
+import { displayedResponseStatus, isDisplayedGeoGebraResponse } from './geogebra-response.util';
 
 export function addEmptyResponseCandidateValueConditions(
   query: WhereExpressionBuilder,
@@ -46,7 +46,14 @@ export interface EmptyResponseSelectionContext {
   sourceVariablesByDerivedKey: Map<string, Set<string>>;
 }
 
-type EmptyResponseCandidate = Pick<ResponseEntity, 'id' | 'unitid' | 'variableid' | 'subform' | 'status' | 'status_v1' | 'value'> & {
+type EmptyResponseValue = Pick<ResponseEntity, 'value'> & Partial<Pick<ResponseEntity, 'status'>>;
+
+function isEmptyResponseValue(response: EmptyResponseValue): boolean {
+  return !isAggregatableValue(response.value) || isDisplayedGeoGebraResponse(response);
+}
+
+type EmptyResponseCandidate = Pick<ResponseEntity, 'id' | 'unitid' | 'variableid' | 'status_v1'> & EmptyResponseValue & {
+  subform?: string | null;
   unit?: { name: string };
 };
 
@@ -140,7 +147,7 @@ export class EmptyResponseSelectionService {
         unitName,
         response.variableid
       )) {
-        if (!isAggregatableResponse(response)) {
+        if (isEmptyResponseValue(response)) {
           selectedIds.add(response.id);
         }
         return;
@@ -219,7 +226,7 @@ export class EmptyResponseSelectionService {
     for await (const rows of readEntityBatchesById(query, 500)) {
       for (const row of rows) {
         const key = this.getUnitResponseKey(row.unitid, row.variableid, row.subform);
-        sources.set(key, sources.has(key) ? null : { isEmpty: !isAggregatableResponse(row), statusV1: row.status_v1 });
+        sources.set(key, sources.has(key) ? null : { isEmpty: isEmptyResponseValue(row), statusV1: row.status_v1 });
       }
     }
     return sources;
@@ -327,7 +334,7 @@ export class EmptyResponseSelectionService {
     return leafSourceVariableIds;
   }
 
-  private getUnitResponseKey(unitId: number, variableId: string, subform: string | null): string {
+  private getUnitResponseKey(unitId: number, variableId: string, subform?: string | null): string {
     return JSON.stringify([unitId, variableId, subform ?? '']);
   }
 }

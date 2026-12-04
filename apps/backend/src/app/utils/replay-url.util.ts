@@ -14,7 +14,6 @@ export interface ReplayUrlParams {
   variableAnchor: string;
   authToken: string;
   workspaceId?: number | string;
-  responseId?: number;
 }
 
 /**
@@ -53,7 +52,6 @@ export function generateReplayUrl(params: ReplayUrlParams): string {
   if (workspaceId) {
     queryParams.set('workspaceId', String(workspaceId));
   }
-  if (params.responseId !== undefined) queryParams.set('responseId', String(params.responseId));
   const query = queryParams.toString();
 
   return `${serverUrl}/#/replay/${encodedLoginName}@${encodedLoginCode}@${encodedLoginGroup}@${encodedBookletId}/${encodedUnitId}/${encodedVariablePage}/${encodedVariableAnchor}${query ? `?${query}` : ''}`;

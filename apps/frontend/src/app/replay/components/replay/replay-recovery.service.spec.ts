@@ -24,6 +24,7 @@ describe('Replay draft acknowledgement', () => {
     codingJobId: 77,
     mode: 'coding',
     unitsData: null,
+    currentUnitIndex: 0,
     testPerson: 'person@code@booklet',
     unitId: 'UNIT',
     originResponseId: null
@@ -43,17 +44,6 @@ describe('Replay draft acknowledgement', () => {
   });
 
   afterEach(() => sessionStorage.clear());
-
-  it('captures the selected response so its draft survives a reordered session', () => {
-    const units = [41, 42].map(id => ({
-      id, responseId: id, name: 'UNIT', alias: null, bookletId: 1
-    }));
-    const unitsData = {
-      id: 77, name: 'Job', units, currentUnitIndex: 1
-    };
-    const draft = recovery.capture({ ...context, unitsData });
-    expect(draft).toMatchObject({ currentUnitIndex: 1, responseId: 42 });
-  });
 
   it('clears an accepted draft only after its recovered changes have been saved', async () => {
     const pending = recovery.restore(context, () => null);
