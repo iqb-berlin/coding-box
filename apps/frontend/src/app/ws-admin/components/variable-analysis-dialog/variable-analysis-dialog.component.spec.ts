@@ -279,7 +279,7 @@ describe('VariableAnalysisDialogComponent', () => {
       expect(component.variableCombos()[0].variableId).toBe('VAR1');
     });
 
-    it('keeps the search field focused while loading filtered results', async () => {
+    it('keeps the search field focused and cancels the superseded search request', async () => {
       component.viewJobResults(1);
       await fixture.whenStable();
       const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
@@ -294,6 +294,7 @@ describe('VariableAnalysisDialogComponent', () => {
         fixture.detectChanges();
 
         expect(component.isLoading()).toBe(true);
+        expect(pendingResults.observed).toBe(true);
         expect(document.activeElement).toBe(input);
 
         enterSearch(`${input.value}R2`);
@@ -303,6 +304,7 @@ describe('VariableAnalysisDialogComponent', () => {
         expect(mockVariableAnalysisService.getAnalysisResultsPage).toHaveBeenLastCalledWith(
           1, 1, expect.objectContaining({ search: 'VAR2' })
         );
+        expect(pendingResults.observed).toBe(false);
         expect(component.isLoading()).toBe(false);
         expect(document.activeElement).toBe(input);
         expect(input.value).toBe('VAR2');
@@ -311,13 +313,46 @@ describe('VariableAnalysisDialogComponent', () => {
       }
     });
 
+    it('updates the same status region when filtered results start and finish loading', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const getStatus = (): HTMLElement => fixture.nativeElement.querySelector('[role="status"]');
+      const status = getStatus();
+      expect(status).not.toBeNull();
+      expect(status.textContent?.trim()).toBe('');
+
+      const pendingResults = new Subject<VariableAnalysisResultPageDto>();
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValueOnce(pendingResults);
+
+      component.includeSchemaCodes.set(true);
+      component.onSchemaCodesToggleChange();
+      await fixture.whenStable();
+      expect(getStatus()).toBe(status);
+      expect(status.textContent?.trim()).toBe('variable-analysis.loading-results');
+
+      pendingResults.next({
+        variableCombos: [],
+        frequencies: {},
+        total: 0,
+        unfilteredTotal: 0,
+        page: 1,
+        pageSize: 50,
+        totalPages: 0
+      });
+      pendingResults.complete();
+      await fixture.whenStable();
+      expect(getStatus()).toBe(status);
+      expect(status.textContent?.trim()).toBe('');
+    });
+
     it('clears a pending search and can search again for the same term', async () => {
       component.viewJobResults(1);
       await fixture.whenStable();
       const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
       const getResults = mockVariableAnalysisService.getAnalysisResultsPage;
+      const pendingResults = new Subject<VariableAnalysisResultPageDto>();
       getResults.mockClear();
-      getResults.mockReturnValueOnce(new Subject<VariableAnalysisResultPageDto>());
+      getResults.mockReturnValueOnce(pendingResults);
 
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
       try {
@@ -331,6 +366,7 @@ describe('VariableAnalysisDialogComponent', () => {
         clearButton.focus();
         clearButton.click();
         expect(getResults).toHaveBeenLastCalledWith(1, 1, expect.objectContaining({ search: '' }));
+        expect(pendingResults.observed).toBe(false);
         fixture.detectChanges();
         await Promise.resolve();
         jest.advanceTimersByTime(300);
@@ -591,11 +627,13 @@ describe('VariableAnalysisDialogComponent', () => {
 
       component.viewJobResults(1);
       expect(component.isLoading()).toBe(true);
+      expect(pendingResults.observed).toBe(true);
 
       component.deleteJob(1);
 
       expect(component.isLoading()).toBe(false);
       expect(component.data.analysisResults).toBeUndefined();
+      expect(pendingResults.observed).toBe(false);
       expect(dismissLoadingResults).toHaveBeenCalled();
     });
   });
@@ -758,7 +796,7 @@ describe('VariableAnalysisDialogComponent', () => {
       });
     });
 
-    it('should dismiss stale loading snackbars without applying stale results', async () => {
+    it('dismisses the superseded loading snackbar while the newer request stays active', async () => {
       const firstResults = new Subject<VariableAnalysisResultPageDto>();
       const secondResults = new Subject<VariableAnalysisResultPageDto>();
       const firstDismiss = jest.fn();
@@ -770,10 +808,18 @@ describe('VariableAnalysisDialogComponent', () => {
         .mockReturnValueOnce(secondResults);
 
       component.viewJobResults(1);
+      await fixture.whenStable();
+      const status: HTMLElement = fixture.nativeElement.querySelector('[role="status"]');
+      expect(status.textContent?.trim()).toBe('');
+      expect(mockSnackBar.open).toHaveBeenCalledWith(
+        'variable-analysis.loading-results', '', expect.any(Object)
+      );
+
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
       enterSearch('VAR');
       jest.advanceTimersByTime(300);
       jest.useRealTimers();
+      fixture.detectChanges();
 
       firstResults.next({
         variableCombos: [],
@@ -785,7 +831,11 @@ describe('VariableAnalysisDialogComponent', () => {
         totalPages: 1
       });
 
-      expect(firstDismiss).toHaveBeenCalled();
+      expect(firstDismiss).toHaveBeenCalledTimes(1);
+      expect(firstResults.observed).toBe(false);
+      expect(secondResults.observed).toBe(true);
+      expect(component.isLoading()).toBe(true);
+      expect(status.textContent?.trim()).toBe('variable-analysis.loading-results');
       expect(component.data.analysisResults?.total).not.toBe(1);
     });
   });

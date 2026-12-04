@@ -29,7 +29,7 @@ import { FormsModule } from '@angular/forms';
 import {
   of, Subject, Subscription, timer
 } from 'rxjs';
-import { debounce, distinctUntilChanged } from 'rxjs/operators';
+import { debounce, distinctUntilChanged, finalize } from 'rxjs/operators';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -101,6 +101,7 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
 
   readonly isLoading = signal(false);
+  protected readonly announcesResultsLoadingInSnackBar = signal(false);
   readonly variableFrequencies = signal<{
     [key: string]: VariableFrequency[];
   }>({});
@@ -157,8 +158,7 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   readonly sortDirection = signal<VariableAnalysisSortDirection>('asc');
   private currentAnalysisJobId: number | string | undefined;
   private isUsingServerSideResults = false;
-  private latestResultsRequestId = 0;
-  private resultsLoadingSnackBar: { dismiss: () => void } | undefined;
+  private resultsRequest?: Subscription;
 
   protected readonly MAX_VALUES_PER_VARIABLE = 20;
 
@@ -942,10 +942,9 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     jobId: number | string,
     showLoadingMessage = false
   ): void {
-    this.latestResultsRequestId += 1;
-    const requestId = this.latestResultsRequestId;
+    this.resultsRequest?.unsubscribe();
     this.isLoading.set(true);
-    this.dismissTrackedResultsLoadingSnackBar();
+    this.announcesResultsLoadingInSnackBar.set(showLoadingMessage);
     const loadingSnackBar = showLoadingMessage ?
       this.snackBar.open(
         this.translate.instant('variable-analysis.loading-results'),
@@ -953,9 +952,8 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
         { duration: undefined }
       ) :
       undefined;
-    this.resultsLoadingSnackBar = loadingSnackBar;
 
-    this.variableAnalysisService
+    this.resultsRequest = this.variableAnalysisService
       .getAnalysisResultsPage(this.data.workspaceId, jobId, {
         page: this.currentPage() + 1,
         pageSize: this.pageSize(),
@@ -964,16 +962,15 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
         includeSchemaCodes: this.includeSchemaCodes(),
         sortBy: this.sortBy(),
         sortDirection: this.sortDirection()
-      }).pipe(takeUntilDestroyed(this.destroyRef))
+      }).pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => {
+          loadingSnackBar?.dismiss();
+          if (!this.destroyRef.destroyed) this.isLoading.set(false);
+        })
+      )
       .subscribe({
         next: (results: VariableAnalysisResultPageDto) => {
-          if (requestId !== this.latestResultsRequestId) {
-            this.dismissResultsLoadingSnackBar(loadingSnackBar);
-            return;
-          }
-
-          this.dismissResultsLoadingSnackBar(loadingSnackBar);
-          this.isLoading.set(false);
           this.data.analysisResults = results;
           this.totalFilteredVariables.set(results.total);
           this.pageSize.set(results.pageSize);
@@ -981,13 +978,6 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
           this.analyzeVariables();
         },
         error: (error: { error?: { code?: string } }) => {
-          if (requestId !== this.latestResultsRequestId) {
-            this.dismissResultsLoadingSnackBar(loadingSnackBar);
-            return;
-          }
-
-          this.dismissResultsLoadingSnackBar(loadingSnackBar);
-          this.isLoading.set(false);
           if (error?.error?.code === 'VARIABLE_ANALYSIS_EXPIRED') {
             const job = this.jobs().find(candidate => candidate.id === jobId);
             this.clearCurrentAnalysisResults();
@@ -1012,9 +1002,8 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   private clearCurrentAnalysisResults(): void {
-    this.latestResultsRequestId += 1;
+    this.resultsRequest?.unsubscribe();
     this.isLoading.set(false);
-    this.dismissTrackedResultsLoadingSnackBar();
     this.currentAnalysisJobId = undefined;
     this.isUsingServerSideResults = false;
     this.data.analysisResults = undefined;
@@ -1025,20 +1014,6 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     this.serverAnalysisRows = [];
     this.totalFilteredVariables.set(0);
     this.currentPage.set(0);
-  }
-
-  private dismissTrackedResultsLoadingSnackBar(): void {
-    this.resultsLoadingSnackBar?.dismiss();
-    this.resultsLoadingSnackBar = undefined;
-  }
-
-  private dismissResultsLoadingSnackBar(
-    snackBar: { dismiss: () => void } | undefined
-  ): void {
-    snackBar?.dismiss();
-    if (snackBar === this.resultsLoadingSnackBar) {
-      this.resultsLoadingSnackBar = undefined;
-    }
   }
 
   private setResponseAnalysisGuardActive(isActive: boolean): void {

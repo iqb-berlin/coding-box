@@ -121,12 +121,20 @@
           </mat-slide-toggle>
         </div>
 
-        @if (isLoading()) {
-        <div class="loading-container" role="status">
-          <mat-spinner diameter="40"></mat-spinner>
-          <p>{{ 'variable-analysis.loading-results' | translate }}</p>
+        <div [class.loading-container]="isLoading()">
+          @if (isLoading()) {
+          <mat-spinner diameter="40" aria-hidden="true"></mat-spinner>
+          }
+          <div role="status" aria-live="polite" aria-atomic="true">
+            @if (isLoading() && !announcesResultsLoadingInSnackBar()) {
+            <p>{{ 'variable-analysis.loading-results' | translate }}</p>
+            }
+          </div>
+          @if (isLoading() && announcesResultsLoadingInSnackBar()) {
+          <p aria-hidden="true">{{ 'variable-analysis.loading-results' | translate }}</p>
+          }
         </div>
-        } @else if (analysisRows().length === 0) {
+        @if (!isLoading() && analysisRows().length === 0) {
         <div class="empty-state">
           <mat-icon class="empty-icon">info</mat-icon>
           <p>
@@ -139,7 +147,7 @@
           </button>
           }
         </div>
-        } @else {
+        } @else if (!isLoading()) {
         <div class="variables-container">
           <p class="analysis-context">
             <strong>{{ (resultAnalysisMode() === 'codes' ? 'variable-analysis.mode-codes' : 'variable-analysis.mode-values') | translate }}</strong>
