@@ -103,11 +103,12 @@
         <div class="result-controls">
           <mat-form-field appearance="outline" class="search-field">
             <mat-label>{{ 'variable-analysis.search-variables' | translate }}</mat-label>
-            <input matInput type="text" [(ngModel)]="searchText" (input)="onSearchChange($event)"
+            <input #searchField matInput type="text" [ngModel]="searchInput()" (ngModelChange)="onSearchChange($event)"
               placeholder="{{ 'variable-analysis.search-placeholder' | translate }}">
             <mat-icon matSuffix>search</mat-icon>
-            @if (searchText()) {
-            <button mat-icon-button matSuffix (click)="clearSearch()" [attr.aria-label]="'ui-text.job-bundle-selection.clear' | translate">
+            @if (searchInput()) {
+            <button mat-icon-button matSuffix type="button" (click)="clearSearch(searchField)"
+              [attr.aria-label]="'ui-text.job-bundle-selection.clear' | translate">
               <mat-icon>close</mat-icon>
             </button>
             }

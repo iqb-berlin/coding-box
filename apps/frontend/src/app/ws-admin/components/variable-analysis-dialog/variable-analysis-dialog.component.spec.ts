@@ -144,6 +144,12 @@ describe('VariableAnalysisDialogComponent', () => {
     fixture.detectChanges();
   });
 
+  function enterSearch(value: string): void {
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+
   it('should create', () => {
     expect(component).toBeTruthy();
   });
@@ -265,9 +271,7 @@ describe('VariableAnalysisDialogComponent', () => {
   describe('filterVariables', () => {
     it('should filter variables based on searchText', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
-      component.onSearchChange({
-        target: { value: 'VAR1' }
-      } as unknown as Event);
+      enterSearch('VAR1');
       jest.advanceTimersByTime(300);
       jest.useRealTimers();
 
@@ -285,16 +289,14 @@ describe('VariableAnalysisDialogComponent', () => {
 
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
       try {
-        input.value = 'VA';
-        input.dispatchEvent(new Event('input'));
+        enterSearch('VA');
         jest.advanceTimersByTime(300);
         fixture.detectChanges();
 
         expect(component.isLoading()).toBe(true);
         expect(document.activeElement).toBe(input);
 
-        input.value += 'R2';
-        input.dispatchEvent(new Event('input'));
+        enterSearch(`${input.value}R2`);
         jest.advanceTimersByTime(300);
         fixture.detectChanges();
 
@@ -304,6 +306,68 @@ describe('VariableAnalysisDialogComponent', () => {
         expect(component.isLoading()).toBe(false);
         expect(document.activeElement).toBe(input);
         expect(input.value).toBe('VAR2');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('clears a pending search and can search again for the same term', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+      const getResults = mockVariableAnalysisService.getAnalysisResultsPage;
+      getResults.mockClear();
+      getResults.mockReturnValueOnce(new Subject<VariableAnalysisResultPageDto>());
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      try {
+        enterSearch('VAR');
+        jest.advanceTimersByTime(300);
+        fixture.detectChanges();
+        expect(component.isLoading()).toBe(true);
+
+        enterSearch('VAR2');
+        const clearButton: HTMLButtonElement = fixture.nativeElement.querySelector('.search-field button');
+        clearButton.focus();
+        clearButton.click();
+        expect(getResults).toHaveBeenLastCalledWith(1, 1, expect.objectContaining({ search: '' }));
+        fixture.detectChanges();
+        await Promise.resolve();
+        jest.advanceTimersByTime(300);
+
+        expect(getResults).toHaveBeenCalledTimes(2);
+        expect(document.activeElement).toBe(input);
+        expect(input.value).toBe('');
+
+        enterSearch('VAR');
+        jest.advanceTimersByTime(300);
+
+        expect(getResults).toHaveBeenCalledTimes(3);
+        expect(getResults).toHaveBeenLastCalledWith(1, 1, expect.objectContaining({ search: 'VAR' }));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('uses the applied search when another filter changes before the debounce ends', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const getResults = mockVariableAnalysisService.getAnalysisResultsPage;
+      getResults.mockClear();
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      try {
+        enterSearch('VAR');
+        component.includeSchemaCodes.set(true);
+        component.onSchemaCodesToggleChange();
+        expect(getResults).toHaveBeenLastCalledWith(
+          1, 1, expect.objectContaining({ search: '', includeSchemaCodes: true })
+        );
+
+        jest.advanceTimersByTime(300);
+        expect(getResults).toHaveBeenLastCalledWith(
+          1, 1, expect.objectContaining({ search: 'VAR', includeSchemaCodes: true })
+        );
       } finally {
         jest.useRealTimers();
       }
@@ -323,9 +387,7 @@ describe('VariableAnalysisDialogComponent', () => {
       expect(tableText).toContain('Val1');
 
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
-      component.onSearchChange({
-        target: { value: 'VAR2' }
-      } as unknown as Event);
+      enterSearch('VAR2');
       jest.advanceTimersByTime(300);
       jest.useRealTimers();
       fixture.detectChanges();
@@ -709,9 +771,7 @@ describe('VariableAnalysisDialogComponent', () => {
 
       component.viewJobResults(1);
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
-      component.onSearchChange({
-        target: { value: 'VAR' }
-      } as unknown as Event);
+      enterSearch('VAR');
       jest.advanceTimersByTime(300);
       jest.useRealTimers();
 

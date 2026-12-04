@@ -26,8 +26,10 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { FormsModule } from '@angular/forms';
-import { Subject, Subscription, timer } from 'rxjs';
-import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
+import {
+  of, Subject, Subscription, timer
+} from 'rxjs';
+import { debounce, distinctUntilChanged } from 'rxjs/operators';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -141,12 +143,12 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
   readonly variableCombos = signal<VariableCombo[]>([]);
 
+  protected readonly searchInput = signal('');
   readonly searchText = signal('');
   readonly onlyWithEmptyValues = signal(false);
   readonly includeSchemaCodes = signal(false);
   protected readonly isInfoVisible = signal(false);
-  private searchSubject = new Subject<string>();
-  private searchSubscription: Subscription | undefined;
+  private readonly searchChanges = new Subject<{ value: string; immediate?: boolean }>();
   readonly currentPage = signal(0);
   protected readonly pageSize = signal(50);
   protected pageSizeOptions = [25, 50, 100, 200];
@@ -188,17 +190,19 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   readonly isExporting = signal(false);
 
   ngOnInit(): void {
-    this.searchSubscription = this.searchSubject
-      .pipe(debounceTime(300), distinctUntilChanged())
-      .subscribe(searchText => {
-        this.searchText.set(searchText);
-        this.currentPage.set(0);
-        if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
-          this.loadAnalysisResultsPage(this.currentAnalysisJobId);
-          return;
-        }
-        this.filterVariables();
-      });
+    this.searchChanges.pipe(
+      debounce(({ immediate }) => (immediate ? of(0) : timer(300))),
+      distinctUntilChanged((previous, current) => previous.value === current.value),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(({ value }) => {
+      this.searchText.set(value);
+      this.currentPage.set(0);
+      if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
+        this.loadAnalysisResultsPage(this.currentAnalysisJobId);
+        return;
+      }
+      this.filterVariables();
+    });
 
     this.analyzeVariables();
 
@@ -482,19 +486,15 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     this.variableCombos.set(this.getCombosForRows(this.analysisRows()));
   }
 
-  onSearchChange(event: Event): void {
-    const value = (event.target as HTMLInputElement).value;
-    this.searchSubject.next(value);
+  protected onSearchChange(value: string): void {
+    this.searchInput.set(value);
+    this.searchChanges.next({ value });
   }
 
-  protected clearSearch(): void {
-    this.searchText.set('');
-    this.currentPage.set(0);
-    if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
-      this.loadAnalysisResultsPage(this.currentAnalysisJobId);
-      return;
-    }
-    this.filterVariables();
+  protected clearSearch(input: HTMLInputElement): void {
+    this.searchInput.set('');
+    this.searchChanges.next({ value: '', immediate: true });
+    input.focus();
   }
 
   protected onEmptyValuesFilterChange(): void {
@@ -1066,7 +1066,6 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     ) {
       this.setResponseAnalysisGuardActive(false);
     }
-    this.searchSubscription?.unsubscribe();
   }
 
   protected getTranslatedStatus(status: string): string {
