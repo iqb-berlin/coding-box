@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Response } from 'express';
 import { ForbiddenException, HttpException } from '@nestjs/common';
 import { WorkspaceCodingReplayController } from './workspace-coding-replay.controller';
@@ -53,7 +54,7 @@ describe('WorkspaceCodingReplayController', () => {
   };
 
   const createController = (
-    replayPayloadBrowserCacheSeconds?: string
+    replayPayloadBrowserCacheSeconds?: string, approved?: string
   ): WorkspaceCodingReplayController => {
     workspacePlayerService = {
       findUnitDef: jest.fn().mockResolvedValue(unitDef),
@@ -72,7 +73,7 @@ describe('WorkspaceCodingReplayController', () => {
       workspacePlayerService as never,
       workspaceFilesService as never,
       workspaceTestResultsService as never,
-      { get: jest.fn().mockReturnValue(replayPayloadBrowserCacheSeconds) } as never
+      { get: (key: string) => (key === 'REPLAY_HIGHLIGHT_PLAYER_SHA256' ? approved : replayPayloadBrowserCacheSeconds) } as never
     );
   };
 
@@ -93,6 +94,23 @@ describe('WorkspaceCodingReplayController', () => {
     expect(workspacePlayerService.findPlayer).toHaveBeenCalledWith(12, 'PLAYER-1.2.0');
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, max-age=300');
     expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization');
+  });
+
+  it('binds the actual player bytes, Unit bases and referenced scheme in both replay endpoints', async () => {
+    const controller = createController('300', createHash('sha256').update('player').digest('hex'));
+    workspacePlayerService.findUnit.mockResolvedValue([{
+      data: `<Unit>
+      <DefinitionRef player="Player-1.2"/><CodingSchemeRef schemer="S">shared.vocs</CodingSchemeRef>
+      <BaseVariables><Variable id="a" alias="A" type="string"/></BaseVariables></Unit>`
+    }]);
+    const res = createResponse();
+    const assets = await controller.getReplayAssets(12, 'unit-1', res);
+    expect(workspaceFilesService.getVocs).toHaveBeenCalledWith(12, 'SHARED');
+    expect(assets.highlightBaseVariables).toEqual([{ id: 'a', alias: 'A', type: 'string' }]);
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(await controller.getReplayPayload(12, 'person', 'unit-1', res)).toMatchObject(assets);
+    workspacePlayerService.findPlayer.mockResolvedValue([{ ...player[0], data: 'changed player' }]);
+    expect(await controller.getReplayAssets(12, 'unit-1', res)).not.toHaveProperty('highlightBaseVariables');
   });
 
   it('should return replay response separately from static assets', async () => {

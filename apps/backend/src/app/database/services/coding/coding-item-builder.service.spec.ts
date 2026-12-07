@@ -154,7 +154,7 @@ describe('CodingItemBuilderService', () => {
       )
     ).resolves.toMatchObject({
       variable_anchor: 'TEXT/Anchor 1',
-      url: 'http://server/#/replay/login@code@group@BOOKLET1/UNIT1/0/TEXT%2FAnchor%201?auth=token'
+      url: 'http://server/#/replay/login@code@group@BOOKLET1/UNIT1/0/TEXT%2FAnchor%201?auth=token&variableId=VAR1'
     });
   });
 
@@ -180,7 +180,7 @@ describe('CodingItemBuilderService', () => {
       )
     ).resolves.toMatchObject({
       variable_anchor: 'BATCH/Anchor 1',
-      url: 'http://server/#/replay/login@code@group@BOOKLET1/UNIT1/0/BATCH%2FAnchor%201?auth=token'
+      url: 'http://server/#/replay/login@code@group@BOOKLET1/UNIT1/0/BATCH%2FAnchor%201?auth=token&variableId=VAR1'
     });
     expect(replayAnchorService.resolveVariableAnchor).not.toHaveBeenCalled();
   });

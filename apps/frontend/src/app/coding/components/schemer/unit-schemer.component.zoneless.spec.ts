@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { Subject } from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
+import type { VosSchemeChangedNotification } from './message-types.interface';
 import { StandaloneUnitSchemerComponent } from './unit-schemer.component';
 import { PostMessageEvent, PostMessageService } from '../../../core/services/post-message.service';
 import { SchemerMessage } from '../../../core/services/post-message-types';
@@ -10,7 +11,7 @@ describe('Embedded Schemer feedback without Zone.js', () => {
   let fixture: ComponentFixture<StandaloneUnitSchemerComponent>;
   let ready$: Subject<PostMessageEvent<SchemerMessage>>;
   let read$: Subject<PostMessageEvent<SchemerMessage>>;
-  let changes$: Subject<PostMessageEvent<SchemerMessage>>;
+  let changes$: Subject<PostMessageEvent<VosSchemeChangedNotification>>;
   let clearFeedback: (() => void) | undefined;
   let timeoutSpy: jest.SpyInstance;
 
@@ -18,7 +19,7 @@ describe('Embedded Schemer feedback without Zone.js', () => {
     clearFeedback = undefined;
     ready$ = new Subject();
     read$ = new Subject();
-    changes$ = new Subject<PostMessageEvent<SchemerMessage>>();
+    changes$ = new Subject<PostMessageEvent<VosSchemeChangedNotification>>();
     const originalSetTimeout = globalThis.setTimeout;
     timeoutSpy = jest.spyOn(globalThis, 'setTimeout').mockImplementation((handler, timeout, ...args) => {
       if (timeout === 3000 && typeof handler === 'function') {
@@ -71,6 +72,18 @@ describe('Embedded Schemer feedback without Zone.js', () => {
     });
   }
 
+  it('ignores reports from another iframe or an expired session', () => {
+    const changed = jest.fn();
+    fixture.componentInstance.schemeChanged.subscribe(changed);
+    const source = fixture.nativeElement.querySelector('iframe').contentWindow;
+    const message: VosSchemeChangedNotification = {
+      type: 'vosSchemeChangedNotification', sessionId: 'schemer-session', codingScheme: 'edited', derivedVariables: []
+    };
+    changes$.next({ source: window, origin: '', message });
+    changes$.next({ source, origin: '', message: { ...message, sessionId: 'expired' } });
+    expect(changed).not.toHaveBeenCalled();
+  });
+
   it('keeps reported changes local, preserves variables and accepts a replacement input', async () => {
     const variables: never[] = [];
     const original = Object.freeze({ scheme: 'original', schemeType: 'type', variables });
@@ -83,14 +96,19 @@ describe('Embedded Schemer feedback without Zone.js', () => {
       source,
       origin: '',
       message: {
-        type: 'vosSchemeChangedNotification', sessionId: 'schemer-session', codingScheme: 'edited'
+        type: 'vosSchemeChangedNotification',
+        sessionId: 'schemer-session',
+        codingScheme: 'edited',
+        derivedVariables: [{ id: 'sum', basedOn: ['a'] }]
       }
     });
     const sender = TestBed.inject(PostMessageService).sendMessageToIframe as jest.Mock;
     fixture.componentInstance.sendUnitScheme();
     expect(fixture.componentInstance.unitScheme()).toBe(original);
     expect(original.scheme).toBe('original');
-    expect(changed).toHaveBeenCalledWith({ scheme: 'edited', schemeType: 'type', variables });
+    expect(changed).toHaveBeenCalledWith({
+      scheme: 'edited', schemeType: 'type', variables, derivedVariables: [{ id: 'sum', basedOn: ['a'] }]
+    });
     expect(sender).toHaveBeenLastCalledWith(expect.objectContaining({ codingScheme: 'edited', variables }), expect.anything());
 
     changes$.next({

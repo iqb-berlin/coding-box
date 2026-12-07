@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   Observable, catchError, forkJoin, map, shareReplay, throwError, timeout
 } from 'rxjs';
+import type { ReplayBaseVariable } from '../../../../../../api-dto/files/replay-variables';
 import { AuthService } from '../../core/services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
 import { FilesDto } from '../../../../../../api-dto/files/files.dto';
@@ -40,6 +41,7 @@ export type ReplayAssetsPayload = {
   unitDef: FilesDto[];
   player: FilesDto[];
   vocs: FilesDto[];
+  highlightBaseVariables?: ReplayBaseVariable[];
 };
 
 export type ReplayResponsePayload = {

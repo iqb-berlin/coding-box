@@ -213,9 +213,7 @@ export class CodingResultsExportService {
   }
 
   async getVariableAnchor(unitName: string, variableId: string, workspaceId: number): Promise<string> {
-    if (!this.replayAnchorService) {
-      return variableId;
-    }
+    if (!this.replayAnchorService) return variableId;
 
     if (this.currentWorkspaceId !== workspaceId) {
       this.clearPageMapsCache();
@@ -379,6 +377,7 @@ export class CodingResultsExportService {
       unitId: unitName,
       variablePage,
       variableAnchor,
+      variableId,
       authToken,
       workspaceId: authToken ? undefined : workspaceId
     });

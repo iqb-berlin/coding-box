@@ -6,6 +6,7 @@ import * as path from 'path';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import FileUpload, { StructuredFileData } from '../../entities/file_upload.entity';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
+import { schemeReport } from './replay-scheme-report';
 import { WorkspaceFileParsingService } from './workspace-file-parsing.service';
 import { WorkspaceFileFreshnessService } from './workspace-file-freshness.service';
 import { toFileWriteData, withNormalizedFileLookupFields, WorkspaceFilesMutationContext } from './workspace-file-write.util';
@@ -251,6 +252,10 @@ export class WorkspaceResourceFileUploadService {
           `Could not parse XML content for ${file.originalname}: ${getErrorMessage(error)}`
         );
       }
+    }
+
+    if (fileExtension === '.vocs' && file.derivedVariables) {
+      Object.assign(extractedInfo, schemeReport(fileContent, file.derivedVariables));
     }
 
     const structuredData: StructuredFileData = {

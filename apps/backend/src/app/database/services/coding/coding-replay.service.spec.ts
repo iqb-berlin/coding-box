@@ -125,6 +125,7 @@ describe('CodingReplayService', () => {
         unitId: 'unit1',
         variablePage: '2',
         variableAnchor: 'var1',
+        variableId: 'var1',
         authToken: 'token123',
         workspaceId: 1
       });
@@ -213,6 +214,7 @@ describe('CodingReplayService', () => {
         unitId: 'unit1',
         variablePage: '3',
         variableAnchor: 'anchor1',
+        variableId: 'var1',
         authToken: 'token',
         workspaceId: 1
       });

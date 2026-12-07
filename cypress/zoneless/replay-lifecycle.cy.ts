@@ -115,6 +115,52 @@ describe('Replay responsibilities without Zone.js', () => {
       frame().should('have.attr', 'data-page', '1');
     });
 
+    function enableHighlights(): void {
+      cy.intercept('GET', '**/replay-assets/*', request => {
+        assetsRequests += 1;
+        request.reply({ body: {
+          unitDef: [{ data: '{}' }], player: [{ data: replayPlayer }],
+          highlightBaseVariables: [{ id: 'a' }, { id: 'b', alias: 'VAR2' }],
+          vocs: [{
+            data: JSON.stringify({ variableCodings: [{ id: 'derived', alias: 'VAR1', sourceType: 'SUM' }] }),
+            derivedVariables: [{ id: 'derived', basedOn: ['b', 'a', 'b'] }]
+          }]
+        } });
+      }).as('assets');
+    }
+
+    it('changes and clears targets in one Unit, including a new person and a different legacy anchor', () => {
+      enableHighlights();
+      const cases = [
+        { ...units[0], variableAnchor: 'old-anchor' }, units[1], units[2],
+        { id: 3, name: 'UNIT', testPerson: units[2].testPerson, variablePage: '1' }
+      ];
+      const data = Cypress.Buffer.from(JSON.stringify({ id: 0, name: 'Booklet', units: cases, currentUnitIndex: 0 })).toString('base64');
+      cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&mode=booklet&auth=${token()}&unitsData=${encodeURIComponent(data)}`);
+      cy.wait('@response');
+      frame().should('have.attr', 'data-targets', '["b","a"]').and('have.attr', 'data-print-mode', 'off');
+      cy.get('coding-box-units-replay .next-button').click();
+      frame().should('have.attr', 'data-targets', '["b"]');
+      cy.get('coding-box-units-replay .next-button').click();
+      cy.wait('@response');
+      frame().should('contain.text', 'Answer B').and('have.attr', 'data-targets', '["b","a"]');
+      cy.get('coding-box-units-replay .next-button').click();
+      frame().should('have.attr', 'data-targets', 'null').and('have.attr', 'data-page', '1');
+      cy.then(() => { expect(assetsRequests).to.equal(1); expect(responseRequests).to.equal(2); });
+    });
+
+    it('uses the coding variable from a direct link and reduces the view only on request', () => {
+      enableHighlights();
+      cy.visit(`/#/replay/personA@code@booklet/UNIT/1/old-anchor?workspaceId=5&auth=${token()}&variableId=VAR1&selectedElementsOnly=true`);
+      cy.wait('@response');
+      frame().should('have.attr', 'data-targets', '["b","a"]').and('have.attr', 'data-print-mode', 'SELECTED_ELEMENTS_ONLY');
+      cy.window().then(win => {
+        win.location.hash = win.location.hash.replace('variableId=VAR1&selectedElementsOnly=true', 'variableId=VAR2');
+      });
+      cy.wait('@response');
+      frame().should('have.attr', 'data-targets', '["b"]').and('have.attr', 'data-print-mode', 'off');
+    });
+
     it('starts the player in print mode', () => {
       cy.visit(`/#/print-view/UNIT?workspaceId=5&auth=${token()}`);
       cy.wait('@assets');

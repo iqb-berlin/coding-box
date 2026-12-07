@@ -366,6 +366,7 @@ export class CodingReplayService {
       unitId: metadata.unitName,
       variablePage,
       variableAnchor: metadata.variableAnchor,
+      variableId: metadata.variableId,
       authToken,
       workspaceId: includeWorkspaceId ? workspaceId : undefined
     });

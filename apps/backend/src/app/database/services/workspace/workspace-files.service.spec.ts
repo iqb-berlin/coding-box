@@ -333,6 +333,22 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     })]);
   });
 
+  it('stores the report with the exact VOCS, survives reopening and drops it on replacement', async () => {
+    const service = makeService();
+    const data = createCodingScheme();
+    const derivedVariables = [{ id: 'sum', basedOn: ['VAR_A'] }, { id: 'empty', basedOn: [] }];
+    mockFileUploadRepository.findOne.mockResolvedValue(null);
+    await resourceUploads(service).handleOctetStreamFile(1, { ...createVocsFile(data), derivedVariables }, true);
+    const saved = mockFileUploadRepository.upsert.mock.calls[0][0];
+    mockFileUploadRepository.findOne.mockResolvedValue(saved);
+    expect(await makeService().getVocs(1, 'UNIT_A')).toEqual([expect.objectContaining({ data, derivedVariables })]);
+    mockFileUploadRepository.findOne.mockResolvedValue({ ...saved, data: createCodingScheme({ processing: ['IGNORE_CASE'] }) });
+    expect((await service.getVocs(1, 'UNIT_A'))[0]).not.toHaveProperty('derivedVariables');
+    await resourceUploads(service).handleOctetStreamFile(1, createVocsFile(data), true);
+    mockFileUploadRepository.findOne.mockResolvedValue(mockFileUploadRepository.upsert.mock.calls[1][0]);
+    expect((await service.getVocs(1, 'UNIT_A'))[0]).not.toHaveProperty('derivedVariables');
+  });
+
   it('marks auto-coding and manual coding stale after coding scheme rule changes', async () => {
     const service = makeService();
     const oldData = createCodingScheme({ processing: [] });

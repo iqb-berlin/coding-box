@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   Controller,
   Get,
@@ -21,6 +22,8 @@ import {
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { parseStringPromise } from 'xml2js';
+import { normalizeCodingSchemeRefForLookup } from '../../database/services/workspace/workspace-file-write.util';
+import type { ReplayBaseVariable } from '../../../../../../api-dto/files/replay-variables';
 import { JwtOrWorkspaceTokenAuthGuard } from '../../auth/jwt-or-workspace-token-auth.guard';
 import {
   AllowWorkspaceTokenScopes,
@@ -53,6 +56,7 @@ interface ReplayAssetsPayload {
   unitDef: FilesDto[];
   player: FilesDto[];
   vocs: FilesDto[];
+  highlightBaseVariables?: ReplayBaseVariable[];
 }
 
 interface ReplayResponsePayload {
@@ -218,7 +222,8 @@ export class WorkspaceCodingReplayController {
       this.logger.debug(
         `Replay asset timings ws=${workspaceId} unit=${unitId.toUpperCase()}: ${JSON.stringify(serverTimings)}`
       );
-      this.setReplayCacheHeaders(res);
+      if (assets.highlightBaseVariables) this.setReplayNoStoreHeaders(res);
+      else this.setReplayCacheHeaders(res);
       return assets;
     } catch (error) {
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
@@ -301,16 +306,12 @@ export class WorkspaceCodingReplayController {
     timings: Record<string, number>
   ): Promise<ReplayAssetsPayload> {
     const normalizedUnitId = unitId.toUpperCase();
-    const [unitDef, unit, vocs] = await Promise.all([
+    const [unitDef, unit] = await Promise.all([
       this.timed(timings, 'findUnitDefMs', () => this.workspacePlayerService.findUnitDef(
         workspaceId,
         normalizedUnitId
       )),
       this.timed(timings, 'findUnitMs', () => this.workspacePlayerService.findUnit(
-        workspaceId,
-        normalizedUnitId
-      )),
-      this.timed(timings, 'getVocsMs', () => this.workspaceFilesService.getVocs(
         workspaceId,
         normalizedUnitId
       ))
@@ -323,25 +324,27 @@ export class WorkspaceCodingReplayController {
       throw new ReplayResourceNotFoundError('REPLAY_UNIT_NOT_FOUND');
     }
 
-    const playerName = await this.timed(
+    const { playerName, scheme, bases } = await this.timed(
       timings,
       'extractPlayerIdMs',
-      () => this.extractNormalizedPlayerIdFromUnit(unit[0])
+      () => this.readUnitReferences(unit[0])
     );
-
-    const player = await this.timed(
-      timings,
-      'findPlayerMs',
-      () => this.workspacePlayerService.findPlayer(workspaceId, playerName)
-    );
+    const [player, vocs] = await Promise.all([
+      this.timed(timings, 'findPlayerMs', () => this.workspacePlayerService.findPlayer(workspaceId, playerName)),
+      this.timed(timings, 'getVocsMs', () => this.workspaceFilesService.getVocs(workspaceId, scheme || normalizedUnitId))
+    ]);
 
     if (!player?.length) {
       throw new ReplayResourceNotFoundError('REPLAY_PLAYER_NOT_FOUND');
     }
 
+    // findPlayer may substitute a different patch release. Check the actual HTML served.
+    const approved = String(this.configService.get('REPLAY_HIGHLIGHT_PLAYER_SHA256') || '').toLowerCase().split(/[\s,]+/);
+    const enabled = approved.some(Boolean) && approved.includes(createHash('sha256').update(player[0].data).digest('hex'));
     return {
       unitDef,
       player,
+      ...(enabled ? { highlightBaseVariables: bases } : {}),
       vocs
     };
   }
@@ -453,15 +456,21 @@ export class WorkspaceCodingReplayController {
     );
   }
 
-  private async extractNormalizedPlayerIdFromUnit(
-    unitFile: FileUpload
-  ): Promise<string> {
-    const parsed = await parseStringPromise(unitFile.data);
-    const playerRef = parsed?.Unit?.DefinitionRef?.[0]?.$?.player;
+  private async readUnitReferences(unitFile: FileUpload) {
+    const { Unit: unit } = await parseStringPromise(unitFile.data);
+    const playerRef = unit?.DefinitionRef?.[0]?.$?.player;
     if (!playerRef || typeof playerRef !== 'string') {
       throw new Error('Invalid unit file: player definition missing');
     }
-    return this.normalizePlayerId(playerRef);
+    const ref = unit.CodingSchemeRef?.[0];
+    const scheme = normalizeCodingSchemeRefForLookup(typeof ref === 'string' ? ref : ref?._);
+    const bases: ReplayBaseVariable[] = (unit.BaseVariables?.[0]?.Variable ?? [])
+      .flatMap((entry: { $?: ReplayBaseVariable }) => {
+        if (!entry.$?.id) return [];
+        const { id, alias, type } = entry.$;
+        return [{ id, alias, type }];
+      });
+    return { playerName: this.normalizePlayerId(playerRef), scheme, bases };
   }
 
   private normalizePlayerId(name: string): string {

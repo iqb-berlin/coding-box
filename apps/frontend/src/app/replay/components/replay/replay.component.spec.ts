@@ -1049,6 +1049,18 @@ describe('ReplayComponent', () => {
     });
   });
 
+  it('removes the old player after a failed person switch and keeps coding data', async () => {
+    component.codingService.notes.set('saved', 'Keep this note');
+    replayBackendService.getReplayResponse.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 404 })));
+    await component.handleUnitChanged({
+      id: 2, name: 'unit-123', alias: null, bookletId: 0, testPerson: 'valid@test@other', variableId: 'next'
+    });
+    expect(component.player()).toBe('');
+    expect(component.responses()).toBeUndefined();
+    expect(component.anchor()).toBeUndefined();
+    expect(component.codingService.notes.get('saved')).toBe('Keep this note');
+  });
+
   it('should fall back to a full payload when the loaded player is not ready to navigate', async () => {
     replayBackendService.getReplayPayload.mockClear();
     jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
@@ -1092,6 +1104,58 @@ describe('ReplayComponent', () => {
     expect(component.unitId()).toBe('UNIT_1');
     expect(component.page()).toBe('0');
     expect(component.codingService.currentVariableId).toBe('VAR_1');
+  });
+
+  it('leaves highlighting, scrolling and bundle markers to the negotiated player', () => {
+    const iframe = document.createElement('iframe');
+    const highlight = jest.spyOn(domUtils, 'highlightAspectSectionWithAnchor');
+    const bundle = jest.spyOn(domUtils, 'highlightBundleVariableMarkers');
+    component.anchor.set('legacy');
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
+      usesPlayerHighlights: true, hostingIframe: () => ({ nativeElement: iframe })
+    } as unknown as UnitPlayerComponent);
+    component.onResponseVisible();
+    expect(highlight).not.toHaveBeenCalled();
+    expect(bundle).not.toHaveBeenCalled();
+  });
+
+  it.each(['coding', 'coding-review', 'coding-issue-review'])('keeps the variable separate from the legacy anchor in %s', async mode => {
+    const unit = {
+      name: 'unit-123', testPerson: 'valid@test@person', variableId: 'total', variableAnchor: 'old', variablePage: '1'
+    };
+    routeQueryParams = {
+      mode,
+      workspaceId: '47',
+      auth: 'valid-token',
+      unitsData: btoa(JSON.stringify({
+        id: 0, name: 'Job', units: [unit], currentUnitIndex: 0
+      }))
+    };
+    routeParams.anchor = 'old';
+    replayBackendService.getReplayPayload.mockReturnValue(of({
+      player: [{ data: 'player' }],
+      unitDef: [{ data: '{}' }],
+      response: { responses: [] },
+      highlightBaseVariables: [{ id: 'a' }],
+      vocs: [{
+        data: JSON.stringify({
+          variableCodings: [
+            {
+              id: 'total', sourceType: 'COPY', deriveSources: ['a'], codes: []
+            }
+          ]
+        })
+      }]
+    }));
+    fixture.destroy();
+    fixture = TestBed.createComponent(ReplayComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    await fixture.whenStable();
+    expect(component.codingService.currentVariableId).toBe('total');
+    expect(component.anchor()).toBe('old');
+    expect(component.unitPlayerComponent()?.elementsToHighlight()).toEqual(['a']);
   });
 
   it('should retry anchor highlighting after the player reports visible content', () => {

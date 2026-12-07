@@ -20,6 +20,7 @@
       <!-- The changing key intentionally recreates the Verona player and its iframe for every replay payload. -->
       @for (key of [reloadKey()]; track key.toString()) {
       <coding-box-unit-player [unitDef]="unitDef()" [unitPlayer]="player()" [unitResponses]="responsesValue" [pageId]="pageValue"
+        [elementsToHighlight]="routeSession.targets()" [selectedElementsOnly]="routeSession.selectedOnly()"
         [printMode]="isPrintMode()" (invalidPage)="checkPageError($event)" (playerReady)="onPlayerReady()"
         (responseVisible)="onResponseVisible()">
       </coding-box-unit-player>
@@ -74,6 +75,7 @@
   <!-- The changing key intentionally recreates the Verona player and its iframe for every replay payload. -->
   @for (key of [reloadKey()]; track key.toString()) {
   <coding-box-unit-player [unitDef]="unitDef()" [unitPlayer]="player()" [unitResponses]="responsesValue" [pageId]="pageValue"
+    [elementsToHighlight]="routeSession.targets()" [selectedElementsOnly]="routeSession.selectedOnly()"
     [printMode]="isPrintMode()" (invalidPage)="checkPageError($event)" (playerReady)="onPlayerReady()"
     (responseVisible)="onResponseVisible()">
   </coding-box-unit-player>

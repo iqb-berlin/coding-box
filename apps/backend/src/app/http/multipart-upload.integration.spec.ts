@@ -100,4 +100,31 @@ describe('Workspace multipart uploads', () => {
       { trackProgress: true }
     );
   });
+
+  it.each(['[]', '[{"id":"total","basedOn":["a"]}]'])('binds the report %s to its uploaded scheme', async report => {
+    const body = new FormData();
+    body.append('files', new Blob(['{}'], { type: 'application/octet-stream' }), 'unit.vocs');
+    body.append('derivedVariables', report);
+    expect((await fetch(url, { method: 'POST', body })).status).toBe(201);
+    expect(filesService.uploadTestFiles).toHaveBeenLastCalledWith(
+      47,
+      [expect.objectContaining({ originalname: 'unit.vocs', derivedVariables: JSON.parse(report) })],
+      false,
+      undefined,
+      { trackProgress: true }
+    );
+  });
+
+  it('rejects malformed or ambiguous reports before writing', async () => {
+    filesService.uploadTestFiles.mockClear();
+    for (const report of ['{', '{}', '[{"id":"a","basedOn":[1]}]', '[]']) {
+      const body = new FormData();
+      const file = new Blob(['{}'], { type: 'application/octet-stream' });
+      body.append('files', file, 'unit.vocs');
+      if (report === '[]') body.append('files', file, 'another.vocs');
+      body.append('derivedVariables', report);
+      expect((await fetch(url, { method: 'POST', body })).status).toBe(400);
+    }
+    expect(filesService.uploadTestFiles).not.toHaveBeenCalled();
+  });
 });

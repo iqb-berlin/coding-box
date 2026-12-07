@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   Delete,
   Get,
@@ -19,6 +20,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiBody,
   ApiConsumes,
   ApiConflictResponse,
   ApiExtraModels,
@@ -33,6 +35,8 @@ import {
 } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
+import { isDerivedVariables } from '../../../../../../api-dto/files/replay-variables';
+import type { FileIo } from './file-io.interface';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { ValidatedBody } from '../../http/validated-body.decorator';
 import { FilesInListDto } from '../../../../../../api-dto/files/files-in-list.dto';
@@ -318,11 +322,22 @@ export class WorkspaceFilesController {
     description: 'An Autocoder or another file mutation is already running in this workspace'
   })
   @ApiTags('workspace')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['files'],
+      properties: {
+        files: { type: 'array', items: { type: 'string', format: 'binary' } },
+        derivedVariables: { type: 'string', description: 'Optional JSON array of {id, basedOn} for a single VOCS upload' }
+      }
+    }
+  })
   async addTestFiles(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
     @Query('overwriteExisting', new ParseBoolPipe({ optional: true })) overwriteExisting: boolean | undefined,
     @Query('overwriteFileIds') overwriteFileIds: string | undefined,
-    @UploadedFiles() files: Express.Multer.File[]
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('derivedVariables') mapping?: unknown
   ): Promise<TestFilesUploadResultDto> {
     if (!workspaceId) {
       throw new BadRequestException('Workspace ID is required.');
@@ -332,6 +347,21 @@ export class WorkspaceFilesController {
       throw new BadRequestException('At least one file must be uploaded.');
     }
 
+    let uploads: FileIo[] = files;
+    if (mapping !== undefined) {
+      let parsed: unknown;
+      try {
+        parsed = typeof mapping === 'string' ? JSON.parse(mapping) : null;
+      } catch {
+        throw new BadRequestException('Invalid derivedVariables JSON');
+      }
+      if (files.length !== 1 || !/\.vocs$/i.test(files[0].originalname) ||
+        files[0].mimetype !== 'application/octet-stream' || !isDerivedVariables(parsed)) {
+        throw new BadRequestException('Expected derivedVariables for one binary VOCS upload');
+      }
+      uploads = [{ ...files[0], derivedVariables: parsed }];
+    }
+
     const overwrite = overwriteExisting === true;
     const overwriteIds = (overwriteFileIds || '')
       .split(/[,;]/)
@@ -339,7 +369,7 @@ export class WorkspaceFilesController {
       .filter(Boolean);
     return this.workspaceFilesService.uploadTestFiles(
       workspaceId,
-      files,
+      uploads,
       overwrite,
       overwriteIds.length > 0 ? overwriteIds : undefined,
       { trackProgress: true }

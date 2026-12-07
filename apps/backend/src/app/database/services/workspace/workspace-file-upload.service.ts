@@ -12,6 +12,7 @@ import {
 } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { CodingStatisticsService } from '../coding/coding-statistics.service';
+import { archiveReport, isWorkspaceEntry } from './replay-scheme-report';
 import { WorkspaceFileStorageService } from './workspace-file-storage.service';
 import { withWorkspaceFilesMutationLock } from '../shared/workspace-files-lock.util';
 import { WorkspaceFileCacheService } from './workspace-file-cache.service';
@@ -307,7 +308,7 @@ export class WorkspaceFileUploadService {
     const results: unknown[] = [];
     try {
       const zip = new AdmZip(file.buffer);
-      const zipEntries = zip.getEntries().filter(entry => !entry.isDirectory);
+      const zipEntries = zip.getEntries().filter(isWorkspaceEntry);
       this.logger.log(
         `Found ${zipEntries.length} entries in ZIP file ${file.originalname}`
       );
@@ -321,6 +322,7 @@ export class WorkspaceFileUploadService {
               this.workspaceFileStorageService.sanitizePath(entry.entryName);
             const entryData = entry.getData();
             const nestedFile = <FileIo>{
+              derivedVariables: archiveReport(zip, entry.entryName, entryData),
               originalname: path.basename(sanitizedEntryName),
               buffer: entryData,
               mimetype:

@@ -38,6 +38,13 @@ import {
 
 const PAGE_MAP_LOOKUP_BATCH_SIZE = 8;
 
+function replayLocation(variableId: string, pages?: Map<string, string>, anchors?: Map<string, string>) {
+  return {
+    variablePage: pages?.get(variableId) || '0',
+    variableAnchor: anchors?.get(variableId) || variableId
+  };
+}
+
 /**
  * Service responsible for querying coding lists and variables.
  *
@@ -246,10 +253,9 @@ export class CodingListQueryService {
         const unitKey = unit?.name || '';
         const unitAlias = unit?.alias || '';
         const variableId = response.variableid || '';
-        const unitVarPages = variablePageMap.get(unitKey);
-        const variablePage = unitVarPages?.get(variableId) || '0';
-        const unitVarAnchors = variableAnchorMap.get(unitKey);
-        const variableAnchor = unitVarAnchors?.get(variableId) || variableId;
+        const { variablePage, variableAnchor } = replayLocation(
+          variableId, variablePageMap.get(unitKey), variableAnchorMap.get(unitKey)
+        );
 
         const url = generateReplayUrl({
           serverUrl: server || '',
@@ -260,6 +266,7 @@ export class CodingListQueryService {
           unitId: unitKey,
           variablePage,
           variableAnchor,
+          variableId,
           authToken,
           workspaceId: authToken ? undefined : workspace_id
         });

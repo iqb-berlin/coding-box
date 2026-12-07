@@ -4,6 +4,7 @@ import {
   FindOperator, In, Like, QueryRunner, Repository, SelectQueryBuilder
 } from 'typeorm';
 import * as path from 'path';
+import { matchingReport } from './replay-scheme-report';
 import { WorkspaceFileMetadataService } from './workspace-file-metadata.service';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { isPostgresConnectionTimeout } from '../../postgres-connection-timeout';
@@ -250,8 +251,10 @@ export class WorkspaceFileQueryService {
         return [];
       }
 
+      const report = matchingReport(vocsFile.data, vocsFile.structured_data?.extractedInfo);
       return [
         {
+          ...(report ? { derivedVariables: report.derivedVariables } : {}),
           file_id: vocsFile.file_id,
           data: vocsFile.data.toString(),
           workspace_id: vocsFile.workspace_id

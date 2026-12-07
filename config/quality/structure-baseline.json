@@ -526,9 +526,6 @@
         "class CodingListQueryService#1/method getCodingList#1": {
           "max-lines-per-function": 192
         },
-        "class CodingListQueryService#1/method getCodingList#1/anonymous:1f179eb368d90c74#1": {
-          "complexity": 24
-        },
         "class CodingListQueryService#1/method getCodingListVariables#1": {
           "max-lines-per-function": 122
         }
@@ -587,7 +584,7 @@
     },
     "apps/backend/src/app/database/services/coding/coding-results-export.service.ts": {
       "file": {
-        "max-lines": 1787
+        "max-lines": 1786
       },
       "functions": {
         "class CodingResultsExportService#1/method exportAggregatedNewColumnPerCoder#1": {
@@ -1401,7 +1398,7 @@
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1237
+        "max-lines": 1234
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {

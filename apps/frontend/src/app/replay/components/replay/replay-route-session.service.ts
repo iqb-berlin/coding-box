@@ -3,10 +3,12 @@ import { Params } from '@angular/router';
 import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { ReplayCodingService } from '../../services/replay-coding.service';
 import { ReplaySessionLoadError, ReplaySessionLoadRequest, ReplaySessionLoaderService } from '../../services/replay-session-loader.service';
-import { UnitsReplay } from '../../services/units-replay.service';
+import type { UnitsReplay, UnitsReplayUnit } from '../../services/units-replay.service';
+import type { ReplayAssetsPayload } from '../../services/replay-backend.service';
+import { replayVariableSources } from '../../utils/replay-variable-sources';
 import { ReplayAttemptContext } from '../../utils/replay-attempt-context';
 
-/** Owns route session sources, cache identity and once-per-job initialization. */
+/** Owns route selection, session sources, cache identity and once-per-job initialization. */
 @Injectable()
 export class ReplayRouteSessionService {
   private readonly loader = inject(ReplaySessionLoaderService);
@@ -15,6 +17,69 @@ export class ReplayRouteSessionService {
   private loadedUnitsKey: string | null = null;
   private progressJobKey: string | null = null;
   private activeJobKey: string | null = null;
+
+  // Keep the coding variable separate from the page and DOM anchor used by older players.
+  readonly page = signal<string | undefined>(undefined);
+  readonly anchor = signal<string | undefined>(undefined);
+  readonly targets = signal<string[] | undefined>(undefined);
+  readonly selectedOnly = signal(false);
+  readonly reloadKey = signal(0);
+  private resolveSources: ReturnType<typeof replayVariableSources>;
+  private appliedAnchor?: string;
+  private variable?: string;
+  private linkVariable?: string;
+
+  configureSelection(query: Params): void {
+    this.selectedOnly.set(query.selectedElementsOnly === 'true');
+    this.linkVariable = typeof query.variableId === 'string' ? query.variableId : undefined;
+  }
+
+  selectFromRoute(params: Params, units: UnitsReplay | null): string {
+    const {
+      unitId, testPerson, anchor, page
+    } = params;
+    const current = units?.units[units.currentUnitIndex];
+    const matches = current && current.name === unitId && (!current.testPerson || current.testPerson === testPerson) &&
+      (!anchor || anchor === current.variableId || anchor === current.variableAnchor);
+    const unit = matches ? current : undefined;
+    const variable = unit?.variableId || this.linkVariable || anchor;
+    this.select(variable, unit?.variableAnchor || anchor || unit?.variableId, page ?? unit?.variablePage);
+    return variable || '';
+  }
+
+  selectUnit(unit?: UnitsReplayUnit, coding = false): void {
+    this.select(unit?.variableId, unit?.variableAnchor || unit?.variableId, unit?.variablePage || (coding ? '0' : undefined));
+  }
+
+  select(variable?: string, anchor?: string, page?: string): void {
+    this.variable = variable;
+    this.anchor.set(anchor);
+    this.page.set(page);
+  }
+
+  // Commit targets only when the matching response is available. Recreating the iframe clears
+  // previous visibility, print state and DOM marks even for players without live config updates.
+  applySelection(assets?: ReplayAssetsPayload): boolean {
+    if (assets) this.resolveSources = replayVariableSources(assets);
+    const previous = this.targets();
+    const changedAnchor = this.appliedAnchor !== this.anchor();
+    const targets = this.resolveSources?.(this.variable || this.anchor());
+    this.appliedAnchor = this.anchor();
+    this.targets.set(targets);
+    const resetLegacy = changedAnchor && (!this.anchor() || !this.page());
+    if (!assets && !previous && !targets && !resetLegacy) return false;
+    this.reloadKey.update(value => value + 1);
+    return true;
+  }
+
+  resetSelection(): void {
+    this.select();
+    this.linkVariable = undefined;
+    this.appliedAnchor = undefined;
+    this.resolveSources = undefined;
+    this.targets.set(undefined);
+    this.selectedOnly.set(false);
+  }
 
   prepare(params: Params, authToken: string, attempt: ReplayAttemptContext): boolean {
     const request = this.sessionRequest(params, authToken, attempt);
@@ -64,6 +129,7 @@ export class ReplayRouteSessionService {
 
   clear(): void {
     this.loader.clear();
+    this.resetSelection();
     this.unitsData.set(null);
     this.loadedUnitsKey = null;
     this.progressJobKey = null;

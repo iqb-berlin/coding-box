@@ -134,6 +134,34 @@ describe('UnitPlayerComponent', () => {
     expect(start.unitState.responseProgress).toBe(start.unitState.presentationProgress);
   });
 
+  it.each([
+    ['7.0.0', false, ['a', 'b'], undefined],
+    ['7.0', true, ['a'], 'SELECTED_ELEMENTS_ONLY'],
+    ['6.3', true, ['a'], 'selected-elements-only'],
+    ['7.0', true, [], undefined],
+    ['6.2', true, ['a'], undefined]
+  ] as const)('negotiates highlights for %s, reduced %s, targets %j', (version, reduced, targets, mode) => {
+    const source = component.hostingIframe()!.nativeElement.contentWindow!;
+    const post = jest.spyOn(source, 'postMessage');
+    fixture.componentRef.setInput('unitDef', '{}');
+    fixture.componentRef.setInput('pageId', 'legacy');
+    fixture.componentRef.setInput('elementsToHighlight', targets);
+    fixture.componentRef.setInput('selectedElementsOnly', reduced);
+    fixture.detectChanges();
+    TestBed.inject(AppService).postMessage$.next(new MessageEvent('message', {
+      data: { type: 'vopReadyNotification', metadata: JSON.stringify({ specVersion: version }) }, source
+    }));
+    const config = post.mock.lastCall![0].playerConfig;
+    expect(config.printMode).toBe(mode);
+    if (version === '6.2') {
+      expect(config.startPage).toBe('legacy');
+      expect(config.elementsToHighlight).toBeUndefined();
+    } else {
+      expect(config.elementsToHighlight).toEqual(targets);
+      expect(config).not.toHaveProperty('startPage');
+    }
+  });
+
   describe('state notification ordering', () => {
     const earlier = '2026-11-25T10:00:00+01:00';
     const later = '2026-11-25T09:00:01Z';

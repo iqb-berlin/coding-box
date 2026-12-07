@@ -168,6 +168,7 @@ export class CodingItemBuilderService {
         unitId: unitKey,
         variablePage,
         variableAnchor,
+        variableId,
         authToken,
         workspaceId: authToken ? undefined : workspaceId
       });
@@ -249,6 +250,7 @@ export class CodingItemBuilderService {
         unitId: unitKey,
         variablePage,
         variableAnchor,
+        variableId,
         authToken,
         workspaceId: authToken ? undefined : workspaceId
       });
@@ -397,6 +399,7 @@ export class CodingItemBuilderService {
           unitId: unitKey,
           variablePage,
           variableAnchor,
+          variableId,
           authToken,
           workspaceId: authToken ? undefined : workspaceId
         });

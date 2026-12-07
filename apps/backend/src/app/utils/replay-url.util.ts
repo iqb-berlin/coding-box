@@ -12,6 +12,7 @@ export interface ReplayUrlParams {
   unitId: string;
   variablePage: string;
   variableAnchor: string;
+  variableId?: string;
   authToken: string;
   workspaceId?: number | string;
 }
@@ -51,6 +52,9 @@ export function generateReplayUrl(params: ReplayUrlParams): string {
   }
   if (workspaceId) {
     queryParams.set('workspaceId', String(workspaceId));
+  }
+  if (params.variableId && params.variableId !== variableAnchor) {
+    queryParams.set('variableId', params.variableId);
   }
   const query = queryParams.toString();
 

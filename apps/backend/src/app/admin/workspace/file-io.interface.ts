@@ -1,4 +1,7 @@
+import type { DerivedVariable } from '../../../../../../api-dto/files/replay-variables';
+
 export interface FileIo {
+  derivedVariables?: DerivedVariable[];
   fieldname: string;
   originalname: string;
   encoding: string;

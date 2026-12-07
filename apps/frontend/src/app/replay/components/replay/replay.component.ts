@@ -12,7 +12,7 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
-  firstValueFrom, of, Subject, Subscription, catchError, debounceTime
+  combineLatest, distinctUntilChanged, firstValueFrom, of, Subject, Subscription, catchError, debounceTime
 } from 'rxjs';
 import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
@@ -114,14 +114,14 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   private dialog = inject(MatDialog);
   private translateService = inject(TranslateService);
   codingService = inject(ReplayCodingService);
-  private readonly routeSession = inject(ReplayRouteSessionService);
+  protected readonly routeSession = inject(ReplayRouteSessionService);
   private sessionRecoveryService = inject(SessionRecoveryService);
 
   readonly player = signal<string>('');
   readonly unitDef = signal<string>('');
   isLoaded: Subject<boolean> = new Subject<boolean>();
-  readonly page = signal<string | undefined>(undefined);
-  readonly anchor = signal<string | undefined>(undefined);
+  readonly page = this.routeSession.page;
+  readonly anchor = this.routeSession.anchor;
   readonly responses = signal<ReplayUnitResponse | undefined>(undefined);
   protected readonly isPrintMode = signal<boolean>(false);
   readonly testPerson = signal<string>('');
@@ -157,7 +157,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   readonly codeSelectorComponent = viewChild(CodeSelectorComponent);
 
   private replayAttempt = new ReplayAttemptContext();
-  protected readonly reloadKey = signal<number>(0);
+  protected readonly reloadKey = this.routeSession.reloadKey;
   readonly workspaceId = signal<number>(0);
   readonly originResponseId = signal<number | null>(null);
   protected readonly reviewCodeSelections = signal<ReviewCodeSelection[]>([]);
@@ -215,7 +215,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.subscribeRouter();
   }
 
-  private openErrorSnackBar(message: string, action: string) {
+  private openErrorSnackBar(message: string, action: string, resetOnDismiss = true) {
     const routerRunId = this.routerRunId;
     const snackbarRef = this.errorSnackBar
       .open(message, action, { panelClass: ['snackbar-error'] });
@@ -225,7 +225,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
         return;
       }
       this.errorSnackbarRef = null;
-      if (!this.isCurrentRouterRun(routerRunId)) {
+      if (!resetOnDismiss || !this.isCurrentRouterRun(routerRunId)) {
         return;
       }
       this.resetUnitData();
@@ -392,7 +392,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   subscribeRouter(): void {
     this.routerSubscription?.unsubscribe();
-    this.routerSubscription = this.route.params?.subscribe(params => this.loadReplayRoute(params));
+    this.routerSubscription = combineLatest([this.route.params, this.route.queryParams]).pipe(
+      distinctUntilChanged(([params, query], [next, options]) => params === next &&
+        query.variableId === options.variableId && query.selectedElementsOnly === options.selectedElementsOnly)
+    ).subscribe(([params]) => this.loadReplayRoute(params));
   }
 
   private async loadReplayRoute(params: Params): Promise<void> {
@@ -400,9 +403,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const runId = this.routerRunId;
     const attempt = this.beginReplayAttempt(performance.now());
     this.resetSnackBars();
-    this.invalidateUnitPayloadRequests();
+    this.replayPayload.invalidate();
     this.anchorHighlight.cancel();
     try {
+      // Angular can emit new query parameters just before the matching path parameters.
       const query = await firstValueFrom(this.route.queryParams);
       if (!this.isCurrentRouterRun(runId)) return;
       this.authToken = query.auth;
@@ -439,6 +443,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
     this.isCodingMode.set(query.mode === 'coding' || this.isReviewMode() || this.isCodingIssueReviewMode() || this.isCodingDecisionMode());
     this.isBookletReplayMode.set(query.mode === 'booklet-view' || query.mode === 'booklet');
+    this.routeSession.configureSelection(query);
     this.originResponseId.set(query.originResponseId ? Number(query.originResponseId) : null);
     this.reviewCodeSelections.set(this.deserializeReviewCodeSelections(query.reviewCodeSelections));
   }
@@ -471,9 +476,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.currentUnitIndex.set(units.currentUnitIndex);
     this.totalUnits.set(units.units.length);
     const unit = units.units[this.currentUnitIndex()];
-    if (unit?.variableAnchor) this.anchor.set(unit.variableAnchor);
+    this.routeSession.selectUnit(unit);
     if (unit?.variableId) this.codingService.currentVariableId = unit.variableId;
-    if (unit?.variablePage) this.page.set(unit.variablePage);
   }
 
   private applyReplayDisplayOptions(query: Params): void {
@@ -540,16 +544,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   setUnitParams(params: Params): void {
-    const {
-      page, testPerson, unitId, anchor
-    } = params;
-    this.page.set(page);
-    this.anchor.set(anchor);
-    if (this.isCodingMode() && anchor) {
-      this.codingService.currentVariableId = anchor;
-    }
-    this.unitId.set(unitId);
-    this.setTestPerson(testPerson);
+    const units = this.isCodingMode() || this.isBookletReplayMode() ? this.unitsData() : null;
+    const variable = this.routeSession.selectFromRoute(params, units);
+    if (this.isCodingMode()) this.codingService.currentVariableId = variable;
+    this.unitId.set(params.unitId);
+    this.setTestPerson(params.testPerson);
   }
 
   setTestPerson(testPerson: string): void {
@@ -606,7 +605,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.anchorHighlight.cancel();
     this.player.set(unitData.player[0].data);
     this.unitDef.set(unitData.unitDef[0].data);
-    this.reloadKey.update(value => value + 1);
+    this.routeSession.applySelection(unitData);
+    this.checkPageError(null);
     this.responses.set(unitData.response);
     replayAttempt.recordPayloadServerTimings(unitData.serverTimings);
     this.appliedReplayContext = context ?? {
@@ -623,14 +623,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     } else if (this.isCodingMode() && !this.codingService.codingScheme) {
       this.loadCodingSchemeForCodingJob(unitPayloadRunId);
     }
-  }
-
-  private invalidateUnitPayloadRequests(): void {
-    this.replayPayload.invalidate();
-  }
-
-  private isCurrentUnitPayloadRun(runId: number): boolean {
-    return this.replayPayload.isCurrent(runId);
   }
 
   private beginReplayAttempt(routeStartedAt: number = 0): ReplayAttemptContext {
@@ -664,6 +656,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.isLoaded.next(false);
     const result = await this.replayPayload.loadResponse(context, attempt, authToken);
     if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
+    if (this.routeSession.applySelection()) this.checkPageError(null);
     this.responses.set(result.value.response);
     this.appliedReplayContext = context;
     this.setIsLoaded();
@@ -703,7 +696,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     };
   }
 
-  private catchError(error: HttpErrorResponse): void {
+  private catchError(error: HttpErrorResponse, preserveCodingData = false): void {
     let messageKey: keyof ErrorMessages;
 
     if (error.status === 401) {
@@ -718,10 +711,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
     // The interceptor owns session and permission feedback for these responses.
     if (error.status !== 401 && error.status !== 403) {
-      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
+      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'), !preserveCodingData);
     }
     this.storeErrorInStatistics(message);
-    this.resetUnitData();
+    this.resetUnitData(preserveCodingData);
   }
 
   private storeErrorInStatistics(errorMessage: string): void {
@@ -886,21 +879,19 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const load = this.canLoadReplayWithCurrentAuth(workspaceId) ?
       this.loadNavigationTarget(workspaceId, replayAttempt) :
       true;
-    const applied = typeof load === 'boolean' ? load : await load;
-    if (applied && this.isCurrentReplayAttempt(replayAttempt)) this.updateNavigationIndex(unit);
+    try {
+      const applied = typeof load === 'boolean' ? load : await load;
+      if (applied && this.isCurrentReplayAttempt(replayAttempt)) this.updateNavigationIndex(unit);
+    } catch (error) {
+      if (!this.isCurrentReplayAttempt(replayAttempt)) return;
+      this.setIsLoaded();
+      this.catchError(error as HttpErrorResponse, true);
+    }
   }
 
   private selectNavigationUnit(unit: UnitsReplayUnit): void {
-    if (typeof unit.variableId === 'string' && unit.variableId.length > 0) {
-      this.anchor.set(unit.variableAnchor || unit.variableId);
-      this.codingService.currentVariableId = unit.variableId;
-    }
-
-    if (typeof unit.variablePage === 'string' && unit.variablePage.length > 0) {
-      this.page.set(unit.variablePage);
-    } else if (this.isCodingMode()) {
-      this.page.set('0');
-    }
+    this.routeSession.selectUnit(unit, this.isCodingMode());
+    this.codingService.currentVariableId = unit.variableId || '';
 
     if (unit.testPerson && unit.testPerson !== this.testPerson()) {
       this.setTestPerson(unit.testPerson);
@@ -917,8 +908,12 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     switch (strategy) {
       case 'direct-page-navigation': {
         const page = this.page();
-        this.invalidateUnitPayloadRequests();
+        this.replayPayload.invalidate();
         attempt.startDirectPageNavigation();
+        if (this.routeSession.applySelection()) {
+          this.checkPageError(null);
+          return true;
+        }
         return !page || this.unitPlayerComponent()?.navigateToPage(page) ||
           this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
       }
@@ -960,16 +955,16 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private resetUnitData(preserveCodingData = false) {
     this.replayRecovery.invalidate();
-    this.invalidateUnitPayloadRequests();
+    this.replayPayload.invalidate();
     this.anchorHighlight.cancel();
     this.unitId.set('');
     this.player.set('');
     this.unitDef.set('');
-    this.page.set(undefined);
+    this.routeSession.resetSelection();
     this.responses.set(undefined);
     this.appliedReplayContext = null;
-    this.reviewCodeSelections.set([]);
     if (!preserveCodingData) {
+      this.reviewCodeSelections.set([]);
       this.codingService.resetCodingData();
     }
   }
@@ -1004,8 +999,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       }
       if (draft.testPerson) this.testPerson.set(draft.testPerson);
       if (draft.unitId) this.unitId.set(draft.unitId);
-      this.page.set(draft.page ?? this.page());
-      this.anchor.set(draft.anchor ?? this.anchor());
+      const variable = draft.coding.currentVariableId;
+      this.routeSession.select(variable, draft.anchor ?? variable, draft.page ?? this.page());
       return this.unitsData();
     });
   }
@@ -1015,7 +1010,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.replayRecovery.invalidate();
     this.routeSession.clear();
     this.replayAuth.destroy();
-    this.invalidateUnitPayloadRequests();
+    this.replayPayload.invalidate();
     this.replayPayload.destroy();
     this.routerSubscription?.unsubscribe();
     this.authBootstrapSubscription?.unsubscribe();
@@ -1370,7 +1365,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.fileService.getCodingSchemeFile(workspaceId, codingSchemeRef)
         .pipe(catchError(() => of(null)), this.replayPayload.untilReplaced(unitPayloadRunId), takeUntilDestroyed(this.destroyRef))
         .subscribe(fileData => {
-          if (!this.isCurrentUnitPayloadRun(unitPayloadRunId) ||
+          if (!this.replayPayload.isCurrent(unitPayloadRunId) ||
             workspaceId !== this.workspaceId() ||
             unitId !== this.unitId() ||
             testPerson !== this.testPerson()) {

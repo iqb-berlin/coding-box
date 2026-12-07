@@ -23,7 +23,10 @@
       if (source !== parent || origin !== window.origin) return;
       if (data.type === 'vopStartCommand') {
         const { playerConfig, unitState } = data;
-        const print = playerConfig.printMode === 'ON';
+        const print = ['ON', 'SELECTED_ELEMENTS_ONLY'].includes(playerConfig.printMode);
+        if ('elementsToHighlight' in playerConfig && 'startPage' in playerConfig) throw new Error('Competing page');
+        document.body.dataset.targets = JSON.stringify(playerConfig.elementsToHighlight ?? null);
+        document.body.dataset.printMode = playerConfig.printMode || 'off';
         if (playerConfig.pagingMode !== (print ? 'CONCAT_SCROLL' : 'BUTTONS') ||
             unitState.presentationProgress !== 'NONE' || unitState.responseProgress !== 'NONE' ||
             'stateReportPolicy' in playerConfig) {

@@ -1,4 +1,5 @@
 import { VariableInfo } from '@iqbspecs/variable-info/variable-info.interface';
+import type { DerivedVariable } from '../../../../../../../api-dto/files/replay-variables';
 import { SchemerConfig } from './schemer-config.interface';
 
 export interface VosReadyNotification {
@@ -18,7 +19,8 @@ export interface VosSchemeChangedNotification {
   type: 'vosSchemeChangedNotification';
   sessionId: string;
   codingScheme: string;
-  codingSchemeType: string;
+  derivedVariables?: DerivedVariable[];
+  codingSchemeType?: string;
 }
 
 export interface VosGetSchemeRequest {

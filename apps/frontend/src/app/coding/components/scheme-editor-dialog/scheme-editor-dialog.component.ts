@@ -283,7 +283,7 @@ export class SchemeEditorDialogComponent implements OnInit {
       scheme.variables = this.unitScheme().variables;
     }
     this.unitScheme.set(scheme);
-    this.hasChanges.set(scheme.scheme !== this.data.content);
+    this.hasChanges.set(scheme.scheme !== this.data.content || scheme.derivedVariables !== undefined);
   }
 
   onError(error: string): void {
@@ -351,6 +351,8 @@ export class SchemeEditorDialogComponent implements OnInit {
 
     const formData = new FormData();
     formData.append('files', file);
+    const { derivedVariables } = this.unitScheme();
+    if (derivedVariables) formData.append('derivedVariables', JSON.stringify(derivedVariables));
 
     this.fileService.uploadTestFiles(
       this.data.workspaceId,

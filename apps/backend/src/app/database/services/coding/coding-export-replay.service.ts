@@ -79,6 +79,7 @@ export class CodingExportReplayService {
         unitId: unitName,
         variablePage,
         variableAnchor,
+        variableId,
         authToken,
         workspaceId: authToken ? undefined : workspaceId
       });
@@ -97,6 +98,7 @@ export class CodingExportReplayService {
       unitId: unitName,
       variablePage,
       variableAnchor,
+      variableId,
       authToken,
       workspaceId: authToken ? undefined : workspaceId
     });

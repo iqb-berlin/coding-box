@@ -298,7 +298,7 @@ describe('CodingListQueryService', () => {
 
     expect(result.items[0]).toMatchObject({
       variable_anchor: 'TEXT/Anchor 1',
-      url: 'https://iqb-kodierbox.de/#/replay/login@code@group@BOOKLET/UNIT/0/TEXT%2FAnchor%201?auth=token'
+      url: 'https://iqb-kodierbox.de/#/replay/login@code@group@BOOKLET/UNIT/0/TEXT%2FAnchor%201?auth=token&variableId=VAR_WITH_OVERRIDE'
     });
   });
 

@@ -24,6 +24,10 @@ Beim Start liest die Kodierbox die Schnittstellenversion aus der Ready-Nachricht
 
 Die Kodierbox übersetzt die Protokollwerte beim Nachrichtenaustausch mit dem Player. Für bereits gespeicherte Antworten ist dafür keine Datenmigration erforderlich. [Spezifikation für plugin-player 7.0](https://github.com/iqb-specifications/plugin-player/blob/7.0/playerapi.yaml)
 
+### Basisvariablen im Replay
+
+Die Übergabe an den Player ist zunächst ausgeschaltet. Für die Prüfung eines konkreten Builds und den späteren Betrieb siehe [Replay mit Basisvariablen](docs/replay-basisvariablen.md). Dort sind Datenquellen, Kompatibilität, reduzierte Ansicht und Grenzen des Austauschs beschrieben.
+
 ## Entwicklung
 
 ### Workflow

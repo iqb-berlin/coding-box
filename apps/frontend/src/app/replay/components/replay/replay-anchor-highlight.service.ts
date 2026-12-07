@@ -26,8 +26,6 @@ export class ReplayAnchorHighlightService {
   }
 
   show(context: ReplayHighlightContext): void {
-    if (!context.anchor()) return;
-
     this.cancel();
     this.highlight(context, this.highlightRun, 1);
   }
@@ -43,7 +41,9 @@ export class ReplayAnchorHighlightService {
     const anchor = context.anchor();
     if (run !== this.highlightRun || !anchor) return;
 
-    const iframe = context.player()?.hostingIframe()?.nativeElement;
+    const player = context.player();
+    if (player?.usesPlayerHighlights) return;
+    const iframe = player?.hostingIframe()?.nativeElement;
     if (iframe) {
       const highlighted = highlightAspectSectionWithAnchor(iframe, anchor);
       highlightBundleVariableMarkers(iframe, this.bundleMarkers(context.currentUnit(), anchor, context.page()));

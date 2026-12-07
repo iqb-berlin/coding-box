@@ -4,10 +4,12 @@ import {
 } from '@angular/core';
 
 import { Subject, takeUntil } from 'rxjs';
+import { isDerivedVariables } from '../../../../../../../api-dto/files/replay-variables';
 import { UnitScheme } from './unit-scheme.interface';
 import { SchemerConfig } from './schemer-config.interface';
 import {
   VosReadNotification,
+  VosSchemeChangedNotification,
   VosStartCommand
 } from './message-types.interface';
 import { PostMessageService } from '../../../core/services/post-message.service';
@@ -77,13 +79,15 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
         }
       });
 
-    this.postMessageService.getMessages<SchemerMessage>('vosSchemeChangedNotification')
+    this.postMessageService.getMessages<VosSchemeChangedNotification>('vosSchemeChangedNotification')
       .pipe(takeUntil(this.destroy$))
       .subscribe(event => {
-        if (event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
+        if (this.sessionId && event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
           if (event.message.codingScheme) {
             const updatedScheme: UnitScheme = {
               scheme: event.message.codingScheme,
+              ...(isDerivedVariables(event.message.derivedVariables) ?
+                { derivedVariables: event.message.derivedVariables } : {}),
               schemeType: event.message.codingSchemeType || this.currentUnitScheme().schemeType,
               variables: this.currentUnitScheme().variables
             };

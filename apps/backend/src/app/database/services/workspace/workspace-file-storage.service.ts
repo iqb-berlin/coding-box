@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import AdmZip from 'adm-zip';
 import * as path from 'path';
 import FileUpload from '../../entities/file_upload.entity';
+import { addArchiveReport, archiveReport, isWorkspaceEntry } from './replay-scheme-report';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 
 @Injectable()
@@ -73,7 +74,7 @@ export class WorkspaceFileStorageService {
     const fileIos: FileIo[] = [];
 
     zipEntries.forEach(zipEntry => {
-      if (zipEntry.isDirectory) {
+      if (!isWorkspaceEntry(zipEntry)) {
         return;
       }
 
@@ -83,6 +84,7 @@ export class WorkspaceFileStorageService {
 
       const mimeType = this.getMimeType(sanitizedEntryName);
       fileIos.push({
+        derivedVariables: archiveReport(zip, entryName, entryData),
         originalname: path.basename(sanitizedEntryName),
         buffer: entryData,
         mimetype: mimeType,
@@ -120,6 +122,7 @@ export class WorkspaceFileStorageService {
           usedZipPaths
         );
         zip.addFile(zipPath, fileContent);
+        addArchiveReport(zip, zipPath, fileContent, file.structured_data?.extractedInfo);
       }
     }
 

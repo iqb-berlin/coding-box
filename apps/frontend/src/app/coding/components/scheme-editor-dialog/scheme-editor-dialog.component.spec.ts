@@ -46,12 +46,13 @@ describe('SchemeEditorDialogComponent', () => {
   const mockData: SchemeEditorDialogData = {
     workspaceId: 1,
     fileId: 'file-1',
-    fileName: 'test-scheme.json',
-    content: '{"variables":[]}'
+    fileName: 'test-scheme.vocs',
+    content: '{"version":"3.4","variableCodings":[]}'
   };
 
   beforeEach(async () => {
     mockFileService = {
+      getUnitInfo: jest.fn().mockReturnValue(of({})),
       getFilesList: jest.fn().mockReturnValue(of({ data: [{ id: 's1', filename: 'schemer.html', created_at: new Date() }] })),
       downloadFile: jest.fn().mockReturnValue(of({ base64Data: btoa('<html lang="en"></html>') })),
       deleteFiles: jest.fn().mockReturnValue(of(true)),
@@ -117,7 +118,7 @@ describe('SchemeEditorDialogComponent', () => {
   });
 
   it('should load schemer HTML and variable info on init', () => {
-    expect(mockFileService.getVariableInfoForScheme).toHaveBeenCalledWith(1, 'test-scheme.json');
+    expect(mockFileService.getVariableInfoForScheme).toHaveBeenCalledWith(1, 'test-scheme.vocs');
     expect(mockFileService.getFilesList).toHaveBeenCalledWith(1, 1, 10000, 'Schemer');
     expect(mockFileService.downloadFile).toHaveBeenCalledWith(1, 's1');
     expect(component.schemerHtml()).toBe('<html lang="en"></html>');
@@ -148,6 +149,15 @@ describe('SchemeEditorDialogComponent', () => {
     expect(mockDialogRef.close).toHaveBeenCalledWith(false);
   });
 
+  it('uploads a mapping-only change alongside the unchanged scheme, including an empty list', () => {
+    component.onSchemeChanged({ scheme: mockData.content, schemeType: 'iqb@3.4', derivedVariables: [] });
+    expect(component.hasChanges()).toBe(true);
+    component.save();
+    const form = (mockFileService.uploadTestFiles as jest.Mock).mock.calls[0][1] as FormData;
+    expect(form.get('derivedVariables')).toBe('[]');
+    expect(form.get('files')).toBeInstanceOf(File);
+  });
+
   it('should save scheme successfully', async () => {
     jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
     try {
@@ -155,7 +165,7 @@ describe('SchemeEditorDialogComponent', () => {
       component.unitScheme.set({ scheme: '{"version":"3.4","variableCodings":[]}', schemeType: 'iqb@3.4' });
 
       // Mock getFilesList for Resource to find existing file
-      (mockFileService.getFilesList as jest.Mock).mockReturnValueOnce(of({ data: [{ id: 'r1', filename: 'test-scheme.json', file_type: 'Resource' }] }));
+      (mockFileService.getFilesList as jest.Mock).mockReturnValueOnce(of({ data: [{ id: 'r1', filename: 'test-scheme.vocs', file_type: 'Resource' }] }));
 
       component.save();
       await jest.advanceTimersByTimeAsync(0);
@@ -165,7 +175,7 @@ describe('SchemeEditorDialogComponent', () => {
         1,
         expect.any(FormData),
         true,
-        ['test-scheme.json']
+        ['test-scheme.vocs']
       );
       expect(mockSnackBar.open).toHaveBeenCalledWith(
         'coding.schemer.save-success',
@@ -193,7 +203,7 @@ describe('SchemeEditorDialogComponent', () => {
       component.unitScheme.set({ scheme: '{"version":"3.4","variableCodings":[]}', schemeType: 'iqb@3.4' });
 
       (mockFileService.getFilesList as jest.Mock).mockReturnValueOnce(of({
-        data: [{ id: 'r1', filename: 'test-scheme.json', file_type: 'Resource' }]
+        data: [{ id: 'r1', filename: 'test-scheme.vocs', file_type: 'Resource' }]
       }));
       (mockFileService.uploadTestFiles as jest.Mock).mockReturnValueOnce(of({
         failed: 0,

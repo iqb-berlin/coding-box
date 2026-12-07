@@ -1,3 +1,5 @@
+import { createHash } from 'crypto';
+import type { Response } from 'express';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
@@ -10,6 +12,8 @@ import { DataSource } from 'typeorm';
 import Redis from 'ioredis';
 import AdmZip = require('adm-zip');
 import { CacheService } from '../../../cache/cache.service';
+import { WorkspaceCodingReplayController } from '../../../admin/workspace/workspace-coding-replay.controller';
+import { WorkspacePlayerService } from './workspace-player.service';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 import FileUpload from '../../entities/file_upload.entity';
 import Workspace from '../../entities/workspace.entity';
@@ -225,6 +229,47 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
       });
       expect(file!.file_size).toBe(Buffer.byteLength(file!.data));
     }
+  });
+
+  it('opens the referenced scheme after ZIP import, Schemer save and replacement', async () => {
+    const { workspace } = await fixture();
+    const xml = unitXml().replace('<BaseVariables>', '<DefinitionRef player="Player-1.2">UNIT.VOUD</DefinitionRef><BaseVariables>');
+    const data = JSON.stringify({
+      variableCodings: [
+        { id: 'VAR', sourceType: 'BASE' }, { id: 'total', sourceType: 'COPY', deriveSources: ['VAR'] }
+      ]
+    });
+    const zip = new AdmZip();
+    zip.addFile('UNIT.xml', Buffer.from(xml));
+    zip.addFile('UNIT.voud', Buffer.from('{}'));
+    zip.addFile('SCHEME.vocs', Buffer.from(data));
+    const player = '<html><script type="application/ld+json">{"id":"Player","version":"1.2.0","type":"PLAYER","specVersion":"7.0"}</script></html>';
+    const uploaded = await files.uploadTestFiles(workspace, [
+      input('package.zip', zip.toBuffer(), 'application/zip'), input('PLAYER-1.2.0.html', player, 'text/html')
+    ], false);
+    expect(uploaded.failedFiles).toBeUndefined();
+
+    const players = new WorkspacePlayerService(db.getRepository(FileUpload), null!, null!, null!, null!, null!);
+    const controller = new WorkspaceCodingReplayController(null!, players, files, null!, {
+      get: () => createHash('sha256').update(player).digest('hex')
+    } as never);
+    const open = (id = workspace) => controller.getReplayAssets(id, 'UNIT', { setHeader: jest.fn() } as unknown as Response);
+    expect(await open()).toMatchObject({
+      highlightBaseVariables: [{ id: 'VAR' }], vocs: [{ file_id: 'SCHEME.VOCS', data }]
+    });
+    const derivedVariables = [{ id: 'total', basedOn: ['VAR'] }];
+    const file = input('SCHEME.vocs', data);
+    await files.uploadTestFiles(workspace, [{ ...file, derivedVariables }], true);
+    expect((await open()).vocs[0]).toMatchObject({ data, derivedVariables });
+    const exported = await files.downloadWorkspaceFilesAsZip(workspace);
+    const copy = await insert('workspace', { name: 'Replay copy' });
+    const imported = await files.uploadTestFiles(copy, [input('copy.zip', exported, 'application/zip')], false);
+    expect(imported.failedFiles).toBeUndefined();
+    expect((await open(copy)).vocs[0]).toMatchObject({ data, derivedVariables });
+    expect(await countFiles(copy)).toEqual(await countFiles(workspace));
+
+    await files.uploadTestFiles(workspace, [input('SCHEME.vocs', scheme(2))], true);
+    expect((await open()).vocs[0]).not.toHaveProperty('derivedVariables');
   });
 
   it('persists VOCS changes, reports conflicts and scopes selective overwrites and freshness', async () => {

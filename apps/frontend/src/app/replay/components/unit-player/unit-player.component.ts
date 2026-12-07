@@ -15,7 +15,9 @@ import { FileService } from '../../../shared/services/file/file.service';
 import type { ReplayUnitResponse } from '../../services/replay-backend.service';
 import { SpinnerComponent } from '../spinner/spinner.component';
 import { PageData } from '../../models/page-data.model';
-import { getPlayerApiVersion, getReplayDisplayConfig, ReplayStateNotification } from '../../utils/replay-player-protocol';
+import {
+  getPlayerApiVersion, getReplayDisplayConfig, ReplayStateNotification, supportsHighlightContract
+} from '../../utils/replay-player-protocol';
 import { normalizeMathTextReplayDataParts } from '../../utils/replay-data-parts-normalization';
 import {
   PreparedReplayUnitDefinition,
@@ -50,6 +52,14 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
   readonly unitPlayer = input<string>();
   readonly unitResponses = input<Partial<ReplayUnitResponse>>();
   readonly pageId = input<string>();
+  readonly elementsToHighlight = input<string[]>();
+  readonly selectedElementsOnly = input(false);
+  private highlightContract = false;
+
+  get usesPlayerHighlights(): boolean {
+    return this.highlightContract && this.elementsToHighlight() !== undefined;
+  }
+
   readonly printMode = input<boolean>(false);
   readonly iFrameHeight = input<number>();
   readonly invalidPage = output<'notInList' | 'notCurrent' | null>();
@@ -317,6 +327,7 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
     pageId: string,
     validPages: { pages: string[], current: string }
   ): void {
+    if (this.usesPlayerHighlights) return;
     // Don't emit error if pageId is empty - it might still be initializing
     if (!pageId) {
       return;
@@ -372,6 +383,7 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
             case 'player':
             case 'vo.FromPlayer.ReadyNotification': {
               this.playerApiVersion = getPlayerApiVersion(msgData);
+              this.highlightContract = supportsHighlightContract(msgData);
               this.postMessageTarget = m.source as Window;
               this.playerReady.emit();
               this.sendUnitData();
@@ -538,9 +550,12 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
           responseProgress: initialProgress
         },
         playerConfig: {
-          ...getReplayDisplayConfig(this.playerApiVersion, this.printMode()),
-          directDownloadUrl: this.fileService.getDirectDownloadLink(),
-          startPage: this.pageId() || this.unitResponses()?.unit_state?.CURRENT_PAGE_ID || ''
+          ...getReplayDisplayConfig(this.playerApiVersion, this.printMode(), {
+            targets: this.usesPlayerHighlights ? this.elementsToHighlight() : undefined,
+            selectedOnly: this.selectedElementsOnly(),
+            page: this.pageId() || this.unitResponses()?.unit_state?.CURRENT_PAGE_ID || ''
+          }),
+          directDownloadUrl: this.fileService.getDirectDownloadLink()
         }
       });
     }
@@ -668,7 +683,7 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
     const height = iframeDoc && iframeDoc.body.offsetHeight;
     if (height) {
       if (this.iFrameElement) {
-        if (this.printMode()) {
+        if (this.printMode() || (this.selectedElementsOnly() && this.usesPlayerHighlights && this.elementsToHighlight()?.length)) {
           // Set the height directly on the iframe element when in print mode
           this.iFrameElement.style.minHeight = `${height}px`;
         } else {
