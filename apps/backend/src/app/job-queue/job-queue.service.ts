@@ -449,50 +449,47 @@ export class JobQueueService {
     return jobMatchesWorkspace(job, workspaceId);
   }
 
-  private async cancelKnownJob(queueName: string, job: Job): Promise<boolean> {
+  private async removeOrCancelDatabaseExport(job: Job, workspaceId: number): Promise<boolean> {
     try {
-      const state = await job.getState();
-      const removableStates = ['waiting', 'prioritized', 'delayed', 'paused', 'completed', 'failed', 'cancelled'];
-      if (removableStates.includes(state)) {
-        await job.remove();
-        return true;
-      }
-
-      if (state === 'active') {
-        if (queueName === 'data-export' || queueName === 'database-export') {
-          await job.updateData({ ...job.data, isCancelled: true });
-          if (queueName === 'data-export') {
-            this.abortExportJob(requireJobId(job));
-          }
-          return true;
-        }
-
-        if (queueName === 'test-person-coding') {
-          await job.updateData({ ...job.data, isPaused: true });
-          return true;
-        }
-
-        return false;
-      }
-
-      return false;
+      await job.remove();
     } catch {
-      return false;
+      // A worker may have locked the export since the state check.
+      const active = await this.getWorkspaceJob<DatabaseExportJobData>(workspaceId, 'database-export', requireJobId(job));
+      if (!active || await active.getState() !== 'active') return false;
+      await active.updateData({ ...active.data, isCancelled: true });
     }
+    return true;
   }
 
   async cancelJob(queueName: string, jobId: string, workspaceId: number): Promise<boolean> {
     const job = await this.getWorkspaceJob(workspaceId, queueName, jobId);
     if (!job) return false;
 
-    return this.cancelKnownJob(queueName, job);
+    try {
+      const state = await job.getState();
+      const removableStates = ['waiting', 'prioritized', 'delayed', 'paused', 'completed', 'failed', 'cancelled'];
+      if (removableStates.includes(state)) {
+        if (queueName === 'database-export') return await this.removeOrCancelDatabaseExport(job, workspaceId);
+        await job.remove();
+        return true;
+      }
+
+      if (state !== 'active') return false;
+      if (queueName === 'data-export' || queueName === 'database-export') {
+        await job.updateData({ ...job.data, isCancelled: true });
+        if (queueName === 'data-export') this.abortExportJob(requireJobId(job));
+        return true;
+      }
+      if (queueName !== 'test-person-coding') return false;
+      await job.updateData({ ...job.data, isPaused: true });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async cancelWorkspaceJob(workspaceId: number, queueName: string, jobId: string): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, queueName, jobId);
-    if (!job) return false;
-
-    return this.cancelKnownJob(queueName, job);
+    return this.cancelJob(queueName, jobId, workspaceId);
   }
 
   async deleteJob(queueName: string, jobId: string, workspaceId: number): Promise<boolean> {
