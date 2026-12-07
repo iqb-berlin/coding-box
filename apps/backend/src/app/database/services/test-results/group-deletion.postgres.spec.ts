@@ -111,7 +111,7 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
     const preview = await service.previewDeleteTestResults(1, { scope: 'filteredGroups', searchText: 'needle' });
     expect(preview.persons).toBe(130);
     expect(preview.groups.sort()).toEqual(['G1', 'G2']);
-    expect(preview.label).toContain('einschließlich aller Gruppenmitglieder');
+    expect(preview.label).toContain('berücksichtigten Mitglieder');
   });
 
   it('previews persons and coding counts beyond the PostgreSQL bind parameter limit', async () => {
@@ -169,6 +169,19 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
     expect(preview.persons).toBe(132);
     const exact = await service.previewDeleteTestResults(1, { scope: 'filteredPersons', searchText: 'needle' });
     expect(exact.persons).toBe(3);
+  });
+
+  it('describes only considered persons and keeps excluded members outside group deletion', async () => {
+    // Workspace 1 has 130 considered group members, two ungrouped persons and an excluded G1 member.
+    const all = await service.previewDeleteTestResults(1, { scope: 'filteredPersons' });
+    expect(all.persons).toBe(132);
+    expect(all.label).toContain('berücksichtigten Testpersonen');
+    const groups = await service.previewDeleteTestResults(1, { scope: 'filteredGroups' });
+    expect(groups.persons).toBe(130);
+    expect(groups.label).toContain('berücksichtigten Mitglieder');
+    const selected = await service.previewDeleteTestResults(1, { scope: 'groups', groups: ['G1'] });
+    expect(selected.persons).toBe(65);
+    expect(selected.label).toContain('berücksichtigte Mitglieder');
   });
 
   it('handles an empty filter and no matches without targeting unnamed groups', async () => {

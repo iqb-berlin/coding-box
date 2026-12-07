@@ -17,7 +17,7 @@ describe('test-result group deletion over multiple pages', () => {
       const groups = request.scope === 'groups' ? request.groups || [] : [...new Set(matches.map(row => row.group))];
       const targets = request.scope === 'filteredPersons' ? matches : rows.filter(row => groups.includes(row.group));
       return {
-        scope: request.scope, label: 'Gruppen mit Filtertreffern einschließlich aller Gruppenmitglieder',
+        scope: request.scope, label: 'Berücksichtigte Mitglieder der Testgruppen mit Filtertreffern',
         persons: targets.length, groups: [...new Set(targets.map(row => row.group))],
         booklets: 0, units: 0, responses: 0, bookletNames: [], unitNames: [], warnings: []
       };
@@ -63,10 +63,15 @@ describe('test-result group deletion over multiple pages', () => {
     cy.wait('@overview');
     cy.wait('@persons').its('request.query.page').should('equal', '1');
     cy.get('.persons-table mat-row').should('have.length', 50);
+    cy.get('.persons-table mat-checkbox').should('not.exist');
+    cy.get('.delete-mode-toggle').click();
+    cy.get('.preview-persons').should('be.disabled');
+    cy.contains('mat-radio-button', 'Alle berücksichtigten Personen im Arbeitsbereich (130)').click();
+    cy.get('.preview-actions').should('contain.text', 'Ausgeschlossene Personen bleiben erhalten');
     cy.intercept({ method: 'POST', url: '**/api/admin/workspace/5/test-results/delete-preview', times: 1 }, {
       statusCode: 500, body: { message: 'Internal server error' }
     }).as('failedPreview');
-    cy.contains('button', 'Alle Personen des Arbeitsbereichs löschen').click();
+    cy.get('.preview-persons').click();
     cy.wait('@failedPreview');
     cy.get('.delete-progress-container').scrollIntoView().should('be.visible')
       .and('contain.text', 'Die Löschvorschau konnte nicht berechnet werden.');
@@ -75,14 +80,18 @@ describe('test-result group deletion over multiple pages', () => {
     cy.contains('button', 'Neue Löschvorschau').click();
     cy.wait('@preview').its('request.body.scope').should('equal', 'filteredPersons');
     cy.contains('button', 'Löschung starten').should('be.disabled');
-    cy.contains('button', 'Abbrechen').click();
+    cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();
     cy.get('@delete.all').should('have.length', 0);
 
+    cy.contains('mat-radio-button', 'Auf dieser Seite markiert').click();
     cy.get('.persons-table mat-header-cell input[type=checkbox]').check({ force: true }).should('be.checked');
-    cy.contains('button', 'Gruppen der Auswahl löschen').click();
+    cy.contains('mat-radio-button', 'Ganze Gruppen dieser Personen').click();
+    cy.get('.preview-actions').should('contain.text', 'alle berücksichtigten Gruppenmitglieder')
+      .and('contain.text', 'Ausgeschlossene Personen und Personen ohne Gruppe bleiben erhalten');
+    cy.get('.preview-persons').click();
     cy.wait('@preview').its('request.body').should('deep.equal', { scope: 'groups', groups: ['G1'] });
     cy.get('coding-box-test-results-delete-preview-dialog').contains('.metric', 'Testpersonen').should('contain.text', '65');
-    cy.contains('button', 'Abbrechen').click();
+    cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();
 
     cy.get('.mat-mdc-paginator-navigation-next').click();
     cy.wait('@persons').its('request.query.page').should('equal', '2');
@@ -100,17 +109,19 @@ describe('test-result group deletion over multiple pages', () => {
     cy.wait('@persons').its('request.query').should('include', { page: '1', searchText: 'needle' });
     cy.get('.persons-table mat-row').should('have.length', 2);
     cy.get('.persons-table mat-header-cell input[type=checkbox]').should('not.be.checked');
-    cy.contains('button', 'Gruppen der Auswahl löschen').should('be.disabled');
+    cy.get('.preview-persons').should('be.disabled');
     cy.get('.search-input').type('x{backspace}');
-    cy.contains('button', 'Alle gefilterten Gruppen löschen').should('be.enabled');
-
-    cy.contains('button', 'Alle gefilterten Personen löschen').click();
+    cy.contains('mat-radio-button', 'Alle Treffer auf allen Seiten (2)').click();
+    cy.get('.persons-table mat-row input[type=checkbox]').first().should('be.disabled').and('be.checked');
+    cy.get('.preview-persons').click();
     cy.wait('@preview').its('request.body').should('deep.equal', { scope: 'filteredPersons', searchText: 'needle' });
     cy.get('coding-box-test-results-delete-preview-dialog').contains('.metric', 'Testpersonen').find('.metric-value').should('have.text', '2');
-    cy.contains('button', 'Abbrechen').click();
-    cy.contains('button', 'Alle gefilterten Gruppen löschen').click();
+    cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();
+    cy.contains('mat-radio-button', 'Ganze Gruppen dieser Personen').click();
+    cy.get('.preview-persons').click();
     cy.wait('@preview');
     cy.get('coding-box-test-results-delete-preview-dialog').within(() => {
+      cy.get('.warning-panel').should('contain.text', 'Trefferliste: 2').and('contain.text', 'Betroffene Personen insgesamt: 130');
       cy.contains('.metric', 'Testpersonen').should('contain.text', '130');
       cy.contains('.detail-label', 'Testgruppen (2)').should('be.visible');
       cy.contains('button', 'Löschung starten').should('be.disabled');
@@ -118,6 +129,7 @@ describe('test-result group deletion over multiple pages', () => {
       cy.contains('button', 'Löschung starten').click();
     });
     cy.wait('@delete');
+    cy.get('.delete-options').should('not.exist');
     cy.get('.persons-table mat-row').should('have.length', 0);
     cy.contains('Löschung abgeschlossen: 130 Datensätze verarbeitet.').should('be.visible');
   });

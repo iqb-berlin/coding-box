@@ -9,6 +9,7 @@ import { TestResultsDeletePreviewDto } from '../../../../../../../api-dto/test-r
 
 export interface TestResultsDeletePreviewDialogData {
   preview: TestResultsDeletePreviewDto;
+  sourcePersonCount?: number;
 }
 
 interface DeleteMetric {

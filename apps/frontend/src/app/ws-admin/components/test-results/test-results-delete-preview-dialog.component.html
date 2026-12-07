@@ -7,6 +7,14 @@
   <section class="warning-panel">
     <div class="target-label">{{ 'ui-text.test-results-delete-preview-dialog.scope' | translate }}</div>
     <div class="target-value">{{ preview.label }}</div>
+    @if (data.sourcePersonCount !== undefined && (preview.scope === 'groups' || preview.scope === 'filteredGroups')) {
+      <p>
+        <strong>
+          {{ (preview.scope === 'groups' ? 'test-results-page.deletion.marked-impact' : 'test-results-page.deletion.matches-impact')
+            | translate : { selected: data.sourcePersonCount, affected: preview.persons } }}
+        </strong>
+      </p>
+    }
     <p>{{ warningText }}</p>
   </section>
 

@@ -73,6 +73,14 @@ describe('TestResultsDeletePreviewDialogComponent', () => {
     expect(dialogRef.close).toHaveBeenCalledWith(true);
   });
 
+  it('compares the original selection with the full group size in the preview', () => {
+    component.data = { ...data, sourcePersonCount: 2, preview: { ...data.preview, scope: 'groups', persons: 38 } };
+    fixture.detectChanges();
+    const warning = fixture.nativeElement.querySelector('.warning-panel').textContent;
+    expect(warning).toContain('Ursprünglich markiert: 2');
+    expect(warning).toContain('Betroffene Personen insgesamt: 38');
+  });
+
   it('shows complete group counts and requires acknowledgement for filtered groups', () => {
     component.data.preview = {
       scope: 'filteredGroups',

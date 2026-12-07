@@ -271,6 +271,7 @@ describe('WorkspaceTestResultsService', () => {
         expect(target.take).not.toHaveBeenCalled();
         expect(target.limit).not.toHaveBeenCalled();
         expect(result.scope).toBe(scope);
+        expect(result.label).toContain('berücksichtigte');
         const countQueries = (dataSource.createQueryBuilder as jest.Mock).mock.results;
         expect(countQueries[0].value.where).toHaveBeenCalledWith('person.id = ANY(:ids)', { ids });
         if (scope === 'filteredGroups') {

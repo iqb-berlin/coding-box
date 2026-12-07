@@ -79,5 +79,5 @@ export interface TestResultPerson {
   uploaded_at: Date;
 }
 
-export type TestResultsDeleteCommand = { kind: 'results'; request: TestResultsDeleteRequestDto } |
+export type TestResultsDeleteCommand = { kind: 'results'; request: TestResultsDeleteRequestDto; sourcePersonCount?: number } |
 { kind: 'responses'; request: TestResultsResponseCleanupRequestDto };
