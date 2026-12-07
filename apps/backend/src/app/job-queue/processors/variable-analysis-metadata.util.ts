@@ -66,7 +66,9 @@ export function getVariableAnalysisMetadata(
       { value: definition.value, label: valueInfo.label, order: index } : definition);
   });
   valuesByPosition.forEach(appendCategory);
-  multipleSchema.values.forEach(value => appendCategory({ value, order: categoryDefinitions.length }));
+  multipleSchema.values.forEach(value => appendCategory({
+    value, order: categoryDefinitions.length, isObservedOnly: multipleSchema.observedOnly.has(value)
+  }));
   // A declared metadata value can also appear with zero occurrences.
   schemaValues.filter(definition => definition.isObservedOnly).forEach(appendCategory);
 

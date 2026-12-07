@@ -281,6 +281,33 @@ describe('variable analysis schema values', () => {
     expect(multipleCategoryValue('', schema)).toBe('');
   });
 
+  it('reserves text choices even when numeric rules come first', () => {
+    const schema = getExplicitMultipleSchemaValues({
+      type: 'number',
+      multiple: true,
+      coding: {
+        id: 'V',
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          ruleSets: [{
+            rules: [
+              { method: 'NUMERIC_MATCH', parameters: ['1', '1,00', '2'] },
+              { method: 'MATCH', parameters: ['1', '2', '2.0'] }
+            ]
+          }]
+        }]
+      }
+    });
+    expect(multipleCategoryValue('1', schema)).toBe('1');
+    expect(multipleCategoryValue('1.000', schema)).toBe('1,00');
+    expect(multipleCategoryValue('2', schema)).toBe('2');
+    expect(multipleCategoryValue('2.0', schema)).toBe('2.0');
+    expect(multipleCategoryValue('2,00', schema)).toBe('2.00');
+    expect(multipleCategoryValue('2.000', schema)).toBe('2.00');
+    expect([...schema.observedOnly]).toEqual(['2.00']);
+  });
+
   it('does not interpret serialized JSON or attachments as scalar answers', () => {
     expect(resolveSchemaValue('Hai', { ...animals, type: 'json' })).toBeUndefined();
     expect(resolveSchemaValue('Hai', { ...animals, type: 'attachment' })).toBeUndefined();

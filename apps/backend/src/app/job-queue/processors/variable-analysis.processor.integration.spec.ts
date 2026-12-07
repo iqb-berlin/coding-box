@@ -634,6 +634,86 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       .map(header => row.getCell(headers.indexOf(header)).value))).toContainEqual(['1', 2, 'Explizit im Schema']);
   });
 
+  it('keeps a literal text choice separate from equivalent numeric choices in the table and exports', async () => {
+    const id = 'MULTIPLE_MIXED';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8301, 1, $1, '', '["1"]', 3), (8302, 2, $1, '', '["1.0"]', 3), (8303, 3, $1, '', '["1,00"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'number',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [{ value: '1', label: 'Text' }, { value: '1,00', label: 'Zahl' }],
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 7, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['1'] }] }] },
+          { id: 8, score: 2, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1.0'] }] }] }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const options = { includeSchemaCodes: true };
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, options);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        value: '1', label: 'Text', count: 1, code: 7, score: 1, schemaMatch: 'explicit', distinctValueCount: 2
+      }),
+      expect.objectContaining({
+        value: '1.0', label: 'Zahl', count: 2, code: 8, score: 2, schemaMatch: 'explicit', distinctValueCount: 2
+      })
+    ]));
+
+    const columns = ['Antwortwert/Kategorie oder Code', 'Label', 'Anzahl Antworten', 'Code', 'Score', 'Art der Schema-Zuordnung'];
+    const expected = [['1', 'Text', 1, 7, 1, 'Explizit im Schema'], ['1.0', 'Zahl', 2, 8, 2, 'Explizit im Schema']];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, options);
+    const [headers, ...records] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(records.map(row => columns.map(header => row[headers.indexOf(header)]))).toEqual(
+      expect.arrayContaining(expected.map(row => row.map(String)))
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.rowCount).toBe(3);
+    expect(sheet.getRows(2, 2)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toEqual(expect.arrayContaining(expected));
+  });
+
+  it('adds a separate numeric spelling only when observed if both rules name the same text', async () => {
+    const id = 'MULTIPLE_SHARED_LITERAL';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8311, 1, $1, '', '["1"]', 3), (8312, 2, $1, '', '["1,00"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'integer',
+      multiple: true,
+      hasCodingScheme: true,
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 7, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['1', '2'] }] }] },
+          { id: 8, score: 2, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1', '2'] }] }] }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, { includeSchemaCodes: true });
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ value: '1', count: 1, code: 7 }),
+      expect.objectContaining({ value: '1.0', count: 1, code: 8 }),
+      expect.objectContaining({ value: '2', count: 0 })
+    ]));
+  });
+
   it('shows explicit multiple categories and assigns a code only with agreement across whole responses', async () => {
     const variableId = 'MULTIPLE_EXPLICIT_CHOICES';
     const longPrefix = 'x'.repeat(500);

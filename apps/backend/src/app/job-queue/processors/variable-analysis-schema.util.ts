@@ -75,7 +75,8 @@ export function resolveSchemaValue(
 
 export interface LiteralSchemaValues {
   values: Set<string>;
-  numericValues: Set<string>;
+  numericValues: Map<string, string>;
+  observedOnly: Set<string>;
 }
 
 function numericKey(value: string): string | undefined {
@@ -88,37 +89,66 @@ function numericKey(value: string): string | undefined {
 export function multipleCategoryValue(value: string, schema?: LiteralSchemaValues): string {
   if (!schema?.numericValues.size || schema.values.has(value)) return value;
   const key = numericKey(value);
-  return key !== undefined && schema.numericValues.has(key) ? key : value;
+  return key === undefined ? value : schema.numericValues.get(key) ?? value;
 }
 
-function addRuleValues(candidates: LiteralSchemaValues, rule: CodingRule, variable: AnalysisVariable): void {
+interface LiteralChoice {
+  value: string;
+  numeric?: string;
+}
+
+function getRuleChoices(rule: CodingRule, variable: AnalysisVariable): LiteralChoice[] {
   if (!variable.multiple && (rule.method === 'IS_TRUE' || rule.method === 'IS_FALSE')) {
-    candidates.values.add(rule.method === 'IS_TRUE' ? 'true' : 'false');
+    return [{ value: rule.method === 'IS_TRUE' ? 'true' : 'false' }];
   }
-  if (rule.method !== 'MATCH' && rule.method !== 'NUMERIC_MATCH') return;
-  const literals = rule.parameters?.flatMap(parameter => parameter.split(/\r?\n/)) ?? [];
+  if (rule.method !== 'MATCH' && rule.method !== 'NUMERIC_MATCH') return [];
+  const literals = rule.parameters?.flatMap(parameter => parameter.split(/\r?\n/)).filter(Boolean) ?? [];
+  if (!variable.multiple || rule.method === 'MATCH') return literals.map(value => ({ value }));
   const numericVariable = variable.type === 'number' || variable.type === 'integer';
-  for (const value of literals.filter(Boolean)) {
-    if (!variable.multiple || rule.method === 'MATCH') {
-      candidates.values.add(value);
-      continue;
-    }
+  return literals.flatMap(value => {
     const key = numericKey(value);
-    if (key === undefined) continue;
-    if (numericVariable) candidates.numericValues.add(key);
-    candidates.values.add(numericVariable ? key : value);
-  }
+    return key === undefined ? [] : [{ value, numeric: numericVariable ? key : undefined }];
+  });
+}
+
+function emptyLiteralValues(): LiteralSchemaValues {
+  return { values: new Set(), numericValues: new Map(), observedOnly: new Set() };
 }
 
 function getLiteralSchemaValues(variable: AnalysisVariable): LiteralSchemaValues {
-  const candidates: LiteralSchemaValues = { values: new Set(), numericValues: new Set() };
+  const candidates = emptyLiteralValues();
   if (variable.coding?.fragmenting) return candidates;
-  for (const code of variable.coding?.codes ?? []) {
-    if (isAutomaticFallback(code)) continue;
-    for (const ruleSet of code.ruleSets ?? []) {
-      if (variable.multiple && (ruleSet.valueArrayPos === 'SUM' || ruleSet.valueArrayPos === 'LENGTH')) continue;
-      ruleSet.rules.forEach(rule => addRuleValues(candidates, rule, variable));
+  const choices = (variable.coding?.codes ?? [])
+    .filter(code => !isAutomaticFallback(code))
+    .flatMap(code => code.ruleSets ?? [])
+    .filter(ruleSet => !variable.multiple || (ruleSet.valueArrayPos !== 'SUM' && ruleSet.valueArrayPos !== 'LENGTH'))
+    .flatMap(ruleSet => ruleSet.rules)
+    .flatMap(rule => getRuleChoices(rule, variable));
+
+  // Reserve all text choices before selecting a spelling, regardless of rule order.
+  const reserved = new Set(choices.filter(choice => choice.numeric === undefined).map(choice => choice.value));
+  const { numericValues, values, observedOnly } = candidates;
+  for (const { value, numeric } of choices) {
+    if (numeric === undefined || numericValues.has(numeric)) continue;
+    if (!reserved.has(numeric)) numericValues.set(numeric, numeric);
+    else if (!reserved.has(value)) numericValues.set(numeric, value);
+  }
+  for (const { value, numeric } of choices) {
+    if (numeric === undefined) {
+      values.add(value);
+      continue;
     }
+    let category = numericValues.get(numeric);
+    if (category === undefined) {
+      // Every declared spelling is also a text choice. Keep other numeric forms
+      // together without adding an undeclared zero-count alternative.
+      category = value.replace(/\s/g, '').replace(',', '.');
+      if (!category.includes('.')) category += '.0';
+      while (reserved.has(category)) category += '0';
+      numericValues.set(numeric, category);
+      observedOnly.add(category);
+    }
+    values.add(category);
   }
   return candidates;
 }
@@ -137,5 +167,5 @@ export function getExplicitSchemaValues(variable: AnalysisVariable): SchemaValue
 export function getExplicitMultipleSchemaValues(variable: AnalysisVariable): LiteralSchemaValues {
   // Boolean options identify positions, and do not have literal input values.
   return variable.multiple && ['string', 'integer', 'number'].includes(variable.type) ?
-    getLiteralSchemaValues(variable) : { values: new Set(), numericValues: new Set() };
+    getLiteralSchemaValues(variable) : emptyLiteralValues();
 }

@@ -23,6 +23,12 @@ die Auswertungsgrundlage gewählt:
   eines im Schema numerisch verglichenen Wertes zusammen. Beispielsweise zählen
   `1`, `1,0` und `1.00` pro Antwort zusammen höchstens einmal. Ausdrücklich als
   Text verglichene Schreibweisen und Werte von Textvariablen bleiben erhalten.
+  Vergleicht etwa eine Textregel ausdrücklich mit `1` und eine Zahlenregel mit
+  `1.0`, bleibt `1` eine eigene Kategorie. Die Schreibweisen `1.0` und `1,00`
+  zählen dann gemeinsam unter `1.0`. Sind alle im Schema genannten Schreibweisen
+  bereits durch Textregeln belegt, verwendet die Analyse für weitere beobachtete
+  Zahlenformen eine eigene Dezimalschreibweise. Ohne solche Antworten entfällt
+  diese zusätzliche Zeile.
 - **Vergebene Codes**: `code_v1`, `code_v2` oder `code_v3` des ausgewählten
   Kodierlaufs. Labels und optionale Scores stammen aus den Code-Definitionen des
   Kodierschemas. Eine Mehrfachantwort liefert in dieser Auswertung einen
@@ -89,7 +95,7 @@ in v1 und v3 mit `INTENDED_INCOMPLETE`; der jeweils andere Status erzeugt keine
 zusätzliche Nullzeile. Können mehrere Schema-Definitionen dieselbe
 gespeicherte Kombination aus Code und Status erzeugen, bleibt die gemeinsame
 Häufigkeit erhalten; Label und Score bleiben dann leer. Diese Darstellung gilt
-auch für CSV und XLSX. Ergebnisse älterer Berechnungsversionen müssen neu berechnet werden.
+auch für CSV und XLSX.
 
 `Prozent gesamt = Anzahl Antworten / Antworten gesamt × 100`.
 `Prozent gültig = Anzahl gültiger Antworten / Gültige Antworten × 100`.
@@ -168,8 +174,10 @@ Berechnungsversion 12 trennt boolesche Positionen von gleichlautenden Textwerten
 Ergebnisse bis einschließlich Version 11 müssen dafür neu berechnet werden.
 Berechnungsversion 13 unterscheidet Regeltreffer und Restkategorien.
 Berechnungsversion 14 ergänzt Schema-Angaben für Mehrfachantworten.
-Vorhandene Antwortwertanalysen bis Version 13 müssen dafür neu berechnet werden.
-Ergebnisse für vergebene Codes aus Version 12 und 13 lassen sich bis zum
+Berechnungsversion 15 unterscheidet Sondercodes und numerische Codes bei
+Mehrfachantworten und fasst gleichwertige numerische Schreibweisen zusammen.
+Vorhandene Antwortwertanalysen bis einschließlich Version 14 müssen neu berechnet werden.
+Ergebnisse für vergebene Codes aus den Versionen 12 bis 14 lassen sich bis zum
 Cache-Ablauf öffnen und exportieren.
 
 Codeanalysen gruppieren intern nach einem Schlüssel aus Kodierstatus und Code.
