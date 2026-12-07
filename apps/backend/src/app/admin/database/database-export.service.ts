@@ -5,6 +5,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import sqlite3 from 'sqlite3';
 import { promisify } from 'util';
+import {
+  ExportRow, exportFetchSize, quoteIdentifier, runSqlite, withTableWriter
+} from './sqlite-table-writer';
 import { DatabaseExportCancelledError } from './database-export-cancelled.error';
 
 type ExportProgressCallback = (
@@ -69,10 +72,10 @@ export class DatabaseExportService {
     try {
       try {
         // DELETE journal mode leaves a self-contained file for the downloader.
-        await this.runSqlite(db, 'PRAGMA journal_mode=DELETE');
-        await this.runSqlite(db, 'PRAGMA synchronous=NORMAL');
-        await this.runSqlite(db, 'PRAGMA cache_size=10000');
-        await this.runSqlite(db, 'PRAGMA temp_store=memory');
+        await runSqlite(db, 'PRAGMA journal_mode=DELETE');
+        await runSqlite(db, 'PRAGMA synchronous=NORMAL');
+        await runSqlite(db, 'PRAGMA cache_size=10000');
+        await runSqlite(db, 'PRAGMA temp_store=memory');
 
         await this.dataSource.transaction('REPEATABLE READ', async manager => {
           await manager.query('SET TRANSACTION READ ONLY');
@@ -121,9 +124,9 @@ export class DatabaseExportService {
       await this.throwIfCancelled(isCancelled);
       const definitions = table.columns.map(column => {
         const nullable = column.is_nullable === 'YES' ? '' : ' NOT NULL';
-        return `${this.quoteIdentifier(column.column_name)} ${this.mapPostgresTypeToSqlite(column.data_type)}${nullable}`;
+        return `${quoteIdentifier(column.column_name)} ${this.mapPostgresTypeToSqlite(column.data_type)}${nullable}`;
       });
-      await this.runSqlite(db, `CREATE TABLE IF NOT EXISTS ${this.quoteIdentifier(table.name)} (${definitions.join(', ')})`);
+      await runSqlite(db, `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(table.name)} (${definitions.join(', ')})`);
       if (table.rowCount) {
         const rowsBeforeTable = processedRows;
         await this.copyTable(manager, db, table, parameters, isCancelled, written => this.reportProgress(
@@ -149,7 +152,7 @@ export class DatabaseExportService {
     return tables
       .map(table => table.table_name)
       .filter(name => !name.startsWith('typeorm_') && name !== 'migrations')
-      .map(name => ({ name, query: `SELECT * FROM public.${this.quoteIdentifier(name)}` }));
+      .map(name => ({ name, query: `SELECT * FROM public.${quoteIdentifier(name)}` }));
   }
 
   private async copyTable(
@@ -164,66 +167,32 @@ export class DatabaseExportService {
     // The cursor lives on this transaction's connection and is discarded on rollback.
     await manager.query(`DECLARE export_rows_cursor NO SCROLL CURSOR FOR
       SELECT * FROM (${table.query}) export_rows ORDER BY ${orderBy}`, parameters);
-    const names = table.columns.map(column => this.quoteIdentifier(column.column_name));
-    const insert = `INSERT INTO ${this.quoteIdentifier(table.name)} (${names.join(', ')}) VALUES `;
-    const tuple = `(${names.map(() => '?').join(', ')})`;
-    // Also works with SQLite builds limited to 999 bind parameters per statement.
-    const batchSize = Math.max(1, Math.floor(999 / names.length));
+    const started = performance.now();
+    const fetchSize = exportFetchSize(table.name);
+    const fetchRows = (): Promise<ExportRow[]> => manager.query(`FETCH FORWARD ${fetchSize} FROM export_rows_cursor`);
     let written = 0;
-    let insertMs = 0;
-    while (written < table.rowCount) {
-      await this.throwIfCancelled(isCancelled);
-      const rows: Record<string, unknown>[] = await manager.query('FETCH FORWARD 1000 FROM export_rows_cursor');
-      if (!rows.length) throw new Error(`Incomplete export of ${table.name}: ${written}/${table.rowCount} rows`);
-      const insertStarted = performance.now();
-      await this.runSqlite(db, 'BEGIN TRANSACTION');
-      try {
-        for (let offset = 0; offset < rows.length; offset += batchSize) {
-          const batch = rows.slice(offset, offset + batchSize);
-          const values = batch.flatMap(row => table.columns.map(column => this.normalizeSqliteValue(row[column.column_name])));
-          await this.runSqlite(db, insert + batch.map(() => tuple).join(', '), values);
+    await withTableWriter(db, table.name, table.columns.map(column => column.column_name), async write => {
+      let rows = await fetchRows();
+      while (written < table.rowCount) {
+        if (!rows.length) throw new Error(`Incomplete export of ${table.name}: ${written}/${table.rowCount} rows`);
+        const nextCount = written + rows.length;
+        // Wait for both operations even on failure before rolling back either connection.
+        const [insert, next] = await Promise.allSettled([
+          write(rows), nextCount < table.rowCount ? fetchRows() : Promise.resolve([])
+        ]);
+        if (insert.status === 'rejected') throw insert.reason;
+        written = nextCount;
+        await reportWritten(written);
+        // Check after each pair of batches, including the final partial pair.
+        if (written % (2 * fetchSize) === 0 || written === table.rowCount || rows.length < fetchSize) {
+          await this.throwIfCancelled(isCancelled);
         }
-        await this.runSqlite(db, 'COMMIT');
-      } catch (error) {
-        await this.runSqlite(db, 'ROLLBACK');
-        throw error;
+        if (next.status === 'rejected') throw next.reason;
+        rows = next.value;
       }
-      insertMs += performance.now() - insertStarted;
-      written += rows.length;
-      await reportWritten(written);
-    }
-    await manager.query('CLOSE export_rows_cursor');
-    this.logger.log(`SQLite insert into ${table.name}: ${written} rows in ${Math.round(insertMs)} ms`);
-  }
-
-  private runSqlite(db: sqlite3.Database, sql: string, values: unknown[] = []): Promise<void> {
-    return new Promise((resolve, reject) => {
-      db.run(sql, values, error => (error ? reject(error) : resolve()));
     });
-  }
-
-  private quoteIdentifier(name: string): string {
-    return `"${name.replace(/"/g, '""')}"`;
-  }
-
-  private normalizeSqliteValue(value: unknown): unknown {
-    if (value === null || value === undefined) {
-      return null;
-    }
-
-    if (typeof value === 'boolean') {
-      return value ? 1 : 0;
-    }
-
-    if (value instanceof Date) {
-      return value.toISOString();
-    }
-
-    if (typeof value === 'object') {
-      return JSON.stringify(value);
-    }
-
-    return value;
+    await manager.query('CLOSE export_rows_cursor');
+    this.logger.log(`SQLite export of ${table.name}: ${written} rows in ${Math.round(performance.now() - started)} ms`);
   }
 
   private async throwIfCancelled(
@@ -265,8 +234,8 @@ export class DatabaseExportService {
 
     return orderColumns
       .filter(columnName => columnNames.includes(columnName))
-      .map(columnName => `${this.quoteIdentifier(columnName)} ASC`)
-      .join(', ') || columnNames.map(columnName => `${this.quoteIdentifier(columnName)} ASC`).join(', ');
+      .map(columnName => `${quoteIdentifier(columnName)} ASC`)
+      .join(', ') || columnNames.map(columnName => `${quoteIdentifier(columnName)} ASC`).join(', ');
   }
 
   private async getTableColumns(
@@ -308,10 +277,10 @@ export class DatabaseExportService {
     totalTables: number
   ): number {
     if (totalRows > 0) {
-      return Math.min(99, Math.max(1, (processedRows / totalRows) * 99));
+      return Math.min(99, 3 + (processedRows / totalRows) * 96);
     }
 
-    return Math.min(99, Math.max(1, (processedTables / totalTables) * 99));
+    return Math.min(99, 3 + (processedTables / totalTables) * 96);
   }
 
   private getWorkspaceExportTables(): ExportTable[] {

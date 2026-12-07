@@ -63,6 +63,15 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
           `database-export-${job.id}-${Date.now()}.sqlite`
       );
 
+      // The queue stores only the percentage. Avoid a Redis write for every fetch
+      // and reserve 100 for the point where the result is available.
+      let lastProgress = 0;
+      const reportProgress = async (progress: number) => {
+        if (progress <= lastProgress || progress >= 100) return;
+        await job.updateProgress(progress);
+        lastProgress = progress;
+      };
+
       if (job.data.scope === 'workspace') {
         if (!job.data.workspaceId) {
           throw new Error('Workspace database export job is missing workspaceId.');
@@ -71,17 +80,13 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
         await this.databaseExportService.exportWorkspaceToSqliteFile(
           outputFilePath,
           job.data.workspaceId,
-          async progress => {
-            await job.updateProgress(progress);
-          },
+          reportProgress,
           async () => this.isJobCancelled(job)
         );
       } else {
         await this.databaseExportService.exportToSqliteFile(
           outputFilePath,
-          async progress => {
-            await job.updateProgress(progress);
-          },
+          reportProgress,
           async () => this.isJobCancelled(job)
         );
       }
@@ -102,8 +107,8 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
         // returnvalue only after process() returns, which would leave a deletion race.
         await job.updateData({ ...job.data, workspaceArtifactPaths: [outputFilePath] });
       }
-      await job.updateProgress(100);
       await this.recordOutcome(job, 'success', { fileSize: stats.size });
+      await this.reportCompletion(job);
       this.logger.log(`Database export job ${job.id} completed successfully`);
 
       return result;
@@ -130,6 +135,15 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
 
       await this.recordOutcome(job, 'failure', { cancelled: error instanceof DatabaseExportCancelledError });
       return rethrowJobError(error, job, () => this.worker);
+    }
+  }
+
+  private async reportCompletion(job: Job<DatabaseExportJobData>): Promise<void> {
+    // The export is already published. A progress error must never trigger file cleanup.
+    try {
+      await job.updateProgress(100);
+    } catch (error) {
+      this.logger.warn(`Could not report completion of database export job ${job.id}: ${getErrorMessage(error)}`);
     }
   }
 
