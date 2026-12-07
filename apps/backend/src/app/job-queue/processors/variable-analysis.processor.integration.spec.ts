@@ -731,7 +731,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       })
     ]));
     await expectCategoryExports(service, jobId, [
-      ['0.0000001', '', 2, 1, 1, 'Explizit im Schema'], ['1e-7', '', 1, 0, 0, '']
+      ['0.0000001', '', 2, 1, 1, 'Explizit im Schema'], ['1e-7', '', 1, 0, 0, 'Restkategorie']
     ]);
   });
 
@@ -763,6 +763,41 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       expect.objectContaining({ value: '1.0', count: 1, code: 8 }),
       expect.objectContaining({ value: '2', count: 0 })
     ]));
+  });
+
+  it('marks automatic residuals for the MGV090 01a pattern in ranked and supplemental rows', async () => {
+    const id = 'MULTIPLE_RESIDUAL';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8701, 1, $1, '', '["value_1"]', 3), (8702, 2, $1, '', '["value_1"]', 3),
+        (8703, 3, $1, '', '["value_2"]', 3), (8704, 4, $1, '', '["value_3"]', 3),
+        (8705, 5, $1, '', '["value_4"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [1, 2, 3, 4].map(n => ({ value: `value_${n}`, label: String(n) })),
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 1, score: 1, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['value_3'] }] }] },
+          { id: 0, score: 0, type: 'RESIDUAL_AUTO' }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1);
+    expect(rows?.map(row => [row.value, row.count, row.code, row.score, row.schemaMatch])).toEqual(expect.arrayContaining([
+      ['value_1', 2, 0, 0, 'fallback'], ['value_2', 1, 0, 0, 'fallback'],
+      ['value_3', 1, 1, 1, 'explicit'], ['value_4', 1, 0, 0, 'fallback']
+    ]));
+    await expectCategoryExports(service, jobId, [
+      ['value_1', '1', 2, 0, 0, 'Restkategorie'], ['value_2', '2', 1, 0, 0, 'Restkategorie'],
+      ['value_3', '3', 1, 1, 1, 'Explizit im Schema'], ['value_4', '4', 1, 0, 0, 'Restkategorie']
+    ]);
   });
 
   it('shows explicit multiple categories and assigns a code only with agreement across whole responses', async () => {
@@ -810,7 +845,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     const page = await service.getAnalysisResultsPage(jobId, 1);
     expect(page.rows).toHaveLength(5);
     expect(page.rows?.find(row => row.value === 'value_1')).toMatchObject({
-      label: 'Erste Kategorie', count: 2, code: 0, score: 0, schemaMatch: undefined
+      label: 'Erste Kategorie', count: 2, code: 0, score: 0, schemaMatch: 'fallback'
     });
     expect(page.rows?.find(row => row.value === 'value_2')).toMatchObject({
       count: 2, code: undefined, score: undefined, schemaMatch: 'explicit'
@@ -824,7 +859,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       count: 1, code: 1, score: 1, schemaMatch: 'explicit'
     });
     expect(longOtherRow).toMatchObject({
-      count: 1, code: 0, score: 0, schemaMatch: undefined
+      count: 1, code: 0, score: 0, schemaMatch: 'fallback'
     });
     expect(longNamedRow!.value).not.toBe(longOtherRow!.value);
     const options = { includeSchemaCodes: true };
@@ -835,7 +870,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     });
     const columns = ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung', 'Code', 'Score'];
     const expectedRows = [
-      ['value_1', 2, '', 0, 0],
+      ['value_1', 2, 'Restkategorie', 0, 0],
       ['value_2', 2, 'Explizit im Schema', '', ''],
       ['value_3', 2, 'Explizit im Schema', 1, 1],
       ['value_4', 0, 'Explizit im Schema', '', '']

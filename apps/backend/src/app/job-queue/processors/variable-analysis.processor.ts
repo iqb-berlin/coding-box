@@ -961,8 +961,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           value: String(key),
           position: category?.position,
           label: category?.label,
-          ...getMultipleResponseCodeMetadata(summary.codes.get(key)),
-          schemaMatch: category?.schemaMatch,
+          ...getMultipleResponseCodeMetadata(summary.codes.get(key), category?.schemaMatch),
           schemaOrder: category?.schemaOrder,
           isEmptyValue: key === '',
           count,
@@ -1067,7 +1066,8 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
         if (shouldSkipSchemaFrequency(schemaValue, count, entry.multiple, rowsByKey)) return;
         let schemaCode = schemaValue;
         if (entry.multiple) {
-          schemaCode = { ...schemaValue, ...getMultipleResponseCodeMetadata(multipleCounts?.codes?.get(key)) };
+          const coding = getMultipleResponseCodeMetadata(multipleCounts?.codes?.get(key), schemaValue.schemaMatch);
+          schemaCode = { ...schemaValue, ...coding };
         } else if (combo.analysisMode !== 'codes') {
           schemaCode = enrichSchemaValueDefinition(schemaValue, this.resolveObservedSchemaValue(schemaValue.value, count, nullCount, entry));
         }

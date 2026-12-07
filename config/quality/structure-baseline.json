@@ -1207,7 +1207,7 @@
           "max-lines-per-function": 193
         },
         "class VariableAnalysisProcessor#1/method recalculateMultipleVariableFrequencies#1": {
-          "max-lines-per-function": 114
+          "max-lines-per-function": 113
         }
       }
     },

@@ -20,6 +20,7 @@ interface ParsedMultipleResponse {
 export interface MultipleResponseCode {
   code: number | string;
   score: number;
+  schemaMatch?: 'rule' | 'fallback';
 }
 
 export type MultipleResponseCodes = Map<MultipleResponseCategoryKey, MultipleResponseCode | null>;
@@ -114,7 +115,11 @@ export function resolveMultipleResponseCode(
   const value = Array.isArray(parsedValue) || (type === 'boolean' && typeof parsedValue === 'boolean') ?
     parsedValue : rawValue;
   const resolved = resolveResponseSchemaCode(value, coding);
-  const resolvedCode = typeof resolved?.score === 'number' ? { code: resolved.code.id, score: resolved.score } : null;
+  const resolvedCode: MultipleResponseCode | null = typeof resolved?.score === 'number' ? {
+    code: resolved.code.id,
+    score: resolved.score,
+    schemaMatch: resolved.fallback ? 'fallback' : 'rule'
+  } : null;
   cachedCodes.set(rawValue, resolvedCode);
   return resolvedCode;
 }
@@ -130,9 +135,18 @@ export function recordMultipleResponseCode(
     codes.set(category, coding);
   } else if (previous && (!coding || previous.code !== coding.code || previous.score !== coding.score)) {
     codes.set(category, null);
+  } else if (previous?.schemaMatch && previous.schemaMatch !== coding?.schemaMatch) {
+    // Keep the agreed code and score without changing a cached result shared by other categories.
+    codes.set(category, { code: previous.code, score: previous.score });
   }
 }
 
-export function getMultipleResponseCodeMetadata(code?: MultipleResponseCode | null) {
-  return code ? { ...code, isFromSchema: true } : undefined;
+export function getMultipleResponseCodeMetadata(
+  code: MultipleResponseCode | null | undefined,
+  categoryMatch?: SchemaValueDefinition['schemaMatch']
+) {
+  // An explicit choice describes the category even when whole answers are coded differently.
+  return code ?
+    { ...code, isFromSchema: true, schemaMatch: categoryMatch ?? code.schemaMatch } :
+    { schemaMatch: categoryMatch };
 }

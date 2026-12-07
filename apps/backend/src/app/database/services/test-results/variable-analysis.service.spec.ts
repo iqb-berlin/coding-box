@@ -110,11 +110,12 @@ describe('VariableAnalysisService', () => {
   });
 
   it.each([
-    ...[undefined, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].map(resultVersion => ({ resultVersion, analysisMode: undefined })),
+    ...[undefined, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(resultVersion => ({ resultVersion, analysisMode: undefined })),
     { resultVersion: 12, analysisMode: 'values' as const },
     { resultVersion: 13, analysisMode: 'values' as const },
     { resultVersion: 14, analysisMode: 'values' as const },
     { resultVersion: 15, analysisMode: 'values' as const },
+    { resultVersion: 16, analysisMode: 'values' as const },
     { resultVersion: 11, analysisMode: 'codes' as const }
   ].flatMap(({ resultVersion, analysisMode }) => ([
     'getAnalysisResults', 'getAnalysisResultsPage', 'exportAnalysisResultsAsCsv', 'exportAnalysisResultsAsXlsx'
@@ -1414,7 +1415,9 @@ describe('VariableAnalysisService', () => {
     { resultVersion: 14, storage: 'inline' },
     { resultVersion: 14, storage: 'chunked' },
     { resultVersion: 15, storage: 'inline' },
-    { resultVersion: 15, storage: 'chunked' }
+    { resultVersion: 15, storage: 'chunked' },
+    { resultVersion: 16, storage: 'inline' },
+    { resultVersion: 16, storage: 'chunked' }
   ])('opens and exports $storage code results from version $resultVersion', async ({ resultVersion, storage }) => {
     const result = {
       total: 1,

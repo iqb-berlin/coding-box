@@ -12,13 +12,18 @@ die Auswertungsgrundlage gewählt:
   Dabei wird die Regel auf den Antwortwert angewendet; eine bloße Übereinstimmung
   zwischen Rohwert und Code-ID begründet keine Zuordnung. Nicht beobachtete,
   ausdrücklich hinterlegte Antwortalternativen können mit Anzahl 0 ergänzt werden.
-  Bei Mehrfachantworten erscheinen die einzelnen Kategorien mit ihren Wert- und
-  Positionslabels. „Explizit im Schema“ kennzeichnet einen Auswahlwert, den eine
-  Regel ausdrücklich nennt. Code und Score erscheinen in einer Kategoriezeile nur,
-  wenn das Kodierschema allen vollständigen Antworten, die in dieser Zeile gezählt
-  werden, denselben Code und Punktwert zuordnet. Dabei bleibt ein Sondercode
+  Bei Mehrfachantworten zeigt jede Kategorie ihr Wert- oder Positionslabel.
+  Code und Score erscheinen nur, wenn alle zugehörigen vollständigen Antworten
+  denselben Schema-Code und Punktwert erhalten. Dabei bleibt ein Sondercode
   wie `INTENDED_INCOMPLETE` von der numerischen Code-ID `0` unterscheidbar.
-  Eine ergänzte Kategorie mit Anzahl 0 enthält keine solche Zuordnung.
+  Ergänzte Kategorien mit Anzahl 0 haben weder Code noch Score.
+
+  Nennt eine Regel den Auswahlwert ausdrücklich, hat „Explizit im Schema“
+  Vorrang. Für andere Werte erscheint neben einem eindeutigen Code die
+  Kennzeichnung „Restkategorie“ oder „Schema-Regel“, wenn die Zuordnung bei
+  allen Antworten auf dieselbe Weise zustande kam. Bei gemischter Zuordnung
+  bleiben Code und Score sichtbar, die Kennzeichnung entfällt.
+
   Bei numerischen Mehrfachantworten fasst die Analyse gleichwertige Schreibweisen
   eines im Schema numerisch verglichenen Wertes zusammen. Beispielsweise zählen
   `1`, `1,0` und `1.00` pro Antwort zusammen höchstens einmal. Ausdrücklich als
@@ -181,8 +186,10 @@ Berechnungsversion 15 unterscheidet Sondercodes und numerische Codes bei
 Mehrfachantworten und fasst gleichwertige numerische Schreibweisen zusammen.
 Berechnungsversion 16 korrigiert die Gruppierung bei Leerzeichen, einzeln
 gespeicherten Zahlen und Exponentialschreibweise.
-Vorhandene Antwortwertanalysen bis einschließlich Version 15 müssen neu berechnet werden.
-Ergebnisse für vergebene Codes aus den Versionen 12 bis 15 lassen sich bis zum
+Berechnungsversion 17 kennzeichnet eindeutige Regeltreffer und Restkategorien
+auch bei Mehrfachantworten.
+Vorhandene Antwortwertanalysen bis einschließlich Version 16 müssen neu berechnet werden.
+Ergebnisse für vergebene Codes aus den Versionen 12 bis 16 lassen sich bis zum
 Cache-Ablauf öffnen und exportieren.
 
 Codeanalysen gruppieren intern nach einem Schlüssel aus Kodierstatus und Code.
