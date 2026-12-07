@@ -47,6 +47,8 @@
   <include file="coding-box.changelog-833-ownership.sql"/>
   <include file="coding-box.changelog-testcenter-import-runs.sql"/>
   <include file="coding-box.changelog-827-user-profile-names.sql"/>
+  <!-- Stop before orphan cleanup can delete persons without a workspace. -->
+  <include file="coding-box.changelog-1163-required-columns.sql"/>
   <include file="coding-box.changelog-workspace-deletion.sql"/>
   <include file="coding-box.changelog-965-geogebra-existence.sql"/>
   <include file="coding-box.changelog-chunk-state-identity.sql"/>

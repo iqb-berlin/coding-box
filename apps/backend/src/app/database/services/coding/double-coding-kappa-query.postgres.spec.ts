@@ -102,11 +102,14 @@ describePostgres('Kappa SQL filters against PostgreSQL and the complete Liquibas
       ignoredBooklets: ['ignored_booklet.xml'],
       ignoredTestlets: [{ bookletId: 'booklet', testletId: 'hidden' }]
     }, workspaceId]);
+    const data = '<Booklet><Testlet id="hidden"><Unit id="TESTLET_UNIT"/></Testlet></Booklet>';
     await fixture.insert('file_upload', {
+      filename: 'booklet.xml',
+      file_size: Buffer.byteLength(data),
       workspace_id: workspaceId,
       file_id: 'BOOKLET',
       file_type: 'Booklet',
-      data: '<Booklet><Testlet id="hidden"><Unit id="TESTLET_UNIT"/></Testlet></Booklet>'
+      data
     });
     duplicateResponse = await fixture.response(workspaceId, 'PAGE', 'VAR', 'paging');
     // 6,001 physical duplicates, doubled by duplicate assignments, span several batches.

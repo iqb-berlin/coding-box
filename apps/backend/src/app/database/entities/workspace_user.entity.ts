@@ -21,9 +21,11 @@ class WorkspaceUser {
   userId!: number;
 
   @Column({
-    name: 'access_level'
+    name: 'access_level',
+    type: 'integer',
+    nullable: true
   })
-  accessLevel!: number;
+  accessLevel!: number | null;
 
   @Column({
     name: 'can_code',

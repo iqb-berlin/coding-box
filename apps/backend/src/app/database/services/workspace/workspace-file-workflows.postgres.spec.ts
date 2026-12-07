@@ -210,6 +210,23 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     expect(await countFiles(workspace)).toBe(1);
   });
 
+  it('stores generated booklets and test takers with complete metadata and database timestamps', async () => {
+    const { workspace } = await fixture();
+    await files.uploadTestFiles(workspace, [input('unit.xml', unitXml(), 'text/xml')], false);
+    await expect(files.createDummyTestTakerFile(workspace)).resolves.toBe(true);
+    const generated = await db.getRepository(FileUpload).findBy({ workspace_id: workspace });
+    for (const [type, id] of [['Booklet', 'AUTO-GENERATED-BOOKLET'], ['TestTakers', 'AUTO-GENERATED-TESTTAKERS']]) {
+      const file = generated.find(row => row.file_id === id);
+      expect(file).toMatchObject({
+        filename: `${id.toLowerCase()}.xml`,
+        file_type: type,
+        created_at: expect.any(Date),
+        data: expect.stringContaining(`<${type}>`)
+      });
+      expect(file!.file_size).toBe(Buffer.byteLength(file!.data));
+    }
+  });
+
   it('persists VOCS changes, reports conflicts and scopes selective overwrites and freshness', async () => {
     const { workspace, unit } = await fixture();
     await files.uploadTestFiles(workspace, [input('unit.xml', unitXml(), 'text/xml')], false);

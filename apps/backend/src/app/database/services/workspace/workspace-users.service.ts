@@ -7,7 +7,6 @@ import User from '../../entities/user.entity';
 import Workspace from '../../entities/workspace.entity';
 import { JournalService } from '../shared/journal.service';
 import { WorkspaceFullDto } from '../../../../../../../api-dto/workspaces/workspace-full-dto';
-import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/workspace-settings-dto';
 import {
   assertStudyManagersRemain,
   DEFAULT_WORKSPACE_USER_ACCESS,
@@ -54,7 +53,7 @@ export class WorkspaceUsersService {
     return workspaces.map(workspace => ({
       id: workspace.id,
       name: workspace.name,
-      settings: workspace.settings as WorkspaceSettingsDto
+      settings: workspace.settings ?? {}
     }));
   }
 
@@ -70,7 +69,7 @@ export class WorkspaceUsersService {
       const userIdSet = new Set(userIds);
       const entries = userIds.map(userId => {
         const existingEntry = existingByUserId.get(userId);
-        if (existingEntry && existingEntry.accessLevel > 0) {
+        if (existingEntry?.accessLevel != null && existingEntry.accessLevel > 0) {
           return {
             userId,
             workspaceId: workspaceId,

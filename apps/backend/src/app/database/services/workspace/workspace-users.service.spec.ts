@@ -70,6 +70,14 @@ describe('WorkspaceUsersService', () => {
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; error: jest.Mock } }).logger, 'error').mockImplementation(jest.fn());
   });
 
+  it('returns empty settings in the workspace list for a legacy workspace', async () => {
+    usersRepository.findOne.mockResolvedValue({ id: 11 });
+    workspaceUsersRepository.find.mockResolvedValue([{ workspaceId: 3, accessLevel: 1 }]);
+    workspacesRepository.find.mockResolvedValue([{ id: 3, name: 'A', settings: null }]);
+
+    await expect(service.findAllUserWorkspaces('user')).resolves.toEqual([{ id: 3, name: 'A', settings: {} }]);
+  });
+
   it('finds coders by canCode rather than access level', async () => {
     workspaceUsersRepository.find.mockResolvedValue([
       {

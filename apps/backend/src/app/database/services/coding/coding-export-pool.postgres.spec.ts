@@ -36,11 +36,14 @@ describePostgres('Coding exports with one PostgreSQL connection', () => {
       const id = await fixture.response(workspaceId, 'UNIT', variable, variable);
       await fixture.db.getRepository(ResponseEntity).update(id, { status_v1: CODING_INCOMPLETE_STATUS, code_v1: 1 });
     }
+    const data = JSON.stringify({ variableCodings: variables.map((id, index) => ({ id, page: String(index + 3) })) });
     await fixture.insert('file_upload', {
+      filename: 'unit.vocs',
+      file_size: Buffer.byteLength(data),
       workspace_id: workspaceId,
       file_type: 'Resource',
       file_id: 'UNIT.VOCS',
-      data: JSON.stringify({ variableCodings: variables.map((id, index) => ({ id, page: String(index + 3) })) })
+      data
     });
     db = await new DataSource({
       ...fixture.db.options,

@@ -45,7 +45,7 @@ export interface RecordAuditJournalEventInput {
 
 interface WorkspaceAccessState {
   userId: number;
-  accessLevel: number;
+  accessLevel: number | null;
   canCode?: boolean;
 }
 

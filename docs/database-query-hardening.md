@@ -1,5 +1,6 @@
 # PostgreSQL-Diagnose und Schemaabsicherung
 
+Die [Prüfung der Nullbarkeit](database-nullability.md) beschreibt die Vorabprüfung für Bestandsinstallationen, die 15 Pflichtfelder und die drei optionalen Felder.
 
 ## Standardverhalten und optionale Zeitgrenzen
 
