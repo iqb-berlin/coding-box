@@ -1516,7 +1516,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1237
+        "max-lines": 1224
       },
       "functions": {}
     },
