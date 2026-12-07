@@ -134,6 +134,42 @@ describe('VOCS preview without Zone.js', () => {
     cy.get('coding-box-scheme-editor-dialog pre.raw-json').should('not.exist');
   });
 
+  it('starts an API 4 iframe with VariableInfo 2.1 and keeps the newer edit for saving', () => {
+    const html = `<html lang="de"><body><script>
+window.addEventListener('message', ({ data }) => {
+  if (data.type !== 'vosStartCommand') return;
+  const variable = data.variables[0];
+  if (!data.sessionId || data.schemerConfig || data.codingSchemeType !== 'iqb@3.0' ||
+      variable?.id !== 'answer' || variable.type !== 'NO_VALUE' || variable.format !== 'TEXT_SELECTION' ||
+      'page' in variable) return;
+  document.body.textContent = 'API 4 bereit';
+  const change = (timeStamp, version) => window.parent.postMessage({
+    type: 'vosSchemeChangedNotification', sessionId: data.sessionId, timeStamp,
+    codingScheme: JSON.stringify({ variableCodings: [], version }), codingSchemeType: 'iqb@' + version
+  }, '*');
+  change('2026-11-01T12:00:01Z', '3.5');
+  change('2026-11-01T12:00:00Z', '2.0');
+});
+window.parent.postMessage({
+  type: 'vosReadyNotification', metadata: JSON.stringify({ specVersion: '4.0', metadataVersion: '3.1' })
+}, '*');
+</script></body></html>`;
+    cy.intercept('GET', '**/api/admin/workspace/5/files/variable-info/DLB004.vocs', {
+      body: [{ id: 'answer', type: 'no-value', format: 'text-selection', page: '1' }]
+    });
+    cy.intercept('GET', '**/api/admin/workspace/5/files/25/download', {
+      body: { filename: 'schemer.html', base64Data: btoa(html), mimeType: 'text/html' }
+    }).as('schemerDownload');
+    cy.intercept('POST', '**/api/admin/workspace/5/upload?*', {
+      body: { total: 1, uploaded: 1, failed: 0, conflicts: [], issues: [] }
+    }).as('saveApi4');
+    openPreview();
+    getSchemerBody('API 4 bereit');
+    cy.contains('coding-box-scheme-editor-dialog button', 'Speichern').should('be.enabled').click();
+    cy.wait('@saveApi4').its('request.body').should('contain', '"version":"3.5"');
+    cy.get('coding-box-scheme-editor-dialog').should('not.exist');
+  });
+
   it('without a reference selects the highest stable version even with a renamed beta', () => {
     schemerReference = undefined;
     openPreview();

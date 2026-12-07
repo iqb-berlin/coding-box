@@ -1,34 +1,44 @@
 import { VariableInfo } from '@iqbspecs/variable-info/variable-info.interface';
-import { SchemerConfig } from './schemer-config.interface';
+import type { VariableInfoInput, VariableInfoV2 } from '@iqb/responses/variable-info';
+import type { SchemerConfig } from './schemer-config.interface';
+import type { SchemerReadyMessage, SchemerSessionMessage } from '../../../core/services/post-message-types';
 
-export interface VosReadyNotification {
-  type: 'vosReadyNotification';
-}
+// Unit XML can supply a pipe-separated list, returned by the file API as strings.
+export type SchemeVariable = Omit<VariableInfoInput, 'values'> & {
+  values?: VariableInfoInput['values'] | readonly string[];
+};
 
-export interface VosStartCommand {
+// Older modules may omit metadata or send the object instead of serialized JSON.
+export type VosReadyNotification = SchemerReadyMessage;
+
+export type SchemerVariableV4 = Pick<VariableInfoV2, 'id' | 'type'> &
+Partial<Omit<VariableInfoV2, 'id' | 'type' | 'values'>> & {
+  values?: { value: string | number | boolean; label?: string }[];
+};
+
+interface StartCommand extends SchemerSessionMessage {
   type: 'vosStartCommand';
-  sessionId: string;
-  schemerConfig: SchemerConfig;
   codingScheme: string;
   codingSchemeType: string;
-  variables?: VariableInfo[];
 }
 
-export interface VosSchemeChangedNotification {
+export type VosStartCommand = StartCommand & (
+  { schemerConfig: SchemerConfig; variables: VariableInfo[] } |
+  { schemerConfig?: never; variables: SchemerVariableV4[] }
+);
+
+export interface VosSchemeChangedNotification extends SchemerSessionMessage {
   type: 'vosSchemeChangedNotification';
-  sessionId: string;
-  codingScheme: string;
-  codingSchemeType: string;
+  // Required for API 4, optional for legacy notifications.
+  timeStamp?: string;
 }
 
-export interface VosGetSchemeRequest {
+export interface VosGetSchemeRequest extends SchemerSessionMessage {
   type: 'vosGetSchemeRequest';
-  sessionId: string;
 }
 
-export interface VosReadNotification {
+export interface VosReadNotification extends SchemerSessionMessage {
   type: 'vosReadNotification';
-  sessionId: string;
   message?: string;
 }
 

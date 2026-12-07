@@ -1141,17 +1141,13 @@
     },
     "apps/backend/src/app/database/services/workspace/workspace-file-metadata.service.ts": {
       "file": {
-        "max-lines": 1368
+        "max-lines": 1266
       },
       "functions": {
         "class WorkspaceFileMetadataService#1/method getUnitVariableDetails#1": {
           "complexity": 96,
           "max-depth": 8,
           "max-lines-per-function": 397
-        },
-        "class WorkspaceFileMetadataService#1/method getVariableInfoForScheme#1": {
-          "complexity": 21,
-          "max-depth": 6
         },
         "class WorkspaceFileMetadataService#1/method refreshUnitVariableCacheInternal#1": {
           "complexity": 94,

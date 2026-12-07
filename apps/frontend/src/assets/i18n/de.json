@@ -4188,7 +4188,9 @@
       "reset": "Reset"
     },
     "unit-schemer": {
-      "title": "Unit Schemer"
+      "title": "Unit Schemer",
+      "invalid-time": "Eine Änderung wurde nicht übernommen, weil der Schemer keinen gültigen Zeitstempel gesendet hat.",
+      "invalid-variables": "Der Schemer konnte nicht starten. Bitte prüfen Sie Kennung, Typ und Format der Basisvariablen."
     },
     "test-person-coding": {
       "group-summary": "{{groupName}} ({{testPersonCount}} Testpersonen, {{responsesToCode}} Antworten)",

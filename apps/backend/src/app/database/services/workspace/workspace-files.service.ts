@@ -194,7 +194,7 @@ export class WorkspaceFilesService {
     schemeFileId: string,
     manager?: EntityManager
   ): Promise<VariableInfo[]> {
-    return this.fileMetadata.getVariableInfoForScheme(workspaceId, schemeFileId, manager);
+    return this.fileMetadata.getVariableInfoForScheme(workspaceId, schemeFileId, manager, 'schemer');
   }
 
   async downloadWorkspaceFilesAsZip(
