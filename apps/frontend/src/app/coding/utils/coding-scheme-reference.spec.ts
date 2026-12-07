@@ -72,6 +72,16 @@ describe('coding scheme references', () => {
     expect(selectSchemerFile([stable, beta], 'iqb-schemer@2.9.0')).toBeUndefined();
   });
 
+  it('matches a numeric module-name suffix separately from a renamed prerelease version', () => {
+    const file = {
+      id: 7, filename: 'renamed.html', file_id: 'IQB-SCHEMER-2-2.10.0', schemerVersion: '2.10.0-dev.0'
+    };
+    expect(selectSchemerFile([file], 'iqb-schemer-2@2.10.0-dev.0')).toBe(file);
+    expect(selectSchemerFile([file], 'iqb-schemer-2-2.10.0-dev.0')).toBe(file);
+    expect(selectSchemerFile([file], 'iqb-schemer-2@2.10.0')).toBeUndefined();
+    expect(selectSchemerFile([file], 'iqb-schemer@2.10.0-dev.0')).toBeUndefined();
+  });
+
   it('matches the normalized patch for older Schemer metadata with only a major and minor', () => {
     const old = {
       id: 1, filename: 'iqb-schemer@2.2.html', file_id: 'IQB-SCHEMER-2.2.0', schemerVersion: '2.2'

@@ -57,7 +57,9 @@ export function readVocsFormat(content: string): VocsFormat {
 }
 
 function parseSchemerId(value: string) {
+  // A normalized upload key ends in a three-part release. Digits before it belong to the module ID.
   const match = value.trim().replace(/\.html$/i, '')
+    .replace(/^([a-z][a-z0-9_-]*)-(\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/i, '$1@$2')
     .match(/^(.+?)[@-](\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([\w.-]+))?(?:\+[\w.-]+)?$/);
   if (!match) return null;
   return {

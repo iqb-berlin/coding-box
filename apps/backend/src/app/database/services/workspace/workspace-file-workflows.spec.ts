@@ -209,6 +209,37 @@ describe('workspace file workflow boundaries', () => {
     }), ['file_id', 'workspace_id']);
   });
 
+  it.each(['text/html', 'application/octet-stream'])('uploads renamed metadata 3.1 Schemers with %s', async mime => {
+    const f = fixture();
+    const metadata = {
+      id: 'iqb-schemer', type: 'SCHEMER', version: '2.10.0-dev.0', specVersion: '4.0', metadataVersion: '3.1'
+    };
+    const content = `<script type="application/ld+json" id="meta_data">${JSON.stringify(metadata)}</script>`;
+    const html = file('renamed.html', content, mime);
+    f.lockedFiles.findOne.mockResolvedValue({ data: 'old' });
+    const conflict = await f.service.uploadTestFiles(7, [html], false);
+    expect(conflict.conflicts).toEqual([{ fileId: 'IQB-SCHEMER-2.10.0', filename: 'renamed.html', fileType: 'Schemer' }]);
+    await f.service.uploadTestFiles(7, [html], true, ['RENAMED.HTML']);
+    expect(f.lockedFiles.upsert).not.toHaveBeenCalled();
+    const result = await f.service.uploadTestFiles(7, [html], true, ['IQB-SCHEMER-2.10.0']);
+    expect(result.uploaded).toBe(1);
+    expect(f.lockedFiles.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      file_id: 'IQB-SCHEMER-2.10.0', file_type: 'Schemer', structured_data: { metadata }, data: content
+    }), ['file_id', 'workspace_id']);
+  });
+
+  it('reports a Schemer write failure without retrying under the filename', async () => {
+    const f = fixture();
+    const html = file('renamed.html',
+      '<script type="application/ld+json">{"type":"SCHEMER","id":"iqb-schemer","version":"2.10.0"}</script>',
+      'text/html');
+    f.lockedFiles.upsert.mockRejectedValueOnce(new Error('write failed'));
+    const result = await f.service.uploadTestFiles(7, [html], false);
+    expect(result.uploaded).toBe(0);
+    expect(result.failedFiles).toEqual([expect.objectContaining({ filename: 'renamed.html' })]);
+    expect(f.lockedFiles.upsert).toHaveBeenCalledTimes(1);
+  });
+
   it('retains the generic HTML fallback when normal persistence fails', async () => {
     const f = fixture();
     f.ordinaryFiles.findOne.mockResolvedValue(null);
