@@ -43,13 +43,35 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it('copies megabyte-sized booklet JSON in small person batches, including the final partial batch', async () => {
+    await source.query(`UPDATE persons SET booklets = jsonb_build_object('payload', repeat('x', 1048576))
+      WHERE id IN (SELECT id FROM persons WHERE workspace_id = $1 ORDER BY id LIMIT 35)`, [workspaceId]);
+    const file = join(directory, 'large-booklets.sqlite');
+    const batches: number[] = [];
+    await new DatabaseExportService(source).exportWorkspaceToSqliteFile(file, workspaceId, (_progress, message) => {
+      const match = /^Tabelle persons: (\d+)\//.exec(message);
+      if (match) batches.push(Number(match[1]));
+    });
+    expect(batches[batches.length - 1]).toBe(2500);
+    expect(batches.every((end, i) => end - (batches[i - 1] || 0) <= 16)).toBe(true);
+    const sqlite = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect(sqlite.prepare("SELECT COUNT(*) AS n FROM persons WHERE length(json_extract(booklets, '$.payload')) = 1048576")
+        .get()).toEqual({ n: 35 });
+    } finally {
+      sqlite.close();
+    }
+  }, 60000);
+
   it.each(['system', 'workspace'])('writes the original rows and later tables for %s', async scope => {
     const expected = await source.query('SELECT id, login FROM persons WHERE workspace_id = $1 ORDER BY id', [workspaceId]);
     const file = join(directory, 'snapshot.sqlite');
     let changed = false;
-    const changeSource = async (_progress: number, message: string) => {
-      if (changed || !message.startsWith('Tabelle persons: 1000/')) return;
-      // A separate connection commits after the first batch and before the next one.
+    const percentages: number[] = [];
+    const changeSource = async (progress: number, message: string) => {
+      percentages.push(progress);
+      if (changed || !message.startsWith('Tabelle persons: ')) return;
+      // Commit while some rows are buffered and others still need to be fetched.
       await source.transaction(async writer => {
         await writer.query('DELETE FROM persons WHERE id = $1', [expected[0].id]);
         await writer.query("UPDATE persons SET login = 'updated' WHERE id = $1", [expected[2499].id]);
@@ -64,6 +86,8 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
     else await service.exportWorkspaceToSqliteFile(file, workspaceId, changeSource);
 
     expect(changed).toBe(true);
+    expect(percentages).toEqual([...percentages].sort((a, b) => a - b));
+    expect(percentages[percentages.length - 1]).toBe(100);
     const sqlite = new DatabaseSync(file, { readOnly: true });
     try {
       expect(sqlite.prepare('PRAGMA integrity_check').all()).toEqual([{ integrity_check: 'ok' }]);
