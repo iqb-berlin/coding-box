@@ -108,19 +108,26 @@ describe('Itemdatensatz-Export', () => {
     cy.get('[data-cy="start-export"]').click();
 
     cy.wait('@startExport');
-    cy.get('coding-box-export-toast').should('contain.text', 'Itemdatensatz');
-    // Electron's native Enter dispatch omits button activation; use Space for the nested button.
-    cy.get('coding-box-export-toast .collapse-btn').focus().should('have.focus');
+    cy.viewport(568, 320);
+    cy.get('coding-box-export-toast .toast-header').as('toggle')
+      .should('have.attr', 'aria-expanded', 'false');
+    cy.get('.router-panel').invoke('height').should('be.greaterThan', 60).as('availableHeight', { type: 'static' });
+    cy.get('[data-cy="start-export"]').scrollIntoView().should('be.visible');
+    cy.get('@toggle').focus();
     cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('coding-box-export-toast .toast-content').should('be.visible').and('contain.text', 'Itemdatensatz');
+    cy.get('@availableHeight').then(height => {
+      cy.get('.router-panel').invoke('height').should('equal', height);
+    });
+    cy.get('@toggle').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.ESC);
     cy.get('coding-box-export-toast .toast-content').should('not.exist');
-    cy.get('coding-box-export-toast .collapse-btn').should('have.focus');
+    cy.get('@toggle').should('have.focus');
     cy.press(Cypress.Keyboard.Keys.SPACE);
     cy.get('coding-box-export-toast .toast-content').should('be.visible');
-    cy.get('coding-box-export-toast .toast-header').focus().should('have.focus');
-    cy.press(Cypress.Keyboard.Keys.ENTER);
-    cy.get('coding-box-export-toast .toast-content').should('not.exist');
-    cy.press(Cypress.Keyboard.Keys.ENTER);
-    cy.get('coding-box-export-toast .toast-content').should('be.visible');
+    cy.get('[data-cy="start-export"]').focus();
+    cy.get('@toggle').should('have.attr', 'aria-expanded', 'false');
+    cy.get('[data-cy="start-export"]').should('have.focus').and('be.visible');
   });
 
   it('explains genuine mapping errors and blocks the export', () => {
@@ -402,6 +409,7 @@ describe('Itemdatensatz-Export', () => {
     cy.get('[data-cy="start-export"]').click();
     cy.wait('@startIncompleteExport');
     cy.wait('@incompleteJobStatus');
+    cy.get('coding-box-export-toast .toast-header').click();
     cy.get('coding-box-export-toast')
       .should('contain.text', 'Itemdatensatz nicht vollständig exportierbar')
       .and('contain.text', '26 Zellen konnten nicht sicher aufgelöst werden');

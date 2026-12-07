@@ -1,0 +1,64 @@
+<mat-expansion-panel class="history" (opened)="refresh()">
+  <mat-expansion-panel-header data-cy="toggle-saved-diagnostics">
+    <mat-panel-title>{{ 'ws-admin.diagnostics-history.title' | translate }}</mat-panel-title>
+  </mat-expansion-panel-header>
+  <p>{{ 'ws-admin.diagnostics-history.description' | translate }}</p>
+  <button mat-stroked-button data-cy="load-saved-diagnostics" [disabled]="loading()" (click)="refresh()">
+    {{ 'ws-admin.diagnostics-history.refresh' | translate }}
+  </button>
+  @if (loading()) {
+    <p role="status">{{ 'ws-admin.diagnostics-history.loading' | translate }}</p>
+  }
+  @if (failed()) {
+    <p role="alert">{{ 'ws-admin.diagnostics-history.failed' | translate }}</p>
+  } @else if (loaded() && !loading() && entries().length === 0) {
+    <p role="status">{{ 'ws-admin.diagnostics-history.empty' | translate }}</p>
+  }
+  @if (entries().length) {
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">{{ 'ws-admin.diagnostics-history.date' | translate }}</th>
+          <th scope="col">{{ 'ws-admin.export-options.results-version' | translate }}</th>
+          <th scope="col">{{ 'ws-admin.export-options.matrix-value' | translate }}</th>
+          <th scope="col">{{ 'ws-admin.diagnostics-history.cells' | translate }}</th>
+          <th scope="col">{{ 'ws-admin.diagnostics-history.actions' | translate }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (entry of entries().slice(pageIndex() * 10, (pageIndex() + 1) * 10); track entry.archiveId) {
+          @let date = entry.createdAt | date:'dd.MM.yyyy HH:mm:ss';
+          <tr>
+            <th scope="row">{{ date }}</th>
+            <td>
+              <span class="mobile-label" aria-hidden="true">{{ 'ws-admin.export-options.results-version' | translate }}</span>
+              {{ entry.version }}
+            </td>
+            <td>
+              <span class="mobile-label" aria-hidden="true">{{ 'ws-admin.export-options.matrix-value' | translate }}</span>
+              {{ (entry.matrixValue === 'score' ? 'ws-admin.export-options.matrix-value-score' : 'ws-admin.export-options.matrix-value-code') | translate }}
+            </td>
+            <td>
+              <span class="mobile-label" aria-hidden="true">{{ 'ws-admin.diagnostics-history.cells' | translate }}</span>
+              {{ entry.total }}
+            </td>
+            <td class="actions">
+              <button mat-button color="primary" data-cy="open-saved-diagnostics" (click)="open(entry)"
+                [attr.aria-label]="'ws-admin.diagnostics-history.open-label' | translate: { date }">
+                {{ 'ws-admin.diagnostics-history.open' | translate }}
+              </button>
+              <button mat-button color="primary" data-cy="download-saved-diagnostics" (click)="download(entry)"
+                [attr.aria-label]="'ws-admin.diagnostics-history.download-label' | translate: { date }">
+                {{ 'ws-admin.diagnostics-history.download' | translate }}
+              </button>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  }
+  @if (entries().length > 10) {
+    <mat-paginator [length]="entries().length" [pageSize]="10" [pageIndex]="pageIndex()"
+      (page)="pageIndex.set($event.pageIndex)" />
+  }
+</mat-expansion-panel>

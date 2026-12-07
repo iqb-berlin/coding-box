@@ -5,6 +5,7 @@ import { DatePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
+import { MatExpansionModule } from '@angular/material/expansion';
 import { MatPaginatorModule } from '@angular/material/paginator';
 import { TranslateModule } from '@ngx-translate/core';
 import type { ItemMatrixDiagnosticsArchiveEntryDto } from '../../../../../../../api-dto/coding/export-request.dto';
@@ -16,40 +17,9 @@ import { ItemMatrixDiagnosticsDialogComponent } from '../../../components/export
   selector: 'coding-box-item-matrix-diagnostics-history',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DatePipe, MatButtonModule, MatPaginatorModule, TranslateModule],
-  template: `
-    <section aria-labelledby="diagnostics-history-title">
-      <h3 id="diagnostics-history-title">{{ 'ws-admin.diagnostics-history.title' | translate }}</h3>
-      <p>{{ 'ws-admin.diagnostics-history.description' | translate }}</p>
-      <button mat-stroked-button data-cy="load-saved-diagnostics" [disabled]="loading()" (click)="refresh()">
-        {{ 'ws-admin.diagnostics-history.refresh' | translate }}
-      </button>
-      @if (failed()) {
-        <p role="alert">{{ 'ws-admin.diagnostics-history.failed' | translate }}</p>
-      }
-      @if (loaded() && entries().length === 0) {
-        <p>{{ 'ws-admin.diagnostics-history.empty' | translate }}</p>
-      }
-      <ul>
-        @for (entry of entries().slice(pageIndex() * 10, (pageIndex() + 1) * 10); track entry.archiveId) {
-          <li>
-            <span>{{ entry.createdAt | date:'dd.MM.yyyy HH:mm:ss' }} · {{ entry.version }} · {{ entry.matrixValue }} ·
-              {{ 'ws-admin.diagnostics-history.cells' | translate: { count: entry.total } }}</span>
-            <button mat-button data-cy="open-saved-diagnostics" (click)="open(entry)">
-              {{ 'ws-admin.diagnostics-history.open' | translate }}
-            </button>
-            <button mat-button data-cy="download-saved-diagnostics" (click)="download(entry)">
-              {{ 'export-toast.item-matrix-diagnostics.download-full' | translate }}
-            </button>
-          </li>
-        }
-      </ul>
-      @if (entries().length > 10) {
-        <mat-paginator [length]="entries().length" [pageSize]="10" [pageIndex]="pageIndex()"
-          (page)="pageIndex.set($event.pageIndex)" />
-      }
-    </section>
-  `
+  imports: [DatePipe, MatButtonModule, MatExpansionModule, MatPaginatorModule, TranslateModule],
+  templateUrl: './item-matrix-diagnostics-history.component.html',
+  styleUrl: './item-matrix-diagnostics-history.component.scss'
 })
 export class ItemMatrixDiagnosticsHistoryComponent {
   private readonly app = inject(AppService);

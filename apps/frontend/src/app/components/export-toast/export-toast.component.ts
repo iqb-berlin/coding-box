@@ -1,9 +1,8 @@
 import {
-  Component, DestroyRef, inject, signal,
+  Component, DestroyRef, inject, linkedSignal,
   computed, ChangeDetectionStrategy
 } from '@angular/core';
 
-import { MatCardModule } from '@angular/material/card';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
@@ -13,7 +12,6 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { take } from 'rxjs/operators';
-import { activateOnKeyboard } from '../../shared/utils/keyboard-activation.util';
 import {
   ExportJob,
   ExportJobService
@@ -33,7 +31,6 @@ import { ItemMatrixDiagnosticsDialogComponent } from './item-matrix-diagnostics-
   selector: 'coding-box-export-toast',
   standalone: true,
   imports: [
-    MatCardModule,
     MatButtonModule,
     MatIconModule,
     MatProgressBarModule,
@@ -46,8 +43,6 @@ import { ItemMatrixDiagnosticsDialogComponent } from './item-matrix-diagnostics-
   styleUrls: ['./export-toast.component.scss']
 })
 export class ExportToastComponent {
-  protected readonly onActionKeydown = activateOnKeyboard;
-
   private exportJobService = inject(ExportJobService);
   private translateService = inject(TranslateService);
   private dialog = inject(MatDialog);
@@ -67,9 +62,12 @@ export class ExportToastComponent {
   };
 
   readonly jobs = toSignal(this.exportJobService.jobs$, { requireSync: true });
-  readonly isCollapsed = signal(false);
-
   readonly hasJobs = computed<boolean>(() => this.jobs().length > 0);
+
+  readonly isCollapsed = linkedSignal({
+    source: this.hasJobs,
+    computation: () => true
+  });
 
   readonly activeJobCount = computed<number>(() => this.jobs().filter(
     j => j.status === 'waiting' ||
@@ -81,8 +79,22 @@ export class ExportToastComponent {
 
   readonly failedJobCount = computed<number>(() => this.jobs().filter(j => j.status === 'failed').length);
 
+  protected readonly statusCounts = computed(() => [
+    { label: 'export-toast.running', icon: 'schedule', count: this.activeJobCount() },
+    { label: 'export-toast.completed', icon: 'check_circle', count: this.completedJobCount() },
+    { label: 'export-toast.failed', icon: 'error', count: this.failedJobCount() },
+    { label: 'export-toast.cancelled', icon: 'cancel', count: this.jobs().filter(job => job.status === 'cancelled').length }
+  ].filter(status => status.count > 0));
+
   toggleCollapse(): void {
     this.isCollapsed.set(!this.isCollapsed());
+  }
+
+  protected closeOutside(target: EventTarget | null, panel: HTMLElement): void {
+    // Keep the job available when returning from its Material dialogs.
+    if (target instanceof Element && !panel.contains(target) && !target.closest('.cdk-overlay-container')) {
+      this.isCollapsed.set(true);
+    }
   }
 
   getStatusIcon(status: ExportJob['status']): string {

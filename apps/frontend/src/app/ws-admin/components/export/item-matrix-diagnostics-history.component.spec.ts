@@ -1,10 +1,10 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
-import { TranslateModule } from '@ngx-translate/core';
 import {
   BehaviorSubject, of, Subject, throwError
 } from 'rxjs';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { ItemMatrixDiagnosticsHistoryComponent } from './item-matrix-diagnostics-history.component';
 import { AppService } from '../../../core/services/app.service';
 import { ExportJobService } from '../../../shared/services/file/export-job.service';
@@ -35,7 +35,7 @@ describe('saved item matrix diagnoses', () => {
     backend.listArchivedItemMatrixDiagnostics.mockReturnValue(of([entry]));
     backend.getArchivedItemMatrixDiagnostics.mockReturnValue(of({ total: 5480, sampleLimit: 20, groups: [] }));
     await TestBed.configureTestingModule({
-      imports: [ItemMatrixDiagnosticsHistoryComponent, TranslateModule.forRoot()],
+      imports: [ItemMatrixDiagnosticsHistoryComponent, GermanTranslationsTestingModule],
       providers: [provideZonelessChangeDetection(), { provide: AppService, useValue: app },
         { provide: ExportJobService, useValue: backend }, { provide: MatDialog, useValue: dialog }]
     }).compileComponents();
@@ -44,9 +44,11 @@ describe('saved item matrix diagnoses', () => {
   it('loads and opens persisted diagnoses without a job or status request', () => {
     const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
     fixture.detectChanges();
-    fixture.nativeElement.querySelector('[data-cy="load-saved-diagnostics"]').click();
+    expect(backend.listArchivedItemMatrixDiagnostics).not.toHaveBeenCalled();
+    fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]').click();
     fixture.detectChanges();
     expect(backend.listArchivedItemMatrixDiagnostics).toHaveBeenCalledWith(5);
+    expect(fixture.nativeElement.querySelector('tbody').textContent).toContain('Score');
     fixture.nativeElement.querySelector('[data-cy="open-saved-diagnostics"]').click();
     expect(backend.getArchivedItemMatrixDiagnostics).toHaveBeenCalledWith(5, 'saved-id');
     expect(dialog.open).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
@@ -58,7 +60,7 @@ describe('saved item matrix diagnoses', () => {
     const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
     backend.downloadArchivedItemMatrixDiagnostics.mockReturnValue(throwError(() => new Error('offline')));
     fixture.detectChanges();
-    fixture.nativeElement.querySelector('[data-cy="load-saved-diagnostics"]').click();
+    fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]').click();
     fixture.detectChanges();
     fixture.nativeElement.querySelector('[data-cy="download-saved-diagnostics"]').click();
     fixture.detectChanges();
@@ -71,7 +73,7 @@ describe('saved item matrix diagnoses', () => {
     backend.listArchivedItemMatrixDiagnostics.mockReturnValueOnce(pending);
     const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
     fixture.detectChanges();
-    fixture.nativeElement.querySelector('[data-cy="load-saved-diagnostics"]').click();
+    fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]').click();
     app.selectedWorkspaceId = 6;
     workspace$.next(6);
     pending.next([entry]);

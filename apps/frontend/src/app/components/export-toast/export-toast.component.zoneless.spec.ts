@@ -23,6 +23,7 @@ describe('Export job signals without Zone', () => {
     }).compileComponents();
     const fixture = TestBed.createComponent(ExportToastComponent);
     expect(fixture.componentInstance.jobs()).toEqual([job]);
+    fixture.componentInstance.toggleCollapse();
     fixture.autoDetectChanges();
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('mat-progress-bar').getAttribute('aria-valuenow')).toBe('25');
