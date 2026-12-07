@@ -103,8 +103,8 @@ Discovery-Konfiguration aus. Werte mit den Discovery-Metadaten des konkreten
 Providers vergleichen. `/auth/realms/...` ist nur bei einem tatsächlich so
 konfigurierten Provider-Kontextpfad korrekt. Die ausgelieferten Keycloak-22-
 Beispiele verwenden `/realms/coding-box` ohne zusätzliches `/auth` davor.
-`KEYCLOAK_*` betrifft verbleibende Hilfs-/Installationspfade und die ausdrücklich
-unterstützte Legacy-Migration; es ersetzt nicht die aktive `OIDC_*`-Konfiguration.
+Beim Upgrade die aktiven `OIDC_*`- und `OAUTH2_*`-Werte manuell setzen.
+Alte `KEYCLOAK_*`-Werte dienen dabei als Referenz.
 
 ### 2.2 Keycloak Setup
 
@@ -548,8 +548,7 @@ Weitere konkrete Protokollgrenzen des aktiven
 [KeycloakAuthService](../apps/backend/src/app/auth/service/keycloak-auth.service.ts)
 und [KeycloakJwksService](../apps/backend/src/app/auth/keycloak-jwks.service.ts)
 sind dort nicht registriert und werden vom aktiven Login-/Bearer-Pfad nicht
-aufgerufen. Dagegen sind Realm-/Client-Exporte, Theme, Installer und die begrenzte
-Legacy-Konfigurationsmigration bewusst Keycloak-spezifische Deploymentdetails.
+aufgerufen. Dagegen sind Realm-/Client-Exporte, Theme und Installer bewusst Keycloak-spezifische Deploymentdetails.
 Diese Dateien als Betreiber nicht auf Verdacht entfernen oder austauschen.
 
 Vor einer weiteren Provideranbindung einen eigenen Prüfumfang festlegen:
@@ -571,16 +570,12 @@ festlegen. HTTP-Beispiele gelten für das isolierte lokale Entwicklungsnetz.
 
 ## 7. Migrationsleitfaden
 
-Für bestehende Installationen gilt ausschließlich der
-[geprüfte Upgrade- und Restore-Pfad](auth-upgrade-and-restore.md).
-Er beschreibt zusammengehörige Anwendungs-/Provider-/Asset-Sicherungen, private
-Dateisicherungen, Legacy-Ergänzung, Abbruch bei Duplikaten/Teilkonfiguration und
-wiederholte Ausführung ohne Realm-Neuimport. Bei Queue-/Anwendungsversionswechseln
+Die [Anleitung für Upgrade und Rücknahme](auth-upgrade-and-restore.md)
+beschreibt die Sicherung und die manuelle OIDC-Umstellung vor dem Update.
+Das Skript prüft die Pflichtwerte und ersetzt bei Bedarf den Workspace-Schlüssel.
+Die Auswirkungen auf bestehende Tokens vorher einplanen. Bei Versionswechseln
 zusätzlich [Backend-Betriebsgrenzen](backend-hardening.md) beachten.
 
-Die Migration erhält eine vollständige Betreiberkonfiguration. Änderungen nur
-bei ausdrücklich unterstützter Legacy-Konfiguration bzw. fehlendem/unsicherem
-Workspace-Schlüssel; Auswirkungen auf bestehende Tokens vorher einplanen.
 Bei Fehlschlag bricht der Updater standardmäßig ab. Ein vollständiger Restore
 kann Provider-Sitzungen verlieren und ist kein globaler Tokenwiderruf.
 

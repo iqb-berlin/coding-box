@@ -74,19 +74,6 @@ ensure_secure_jwt_secret "${empty_secret_env}"
 replaced_empty_secret=$(sed -n 's/^JWT_SECRET=//p' "${empty_secret_env}")
 [[ "${replaced_empty_secret}" =~ ^[a-f0-9]{64}$ ]]
 
-legacy_oidc_env="${test_dir}/.env.legacy-oidc"
-printf 'KEYCLOAK_URL=https://keycloak.old.example.test/\n' >"${legacy_oidc_env}"
-ensure_oauth2_redirect_url "${legacy_oidc_env}" app.example.test
-grep -Fxq 'OAUTH2_REDIRECT_URL=//app.example.test/api/auth/callback' "${legacy_oidc_env}"
-ensure_oauth2_redirect_url "${legacy_oidc_env}" other.example.test
-[[ $(grep -c '^OAUTH2_REDIRECT_URL=' "${legacy_oidc_env}") -eq 1 ]]
-grep -Fxq 'OAUTH2_REDIRECT_URL=//app.example.test/api/auth/callback' "${legacy_oidc_env}"
-
-custom_oidc_env="${test_dir}/.env.custom-oidc"
-printf 'OAUTH2_REDIRECT_URL=//custom.example.test/coding/api/auth/callback\n' >"${custom_oidc_env}"
-ensure_oauth2_redirect_url "${custom_oidc_env}" app.example.test
-grep -Fxq 'OAUTH2_REDIRECT_URL=//custom.example.test/coding/api/auth/callback' "${custom_oidc_env}"
-
 migration_script="${repo_root}/scripts/migration/2.0.0.sh"
 
 # Exercise the migration entry point against files, rather than grep its source.
@@ -118,26 +105,43 @@ cmp "${test_dir}/external-before" "${test_dir}/external/.env.coding-box"
 (cd "${test_dir}/external"; bash "${migration_script}" </dev/null)
 cmp "${test_dir}/external-before" "${test_dir}/external/.env.coding-box"
 
+# The 1.17.4 template already has issuer and JWKS settings. Neither this
+# partial configuration nor a Keycloak-only file should be rewritten.
 cat >"${test_dir}/legacy/.env.coding-box" <<'EOF'
-SERVER_NAME=operator-app.example
-JWT_SECRET=operator-configured-secret
-KEYCLOAK_URL=https://operator-login.example/custom/auth/
-KEYCLOAK_REALM=research
-KEYCLOAK_CLIENT_ID=operator-client
-KEYCLOAK_CLIENT_SECRET='test-only-$literal-&-secret'
-OAUTH2_REDIRECT_URL=//operator-app.example/coding/api/auth/callback
+JWT_SECRET=random_string
+KEYCLOAK_URL=https://keycloak.${SERVER_NAME}/
+KEYCLOAK_REALM=coding-box
+KEYCLOAK_CLIENT_ID=coding-box
+KEYCLOAK_CLIENT_SECRET=
+SERVER_NAME=operator.example
+EOF
+for variant in keycloak-only partial-oidc; do
+  if [[ "$variant" == partial-oidc ]]; then
+    cat >>"${test_dir}/legacy/.env.coding-box" <<'EOF'
+OIDC_ISSUER=https://keycloak.operator.example/realms/coding-box
+OIDC_JWKS_URI=${OIDC_ISSUER}/protocol/openid-connect/certs
+EOF
+  fi
+  cp "${test_dir}/legacy/.env.coding-box" "${test_dir}/legacy-before"
+  if (cd "${test_dir}/legacy"; bash "${migration_script}" </dev/null) 2>"${test_dir}/error"; then exit 1; fi
+  grep -Fq 'auth-upgrade-and-restore.md' "${test_dir}/error"
+  cmp "${test_dir}/legacy-before" "${test_dir}/legacy/.env.coding-box"
+done
+
+# Complete the configuration manually for an existing public client.
+cat >>"${test_dir}/legacy/.env.coding-box" <<'EOF'
+OIDC_AUTHORIZATION_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/auth
+OIDC_TOKEN_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/token
+OIDC_USERINFO_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/userinfo
+OIDC_END_SESSION_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/logout
+OAUTH2_CLIENT_ID=coding-box
+OAUTH2_CLIENT_SECRET=
+OAUTH2_REDIRECT_URL=//operator.example/api/auth/callback
 EOF
 cp "${test_dir}/legacy/.env.coding-box" "${test_dir}/legacy-before"
 (cd "${test_dir}/legacy"; bash "${migration_script}" </dev/null)
-(
-  source "${test_dir}/legacy/.env.coding-box"
-  [[ "${OIDC_ISSUER}" == https://operator-login.example/custom/auth/realms/research ]]
-  [[ "${OIDC_TOKEN_ENDPOINT}" == "${OIDC_ISSUER}/protocol/openid-connect/token" ]]
-  [[ "${OAUTH2_CLIENT_ID}" == operator-client ]]
-  [[ "${OAUTH2_CLIENT_SECRET}" == 'test-only-$literal-&-secret' ]]
-  [[ "${OAUTH2_REDIRECT_URL}" == //operator-app.example/coding/api/auth/callback ]]
-  [[ "${JWT_SECRET}" == operator-configured-secret ]]
-)
+grep -Eq '^JWT_SECRET=[a-f0-9]{64}$' "${test_dir}/legacy/.env.coding-box"
+sed 's/^JWT_SECRET=.*/JWT_SECRET=random_string/' "${test_dir}/legacy/.env.coding-box" | cmp "${test_dir}/legacy-before" -
 backup_count=0
 for backup_dir in "${test_dir}/legacy"/.auth-upgrade-*; do
   [[ -d "${backup_dir}" ]]
@@ -153,14 +157,14 @@ cmp "${test_dir}/legacy-after" "${test_dir}/legacy/.env.coding-box"
 
 # Partial generic OIDC and duplicate settings require operator intervention.
 # In every failure case even a weak signing key must remain untouched.
-for invalid_case in duplicate partial invalid-endpoint missing-legacy missing-secret; do
+for invalid_case in duplicate partial invalid-endpoint missing-callback missing-secret; do
   mkdir "${test_dir}/${invalid_case}"
   cp "${test_dir}/external-before" "${test_dir}/${invalid_case}/.env.coding-box"
   case "${invalid_case}" in
     duplicate) printf '\n export OIDC_ISSUER=https://second.example\n' >>"${test_dir}/${invalid_case}/.env.coding-box" ;;
     partial) sed -i.bak '/^OIDC_JWKS_URI=/d' "${test_dir}/${invalid_case}/.env.coding-box" ;;
     invalid-endpoint) sed -i.bak 's|^OIDC_ISSUER=.*|OIDC_ISSUER=file:///invalid|' "${test_dir}/${invalid_case}/.env.coding-box" ;;
-    missing-legacy) printf 'JWT_SECRET=random_string\nSERVER_NAME=example.test\n' >"${test_dir}/${invalid_case}/.env.coding-box" ;;
+    missing-callback) sed -i.bak '/^OAUTH2_REDIRECT_URL=/d' "${test_dir}/${invalid_case}/.env.coding-box" ;;
     missing-secret) sed -i.bak '/^OAUTH2_CLIENT_SECRET=/d' "${test_dir}/${invalid_case}/.env.coding-box" ;;
   esac
   sed -i.bak 's|^JWT_SECRET=.*|JWT_SECRET=random_string|' "${test_dir}/${invalid_case}/.env.coding-box"
@@ -199,29 +203,6 @@ for exported_case in strong weak; do
   (cd "${test_dir}/exported-${exported_case}"; bash "${migration_script}" </dev/null)
   cmp "${test_dir}/exported-${exported_case}/after" "${test_dir}/exported-${exported_case}/.env.coding-box"
 done
-
-# Shipped legacy templates put KEYCLOAK_URL before SERVER_NAME.
-mkdir "${test_dir}/forward-reference"
-cat >"${test_dir}/forward-reference/.env.coding-box" <<'EOF'
-JWT_SECRET=operator-configured-secret
-KEYCLOAK_URL=https://keycloak.${SERVER_NAME}/custom/auth/
-KEYCLOAK_REALM=research
-KEYCLOAK_CLIENT_ID=operator-client
-KEYCLOAK_CLIENT_SECRET=
-SERVER_NAME=operator.example
-EOF
-(cd "${test_dir}/forward-reference"; bash "${migration_script}" </dev/null)
-(
-  # Inspect using the same dotenv/Bash semantics as the migration entry point.
-  set +u
-  source "${test_dir}/forward-reference/.env.coding-box"
-  [[ "${OIDC_ISSUER}" == https://keycloak.operator.example/custom/auth/realms/research ]]
-  [[ "${OAUTH2_REDIRECT_URL}" == //operator.example/api/auth/callback ]]
-  [[ -z "${OAUTH2_CLIENT_SECRET}" ]]
-)
-cp "${test_dir}/forward-reference/.env.coding-box" "${test_dir}/forward-after"
-(cd "${test_dir}/forward-reference"; bash "${migration_script}" </dev/null)
-cmp "${test_dir}/forward-after" "${test_dir}/forward-reference/.env.coding-box"
 
 mkdir "${test_dir}/symlink" "${test_dir}/concurrent"
 ln -s "${test_dir}/legacy-before" "${test_dir}/symlink/.env.coding-box"
