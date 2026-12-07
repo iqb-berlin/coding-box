@@ -36,12 +36,14 @@ describe('JobQueueService', () => {
   let queues: ReturnType<typeof createQueue>[];
   let validationTaskRepository: { find: jest.Mock };
   let service: JobQueueService;
+  let outcomeQuery: jest.Mock;
 
   beforeEach(() => {
     queues = Array.from({ length: 14 }, () => createQueue());
     validationTaskRepository = {
       find: jest.fn().mockResolvedValue([{ id: 7, workspace_id: 1 }])
     };
+    outcomeQuery = jest.fn().mockResolvedValue([{ job_id: 'job-1' }]);
     service = new JobQueueService(
       queues[0] as never,
       queues[1] as never,
@@ -58,8 +60,39 @@ describe('JobQueueService', () => {
       validationTaskRepository as never,
       queues[12] as never,
       queues[13] as never,
-      { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } as never
+      {
+        manager: { query: outcomeQuery },
+        transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] }))
+      } as never
     );
+  });
+
+  it('keeps a queued database export when its cancellation cannot be persisted', async () => {
+    const job = createJob({ requestedByUserId: 3, scope: 'workspace', workspaceId: 1 });
+    queues[11].getJob.mockResolvedValue(job);
+    outcomeQuery.mockRejectedValue(new Error('Database unavailable'));
+    await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(false);
+    expect(job.remove).not.toHaveBeenCalled();
+    expect(job.updateData).not.toHaveBeenCalled();
+  });
+
+  it('signals an export claimed between the state check and removal', async () => {
+    const job = createJob({ requestedByUserId: 3, scope: 'workspace', workspaceId: 1 });
+    const active = createJob({ ...job.data, progressMessage: 'started' }, 'active');
+    queues[11].getJob.mockResolvedValueOnce(job).mockResolvedValueOnce(active);
+    job.remove.mockRejectedValueOnce(new Error('locked by worker'));
+    outcomeQuery.mockResolvedValueOnce([{ job_id: job.id }]).mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: 'cancelled' }]);
+    await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(true);
+    expect(outcomeQuery).toHaveBeenCalledWith(expect.stringContaining('INSERT'), expect.arrayContaining(['cancelled']));
+    expect(active.updateData).toHaveBeenCalledWith({ ...active.data, isCancelled: true });
+  });
+
+  it('does not cancel a completed export awaiting its Redis acknowledgement', async () => {
+    const job = createJob({ requestedByUserId: 3, scope: 'workspace', workspaceId: 1 }, 'active');
+    queues[11].getJob.mockResolvedValue(job);
+    outcomeQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([{ status: 'completed' }]);
+    await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(false);
+    expect(job.updateData).not.toHaveBeenCalled();
   });
 
   it('bounds preview concurrency globally and reuses an in-flight request for the same scope', async () => {

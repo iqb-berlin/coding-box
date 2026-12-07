@@ -185,6 +185,9 @@ export class WorkspaceTestResultsExportController {
   ): Promise<DatabaseExportJobStatusResponse> {
     const job = await this.getWorkspaceDatabaseExportJob(jobId, workspace_id);
     const state = await job.getState();
+    if (state === 'completed' && job.returnvalue && !await this.jobQueueService.isDatabaseExportPublished(jobId, job.returnvalue)) {
+      throw new NotFoundException('Die Exportdatei ist nicht mehr verfügbar.');
+    }
     const status = this.mapJobState(state, job);
     const progressValue = job.progress;
     const progress = this.toNumericProgress(progressValue, status);
@@ -246,7 +249,8 @@ export class WorkspaceTestResultsExportController {
       for (const job of jobs) {
         if (job.finishedOn && job.finishedOn < cutoff) return { runningJobId };
         const result: DatabaseExportJobResult | undefined = job.returnvalue;
-        if (ownsJob(job) && result && result.createdAt > cutoff && fs.existsSync(result.filePath)) {
+        if (ownsJob(job) && result && result.createdAt > cutoff && fs.existsSync(result.filePath) &&
+          await this.jobQueueService.isDatabaseExportPublished(requireJobId(job), result)) {
           return { readyJobId: job.id, runningJobId };
         }
       }
@@ -288,7 +292,7 @@ export class WorkspaceTestResultsExportController {
     }
     const result = job.returnvalue as DatabaseExportJobResult | undefined;
     if (!result?.filePath || result.workspaceId !== workspaceId || result.createdAt <= Date.now() - WORKSPACE_SQLITE_RETENTION_MS ||
-      !fs.existsSync(result.filePath)) {
+      !fs.existsSync(result.filePath) || !await this.jobQueueService.isDatabaseExportPublished(jobId, result)) {
       throw new NotFoundException('Die Exportdatei ist nicht mehr verfügbar.');
     }
     if (userId !== undefined && result.requestedByUserId !== userId) {

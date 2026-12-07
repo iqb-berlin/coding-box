@@ -22,6 +22,7 @@ import {
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
+import { JobQueueService } from '../../job-queue/job-queue.service';
 import { withQueueJobId } from '../../job-queue/job-queue.util';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AdminGuard } from '../admin.guard';
@@ -50,7 +51,8 @@ type PublicDatabaseExportJobResult = Omit<DatabaseExportJobResult, 'filePath'>;
 export class DatabaseAdminController {
   constructor(
     @InjectQueue('database-export')
-    private readonly databaseExportQueue: Queue<DatabaseExportJobData>
+    private readonly databaseExportQueue: Queue<DatabaseExportJobData>,
+    private readonly jobQueueService: JobQueueService
   ) {}
 
   @Post('export/sqlite/job')
@@ -83,6 +85,7 @@ export class DatabaseAdminController {
     }
 
     const job = await this.databaseExportQueue.add('database-export', {
+      scope: 'system',
       requestedByUserId: Number(req.user.id)
     }, withQueueJobId());
 
@@ -116,6 +119,9 @@ export class DatabaseAdminController {
     }
 
     const state = await job.getState();
+    if (state === 'completed' && job.returnvalue && !await this.jobQueueService.isDatabaseExportPublished(jobId, job.returnvalue)) {
+      throw new NotFoundException('Die Exportdatei ist nicht mehr verfügbar.');
+    }
     const status = this.mapJobState(state, job);
     const progressValue = job.progress;
     const progress = this.toNumericProgress(progressValue, status);
@@ -172,7 +178,7 @@ export class DatabaseAdminController {
       );
     }
 
-    if (!fs.existsSync(result.filePath)) {
+    if (!await this.jobQueueService.isDatabaseExportPublished(jobId, result) || !fs.existsSync(result.filePath)) {
       throw new NotFoundException('Die Exportdatei wurde nicht gefunden.');
     }
 

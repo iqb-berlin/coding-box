@@ -1179,7 +1179,7 @@
     },
     "apps/backend/src/app/job-queue/job-queue.service.ts": {
       "file": {
-        "max-lines": 1146
+        "max-lines": 1143
       },
       "functions": {
         "class JobQueueService#1/method getJobsForWorkspaceDeletion#1": {

@@ -161,8 +161,11 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/restore-dependencies
       - run: command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+      - name: Install Redis for isolated snapshot restore tests
+        run: command -v redis-server >/dev/null || (sudo apt-get update && sudo apt-get install -y redis-server)
       - name: Run backend integration tests
         env:
+          BULLMQ_REDIS_SERVER: redis-server
           BACKEND_INTEGRATION_POSTGRES_VERSION: ${{ matrix.version }}
           BACKEND_INTEGRATION_TEST_DATABASE_URL: postgresql://integration_test:integration_test@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/postgres
           BULLMQ_TEST_REDIS_HOST: '127.0.0.1'

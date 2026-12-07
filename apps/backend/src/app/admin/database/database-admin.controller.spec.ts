@@ -17,8 +17,10 @@ describe('DatabaseAdminController', () => {
       ...queueOverrides
     } as unknown as Queue<DatabaseExportJobData>;
 
+    const isDatabaseExportPublished = jest.fn().mockResolvedValue(true);
     return {
-      controller: new DatabaseAdminController(databaseExportQueue),
+      isDatabaseExportPublished,
+      controller: new DatabaseAdminController(databaseExportQueue, { isDatabaseExportPublished } as never),
       databaseExportQueue
     };
   };
@@ -34,6 +36,7 @@ describe('DatabaseAdminController', () => {
     });
 
     expect(databaseExportQueue.add).toHaveBeenCalledWith('database-export', {
+      scope: 'system',
       requestedByUserId: 5
     }, expect.objectContaining({ jobId: expect.any(String) }));
   });
@@ -51,6 +54,18 @@ describe('DatabaseAdminController', () => {
     await expect(controller.startDatabaseExportJob(
       { user: { id: 7 } } as never
     )).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('rejects a removed workspace result restored as completed on the admin routes', async () => {
+    const job = {
+      getState: async () => 'completed',
+      returnvalue: { requestedByUserId: 5, fileName: 'export.sqlite', filePath: __filename }
+    };
+    const { controller, isDatabaseExportPublished } = createController({ getJob: jest.fn().mockResolvedValue(job) });
+    isDatabaseExportPublished.mockResolvedValue(false);
+    await expect(controller.getDatabaseExportJobStatus('job')).rejects.toMatchObject({ status: 404 });
+    await expect(controller.downloadDatabaseExport('job', { user: { id: 5 } } as never, {} as never))
+      .rejects.toMatchObject({ status: 404 });
   });
 
   it('does not expose server file paths in status responses', async () => {

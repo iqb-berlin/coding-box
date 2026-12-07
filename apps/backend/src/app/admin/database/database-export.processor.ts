@@ -1,8 +1,11 @@
 import { Processor } from '@nestjs/bullmq';
 import { Injectable, Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
+import { DataSource, EntityManager } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
+import { withPostgresLockSession } from '../../database/services/shared/postgres-lock-session.util';
+import { recoverExport, saveExportOutcome } from './database-export-outcome';
 import { WorkspaceWorkerHost } from '../../job-queue/workspace-worker-host';
 import { requireJobId, rethrowJobError } from '../../job-queue/job-queue.util';
 import { getErrorMessage, getErrorStack } from '../../utils/error.util';
@@ -34,7 +37,8 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
   private readonly logger = new Logger(DatabaseExportProcessor.name);
 
   constructor(private readonly databaseExportService: DatabaseExportService,
-              private readonly journalService: JournalService) {
+              private readonly journalService: JournalService,
+              private readonly database: DataSource) {
     super();
   }
 
@@ -44,6 +48,18 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
   }
 
   async processWorkspaceJob(job: Job<DatabaseExportJobData>): Promise<DatabaseExportJobResult> {
+    // Serialize deliveries of the same ID across replicas, including a restore while the
+    // original worker is still alive. Closing the dedicated session releases the lock.
+    return withPostgresLockSession(this.database, async runner => {
+      await runner.query("SELECT pg_advisory_lock(hashtextextended('database-export:' || $1, 0))", [requireJobId(job)]);
+      const previous = await recoverExport(runner.manager, job);
+      const result = previous ?? await this.createExport(job);
+      await this.reportCompletion(job);
+      return result;
+    });
+  }
+
+  private async createExport(job: Job<DatabaseExportJobData>): Promise<DatabaseExportJobResult> {
     this.logger.log(`Starting database export job ${job.id}`);
 
     let outputFilePath: string | null = null;
@@ -107,8 +123,10 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
         // returnvalue only after process() returns, which would leave a deletion race.
         await job.updateData({ ...job.data, workspaceArtifactPaths: [outputFilePath] });
       }
-      await this.recordOutcome(job, 'success', { fileSize: stats.size });
-      await this.reportCompletion(job);
+      await this.database.transaction(async manager => {
+        if (await saveExportOutcome(manager, job, 'completed', result)) throw new DatabaseExportCancelledError();
+        await this.recordOutcome(manager, job, 'success', { fileSize: stats.size });
+      });
       this.logger.log(`Database export job ${job.id} completed successfully`);
 
       return result;
@@ -122,6 +140,15 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
         );
       }
 
+      const wasCancelled = error instanceof DatabaseExportCancelledError;
+      // Keep the failure marker even when writing the audit log itself failed.
+      const previous = await saveExportOutcome(this.database.manager, job, wasCancelled ? 'cancelled' : 'failed');
+      if (previous === 'completed') {
+        // A lost commit acknowledgement must not delete an already published file.
+        const completed = await recoverExport(this.database.manager, job);
+        if (completed) return completed;
+      }
+
       if (outputFilePath && fs.existsSync(outputFilePath)) {
         try {
           fs.unlinkSync(outputFilePath);
@@ -133,7 +160,9 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
         }
       }
 
-      await this.recordOutcome(job, 'failure', { cancelled: error instanceof DatabaseExportCancelledError });
+      const cancelled = previous ? previous === 'cancelled' : wasCancelled;
+      await this.recordOutcome(this.database.manager, job, 'failure', { cancelled });
+      if (cancelled && !wasCancelled) throw new DatabaseExportCancelledError();
       return rethrowJobError(error, job, () => this.worker);
     }
   }
@@ -147,7 +176,9 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
     }
   }
 
-  private async recordOutcome(job: Job<DatabaseExportJobData>, result: 'success' | 'failure', details: Record<string, unknown>): Promise<void> {
+  private async recordOutcome(
+    manager: EntityManager, job: Job<DatabaseExportJobData>, result: 'success' | 'failure', details: Record<string, unknown>
+  ): Promise<void> {
     if (job.data.scope !== 'workspace' || !job.data.workspaceId) return;
     await this.journalService.recordEvent({
       workspaceId: job.data.workspaceId,
@@ -160,6 +191,6 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
       summary: result === 'success' ? 'Workspace database export completed' : 'Workspace database export failed',
       jobId: job.id,
       details
-    });
+    }, manager);
   }
 }

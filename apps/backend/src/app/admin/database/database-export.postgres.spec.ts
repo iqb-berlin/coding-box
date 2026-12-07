@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DataSource } from 'typeorm';
 import * as responseReader from './response-export-reader';
+import { DatabaseExportProcessor } from './database-export.processor';
 import { DatabaseExportService } from './database-export.service';
 
 const describePostgres = process.env.POSTGRES_INTEGRATION_TESTS === 'true' ? describe : describe.skip;
@@ -44,6 +45,39 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
     await source.query('DELETE FROM workspace WHERE id IN ($1, $2)', [workspaceId, otherId]);
     await rm(directory, { recursive: true, force: true });
   });
+
+  it('serializes duplicate deliveries and reuses the original file and timestamp', async () => {
+    const service = new DatabaseExportService(source);
+    const files: string[] = [];
+    const journal = { recordEvent: jest.fn() };
+    const processor = new DatabaseExportProcessor({
+      exportWorkspaceToSqliteFile: (file: string) => {
+        files.push(file);
+        return service.exportWorkspaceToSqliteFile(file, workspaceId);
+      }
+    } as never, journal as never, source);
+    const id = randomUUID();
+    const deliver = (updateProgress = jest.fn()) => processor.processWorkspaceJob({
+      id,
+      data: { scope: 'workspace', workspaceId, requestedByUserId: 7 },
+      updateProgress,
+      updateData: jest.fn()
+    } as never);
+    try {
+      const [first, second] = await Promise.all([deliver(), deliver()]);
+      expect(second).toEqual(first);
+      const unavailable = jest.fn().mockRejectedValue(new Error('Redis unavailable'));
+      await expect(deliver(unavailable)).resolves.toEqual(first);
+      expect(unavailable).toHaveBeenCalledWith(100);
+      expect(files).toEqual([first.filePath]);
+      expect(journal.recordEvent).toHaveBeenCalledTimes(1);
+      await rm(first.filePath);
+      await expect(deliver()).rejects.toThrow('nicht mehr verfügbar');
+      expect(files).toHaveLength(1);
+    } finally {
+      await Promise.all(files.map(file => rm(file, { force: true })));
+    }
+  }, 30000);
 
   it('copies megabyte-sized booklet JSON in small person batches, including the final partial batch', async () => {
     await source.query(`UPDATE persons SET booklets = jsonb_build_object('payload', repeat('x', 1048576))
@@ -129,6 +163,7 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
     expect(percentages[percentages.length - 1]).toBe(100);
     const sqlite = new DatabaseSync(file, { readOnly: true });
     try {
+      expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'database_export_outcome'").all()).toEqual([]);
       expect(sqlite.prepare('PRAGMA integrity_check').all()).toEqual([{ integrity_check: 'ok' }]);
       expect(sqlite.prepare('SELECT id, login FROM persons WHERE workspace_id = ? ORDER BY id').all(workspaceId))
         .toEqual(expected);

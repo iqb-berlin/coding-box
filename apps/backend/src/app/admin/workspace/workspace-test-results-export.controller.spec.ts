@@ -31,6 +31,7 @@ describe('WorkspaceTestResultsExportController', () => {
     recordEvent = jest.fn().mockResolvedValue(undefined)
   ) => {
     const jobQueueService = {
+      isDatabaseExportPublished: jest.fn().mockResolvedValue(true),
       addExportJob: jest.fn().mockResolvedValue({ id: 'export-job-1' })
     } as unknown as JobQueueService;
     const journalService = {
@@ -191,7 +192,7 @@ describe('WorkspaceTestResultsExportController', () => {
     } as unknown as Queue<DatabaseExportJobData>;
     const controller = new WorkspaceTestResultsExportController(
       {} as WorkspaceTestResultsService,
-      {} as JobQueueService,
+      { isDatabaseExportPublished: jest.fn().mockResolvedValue(true) } as unknown as JobQueueService,
       {} as ExportArtifactService,
       { recordEvent: jest.fn() } as unknown as JournalService,
       databaseExportQueue,

@@ -9,6 +9,7 @@ export default {
   displayName: 'backend-integration',
   testMatch: [
     '<rootDir>/src/**/*.postgres.spec.ts',
+    ...(process.env.BULLMQ_REDIS_SERVER ? ['<rootDir>/src/**/database-export.restore.spec.ts'] : []),
     '<rootDir>/src/**/bullmq.integration.spec.ts',
     '<rootDir>/src/**/auth-rate-limit.redis.integration.spec.ts',
     '<rootDir>/src/**/variable-analysis.processor.integration.spec.ts'

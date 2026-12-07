@@ -152,7 +152,7 @@ export class DatabaseExportService {
     `);
     return tables
       .map(table => table.table_name)
-      .filter(name => !name.startsWith('typeorm_') && name !== 'migrations')
+      .filter(name => !name.startsWith('typeorm_') && name !== 'migrations' && name !== 'database_export_outcome')
       .map(name => ({ name, query: `SELECT * FROM public.${quoteIdentifier(name)}` }));
   }
 
