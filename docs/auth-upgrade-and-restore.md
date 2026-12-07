@@ -6,42 +6,15 @@ Bezug: #565, Grundlage für #571. Die fachliche Abnahme erfolgt separat.
 
 ## Unterstützter Umfang
 
-`scripts/migration/2.0.0.sh` migriert die lokale, vom Betreiber kontrollierte
-`.env.coding-box`. Sie importiert keinen Realm, lädt keine Dateien herunter,
-ändert keine Client-Geheimnisse und startet keine Dienste. Die Migration
-ist kein Keycloak-Versionsupgrade und keine Datenbankschema-Rückmigration.
-Der vorhandene Realm und seine Nutzer, Rollen, Sitzungen und Client-Einstellungen
-bleiben Eigentum des Betreibers.
+Vor dem Update auf 2.0.0 die Installation wie unten beschrieben sichern.
+Anschließend die Anmeldung in `.env.coding-box` manuell konfigurieren.
+Wer bereits alle Werte gesetzt hat, kann direkt zur Prüfung gehen.
 
-Eine vollständige OIDC-Konfiguration wird unverändert erhalten, einschließlich
-abweichender öffentlicher Issuer, interner Token-/JWKS-Adressen, Client-ID,
-Client-Geheimnis und Callback mit eigenem Pfadpräfix. Auch andere Einstellungen
-wie TLS-Resolver, Datenbankzugang und Infrastrukturpfade bleiben erhalten.
-Fehlt nur der Callback, wird `//${SERVER_NAME}/api/auth/callback` ergänzt.
-Bei Pfadpräfix, abweichendem API-Port oder Reverse-Proxy muss der Betreiber den
-richtigen Callback vorher ausdrücklich setzen und im bestehenden Client freigeben.
-
-Nur wenn noch **keine** `OIDC_*`-Einträge existieren, kann eine ausdrückliche
-Legacy-Konfiguration aus `KEYCLOAK_URL`, `KEYCLOAK_REALM`,
-`KEYCLOAK_CLIENT_ID` und `KEYCLOAK_CLIENT_SECRET` übersetzt werden.
-Der bestehende URL-Kontextpfad bleibt erhalten; die Endpunkte werden unter
-`${KEYCLOAK_URL%/}/realms/${KEYCLOAK_REALM}` ergänzt. Bei getrennten öffentlichen
-und internen Adressen müssen die vollständigen OIDC-Werte vor der Migration
-explizit eingetragen werden. Die Discovery-Metadaten des konkreten Providers
-sind maßgeblich; eine allgemeine OIDC-Installation erhält keine geratenen
-Keycloak-Endpunkte.
-
-Doppelte Auth-Schlüssel (auch gleichlautende), unvollständiges OIDC, fehlende
-Legacy-Konfiguration oder unbrauchbare Endpunkte führen zum Abbruch. Der
-Betreiber korrigiert die Datei gezielt und startet die Migration erneut.
-Ein Client ohne Geheimnis benötigt einen ausdrücklich leeren
-`OAUTH2_CLIENT_SECRET=`-Eintrag. Eine vorhandene geheime Einstellung wird nie
-durch einen neuen Standard ersetzt. Die Datei wird wie im bisherigen Skript
-als Bash-Konfiguration gelesen: nur vertrauenswürdige Betreiberdateien verwenden;
-keine fremden dotenv-Dateien ausführen. Symlinks werden vor Änderungen abgewiesen;
-das tatsächliche Installationsverzeichnis ausdrücklich auswählen. Eine während
-der Vorbereitung erkannte konkurrierende Dateiänderung führt zum Abbruch;
-Konfigurationsänderungen während des Wartungsfensters koordinieren.
+`scripts/migration/2.0.0.sh` prüft die lokalen Pflichtangaben und ersetzt bei
+Bedarf einen fehlenden oder unsicheren `JWT_SECRET`. Alle OIDC-Werte bleiben
+unverändert. Das Skript liest die Datei als Bash. Nur vertrauenswürdige
+Betreiberdateien verwenden. Bei doppelten Auth-Schlüsseln, fehlenden Pflichtwerten
+oder einem Symlink bricht es ab. Realm, Clients, Nutzer und Sitzungen bleiben erhalten.
 
 ## Vorbedingungen und Sicherung
 
@@ -64,23 +37,64 @@ Konfigurationsänderungen während des Wartungsfensters koordinieren.
    archivieren. Backups mit `umask 077`, Hashes und eindeutiger neuer Zielkennung
    anlegen; keine bestehenden Sicherungen überschreiben.
 
-Die Migration erstellt vor einer tatsächlichen Änderung zusätzlich eine private
-Kopie der ursprünglichen Datei in `.auth-upgrade-2.0.0.XXXXXX/.env.coding-box`.
-Das ersetzt keinen Datenbank-/Realm-/Asset-Backup. Bei einer unveränderten
+Wenn das Skript den Workspace-Schlüssel ersetzt, sichert es die Datei zuvor
+in `.auth-upgrade-2.0.0.XXXXXX/.env.coding-box`. Diese enthält bereits
+die manuellen Änderungen. Für die Rücknahme die Sicherung aus Schritt 5 verwenden. Bei einer unveränderten
 Konfiguration entsteht keine weitere Sicherung. Diese Verzeichnisse sind
 Git-ignoriert und werden nicht automatisch entfernt.
 
+## Anmeldung vor dem Update manuell einrichten
+
+1. Nach der Sicherung die bestehende `.env.coding-box` bearbeiten. Die Vorlage aus
+   1.17.4 enthält bereits `OIDC_ISSUER` und `OIDC_JWKS_URI`. Vorhandene Einträge
+   prüfen und die fehlenden Angaben ergänzen. Jeden Auth-Schlüssel nur einmal
+   setzen. Im OIDC-Block Variablen vor ihrer ersten Verwendung definieren.
+2. Die Werte mit dem bestehenden Provider abgleichen. Für Keycloak stehen sie
+   unter `<Issuer>/.well-known/openid-configuration`. Eigene Realm-Namen,
+   Pfadpräfixe und interne Adressen beibehalten. Andere Provider benötigen ihre
+   eigenen Endpunkte. Die Kontoadresse dient der Profilverwaltung.
+3. Die bisherige Client-ID aus `KEYCLOAK_CLIENT_ID` übernehmen. Bei einem
+   vertraulichen Client das gültige Geheimnis aus der bisherigen Konfiguration
+   übernehmen. Nur bei einem öffentlichen Client bleibt `OAUTH2_CLIENT_SECRET=`
+   leer. Alte `KEYCLOAK_*`-Einträge können für eine Rücknahme erhalten bleiben.
+4. Die Callback-Adresse mit führendem `//` eintragen und im bestehenden Client
+   die vollständige HTTPS-Adresse einschließlich Port und Pfad freigeben.
+
+### Beispiel für einen öffentlichen Keycloak-Client
+
+```dotenv
+OIDC_PROVIDER_URL=https://keycloak.example.org
+OIDC_ISSUER=https://keycloak.example.org/realms/coding-box
+OIDC_ACCOUNT_ENDPOINT=${OIDC_ISSUER}/account
+OIDC_AUTHORIZATION_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/auth
+OIDC_TOKEN_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/token
+OIDC_USERINFO_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/userinfo
+OIDC_END_SESSION_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/logout
+OIDC_JWKS_URI=${OIDC_ISSUER}/protocol/openid-connect/certs
+OAUTH2_CLIENT_ID=coding-box
+OAUTH2_CLIENT_SECRET=
+OAUTH2_REDIRECT_URL=//box.example.org/api/auth/callback
+```
+
 ## Ausführung und Fehlerfall
 
-Im Installationsverzeichnis zunächst mit dem ausdrücklich ausgewählten Skript:
+Vor dem Update mit `make coding-box-config` die bisher wirksamen Werte für den
+Vergleich sichern. Die Ausgabe enthält Geheimnisse. Erst die Compose-Dateien
+von 2.0.0 zeigen alle neuen OIDC-Einstellungen.
+
+Beim regulären Update die Prüfung durch das Migrationsskript ausführen lassen.
+Falls das Skript aus 2.0.0 bereits vorliegt, kann es im Installationsverzeichnis
+auch separat ausgeführt werden.
 
 ```bash
 bash scripts/migration/2.0.0.sh
 ```
 
-Vor dem Start der neuen Anwendung die effektive Compose-Konfiguration privat
-rendern und mit der Sicherung vergleichen. Geheimnisse nicht in Tickets oder
-CI-Logs ausgeben. Erst danach gezielt die betroffenen Anwendungsdienste starten,
+Nach dem Update vor dem Start erneut `make coding-box-config` ausführen.
+Datenbank, Issuer, Endpunkte, Client, Geheimnis und Callback mit den Sollwerten
+vergleichen. Make und Compose können Anführungszeichen und Variablen unterschiedlich
+auswerten. Bei Abweichungen abbrechen. Geheimnisse nicht in Tickets oder CI-Logs
+ausgeben. Erst danach gezielt die betroffenen Anwendungsdienste starten,
 Gesundheit und einen vollständigen Login inklusive geschützter API prüfen.
 Ein zweiter Migrationslauf muss dieselbe Datei ergeben. Für eine angepasste
 bestehende Realm-Konfiguration ist kein erneuter JSON-Import erforderlich.
@@ -99,8 +113,8 @@ bereits Änderungen vorgenommen haben; deren Sicherungen berücksichtigen.
 1. Betroffene API/Worker und Keycloak anhalten. Bestehende oder seit der Sicherung
    hinzugekommene Daten vor einer Rücknahme erneut gesondert sichern. Alle Aktionen
    auf überprüften Projektnamen, Container-IDs und Ziel-Datenbanken begrenzen.
-2. Für eine reine Konfigurationsänderung die gesicherte `.env.coding-box` mit
-   privaten Berechtigungen zurückkopieren und den vorherigen Image-/Compose-Stand
+2. Für eine reine Konfigurationsänderung die vor der manuellen Änderung
+   gesicherte `.env.coding-box` mit privaten Berechtigungen zurückkopieren und den vorherigen Image-/Compose-Stand
    starten. Die von der Migration nicht angefassten Realm-Daten benötigen keinen
    Import. Gesundheit, vollständigen Login und Arbeitsplatzzuordnung prüfen.
 3. War auch ein DB-/Realm-Restore nötig: bei gestoppten Clients die geprüften
@@ -142,9 +156,8 @@ bereits Änderungen vorgenommen haben; deren Sicherungen berücksichtigen.
 
 ## Prüfnachweise
 
-Die Regression `scripts/tests/install-migration-regression.sh` prüft die tatsächliche
-Migration: externe Endpunkte mit getrennten internen Adressen, Legacy-Kontextpfad,
-Client/Callback/Geheimnis, Wiederholung, private unveränderte Sicherung, sichere
-JWT-Rotation und unveränderte Dateien nach Fehlern. Docker-/Download-Aufrufe sind
-im Test blockiert. Live-Nachweise und präzise Grenzen stehen im zugehörigen
-QA-Protokoll; lokale Prüfungen sind weder Remote-CI noch fachliche Abnahme.
+Die Regression `scripts/tests/install-migration-regression.sh` prüft den Abbruch
+bei unvollständigen Altdateien, die manuelle Ergänzung, externe Endpunkte,
+Schlüsselwechsel, Sicherung und Wiederholbarkeit. Sie ruft weder Docker noch
+den Provider auf. Das [frühere Live-Protokoll](qa/auth-upgrade-565-2026-10-25.md)
+belegt den damaligen Ablauf. Die manuelle Umstellung erfordert eine eigene Loginprüfung.

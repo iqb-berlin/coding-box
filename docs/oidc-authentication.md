@@ -101,9 +101,8 @@ The application uses explicit endpoints, not automatic discovery configuration.
 Compare values with the particular provider's discovery metadata.
 `/auth/realms/...` applies only if the provider is actually deployed with that
 context path. The shipped Keycloak 22 examples use `/realms/coding-box` without
-an extra `/auth` prefix. `KEYCLOAK_*` concerns remaining helper/installation paths
-and the explicitly supported legacy migration; it does not replace active
-`OIDC_*` configuration.
+an extra `/auth` prefix. Set active `OIDC_*` and `OAUTH2_*` values manually
+when upgrading. Use existing `KEYCLOAK_*` settings as a reference.
 
 ### 2.2 Keycloak Setup
 
@@ -534,7 +533,7 @@ Further concrete protocol limits of the active
 [KeycloakAuthService](../apps/backend/src/app/auth/service/keycloak-auth.service.ts)
 and [KeycloakJwksService](../apps/backend/src/app/auth/keycloak-jwks.service.ts) files
 are not registered there or called by the active login/bearer path. Realm/client
-exports, theme, installer and the bounded legacy-configuration migration remain
+exports, theme and installer remain
 deliberate Keycloak-specific deployment details. Operators should not remove or
 replace those files speculatively.
 
@@ -557,16 +556,12 @@ isolated local development network.
 
 ## 7. Migration Guide
 
-Existing installations must follow the
-[verified upgrade and restore procedure](auth-upgrade-and-restore.en.md).
-It covers consistent application/provider/asset backups, private file backups,
-legacy additions, rejection of duplicate/partial configuration and safe repetition
-without realm reimport. For queue/application version changes also consult
-[backend operations boundaries](backend-hardening.md).
+The [upgrade and restore procedure](auth-upgrade-and-restore.en.md) covers
+backups and manual OIDC configuration before the update. The script checks
+required values and replaces an unsafe or missing workspace signing key.
+Plan for existing tokens and consult the [backend operations boundaries](backend-hardening.md).
 
-Migration retains a complete operator configuration. It changes only explicitly
-supported legacy configuration or a missing/unsafe workspace signing key; plan
-existing-token effects beforehand. On failure the updater stops by default.
+On failure the updater stops by default.
 A full restore can lose provider sessions and does not globally revoke tokens.
 
 [#565 was accepted within its documented scope](https://github.com/iqb-berlin/coding-box/issues/565#issuecomment-6395469691):

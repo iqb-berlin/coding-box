@@ -238,6 +238,12 @@ Bitte beachten Sie hierbei, dass selbst-signierte Zertifikate nur eine Notlösun
 **Sicherheitswarnung** in Ihrem Browser führen werden.
 
 ### Automatische Updates
+
+**Vor dem Wechsel auf 2.0.0** die bestehende Installation sichern und die
+[OIDC-Einstellungen in `.env.coding-box` manuell ergänzen](docs/auth-upgrade-and-restore.md).
+Das gilt auch für die Vorlage aus 1.17.4. Der Updater prüft die Angaben und
+ersetzt bei Bedarf einen unsicheren Workspace-Signaturschlüssel.
+
 Um weiterentwickelte Software-Versionen von Kodierbox oder der IQB-Infrastruktur zu installieren,
 ein abgelaufenes selbst-signiertes TLS-Zertifikat zu erneuern
 oder die Login-Daten für die Infrastruktur zu ändern,

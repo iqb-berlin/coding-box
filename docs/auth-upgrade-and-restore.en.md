@@ -7,34 +7,15 @@ CI and deployment. This is the English counterpart of the operator procedure.
 
 ## Supported Scope
 
-`scripts/migration/2.0.0.sh` migrates the local operator-controlled
-`.env.coding-box`. It does not import a realm, download files, change client secrets
-or start services. It is not a Keycloak version upgrade or a DB schema rollback.
-Existing realm users, roles, sessions and client settings remain operator-owned.
+Before upgrading to 2.0.0, back up the installation as described below.
+Configure login manually in `.env.coding-box`. If all settings are already
+present, proceed to verification.
 
-A complete OIDC configuration is retained unchanged, including a custom public
-issuer, internal token/JWKS endpoints, client ID/secret and callback path prefix.
-Other settings, such as TLS resolver, database credentials and infrastructure paths,
-are retained too. If only the callback is missing, `//${SERVER_NAME}/api/auth/callback`
-is added. For a path prefix, different API port or reverse proxy, explicitly set
-the correct callback and allow it in the existing client before migration.
-
-Only if **no** `OIDC_*` entries exist can explicit legacy settings
-`KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`, `KEYCLOAK_CLIENT_SECRET`
-be translated. The existing context path is retained; endpoints are appended
-under `${KEYCLOAK_URL%/}/realms/${KEYCLOAK_REALM}`. For separate public/internal
-addresses, explicitly provide complete OIDC settings before migration. The actual
-provider's discovery metadata is authoritative; generic OIDC endpoints are not
-guessed from Keycloak conventions.
-
-Duplicate Auth keys (including equal duplicates), partial OIDC settings, missing
-legacy settings or unusable endpoints cause an abort. Correct the specific file
-and retry. A client without a secret needs an explicit empty `OAUTH2_CLIENT_SECRET=`.
-An existing secret is never replaced by a new default. The file is read as Bash,
-as in the existing scripts: use only trusted operator configuration, not third-party
-dotenv files. Symlinks are rejected before changes. Explicitly select the real
-installation directory. A detected concurrent file change aborts preparation;
-coordinate configuration changes during the maintenance window.
+`scripts/migration/2.0.0.sh` checks required local settings and replaces a missing
+or unsafe `JWT_SECRET` when needed. It leaves OIDC values unchanged. Use only
+trusted operator files because the script reads them as Bash. Duplicate auth keys,
+missing required values and symlinks stop the check. The existing realm, clients,
+users and sessions remain unchanged.
 
 ## Preconditions and Backup
 
@@ -59,19 +40,57 @@ coordinate configuration changes during the maintenance window.
 
 Before an actual file change, migration also privately copies the original into
 `.auth-upgrade-2.0.0.XXXXXX/.env.coding-box`. This does not replace DB/realm/asset
-backup. Unchanged configuration produces no additional backup. These directories
+backup. This copy already includes manual edits. Restore the file saved in step 5
+to undo those edits. Unchanged configuration produces no additional backup. These directories
 are Git-ignored and are not removed automatically.
+
+## Configure login manually before updating
+
+1. After the backup, edit the existing `.env.coding-box`. The 1.17.4 template
+   already defines `OIDC_ISSUER` and `OIDC_JWKS_URI`. Update or consolidate
+   existing entries. Define each auth key once and place OIDC variables before their uses.
+2. Check values against the existing provider. For Keycloak consult
+   `<issuer>/.well-known/openid-configuration`. Preserve custom realm names,
+   context paths and internal endpoints. Use provider-specific endpoints for
+   other providers. The account endpoint is used for profile management.
+3. Carry over `KEYCLOAK_CLIENT_ID`. For a confidential client, retain the actual
+   client secret from the previous configuration. Leave `OAUTH2_CLIENT_SECRET=`
+   empty only for a public client. Existing `KEYCLOAK_*` entries may stay for rollback.
+4. Enter the callback starting with `//`. Allow the full HTTPS URL including
+   the correct port and path in the existing client.
+
+### Public Keycloak client example
+
+```dotenv
+OIDC_PROVIDER_URL=https://keycloak.example.org
+OIDC_ISSUER=https://keycloak.example.org/realms/coding-box
+OIDC_ACCOUNT_ENDPOINT=${OIDC_ISSUER}/account
+OIDC_AUTHORIZATION_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/auth
+OIDC_TOKEN_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/token
+OIDC_USERINFO_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/userinfo
+OIDC_END_SESSION_ENDPOINT=${OIDC_ISSUER}/protocol/openid-connect/logout
+OIDC_JWKS_URI=${OIDC_ISSUER}/protocol/openid-connect/certs
+OAUTH2_CLIENT_ID=coding-box
+OAUTH2_CLIENT_SECRET=
+OAUTH2_REDIRECT_URL=//box.example.org/api/auth/callback
+```
 
 ## Execution and Failure Handling
 
-From the selected installation directory, with the explicitly chosen script:
+Privately record the current `make coding-box-config` output before updating.
+It contains secrets. Only the 2.0.0 Compose files show all new OIDC settings.
+
+Run the migration check when prompted by the updater. If the 2.0.0 script is
+already available, you can also run it separately from the installation directory.
 
 ```bash
 bash scripts/migration/2.0.0.sh
 ```
 
-Before starting the new application, privately render effective Compose settings
-and compare them with the backup. Never print secrets in tickets or CI logs.
+After updating and before starting the application, run `make coding-box-config` again.
+Check the database, issuer, endpoints, client, secret and callback. Make and Compose
+may interpret quoting and variables differently. Stop if values differ. Never print
+secrets in tickets or CI logs.
 Then start only the affected application services and check health and complete
 login, including protected API access. A second migration must produce the same
 file. A customized existing realm does not need a new JSON import. In particular,
@@ -89,8 +108,8 @@ retain and account for their backups.
 1. Stop affected API/workers and Keycloak. Before rollback, separately preserve
    existing data and any changes since the backup. Restrict every action to
    verified project names, container IDs and target DBs.
-2. For configuration-only rollback, restore the private `.env.coding-box` copy and
-   previous image/Compose versions. Realm data untouched by migration needs no
+2. For configuration-only rollback, restore the private `.env.coding-box` copy from
+   before the manual edits and the previous image/Compose versions. Realm data untouched by migration needs no
    import. Check health, complete login and workspace assignments.
 3. If DB/realm restore is also required, restore verified dumps to the explicitly
    selected DBs while clients are stopped; for example,
@@ -130,10 +149,10 @@ retain and account for their backups.
 ## Verification Evidence
 
 [install-migration-regression.sh](../scripts/tests/install-migration-regression.sh)
-executes the actual migration with custom public/internal endpoints, legacy
-context paths, client/callback/secret, repeat execution, private preserved backup,
-safe key rotation and unchanged files after failures. Docker/download calls are
-blocked in those file tests.
+checks rejection of incomplete legacy files, manual completion, custom endpoints,
+key rotation, backup and repeat execution. It does not contact Docker or the provider.
+Verify login separately after the manual change. The following evidence covers the
+previous procedure.
 
 [#565 acceptance](https://github.com/iqb-berlin/coding-box/issues/565#issuecomment-6395469691),
 [live protocol](qa/auth-upgrade-565-2026-10-25.md) and
