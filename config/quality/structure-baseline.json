@@ -1052,7 +1052,7 @@
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
-        "max-lines": 1321
+        "max-lines": 1315
       },
       "functions": {}
     },

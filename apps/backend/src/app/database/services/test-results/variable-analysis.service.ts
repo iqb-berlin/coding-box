@@ -1255,10 +1255,7 @@ export class VariableAnalysisService {
         emptyPercentage: this.roundPercentage(row.emptyPercentage),
         distinctValueCount: row.distinctValueCount,
         hiddenValueCount: row.hiddenValueCount,
-        statusSummary: row.statusSummary,
-        pointBiserial: this.formatOptionalMetric(row.pointBiserial),
-        codePbc: this.formatOptionalMetric(row.codePbc),
-        categoryPbc: this.formatOptionalMetric(row.categoryPbc)
+        statusSummary: row.statusSummary
       }));
     });
   }
@@ -1292,10 +1289,6 @@ export class VariableAnalysisService {
 
   private roundPercentage(value: number): number {
     return Math.round(value * 10) / 10;
-  }
-
-  private formatOptionalMetric(value: number | null | undefined): number | string {
-    return value === null || value === undefined ? '' : value;
   }
 
   private formatStatusSummary(

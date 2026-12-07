@@ -22,9 +22,6 @@ export const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [
   { header: 'Anzahl gültiger Antworten', key: 'validOccurrenceCount', width: 16 },
   { header: 'Anteil gesamt (%)', key: 'percentageTotal', width: 18 },
   { header: 'Anteil gültig (%)', key: 'percentageValid', width: 18 },
-  { header: 'Punktbiseriale Korrelation', key: 'pointBiserial', width: 26 },
-  { header: 'Code-PBC', key: 'codePbc', width: 14 },
-  { header: 'Kategorie-PBC', key: 'categoryPbc', width: 16 },
   { header: 'Antwortposition', key: 'position', width: 16 }
 ] as const;
 

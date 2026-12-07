@@ -1077,6 +1077,7 @@ describe('VariableAnalysisService', () => {
               value: '@value',
               count: 8,
               percentage: 80,
+              position: 2,
               pointBiserial: 0.42,
               codePbc: 0.5,
               categoryPbc: 0.25
@@ -1112,12 +1113,16 @@ describe('VariableAnalysisService', () => {
     });
 
     expect(csv).toContain('Unit-ID;Unit-Name;Variablen-ID');
-    expect(csv).toContain(
-      'Punktbiseriale Korrelation;Code-PBC;Kategorie-PBC'
-    );
+    const [headerLine, ...rows] = csv.split(/\r?\n/);
+    const headers = headerLine.split(';');
+    expect(headers).not.toContain('Punktbiseriale Korrelation');
+    expect(headers).not.toContain('Code-PBC');
+    expect(headers).not.toContain('Kategorie-PBC');
+    const values = rows.find(line => line.includes('@value'))!.split(';');
+    expect(values).toHaveLength(headers.length);
+    expect(values[headers.indexOf('Antwortposition')]).toBe('2');
     expect(csv).toContain(";'=UNIT;'+VAR;Antwortwerte;");
     expect(csv).toContain(";'@value;");
-    expect(csv).toContain(';0.42;0.5;0.25');
     expect(csv).toContain('VALUE_CHANGED: 8 (80%)');
     expect(csv).toContain('CODING_INCOMPLETE: 2 (20%)');
     expect(csv).not.toContain('OTHER');
@@ -1215,6 +1220,7 @@ describe('VariableAnalysisService', () => {
                 percentage: 100,
                 percentageTotal: 100,
                 percentageValid: 100,
+                position: 2,
                 pointBiserial: -0.2,
                 codePbc: 0.3,
                 categoryPbc: 0.4
@@ -1245,9 +1251,10 @@ describe('VariableAnalysisService', () => {
     expect(cell('Antworten gesamt').value).toBe(10);
     expect(cell('Antworten gültig').value).toBe(10);
     expect(cell('Fehlend/ungültig').value).toBe(0);
-    expect(cell('Punktbiseriale Korrelation').value).toBe(-0.2);
-    expect(cell('Code-PBC').value).toBe(0.3);
-    expect(cell('Kategorie-PBC').value).toBe(0.4);
+    expect(headers).not.toContain('Punktbiseriale Korrelation');
+    expect(headers).not.toContain('Code-PBC');
+    expect(headers).not.toContain('Kategorie-PBC');
+    expect(cell('Antwortposition').value).toBe(2);
     expect(worksheet?.getColumn(headers.indexOf('Anteil gesamt (%)')).numFmt).toBe('0.0');
     expect(worksheet?.getColumn(headers.indexOf('Anteil gültig (%)')).numFmt).toBe('0.0');
   });
