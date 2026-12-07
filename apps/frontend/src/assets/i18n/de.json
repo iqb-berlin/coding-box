@@ -112,6 +112,10 @@
     "remove": "Entfernen",
     "clear-all": "Alle löschen",
     "cancel": "Abbrechen",
+    "cancelled": "Abgebrochen",
+    "running": "In Bearbeitung",
+    "completed": "Abgeschlossen",
+    "failed": "Fehlgeschlagen",
     "collapse": "Datenexport einklappen",
     "expand": "Datenexport ausklappen",
     "error-details": "Technische Details",
@@ -600,11 +604,17 @@
     "diagnostics-history": {
       "title": "Gespeicherte Itemmatrix-Diagnosen",
       "description": "Vollständige Fehlerlisten bleiben auch nach Ablauf oder Entfernen der Exportaufträge erhalten. Die Zelldiagnose enthält Personenkennungen und die genaue Position jeder betroffenen Zelle.",
-      "refresh": "Gespeicherte Diagnosen laden / aktualisieren",
+      "refresh": "Aktualisieren",
+      "loading": "Diagnosen werden geladen …",
+      "date": "Zeitpunkt",
+      "actions": "Aktionen",
       "failed": "Die Diagnose konnte nicht geladen werden. Bitte erneut versuchen.",
       "empty": "Keine gespeicherten Diagnosen vorhanden.",
-      "cells": "{{count}} betroffene Zellen",
-      "open": "Übersicht anzeigen"
+      "cells": "Betroffene Zellen",
+      "open": "Anzeigen",
+      "download": "CSV herunterladen",
+      "open-label": "Diagnose vom {{date}} anzeigen",
+      "download-label": "Vollständige Zelldiagnose vom {{date}} als CSV herunterladen"
     },
     "name": "Name",
     "hint": "Zugriffsrechte: Bitte links Arbeitsbereich wählen",
@@ -1776,7 +1786,7 @@
     "analyzing-variables": "Analysiere Häufigkeiten...",
     "info-title": "Was zeigt diese Analyse?",
     "info-description": "Analysiert Antwortwerte und Antwortkategorien oder vergebene Codes eines gewählten Kodierlaufs. Jeder Auftrag wertet eine dieser Grundlagen aus. Die Bezugsgrößen gelten jeweils für eine Aufgabe und Variable.",
-    "info-schema-values": "Das Kodierschema ordnet Antworten einem Code und einem Score (Punktwert) zu. Die Kennzeichnung Schema zeigt eine solche Zuordnung für den angezeigten Antwortwert. Mit dem Schalter können ausdrücklich hinterlegte, nicht beobachtete Antwortalternativen mit Anzahl 0 ergänzt werden. Aus ganzen Wertebereichen oder regulären Ausdrücken werden keine zusätzlichen Antworten erzeugt.",
+    "info-schema-values": "Das Kodierschema ordnet Antworten einem Code und einem Score (Punktwert) zu. „Schema-Regel“ zeigt einen Treffer auf eine konkrete Regel. „Restkategorie“ zeigt die Zuordnung zu „Alle anderen Antworten“ oder einer anderen automatischen Restkategorie. Bei Mehrfachantworten kennzeichnet „Explizit im Schema“ einen ausdrücklich in einer Regel genannten Auswahlwert. Eine Kategoriezeile zeigt Code und Score nur dann, wenn das Schema allen vollständigen Antworten in der Zeile denselben Code und Punktwert zuordnet. Der Schalter ergänzt hinterlegte Antwortwerte, die nicht vorkamen, mit Anzahl 0.",
     "info-valid-count": "Gültige Anzahl zählt die Antworten, deren Antwort- bzw. Kodierstatus für die Auswertung gültig ist. Sie sagt nicht, wie oft eine Antwort richtig war: Auch eine falsche Antwort mit Score 0 kann gültig sein.",
     "results-outdated": "Bitte starten Sie eine neue Antwortwertanalyse. Dieses Ergebnis wurde mit einer älteren Auswertung berechnet.",
     "info-feature-frequencies-title": "Antwortwert-Häufigkeiten",
@@ -1810,7 +1820,6 @@
     "percentage-total-column": "Prozent gesamt",
     "percentage-valid-column": "Prozent gültig",
     "metric-column": "Kennwert",
-    "schema-only": "Schema",
     "table-page-label": "Analysezeilen Seiten",
     "empty-value": "[Leer]",
     "total-cases": "Antworten",
@@ -4195,7 +4204,10 @@
     },
     "response-variable-analysis": {
       "position-value": "Position {{position}}",
-      "boolean-option": "Boolesche Option"
+      "boolean-option": "Boolesche Option",
+      "schema-rule": "Schema-Regel",
+      "schema-fallback": "Restkategorie",
+      "schema-explicit": "Explizit im Schema"
     },
     "variable-analysis-dialog": {
       "results-expired": "Das gespeicherte Ergebnis ist abgelaufen.",

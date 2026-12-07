@@ -81,6 +81,53 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     .innerJoin('analysis_person', 'person', 'person.id = booklet.person_id')
     .where('person.consider = :consider', { consider: true });
 
+  const processVariable = async (
+    variable: VariableDetailDto,
+    options: VariableAnalysisOptions,
+    rankingLimit?: number
+  ) => {
+    const combo: VariableCombo = {
+      ...options, unitId: 1, unitName: 'UNIT', variableId: variable.id
+    };
+    const entry = {
+      ...getVariableAnalysisMetadata(variable, options),
+      combo,
+      comboKey: `1:${variable.id}`,
+      logicalKey: `UNIT\u001F${variable.id}`
+    };
+    // Keep the worker's aggregation and cache writes. Stub workspace discovery.
+    const query = {
+      innerJoin: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      clone: () => createQuery()
+    };
+    const cached = new Map<string, unknown>();
+    const cache = {
+      set: async (key: string, value: unknown) => { cached.set(key, value); return true; },
+      get: async (key: string) => cached.get(key)
+    };
+    const worker = new VariableAnalysisProcessor({
+      createQueryBuilder: () => query,
+      query: async (sql: string, parameters: unknown[]) => (await client.query(sql, parameters)).rows
+    } as unknown as Repository<ResponseEntity>, cache as never, {
+      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
+    } as never, {} as never);
+    jest.spyOn(worker as unknown as { getAnalysisScope(): Promise<typeof entry[]> }, 'getAnalysisScope').mockResolvedValue([entry]);
+    if (rankingLimit !== undefined) Object.defineProperty(worker, 'MAX_VALUES_PER_VARIABLE', { value: rankingLimit });
+    const jobId = variable.id;
+    const job = {
+      id: jobId,
+      data: { workspaceId: 1, ...options },
+      updateProgress: jest.fn()
+    } as unknown as Job<VariableAnalysisJobData>;
+    const result = await worker.processWorkspaceJob(job);
+    const service = new VariableAnalysisService({
+      getVariableAnalysisJob: async () => ({ data: job.data, getState: async () => 'completed', returnvalue: result })
+    } as never, cache as never);
+    return { jobId, service };
+  };
+
   const analyze = async (options: VariableAnalysisOptions, variableId = 'VAR') => {
     const query = createQuery();
     const internals = processor as unknown as {
@@ -307,7 +354,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       ...row, unitName: 'UNIT', variableId, valueLength: row.value.length, validCount: row.valid, nullCount: 0, responseId: 200
     })), new Map([[logicalKey, entry]]), frequencies);
     const counts = await internals.recalculateMultipleVariableFrequencies(
-      createQuery() as never, [entry], frequencies, new Map([[comboKey, metadata]])
+      createQuery() as never, [entry], frequencies
     );
     await internals.addSchemaCodeFrequencies(createQuery() as never, [entry], frequencies, new Map([[comboKey, metadata.categoryDefinitions]]), counts);
     internals.finalizeFrequencies([combo], frequencies);
@@ -454,63 +501,413 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     }
   });
 
+  it('retains a literal fallback value outside the top twenty in the page and exports', async () => {
+    const variableId = 'RARE_FALLBACK';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      SELECT 600 + 2 * value_number + unit_id, unit_id, $1, value_number::text, 'Antwort ' || value_number, 3
+      FROM generate_series(1, 20) AS value_number CROSS JOIN generate_series(1, 2) AS unit_id
+      UNION ALL SELECT 600, 3, $1, '', '1', 3
+    `, [variableId]);
+    const { jobId, service } = await processVariable({
+      id: variableId,
+      alias: variableId,
+      type: 'string',
+      hasCodingScheme: true,
+      values: [{ value: '2', label: 'Hinterlegte Antwort' }],
+      coding: {
+        id: variableId,
+        sourceType: 'BASE',
+        codes: [
+          {
+            id: 8,
+            score: 1,
+            ruleSets: [{
+              ruleOperatorAnd: true,
+              rules: [
+                { method: 'NUMERIC_MATCH', parameters: ['0\n1\n2\n3'] },
+                { method: 'NUMERIC_MORE_THAN', parameters: ['2'] }
+              ]
+            }]
+          },
+          {
+            id: 0, type: 'RESIDUAL_AUTO', label: 'Alle anderen Antworten', score: 0
+          }
+        ]
+      }
+    }, { analysisMode: 'values' });
+    const page = await service.getAnalysisResultsPage(jobId, 1);
+    expect(page.rows).toHaveLength(21);
+    expect(page.rows?.find(row => row.value === '1')).toMatchObject({
+      count: 1, validOccurrenceCount: 1, code: 0, schemaMatch: 'fallback', totalCount: 41, hiddenValueCount: 0
+    });
+    const includeSchemaCodes = { includeSchemaCodes: true };
+    const withUnobserved = await service.getAnalysisResultsPage(jobId, 1, includeSchemaCodes);
+    expect(withUnobserved.rows).toHaveLength(23);
+    expect(withUnobserved.rows?.map(row => row.value)).not.toContain('0');
+    expect(withUnobserved.rows?.find(row => row.value === '2')).toMatchObject({ count: 0, isSchemaOnly: true });
+    expect(withUnobserved.rows?.find(row => row.value === '3')).toMatchObject({ count: 0, schemaMatch: 'rule' });
+
+    const columns = ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung'];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1);
+    const [headers, ...rows] = csv.split(/\r?\n/).map(row => row.split(';'));
+    expect(rows.map(row => columns.map(header => row[headers.indexOf(header)]))).toContainEqual(['1', '1', 'Restkategorie']);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.getRows(2, 21)?.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toContainEqual(['1', 1, 'Restkategorie']);
+  });
+
+  it('keeps special schema IDs distinct from numeric zero in the table and export', async () => {
+    const id = 'MULTIPLE_SPECIAL';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8101, 1, $1, '', '["A"]', 3), (8102, 2, $1, '', '["A","B"]', 3),
+        (8103, 3, $1, '', '["C"]', 3), (8104, 4, $1, '', '["D"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [{ value: 'B', label: 'Rest' }],
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 'INTENDED_INCOMPLETE', ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['A', 'C'] }] }] },
+          { id: 'INVALID', ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['D'] }] }] },
+          { id: 0, type: 'INTENDED_INCOMPLETE', score: 0 }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1);
+    expect(rows?.find(row => row.value === 'A')).toMatchObject({ count: 2, code: undefined, score: undefined });
+    expect(rows?.find(row => row.value === 'B')).toMatchObject({ code: 0, score: 0 });
+    expect(rows?.find(row => row.value === 'C')).toMatchObject({ code: 'INTENDED_INCOMPLETE', score: 0 });
+    expect(rows?.find(row => row.value === 'D')).toMatchObject({ code: 'INVALID', score: 0 });
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1);
+    const [headers, ...data] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(data.map(row => ['Antwortwert/Kategorie oder Code', 'Code', 'Score'].map(key => row[headers.indexOf(key)])))
+      .toEqual(expect.arrayContaining([['A', '', ''], ['C', 'INTENDED_INCOMPLETE', '0'], ['D', 'INVALID', '0']]));
+  });
+
+  it('counts equivalent numeric choices once per answer and retains labels without phantom zero rows', async () => {
+    const id = 'MULTIPLE_NUMERIC';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8201, 1, $1, '', '[1]', 3), (8202, 2, $1, '', '["1,0","1.00"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'number',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [{ value: '1,00', label: 'Eins' }],
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          score: 1,
+          ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1,0\n1.0', 'unlesbar', '2,5'] }] }]
+        }]
+      }
+    }, { analysisMode: 'values' });
+    const options = { includeSchemaCodes: true };
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, options);
+    expect(rows).toHaveLength(2);
+    expect(rows?.find(row => row.value === '1')).toMatchObject({
+      label: 'Eins', count: 2, code: 1, score: 1, schemaMatch: 'explicit', distinctValueCount: 1
+    });
+    expect(rows?.find(row => row.value === '2.5')).toMatchObject({ count: 0, schemaMatch: 'explicit' });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const headers = sheet.getRow(1).values as string[];
+    expect(sheet.rowCount).toBe(3);
+    expect(sheet.getRows(2, 2)!.map(row => ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung']
+      .map(header => row.getCell(headers.indexOf(header)).value))).toContainEqual(['1', 2, 'Explizit im Schema']);
+  });
+
+  async function expectCategoryExports(service: VariableAnalysisService, jobId: string, expected: (string | number)[][]) {
+    const options = { includeSchemaCodes: true };
+    const columns = ['Antwortwert/Kategorie oder Code', 'Label', 'Anzahl Antworten', 'Code', 'Score', 'Art der Schema-Zuordnung'];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, options);
+    const [headers, ...records] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(records.map(row => columns.map(header => row[headers.indexOf(header)]))).toEqual(
+      expect.arrayContaining(expected.map(row => row.map(String)))
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.rowCount).toBe(expected.length + 1);
+    expect(sheet.getRows(2, expected.length)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toEqual(expect.arrayContaining(expected));
+  }
+
+  it.each([
+    { id: 'MULTIPLE_MIXED', offset: 8300, answers: ['["1"]', '["1.0"]', '["1,00"]'] },
+    {
+      id: 'MULTIPLE_SPACES', offset: 8400, answers: ['[" 1 "]', '["1.0"]', '["1,00"]'], ignoreSpaces: true
+    },
+    { id: 'MULTIPLE_SCALAR', offset: 8500, answers: ['["1"]', '1.0', ' 1 '] }
+  ])('separates text and numeric choices in the table and exports for $id', async ({
+    id, offset, answers, ignoreSpaces
+  }) => {
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      SELECT $1::int + ordinality, ordinality, $2, '', value, 3
+      FROM unnest($3::text[]) WITH ORDINALITY AS responses(value, ordinality)
+    `, [offset, id, answers]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'number',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [{ value: '1', label: 'Text' }, { value: '1,00', label: 'Zahl' }],
+      coding: {
+        id,
+        sourceType: 'BASE',
+        processing: ignoreSpaces ? ['IGNORE_DISPENSABLE_SPACES'] : [],
+        codes: [
+          { id: 7, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['1'] }] }] },
+          { id: 8, score: 2, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1.0'] }] }] }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const options = { includeSchemaCodes: true };
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, options);
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        value: '1', label: 'Text', count: 1, code: 7, score: 1, schemaMatch: 'explicit', distinctValueCount: 2
+      }),
+      expect.objectContaining({
+        value: '1.0', label: 'Zahl', count: 2, code: 8, score: 2, schemaMatch: 'explicit', distinctValueCount: 2
+      })
+    ]));
+
+    await expectCategoryExports(service, jobId, [
+      ['1', 'Text', 1, 7, 1, 'Explizit im Schema'], ['1.0', 'Zahl', 2, 8, 2, 'Explizit im Schema']
+    ]);
+  });
+
+  it('separates numeric decimals and literal exponent text in the table and exports', async () => {
+    const id = 'MULTIPLE_EXPONENT';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8601, 1, $1, '', '["0.0000001"]', 3), (8602, 2, $1, '', '[0.0000001]', 3), (8603, 3, $1, '', '["1e-7"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'number',
+      multiple: true,
+      hasCodingScheme: true,
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 1, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['0.0000001'] }] }] },
+          { id: 0, type: 'RESIDUAL_AUTO', score: 0 }
+        ]
+      }
+    }, { analysisMode: 'values' });
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, { includeSchemaCodes: true });
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        value: '0.0000001', count: 2, code: 1, score: 1, schemaMatch: 'explicit'
+      }),
+      expect.objectContaining({
+        value: '1e-7', count: 1, code: 0, score: 0
+      })
+    ]));
+    await expectCategoryExports(service, jobId, [
+      ['0.0000001', '', 2, 1, 1, 'Explizit im Schema'], ['1e-7', '', 1, 0, 0, 'Restkategorie']
+    ]);
+  });
+
+  it('adds a separate numeric spelling only when observed if both rules name the same text', async () => {
+    const id = 'MULTIPLE_SHARED_LITERAL';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8311, 1, $1, '', '["1"]', 3), (8312, 2, $1, '', '["1,00"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'integer',
+      multiple: true,
+      hasCodingScheme: true,
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 7, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['1', '2'] }] }] },
+          { id: 8, score: 2, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1', '2'] }] }] }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, { includeSchemaCodes: true });
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ value: '1', count: 1, code: 7 }),
+      expect.objectContaining({ value: '1.0', count: 1, code: 8 }),
+      expect.objectContaining({ value: '2', count: 0 })
+    ]));
+  });
+
+  it('marks automatic residuals for the MGV090 01a pattern in ranked and supplemental rows', async () => {
+    const id = 'MULTIPLE_RESIDUAL';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8701, 1, $1, '', '["value_1"]', 3), (8702, 2, $1, '', '["value_1"]', 3),
+        (8703, 3, $1, '', '["value_2"]', 3), (8704, 4, $1, '', '["value_3"]', 3),
+        (8705, 5, $1, '', '["value_4"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [1, 2, 3, 4].map(n => ({ value: `value_${n}`, label: String(n) })),
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 1, score: 1, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['value_3'] }] }] },
+          { id: 0, score: 0, type: 'RESIDUAL_AUTO' }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1);
+    expect(rows?.map(row => [row.value, row.count, row.code, row.score, row.schemaMatch])).toEqual(expect.arrayContaining([
+      ['value_1', 2, 0, 0, 'fallback'], ['value_2', 1, 0, 0, 'fallback'],
+      ['value_3', 1, 1, 1, 'explicit'], ['value_4', 1, 0, 0, 'fallback']
+    ]));
+    await expectCategoryExports(service, jobId, [
+      ['value_1', '1', 2, 0, 0, 'Restkategorie'], ['value_2', '2', 1, 0, 0, 'Restkategorie'],
+      ['value_3', '3', 1, 1, 1, 'Explizit im Schema'], ['value_4', '4', 1, 0, 0, 'Restkategorie']
+    ]);
+  });
+
+  it('shows explicit multiple categories and assigns a code only with agreement across whole responses', async () => {
+    const variableId = 'MULTIPLE_EXPLICIT_CHOICES';
+    const longPrefix = 'x'.repeat(500);
+    const longLiteral = `${longPrefix}1`;
+    const longOther = `${longPrefix}2`;
+    const responseValues = [
+      ['value_3'], ['value_3'], ['value_2'], ['value_2', 'value_1'], ['value_1', 'value_1'],
+      [longLiteral], [longOther]
+    ];
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      SELECT 750 + ordinality, ordinality, $1, '', value, 3
+      FROM unnest($2::text[]) WITH ORDINALITY AS responses(value, ordinality)
+    `, [variableId, responseValues.map(value => JSON.stringify(value))]);
+    const { jobId, service } = await processVariable({
+      id: variableId,
+      alias: variableId,
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [
+        { value: 'value_1', label: 'Erste Kategorie' },
+        { value: 'value_3', label: 'Dritte Kategorie' },
+        { value: longLiteral, label: 'Genannter Langwert' },
+        { value: longOther, label: 'Weiterer Langwert' }
+      ],
+      coding: {
+        id: variableId,
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          score: 1,
+          ruleSets: [{
+            valueArrayPos: 'ANY',
+            rules: [
+              { method: 'MATCH', parameters: ['value_3'] },
+              { method: 'MATCH', parameters: ['value_2\nvalue_4', longLiteral] }
+            ]
+          }]
+        }, { id: 0, type: 'RESIDUAL_AUTO', score: 0 }]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const page = await service.getAnalysisResultsPage(jobId, 1);
+    expect(page.rows).toHaveLength(5);
+    expect(page.rows?.find(row => row.value === 'value_1')).toMatchObject({
+      label: 'Erste Kategorie', count: 2, code: 0, score: 0, schemaMatch: 'fallback'
+    });
+    expect(page.rows?.find(row => row.value === 'value_2')).toMatchObject({
+      count: 2, code: undefined, score: undefined, schemaMatch: 'explicit'
+    });
+    expect(page.rows?.find(row => row.value === 'value_3')).toMatchObject({
+      label: 'Dritte Kategorie', count: 2, code: 1, score: 1, schemaMatch: 'explicit'
+    });
+    const longNamedRow = page.rows?.find(row => row.label === 'Genannter Langwert');
+    const longOtherRow = page.rows?.find(row => row.label === 'Weiterer Langwert');
+    expect(longNamedRow).toMatchObject({
+      count: 1, code: 1, score: 1, schemaMatch: 'explicit'
+    });
+    expect(longOtherRow).toMatchObject({
+      count: 1, code: 0, score: 0, schemaMatch: 'fallback'
+    });
+    expect(longNamedRow!.value).not.toBe(longOtherRow!.value);
+    const options = { includeSchemaCodes: true };
+    const withUnobserved = await service.getAnalysisResultsPage(jobId, 1, options);
+    expect(withUnobserved.rows).toHaveLength(6);
+    expect(withUnobserved.rows?.find(row => row.value === 'value_4')).toMatchObject({
+      count: 0, code: undefined, score: undefined, schemaMatch: 'explicit', isSchemaOnly: true
+    });
+    const columns = ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung', 'Code', 'Score'];
+    const expectedRows = [
+      ['value_1', 2, 'Restkategorie', 0, 0],
+      ['value_2', 2, 'Explizit im Schema', '', ''],
+      ['value_3', 2, 'Explizit im Schema', 1, 1],
+      ['value_4', 0, 'Explizit im Schema', '', '']
+    ];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, options);
+    const [headers, ...rows] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(rows.map(row => columns.map(header => row[headers.indexOf(header)]))).toEqual(
+      expect.arrayContaining(expectedRows.map(row => row.map(String)))
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.getRows(2, 6)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toEqual(expect.arrayContaining(expectedRows));
+  });
+
   it.each([0, 4])('enriches manually assigned intended-incomplete code %i in v2 without an unobserved status duplicate', async code => {
     const variableId = `MANUAL_FALLBACK_${code}`;
     await client.query(`INSERT INTO analysis_response
       (id, unitid, variableid, subform, value, status, code_v2, status_v2, score_v2)
       VALUES (500, 1, $1, '', 'manual', 3, $2, 5, 2),
         (501, 2, $1, '', 'other', 3, 1, 5, 0)`, [variableId, code]);
-    const options = { analysisMode: 'codes' as const, codingVersion: 'v2' as const };
-    const combo: VariableCombo = {
-      ...options, unitId: 1, unitName: 'UNIT', variableId
-    };
-    const entry = {
-      ...getVariableAnalysisMetadata({
-        id: variableId,
-        alias: variableId,
-        type: 'string',
-        hasCodingScheme: true,
-        codes: [
-          {
-            id: code, label: 'Manuelle Restkategorie', score: 2, type: 'INTENDED_INCOMPLETE', manualInstruction: 'Sonstige Antwort'
-          },
-          { id: 1, label: 'Andere Antwort', score: 0 },
-          { id: 99, label: 'Unbeobachtet', score: 3 }
-        ]
-      }, options),
-      combo,
-      comboKey: `1:${variableId}`,
-      logicalKey: `UNIT\u001F${variableId}`
-    };
-    const query = {
-      innerJoin: jest.fn().mockReturnThis(),
-      where: jest.fn().mockReturnThis(),
-      andWhere: jest.fn().mockReturnThis(),
-      clone: () => createQuery()
-    };
-    const cached = new Map<string, unknown>();
-    const cache = {
-      set: async (key: string, value: unknown) => { cached.set(key, value); return true; },
-      get: async (key: string) => cached.get(key)
-    };
-    const worker = new VariableAnalysisProcessor({
-      createQueryBuilder: () => query,
-      query: async (sql: string, parameters: unknown[]) => (await client.query(sql, parameters)).rows
-    } as unknown as Repository<ResponseEntity>, cache as never, {
-      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
-    } as never, {} as never);
-    jest.spyOn(worker as unknown as { getAnalysisScope(): Promise<typeof entry[]> }, 'getAnalysisScope').mockResolvedValue([entry]);
     // Code 4 falls outside this ranking limit and must retain its actual count via supplementation.
-    Object.defineProperty(worker, 'MAX_VALUES_PER_VARIABLE', { value: 1 });
-    const job = {
-      id: `manual-fallback-${code}`,
-      data: { workspaceId: 1, ...options },
-      updateProgress: jest.fn()
-    } as unknown as Job<VariableAnalysisJobData>;
-    const result = await worker.processWorkspaceJob(job);
-    const service = new VariableAnalysisService({
-      getVariableAnalysisJob: async () => ({ data: job.data, getState: async () => 'completed', returnvalue: result })
-    } as never, cache as never);
+    const { jobId, service } = await processVariable({
+      id: variableId,
+      alias: variableId,
+      type: 'string',
+      hasCodingScheme: true,
+      codes: [
+        {
+          id: code, label: 'Manuelle Restkategorie', score: 2, type: 'INTENDED_INCOMPLETE', manualInstruction: 'Sonstige Antwort'
+        },
+        { id: 1, label: 'Andere Antwort', score: 0 },
+        { id: 99, label: 'Unbeobachtet', score: 3 }
+      ]
+    }, { analysisMode: 'codes', codingVersion: 'v2' }, 1);
     const expected = {
       value: String(code),
       label: 'Manuelle Restkategorie',
@@ -524,22 +921,22 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       invalidCount: 0,
       hiddenValueCount: 0
     };
-    const page = await service.getAnalysisResultsPage(job.id!, 1);
+    const page = await service.getAnalysisResultsPage(jobId, 1);
     expect(page.rows).toHaveLength(2);
     expect(page.rows).toContainEqual(expect.objectContaining(expected));
-    const withUnobserved = await service.getAnalysisResultsPage(job.id!, 1, { includeSchemaCodes: true });
+    const withUnobserved = await service.getAnalysisResultsPage(jobId, 1, { includeSchemaCodes: true });
     expect(withUnobserved.rows).toHaveLength(3);
     expect(withUnobserved.rows).toContainEqual(expect.objectContaining(expected));
     expect(withUnobserved.rows).toContainEqual(expect.objectContaining({ value: '99', count: 0, isSchemaOnly: true }));
 
     const columns = ['Antwortwert/Kategorie oder Code', 'Label', 'Score', 'Anzahl Antworten', 'Anzahl gültiger Antworten', 'Anteil gesamt (%)', 'Anteil gültig (%)'];
     const expectedExport = [String(code), 'Manuelle Restkategorie', 2, 1, 1, 50, 50];
-    const csv = await service.exportAnalysisResultsAsCsv(job.id!, 1, { includeSchemaCodes: true });
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, { includeSchemaCodes: true });
     const [headers, ...csvRows] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
     expect(csvRows).toHaveLength(3);
     expect(csvRows.map(row => columns.map(header => row[headers.indexOf(header)]))).toContainEqual(expectedExport.map(String));
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(job.id!, 1, { includeSchemaCodes: true }) as unknown as ExcelJS.Buffer);
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, { includeSchemaCodes: true }) as unknown as ExcelJS.Buffer);
     const sheet = workbook.getWorksheet('Antwortwerte')!;
     const xlsxHeaders = sheet.getRow(1).values as string[];
     expect(sheet.rowCount).toBe(4);

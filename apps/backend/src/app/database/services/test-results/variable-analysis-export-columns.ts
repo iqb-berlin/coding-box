@@ -1,3 +1,11 @@
+import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
+
+export const VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS: Record<VariableAnalysisSchemaMatch, string> = {
+  rule: 'Schema-Regel',
+  fallback: 'Restkategorie',
+  explicit: 'Explizit im Schema'
+};
+
 export const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [
   { header: 'Unit-ID', key: 'unitId', width: 12 },
   { header: 'Unit-Name', key: 'unitName', width: 24 },
@@ -22,7 +30,8 @@ export const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [
   { header: 'Anzahl gültiger Antworten', key: 'validOccurrenceCount', width: 16 },
   { header: 'Anteil gesamt (%)', key: 'percentageTotal', width: 18 },
   { header: 'Anteil gültig (%)', key: 'percentageValid', width: 18 },
-  { header: 'Antwortposition', key: 'position', width: 16 }
+  { header: 'Antwortposition', key: 'position', width: 16 },
+  { header: 'Art der Schema-Zuordnung', key: 'schemaMatch', width: 26 }
 ] as const;
 
 type VariableAnalysisExportColumnKey =

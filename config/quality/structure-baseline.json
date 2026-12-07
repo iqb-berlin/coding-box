@@ -1052,7 +1052,7 @@
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
-        "max-lines": 1315
+        "max-lines": 1307
       },
       "functions": {}
     },
@@ -1198,24 +1198,16 @@
         }
       }
     },
-    "apps/backend/src/app/job-queue/processors/variable-analysis-schema.util.ts": {
-      "file": {},
-      "functions": {
-        "function resolveSchemaValue#1": {
-          "complexity": 21
-        }
-      }
-    },
     "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
       "file": {
-        "max-lines": 1169
+        "max-lines": 1067
       },
       "functions": {
         "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
-          "max-lines-per-function": 194
+          "max-lines-per-function": 193
         },
         "class VariableAnalysisProcessor#1/method recalculateMultipleVariableFrequencies#1": {
-          "max-lines-per-function": 115
+          "max-lines-per-function": 113
         }
       }
     },

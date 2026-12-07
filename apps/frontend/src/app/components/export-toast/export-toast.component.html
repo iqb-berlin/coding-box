@@ -1,27 +1,27 @@
 @if (hasJobs()) {
-  <div class="export-toast-container">
-    <mat-card class="export-toast-card">
-      <div class="toast-header" (click)="toggleCollapse()"
-        role="button"
-        tabindex="0"
-        (keydown.enter)="onActionKeydown($event)"
-        (keydown.space)="onActionKeydown($event)">
-        <div class="header-left">
-          <mat-icon>download</mat-icon>
-          <span class="title">{{ 'export-toast.title' | translate }}</span>
-          @if (activeJobCount() > 0) {
-            <span class="badge">{{ activeJobCount() }}</span>
+  <div class="export-toast-container" tabindex="-1" (keydown.escape)="isCollapsed.set(true); toggle.focus()">
+    <div #panel class="export-toast-card">
+      <button #toggle type="button" class="toast-header" (click)="toggleCollapse()"
+        [attr.aria-expanded]="!isCollapsed()"
+        [attr.aria-controls]="isCollapsed() ? null : 'export-jobs'"
+        [matTooltip]="(isCollapsed() ? 'export-toast.expand' : 'export-toast.collapse') | translate">
+        <mat-icon>download</mat-icon>
+        <span>{{ 'export-toast.title' | translate }}</span>
+        <span class="counts" aria-live="polite" aria-atomic="true">
+          @for (status of statusCounts(); track status.label) {
+            <span [matTooltip]="status.label | translate">
+              <mat-icon [class]="status.icon">{{ status.icon }}</mat-icon>
+              <span class="cdk-visually-hidden">{{ status.label | translate }}</span>
+              {{ status.count }}
+            </span>
           }
-        </div>
-        <button
-          mat-icon-button
-          class="collapse-btn"
-          [attr.aria-label]="(isCollapsed() ? 'export-toast.expand' : 'export-toast.collapse') | translate">
-          <mat-icon>{{ isCollapsed() ? 'expand_less' : 'expand_more' }}</mat-icon>
-        </button>
-      </div>
+        </span>
+        <mat-icon>{{ isCollapsed() ? 'expand_less' : 'expand_more' }}</mat-icon>
+      </button>
       @if (!isCollapsed()) {
-        <div class="toast-content">
+        <div id="export-jobs" class="toast-content"
+          (document:pointerdown)="closeOutside($event.target, panel)"
+          (document:focusin)="closeOutside($event.target, panel)">
           <div class="job-list">
             @for (job of jobs(); track job.jobId) {
               <div class="job-item" [class]="getStatusClass(job.status)">
@@ -123,6 +123,6 @@
           }
         </div>
       }
-    </mat-card>
+    </div>
   </div>
 }
