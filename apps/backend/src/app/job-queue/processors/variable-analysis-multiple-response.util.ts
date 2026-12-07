@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
-import { CodingFactory } from '@iqb/responses';
 import type { ResponseValueSingleType } from '@iqbspecs/response/response.interface';
 import { isEmptyVariableAnalysisValue } from '../../../../../../api-dto/coding/variable-analysis-rules';
 import type { VariableAnalysisMetadata } from './variable-analysis-metadata.util';
-import type { SchemaValueDefinition } from './variable-analysis-schema.util';
+import { multipleCategoryValue, resolveResponseSchemaCode, SchemaValueDefinition } from './variable-analysis-schema.util';
 
 // A numeric key identifies the one-based Boolean position without a declared value.
 export type MultipleResponseCategoryKey = string | number;
@@ -19,7 +18,7 @@ interface ParsedMultipleResponse {
 }
 
 export interface MultipleResponseCode {
-  code: number;
+  code: number | string;
   score: number;
 }
 
@@ -38,7 +37,8 @@ function getCategoryDefinition(value: string, metadata: VariableAnalysisMetadata
 
 function valueToCategory(value: unknown, metadata: VariableAnalysisMetadata, previewLength: number): ParsedMultipleCategory[] {
   if (value === null || value === undefined) return [];
-  const normalizedValue = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const raw = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const normalizedValue = multipleCategoryValue(raw, metadata.multipleSchema);
   // Parsed strings are literal categories, even when their text looks like an empty list.
   if (typeof value === 'string' ? value.trim() === '' : isEmptyVariableAnalysisValue(normalizedValue)) return [];
   const definition = getCategoryDefinition(normalizedValue, metadata);
@@ -110,9 +110,8 @@ export function resolveMultipleResponseCode(
   if (Array.isArray(parsedValue) && !parsedValue.every(isResponseValue)) return null;
   const value = Array.isArray(parsedValue) || (type === 'boolean' && typeof parsedValue === 'boolean') ?
     parsedValue : rawValue;
-  const { status, code, score } = CodingFactory.code({ id: coding.id, status: 'VALUE_CHANGED', value }, coding);
-  const resolvedCode = (status === 'CODING_COMPLETE' || status === 'INTENDED_INCOMPLETE') &&
-    typeof code === 'number' && typeof score === 'number' ? { code, score } : null;
+  const resolved = resolveResponseSchemaCode(value, coding);
+  const resolvedCode = typeof resolved?.score === 'number' ? { code: resolved.code.id, score: resolved.score } : null;
   cachedCodes.set(rawValue, resolvedCode);
   return resolvedCode;
 }

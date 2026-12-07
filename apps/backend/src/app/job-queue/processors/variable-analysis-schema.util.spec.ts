@@ -1,5 +1,7 @@
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
-import { getExplicitMultipleSchemaValues, getExplicitSchemaValues, resolveSchemaValue } from './variable-analysis-schema.util';
+import {
+  getExplicitMultipleSchemaValues, getExplicitSchemaValues, multipleCategoryValue, resolveSchemaValue
+} from './variable-analysis-schema.util';
 
 const animals: VariableDetailDto = {
   id: 'ANIMALS',
@@ -251,7 +253,32 @@ describe('variable analysis schema values', () => {
         ]
       }
     };
-    expect([...getExplicitMultipleSchemaValues(variable)]).toEqual(['value_3', 'value_4', 'value_2']);
+    expect([...getExplicitMultipleSchemaValues(variable).values]).toEqual(['value_3', 'value_4', 'value_2']);
+  });
+
+  it.each(['integer', 'number', 'string'] as const)('preserves literal choices alongside numeric matches for %s', type => {
+    const schema = getExplicitMultipleSchemaValues({
+      type,
+      multiple: true,
+      coding: {
+        id: 'V',
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          ruleSets: [{
+            rules: [
+              { method: 'MATCH', parameters: ['01'] },
+              { method: 'NUMERIC_MATCH', parameters: ['1,0', 'invalid', '0'] }
+            ]
+          }]
+        }]
+      }
+    });
+    expect([...schema.values]).toEqual(['01', type === 'string' ? '1,0' : '1', '0']);
+    expect(multipleCategoryValue('01', schema)).toBe('01');
+    expect(multipleCategoryValue('1.00', schema)).toBe(type === 'string' ? '1.00' : '1');
+    expect(multipleCategoryValue('02', schema)).toBe('02');
+    expect(multipleCategoryValue('', schema)).toBe('');
   });
 
   it('does not interpret serialized JSON or attachments as scalar answers', () => {

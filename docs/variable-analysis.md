@@ -16,8 +16,13 @@ die Auswertungsgrundlage gewählt:
   Positionslabels. „Explizit im Schema“ kennzeichnet einen Auswahlwert, den eine
   Regel ausdrücklich nennt. Code und Score erscheinen in einer Kategoriezeile nur,
   wenn das Kodierschema allen vollständigen Antworten, die in dieser Zeile gezählt
-  werden, denselben Code und Punktwert zuordnet. Eine ergänzte Kategorie mit
-  Anzahl 0 enthält keine solche Zuordnung.
+  werden, denselben Code und Punktwert zuordnet. Dabei bleibt ein Sondercode
+  wie `INTENDED_INCOMPLETE` von der numerischen Code-ID `0` unterscheidbar.
+  Eine ergänzte Kategorie mit Anzahl 0 enthält keine solche Zuordnung.
+  Bei numerischen Mehrfachantworten fasst die Analyse gleichwertige Schreibweisen
+  eines im Schema numerisch verglichenen Wertes zusammen. Beispielsweise zählen
+  `1`, `1,0` und `1.00` pro Antwort zusammen höchstens einmal. Ausdrücklich als
+  Text verglichene Schreibweisen und Werte von Textvariablen bleiben erhalten.
 - **Vergebene Codes**: `code_v1`, `code_v2` oder `code_v3` des ausgewählten
   Kodierlaufs. Labels und optionale Scores stammen aus den Code-Definitionen des
   Kodierschemas. Eine Mehrfachantwort liefert in dieser Auswertung einen

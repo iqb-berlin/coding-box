@@ -1,6 +1,8 @@
 import { VariableAnalysisOptions } from '../../../../../../api-dto/coding/variable-analysis-options';
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
-import { getExplicitMultipleSchemaValues, getExplicitSchemaValues, SchemaValueDefinition } from './variable-analysis-schema.util';
+import {
+  getExplicitMultipleSchemaValues, getExplicitSchemaValues, multipleCategoryValue, LiteralSchemaValues, SchemaValueDefinition
+} from './variable-analysis-schema.util';
 import { getAssignedCodeDefinitions } from './variable-analysis-code.util';
 
 export interface VariableAnalysisCategoryDefinition extends SchemaValueDefinition {
@@ -11,6 +13,7 @@ export interface VariableAnalysisMetadata {
   coding?: VariableDetailDto['coding'];
   type: VariableDetailDto['type'];
   multiple: boolean;
+  multipleSchema?: LiteralSchemaValues;
   categoryDefinitions: VariableAnalysisCategoryDefinition[];
   valuesByPosition: VariableAnalysisCategoryDefinition[];
 }
@@ -29,7 +32,7 @@ export function getVariableAnalysisMetadata(
   }
 
   const schemaValues = getExplicitSchemaValues(variable);
-  const explicitMultipleValues = getExplicitMultipleSchemaValues(variable);
+  const multipleSchema = getExplicitMultipleSchemaValues(variable);
   const categoryDefinitions: VariableAnalysisCategoryDefinition[] = schemaValues.filter(definition => !definition.isObservedOnly);
   const variableValues = variable.values || [];
   const valuePositionLabels = variable.valuePositionLabels || [];
@@ -38,7 +41,8 @@ export function getVariableAnalysisMetadata(
   const valuesByPosition: VariableAnalysisCategoryDefinition[] = Array.from({ length: positionCount }, (_, index) => {
     const valueInfo = variableValues[index];
     const position = booleanMultiple && String(valueInfo?.value ?? '').trim() === '' ? index + 1 : undefined;
-    const value = position === undefined && valueInfo ? String(valueInfo.value) : String(index + 1);
+    const value = position === undefined && valueInfo ?
+      multipleCategoryValue(String(valueInfo.value), multipleSchema) : String(index + 1);
     return {
       value,
       label: valuePositionLabels[index] || valueInfo?.label || value,
@@ -52,7 +56,7 @@ export function getVariableAnalysisMetadata(
     const key = definition.position ?? definition.value;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
-    const schemaMatch = definition.position === undefined && explicitMultipleValues.has(definition.value) ?
+    const schemaMatch = definition.position === undefined && multipleSchema.values.has(definition.value) ?
       'explicit' : definition.schemaMatch;
     categoryDefinitions.push({ ...definition, schemaMatch, order: categoryDefinitions.length });
   };
@@ -62,12 +66,13 @@ export function getVariableAnalysisMetadata(
       { value: definition.value, label: valueInfo.label, order: index } : definition);
   });
   valuesByPosition.forEach(appendCategory);
-  explicitMultipleValues.forEach(value => appendCategory({ value, order: categoryDefinitions.length }));
+  multipleSchema.values.forEach(value => appendCategory({ value, order: categoryDefinitions.length }));
   // A declared metadata value can also appear with zero occurrences.
   schemaValues.filter(definition => definition.isObservedOnly).forEach(appendCategory);
 
   return {
     coding: variable.coding,
+    multipleSchema,
     type: variable.type,
     multiple: variable.multiple === true,
     categoryDefinitions,

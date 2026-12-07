@@ -1317,8 +1317,61 @@ describe('VariableAnalysisProcessor', () => {
     ]);
   });
 
-  it('splits multiple response arrays and applies metadata value labels', async () => {
+  it.each(['INTENDED_INCOMPLETE', 'RESIDUAL_AUTO'])('keeps a special rule distinct from a numeric %s fallback', async type => {
+    const variable = {
+      id: 'MULTI',
+      alias: 'MULTI',
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      coding: {
+        id: 'MULTI',
+        sourceType: 'BASE',
+        codes: [
+          { id: 'INTENDED_INCOMPLETE', ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['A'] }] }] },
+          { id: 0, score: 0, type }
+        ]
+      }
+    };
     const { processor, cacheService } = createProcessor({
+      unitVariableDetails: [{ unitName: 'UNIT', unitId: 'UNIT', variables: [variable] }],
+      queryResults: [[], [], ['["A"]', '["A","B"]'].map((value, index) => ({
+        responseId: index + 1, unitName: 'UNIT', variableId: 'MULTI', status: 3, value
+      }))]
+    });
+    await processor.processWorkspaceJob(createJob());
+    const [[, rows]] = findCacheSetPayload<Array<[string, VariableFrequencyDto[]]>>(
+      cacheService, 'variable-analysis:1:job-1:frequencies:0'
+    );
+    const ambiguous = rows.find(row => row.value === 'A');
+    expect(ambiguous?.count).toBe(2);
+    expect(ambiguous?.code).toBeUndefined();
+    expect(ambiguous?.score).toBeUndefined();
+    expect(rows.find(row => row.value === 'B')).toMatchObject({ count: 1, code: 0, score: 0 });
+  });
+
+  it.each(['values', 'codes'] as const)('queries only missing schema counts in %s mode', async analysisMode => {
+    const variables = ['SINGLE', 'MULTI'].map(id => ({
+      id,
+      alias: id,
+      type: 'string',
+      multiple: id === 'MULTI',
+      hasCodingScheme: true,
+      codes: [{ id: 1, label: 'Eins' }],
+      coding: { id, sourceType: 'BASE', codes: [{ id: 1, ruleSets: [{ rules: [{ method: 'MATCH', parameters: [id] }] }] }] }
+    }));
+    const { processor, responseRepository } = createProcessor({
+      unitVariableDetails: [{ unitName: 'UNIT', unitId: 'UNIT', variables }]
+    });
+    await processor.processWorkspaceJob(createJob({ analysisMode }));
+    const filters = responseRepository.query.mock.calls.filter(([sql]) => sql.includes('schema_filter'));
+    expect(filters).toHaveLength(1);
+    const keys = JSON.parse(filters[0][1].at(-1)).map((filter: { logicalKey: string }) => filter.logicalKey);
+    expect(keys.sort()).toEqual(analysisMode === 'codes' ? ['UNIT\u001FMULTI', 'UNIT\u001FSINGLE'] : ['UNIT\u001FSINGLE']);
+  });
+
+  it('splits multiple response arrays and applies metadata value labels', async () => {
+    const { processor, cacheService, responseRepository } = createProcessor({
       unitVariableDetails: [
         {
           unitName: 'UNIT',
@@ -1388,6 +1441,7 @@ describe('VariableAnalysisProcessor', () => {
 
     await processor.processWorkspaceJob(createJob());
 
+    expect(responseRepository.query.mock.calls.some(([sql]) => sql.includes('schema_filter'))).toBe(false);
     const variableCombos = findCacheSetPayload<unknown[]>(
       cacheService,
       'variable-analysis:1:job-1:variable-combos:0'

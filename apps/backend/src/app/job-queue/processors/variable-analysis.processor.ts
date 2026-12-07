@@ -1041,7 +1041,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
 
     const observedSchemaCounts = await this.getObservedSchemaValueCounts(
       query,
-      scopeEntries,
+      scopeEntries.filter(entry => !multipleCountsByComboKey.has(entry.comboKey)),
       schemaCodesByComboKey
     );
 

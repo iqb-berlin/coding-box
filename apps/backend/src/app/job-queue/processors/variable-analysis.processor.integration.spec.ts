@@ -560,6 +560,80 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       .toContainEqual(['1', 1, 'Restkategorie']);
   });
 
+  it('keeps special schema IDs distinct from numeric zero in the table and export', async () => {
+    const id = 'MULTIPLE_SPECIAL';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8101, 1, $1, '', '["A"]', 3), (8102, 2, $1, '', '["A","B"]', 3),
+        (8103, 3, $1, '', '["C"]', 3), (8104, 4, $1, '', '["D"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [{ value: 'B', label: 'Rest' }],
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 'INTENDED_INCOMPLETE', ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['A', 'C'] }] }] },
+          { id: 'INVALID', ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['D'] }] }] },
+          { id: 0, type: 'INTENDED_INCOMPLETE', score: 0 }
+        ]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1);
+    expect(rows?.find(row => row.value === 'A')).toMatchObject({ count: 2, code: undefined, score: undefined });
+    expect(rows?.find(row => row.value === 'B')).toMatchObject({ code: 0, score: 0 });
+    expect(rows?.find(row => row.value === 'C')).toMatchObject({ code: 'INTENDED_INCOMPLETE', score: 0 });
+    expect(rows?.find(row => row.value === 'D')).toMatchObject({ code: 'INVALID', score: 0 });
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1);
+    const [headers, ...data] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(data.map(row => ['Antwortwert/Kategorie oder Code', 'Code', 'Score'].map(key => row[headers.indexOf(key)])))
+      .toEqual(expect.arrayContaining([['A', '', ''], ['C', 'INTENDED_INCOMPLETE', '0'], ['D', 'INVALID', '0']]));
+  });
+
+  it('counts equivalent numeric choices once per answer and retains labels without phantom zero rows', async () => {
+    const id = 'MULTIPLE_NUMERIC';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8201, 1, $1, '', '[1]', 3), (8202, 2, $1, '', '["1,0","1.00"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'number',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [{ value: '1,00', label: 'Eins' }],
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          score: 1,
+          ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1,0\n1.0', 'unlesbar', '2,5'] }] }]
+        }]
+      }
+    }, { analysisMode: 'values' });
+    const options = { includeSchemaCodes: true };
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, options);
+    expect(rows).toHaveLength(2);
+    expect(rows?.find(row => row.value === '1')).toMatchObject({
+      label: 'Eins', count: 2, code: 1, score: 1, schemaMatch: 'explicit', distinctValueCount: 1
+    });
+    expect(rows?.find(row => row.value === '2.5')).toMatchObject({ count: 0, schemaMatch: 'explicit' });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const headers = sheet.getRow(1).values as string[];
+    expect(sheet.rowCount).toBe(3);
+    expect(sheet.getRows(2, 2)!.map(row => ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung']
+      .map(header => row.getCell(headers.indexOf(header)).value))).toContainEqual(['1', 2, 'Explizit im Schema']);
+  });
+
   it('shows explicit multiple categories and assigns a code only with agreement across whole responses', async () => {
     const variableId = 'MULTIPLE_EXPLICIT_CHOICES';
     const longPrefix = 'x'.repeat(500);
