@@ -1200,14 +1200,14 @@
     },
     "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
       "file": {
-        "max-lines": 1163
+        "max-lines": 1067
       },
       "functions": {
         "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
-          "max-lines-per-function": 194
+          "max-lines-per-function": 193
         },
         "class VariableAnalysisProcessor#1/method recalculateMultipleVariableFrequencies#1": {
-          "max-lines-per-function": 115
+          "max-lines-per-function": 114
         }
       }
     },

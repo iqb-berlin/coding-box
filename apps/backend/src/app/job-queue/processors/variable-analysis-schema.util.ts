@@ -1,5 +1,5 @@
 import { CodingFactory } from '@iqb/responses';
-import type { CodeData } from '@iqbspecs/coding-scheme';
+import type { CodeData, VariableCodingData } from '@iqbspecs/coding-scheme';
 import type { VariableAnalysisSchemaMatch } from '../../../../../../api-dto/coding/variable-analysis-rules';
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
 
@@ -66,29 +66,40 @@ export function resolveSchemaValue(
   };
 }
 
-/** Only literal, scalar alternatives can supply additional frequency rows. */
-export function getExplicitSchemaValues(variable: AnalysisVariable): SchemaValueDefinition[] {
-  if (variable.multiple || variable.coding?.fragmenting) {
-    return [];
-  }
+function getLiteralSchemaValues(coding: VariableCodingData | undefined, multiple: boolean): Set<string> {
   const candidates = new Set<string>();
-  variable.coding?.codes?.forEach(code => {
+  if (coding?.fragmenting) return candidates;
+  coding?.codes?.forEach(code => {
     if (isAutomaticFallback(code)) return;
     code.ruleSets?.forEach(ruleSet => {
+      if (multiple && (ruleSet.valueArrayPos === 'SUM' || ruleSet.valueArrayPos === 'LENGTH')) return;
       ruleSet.rules.forEach(rule => {
         if (rule.method === 'MATCH' || rule.method === 'NUMERIC_MATCH') {
           rule.parameters?.forEach(parameter => {
             parameter.split(/\r?\n/).filter(value => value !== '').forEach(value => candidates.add(value));
           });
-        } else if (rule.method === 'IS_TRUE' || rule.method === 'IS_FALSE') {
+        } else if (!multiple && (rule.method === 'IS_TRUE' || rule.method === 'IS_FALSE')) {
           candidates.add(rule.method === 'IS_TRUE' ? 'true' : 'false');
         }
       });
     });
   });
-  return [...candidates].flatMap(value => {
+  return candidates;
+}
+
+/** Literal alternatives whose scalar values match the complete coding rule. */
+export function getExplicitSchemaValues(variable: AnalysisVariable): SchemaValueDefinition[] {
+  if (variable.multiple) return [];
+  return [...getLiteralSchemaValues(variable.coding, false)].flatMap(value => {
     const definition = resolveSchemaValue(value, variable);
     if (!definition) return [];
     return [definition.schemaMatch === 'fallback' ? { ...definition, isObservedOnly: true } : definition];
   });
+}
+
+/** Values named in an element rule, without claiming the rule matches the response. */
+export function getExplicitMultipleSchemaValues(variable: AnalysisVariable): Set<string> {
+  // Boolean options identify positions, and do not have literal input values.
+  return variable.multiple && ['string', 'integer', 'number'].includes(variable.type) ?
+    getLiteralSchemaValues(variable.coding, true) : new Set();
 }

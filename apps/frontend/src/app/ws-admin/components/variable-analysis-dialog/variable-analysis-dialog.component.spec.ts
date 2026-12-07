@@ -738,18 +738,21 @@ describe('VariableAnalysisDialogComponent', () => {
       });
     });
 
-    it('displays rule matches and fallback categories separately', () => {
+    it('displays rule matches, fallback categories and explicit values separately', () => {
       component.data.analysisResults = {
         variableCombos: [{
-          unitId: 10, unitName: 'Unit 10', variableId: 'VAR1', totalCount: 3
+          unitId: 10, unitName: 'Unit 10', variableId: 'VAR1', totalCount: 4
         }],
         frequencies: {
           '10:VAR1': [
             {
-              unitId: 10, variableId: 'VAR1', value: 'Hai', count: 2, percentage: 200 / 3, score: 1, code: 0, isFromSchema: true, schemaMatch: 'rule'
+              unitId: 10, variableId: 'VAR1', value: 'Hai', count: 2, percentage: 50, score: 1, code: 0, isFromSchema: true, schemaMatch: 'rule'
             },
             {
-              unitId: 10, variableId: 'VAR1', value: 'Elefant', count: 1, percentage: 100 / 3, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
+              unitId: 10, variableId: 'VAR1', value: 'Elefant', count: 1, percentage: 25, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
+            },
+            {
+              unitId: 10, variableId: 'VAR1', value: 'value_3', count: 1, percentage: 25, schemaMatch: 'explicit'
             },
             {
               unitId: 10, variableId: 'VAR1', value: '', count: 0, percentage: 0, isSchemaOnly: true
@@ -761,11 +764,15 @@ describe('VariableAnalysisDialogComponent', () => {
       component.analyzeVariables();
       fixture.detectChanges();
       const chips = Array.from(fixture.nativeElement.querySelectorAll('.schema-chip') as NodeListOf<HTMLElement>);
-      expect(chips).toHaveLength(2);
+      expect(chips).toHaveLength(3);
       expect(chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'Hai')?.textContent?.trim())
         .toBe('ui-text.response-variable-analysis.schema-rule');
       expect(chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'Elefant')?.textContent?.trim())
         .toBe('ui-text.response-variable-analysis.schema-fallback');
+      const explicitChip = chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'value_3');
+      expect(explicitChip?.textContent?.trim()).toBe('ui-text.response-variable-analysis.schema-explicit');
+      expect(explicitChip?.closest('tr')?.querySelector('.mat-column-code')?.textContent?.trim()).toBe('-');
+      expect(explicitChip?.closest('tr')?.querySelector('.mat-column-score')?.textContent?.trim()).toBe('-');
       expect(fixture.nativeElement.querySelector('.mat-column-code').textContent).toContain('variable-analysis.code-column');
       expect(fixture.nativeElement.querySelector('.schema-chip').closest('tr').querySelector('.mat-column-code').textContent.trim()).toBe('0');
       expect(component.analysisRows().find(row => row.value === 'Hai')).toMatchObject({

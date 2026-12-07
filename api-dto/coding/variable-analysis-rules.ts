@@ -1,4 +1,4 @@
-export type VariableAnalysisSchemaMatch = 'rule' | 'fallback';
+export type VariableAnalysisSchemaMatch = 'rule' | 'fallback' | 'explicit';
 
 // Explicit ECMAScript whitespace avoids PostgreSQL's locale-dependent \s.
 const whitespace = String.raw`[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]`;

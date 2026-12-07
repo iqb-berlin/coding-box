@@ -2,7 +2,8 @@ import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/c
 
 export const VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS: Record<VariableAnalysisSchemaMatch, string> = {
   rule: 'Schema-Regel',
-  fallback: 'Restkategorie'
+  fallback: 'Restkategorie',
+  explicit: 'Explizit im Schema'
 };
 
 export const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [

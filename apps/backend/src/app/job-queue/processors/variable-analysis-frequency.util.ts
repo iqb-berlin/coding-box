@@ -1,8 +1,6 @@
 import type { VariableFrequencyDto } from '../../admin/variable-analysis/dto/variable-frequency.dto';
 import type { VariableAnalysisCategoryDefinition } from './variable-analysis-metadata.util';
-
-// A numeric key identifies the one-based Boolean position without a declared value.
-export type MultipleResponseCategoryKey = string | number;
+import type { MultipleResponseCategoryKey, MultipleResponseCode } from './variable-analysis-multiple-response.util';
 
 export interface FrequencyCounts {
   count: number;
@@ -13,6 +11,7 @@ export interface FrequencyCounts {
 export interface MultipleResponseObservedCounts {
   counts: ReadonlyMap<MultipleResponseCategoryKey, number>;
   validCounts: ReadonlyMap<MultipleResponseCategoryKey, number>;
+  codes?: ReadonlyMap<MultipleResponseCategoryKey, MultipleResponseCode | null>;
 }
 
 export function getSchemaFrequencyCounts(

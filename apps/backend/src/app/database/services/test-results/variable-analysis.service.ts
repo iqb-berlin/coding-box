@@ -12,7 +12,7 @@ import { isEmptyVariableAnalysisValue } from '../../../../../../../api-dto/codin
 import { requireJobId, numericJobProgress } from '../../../job-queue/job-queue.util';
 import {
   VariableAnalysisResultDto,
-  VARIABLE_ANALYSIS_LEGACY_CODE_RESULT_VERSION,
+  VARIABLE_ANALYSIS_COMPATIBLE_CODE_RESULT_VERSIONS,
   VARIABLE_ANALYSIS_RESULT_VERSION,
   VariableCombo
 } from '../../../admin/variable-analysis/dto/variable-analysis-result.dto';
@@ -414,7 +414,7 @@ export class VariableAnalysisService {
       await this.loadAnalysisJobForWorkspace(jobId, workspaceId) :
       job;
     const resultVersion: number | undefined = completedJob.returnvalue?.resultVersion;
-    const isCompatibleCodeResult = resultVersion === VARIABLE_ANALYSIS_LEGACY_CODE_RESULT_VERSION && completedJob.data.analysisMode === 'codes';
+    const isCompatibleCodeResult = completedJob.data.analysisMode === 'codes' && VARIABLE_ANALYSIS_COMPATIBLE_CODE_RESULT_VERSIONS.some(version => version === resultVersion);
     if (resultVersion !== VARIABLE_ANALYSIS_RESULT_VERSION && !isCompatibleCodeResult) {
       throw new BadRequestException({
         code: 'VARIABLE_ANALYSIS_OUTDATED',

@@ -1,6 +1,6 @@
 import { VariableAnalysisOptions } from '../../../../../../api-dto/coding/variable-analysis-options';
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
-import { getExplicitSchemaValues, SchemaValueDefinition } from './variable-analysis-schema.util';
+import { getExplicitMultipleSchemaValues, getExplicitSchemaValues, SchemaValueDefinition } from './variable-analysis-schema.util';
 import { getAssignedCodeDefinitions } from './variable-analysis-code.util';
 
 export interface VariableAnalysisCategoryDefinition extends SchemaValueDefinition {
@@ -29,6 +29,7 @@ export function getVariableAnalysisMetadata(
   }
 
   const schemaValues = getExplicitSchemaValues(variable);
+  const explicitMultipleValues = getExplicitMultipleSchemaValues(variable);
   const categoryDefinitions: VariableAnalysisCategoryDefinition[] = schemaValues.filter(definition => !definition.isObservedOnly);
   const variableValues = variable.values || [];
   const valuePositionLabels = variable.valuePositionLabels || [];
@@ -51,7 +52,9 @@ export function getVariableAnalysisMetadata(
     const key = definition.position ?? definition.value;
     if (seenKeys.has(key)) return;
     seenKeys.add(key);
-    categoryDefinitions.push({ ...definition, order: categoryDefinitions.length });
+    const schemaMatch = definition.position === undefined && explicitMultipleValues.has(definition.value) ?
+      'explicit' : definition.schemaMatch;
+    categoryDefinitions.push({ ...definition, schemaMatch, order: categoryDefinitions.length });
   };
   variableValues.forEach((valueInfo, index) => {
     const definition = valuesByPosition[index];
@@ -59,6 +62,7 @@ export function getVariableAnalysisMetadata(
       { value: definition.value, label: valueInfo.label, order: index } : definition);
   });
   valuesByPosition.forEach(appendCategory);
+  explicitMultipleValues.forEach(value => appendCategory({ value, order: categoryDefinitions.length }));
   // A declared metadata value can also appear with zero occurrences.
   schemaValues.filter(definition => definition.isObservedOnly).forEach(appendCategory);
 

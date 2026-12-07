@@ -1,5 +1,5 @@
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
-import { getExplicitSchemaValues, resolveSchemaValue } from './variable-analysis-schema.util';
+import { getExplicitMultipleSchemaValues, getExplicitSchemaValues, resolveSchemaValue } from './variable-analysis-schema.util';
 
 const animals: VariableDetailDto = {
   id: 'ANIMALS',
@@ -219,6 +219,39 @@ describe('variable analysis schema values', () => {
   it('keeps whole-response coding separate from individual multiple-response categories', () => {
     expect(getExplicitSchemaValues({ ...animals, multiple: true })).toEqual([]);
     expect(resolveSchemaValue('Hai', { ...animals, multiple: true })).toBeUndefined();
+  });
+
+  it('finds literal alternatives for elements without interpreting array length, regexes or fallbacks as literal values', () => {
+    const variable: VariableDetailDto = {
+      ...animals,
+      multiple: true,
+      coding: {
+        id: 'V',
+        sourceType: 'BASE',
+        codes: [
+          {
+            id: 1,
+            ruleSets: [{
+              valueArrayPos: 'ANY',
+              rules: [
+                { method: 'MATCH', parameters: ['value_3\nvalue_4'] },
+                { method: 'MATCH', parameters: ['value_2'] },
+                { method: 'MATCH_REGEX', parameters: ['^value_'] }
+              ]
+            }, {
+              valueArrayPos: 'LENGTH',
+              rules: [{ method: 'NUMERIC_MATCH', parameters: ['2'] }]
+            }]
+          },
+          {
+            id: 0,
+            type: 'RESIDUAL_AUTO',
+            ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Rest'] }] }]
+          }
+        ]
+      }
+    };
+    expect([...getExplicitMultipleSchemaValues(variable)]).toEqual(['value_3', 'value_4', 'value_2']);
   });
 
   it('does not interpret serialized JSON or attachments as scalar answers', () => {

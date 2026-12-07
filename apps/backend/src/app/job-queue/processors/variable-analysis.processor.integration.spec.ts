@@ -354,7 +354,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       ...row, unitName: 'UNIT', variableId, valueLength: row.value.length, validCount: row.valid, nullCount: 0, responseId: 200
     })), new Map([[logicalKey, entry]]), frequencies);
     const counts = await internals.recalculateMultipleVariableFrequencies(
-      createQuery() as never, [entry], frequencies, new Map([[comboKey, metadata]])
+      createQuery() as never, [entry], frequencies
     );
     await internals.addSchemaCodeFrequencies(createQuery() as never, [entry], frequencies, new Map([[comboKey, metadata.categoryDefinitions]]), counts);
     internals.finalizeFrequencies([combo], frequencies);
@@ -558,6 +558,94 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
     const xlsxHeaders = sheet.getRow(1).values as string[];
     expect(sheet.getRows(2, 21)?.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
       .toContainEqual(['1', 1, 'Restkategorie']);
+  });
+
+  it('shows explicit multiple categories and assigns a code only with agreement across whole responses', async () => {
+    const variableId = 'MULTIPLE_EXPLICIT_CHOICES';
+    const longPrefix = 'x'.repeat(500);
+    const longLiteral = `${longPrefix}1`;
+    const longOther = `${longPrefix}2`;
+    const responseValues = [
+      ['value_3'], ['value_3'], ['value_2'], ['value_2', 'value_1'], ['value_1', 'value_1'],
+      [longLiteral], [longOther]
+    ];
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      SELECT 750 + ordinality, ordinality, $1, '', value, 3
+      FROM unnest($2::text[]) WITH ORDINALITY AS responses(value, ordinality)
+    `, [variableId, responseValues.map(value => JSON.stringify(value))]);
+    const { jobId, service } = await processVariable({
+      id: variableId,
+      alias: variableId,
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      values: [
+        { value: 'value_1', label: 'Erste Kategorie' },
+        { value: 'value_3', label: 'Dritte Kategorie' },
+        { value: longLiteral, label: 'Genannter Langwert' },
+        { value: longOther, label: 'Weiterer Langwert' }
+      ],
+      coding: {
+        id: variableId,
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          score: 1,
+          ruleSets: [{
+            valueArrayPos: 'ANY',
+            rules: [
+              { method: 'MATCH', parameters: ['value_3'] },
+              { method: 'MATCH', parameters: ['value_2\nvalue_4', longLiteral] }
+            ]
+          }]
+        }, { id: 0, type: 'RESIDUAL_AUTO', score: 0 }]
+      }
+    }, { analysisMode: 'values' }, 1);
+    const page = await service.getAnalysisResultsPage(jobId, 1);
+    expect(page.rows).toHaveLength(5);
+    expect(page.rows?.find(row => row.value === 'value_1')).toMatchObject({
+      label: 'Erste Kategorie', count: 2, code: 0, score: 0, schemaMatch: undefined
+    });
+    expect(page.rows?.find(row => row.value === 'value_2')).toMatchObject({
+      count: 2, code: undefined, score: undefined, schemaMatch: 'explicit'
+    });
+    expect(page.rows?.find(row => row.value === 'value_3')).toMatchObject({
+      label: 'Dritte Kategorie', count: 2, code: 1, score: 1, schemaMatch: 'explicit'
+    });
+    const longNamedRow = page.rows?.find(row => row.label === 'Genannter Langwert');
+    const longOtherRow = page.rows?.find(row => row.label === 'Weiterer Langwert');
+    expect(longNamedRow).toMatchObject({
+      count: 1, code: 1, score: 1, schemaMatch: 'explicit'
+    });
+    expect(longOtherRow).toMatchObject({
+      count: 1, code: 0, score: 0, schemaMatch: undefined
+    });
+    expect(longNamedRow!.value).not.toBe(longOtherRow!.value);
+    const options = { includeSchemaCodes: true };
+    const withUnobserved = await service.getAnalysisResultsPage(jobId, 1, options);
+    expect(withUnobserved.rows).toHaveLength(6);
+    expect(withUnobserved.rows?.find(row => row.value === 'value_4')).toMatchObject({
+      count: 0, code: undefined, score: undefined, schemaMatch: 'explicit', isSchemaOnly: true
+    });
+    const columns = ['Antwortwert/Kategorie oder Code', 'Anzahl Antworten', 'Art der Schema-Zuordnung', 'Code', 'Score'];
+    const expectedRows = [
+      ['value_1', 2, '', 0, 0],
+      ['value_2', 2, 'Explizit im Schema', '', ''],
+      ['value_3', 2, 'Explizit im Schema', 1, 1],
+      ['value_4', 0, 'Explizit im Schema', '', '']
+    ];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, options);
+    const [headers, ...rows] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(rows.map(row => columns.map(header => row[headers.indexOf(header)]))).toEqual(
+      expect.arrayContaining(expectedRows.map(row => row.map(String)))
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.getRows(2, 6)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toEqual(expect.arrayContaining(expectedRows));
   });
 
   it.each([0, 4])('enriches manually assigned intended-incomplete code %i in v2 without an unobserved status duplicate', async code => {
