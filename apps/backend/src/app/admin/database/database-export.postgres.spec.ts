@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DataSource } from 'typeorm';
+import * as responseReader from './response-export-reader';
 import { DatabaseExportService } from './database-export.service';
 
 const describePostgres = process.env.POSTGRES_INTEGRATION_TESTS === 'true' ? describe : describe.skip;
@@ -60,6 +62,43 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
         .get()).toEqual({ n: 35 });
     } finally {
       sqlite.close();
+    }
+  }, 60000);
+
+  it('keeps large response exports ordered, scoped and on the original snapshot across readers', async () => {
+    const [info] = await source.query('INSERT INTO bookletinfo (name) VALUES ($1) RETURNING id', [randomUUID()]);
+    const file = join(directory, 'responses.sqlite');
+    const reads = jest.spyOn(responseReader, 'readResponses');
+    try {
+      for (const id of [workspaceId, otherId]) {
+        const [booklet] = await source.query(`INSERT INTO booklet (infoid, personid)
+          SELECT $1, min(id) FROM persons WHERE workspace_id = $2 RETURNING id`, [info.id, id]);
+        const [unit] = await source.query("INSERT INTO unit (bookletid, name) VALUES ($1, 'test') RETURNING id", [booklet.id]);
+        await source.query(`INSERT INTO response (unitid, variableid, status, value)
+          SELECT $1, 'v' || i, 3, 'original-' || i FROM generate_series(1, $2::int) i`,
+        [unit.id, id === workspaceId ? 10003 : 3]);
+      }
+      const expected = await source.query(`SELECT r.id, r.value FROM response r JOIN unit u ON u.id=r.unitid
+        JOIN booklet b ON b.id=u.bookletid JOIN persons p ON p.id=b.personid WHERE p.workspace_id=$1 ORDER BY r.id`, [workspaceId]);
+      let changed = false;
+      await new DatabaseExportService(source).exportWorkspaceToSqliteFile(file, workspaceId, async (_percent, message) => {
+        if (changed || !message.startsWith('Tabelle response: ')) return;
+        await source.query("UPDATE response SET value='new' WHERE id=$1", [expected[10002].id]);
+        await source.query('DELETE FROM response WHERE id=$1', [expected[10001].id]);
+        changed = true;
+      });
+      expect(reads.mock.calls[0]?.[0]).toHaveLength(4);
+      expect(changed).toBe(true);
+      const sqlite = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect(sqlite.prepare('SELECT id, value FROM response ORDER BY rowid').all()).toEqual(expected);
+      } finally {
+        sqlite.close();
+      }
+    } finally {
+      reads.mockRestore();
+      await source.query('DELETE FROM booklet WHERE infoid=$1', [info.id]);
+      await source.query('DELETE FROM bookletinfo WHERE id=$1', [info.id]);
     }
   }, 60000);
 

@@ -8,6 +8,7 @@ import { promisify } from 'util';
 import {
   ExportRow, exportFetchSize, quoteIdentifier, runSqlite, withTableWriter
 } from './sqlite-table-writer';
+import { openResponseIdCursor, readResponses, withResponseReaders } from './response-export-reader';
 import { DatabaseExportCancelledError } from './database-export-cancelled.error';
 
 type ExportProgressCallback = (
@@ -163,13 +164,47 @@ export class DatabaseExportService {
     isCancelled: ExportCancellationCheck | undefined,
     reportWritten: (written: number) => Promise<void>
   ): Promise<void> {
-    const orderBy = await this.getStableOrderByClause(table.name, table.columns, manager);
-    // The cursor lives on this transaction's connection and is discarded on rollback.
-    await manager.query(`DECLARE export_rows_cursor NO SCROLL CURSOR FOR
-      SELECT * FROM (${table.query}) export_rows ORDER BY ${orderBy}`, parameters);
+    let fetchMs = 0;
+    const copy = async (readers: EntityManager[]) => {
+      if (readers.length > 1) {
+        this.logger.log(`Reading workspace responses with ${readers.length} PostgreSQL snapshot readers`);
+        await openResponseIdCursor(manager, table.query, parameters);
+      } else {
+        const orderBy = await this.getStableOrderByClause(table.name, table.columns, manager);
+        await manager.query(`DECLARE export_rows_cursor NO SCROLL CURSOR FOR
+          SELECT * FROM (${table.query}) export_rows ORDER BY ${orderBy}`, parameters);
+      }
+      const fetchSize = exportFetchSize(table.name);
+      const fetchRows = async (): Promise<ExportRow[]> => {
+        const fetchStarted = performance.now();
+        const rows = await manager.query(`FETCH FORWARD ${fetchSize} FROM export_rows_cursor`);
+        const result = readers.length > 1 ? await readResponses(readers, rows) : rows;
+        fetchMs += performance.now() - fetchStarted;
+        return result;
+      };
+      await this.writeCursor(db, table, fetchRows, isCancelled, reportWritten);
+      await manager.query('CLOSE export_rows_cursor');
+    };
+
     const started = performance.now();
+    // Only large workspace exports benefit from extra connections and the ID pass.
+    if (table.name === 'response' && parameters.length && table.rowCount >= 10000) {
+      await withResponseReaders(this.dataSource, manager, copy);
+    } else {
+      await copy([manager]);
+    }
+    const elapsed = Math.round(performance.now() - started);
+    this.logger.log(`SQLite export of ${table.name}: ${table.rowCount} rows in ${elapsed} ms (including ${Math.round(fetchMs)} ms fetching)`);
+  }
+
+  private async writeCursor(
+    db: sqlite3.Database,
+    table: ResolvedExportTable,
+    fetchRows: () => Promise<ExportRow[]>,
+    isCancelled: ExportCancellationCheck | undefined,
+    reportWritten: (written: number) => Promise<void>
+  ): Promise<void> {
     const fetchSize = exportFetchSize(table.name);
-    const fetchRows = (): Promise<ExportRow[]> => manager.query(`FETCH FORWARD ${fetchSize} FROM export_rows_cursor`);
     let written = 0;
     await withTableWriter(db, table.name, table.columns.map(column => column.column_name), async write => {
       let rows = await fetchRows();
@@ -191,8 +226,6 @@ export class DatabaseExportService {
         rows = next.value;
       }
     });
-    await manager.query('CLOSE export_rows_cursor');
-    this.logger.log(`SQLite export of ${table.name}: ${written} rows in ${Math.round(performance.now() - started)} ms`);
   }
 
   private async throwIfCancelled(
@@ -380,7 +413,7 @@ export class DatabaseExportService {
       {
         name: 'response',
         query: `
-          SELECT r.* FROM response r
+          SELECT r.* FROM public.response r
           INNER JOIN unit u ON r.unitid = u.id
           INNER JOIN booklet b ON u.bookletid = b.id
           INNER JOIN persons p ON b.personid = p.id
