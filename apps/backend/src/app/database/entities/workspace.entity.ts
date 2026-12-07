@@ -16,11 +16,9 @@ class Workspace {
 
   @Column({
     type: 'jsonb',
-    array: false,
-    default: () => "'{}'",
-    nullable: false
+    nullable: true
   })
-  settings = {};
+  settings: object | null = {};
 }
 
 export default Workspace;

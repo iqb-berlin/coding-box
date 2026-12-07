@@ -81,10 +81,10 @@ export class WorkspaceCoreService {
       select: { id: true, name: true, settings: true }
     });
     if (workspace) {
-      return <WorkspaceFullDto>{
+      return {
         id: workspace.id,
         name: workspace.name,
-        settings: workspace.settings
+        settings: workspace.settings ?? {}
       };
     }
     throw new AdminWorkspaceNotFoundException(id, 'GET');

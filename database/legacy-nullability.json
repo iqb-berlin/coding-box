@@ -1,27 +1,9 @@
 {
-  "description": "Known legacy schema/Entity differences. Do not add exceptions without checking stored data and domain optionality. New drift fails the PostgreSQL contract test.",
+  "description": "Remaining schema/Entity differences and reasons are documented in docs/database-nullability.md. The PostgreSQL contract test rejects new drift.",
   "differences": [
-    {
-      "table": "workspace",
-      "column": "settings",
-      "entityNullable": false,
-      "databaseNullable": true
-    },
-    {
-      "table": "persons",
-      "column": "workspace_id",
-      "entityNullable": false,
-      "databaseNullable": true
-    },
     {
       "table": "persons",
       "column": "uploaded_at",
-      "entityNullable": false,
-      "databaseNullable": true
-    },
-    {
-      "table": "persons",
-      "column": "booklets",
       "entityNullable": false,
       "databaseNullable": true
     },
@@ -100,12 +82,6 @@
     {
       "table": "resource_package",
       "column": "created_at",
-      "entityNullable": false,
-      "databaseNullable": true
-    },
-    {
-      "table": "workspace_user",
-      "column": "access_level",
       "entityNullable": false,
       "databaseNullable": true
     }

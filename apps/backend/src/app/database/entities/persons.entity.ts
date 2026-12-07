@@ -16,7 +16,7 @@ import { Booklet } from './booklet.entity';
 @Index(['workspace_id', 'consider']) // Composite index for counts and basic filtering
 
 class Persons {
-  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE', nullable: false })
   @JoinColumn({ name: 'workspace_id' })
   workspace?: Relation<Workspace>;
 
@@ -42,8 +42,8 @@ class Persons {
   @Column({ type: 'timestamp' })
   uploaded_at!: Date;
 
-  @Column({ type: 'jsonb' })
-  booklets: TcMergeBooklet[];
+  @Column({ type: 'jsonb', nullable: true })
+  booklets: TcMergeBooklet[] | null;
 
   @Column({ type: 'varchar', nullable: true })
   source!: string | null;

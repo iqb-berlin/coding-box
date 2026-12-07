@@ -1,5 +1,6 @@
 # PostgreSQL-Diagnose und Schemaabsicherung
 
+Die [Prüfung der Nullbarkeit](database-nullability.md) beschreibt die Vorabprüfung für Bestandsinstallationen und die Ausnahmen im Schema.
 
 ## Standardverhalten und optionale Zeitgrenzen
 

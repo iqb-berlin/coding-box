@@ -320,7 +320,7 @@ export class UsersService {
         const workspaceIdSet = new Set(workspaceIds);
         const entries = workspaceIds.map(workspaceId => {
           const existingEntry = existingByWorkspaceId.get(workspaceId);
-          if (existingEntry && existingEntry.accessLevel > 0) {
+          if (existingEntry?.accessLevel != null && existingEntry.accessLevel > 0) {
             return {
               userId,
               workspaceId,

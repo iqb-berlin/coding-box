@@ -92,6 +92,11 @@ describe('WorkspaceCoreService', () => {
     await expect(service.findOne(1)).resolves.toEqual({ id: 1, name: 'A', settings: { ignoredUnits: ['U'] } });
   });
 
+  it('returns empty settings for a legacy workspace without settings', async () => {
+    repo.findOne.mockResolvedValue({ id: 1, name: 'A', settings: null });
+    await expect(service.findOne(1)).resolves.toEqual({ id: 1, name: 'A', settings: {} });
+  });
+
   it('throws when a workspace is missing', async () => {
     repo.findOne.mockResolvedValue(null);
 

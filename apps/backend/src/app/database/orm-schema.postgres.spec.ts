@@ -1,5 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { KappaPostgresFixture } from './services/coding/kappa-query.postgres.test.factory';
+import Persons from './entities/persons.entity';
+import Workspace from './entities/workspace.entity';
+import WorkspaceUser from './entities/workspace_user.entity';
+import { assertCodingResourceCreation, getCodingActor } from './services/shared/coding-ownership.policy';
 import { JobDefinition } from './entities/job-definition.entity';
 import { CodingJob } from './entities/coding-job.entity';
 import { MissingsProfile } from './entities/missings-profile.entity';
@@ -230,7 +234,54 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
     }
   });
 
-  it('rejects new nullability drift while documenting existing optional legacy columns', async () => {
+  it('reads optional legacy fields and grants no coding management rights for a missing role', async () => {
+    const workspaceId = await fixture.insert('workspace', { name: 'Legacy settings', settings: null });
+    const userId = await fixture.insert('user', { username: 'legacy', identity: 'legacy', issuer: 'test' });
+    const id = await fixture.insert('persons', {
+      workspace_id: workspaceId, group: 'G', login: 'legacy', code: 'C', booklets: null
+    });
+    await fixture.db.getRepository(WorkspaceUser).insert({ workspaceId, userId, accessLevel: null });
+
+    expect((await fixture.db.getRepository(Workspace).findOneByOrFail({ id: workspaceId })).settings).toBeNull();
+    expect((await fixture.db.getRepository(Persons).findOneByOrFail({ id })).booklets).toBeNull();
+    await expect(getCodingActor(fixture.db.manager, workspaceId, userId)).resolves.toMatchObject({ accessLevel: 0 });
+    await expect(assertCodingResourceCreation(fixture.db.manager, workspaceId, userId)).rejects.toMatchObject({ status: 403 });
+
+    const audit = await fixture.db.query(readFileSync('scripts/sql/legacy-nullability-audit.sql', 'utf8'));
+    expect(audit).toHaveLength(18);
+    expect(audit).toEqual(expect.arrayContaining([
+      expect.objectContaining({ table_name: 'workspace_user', column_name: 'access_level', null_rows: '1' }),
+      expect.objectContaining({ table_name: 'persons', column_name: 'workspace_id', null_rows: '0' })
+    ]));
+  });
+
+  it('stops before orphan cleanup, preserves unassigned persons and allows retry after assignment', async () => {
+    const file = 'coding-box.changelog-1163-person-workspace.sql';
+    const root = readFileSync('database/changelog/coding-box.changelog-root.xml', 'utf8');
+    expect(root.indexOf(file)).toBeGreaterThan(-1);
+    expect(root.indexOf(file)).toBeLessThan(root.indexOf('coding-box.changelog-workspace-deletion.sql'));
+    const migration = readFileSync(`database/changelog/${file}`, 'utf8');
+    const rollback = migration.match(/^-- rollback (.+)$/m)![1];
+    const workspaceId = await fixture.insert('workspace', { name: 'Verified owner' });
+    await fixture.db.transaction(async manager => {
+      await manager.query(rollback);
+      const [{ id }] = await manager.query(`INSERT INTO persons ("group", login, code)
+        VALUES ('G', 'unassigned', 'C') RETURNING id`);
+      await manager.query('SAVEPOINT before_upgrade');
+      await expect(manager.query(migration)).rejects.toMatchObject({ code: '23502' });
+      await manager.query('ROLLBACK TO SAVEPOINT before_upgrade');
+      expect(await manager.findOneByOrFail(Persons, { id })).toMatchObject({ workspace_id: null });
+      await manager.update(Persons, id, { workspace_id: workspaceId });
+      await manager.query(migration);
+      expect(await manager.findOneByOrFail(Persons, { id })).toMatchObject({ workspace_id: workspaceId });
+      await manager.query('SAVEPOINT after_upgrade');
+      await expect(manager.query('UPDATE persons SET workspace_id = NULL WHERE id = $1', [id]))
+        .rejects.toMatchObject({ code: '23502' });
+      await manager.query('ROLLBACK TO SAVEPOINT after_upgrade');
+    });
+  });
+
+  it('rejects new nullability drift against the reviewed legacy inventory', async () => {
     const columns: { table_name: string; column_name: string; is_nullable: string }[] = await fixture.db.query(`
       SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE table_schema='public'
     `);
