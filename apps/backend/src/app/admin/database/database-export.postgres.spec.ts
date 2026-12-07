@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { DataSource } from 'typeorm';
+import * as responseReader from './response-export-reader';
 import { DatabaseExportService } from './database-export.service';
 
 const describePostgres = process.env.POSTGRES_INTEGRATION_TESTS === 'true' ? describe : describe.skip;
@@ -43,13 +45,72 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
     await rm(directory, { recursive: true, force: true });
   });
 
+  it('copies megabyte-sized booklet JSON in small person batches, including the final partial batch', async () => {
+    await source.query(`UPDATE persons SET booklets = jsonb_build_object('payload', repeat('x', 1048576))
+      WHERE id IN (SELECT id FROM persons WHERE workspace_id = $1 ORDER BY id LIMIT 35)`, [workspaceId]);
+    const file = join(directory, 'large-booklets.sqlite');
+    const batches: number[] = [];
+    await new DatabaseExportService(source).exportWorkspaceToSqliteFile(file, workspaceId, (_progress, message) => {
+      const match = /^Tabelle persons: (\d+)\//.exec(message);
+      if (match) batches.push(Number(match[1]));
+    });
+    expect(batches[batches.length - 1]).toBe(2500);
+    expect(batches.every((end, i) => end - (batches[i - 1] || 0) <= 16)).toBe(true);
+    const sqlite = new DatabaseSync(file, { readOnly: true });
+    try {
+      expect(sqlite.prepare("SELECT COUNT(*) AS n FROM persons WHERE length(json_extract(booklets, '$.payload')) = 1048576")
+        .get()).toEqual({ n: 35 });
+    } finally {
+      sqlite.close();
+    }
+  }, 60000);
+
+  it('keeps large response exports ordered, scoped and on the original snapshot across readers', async () => {
+    const [info] = await source.query('INSERT INTO bookletinfo (name) VALUES ($1) RETURNING id', [randomUUID()]);
+    const file = join(directory, 'responses.sqlite');
+    const reads = jest.spyOn(responseReader, 'readResponses');
+    try {
+      for (const id of [workspaceId, otherId]) {
+        const [booklet] = await source.query(`INSERT INTO booklet (infoid, personid)
+          SELECT $1, min(id) FROM persons WHERE workspace_id = $2 RETURNING id`, [info.id, id]);
+        const [unit] = await source.query("INSERT INTO unit (bookletid, name) VALUES ($1, 'test') RETURNING id", [booklet.id]);
+        await source.query(`INSERT INTO response (unitid, variableid, status, value)
+          SELECT $1, 'v' || i, 3, 'original-' || i FROM generate_series(1, $2::int) i`,
+        [unit.id, id === workspaceId ? 10003 : 3]);
+      }
+      const expected = await source.query(`SELECT r.id, r.value FROM response r JOIN unit u ON u.id=r.unitid
+        JOIN booklet b ON b.id=u.bookletid JOIN persons p ON p.id=b.personid WHERE p.workspace_id=$1 ORDER BY r.id`, [workspaceId]);
+      let changed = false;
+      await new DatabaseExportService(source).exportWorkspaceToSqliteFile(file, workspaceId, async (_percent, message) => {
+        if (changed || !message.startsWith('Tabelle response: ')) return;
+        await source.query("UPDATE response SET value='new' WHERE id=$1", [expected[10002].id]);
+        await source.query('DELETE FROM response WHERE id=$1', [expected[10001].id]);
+        changed = true;
+      });
+      expect(reads.mock.calls[0]?.[0]).toHaveLength(4);
+      expect(changed).toBe(true);
+      const sqlite = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect(sqlite.prepare('SELECT id, value FROM response ORDER BY rowid').all()).toEqual(expected);
+      } finally {
+        sqlite.close();
+      }
+    } finally {
+      reads.mockRestore();
+      await source.query('DELETE FROM booklet WHERE infoid=$1', [info.id]);
+      await source.query('DELETE FROM bookletinfo WHERE id=$1', [info.id]);
+    }
+  }, 60000);
+
   it.each(['system', 'workspace'])('writes the original rows and later tables for %s', async scope => {
     const expected = await source.query('SELECT id, login FROM persons WHERE workspace_id = $1 ORDER BY id', [workspaceId]);
     const file = join(directory, 'snapshot.sqlite');
     let changed = false;
-    const changeSource = async (_progress: number, message: string) => {
-      if (changed || !message.startsWith('Tabelle persons: 1000/')) return;
-      // A separate connection commits after the first batch and before the next one.
+    const percentages: number[] = [];
+    const changeSource = async (progress: number, message: string) => {
+      percentages.push(progress);
+      if (changed || !message.startsWith('Tabelle persons: ')) return;
+      // Commit while some rows are buffered and others still need to be fetched.
       await source.transaction(async writer => {
         await writer.query('DELETE FROM persons WHERE id = $1', [expected[0].id]);
         await writer.query("UPDATE persons SET login = 'updated' WHERE id = $1", [expected[2499].id]);
@@ -64,6 +125,8 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
     else await service.exportWorkspaceToSqliteFile(file, workspaceId, changeSource);
 
     expect(changed).toBe(true);
+    expect(percentages).toEqual([...percentages].sort((a, b) => a - b));
+    expect(percentages[percentages.length - 1]).toBe(100);
     const sqlite = new DatabaseSync(file, { readOnly: true });
     try {
       expect(sqlite.prepare('PRAGMA integrity_check').all()).toEqual([{ integrity_check: 'ok' }]);

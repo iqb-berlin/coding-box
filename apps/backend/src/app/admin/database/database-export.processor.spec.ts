@@ -25,6 +25,32 @@ describe('Database export audit outcomes', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  it('publishes only increasing percentages and reports 100 after recording workspace completion', async () => {
+    const f = fixture();
+    f.exportService.exportWorkspaceToSqliteFile.mockImplementation(async (_path, _id, report) => {
+      for (const progress of [1, 3, 1, 3, 42, 42, 99, 100]) await report(progress);
+      expect(f.job.updateProgress).not.toHaveBeenCalledWith(100);
+    });
+    await f.processor.processWorkspaceJob(f.job as never);
+    expect(f.job.updateProgress.mock.calls).toEqual([[0], [1], [3], [42], [99], [100]]);
+    const calls = f.job.updateProgress.mock.invocationCallOrder;
+    expect(calls[calls.length - 1]).toBeGreaterThan(f.journalService.recordEvent.mock.invocationCallOrder[0]);
+  });
+
+  it('keeps the completed export and its single success event if the final progress update fails', async () => {
+    const f = fixture();
+    f.job.updateProgress.mockImplementation(async (progress: number) => {
+      if (progress === 100) throw new Error('Redis unavailable');
+    });
+
+    const result = await f.processor.processWorkspaceJob(f.job as never);
+
+    expect(f.job.updateProgress).toHaveBeenCalledWith(100);
+    expect(f.job.updateData).toHaveBeenCalledWith(expect.objectContaining({ workspaceArtifactPaths: [result.filePath] }));
+    expect(f.journalService.recordEvent.mock.calls.map(([event]) => event.eventType)).toEqual(['DATABASE_EXPORT_COMPLETED']);
+    expect(fs.unlinkSync).not.toHaveBeenCalled();
+  });
+
   it('records completion before returning a downloadable workspace export', async () => {
     const f = fixture();
     await expect(f.processor.processWorkspaceJob(f.job as never)).resolves.toMatchObject({ scope: 'workspace', workspaceId: 3 });

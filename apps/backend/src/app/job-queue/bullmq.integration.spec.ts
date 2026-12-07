@@ -214,6 +214,31 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     }
   });
 
+  it('cancels a database export claimed between reading its state and removing it', async () => {
+    const exports = app.get<Queue>(getQueueToken('database-export'));
+    const worker = new Worker('database-export', null, { ...options, autorun: false });
+    try {
+      const job = await exports.add('database-export', { workspaceId: 3, scope: 'workspace', requestedByUserId: 7 });
+      const id = requireJobId(job);
+      const getState = job.getState.bind(job);
+      jest.spyOn(job, 'getState').mockImplementationOnce(async () => {
+        const state = await getState();
+        expect(state).toBe('waiting');
+        await worker.getNextJob('export-worker', { block: false });
+        return state;
+      });
+      jest.spyOn(exports, 'getJob').mockResolvedValueOnce(job);
+
+      await expect(service.cancelWorkspaceJob(3, 'database-export', id)).resolves.toBe(true);
+      expect(await getState()).toBe('active');
+      expect((await exports.getJob(id))?.data.isCancelled).toBe(true);
+    } finally {
+      jest.restoreAllMocks();
+      await worker.close(true);
+      await exports.obliterate({ force: true });
+    }
+  });
+
   it('reports a validation waiting for recovery when its active lock is gone', async () => {
     const validationQueue = app.get<Queue>(getQueueToken('validation-task'));
     const worker = new Worker('validation-task', null, { ...options, autorun: false });

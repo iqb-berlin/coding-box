@@ -363,6 +363,31 @@ describe('JobQueueService', () => {
     expect(validationJob.remove).toHaveBeenCalled();
   });
 
+  it('signals a database export claimed by a worker during removal using its latest data', async () => {
+    const queued = createJob({ workspaceId: 1, scope: 'workspace', requestedByUserId: 3 });
+    const active = createJob({ ...queued.data, progressMessage: 'started' }, 'active');
+    queues[11].getJob.mockResolvedValueOnce(queued).mockResolvedValueOnce(active);
+    queued.remove.mockRejectedValueOnce(new Error('locked by worker'));
+
+    await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(true);
+    expect(active.updateData).toHaveBeenCalledWith({ ...active.data, isCancelled: true });
+    expect(queued.updateData).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['waiting', 1],
+    ['completed', 1],
+    ['active', 2]
+  ] as const)('does not signal a %s export in workspace %i after removal fails', async (state, workspaceId) => {
+    const queued = createJob({ workspaceId: 1, scope: 'workspace' });
+    const latest = createJob({ workspaceId, scope: 'workspace' }, state);
+    queues[11].getJob.mockResolvedValueOnce(queued).mockResolvedValueOnce(latest);
+    queued.remove.mockRejectedValueOnce(new Error('removal failed'));
+
+    await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(false);
+    expect(latest.updateData).not.toHaveBeenCalled();
+  });
+
   it('marks supported active jobs for cancellation without removing locked jobs', async () => {
     const exportJob = createJob({ workspaceId: 1, exportType: 'test-results' }, 'active');
     queues[2].getJob.mockResolvedValue(exportJob);

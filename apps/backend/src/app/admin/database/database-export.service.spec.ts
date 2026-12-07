@@ -67,6 +67,7 @@ describe('DatabaseExportService', () => {
 
     it.each(['cancel', 'read failure', 'early end'] as const)('discards the file on %s after writing rows', async failure => {
       let written = false;
+      let fetched = false;
       const query = jest.fn(async (sql: string) => {
         if (sql.includes('information_schema.tables')) return [{ table_name: 'logs' }];
         if (sql.includes('information_schema.columns')) {
@@ -75,7 +76,10 @@ describe('DatabaseExportService', () => {
         if (sql.includes('COUNT(*)')) return [{ count: '2' }];
         if (sql.includes('table_constraints')) return [{ column_name: 'id' }];
         if (sql.startsWith('FETCH')) {
-          if (!written) return [{ id: 1 }];
+          if (!fetched) {
+            fetched = true;
+            return [{ id: 1 }];
+          }
           if (failure === 'read failure') throw new Error('read failed');
           return [];
         }
