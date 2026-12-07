@@ -28,7 +28,10 @@ die Auswertungsgrundlage gewählt:
   zählen dann gemeinsam unter `1.0`. Sind alle im Schema genannten Schreibweisen
   bereits durch Textregeln belegt, verwendet die Analyse für weitere beobachtete
   Zahlenformen eine eigene Dezimalschreibweise. Ohne solche Antworten entfällt
-  diese zusätzliche Zeile.
+  diese zusätzliche Zeile. Beim Textvergleich berücksichtigt die Analyse auch
+  die Einstellungen für Leerzeichen. Einzeln gespeicherte Zahlen behalten für
+  diesen Vergleich ihre Schreibweise. Die Zahl `0.0000001` bleibt bei einer
+  passenden Zahlenregel vom Text `1e-7` getrennt, den die Regel nicht erkennt.
 - **Vergebene Codes**: `code_v1`, `code_v2` oder `code_v3` des ausgewählten
   Kodierlaufs. Labels und optionale Scores stammen aus den Code-Definitionen des
   Kodierschemas. Eine Mehrfachantwort liefert in dieser Auswertung einen
@@ -176,8 +179,10 @@ Berechnungsversion 13 unterscheidet Regeltreffer und Restkategorien.
 Berechnungsversion 14 ergänzt Schema-Angaben für Mehrfachantworten.
 Berechnungsversion 15 unterscheidet Sondercodes und numerische Codes bei
 Mehrfachantworten und fasst gleichwertige numerische Schreibweisen zusammen.
-Vorhandene Antwortwertanalysen bis einschließlich Version 14 müssen neu berechnet werden.
-Ergebnisse für vergebene Codes aus den Versionen 12 bis 14 lassen sich bis zum
+Berechnungsversion 16 korrigiert die Gruppierung bei Leerzeichen, einzeln
+gespeicherten Zahlen und Exponentialschreibweise.
+Vorhandene Antwortwertanalysen bis einschließlich Version 15 müssen neu berechnet werden.
+Ergebnisse für vergebene Codes aus den Versionen 12 bis 15 lassen sich bis zum
 Cache-Ablauf öffnen und exportieren.
 
 Codeanalysen gruppieren intern nach einem Schlüssel aus Kodierstatus und Code.

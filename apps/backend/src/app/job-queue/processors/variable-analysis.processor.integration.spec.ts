@@ -634,12 +634,37 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       .map(header => row.getCell(headers.indexOf(header)).value))).toContainEqual(['1', 2, 'Explizit im Schema']);
   });
 
-  it('keeps a literal text choice separate from equivalent numeric choices in the table and exports', async () => {
-    const id = 'MULTIPLE_MIXED';
+  async function expectCategoryExports(service: VariableAnalysisService, jobId: string, expected: (string | number)[][]) {
+    const options = { includeSchemaCodes: true };
+    const columns = ['Antwortwert/Kategorie oder Code', 'Label', 'Anzahl Antworten', 'Code', 'Score', 'Art der Schema-Zuordnung'];
+    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, options);
+    const [headers, ...records] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
+    expect(records.map(row => columns.map(header => row[headers.indexOf(header)]))).toEqual(
+      expect.arrayContaining(expected.map(row => row.map(String)))
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const xlsxHeaders = sheet.getRow(1).values as string[];
+    expect(sheet.rowCount).toBe(expected.length + 1);
+    expect(sheet.getRows(2, expected.length)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
+      .toEqual(expect.arrayContaining(expected));
+  }
+
+  it.each([
+    { id: 'MULTIPLE_MIXED', offset: 8300, answers: ['["1"]', '["1.0"]', '["1,00"]'] },
+    {
+      id: 'MULTIPLE_SPACES', offset: 8400, answers: ['[" 1 "]', '["1.0"]', '["1,00"]'], ignoreSpaces: true
+    },
+    { id: 'MULTIPLE_SCALAR', offset: 8500, answers: ['["1"]', '1.0', ' 1 '] }
+  ])('separates text and numeric choices in the table and exports for $id', async ({
+    id, offset, answers, ignoreSpaces
+  }) => {
     await client.query(`
-      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
-        (8301, 1, $1, '', '["1"]', 3), (8302, 2, $1, '', '["1.0"]', 3), (8303, 3, $1, '', '["1,00"]', 3)
-    `, [id]);
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status)
+      SELECT $1::int + ordinality, ordinality, $2, '', value, 3
+      FROM unnest($3::text[]) WITH ORDINALITY AS responses(value, ordinality)
+    `, [offset, id, answers]);
     const { service, jobId } = await processVariable({
       id,
       alias: id,
@@ -650,6 +675,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       coding: {
         id,
         sourceType: 'BASE',
+        processing: ignoreSpaces ? ['IGNORE_DISPENSABLE_SPACES'] : [],
         codes: [
           { id: 7, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['1'] }] }] },
           { id: 8, score: 2, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['1.0'] }] }] }
@@ -668,20 +694,45 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
       })
     ]));
 
-    const columns = ['Antwortwert/Kategorie oder Code', 'Label', 'Anzahl Antworten', 'Code', 'Score', 'Art der Schema-Zuordnung'];
-    const expected = [['1', 'Text', 1, 7, 1, 'Explizit im Schema'], ['1.0', 'Zahl', 2, 8, 2, 'Explizit im Schema']];
-    const csv = await service.exportAnalysisResultsAsCsv(jobId, 1, options);
-    const [headers, ...records] = csv.trim().split(/\r?\n/).map(row => row.split(';'));
-    expect(records.map(row => columns.map(header => row[headers.indexOf(header)]))).toEqual(
-      expect.arrayContaining(expected.map(row => row.map(String)))
-    );
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(await service.exportAnalysisResultsAsXlsx(jobId, 1, options) as unknown as ExcelJS.Buffer);
-    const sheet = workbook.getWorksheet('Antwortwerte')!;
-    const xlsxHeaders = sheet.getRow(1).values as string[];
-    expect(sheet.rowCount).toBe(3);
-    expect(sheet.getRows(2, 2)!.map(row => columns.map(header => row.getCell(xlsxHeaders.indexOf(header)).value)))
-      .toEqual(expect.arrayContaining(expected));
+    await expectCategoryExports(service, jobId, [
+      ['1', 'Text', 1, 7, 1, 'Explizit im Schema'], ['1.0', 'Zahl', 2, 8, 2, 'Explizit im Schema']
+    ]);
+  });
+
+  it('separates numeric decimals and literal exponent text in the table and exports', async () => {
+    const id = 'MULTIPLE_EXPONENT';
+    await client.query(`
+      INSERT INTO analysis_response (id, unitid, variableid, subform, value, status) VALUES
+        (8601, 1, $1, '', '["0.0000001"]', 3), (8602, 2, $1, '', '[0.0000001]', 3), (8603, 3, $1, '', '["1e-7"]', 3)
+    `, [id]);
+    const { service, jobId } = await processVariable({
+      id,
+      alias: id,
+      type: 'number',
+      multiple: true,
+      hasCodingScheme: true,
+      coding: {
+        id,
+        sourceType: 'BASE',
+        codes: [
+          { id: 1, score: 1, ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'NUMERIC_MATCH', parameters: ['0.0000001'] }] }] },
+          { id: 0, type: 'RESIDUAL_AUTO', score: 0 }
+        ]
+      }
+    }, { analysisMode: 'values' });
+    const { rows } = await service.getAnalysisResultsPage(jobId, 1, { includeSchemaCodes: true });
+    expect(rows).toHaveLength(2);
+    expect(rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        value: '0.0000001', count: 2, code: 1, score: 1, schemaMatch: 'explicit'
+      }),
+      expect.objectContaining({
+        value: '1e-7', count: 1, code: 0, score: 0
+      })
+    ]));
+    await expectCategoryExports(service, jobId, [
+      ['0.0000001', '', 2, 1, 1, 'Explizit im Schema'], ['1e-7', '', 1, 0, 0, '']
+    ]);
   });
 
   it('adds a separate numeric spelling only when observed if both rules name the same text', async () => {

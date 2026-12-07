@@ -308,6 +308,54 @@ describe('variable analysis schema values', () => {
     expect([...schema.observedOnly]).toEqual(['2.00']);
   });
 
+  it.each(['IGNORE_ALL_SPACES', 'IGNORE_DISPENSABLE_SPACES'] as const)(
+    'reserves normalized text choices with %s before selecting a numeric spelling', processing => {
+      const schema = getExplicitMultipleSchemaValues({
+        type: 'number',
+        multiple: true,
+        coding: {
+          id: 'V',
+          sourceType: 'BASE',
+          processing: [processing],
+          codes: [{
+            id: 1,
+            ruleSets: [{
+              rules: [
+                { method: 'NUMERIC_MATCH', parameters: ['12'] },
+                { method: 'MATCH', parameters: [' 12 '] }
+              ]
+            }]
+          }]
+        }
+      });
+      expect(multipleCategoryValue('12', schema)).toBe(' 12 ');
+      expect(multipleCategoryValue('  12', schema)).toBe(' 12 ');
+      expect(multipleCategoryValue('1 2', schema)).toBe(processing === 'IGNORE_ALL_SPACES' ? ' 12 ' : '12.0');
+      expect(multipleCategoryValue('12,00', schema)).toBe('12.0');
+      expect([...schema.observedOnly]).toEqual(['12.0']);
+    }
+  );
+
+  it('keeps exponent text separate from small and large numeric array elements', () => {
+    const schema = getExplicitMultipleSchemaValues({
+      type: 'number',
+      multiple: true,
+      coding: {
+        id: 'V',
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          ruleSets: [{ rules: [{ method: 'NUMERIC_MATCH', parameters: ['0,0000001', '1000000000000000000000'] }] }]
+        }]
+      }
+    });
+    expect(multipleCategoryValue(1e-7, schema)).toBe('0,0000001');
+    expect(multipleCategoryValue('0.00000010', schema)).toBe('0,0000001');
+    expect(multipleCategoryValue('1e-7', schema)).toBe('1e-7');
+    expect(multipleCategoryValue(1e21, schema)).toBe('1000000000000000000000');
+    expect(multipleCategoryValue('1e+21', schema)).toBe('1e+21');
+  });
+
   it('does not interpret serialized JSON or attachments as scalar answers', () => {
     expect(resolveSchemaValue('Hai', { ...animals, type: 'json' })).toBeUndefined();
     expect(resolveSchemaValue('Hai', { ...animals, type: 'attachment' })).toBeUndefined();

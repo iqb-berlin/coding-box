@@ -37,7 +37,7 @@ function getCategoryDefinition(value: string, metadata: VariableAnalysisMetadata
 
 function valueToCategory(value: unknown, metadata: VariableAnalysisMetadata, previewLength: number): ParsedMultipleCategory[] {
   if (value === null || value === undefined) return [];
-  const raw = typeof value === 'object' ? JSON.stringify(value) : String(value);
+  const raw = typeof value === 'number' || typeof value === 'string' ? value : JSON.stringify(value);
   const normalizedValue = multipleCategoryValue(raw, metadata.multipleSchema);
   // Parsed strings are literal categories, even when their text looks like an empty list.
   if (typeof value === 'string' ? value.trim() === '' : isEmptyVariableAnalysisValue(normalizedValue)) return [];
@@ -76,11 +76,14 @@ export function parseMultipleResponse(
   try {
     value = JSON.parse(trimmedValue);
   } catch {
-    value = trimmedValue;
+    // Decimal commas and leading plus signs are valid numeric rule inputs outside JSON.
+    value = metadata.multipleSchema?.numericValues.size ? rawValue : trimmedValue;
   }
   if (!Array.isArray(value)) {
+    // Scalar numbers are stored as text. Keep the spelling used by the coding engine.
     // The text "null" is a response category, whereas null inside an array is missing.
-    return { value, categories: valueToCategory(value ?? trimmedValue, metadata, previewLength) };
+    const category = typeof value === 'number' ? rawValue : value ?? trimmedValue;
+    return { value, categories: valueToCategory(category, metadata, previewLength) };
   }
   const categories = value.every(item => typeof item === 'boolean') ?
     value.flatMap((item, index) => (item === true ? [positionToCategory(index, metadata, previewLength)] : [])) :

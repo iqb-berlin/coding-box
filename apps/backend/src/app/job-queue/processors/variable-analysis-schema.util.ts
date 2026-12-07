@@ -75,26 +75,36 @@ export function resolveSchemaValue(
 
 export interface LiteralSchemaValues {
   values: Set<string>;
-  numericValues: Map<string, string>;
+  numericValues: Map<number, string>;
   observedOnly: Set<string>;
+  textValues: Map<string, string>;
+  processing?: VariableCodingData['processing'];
 }
 
-function numericKey(value: string): string | undefined {
-  if (!value.trim()) return undefined;
+function numericKey(value: string | number): number | undefined {
+  if (typeof value === 'string' && !value.trim()) return undefined;
   const number = CodingFactory.getValueAsNumber(value);
-  return Number.isFinite(number) ? String(number) : undefined;
+  return number !== null && Number.isFinite(number) ? number : undefined;
+}
+
+// Use the coding engine's whitespace processing for both declared and observed spellings.
+function textKey(value: string, schema: LiteralSchemaValues): string {
+  return CodingFactory.getValueAsString(value, schema.processing) ?? value;
 }
 
 /** Preserve literal MATCH choices and unrelated raw spellings. */
-export function multipleCategoryValue(value: string, schema?: LiteralSchemaValues): string {
-  if (!schema?.numericValues.size || schema.values.has(value)) return value;
+export function multipleCategoryValue(value: string | number, schema?: LiteralSchemaValues): string {
+  const raw = String(value);
+  if (!schema?.numericValues.size || schema.values.has(raw)) return raw;
   const key = numericKey(value);
-  return key === undefined ? value : schema.numericValues.get(key) ?? value;
+  const numeric = key === undefined ? undefined : schema.numericValues.get(key);
+  if (numeric === undefined) return raw;
+  return schema.textValues.get(textKey(raw, schema)) ?? numeric;
 }
 
 interface LiteralChoice {
   value: string;
-  numeric?: string;
+  numeric?: number;
 }
 
 function getRuleChoices(rule: CodingRule, variable: AnalysisVariable): LiteralChoice[] {
@@ -112,7 +122,9 @@ function getRuleChoices(rule: CodingRule, variable: AnalysisVariable): LiteralCh
 }
 
 function emptyLiteralValues(): LiteralSchemaValues {
-  return { values: new Set(), numericValues: new Map(), observedOnly: new Set() };
+  return {
+    values: new Set(), numericValues: new Map(), observedOnly: new Set(), textValues: new Map()
+  };
 }
 
 function getLiteralSchemaValues(variable: AnalysisVariable): LiteralSchemaValues {
@@ -126,12 +138,22 @@ function getLiteralSchemaValues(variable: AnalysisVariable): LiteralSchemaValues
     .flatMap(rule => getRuleChoices(rule, variable));
 
   // Reserve all text choices before selecting a spelling, regardless of rule order.
-  const reserved = new Set(choices.filter(choice => choice.numeric === undefined).map(choice => choice.value));
-  const { numericValues, values, observedOnly } = candidates;
+  candidates.processing = variable.coding?.processing;
+  const {
+    numericValues, values, observedOnly, textValues
+  } = candidates;
+  for (const { value, numeric } of choices) {
+    if (numeric !== undefined) continue;
+    const key = textKey(value, candidates);
+    if (!textValues.has(key)) textValues.set(key, value);
+  }
+  const reserved = (value: string) => textValues.has(textKey(value, candidates));
   for (const { value, numeric } of choices) {
     if (numeric === undefined || numericValues.has(numeric)) continue;
-    if (!reserved.has(numeric)) numericValues.set(numeric, numeric);
-    else if (!reserved.has(value)) numericValues.set(numeric, value);
+    // Scientific notation is a valid JS number but not a numeric rule literal.
+    const decimal = String(numeric);
+    if (!decimal.includes('e') && !reserved(decimal)) numericValues.set(numeric, decimal);
+    else if (!reserved(value)) numericValues.set(numeric, value);
   }
   for (const { value, numeric } of choices) {
     if (numeric === undefined) {
@@ -144,7 +166,7 @@ function getLiteralSchemaValues(variable: AnalysisVariable): LiteralSchemaValues
       // together without adding an undeclared zero-count alternative.
       category = value.replace(/\s/g, '').replace(',', '.');
       if (!category.includes('.')) category += '.0';
-      while (reserved.has(category)) category += '0';
+      while (reserved(category)) category += '0';
       numericValues.set(numeric, category);
       observedOnly.add(category);
     }
