@@ -529,7 +529,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     this.testPersonCodingService
       .cancelJob(this.workspaceId, idToCancel)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe(result => {
         if (result.success) {
           const translatedMessage =
@@ -561,7 +561,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     this.testPersonCodingService
       .deleteJob(this.workspaceId, jobId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe(result => {
         if (result.success) {
           const translatedMessage =
