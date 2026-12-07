@@ -46,6 +46,12 @@ export const wsAdminRoutes: Routes = [
             loadComponent: () => import('../coding/components/coding-management/coding-management.component').then(m => m.CodingManagementComponent)
           },
           {
+            path: 'autocoding',
+            title: pageTitle('test-person-coding'),
+            canActivate: [canActivateCodingManagement()],
+            loadComponent: () => import('../coding/components/test-person-coding/test-person-coding.component').then(m => m.TestPersonCodingComponent)
+          },
+          {
             path: 'my-jobs',
             title: pageTitle('coding'),
             canActivate: [canActivateCodingJobs()],

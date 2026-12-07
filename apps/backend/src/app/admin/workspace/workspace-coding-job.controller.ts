@@ -5,13 +5,14 @@ import {
   UseGuards
 } from '@nestjs/common';
 import {
-  ApiBearerAuth, ApiConflictResponse, ApiInternalServerErrorResponse, ApiNotFoundResponse, ApiOkResponse,
+  ApiBearerAuth, ApiConflictResponse, ApiForbiddenResponse, ApiInternalServerErrorResponse, ApiNotFoundResponse, ApiOkResponse,
   ApiParam,
   ApiTags
 } from '@nestjs/swagger';
 import { httpErrorSchema } from '../../http/http-error.schema';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
+import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { WorkspaceId } from './workspace.decorator';
 import { BullJobManagementService } from '../../database/services/jobs';
 import { CodingStatisticsService } from '../../database/services/coding';
@@ -381,7 +382,9 @@ export class WorkspaceCodingJobController {
   @HttpCode(200)
   @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
   @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiForbiddenResponse({ description: 'Resuming auto-coding requires workspace access level 3.' })
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({
@@ -417,7 +420,9 @@ export class WorkspaceCodingJobController {
   @HttpCode(200)
   @ApiNotFoundResponse({ description: 'Job not found in this workspace.', schema: httpErrorSchema })
   @ApiConflictResponse({ description: 'Action unavailable in the current job state.', schema: httpErrorSchema })
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiForbiddenResponse({ description: 'Restarting auto-coding requires workspace access level 3.' })
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({
