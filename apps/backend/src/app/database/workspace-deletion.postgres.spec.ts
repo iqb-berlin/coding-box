@@ -108,12 +108,16 @@ describePostgres('Workspace deletion against the complete Liquibase SQL schema',
     });
     ids.job = await insert('job', { workspace_id: workspaceId, type: 'validation-task', status: 'pending' });
     for (const table of ['variable_analysis_job', 'test_person_coding_job']) ids[table] = await insert(table, { workspace_id: workspaceId, status: 'pending' });
-    ids.file_upload = await insert('file_upload', { workspace_id: workspaceId });
+    ids.file_upload = await insert('file_upload', {
+      workspace_id: workspaceId, filename: 'unit.xml', file_id: 'UNIT', file_type: 'Unit', file_size: 7, data: '<Unit/>'
+    });
     ids.replay_statistics = await insert('replay_statistics', { workspace_id: workspaceId, unit_id: 'unit', duration_milliseconds: 10 });
     ids.journal_entries = await insert('journal_entries', {
       workspace_id: workspaceId, user_id: '1', action_type: 'test', entity_type: 'test'
     });
-    ids.resource_package = await insert('resource_package', { workspaceId: workspaceId, name: `package-${workspaceId}`, scope: 'workspace' });
+    ids.resource_package = await insert('resource_package', {
+      workspaceId: workspaceId, name: `package-${workspaceId}`, scope: 'workspace', elements: ['data.txt']
+    });
     await db.query('INSERT INTO public.workspace_test_results_revision(workspace_id) VALUES ($1)', [workspaceId]);
     if (!orphan) {
       await db.query('INSERT INTO public.workspace_user(workspace_id, user_id) VALUES ($1, 1)', [workspaceId]);
@@ -261,6 +265,9 @@ describePostgres('Workspace deletion against the complete Liquibase SQL schema',
       await Promise.all([first, second]);
       const references = await repository.find({ where: { workspaceId: 42 } });
       expect(references).toHaveLength(1);
+      expect(references[0]).toMatchObject({
+        scope: 'workspace', elements: ['data.txt'], createdAt: expect.any(Date)
+      });
       expect(fs.readFileSync(path.join(directory, 'packages', references[0].name, 'data.txt'), 'utf8')).toBe('shared content');
     } finally {
       release();
@@ -294,7 +301,9 @@ describePostgres('Workspace deletion against the complete Liquibase SQL schema',
   });
 
   it('deletes all scoped rows and dependent trees while preserving another workspace and global resources', async () => {
-    const global = await insert('resource_package', { workspaceId: 0, name: 'global', scope: 'global' });
+    const global = await insert('resource_package', {
+      workspaceId: 0, name: 'global', scope: 'global', elements: ['data.txt']
+    });
     await core.remove([7]);
     for (const { table_name: table, column_name: column } of ownedColumns) {
       expect(await db.query(`SELECT * FROM public."${table}" WHERE "${column}"=7`)).toEqual([]);

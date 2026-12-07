@@ -250,38 +250,81 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
     const audit = await fixture.db.query(readFileSync('scripts/sql/legacy-nullability-audit.sql', 'utf8'));
     expect(audit).toHaveLength(18);
     expect(audit).toEqual(expect.arrayContaining([
-      expect.objectContaining({ table_name: 'workspace_user', column_name: 'access_level', null_rows: '1' }),
-      expect.objectContaining({ table_name: 'persons', column_name: 'workspace_id', null_rows: '0' })
+      expect.objectContaining({
+        table_name: 'workspace_user', column_name: 'access_level', null_rows: '1', required: false
+      }),
+      expect.objectContaining({
+        table_name: 'persons', column_name: 'workspace_id', null_rows: '0', required: true
+      })
     ]));
   });
 
-  it('stops before orphan cleanup, preserves unassigned persons and allows retry after assignment', async () => {
-    const file = 'coding-box.changelog-1163-person-workspace.sql';
+  it('rejects every missing required value atomically and preserves valid false and empty values', async () => {
+    const file = 'coding-box.changelog-1163-required-columns.sql';
     const root = readFileSync('database/changelog/coding-box.changelog-root.xml', 'utf8');
     expect(root.indexOf(file)).toBeGreaterThan(-1);
     expect(root.indexOf(file)).toBeLessThan(root.indexOf('coding-box.changelog-workspace-deletion.sql'));
     const migration = readFileSync(`database/changelog/${file}`, 'utf8');
-    const rollback = migration.match(/^-- rollback (.+)$/m)![1];
-    const workspaceId = await fixture.insert('workspace', { name: 'Verified owner' });
+    const rollback = [...migration.matchAll(/^-- rollback (.+)$/gm)].map(match => match[1]).join('\n');
+    const { workspaceId, profileId } = await fixture.workspace('Required fields');
+    const user = await fixture.insert('user', { username: 'owner', identity: 'owner', issuer: 'test' });
+    const job = await fixture.job(workspaceId, profileId, user);
+    const response = await fixture.response(workspaceId, 'UNIT', 'VAR', 'owner');
+    const ids: Record<string, number> = {
+      user,
+      persons: await fixture.insert('persons', {
+        workspace_id: workspaceId, group: 'G', login: 'excluded', code: 'C', consider: false
+      }),
+      coding_job_unit: await fixture.result(job, response, 'UNIT', 'VAR'),
+      replay_statistics: await fixture.insert('replay_statistics', {
+        workspace_id: workspaceId, unit_id: 'UNIT', duration_milliseconds: 0
+      }),
+      file_upload: await fixture.insert('file_upload', {
+        workspace_id: workspaceId, filename: 'empty.txt', file_id: 'EMPTY', file_type: 'Resource', file_size: 0, data: ''
+      }),
+      resource_package: await fixture.insert('resource_package', {
+        workspaceId, name: 'empty', elements: []
+      })
+    };
+    const audit = readFileSync('scripts/sql/legacy-nullability-audit.sql', 'utf8');
+    const columns: { table_name: string; column_name: string }[] = (await fixture.db.query(audit))
+      .filter((row: { required: boolean }) => row.required);
+    expect(columns).toHaveLength(15);
+
     await fixture.db.transaction(async manager => {
       await manager.query(rollback);
-      const [{ id }] = await manager.query(`INSERT INTO persons ("group", login, code)
-        VALUES ('G', 'unassigned', 'C') RETURNING id`);
-      await manager.query('SAVEPOINT before_upgrade');
-      await expect(manager.query(migration)).rejects.toMatchObject({ code: '23502' });
-      await manager.query('ROLLBACK TO SAVEPOINT before_upgrade');
-      expect(await manager.findOneByOrFail(Persons, { id })).toMatchObject({ workspace_id: null });
-      await manager.update(Persons, id, { workspace_id: workspaceId });
+      for (const { table_name: table, column_name: column } of columns) {
+        await manager.query('SAVEPOINT valid_data');
+        await manager.query(`UPDATE public."${table}" SET "${column}" = NULL WHERE id = $1`, [ids[table]]);
+        await manager.query('SAVEPOINT before_upgrade');
+        await expect(manager.query(migration)).rejects.toMatchObject({
+          code: '23502', message: expect.stringContaining(column)
+        });
+        await manager.query('ROLLBACK TO SAVEPOINT before_upgrade');
+        expect(await manager.query(`SELECT "${column}" FROM public."${table}" WHERE id = $1`, [ids[table]]))
+          .toEqual([{ [column]: null }]);
+        await manager.query('ROLLBACK TO SAVEPOINT valid_data');
+      }
+
+      // Simulate a release before the workspace foreign key and orphan cleanup.
+      await manager.query('SAVEPOINT valid_owner');
+      await manager.query('ALTER TABLE public.persons DROP CONSTRAINT fk_persons_workspace');
+      await manager.query('UPDATE public.persons SET workspace_id = -1 WHERE id = $1', [ids.persons]);
+      await expect(manager.query(migration)).rejects.toMatchObject({ code: '23503' });
+      await manager.query('ROLLBACK TO SAVEPOINT valid_owner');
+
       await manager.query(migration);
-      expect(await manager.findOneByOrFail(Persons, { id })).toMatchObject({ workspace_id: workspaceId });
-      await manager.query('SAVEPOINT after_upgrade');
-      await expect(manager.query('UPDATE persons SET workspace_id = NULL WHERE id = $1', [id]))
-        .rejects.toMatchObject({ code: '23502' });
-      await manager.query('ROLLBACK TO SAVEPOINT after_upgrade');
+      expect(await manager.findOneByOrFail(Persons, { id: ids.persons })).toMatchObject({ workspace_id: workspaceId, consider: false });
+      for (const { table_name: table, column_name: column } of columns) {
+        await manager.query('SAVEPOINT after_upgrade');
+        await expect(manager.query(`UPDATE public."${table}" SET "${column}" = NULL WHERE id = $1`, [ids[table]]))
+          .rejects.toMatchObject({ code: '23502', column });
+        await manager.query('ROLLBACK TO SAVEPOINT after_upgrade');
+      }
     });
   });
 
-  it('rejects new nullability drift against the reviewed legacy inventory', async () => {
+  it('requires matching nullability for every mapped PostgreSQL column', async () => {
     const columns: { table_name: string; column_name: string; is_nullable: string }[] = await fixture.db.query(`
       SELECT table_name, column_name, is_nullable FROM information_schema.columns WHERE table_schema='public'
     `);
@@ -300,8 +343,8 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
       }
     }
     const legacy = JSON.parse(readFileSync('database/legacy-nullability.json', 'utf8')).differences;
-    expect(differences).toHaveLength(legacy.length);
-    expect(differences).toEqual(expect.arrayContaining(legacy));
+    expect(legacy).toEqual([]);
+    expect(differences).toEqual(legacy);
   });
 
   it('keeps cursor batches on one snapshot and releases the connection after early termination', async () => {

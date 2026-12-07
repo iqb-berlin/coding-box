@@ -51,7 +51,10 @@ WITH counts AS (
   ) AS missing
   FROM public."workspace_user"
 )
-SELECT table_name, entry.key AS column_name, total_rows, entry.value::bigint AS null_rows
+SELECT table_name, entry.key AS column_name, total_rows, entry.value::bigint AS null_rows,
+       (table_name, entry.key) NOT IN (
+         ('workspace', 'settings'), ('persons', 'booklets'), ('workspace_user', 'access_level')
+       ) AS required
 FROM counts
 CROSS JOIN LATERAL jsonb_each_text(missing) AS entry
 ORDER BY table_name, column_name;
