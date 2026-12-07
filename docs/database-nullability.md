@@ -24,8 +24,8 @@ Am 07.12.2026 enthielt eine lokale Bestandskopie mit Changelogs bis 1.17.0
 in allen 18 Spalten jeweils **0 SQL-NULL**. Geprüft wurden 13 Arbeitsbereiche,
 5.004 Personen, 3.366 Kodierjobeinheiten, 8 Benutzer, 8.853 Dateien,
 627 Replay-Einträge, 1 Ressourcenpaket und 30 Benutzerzuordnungen.
-Für andere Installationen ist das Ergebnis offen. Insbesondere das einzelne
-Paket erlaubt kaum Rückschlüsse auf ältere Paketimporte.
+Eine zweite Stichprobe vom Testserver folgt unten. Für weitere Installationen
+ist das Ergebnis offen.
 
 ### Personen ohne gültigen Arbeitsbereich
 
@@ -57,6 +57,44 @@ Beseitigung der Ursache Liquibase erneut starten. Bei Erfolg ist
 `NO`. Der Rollback dieses Changesets hebt ausschließlich die Pflicht auf.
 Bei einem Upgrade von älteren Versionen können danach weitere Changesets laufen.
 Vor einem Rollback die tatsächlich angewandte Reihenfolge prüfen.
+
+## Bestand auf dem Kodierbox-Testserver am 07.12.2026
+
+Auf [Kodierbox TEST](https://kodierbox-test.iqb.hu-berlin.de) liefen Frontend und
+Backend mit dem Image-Tag `develop-8e40f5b94` und PostgreSQL 17.12. Die Prüfung
+um 10:45 Uhr MEZ las ausschließlich aggregierte Werte. Die Hauptabfrage lief
+in einem konsistenten, schreibgeschützten Snapshot. Die Herkunft des Bestands
+als Kopie einer bestimmten Produktivinstanz ist nicht bestätigt.
+
+PostgreSQL erlaubte SQL-NULL in allen 14 verbleibenden Spalten. **Keine einzige
+Zeile enthielt dort SQL-NULL.** Die Zeilenzahl gilt jeweils für jede genannte Spalte.
+
+| Tabelle | Spalten | Geprüfte Zeilen je Spalte | Beobachtung |
+| --- | --- | ---: | --- |
+| `persons` | `uploaded_at`, `consider` | 19.048 | 21 Arbeitsbereiche. Alle Personen waren einbezogen. Der Fall `consider = false` fehlt. |
+| `coding_job_unit` | `is_open` | 149.470 | 30.747 offene und 118.723 nicht als offen markierte Einheiten. |
+| `user` | `isAdmin` | 48 | Beide Wahrheitswerte kamen vor. |
+| `file_upload` | `filename`, `file_size`, `file_type`, `file_id`, `created_at`, `data` | 10.535 | Sechs Dateitypen. Namen, Typen und IDs waren nach Entfernen äußerer Leerzeichen befüllt. Größen waren positiv und Inhalte hatten mindestens ein Byte. |
+| `replay_statistics` | `timestamp` | 148.210 | Alle Ereignisse hatten einen Zeitstempel. |
+| `resource_package` | `name`, `elements`, `created_at` | 7 | Nur globale Pakete eines Typs. Namen und Dateilisten waren befüllt. Kein Listenelement war SQL-NULL. |
+
+Alle geprüften Zeitangaben waren endlich. Die Zusatzprüfungen belegen weder
+die Richtigkeit der Zeitangaben noch die Übereinstimmung der Größen mit den
+Originaldateien.
+
+Auch die vier bereits im lokalen Änderungsvorschlag abgeglichenen Spalten
+enthielten kein SQL-NULL. Alle Personen verwiesen auf einen vorhandenen
+Arbeitsbereich. Im Testsystem waren 184 Changesets eingetragen. Das neue
+Changeset `1163-person-workspace` war noch nicht eingespielt.
+
+**Folgerung.** Für diesen Stand erfordert keine der 14 Spalten eine Nachpflege
+wegen SQL-NULL. Als nächste einzelne Kandidaten bieten sich `is_open`, `isAdmin`
+und der Replay-Zeitstempel an. Vor einer Pflicht die Schreibwege einschließlich
+Import und Wiederherstellung mit ausgelassenen und explizit leeren Werten testen.
+Für `consider` gezielt ausgeschlossene Personen und für Ressourcenpakete auch
+arbeitsbereichsbezogene Pakete einbeziehen. Auf jeder weiteren Zielinstallation
+die Bestandsabfrage vor dem Upgrade wiederholen. Auf dem Testserver wurden
+weder Daten noch Schema geändert.
 
 ## Vier abgeglichene Felder
 
