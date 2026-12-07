@@ -1,11 +1,11 @@
 import {
-  ChangeDetectionStrategy, Component, DestroyRef, inject, signal
+  ChangeDetectionStrategy, Component, DestroyRef, inject, signal, viewChild
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
-import { MatExpansionModule } from '@angular/material/expansion';
+import { MatExpansionModule, MatExpansionPanel } from '@angular/material/expansion';
 import { MatPaginatorModule } from '@angular/material/paginator';
 import { TranslateModule } from '@ngx-translate/core';
 import type { ItemMatrixDiagnosticsArchiveEntryDto } from '../../../../../../../api-dto/coding/export-request.dto';
@@ -31,11 +31,14 @@ export class ItemMatrixDiagnosticsHistoryComponent {
   protected readonly failed = signal(false);
   protected readonly loaded = signal(false);
   protected readonly pageIndex = signal(0);
-  private generation = 0;
+  protected readonly pageSize = 10;
+  private readonly panel = viewChild(MatExpansionPanel);
+  private workspaceGeneration = 0;
 
   constructor() {
     this.app.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
-      this.generation += 1;
+      this.workspaceGeneration += 1;
+      this.panel()?.close();
       this.entries.set([]);
       this.loading.set(false);
       this.loaded.set(false);
@@ -44,24 +47,28 @@ export class ItemMatrixDiagnosticsHistoryComponent {
     });
   }
 
+  protected loadIfNeeded(): void {
+    if (!this.loaded()) this.refresh();
+  }
+
   protected refresh(): void {
     const workspaceId = this.app.selectedWorkspaceId;
-    if (!workspaceId) return;
-    this.generation += 1;
-    const generation = this.generation;
+    if (!workspaceId || this.loading()) return;
+    const generation = this.workspaceGeneration;
     this.loading.set(true);
     this.failed.set(false);
     this.backend.listArchivedItemMatrixDiagnostics(workspaceId)
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: entries => {
-          if (generation !== this.generation) return;
+          if (generation !== this.workspaceGeneration) return;
           this.entries.set(entries);
-          this.pageIndex.set(0);
+          const lastPage = Math.max(0, Math.ceil(entries.length / this.pageSize) - 1);
+          this.pageIndex.update(page => Math.min(page, lastPage));
           this.loaded.set(true);
           this.loading.set(false);
         },
         error: () => {
-          if (generation !== this.generation) return;
+          if (generation !== this.workspaceGeneration) return;
           this.failed.set(true);
           this.loading.set(false);
         }
@@ -70,16 +77,16 @@ export class ItemMatrixDiagnosticsHistoryComponent {
 
   protected open(entry: ItemMatrixDiagnosticsArchiveEntryDto): void {
     const workspaceId = this.app.selectedWorkspaceId;
-    const generation = this.generation;
+    const generation = this.workspaceGeneration;
     this.backend.getArchivedItemMatrixDiagnostics(workspaceId, entry.archiveId)
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: diagnostics => {
-          if (generation !== this.generation) return;
+          if (generation !== this.workspaceGeneration) return;
           this.dialog.open(ItemMatrixDiagnosticsDialogComponent, {
             data: {
               ...diagnostics,
               downloadFullCsv: () => {
-                if (workspaceId === this.app.selectedWorkspaceId) this.download(entry);
+                if (generation === this.workspaceGeneration) this.download(entry);
               }
             },
             maxWidth: '95vw',
@@ -87,18 +94,18 @@ export class ItemMatrixDiagnosticsHistoryComponent {
           });
         },
         error: () => {
-          if (generation === this.generation) this.failed.set(true);
+          if (generation === this.workspaceGeneration) this.failed.set(true);
         }
       });
   }
 
   protected download(entry: ItemMatrixDiagnosticsArchiveEntryDto): void {
     const workspaceId = this.app.selectedWorkspaceId;
-    const generation = this.generation;
+    const generation = this.workspaceGeneration;
     this.backend.downloadArchivedItemMatrixDiagnostics(workspaceId, entry.archiveId)
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: blob => {
-          if (generation !== this.generation) return;
+          if (generation !== this.workspaceGeneration) return;
           const url = URL.createObjectURL(blob);
           const link = document.createElement('a');
           link.href = url;
@@ -109,7 +116,7 @@ export class ItemMatrixDiagnosticsHistoryComponent {
           URL.revokeObjectURL(url);
         },
         error: () => {
-          if (generation === this.generation) this.failed.set(true);
+          if (generation === this.workspaceGeneration) this.failed.set(true);
         }
       });
   }

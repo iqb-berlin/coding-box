@@ -68,21 +68,88 @@ describe('saved item matrix diagnoses', () => {
     expect(fixture.nativeElement.querySelector('[role="alert"]')).not.toBeNull();
   });
 
-  it('discards late responses when switching workspaces and permits retry after errors', () => {
+  it('keeps the selected page on reopening and clamps it when a shorter list is requested', () => {
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      ...entry, archiveId: String(index), total: index + 1
+    }));
+    backend.listArchivedItemMatrixDiagnostics.mockReturnValueOnce(of(entries));
+    const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
+    fixture.detectChanges();
+    const toggle = fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]');
+    toggle.click();
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.mat-mdc-paginator-navigation-next').click();
+    fixture.detectChanges();
+    toggle.click();
+    fixture.detectChanges();
+    toggle.click();
+    fixture.detectChanges();
+    expect(backend.listArchivedItemMatrixDiagnostics).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.querySelectorAll('tbody tr')).toHaveLength(2);
+    fixture.nativeElement.querySelector('[data-cy="load-saved-diagnostics"]').click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('tbody').textContent).toContain('5480');
+  });
+
+  it('shares a pending list request across toggles and caches an empty archive', () => {
     const pending = new Subject<typeof entry[]>();
     backend.listArchivedItemMatrixDiagnostics.mockReturnValueOnce(pending);
     const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
     fixture.detectChanges();
+    const toggle = fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]');
+    toggle.click();
+    toggle.click();
+    toggle.click();
+    pending.next([]);
+    fixture.detectChanges();
+    toggle.click();
+    toggle.click();
+    fixture.detectChanges();
+    expect(backend.listArchivedItemMatrixDiagnostics).toHaveBeenCalledTimes(1);
+    expect(fixture.nativeElement.querySelector('[role="status"]').textContent).toContain('Keine gespeicherten');
+  });
+
+  it('ignores a late download error even after switching back to the original workspace', () => {
+    const pending = new Subject<Blob>();
+    backend.downloadArchivedItemMatrixDiagnostics.mockReturnValueOnce(pending);
+    const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
+    fixture.detectChanges();
     fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]').click();
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('[data-cy="download-saved-diagnostics"]').click();
+    app.selectedWorkspaceId = 6;
+    workspace$.next(6);
+    app.selectedWorkspaceId = 5;
+    workspace$.next(5);
+    pending.error(new Error('previous workspace session'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('closes on workspace change, ignores stale rows and retries failed loads on reopening', () => {
+    const pending = new Subject<typeof entry[]>();
+    backend.listArchivedItemMatrixDiagnostics.mockReturnValueOnce(pending);
+    const fixture = TestBed.createComponent(ItemMatrixDiagnosticsHistoryComponent);
+    fixture.detectChanges();
+    const toggle = fixture.nativeElement.querySelector('[data-cy="toggle-saved-diagnostics"]');
+    toggle.click();
+    fixture.detectChanges();
     app.selectedWorkspaceId = 6;
     workspace$.next(6);
     pending.next([entry]);
     fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(fixture.nativeElement.querySelector('[data-cy="download-saved-diagnostics"]')).toBeNull();
     backend.listArchivedItemMatrixDiagnostics.mockReturnValueOnce(throwError(() => new Error('offline')));
-    fixture.nativeElement.querySelector('[data-cy="load-saved-diagnostics"]').click();
+    toggle.click();
     fixture.detectChanges();
+    expect(backend.listArchivedItemMatrixDiagnostics).toHaveBeenLastCalledWith(6);
     expect(fixture.nativeElement.querySelector('[role="alert"]')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('[data-cy="load-saved-diagnostics"]').disabled).toBe(false);
+    toggle.click();
+    toggle.click();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('tbody tr')).toHaveLength(1);
   });
 });

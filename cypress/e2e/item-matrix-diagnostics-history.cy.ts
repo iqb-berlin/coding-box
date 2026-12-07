@@ -33,4 +33,49 @@ describe('saved item matrix diagnoses', () => {
     cy.wait('@cells');
     cy.readFile(`cypress/downloads/Itemdatensatz-Diagnose-${archiveId}.csv`).should('contain', '2;5;login-1');
   });
+
+  it('keeps page two and completes a pending download across reopening and refreshing', () => {
+    cy.mockKeycloakAuthentication();
+    cy.stubWorkspace({ workspaceId: 5 });
+    const base = '**/api/admin/workspace/5/coding/export/item-matrix-diagnostics';
+    const run = Date.now();
+    const entries = Array.from({ length: 12 }, (_, index) => ({
+      archiveId: `${run}-${index}`, jobId: String(index), createdAt: run - index * 1000,
+      total: index + 1, version: 'v2', matrixValue: 'score', missingsProfileId: 4
+    }));
+    const { archiveId } = entries[10];
+    const toggle = '[data-cy="toggle-saved-diagnostics"]';
+    const downloads = '[data-cy="download-saved-diagnostics"]';
+    let gateId = '';
+    let started = false;
+    cy.intercept('GET', base, { body: entries }).as('archives');
+    cy.task<{ id: string; url: string }>('deferred:create', {
+      headers: { 'content-type': 'text/csv' }, body: 'zeile;spalte\n2;5'
+    }).then(gate => {
+      gateId = gate.id;
+      cy.intercept('GET', `${base}/${archiveId}/download`, request => {
+        started = true;
+        request.url = gate.url;
+        request.continue();
+      }).as('csv');
+    });
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.window().then(window => { window.location.hash = '/workspace-admin/5/export'; });
+    cy.get(toggle).click();
+    cy.wait('@archives');
+    cy.get('.mat-mdc-paginator-navigation-next').click();
+    cy.get(downloads).should('have.length', 2).first().click();
+    cy.wrap(null).should(() => { expect(started).to.equal(true); });
+    cy.get(toggle).click();
+    cy.get(toggle).click();
+    cy.get(downloads).should('have.length', 2).first().should('be.visible');
+    cy.get('@archives.all').should('have.length', 1);
+    cy.get('[data-cy="load-saved-diagnostics"]').click();
+    cy.wait('@archives');
+    cy.get(downloads).should('have.length', 2);
+    cy.then(() => cy.task('deferred:release', gateId));
+    cy.wait('@csv');
+    cy.readFile(`cypress/downloads/Itemdatensatz-Diagnose-${archiveId}.csv`).should('contain', '2;5');
+  });
 });
