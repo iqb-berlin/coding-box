@@ -285,6 +285,7 @@ describe('required workflows with real Keycloak, PostgreSQL and Redis', () => {
         'GET',
         `**/api/admin/workspace/${setup.workspaceId}/coding/export/job/${jobId}/download`
       ).as('downloadWorkflowExport');
+      cy.get('coding-box-export-toast .toast-header').click();
       cy.get('coding-box-export-toast .job-item.status-completed', { timeout: 120_000 })
         .should('contain.text', 'Detailliertes Kodierprotokoll');
       cy.then(() => {
