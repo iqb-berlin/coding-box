@@ -12,9 +12,8 @@ export const codingRoutes: Routes = [
   },
   {
     path: 'test-person-coding/:workspace_id',
-    title: pageTitle('test-person-coding'),
-    canActivate: [canActivateAuth],
-    loadComponent: () => import('./components/test-person-coding/test-person-coding.component').then(m => m.TestPersonCodingComponent)
+    redirectTo: '/workspace-admin/:workspace_id/coding/autocoding',
+    pathMatch: 'full'
   },
   {
     path: 'coding',

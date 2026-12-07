@@ -22,6 +22,7 @@ describe('Test person coding delayed responses without Zone.js', () => {
   let groups: Subject<WorkspaceGroupCodingStats[]>;
   let status: Subject<JobStatus | { error: string }>;
   let coding: Subject<{ jobId: string; message: string }>;
+  let jobAction: Subject<{ success: boolean; message: string }>;
   let testPersons: Subject<number[]>;
   let service: jest.Mocked<Partial<TestPersonCodingService>>;
   const workspaceChanges = new Subject<number>();
@@ -33,6 +34,7 @@ describe('Test person coding delayed responses without Zone.js', () => {
     groups = new Subject();
     status = new Subject();
     coding = new Subject();
+    jobAction = new Subject();
     testPersons = new Subject();
     appService.selectedWorkspaceId = 1;
     snackBar.open.mockClear();
@@ -41,6 +43,8 @@ describe('Test person coding delayed responses without Zone.js', () => {
       getWorkspaceGroups: jest.fn(() => groups),
       getJobStatus: jest.fn(() => status),
       codeTestPersons: jest.fn(() => coding),
+      cancelJob: jest.fn(() => jobAction),
+      deleteJob: jest.fn(() => jobAction),
       getCodingStatistics: jest.fn(() => of({ totalResponses: 0, statusCounts: {} })),
       notifyAutoCodingCompleted: jest.fn()
     };
@@ -164,6 +168,39 @@ describe('Test person coding delayed responses without Zone.js', () => {
     await fixture.whenStable();
     expect(service.notifyAutoCodingCompleted).not.toHaveBeenCalled();
     expect(element().querySelector('.job-status-card')).toBeNull();
+  });
+
+  describe.each([
+    { action: 'cancelJob', status: 'processing', label: 'test-person-coding.jobs.actions.cancel-job' },
+    { action: 'deleteJob', status: 'completed', label: 'test-person-coding.jobs.actions.delete-job' }
+  ] as const)('$action', ({ action, status: jobStatus, label }) => {
+    beforeEach(async () => {
+      jobs.next([{ jobId: 'old-workspace-job', status: jobStatus, progress: 50 }]);
+      await fixture.whenStable();
+      const button = element().querySelector(`button[aria-label="${translateGerman(label)}"]`) as HTMLButtonElement;
+      button.click();
+      expect(service[action]).toHaveBeenCalledWith(1, 'old-workspace-job');
+    });
+
+    it('shows feedback and refreshes the job list in the same workspace', () => {
+      jobAction.next({ success: true, message: 'Job action completed' });
+
+      expect(snackBar.open).toHaveBeenCalledWith('Job action completed', translateGerman('close'), { duration: 3000 });
+      expect(service.getAllJobs).toHaveBeenCalledTimes(2);
+      expect(service.getAllJobs).toHaveBeenLastCalledWith(1);
+    });
+
+    it('ignores a delayed response after changing the workspace', async () => {
+      appService.selectedWorkspaceId = 2;
+      workspaceChanges.next(2);
+      await fixture.whenStable();
+      expect(service.getAllJobs).toHaveBeenLastCalledWith(2);
+
+      jobAction.next({ success: true, message: 'Job action completed' });
+
+      expect(snackBar.open).not.toHaveBeenCalled();
+      expect(service.getAllJobs).toHaveBeenCalledTimes(2);
+    });
   });
 
   it('keeps newer job and group lists when older refreshes finish later', async () => {

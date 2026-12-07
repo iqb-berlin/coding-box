@@ -3,7 +3,7 @@ import {
   ParseBoolPipe, applyDecorators
 } from '@nestjs/common';
 import {
-  ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiQuery, ApiTags, SchemaObject
+  ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiQuery, ApiTags, SchemaObject
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { getErrorMessage, getErrorStack } from '../../utils/error.util';
@@ -368,13 +368,12 @@ export class WorkspaceCodingStatisticsController {
   }
 
   @Post(':workspace_id/coding/freshness/code')
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiForbiddenResponse({ description: 'Starting auto-coding requires workspace access level 3.' })
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-
-  @ApiOkResponse({
-    description: 'Coding freshness auto-coding job created successfully.'
-  })
+  @ApiOkResponse({ description: 'Coding freshness auto-coding job created successfully.' })
   async codeFreshnessScope(
     @WorkspaceId() workspace_id: number,
     @ValidatedBody('StartCodingFreshnessJobDto') body: RequestBody<'StartCodingFreshnessJobDto'>

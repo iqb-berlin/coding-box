@@ -12,6 +12,7 @@ import {
 import { Request } from 'express';
 import {
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiOperation,
   ApiOkResponse,
   ApiParam,
@@ -95,7 +96,9 @@ export class WorkspaceCodingController {
   }
 
   @Post(':workspace_id/coding')
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiForbiddenResponse({ description: 'Starting auto-coding requires workspace access level 3.' })
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiCreatedResponse({ description: 'Start auto-coding for the specified groups or person IDs.' })
   async startAutocoding(
@@ -113,7 +116,9 @@ export class WorkspaceCodingController {
 
   @Get(':workspace_id/coding')
   @ApiOperation({ deprecated: true, summary: 'Legacy auto-coding start with comma-separated selectors' })
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiForbiddenResponse({ description: 'Starting auto-coding requires workspace access level 3.' })
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiQuery({
     name: 'autoCoderRun',

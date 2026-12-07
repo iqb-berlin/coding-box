@@ -146,8 +146,15 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
   private lastNotifiedCompletedJobId: string | null = null;
 
   ngOnInit(): void {
-    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(workspaceId => {
       this.stopJobStatusPolling();
+      this.selectedGroups = [];
+      this.availableGroups.set([]);
+      this.allJobs.set([]);
+      if (workspaceId > 0) {
+        this.loadAllJobs();
+        this.loadWorkspaceGroups();
+      }
     });
     const initialAutoCoderRun = this.initialAutoCoderRun();
     if (initialAutoCoderRun) {
@@ -174,6 +181,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
     this.testPersonCodingService
       .getWorkspaceGroups(workspaceId)
       .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
         tap(groups => {
           if (this.workspaceId !== workspaceId ||
             requestId < this.latestAppliedGroupsRequestId) return;
@@ -201,6 +209,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
     this.testPersonCodingService
       .getAllJobs(workspaceId)
       .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
         tap(jobs => {
           if (this.workspaceId !== workspaceId ||
             requestId < this.latestAppliedJobsRequestId) return;
@@ -520,7 +529,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     this.testPersonCodingService
       .cancelJob(this.workspaceId, idToCancel)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe(result => {
         if (result.success) {
           const translatedMessage =
@@ -552,7 +561,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     this.testPersonCodingService
       .deleteJob(this.workspaceId, jobId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe(result => {
         if (result.success) {
           const translatedMessage =
@@ -584,7 +593,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     this.testPersonCodingService
       .restartJob(this.workspaceId, jobId)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe(result => {
         if (result.success) {
           const translatedMessage = result.message ?
@@ -671,6 +680,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
     this.testResultService
       .getTestPersons(this.workspaceId)
       .pipe(
+        takeUntilWorkspaceChanged(this.appService),
         catchError(error => {
           this.snackBar.open(
             this.translateService.instant(
