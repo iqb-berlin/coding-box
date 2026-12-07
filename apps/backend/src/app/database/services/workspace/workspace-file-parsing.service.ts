@@ -242,35 +242,45 @@ export class WorkspaceFileParsingService {
     }
   }
 
-  getPlayerId(file: FileIo): string {
-    try {
-      const playerCode = file.buffer.toString();
-      const playerContent = cheerio.load(playerCode);
-      const metaDataElement = playerContent('script[type="application/ld+json"]');
-      const metadata = JSON.parse(metaDataElement.text());
-      const id = metadata.id || metadata['@id'];
-      const version = metadata.version;
-
-      if (!id || !version) {
-        return this.getResourceId(file);
+  identifyHtmlFile(file: FileIo) {
+    const document = cheerio.load(file.buffer.toString());
+    const blocks: Record<string, unknown>[] = [];
+    document('script[type="application/ld+json"]').each((_, element) => {
+      try {
+        const value: unknown = JSON.parse(document(element).text());
+        if (value && typeof value === 'object' && !Array.isArray(value)) {
+          blocks.push(value as Record<string, unknown>);
+        }
+      } catch {
+        // Other JSON-LD blocks can still contain the module declaration.
       }
+    });
 
-      return this.normalizePlayerId(`${id}-${version}`);
-    } catch (error) {
-      return this.getResourceId(file);
+    // Keep the identifier, version and type from the same declaration.
+    const metadata = blocks.find(block => block.type === 'SCHEMER' || block['@type'] === 'schemer' ||
+      block.type === 'PLAYER' || block['@type'] === 'player') ?? blocks[0] ?? {};
+    const { version } = metadata;
+    if (metadata.type === 'SCHEMER') {
+      // The ID can contain digits. Only the separate version field contributes the release number.
+      const { id } = metadata;
+      const release = typeof version === 'string' &&
+        /^(\d+\.\d+\.\d+)(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(version);
+      if (typeof id === 'string' && /^[A-Za-z][A-Za-z0-9_-]*$/.test(id) && release) {
+        return { fileId: `${id.toUpperCase()}-${release[1]}`, fileType: 'Schemer', metadata };
+      }
+    } else {
+      const legacySchemer = metadata['@type'] === 'schemer';
+      const id = legacySchemer ? metadata['@id'] : metadata.id || metadata['@id'];
+      if (id && version) {
+        try {
+          const fileId = this.normalizePlayerId(`${id}-${version}`);
+          return { fileId, fileType: legacySchemer ? 'Schemer' : 'Resource', metadata };
+        } catch {
+          // Unrecognized legacy module names use the uploaded filename.
+        }
+      }
     }
-  }
-
-  getSchemerId(file: FileIo): string {
-    try {
-      const schemerCode = file.buffer.toString();
-      const schemerContent = cheerio.load(schemerCode);
-      const metaDataElement = schemerContent('script[type="application/ld+json"]');
-      const metadata = JSON.parse(metaDataElement.text());
-      return this.normalizePlayerId(`${metadata['@id']}-${metadata.version}`);
-    } catch (error) {
-      return this.getResourceId(file);
-    }
+    return { fileId: this.getResourceId(file), fileType: 'Resource', metadata };
   }
 
   getResourceId(file: FileIo): string {

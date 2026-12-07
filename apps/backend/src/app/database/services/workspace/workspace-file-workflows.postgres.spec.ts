@@ -327,6 +327,27 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     expect(await files.uploadTestFiles(workspace, [input('after.voud', '{}')], false)).toMatchObject({ uploaded: 1 });
   });
 
+  it('lists a renamed API 4 Schemer with its full version and protects the normalized upload key', async () => {
+    const { workspace } = await fixture();
+    const metadata = {
+      id: 'iqb-schemer', type: 'SCHEMER', version: '2.10.0-dev.0', specVersion: '4.0', metadataVersion: '3.1'
+    };
+    const html = `<script type="application/ld+json" id="meta_data">${JSON.stringify(metadata)}</script>`;
+    const zip = new AdmZip();
+    zip.addFile('modules/renamed.html', Buffer.from(html));
+    const result = await files.uploadTestFiles(workspace, [input('modules.zip', zip.toBuffer(), 'application/zip')], false);
+    expect(result).toMatchObject({ uploaded: 1, failed: 0 });
+    const [listed] = await files.findFiles(workspace, { page: 1, limit: 10, fileType: 'Schemer' });
+    expect(listed).toEqual([expect.objectContaining({
+      filename: 'renamed.html', file_id: 'IQB-SCHEMER-2.10.0', schemerVersion: metadata.version
+    })]);
+    const duplicate = await files.uploadTestFiles(workspace, [input('other.html', html, 'text/html')], false);
+    expect(duplicate.conflicts).toEqual([expect.objectContaining({ fileId: 'IQB-SCHEMER-2.10.0', fileType: 'Schemer' })]);
+    const stored = await db.getRepository(FileUpload).findOneByOrFail({ workspace_id: workspace, file_id: listed[0].file_id });
+    expect(stored.filename).toBe('renamed.html');
+    expect(stored.data).toBe(html);
+  });
+
   it('retains the existing HTML fallback overwrite after a real primary-write SQL failure', async () => {
     const { workspace } = await fixture();
     await files.uploadTestFiles(workspace, [input('module.html', 'existing resource')], false);

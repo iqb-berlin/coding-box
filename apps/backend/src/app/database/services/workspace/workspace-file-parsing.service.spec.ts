@@ -133,7 +133,7 @@ describe('WorkspaceFileParsingService', () => {
         [idField]: 'verona-player', version: '2.4.1'
       })}</script>`);
 
-      expect(service.getPlayerId(player)).toBe('VERONA-PLAYER-2.4.1');
+      expect(service.identifyHtmlFile(player).fileId).toBe('VERONA-PLAYER-2.4.1');
     }
   );
 
@@ -141,15 +141,38 @@ describe('WorkspaceFileParsingService', () => {
     '<script type="application/ld+json">invalid json</script>',
     '<script type="application/ld+json">{"id":"player"}</script>'
   ])('falls back to the resource filename when player metadata is unusable', content => {
-    expect(service.getPlayerId(file('folder/player%20upload.html', content)))
+    expect(service.identifyHtmlFile(file('folder/player%20upload.html', content)).fileId)
       .toBe('PLAYER UPLOAD.HTML');
   });
 
-  it('extracts a schemer ID from its metadata', () => {
-    expect(service.getSchemerId(file('fallback.html',
-      '<script type="application/ld+json">{"@id":"verona-schemer","version":"1.2.3"}</script>'
-    ))).toBe('VERONA-SCHEMER-1.2.3');
+  it('keeps legacy Schemer identifiers and short versions', () => {
+    const metadata = { '@type': 'schemer', '@id': 'verona-schemer', version: '1.2' };
+    expect(service.identifyHtmlFile(file('fallback.html',
+      `<script type="application/ld+json">${JSON.stringify(metadata)}</script>`
+    ))).toEqual({ fileType: 'Schemer', fileId: 'VERONA-SCHEMER-1.2.0', metadata });
   });
+
+  it('selects the complete Schemer declaration among independent JSON-LD blocks', () => {
+    const metadata = {
+      type: 'SCHEMER', id: 'iqb-schemer-2', version: '2.10.0-dev.0+build.1', metadataVersion: '3.1', specVersion: '4.0'
+    };
+    const html = `<script type="application/ld+json">invalid</script>
+      <script type="application/ld+json">{"@type":"Article","id":"other","version":"9.0.0"}</script>
+      <script type="application/ld+json">${JSON.stringify(metadata)}</script>`;
+    expect(service.identifyHtmlFile(file('renamed.html', html)))
+      .toEqual({ fileType: 'Schemer', fileId: 'IQB-SCHEMER-2-2.10.0', metadata });
+  });
+
+  it.each([{ id: '' }, { id: 'bad/id' }, { version: 'invalid' }, { version: '1' }])(
+    'does not invent a Schemer key for incomplete metadata %j', invalid => {
+      const metadata = {
+        type: 'SCHEMER', id: 'iqb-schemer', version: '2.10.0', ...invalid
+      };
+      const html = `<script type="application/ld+json">${JSON.stringify(metadata)}</script>`;
+      expect(service.identifyHtmlFile(file('fallback.html', html)))
+        .toEqual({ fileType: 'Resource', fileId: 'FALLBACK.HTML', metadata });
+    }
+  );
 
   it('decodes resource paths and rejects uploads without a filename', () => {
     expect(service.getResourceId(file('folder%2Fnested%2Funit%20a.xml'))).toBe('UNIT A.XML');

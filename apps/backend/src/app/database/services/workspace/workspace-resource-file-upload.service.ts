@@ -25,34 +25,14 @@ export class WorkspaceResourceFileUploadService {
     file: FileIo,
     overwriteExisting: boolean,
     overwriteAllowList?: Set<string>,
-    mutationContext?: WorkspaceFilesMutationContext
+    mutationContext?: WorkspaceFilesMutationContext,
+    identification = this.workspaceFileParsingService.identifyHtmlFile(file)
   ): Promise<unknown> {
     const fileUploadRepository =
       mutationContext?.fileUploadRepository ?? this.fileUploadRepository;
+    const { fileId: resourceFileId, fileType, metadata } = identification;
     try {
-      const playerCode = file.buffer.toString();
-      const playerContent = cheerio.load(playerCode);
-      const metaDataElement = playerContent(
-        'script[type="application/ld+json"]'
-      );
-      let metadata: Record<string, unknown> = {};
-
-      try {
-        metadata = JSON.parse(metaDataElement.text());
-      } catch (metadataError) {
-        this.logger.warn(
-          `Error parsing metadata from HTML file: ${getErrorMessage(metadataError)}`
-        );
-      }
-      const structuredData: StructuredFileData = {
-        metadata
-      };
-
-      const isSchemer = metadata['@type'] === 'schemer';
-      const resourceFileId = isSchemer ?
-        this.workspaceFileParsingService.getSchemerId(file) :
-        this.workspaceFileParsingService.getPlayerId(file);
-      const fileType = isSchemer ? 'Schemer' : 'Resource';
+      const structuredData: StructuredFileData = { metadata };
       const existing = await fileUploadRepository.findOne({
         where: { file_id: resourceFileId, workspace_id: workspaceId }
       });
@@ -76,7 +56,9 @@ export class WorkspaceResourceFileUploadService {
       }), ['file_id', 'workspace_id']);
       return { fileId: resourceFileId, filename: file.originalname, fileType };
     } catch (error) {
-      const resourceFileId =
+      // A failed Schemer write must never retry under an unchecked filename as a generic resource.
+      if (fileType === 'Schemer') throw error;
+      const fallbackId =
         this.workspaceFileParsingService.getResourceId(file);
       await fileUploadRepository.upsert(
         withNormalizedFileLookupFields({
@@ -85,7 +67,7 @@ export class WorkspaceResourceFileUploadService {
           file_type: 'Resource',
           file_size: file.size,
           created_at: new Date() as unknown as number,
-          file_id: resourceFileId,
+          file_id: fallbackId,
           data: file.buffer.toString(),
           structured_data: { metadata: {} }
         }),
@@ -93,7 +75,7 @@ export class WorkspaceResourceFileUploadService {
       );
 
       return {
-        fileId: resourceFileId,
+        fileId: fallbackId,
         filename: file.originalname,
         fileType: 'Resource'
       };
@@ -113,6 +95,15 @@ export class WorkspaceResourceFileUploadService {
       `Processing octet-stream file: ${file.originalname} for workspace ${workspaceId}`
     );
     try {
+      // Some clients send HTML as binary. Keep the existing binary path for non-Schemer resources.
+      if (['.html', '.htm'].includes(path.extname(file.originalname).toLowerCase())) {
+        const identification = this.workspaceFileParsingService.identifyHtmlFile(file);
+        if (identification.fileType === 'Schemer') {
+          return await this.handleHtmlFile(
+            workspaceId, file, overwriteExisting, overwriteAllowList, mutationContext, identification
+          );
+        }
+      }
       const { fileType, fileContent, structuredData } = await this.prepareOctetStreamFile(file);
 
       const fileUpload = fileUploadRepository.create(
