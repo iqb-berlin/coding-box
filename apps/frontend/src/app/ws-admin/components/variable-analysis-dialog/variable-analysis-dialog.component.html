@@ -225,8 +225,12 @@
                     } @else {
                     <span>{{ row.value | slice:0:100 }}{{ row.value.length > 100 ? '...' : '' }}</span>
                     }
-                    @if (row.isFromSchema) {
-                    <span class="schema-chip">{{ 'variable-analysis.schema-only' | translate }}</span>
+                    @if (row.schemaMatch === 'fallback') {
+                    <span class="schema-chip">{{ 'ui-text.response-variable-analysis.schema-fallback' | translate }}</span>
+                    } @else if (row.schemaMatch === 'rule') {
+                    <span class="schema-chip">{{ 'ui-text.response-variable-analysis.schema-rule' | translate }}</span>
+                    } @else if (row.schemaMatch === 'explicit') {
+                    <span class="schema-chip">{{ 'ui-text.response-variable-analysis.schema-explicit' | translate }}</span>
                     }
                   </div>
                 </td>

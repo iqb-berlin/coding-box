@@ -6,10 +6,37 @@ die Auswertungsgrundlage gewählt:
 - **Antwortwerte und Kategorien**: gespeicherte Rohwerte; Mehrfachantworten werden
   in einzelne Antwortkategorien aufgelöst. Labels stammen aus passenden Kodierregeln oder den Wert- und
   Positionsmetadaten der Unit. Eine passende Kodierregel ergänzt Code, Score und
-  die Kennzeichnung „Schema“, auch bei beobachteten Werten aus einem Zahlenbereich.
+  die Kennzeichnung „Schema-Regel“, auch bei beobachteten Werten aus einem Zahlenbereich.
+  Greift die automatische Restkategorie, etwa vom Typ `RESIDUAL_AUTO` oder
+  `INTENDED_INCOMPLETE`, erscheint „Restkategorie“ mit deren Label, Code und Score.
   Dabei wird die Regel auf den Antwortwert angewendet; eine bloße Übereinstimmung
   zwischen Rohwert und Code-ID begründet keine Zuordnung. Nicht beobachtete,
   ausdrücklich hinterlegte Antwortalternativen können mit Anzahl 0 ergänzt werden.
+  Bei Mehrfachantworten zeigt jede Kategorie ihr Wert- oder Positionslabel.
+  Code und Score erscheinen nur, wenn alle zugehörigen vollständigen Antworten
+  denselben Schema-Code und Punktwert erhalten. Dabei bleibt ein Sondercode
+  wie `INTENDED_INCOMPLETE` von der numerischen Code-ID `0` unterscheidbar.
+  Ergänzte Kategorien mit Anzahl 0 haben weder Code noch Score.
+
+  Nennt eine Regel den Auswahlwert ausdrücklich, hat „Explizit im Schema“
+  Vorrang. Für andere Werte erscheint neben einem eindeutigen Code die
+  Kennzeichnung „Restkategorie“ oder „Schema-Regel“, wenn die Zuordnung bei
+  allen Antworten auf dieselbe Weise zustande kam. Bei gemischter Zuordnung
+  bleiben Code und Score sichtbar, die Kennzeichnung entfällt.
+
+  Bei numerischen Mehrfachantworten fasst die Analyse gleichwertige Schreibweisen
+  eines im Schema numerisch verglichenen Wertes zusammen. Beispielsweise zählen
+  `1`, `1,0` und `1.00` pro Antwort zusammen höchstens einmal. Ausdrücklich als
+  Text verglichene Schreibweisen und Werte von Textvariablen bleiben erhalten.
+  Vergleicht etwa eine Textregel ausdrücklich mit `1` und eine Zahlenregel mit
+  `1.0`, bleibt `1` eine eigene Kategorie. Die Schreibweisen `1.0` und `1,00`
+  zählen dann gemeinsam unter `1.0`. Sind alle im Schema genannten Schreibweisen
+  bereits durch Textregeln belegt, verwendet die Analyse für weitere beobachtete
+  Zahlenformen eine eigene Dezimalschreibweise. Ohne solche Antworten entfällt
+  diese zusätzliche Zeile. Beim Textvergleich berücksichtigt die Analyse auch
+  die Einstellungen für Leerzeichen. Einzeln gespeicherte Zahlen behalten für
+  diesen Vergleich ihre Schreibweise. Die Zahl `0.0000001` bleibt bei einer
+  passenden Zahlenregel vom Text `1e-7` getrennt, den die Regel nicht erkennt.
 - **Vergebene Codes**: `code_v1`, `code_v2` oder `code_v3` des ausgewählten
   Kodierlaufs. Labels und optionale Scores stammen aus den Code-Definitionen des
   Kodierschemas. Eine Mehrfachantwort liefert in dieser Auswertung einen
@@ -20,12 +47,9 @@ Auch beim ersten Öffnen ohne vorhandene Aufträge beginnt die Berechnung erst m
 
 Jeder Auftrag speichert seine Grundlage und seinen Kodierlauf. Beim Laden eines
 vorhandenen Ergebnisses bleibt diese Zuordnung erhalten. Eine geänderte Auswahl
-gilt für den nächsten Auftrag. Nach dem Update müssen bestehende Analysen neu
-gestartet werden: Bereits gespeicherte Ergebnisse werden nicht neu berechnet.
-Alte Aufträge ohne Auswertungsgrundlage werden in der Auftragsliste als
-Antwortwertanalysen behandelt. Ergebnisse älterer Berechnungsversionen können
-nicht mehr geöffnet oder exportiert werden; die Oberfläche fordert eine neue
-Analyse an.
+gilt für den nächsten Auftrag. Alte Aufträge ohne Auswertungsgrundlage werden in
+der Auftragsliste als Antwortwertanalysen behandelt. Bei einem veralteten Ergebnis
+fordert die Oberfläche eine neue Analyse an.
 
 ## Zählung und Gültigkeit
 
@@ -79,7 +103,7 @@ in v1 und v3 mit `INTENDED_INCOMPLETE`; der jeweils andere Status erzeugt keine
 zusätzliche Nullzeile. Können mehrere Schema-Definitionen dieselbe
 gespeicherte Kombination aus Code und Status erzeugen, bleibt die gemeinsame
 Häufigkeit erhalten; Label und Score bleiben dann leer. Diese Darstellung gilt
-auch für CSV und XLSX. Ergebnisse älterer Berechnungsversionen müssen neu berechnet werden.
+auch für CSV und XLSX.
 
 `Prozent gesamt = Anzahl Antworten / Antworten gesamt × 100`.
 `Prozent gültig = Anzahl gültiger Antworten / Gültige Antworten × 100`.
@@ -106,7 +130,8 @@ Die Statusübersicht zeigt pro Variable einmal die vollständige Verteilung auf
 der aktuellen Ergebnisseite. Bei Antwortwerten verwendet sie den ursprünglichen
 Antwortstatus, bei Codes den Status des gewählten Kodierlaufs. Sie ist keine
 Statusverteilung einzelner Wertzeilen. CSV und XLSX kennzeichnen Grundlage und
-Kodierlauf und enthalten dieselben Bezugsgrößen. Der Dateiname wird beim Start des
+Kodierlauf und enthalten dieselben Bezugsgrößen. Die Spalte „Art der Schema-Zuordnung“
+gibt dieselbe Kennzeichnung wie die Tabelle aus. Der Dateiname wird beim Start des
 Exports festgelegt und behält diese Zuordnung auch beim Wechsel zu einem anderen
 Analyseergebnis während des Downloads.
 
@@ -128,8 +153,9 @@ Wertzeile wiederholt.
 
 „Weitere Werte nicht enthalten“ zählt unterschiedliche beobachtete Werte ohne
 eigene enthaltene Zeile, nicht die Anzahl der zugehörigen Antworten. Regulär
-werden die 20 häufigsten Werte gespeichert; beobachtete Werte aus den
-hinterlegten Definitionen kommen zusätzlich hinzu. Beispiel: 25 unterschiedliche
+werden die 20 häufigsten Werte gespeichert. Beobachtete Werte aus den
+hinterlegten Definitionen kommen zusätzlich hinzu, auch wenn sie in die
+Restkategorie fallen. Beispiel: 25 unterschiedliche
 Werte, davon 20 enthalten, ergeben 5 weitere Werte. Suche und Leerwertfilter wählen ganze Variablen aus. Alle berücksichtigten
 Antwortdatensätze der jeweiligen Variable bleiben
 in den Nennern für die Prozentwerte enthalten; die sichtbaren Häufigkeiten müssen
@@ -154,6 +180,17 @@ Version 10 müssen nach der Bereitstellung neu berechnet werden. Für wartende J
 zählt die Version, mit der der Worker das Ergebnis tatsächlich berechnet.
 Berechnungsversion 12 trennt boolesche Positionen von gleichlautenden Textwerten.
 Ergebnisse bis einschließlich Version 11 müssen dafür neu berechnet werden.
+Berechnungsversion 13 unterscheidet Regeltreffer und Restkategorien.
+Berechnungsversion 14 ergänzt Schema-Angaben für Mehrfachantworten.
+Berechnungsversion 15 unterscheidet Sondercodes und numerische Codes bei
+Mehrfachantworten und fasst gleichwertige numerische Schreibweisen zusammen.
+Berechnungsversion 16 korrigiert die Gruppierung bei Leerzeichen, einzeln
+gespeicherten Zahlen und Exponentialschreibweise.
+Berechnungsversion 17 kennzeichnet eindeutige Regeltreffer und Restkategorien
+auch bei Mehrfachantworten.
+Vorhandene Antwortwertanalysen bis einschließlich Version 16 müssen neu berechnet werden.
+Ergebnisse für vergebene Codes aus den Versionen 12 bis 16 lassen sich bis zum
+Cache-Ablauf öffnen und exportieren.
 
 Codeanalysen gruppieren intern nach einem Schlüssel aus Kodierstatus und Code.
 Erst nach Schema-Ergänzung und Prozentberechnung entsteht daraus der sichtbare

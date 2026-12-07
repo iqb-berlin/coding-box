@@ -8,7 +8,6 @@ import {
   FrequencyCounts,
   getSchemaFrequencyCounts,
   getTopMultipleResponseCounts,
-  MultipleResponseCategoryKey,
   MultipleResponseObservedCounts,
   shouldSkipSchemaFrequency
 } from './variable-analysis-frequency.util';
@@ -34,8 +33,13 @@ import { VariableAnalysisOptions } from '../../../../../../api-dto/coding/variab
 import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue } from '../../../../../../api-dto/coding/variable-analysis-rules';
 import { resolveSchemaValue, SchemaValueDefinition } from './variable-analysis-schema.util';
 import {
-  enrichSchemaValueDefinition, getVariableAnalysisMetadata, VariableAnalysisCategoryDefinition, VariableAnalysisMetadata
+  enrichSchemaValueDefinition, getFrequencySchemaMetadata, getVariableAnalysisMetadata,
+  VariableAnalysisCategoryDefinition, VariableAnalysisMetadata
 } from './variable-analysis-metadata.util';
+import {
+  formatMultipleResponseValue, getMultipleResponseCodeMetadata, MultipleResponseCategoryKey, MultipleResponseCodeCache,
+  MultipleResponseCodes, ParsedMultipleCategory, parseMultipleResponse, recordMultipleResponseCode, resolveMultipleResponseCode
+} from './variable-analysis-multiple-response.util';
 import { formatAssignedCodeKey } from './variable-analysis-code.util';
 import { getEmptyVariableAnalysisValueSql, getVariableAnalysisColumns } from './variable-analysis-query.util';
 
@@ -85,14 +89,6 @@ interface VariableAnalysisScopeOptions extends VariableAnalysisOptions {
   variableId?: string;
 }
 
-interface ParsedMultipleCategory {
-  value: string;
-  position?: number;
-  label?: string;
-  score?: number;
-  schemaOrder?: number;
-}
-
 interface MultipleResponseSummary {
   totalCount: number;
   validCount: number;
@@ -100,6 +96,7 @@ interface MultipleResponseSummary {
   counts: Map<MultipleResponseCategoryKey, number>;
   validCounts: Map<MultipleResponseCategoryKey, number>;
   categories: Map<MultipleResponseCategoryKey, ParsedMultipleCategory>;
+  codes: MultipleResponseCodes;
 }
 
 @Processor('variable-analysis', { concurrency: 1 })
@@ -272,8 +269,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       const multipleObservedCounts = await this.recalculateMultipleVariableFrequencies(
         query,
         scopeEntries,
-        frequencies,
-        metadataByComboKey
+        frequencies
       );
 
       await this.addSchemaCodeFrequencies(
@@ -495,11 +491,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           variableId: row.variableId,
           value: this.formatValuePreview(row.value || '', this.parseCount(row.valueLength), row.valueHash),
           isEmptyValue: row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value),
-          label: definition?.label,
-          score: definition?.score,
-          code: definition?.code,
-          schemaOrder: definition?.order,
-          isFromSchema: definition?.isFromSchema,
+          ...getFrequencySchemaMetadata(definition),
           count,
           validOccurrenceCount: this.parseCount(row.validCount),
           percentage: 0
@@ -855,15 +847,10 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
   private async recalculateMultipleVariableFrequencies(
     query: SelectQueryBuilder<ResponseEntity>,
     scopeEntries: AnalyzedVariableScopeEntry[],
-    frequencies: Record<string, VariableFrequencyDto[]>,
-    metadataByComboKey: Map<string, VariableAnalysisMetadata>
+    frequencies: Record<string, VariableFrequencyDto[]>
   ): Promise<Map<string, MultipleResponseObservedCounts>> {
-    const multipleEntries = scopeEntries.filter(entry => metadataByComboKey.get(entry.comboKey)?.multiple);
+    const multipleEntries = scopeEntries.filter(entry => entry.multiple);
     const observedCounts = new Map<string, MultipleResponseObservedCounts>();
-
-    if (multipleEntries.length === 0) {
-      return observedCounts;
-    }
 
     const summariesByComboKey = new Map<string, MultipleResponseSummary>();
     const scopeByLogicalKey = new Map(
@@ -877,7 +864,8 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
         emptyCount: 0,
         counts: new Map(),
         validCounts: new Map(),
-        categories: new Map()
+        categories: new Map(),
+        codes: new Map()
       });
     });
 
@@ -922,11 +910,12 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
             ]
           );
 
+        const batchCodeCache: MultipleResponseCodeCache = new Map();
         responseRows.forEach(row => this.addMultipleResponseRowToSummary(
           row,
           scopeByLogicalKey,
-          metadataByComboKey,
-          summariesByComboKey
+          summariesByComboKey,
+          batchCodeCache
         ));
 
         const lastRow = responseRows[responseRows.length - 1];
@@ -959,7 +948,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       combo.validCount = summary.validCount;
       combo.invalidCount = Math.max(0, summary.totalCount - summary.validCount);
       combo.distinctValueCount = summary.counts.size + Number(summary.emptyCount > 0);
-      observedCounts.set(comboKey, { counts: summary.counts, validCounts: summary.validCounts });
+      observedCounts.set(comboKey, { counts: summary.counts, validCounts: summary.validCounts, codes: summary.codes });
 
       const sortedValues = getTopMultipleResponseCounts(summary.counts, summary.emptyCount, this.MAX_VALUES_PER_VARIABLE);
 
@@ -972,7 +961,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           value: String(key),
           position: category?.position,
           label: category?.label,
-          score: category?.score,
+          ...getMultipleResponseCodeMetadata(summary.codes.get(key), category?.schemaMatch),
           schemaOrder: category?.schemaOrder,
           isEmptyValue: key === '',
           count,
@@ -988,28 +977,18 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
   private addMultipleResponseRowToSummary(
     row: MultipleResponseRow,
     scopeByLogicalKey: Map<string, AnalyzedVariableScopeEntry>,
-    metadataByComboKey: Map<string, VariableAnalysisMetadata>,
-    summariesByComboKey: Map<string, MultipleResponseSummary>
+    summariesByComboKey: Map<string, MultipleResponseSummary>,
+    batchCodeCache: MultipleResponseCodeCache
   ): void {
     const scopeEntry = scopeByLogicalKey.get(
       this.getLogicalKey(row.unitName, row.variableId)
     );
-    const comboKey = scopeEntry?.comboKey;
-    if (!comboKey) {
-      return;
-    }
-    const metadata = metadataByComboKey.get(comboKey);
-    const summary = summariesByComboKey.get(comboKey);
-
-    if (!metadata || !summary) {
-      return;
-    }
+    if (!scopeEntry) return;
+    const summary = summariesByComboKey.get(scopeEntry.comboKey);
+    if (!summary) return;
 
     summary.totalCount += 1;
-    const categories = this.parseMultipleResponseCategories(
-      row.value,
-      metadata
-    );
+    const { value, categories } = parseMultipleResponse(row.value, scopeEntry, this.MAX_VALUE_PREVIEW_LENGTH);
 
     if (categories.length === 0) {
       summary.emptyCount += 1;
@@ -1019,6 +998,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     if (scopeEntry.combo.analysisMode === 'codes') return;
 
     const isValidResponse = isValidVariableAnalysisRawValue(row.value, Number(row.status ?? 0));
+    const coding = resolveMultipleResponseCode(row.value, value, scopeEntry, batchCodeCache);
     if (isValidResponse) {
       summary.validCount += 1;
     }
@@ -1043,116 +1023,8 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
         );
       }
       summary.categories.set(key, category);
+      if (scopeEntry.coding?.codes?.length) recordMultipleResponseCode(summary.codes, key, coding);
     });
-  }
-
-  private parseMultipleResponseCategories(
-    rawValue: string | null,
-    metadata: VariableAnalysisMetadata
-  ): ParsedMultipleCategory[] {
-    const value = rawValue || '';
-    const trimmedValue = value.trim();
-
-    if (isEmptyVariableAnalysisValue(trimmedValue)) {
-      return [];
-    }
-
-    try {
-      const parsedValue = JSON.parse(trimmedValue);
-
-      if (Array.isArray(parsedValue)) {
-        return this.parseMultipleArrayValue(parsedValue, metadata);
-      }
-
-      // A missing raw value was handled above; the text "null" is a response category.
-      return this.valueToCategory(parsedValue === null ? trimmedValue : parsedValue, metadata);
-    } catch {
-      return this.valueToCategory(trimmedValue, metadata);
-    }
-  }
-
-  private parseMultipleArrayValue(
-    value: unknown[],
-    metadata: VariableAnalysisMetadata
-  ): ParsedMultipleCategory[] {
-    if (value.length === 0) {
-      return [];
-    }
-
-    if (value.every(item => typeof item === 'boolean')) {
-      return value.flatMap((item, index) => {
-        if (item === true) {
-          return [this.positionToCategory(index, metadata)];
-        }
-
-        return [];
-      });
-    }
-
-    return value.flatMap(item => this.valueToCategory(item, metadata));
-  }
-
-  private positionToCategory(
-    index: number,
-    metadata: VariableAnalysisMetadata
-  ): ParsedMultipleCategory {
-    const positionValue = metadata.valuesByPosition[index];
-    const value = positionValue?.value || String(index + 1);
-    const implicitPosition = !positionValue && metadata.type === 'boolean';
-    const position = implicitPosition ? index + 1 : positionValue?.position;
-    const definition = position === undefined ? this.getCategoryDefinition(value, metadata) : undefined;
-
-    return {
-      value,
-      position,
-      label: positionValue?.label || definition?.label,
-      score: positionValue?.score ?? definition?.score,
-      schemaOrder: positionValue?.order ?? definition?.order
-    };
-  }
-
-  private valueToCategory(
-    value: unknown,
-    metadata: VariableAnalysisMetadata
-  ): ParsedMultipleCategory[] {
-    if (value === null || value === undefined) {
-      return [];
-    }
-
-    const normalizedValue = typeof value === 'object' ?
-      JSON.stringify(value) :
-      String(value);
-
-    // Parsed strings are literal categories, even when their text looks like an empty list.
-    if (typeof value === 'string' ? value.trim() === '' : isEmptyVariableAnalysisValue(normalizedValue)) {
-      return [];
-    }
-
-    const definition = this.getCategoryDefinition(normalizedValue, metadata);
-
-    return [{
-      value: this.formatDirectValuePreview(normalizedValue),
-      label: definition?.label,
-      score: definition?.score,
-      schemaOrder: definition?.order
-    }];
-  }
-
-  private getCategoryDefinition(
-    value: string,
-    metadata: VariableAnalysisMetadata
-  ): SchemaValueDefinition | undefined {
-    return metadata.categoryDefinitions.find(
-      definition => definition.position === undefined && definition.value === value
-    );
-  }
-
-  private formatDirectValuePreview(value: string): string {
-    if (value.length <= this.MAX_VALUE_PREVIEW_LENGTH) {
-      return value;
-    }
-
-    return `${value.slice(0, this.MAX_VALUE_PREVIEW_LENGTH)}... [truncated ${value.length} chars]`;
   }
 
   private async addSchemaCodeFrequencies(
@@ -1168,7 +1040,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
 
     const observedSchemaCounts = await this.getObservedSchemaValueCounts(
       query,
-      scopeEntries,
+      scopeEntries.filter(entry => !multipleCountsByComboKey.has(entry.comboKey)),
       schemaCodesByComboKey
     );
 
@@ -1185,15 +1057,20 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       const observedCountsForCombo = observedSchemaCounts.get(entry.comboKey);
 
       schemaCodes.forEach(schemaValue => {
-        const key = schemaValue.position ?? schemaValue.value;
+        const valuePreview = entry.multiple ?
+          formatMultipleResponseValue(schemaValue.value, this.MAX_VALUE_PREVIEW_LENGTH) : this.formatSchemaValuePreview(schemaValue.value);
+        const key = schemaValue.position ?? (entry.multiple ? valuePreview : schemaValue.value);
         const { count, validCount, nullCount } = getSchemaFrequencyCounts(
           key, multipleCounts, observedCountsForCombo?.get(schemaValue.value)
         );
         if (shouldSkipSchemaFrequency(schemaValue, count, entry.multiple, rowsByKey)) return;
-        const schemaCode = entry.multiple || combo.analysisMode === 'codes' ? schemaValue :
-          enrichSchemaValueDefinition(schemaValue, this.resolveObservedSchemaValue(schemaValue.value, count, nullCount, entry));
-        const valuePreview = entry.multiple ?
-          this.formatDirectValuePreview(schemaCode.value) : this.formatSchemaValuePreview(schemaCode.value);
+        let schemaCode = schemaValue;
+        if (entry.multiple) {
+          const coding = getMultipleResponseCodeMetadata(multipleCounts?.codes?.get(key), schemaValue.schemaMatch);
+          schemaCode = { ...schemaValue, ...coding };
+        } else if (combo.analysisMode !== 'codes') {
+          schemaCode = enrichSchemaValueDefinition(schemaValue, this.resolveObservedSchemaValue(schemaValue.value, count, nullCount, entry));
+        }
         const existingRow = rowsByKey.get(schemaValue.position ?? valuePreview);
 
         if (existingRow) {
@@ -1208,11 +1085,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           value: valuePreview,
           position: schemaValue.position,
           isEmptyValue: entry.multiple ? count === 0 && schemaCode.value.trim() === '' : isEmptyVariableAnalysisValue(schemaCode.value),
-          label: schemaCode.label,
-          score: schemaCode.score,
-          code: schemaCode.code,
-          schemaOrder: schemaCode.order,
-          isFromSchema: schemaCode.isFromSchema,
+          ...getFrequencySchemaMetadata(schemaCode),
           isSchemaOnly: count === 0,
           isSchemaSupplemental: true,
           count,
@@ -1235,6 +1108,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       existingRow.score = existingRow.score ?? schemaCode.score;
       existingRow.code = existingRow.code ?? schemaCode.code;
       existingRow.isFromSchema = existingRow.isFromSchema || schemaCode.isFromSchema;
+      existingRow.schemaMatch ??= schemaCode.schemaMatch;
     }
     existingRow.schemaOrder = existingRow.schemaOrder ?? schemaCode.order;
     existingRow.validOccurrenceCount =

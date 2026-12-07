@@ -1,3 +1,5 @@
+import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
+
 export class VariableFrequencyDto {
   unitId?: number;
   unitName?: string;
@@ -12,6 +14,7 @@ export class VariableFrequencyDto {
   code?: number | string;
   schemaOrder?: number;
   isFromSchema?: boolean;
+  schemaMatch?: VariableAnalysisSchemaMatch;
   isSchemaOnly?: boolean;
   isSchemaSupplemental?: boolean;
   count: number;

@@ -4,6 +4,7 @@ import { Observable, Subscription } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 import { suppressGlobalHttpErrorContext } from '../../../core/interceptors/http-error-context';
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
+import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
 import { SERVER_URL } from '../../../injection-tokens';
 import { VariableAnalysisJobDto } from '../../../models/variable-analysis-job.dto';
 import { CodingBackgroundJobsService } from '../../../coding/services/coding-background-jobs.service';
@@ -26,6 +27,7 @@ export interface VariableFrequencyDto {
   code?: number | string;
   schemaOrder?: number;
   isFromSchema?: boolean;
+  schemaMatch?: VariableAnalysisSchemaMatch;
   isSchemaOnly?: boolean;
   isSchemaSupplemental?: boolean;
   count: number;

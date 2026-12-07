@@ -1,4 +1,5 @@
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
+import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
 import { VariableStatusCountDto } from './variable-analysis-result.dto';
 
 export class VariableAnalysisTableRowDto implements VariableAnalysisOptions {
@@ -21,6 +22,7 @@ export class VariableAnalysisTableRowDto implements VariableAnalysisOptions {
   code?: number | string;
   schemaOrder?: number;
   isFromSchema?: boolean;
+  schemaMatch?: VariableAnalysisSchemaMatch;
   isSchemaOnly?: boolean;
   isSchemaSupplemental?: boolean;
   count: number;

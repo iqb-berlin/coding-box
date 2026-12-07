@@ -440,7 +440,10 @@ describe('VariableAnalysisProcessor', () => {
         id: 1, label: 'Gesuchte Antwort', score: 1, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Hai\nhai\nHay'] }] }]
       },
       {
-        id: 4, label: 'Andere Tiere', score: 0, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Elefant', 'Zebra', 'Löwe'] }] }]
+        id: 4, label: 'Weitere Tiere', score: 0, ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['Zebra', 'Löwe'] }] }]
+      },
+      {
+        id: 0, type: 'RESIDUAL_AUTO' as const, label: 'Andere Tiere', score: 0
       }
     ];
     const { processor, cacheService, responseRepository } = createProcessor({
@@ -478,9 +481,6 @@ describe('VariableAnalysisProcessor', () => {
           },
           {
             unitName: 'UNIT', variableId: 'VAR', value: 'Hay', count: '1', validCount: '1'
-          },
-          {
-            unitName: 'UNIT', variableId: 'VAR', value: 'Elefant', count: '1', validCount: '1'
           }
         ],
         [{
@@ -497,25 +497,25 @@ describe('VariableAnalysisProcessor', () => {
     const rows = entries[0][1];
     expect(rows).toEqual(expect.arrayContaining([
       expect.objectContaining({
-        value: 'Hai', count: 2, validOccurrenceCount: 2, score: 1, code: 1, isFromSchema: true
+        value: 'Hai', count: 2, validOccurrenceCount: 2, score: 1, code: 1, isFromSchema: true, schemaMatch: 'rule'
       }),
       expect.objectContaining({
         value: 'Hay', count: 1, score: 1, isFromSchema: true
       }),
       expect.objectContaining({
-        value: 'Elefant', count: 1, validOccurrenceCount: 1, score: 0, isFromSchema: true
+        value: 'Elefant', count: 1, validOccurrenceCount: 1, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
       }),
       expect.objectContaining({
         value: 'hai', count: 0, score: 1, isFromSchema: true, isSchemaOnly: true
       }),
       expect.objectContaining({
-        value: 'Zebra', count: 0, score: 0, isFromSchema: true, isSchemaOnly: true
+        value: 'Zebra', count: 0, score: 0, isFromSchema: true, isSchemaOnly: true, schemaMatch: 'rule'
       })
     ]));
     expect(rows.map(row => row.value)).not.toEqual(expect.arrayContaining(['1', '4']));
     const schemaQuery = responseRepository.query.mock.calls.find(([sql]) => String(sql).includes('jsonb_to_recordset'));
     expect(JSON.parse(schemaQuery?.[1].at(-1))).toEqual([
-      'Hai', 'hai', 'Hay', 'Elefant', 'Zebra', 'Löwe'
+      'Hai', 'hai', 'Hay', 'Zebra', 'Löwe'
     ].map(value => ({ logicalKey: 'UNIT\u001FVAR', value })));
   });
 
@@ -1317,8 +1317,61 @@ describe('VariableAnalysisProcessor', () => {
     ]);
   });
 
-  it('splits multiple response arrays and applies metadata value labels', async () => {
+  it.each(['INTENDED_INCOMPLETE', 'RESIDUAL_AUTO'])('keeps a special rule distinct from a numeric %s fallback', async type => {
+    const variable = {
+      id: 'MULTI',
+      alias: 'MULTI',
+      type: 'string',
+      multiple: true,
+      hasCodingScheme: true,
+      coding: {
+        id: 'MULTI',
+        sourceType: 'BASE',
+        codes: [
+          { id: 'INTENDED_INCOMPLETE', ruleSets: [{ valueArrayPos: 'ANY', rules: [{ method: 'MATCH', parameters: ['A'] }] }] },
+          { id: 0, score: 0, type }
+        ]
+      }
+    };
     const { processor, cacheService } = createProcessor({
+      unitVariableDetails: [{ unitName: 'UNIT', unitId: 'UNIT', variables: [variable] }],
+      queryResults: [[], [], ['["A"]', '["A","B"]'].map((value, index) => ({
+        responseId: index + 1, unitName: 'UNIT', variableId: 'MULTI', status: 3, value
+      }))]
+    });
+    await processor.processWorkspaceJob(createJob());
+    const [[, rows]] = findCacheSetPayload<Array<[string, VariableFrequencyDto[]]>>(
+      cacheService, 'variable-analysis:1:job-1:frequencies:0'
+    );
+    const ambiguous = rows.find(row => row.value === 'A');
+    expect(ambiguous?.count).toBe(2);
+    expect(ambiguous?.code).toBeUndefined();
+    expect(ambiguous?.score).toBeUndefined();
+    expect(rows.find(row => row.value === 'B')).toMatchObject({ count: 1, code: 0, score: 0 });
+  });
+
+  it.each(['values', 'codes'] as const)('queries only missing schema counts in %s mode', async analysisMode => {
+    const variables = ['SINGLE', 'MULTI'].map(id => ({
+      id,
+      alias: id,
+      type: 'string',
+      multiple: id === 'MULTI',
+      hasCodingScheme: true,
+      codes: [{ id: 1, label: 'Eins' }],
+      coding: { id, sourceType: 'BASE', codes: [{ id: 1, ruleSets: [{ rules: [{ method: 'MATCH', parameters: [id] }] }] }] }
+    }));
+    const { processor, responseRepository } = createProcessor({
+      unitVariableDetails: [{ unitName: 'UNIT', unitId: 'UNIT', variables }]
+    });
+    await processor.processWorkspaceJob(createJob({ analysisMode }));
+    const filters = responseRepository.query.mock.calls.filter(([sql]) => sql.includes('schema_filter'));
+    expect(filters).toHaveLength(1);
+    const keys = JSON.parse(filters[0][1].at(-1)).map((filter: { logicalKey: string }) => filter.logicalKey);
+    expect(keys.sort()).toEqual(analysisMode === 'codes' ? ['UNIT\u001FMULTI', 'UNIT\u001FSINGLE'] : ['UNIT\u001FSINGLE']);
+  });
+
+  it('splits multiple response arrays and applies metadata value labels', async () => {
+    const { processor, cacheService, responseRepository } = createProcessor({
       unitVariableDetails: [
         {
           unitName: 'UNIT',
@@ -1388,6 +1441,7 @@ describe('VariableAnalysisProcessor', () => {
 
     await processor.processWorkspaceJob(createJob());
 
+    expect(responseRepository.query.mock.calls.some(([sql]) => sql.includes('schema_filter'))).toBe(false);
     const variableCombos = findCacheSetPayload<unknown[]>(
       cacheService,
       'variable-analysis:1:job-1:variable-combos:0'
