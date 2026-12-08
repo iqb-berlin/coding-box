@@ -47,6 +47,6 @@
     "rows": 1,
     "code": "1",
     "comment": "Eindeutig korrekt",
-    "replayUrl": "http://localhost:4200/#/replay/golden-login@golden-code@GOLDEN-GROUP@BOOKLET-GOLDEN/UNIT-GOLDEN/1/VAR_SCORE?auth=export-token"
+    "replayUrl": "http://localhost:4200/#/replay/golden-login@golden-code@GOLDEN-GROUP@BOOKLET-GOLDEN/UNIT-GOLDEN/1/VAR_SCORE?auth=export-token&variableId=VAR_SCORE"
   }
 }

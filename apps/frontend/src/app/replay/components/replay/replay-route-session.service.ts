@@ -39,11 +39,15 @@ export class ReplayRouteSessionService {
       unitId, testPerson, anchor, page
     } = params;
     const current = units?.units[units.currentUnitIndex];
-    const matches = (item: UnitsReplayUnit) => item.name === unitId &&
-      (!item.testPerson || this.coding.normalizeCodingTestPerson(item.testPerson) === this.coding.normalizeCodingTestPerson(testPerson)) &&
-      (this.linkVariable ? item.variableId === this.linkVariable :
-        !anchor || anchor === item.variableId || anchor === item.variableAnchor);
-    const unit = current && matches(current) ? current : units?.units.find(matches);
+    const person = this.coding.normalizeCodingTestPerson(testPerson);
+    const findCase = (field: 'variableId' | 'variableAnchor', value?: string) => {
+      const matches = (item: UnitsReplayUnit) => item.name === unitId &&
+        (!item.testPerson || this.coding.normalizeCodingTestPerson(item.testPerson) === person) &&
+        (!value || item[field] === value);
+      return current && matches(current) ? current : units?.units.find(matches);
+    };
+    const exact = findCase('variableId', this.linkVariable || anchor);
+    const unit = this.linkVariable ? exact : exact ?? findCase('variableAnchor', anchor);
     if (units && unit && unit !== current) {
       this.unitsData.set({ ...units, currentUnitIndex: units.units.indexOf(unit) });
     }
@@ -79,11 +83,9 @@ export class ReplayRouteSessionService {
 
   resetSelection(): void {
     this.select();
-    this.linkVariable = undefined;
     this.appliedAnchor = undefined;
     this.resolveSources = undefined;
     this.targets.set(undefined);
-    this.selectedOnly.set(false);
   }
 
   prepare(params: Params, authToken: string, attempt: ReplayAttemptContext): boolean {
@@ -134,6 +136,7 @@ export class ReplayRouteSessionService {
 
   clear(): void {
     this.loader.clear();
+    this.configureSelection({});
     this.resetSelection();
     this.unitsData.set(null);
     this.loadedUnitsKey = null;

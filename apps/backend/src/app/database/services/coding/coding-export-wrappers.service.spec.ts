@@ -310,7 +310,7 @@ describe('CodingExportService wrappers and replay links', () => {
 
     await expect(replay.generateReplayUrlWithPageLookup(
       undefined, 'login', 'code', 'group', 'BOOKLET', 'UNIT', 'VAR', 7, 'token', 'http://server'
-    )).resolves.toBe('http://server/#/replay/login@code@group@BOOKLET/UNIT/2/VAR?auth=token');
+    )).resolves.toBe('http://server/#/replay/login@code@group@BOOKLET/UNIT/2/VAR?auth=token&variableId=VAR');
     await expect(replay.getVariablePage('UNIT', 'VAR', 7)).resolves.toBe('2');
     await expect(replay.getVariablePage('UNIT', 'missing', 7)).resolves.toBe('0');
     expect(codingListService.getVariablePageMap).toHaveBeenCalledTimes(1);

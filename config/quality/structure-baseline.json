@@ -192,14 +192,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/autocoder-output-shadow.util.ts": {
-      "file": {},
-      "functions": {
-        "function createAutocoderOutputShadows#1": {
-          "max-lines-per-function": 102
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/codebook-generation.service.ts": {
       "file": {},
       "functions": {

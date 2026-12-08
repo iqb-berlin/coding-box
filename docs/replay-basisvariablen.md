@@ -31,13 +31,13 @@ Die Option greift nur bei mindestens einer aufgelösten Basisvariable. Der norma
 
 ## Auswahl und Rückfall
 
-Bei der Auswahl einer Kodier-Variable gilt wie im Kodierpanel zuerst der eindeutige öffentliche Schema-Alias. Innerhalb von Ableitungen haben technische IDs Vorrang vor Aliasnamen. Eine Basisvariable muss in der Unit vorkommen. Bei Ableitungen gilt der gespeicherte Bericht, sofern vorhanden. Fehlende Einträge darin bleiben unaufgelöst. Verschachtelte Quellen werden in der Reihenfolge des ersten Auftretens aufgelöst. Zustandsvariablen (`BASE_NO_VALUE`) tragen keine Antwortstelle bei. Eine ausdrücklich leere Liste bleibt gültig.
+Bei der Auswahl einer Kodier-Variable gilt wie im Kodierpanel zuerst der eindeutige öffentliche Schema-Alias. Teilt eine unbenutzte Zustandsvariable ihren Alias mit der technischen ID der abgeleiteten Ausgabe, gilt dieselbe Regel wie im Autocoder. Bei MMB102 gehört die Ausgabe `01` zur Summenvariable mit den Quellen `01a` bis `01d`. Innerhalb von Ableitungen haben technische IDs Vorrang vor Aliasnamen. Eine Basisvariable muss in der Unit vorkommen. Bei Ableitungen gilt der gespeicherte Bericht, sofern vorhanden. Fehlende Einträge darin bleiben unaufgelöst. Verschachtelte Quellen werden in der Reihenfolge des ersten Auftretens aufgelöst. Zustandsvariablen (`BASE_NO_VALUE`) tragen keine Antwortstelle bei. Eine ausdrücklich leere Liste bleibt gültig.
 
 Bei einem fehlgeschlagenen Fallwechsel entfernt die Kodierbox die bisherige Wiedergabe und behält die Kodierdaten.
 
 Bei vollständiger Auflösung erhält der Player `playerConfig.elementsToHighlight`, auch für eine gültige leere Liste. Er entscheidet über Seite, Sichtbarkeit, Scrollen und Darstellung. Die Kodierbox lässt `startPage`, die Prüfung dieser Seite und eigene DOM-Markierungen einschließlich Bündelmarkierungen weg. Beim Wechsel in diesen Pfad, zwischen solchen Fällen und beim Verlassen startet ein neuer iframe mit den passenden Antworten. Beim Leeren ohne neue Auswahl startet er ohne alte Markierungen.
 
-Bei fehlenden Quellen, Mehrdeutigkeit, Zyklen, ungeprüftem Build oder älterem Vertrag bleibt der bisherige Seiten- und Ankerpfad erhalten. Neue Direktlinks führen bei abweichendem Anker zusätzlich `variableId` mit. Bei alten Links, die nur einen Anker enthalten, ist eine abweichende Kodier-Variable unter Umständen nicht rekonstruierbar.
+Bei fehlenden Quellen, Mehrdeutigkeit, Zyklen, ungeprüftem Build oder älterem Vertrag bleibt der bisherige Seiten- und Ankerpfad erhalten. Neue Direktlinks führen die bekannte Kodier-Variable als `variableId` mit. Bei älteren Sitzungslinks sucht das Replay zuerst nach einer passenden Variablen-ID, anschließend nach dem Anker. Bei alten Links, die nur einen Anker enthalten, ist eine abweichende Kodier-Variable unter Umständen nicht rekonstruierbar.
 
 ## Technische Prüfung
 

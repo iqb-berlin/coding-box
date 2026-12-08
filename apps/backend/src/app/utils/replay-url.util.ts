@@ -53,7 +53,7 @@ export function generateReplayUrl(params: ReplayUrlParams): string {
   if (workspaceId) {
     queryParams.set('workspaceId', String(workspaceId));
   }
-  if (params.variableId && params.variableId !== variableAnchor) {
+  if (params.variableId) {
     queryParams.set('variableId', params.variableId);
   }
   const query = queryParams.toString();

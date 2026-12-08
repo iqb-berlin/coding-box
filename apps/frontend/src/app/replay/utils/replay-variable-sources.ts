@@ -1,3 +1,4 @@
+import { findBaseNoValueShadow } from '../../../../../../api-dto/coding/base-no-value-shadow';
 import {
   isDerivedVariables, isVariableId
 } from '../../../../../../api-dto/files/replay-variables';
@@ -45,10 +46,13 @@ export function replayVariableSources(assets: ReplayAssetsPayload) {
     ids.set(id, ids.has(id) ? null : { bases: noValue ? [] : [id] });
   });
   const seen = new Set<string>();
-  readCodings(scheme?.data).forEach(coding => {
+  const codings = readCodings(scheme?.data);
+  const structuralAliases = new Set<string>();
+  codings.forEach(coding => {
     const { id, alias, sourceType } = coding;
     addAlias(aliases, alias, id);
     if (isVariableId(alias)) addAlias(codingAliases, alias.trim(), id);
+    if (sourceType === 'BASE_NO_VALUE' && isVariableId(alias)) structuralAliases.add(alias.trim());
     const base = sourceType === 'BASE' || sourceType === 'BASE_NO_VALUE';
     if (seen.has(id) || (!base && ids.has(id))) {
       ids.set(id, null);
@@ -87,6 +91,10 @@ export function replayVariableSources(assets: ReplayAssetsPayload) {
     const selection = name?.trim();
     if (!selection) return undefined;
     // The coding panel selects public scheme aliases. Derivation edges refer to technical IDs first.
+    if (structuralAliases.has(selection) && ids.has(selection)) {
+      const shadow = findBaseNoValueShadow(codings, selection);
+      if (shadow) return resolveSources(shadow.derived.id, lookup);
+    }
     const id = codingAliases.has(selection) ? codingAliases.get(selection) : selection;
     return resolveSources(id ?? undefined, lookup);
   };

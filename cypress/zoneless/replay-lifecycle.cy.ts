@@ -175,7 +175,7 @@ describe('Replay responsibilities without Zone.js', () => {
           vocs: [{ data: JSON.stringify({ variableCodings: variables.map(v => ({ ...v, sourceType: 'BASE' })) }) }]
         }
       });
-      cy.visit(`/#/replay/personA@code@booklet/UNIT/1/shared?workspaceId=5&mode=booklet&variableId=04&auth=${token()}&unitsData=${encodeURIComponent(data)}`);
+      cy.visit(`/#/replay/personA@code@booklet/UNIT/1/shared?workspaceId=5&mode=booklet&variableId=04&selectedElementsOnly=true&auth=${token()}&unitsData=${encodeURIComponent(data)}`);
       frame().should('have.attr', 'data-targets', '["07"]');
       cy.get('.current-position').should('have.text', '2');
 
@@ -185,6 +185,7 @@ describe('Replay responsibilities without Zone.js', () => {
       cy.get('coding-box-unit-player').should('not.exist');
       cy.get('.next-button').should('be.enabled').click();
       frame().should('contain.text', 'Answer B').and('have.attr', 'data-targets', '["04"]');
+      frame().should('have.attr', 'data-print-mode', 'SELECTED_ELEMENTS_ONLY');
       cy.get('.current-position').should('have.text', '3');
     });
 

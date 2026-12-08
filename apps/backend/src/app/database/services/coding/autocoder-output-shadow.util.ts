@@ -1,4 +1,5 @@
 import { VariableCodingData } from '@iqbspecs/coding-scheme';
+import { findBaseNoValueShadow } from '../../../../../../../api-dto/coding/base-no-value-shadow';
 
 export type AutocoderOutputShadow = {
   kind: 'BASE_DERIVED' | 'BASE_NO_VALUE_DERIVED';
@@ -78,46 +79,15 @@ export const createAutocoderOutputShadows = (
       return;
     }
 
-    const baseNoValueCoding = codings.find(coding => (
-      coding.sourceType === 'BASE_NO_VALUE' &&
-      normalizeVariableId(coding.id) !== normalizedAlias &&
-      (coding.deriveSources || []).length === 0 &&
-      (coding.codes || []).length === 0
-    ));
-    const baseNoValueDerivedCodings = codings.filter(coding => (
-      coding !== baseNoValueCoding &&
-      coding.sourceType !== 'BASE' &&
-      coding.sourceType !== 'BASE_NO_VALUE' &&
-      normalizeVariableId(coding.id) === normalizedAlias &&
-      normalizeVariableId(coding.alias || coding.id) === normalizedAlias &&
-      (coding.deriveSources || []).length > 0
-    ));
-    const baseNoValueTechnicalId = baseNoValueCoding ?
-      normalizeVariableId(baseNoValueCoding.id) :
-      '';
-    const isBaseNoValueUsedAsSource = Boolean(
-      baseNoValueTechnicalId &&
-      variableCodings.some(coding => (
-        (coding.deriveSources || []).some(source => (
-          normalizeVariableId(source) === baseNoValueTechnicalId
-        ))
-      ))
-    );
-    const isAllowedBaseNoValueShadow = Boolean(
-      baseNoValueCoding &&
-      codings.length === 2 &&
-      baseNoValueDerivedCodings.length === 1 &&
-      !isBaseNoValueUsedAsSource
-    );
-
-    if (!isAllowedBaseNoValueShadow || !baseNoValueCoding) {
+    const shadow = findBaseNoValueShadow(variableCodings, normalizedAlias, codings);
+    if (!shadow) {
       throw new Error(`duplicate output alias "${normalizedAlias}"`);
     }
 
     outputShadows.push({
       kind: 'BASE_NO_VALUE_DERIVED',
-      baseTechnicalId: String(baseNoValueCoding.id),
-      derivedTechnicalId: String(baseNoValueDerivedCodings[0].id)
+      baseTechnicalId: shadow.base.id,
+      derivedTechnicalId: shadow.derived.id
     });
   });
 

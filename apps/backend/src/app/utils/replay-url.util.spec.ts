@@ -1,6 +1,6 @@
 import { generateReplayUrl } from './replay-url.util';
 
-it('preserves legacy links and carries a distinct coding variable through the query', () => {
+it('includes every known variable ID, including an ID shared with the anchor', () => {
   const params = {
     serverUrl: 'https://example.org',
     loginName: 'p',
@@ -14,6 +14,7 @@ it('preserves legacy links and carries a distinct coding variable through the qu
     authToken: ''
   };
   const legacy = generateReplayUrl(params);
-  expect(generateReplayUrl({ ...params, variableId: 'old' })).toBe(legacy);
+  expect(legacy).toBe('https://example.org/#/replay/p@c@g@b/u/2/old?workspaceId=1');
+  expect(generateReplayUrl({ ...params, variableId: 'old' })).toBe(`${legacy}&variableId=old`);
   expect(generateReplayUrl({ ...params, variableId: 'total&1' })).toBe(`${legacy}&variableId=total%261`);
 });

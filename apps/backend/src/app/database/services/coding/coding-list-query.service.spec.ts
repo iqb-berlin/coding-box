@@ -204,7 +204,7 @@ describe('CodingListQueryService', () => {
       variable_id: 'VAR_WITH_OVERRIDE',
       variable_page: '1',
       variable_anchor: 'VAR_WITH_OVERRIDE',
-      url: 'https://iqb-kodierbox.de/#/replay/login@code@group@BOOKLET/UNIT/1/VAR_WITH_OVERRIDE?auth=token'
+      url: 'https://iqb-kodierbox.de/#/replay/login@code@group@BOOKLET/UNIT/1/VAR_WITH_OVERRIDE?auth=token&variableId=VAR_WITH_OVERRIDE'
     });
   });
 
@@ -254,7 +254,7 @@ describe('CodingListQueryService', () => {
       variable_id: 'VAR_ON_ONLY_PAGE',
       variable_page: '0',
       variable_anchor: 'VAR_ON_ONLY_PAGE',
-      url: 'https://iqb-kodierbox.de/#/replay/login@code@group@BOOKLET/UNIT/0/VAR_ON_ONLY_PAGE?auth=token'
+      url: 'https://iqb-kodierbox.de/#/replay/login@code@group@BOOKLET/UNIT/0/VAR_ON_ONLY_PAGE?auth=token&variableId=VAR_ON_ONLY_PAGE'
     });
   });
 

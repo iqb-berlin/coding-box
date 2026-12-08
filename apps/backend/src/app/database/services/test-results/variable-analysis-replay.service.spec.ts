@@ -454,7 +454,7 @@ describe('VariableAnalysisReplayService', () => {
       totalCount: 3,
       relativeOccurrence: 1 / 3
     });
-    expect(result.data[0].replayUrl).toContain('/MDB002/1/01?auth=token&workspaceId=7');
+    expect(result.data[0].replayUrl).toContain('/MDB002/1/01?auth=token&workspaceId=7&variableId=01');
     expect(result.data[0].replayUrl).toContain('login-code-0@person-0@group-0@booklet-0');
   });
 
@@ -531,7 +531,7 @@ describe('VariableAnalysisReplayService', () => {
       derivation: 'DERIVED',
       totalCount: 1
     });
-    expect(result.data[0].replayUrl).toContain('/MDB002/2/02?auth=token&workspaceId=7');
+    expect(result.data[0].replayUrl).toContain('/MDB002/2/02?auth=token&workspaceId=7&variableId=02');
   });
 
   it('prefers coding scheme aliases over colliding technical ids for analysis metadata', async () => {

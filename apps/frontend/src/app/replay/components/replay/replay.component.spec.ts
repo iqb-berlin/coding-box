@@ -1087,13 +1087,15 @@ describe('ReplayComponent', () => {
     expect(saveNotes).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps booklet navigation available to retry a failed switch', async () => {
+  it('keeps booklet navigation and the requested reduced view after retrying a failed switch', async () => {
     const current = { name: 'unit-123', testPerson: 'valid@test@person' };
     const next = { ...current, name: 'next-unit' };
     const units = {
       id: 0, name: 'Booklet', units: [current, next], currentUnitIndex: 0
     };
-    routeQueryParams = { auth: 'valid-token', mode: 'booklet', unitsData: btoa(JSON.stringify(units)) };
+    routeQueryParams = {
+      auth: 'valid-token', mode: 'booklet', selectedElementsOnly: 'true', unitsData: btoa(JSON.stringify(units))
+    };
     fixture.destroy();
     fixture = TestBed.createComponent(ReplayComponent);
     component = fixture.componentInstance;
@@ -1111,6 +1113,7 @@ describe('ReplayComponent', () => {
     await new Promise<void>(resolve => { setTimeout(resolve, 0); });
     await fixture.whenStable();
     expect(component.unitId()).toBe('next-unit');
+    expect(component.unitPlayerComponent()?.selectedElementsOnly()).toBe(true);
     expect(component.player()).toBeTruthy();
     expect(nextButton().disabled).toBe(true);
   });
@@ -1211,17 +1214,22 @@ describe('ReplayComponent', () => {
     expect(component.unitPlayerComponent()?.elementsToHighlight()).toEqual(['a']);
   });
 
-  it('selects the explicitly linked case even when another session entry shares its anchor', async () => {
+  it.each([
+    { anchor: 'shared', variableId: 'B' },
+    { anchor: 'A', variableId: 'B' },
+    { anchor: 'B', variableId: 'B' },
+    { anchor: 'B', variableId: undefined }
+  ])('opens B for a shared anchor using link %j', async ({ anchor, variableId }) => {
     const first = {
-      name: 'unit-123', testPerson: 'valid@test@person', variableAnchor: 'shared', variableId: 'A'
+      name: 'unit-123', testPerson: 'valid@test@person', variableAnchor: anchor, variableId: 'A'
     };
     const second = { ...first, variableId: 'B' };
-    routeParams.anchor = 'shared';
+    routeParams.anchor = anchor;
     routeQueryParams = {
       auth: 'valid-token',
       mode: 'coding',
       workspaceId: '47',
-      variableId: 'B',
+      ...(variableId ? { variableId } : {}),
       unitsData: btoa(JSON.stringify({
         id: 0, name: 'Job', units: [first, second], currentUnitIndex: 0
       }))
@@ -1234,7 +1242,7 @@ describe('ReplayComponent', () => {
     await fixture.whenStable();
     expect(component.codingService.currentVariableId).toBe('B');
     expect(component.currentUnitIndex()).toBe(1);
-    expect(component.anchor()).toBe('shared');
+    expect(component.anchor()).toBe(anchor);
   });
 
   it('should retry anchor highlighting after the player reports visible content', () => {

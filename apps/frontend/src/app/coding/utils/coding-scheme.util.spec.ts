@@ -15,6 +15,15 @@ describe('findVariableCodingByPublicId', () => {
     expect(findVariableCodingByPublicId(collisionScheme, '04')?.id).toBe('07');
   });
 
+  it('selects the MMB102 scoring rules for its public output', () => {
+    const placeholder = {
+      id: 'M0_XX00_CMCa', alias: '01', sourceType: 'BASE_NO_VALUE', codes: []
+    };
+    const total = { id: '01', sourceType: 'SUM_SCORE', deriveSources: ['01a', '01b', '01c', '01d'] };
+    const scheme = { variableCodings: [placeholder, total] } as unknown as CodingScheme;
+    expect(findVariableCodingByPublicId(scheme, '01')).toBe(total);
+  });
+
   it('falls back to technical ids when no alias matches', () => {
     expect(findVariableCodingByPublicId(collisionScheme, '07')?.alias).toBe('04');
   });

@@ -314,8 +314,7 @@ export class VariableAnalysisReplayService {
         }
 
         for (const item of aggregatedResults) {
-          const unitId = item.unitId;
-          const variableId = item.variableId;
+          const { unitId, variableId } = item;
           const code = item.code_v1?.toString() ?? '';
           const occurrenceCount = parseInt(item.occurrenceCount, 10);
           const score = parseFloat(item.score_V1) || 0;
@@ -345,6 +344,7 @@ export class VariableAnalysisReplayService {
             unitId,
             variablePage,
             variableAnchor: variableId,
+            variableId,
             authToken,
             workspaceId: workspace_id
           });

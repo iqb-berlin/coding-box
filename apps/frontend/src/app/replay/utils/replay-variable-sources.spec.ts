@@ -46,6 +46,22 @@ describe('Replay variable sources', () => {
     expect(resolve('total')).toEqual(['04']);
   });
 
+  it.each([true, false])('highlights all MMB102 inputs for public output 01 (with report: %s)', withReport => {
+    const inputs = ['01a', '01b', '01c', '01d'];
+    const placeholder = {
+      id: 'M0_XX00_CMCa', alias: '01', sourceType: 'BASE_NO_VALUE', codes: []
+    };
+    const total = { id: '01', sourceType: 'SUM_SCORE', deriveSources: inputs };
+    const resolve = replayVariableSources({
+      ...assets(withReport ? [{ id: '01', basedOn: inputs }] : undefined, [
+        ...inputs.map(id => ({ id, sourceType: 'BASE' })), placeholder, total
+      ]),
+      highlightBaseVariables: [...inputs.map(id => ({ id })), placeholder]
+    })!;
+    expect(resolve('01')).toEqual(inputs);
+    expect(resolve(placeholder.id)).toEqual([]);
+  });
+
   it('accepts reported chains independently of the internal scheme format', () => {
     const resolve = replayVariableSources(assets([
       { id: 'sum', basedOn: ['part', 'b'] }, { id: 'part', basedOn: ['first'] }
