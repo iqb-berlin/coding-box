@@ -61,17 +61,19 @@ export interface IframeMessage extends PostMessage {
   };
 }
 
-export interface SchemerMessage extends PostMessage {
-  type: 'vosReadyNotification' | 'vosStartCommand' | 'vosSchemeChangedNotification' | 'vosReadNotification' | 'vosGetSchemeRequest';
+export interface SchemerReadyMessage extends PostMessage {
+  type: 'vosReadyNotification';
+  metadata?: string | Record<string, unknown>;
+}
+
+export interface SchemerSessionMessage extends PostMessage {
+  type: 'vosStartCommand' | 'vosSchemeChangedNotification' | 'vosReadNotification' | 'vosGetSchemeRequest';
   sessionId: string;
   codingScheme?: string;
   codingSchemeType?: string;
-  schemerConfig?: {
-    definitionReportPolicy: 'eager' | 'onDemand';
-    role: 'editor' | 'viewer' | 'admin';
-  };
-  message?: string;
 }
+
+export type SchemerMessage = SchemerReadyMessage | SchemerSessionMessage;
 
 export type ApplicationMessage =
   | NavigationMessage

@@ -12,6 +12,8 @@ Mit dieser Web-Anwendung werden Testergebnisse aus einem [Verona](https://verona
 Testsystem kodiert.
 Die Dokumentation dazu finden Sie [hier](https://iqb-berlin.github.io/tba-info/).
 
+Die [Übersicht der IQB-Schnittstellen](docs/architecture/iqb-plugin-interfaces.md) beschreibt die unterstützten Schemer-Versionen, die Variablenformate und die Prüfung von VOCS-Dateien.
+
 ## Player im Replay
 
 Beim Start liest die Kodierbox die Schnittstellenversion aus der Ready-Nachricht des Players. Sie akzeptiert sowohl serialisierte JSON-Metadaten als auch das Metadatenobjekt bisheriger aspect-Player.

@@ -2,6 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
+import publishedSchema from '@iqbspecs/coding-scheme/coding-scheme.schema.json';
+import validationSchema from '../../../schemas/coding-scheme.schema.json';
+import packagedSchema from '../../../../../../../schemas/coding-scheme.schema.json';
 import {
   TEST_FILES_VALIDATION_CACHE_VERSION,
   WorkspaceTestFilesValidationService
@@ -106,7 +109,7 @@ describe('WorkspaceTestFilesValidationService', () => {
 
     const expectedHash = crypto.createHash('sha256');
     expectedHash.update(JSON.stringify({
-      cacheVersion: 5,
+      cacheVersion: 6,
       exclusions: {
         ignoredUnits: [],
         ignoredBooklets: [],
@@ -116,7 +119,7 @@ describe('WorkspaceTestFilesValidationService', () => {
     }));
     expectedHash.update('\n');
 
-    expect(TEST_FILES_VALIDATION_CACHE_VERSION).toBe(5);
+    expect(TEST_FILES_VALIDATION_CACHE_VERSION).toBe(6);
     expect(fingerprint).toBe(expectedHash.digest('hex'));
   });
 
@@ -430,6 +433,39 @@ describe('WorkspaceTestFilesValidationService', () => {
     const result = results.get('UNIT_A.VOCS');
 
     expect(result).toEqual({ schemaValid: true, errors: [], warnings: [] });
+  });
+
+  it('keeps both distributed VOCS schemas aligned with the installed coding scheme', () => {
+    expect(validationSchema).toEqual(publishedSchema);
+    expect(packagedSchema).toEqual(publishedSchema);
+  });
+
+  it('accepts the 3.5 source options and still rejects unknown options', async () => {
+    const file = (name: string, processing: string[]) => ({
+      file_id: name,
+      filename: name,
+      file_type: 'Resource',
+      data: JSON.stringify({
+        version: '3.5',
+        variableCodings: [{
+          id: 'combined',
+          sourceType: 'CONCAT_CODE',
+          deriveSources: ['a', 'b'],
+          sourceParameters: { processing },
+          codes: [{ id: 1 }]
+        }]
+      })
+    });
+    fileUploadRepository.find.mockResolvedValue([
+      file('CURRENT.VOCS', ['TAKE_DISPLAYED_AS_ZERO_IF_PARTIAL', 'TAKE_EMPTY_AS_ZERO_IF_PARTIAL']),
+      file('UNKNOWN.VOCS', ['UNKNOWN_OPTION'])
+    ]);
+    const validator = service as unknown as {
+      validateAllCodingSchemes(workspaceId: number): Promise<Map<string, { schemaValid: boolean }>>;
+    };
+    const results = await validator.validateAllCodingSchemes(1);
+    expect(results.get('CURRENT.VOCS')).toEqual({ schemaValid: true, errors: [], warnings: [] });
+    expect(results.get('UNKNOWN.VOCS')?.schemaValid).toBe(false);
   });
 
   it('should tolerate legacy codeModel NONE as a validation warning', async () => {

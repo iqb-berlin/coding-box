@@ -73,7 +73,7 @@ describe('Schemer preview without Zone.js', () => {
       downloadFile: jest.fn().mockReturnValue(downloadResponse$),
       deleteFiles: jest.fn().mockReturnValue(of(true)),
       uploadTestFiles: jest.fn().mockReturnValue(of({ failed: 0, conflicts: [] })),
-      getVariableInfoForScheme: jest.fn().mockReturnValue(variablesResponse$),
+      getVariableInfoForScheme: jest.fn().mockReturnValue(of([])),
       getUnitInfo: jest.fn().mockReturnValue(of({ codingSchemeRef: { content: 'DLB004.vocs', schemer: 'iqb-schemer@2.5', schemeType: 'iqb@3.0' } }))
     };
 
@@ -185,6 +185,29 @@ describe('Schemer preview without Zone.js', () => {
     expect(snackBarAction$.observed).toBe(false);
     snackBarAction$.next();
     expect(mockRouter.navigate).not.toHaveBeenCalled();
+  });
+
+  it('waits for late variables before creating the iframe host', async () => {
+    jest.mocked(mockFileService.getVariableInfoForScheme!).mockReturnValue(variablesResponse$);
+    await createPreview();
+    list();
+    downloadResponse$.next({ base64Data: btoa('<html lang="en"></html>') });
+    downloadResponse$.complete();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('coding-box-unit-schemer')).toBeNull();
+    variablesResponse$.next([{
+      id: 'late', type: 'string', format: '', multiple: false, nullable: false, values: [], valuePositionLabels: []
+    }]);
+    await fixture.whenStable();
+    expect(component.unitScheme().variables?.[0].id).toBe('late');
+    expect(fixture.nativeElement.querySelector('coding-box-unit-schemer')).not.toBeNull();
+  });
+
+  it('opens the editor with the existing warning if variable loading fails', async () => {
+    jest.mocked(mockFileService.getVariableInfoForScheme!).mockReturnValue(throwError(() => new Error('offline')));
+    await loadPreview();
+    expect(mockSnackBar.open).toHaveBeenCalledWith('coding.schemer.load-error', 'OK', expect.anything());
+    expect(fixture.nativeElement.querySelector('coding-box-unit-schemer')).not.toBeNull();
   });
 
   it('renders the referenced Schemer after a delayed list and download without another click', async () => {
@@ -389,6 +412,7 @@ describe('Schemer preview without Zone.js', () => {
   });
 
   it('cancels outstanding requests when the preview closes', async () => {
+    jest.mocked(mockFileService.getVariableInfoForScheme!).mockReturnValue(variablesResponse$);
     await createPreview();
     list();
     fixture.destroy();

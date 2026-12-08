@@ -2,10 +2,9 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { Subject } from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
-import type { VosSchemeChangedNotification } from './message-types.interface';
+import type { VosMessage as SchemerMessage, VosSchemeChangedNotification } from './message-types.interface';
 import { StandaloneUnitSchemerComponent } from './unit-schemer.component';
 import { PostMessageEvent, PostMessageService } from '../../../core/services/post-message.service';
-import { SchemerMessage } from '../../../core/services/post-message-types';
 
 describe('Embedded Schemer feedback without Zone.js', () => {
   let fixture: ComponentFixture<StandaloneUnitSchemerComponent>;
@@ -41,7 +40,7 @@ describe('Embedded Schemer feedback without Zone.js', () => {
               return changes$;
             },
             generateSessionId: () => 'schemer-session',
-            sendMessageToIframe: jest.fn()
+            sendMessageToIframe: jest.fn().mockReturnValue(true)
           }
         }
       ]
@@ -51,7 +50,7 @@ describe('Embedded Schemer feedback without Zone.js', () => {
     fixture.autoDetectChanges();
     await fixture.whenStable();
     const source = fixture.nativeElement.querySelector('iframe').contentWindow;
-    ready$.next({ source, origin: '', message: { type: 'vosReadyNotification', sessionId: '' } });
+    ready$.next({ source, origin: '', message: { type: 'vosReadyNotification' } });
   });
 
   afterEach(() => {
@@ -126,6 +125,96 @@ describe('Embedded Schemer feedback without Zone.js', () => {
     await fixture.whenStable();
     fixture.componentInstance.sendUnitScheme();
     expect(sender).toHaveBeenLastCalledWith(expect.objectContaining({ codingScheme: 'replacement', codingSchemeType: 'new-type' }), expect.anything());
+  });
+
+  function announce(metadata: string | Record<string, unknown>): void {
+    const source = fixture.nativeElement.querySelector('iframe').contentWindow;
+    ready$.next({ source, origin: '', message: { type: 'vosReadyNotification', metadata } });
+  }
+
+  it('projects only API 4 fields and keeps the original variables for older modules', () => {
+    const variables = [{
+      id: 'a',
+      alias: 'A',
+      type: 'no-value',
+      format: 'math-ml',
+      page: '2',
+      visualAnchor: 'old',
+      values: [{ value: false }, { value: 0, label: 'zero' }],
+      multiple: false,
+      nullable: true,
+      valuesComplete: false,
+      valuePositionLabels: ['first']
+    }, { id: 'b', type: 'STRING', format: 'CHEM_MOLECULE' }, { id: 'c', type: 'integer', values: ['1', '2'] }];
+    fixture.componentRef.setInput('unitScheme', { scheme: '{}', schemeType: 'iqb@3.5', variables });
+    const sender = TestBed.inject(PostMessageService).sendMessageToIframe;
+    announce(JSON.stringify({ version: '2.10.0-dev.0', metadataVersion: '3.1', specVersion: '4.0' }));
+    expect(sender).toHaveBeenLastCalledWith({
+      type: 'vosStartCommand',
+      sessionId: 'schemer-session',
+      codingScheme: '{}',
+      codingSchemeType: 'iqb@3.5',
+      variables: [{
+        id: 'a',
+        alias: 'A',
+        type: 'NO_VALUE',
+        format: 'MATH_ML',
+        multiple: false,
+        nullable: true,
+        values: variables[0].values,
+        valuesComplete: false,
+        valuePositionLabels: ['first']
+      }, { id: 'b', type: 'STRING', format: 'CHEM_MOLECULE' },
+      { id: 'c', type: 'INTEGER', values: [{ value: '1' }, { value: '2' }] }]
+    }, expect.anything());
+    for (const metadata of ['{', { specVersion: '3.3', version: '4.0' }]) {
+      announce(metadata);
+      expect(sender).toHaveBeenLastCalledWith(expect.objectContaining({
+        schemerConfig: { definitionReportPolicy: 'eager', role: 'editor' }, variables
+      }), expect.anything());
+    }
+    expect(variables[0]).toMatchObject({ type: 'no-value', format: 'math-ml', page: '2' });
+  });
+
+  it('rejects an invalid API 4 variable list without starting a partial session', () => {
+    fixture.componentRef.setInput('unitScheme', { scheme: '{}', schemeType: '', variables: [{ type: 'string' }] });
+    const error = jest.fn();
+    fixture.componentInstance.schemerError.subscribe(error);
+    announce({ specVersion: '4.0' });
+    expect(error).toHaveBeenCalled();
+    expect(TestBed.inject(PostMessageService).sendMessageToIframe).toHaveBeenCalledTimes(1);
+  });
+
+  it('orders API 4 edits per session, ignoring invalid, unrelated and stale notifications', () => {
+    const derivedVariables = [{ id: 'sum', basedOn: ['a'] }];
+    const changed = jest.fn();
+    fixture.componentInstance.schemeChanged.subscribe(changed);
+    const source = fixture.nativeElement.querySelector('iframe').contentWindow;
+    const send = (timeStamp?: string, sessionId = 'schemer-session', sender = source, codingScheme = '{}') => changes$.next({
+      source: sender,
+      origin: '',
+      message: {
+        type: 'vosSchemeChangedNotification', sessionId, timeStamp, codingScheme, codingSchemeType: 'iqb@3.5', derivedVariables
+      }
+    });
+    announce({ specVersion: '4.0.0' });
+    send();
+    send('yesterday');
+    send('2027-02-30T00:00:00Z');
+    send('2026-12-07');
+    send('2026-12-08T12:00:00Z', 'other');
+    send('2026-12-08T12:00:00Z', 'schemer-session', window);
+    send('2026-12-08T12:00:00Z', 'schemer-session', source, '');
+    expect(changed).not.toHaveBeenCalled();
+    send('2026-12-07T12:00:00Z');
+    send('2026-12-07T12:30:00+01:00');
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ reportedSchemeType: 'iqb@3.5', derivedVariables }));
+    send('2026-12-07T12:00:00Z', 'schemer-session', source, 'same millisecond');
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ scheme: 'same millisecond' }));
+    announce({ specVersion: '4.0' });
+    send('2026-12-06T12:00:00Z');
+    expect(changed).toHaveBeenCalledTimes(3);
   });
 
   it('unsubscribes from Schemer changes when the hosting view is destroyed', () => {
