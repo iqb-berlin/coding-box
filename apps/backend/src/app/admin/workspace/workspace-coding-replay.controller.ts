@@ -457,18 +457,20 @@ export class WorkspaceCodingReplayController {
   }
 
   private async readUnitReferences(unitFile: FileUpload) {
-    const { Unit: unit } = await parseStringPromise(unitFile.data);
+    const { Unit: unit } = await parseStringPromise(unitFile.data, {
+      tagNameProcessors: [(name: string) => (name === 'codingSchemeRef' ? 'CodingSchemeRef' : name)]
+    });
     const playerRef = unit?.DefinitionRef?.[0]?.$?.player;
     if (!playerRef || typeof playerRef !== 'string') {
       throw new Error('Invalid unit file: player definition missing');
     }
-    const ref = unit.CodingSchemeRef?.[0];
-    const scheme = normalizeCodingSchemeRefForLookup(typeof ref === 'string' ? ref : ref?._);
+    const refs: (string | { _?: string })[] = unit.CodingSchemeRef || [];
+    const scheme = refs.map(ref => normalizeCodingSchemeRefForLookup(typeof ref === 'string' ? ref : ref._)).find(Boolean);
     const bases: ReplayBaseVariable[] = (unit.BaseVariables?.[0]?.Variable ?? [])
-      .flatMap((entry: { $?: ReplayBaseVariable }) => {
+      .flatMap((entry: { $?: ReplayBaseVariable; _?: string }) => {
         if (!entry.$?.id) return [];
         const { id, alias, type } = entry.$;
-        return [{ id, alias, type }];
+        return [{ id, alias: entry._?.trim() || alias, type }];
       });
     return { playerName: this.normalizePlayerId(playerRef), scheme, bases };
   }

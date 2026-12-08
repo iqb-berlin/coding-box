@@ -31,7 +31,7 @@ Die Option greift nur bei mindestens einer aufgelösten Basisvariable. Der norma
 
 ## Auswahl und Rückfall
 
-Technische IDs haben Vorrang vor eindeutigen Aliasnamen. Eine Basisvariable muss in der Unit vorkommen. Bei Ableitungen gilt der gespeicherte Bericht, sofern vorhanden. Fehlende Einträge darin bleiben unaufgelöst. Verschachtelte Quellen werden in der Reihenfolge des ersten Auftretens aufgelöst. Zustandsvariablen (`BASE_NO_VALUE`) tragen keine Antwortstelle bei. Eine ausdrücklich leere Liste bleibt gültig.
+Bei der Auswahl einer Kodier-Variable gilt wie im Kodierpanel zuerst der eindeutige öffentliche Schema-Alias. Innerhalb von Ableitungen haben technische IDs Vorrang vor Aliasnamen. Eine Basisvariable muss in der Unit vorkommen. Bei Ableitungen gilt der gespeicherte Bericht, sofern vorhanden. Fehlende Einträge darin bleiben unaufgelöst. Verschachtelte Quellen werden in der Reihenfolge des ersten Auftretens aufgelöst. Zustandsvariablen (`BASE_NO_VALUE`) tragen keine Antwortstelle bei. Eine ausdrücklich leere Liste bleibt gültig.
 
 Bei einem fehlgeschlagenen Fallwechsel entfernt die Kodierbox die bisherige Wiedergabe und behält die Kodierdaten.
 

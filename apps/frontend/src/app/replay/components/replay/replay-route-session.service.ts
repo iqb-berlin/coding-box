@@ -39,9 +39,14 @@ export class ReplayRouteSessionService {
       unitId, testPerson, anchor, page
     } = params;
     const current = units?.units[units.currentUnitIndex];
-    const matches = current && current.name === unitId && (!current.testPerson || current.testPerson === testPerson) &&
-      (!anchor || anchor === current.variableId || anchor === current.variableAnchor);
-    const unit = matches ? current : undefined;
+    const matches = (item: UnitsReplayUnit) => item.name === unitId &&
+      (!item.testPerson || this.coding.normalizeCodingTestPerson(item.testPerson) === this.coding.normalizeCodingTestPerson(testPerson)) &&
+      (this.linkVariable ? item.variableId === this.linkVariable :
+        !anchor || anchor === item.variableId || anchor === item.variableAnchor);
+    const unit = current && matches(current) ? current : units?.units.find(matches);
+    if (units && unit && unit !== current) {
+      this.unitsData.set({ ...units, currentUnitIndex: units.units.indexOf(unit) });
+    }
     const variable = unit?.variableId || this.linkVariable || anchor;
     this.select(variable, unit?.variableAnchor || anchor || unit?.variableId, page ?? unit?.variablePage);
     return variable || '';

@@ -161,6 +161,33 @@ describe('Replay responsibilities without Zone.js', () => {
       frame().should('have.attr', 'data-targets', '["b"]').and('have.attr', 'data-print-mode', 'off');
     });
 
+    it('opens the linked case at its public alias and retries a failed booklet switch', () => {
+      const cases = units.map((unit, index) => ({
+        ...unit, variableId: ['02', '04', '02'][index], variableAnchor: 'shared'
+      }));
+      const data = Cypress.Buffer.from(JSON.stringify({ id: 0, name: 'Booklet', units: cases, currentUnitIndex: 0 })).toString('base64');
+      const variables = [{ id: '04', alias: '02' }, { id: '07', alias: '04' }];
+      cy.intercept('GET', '**/replay-assets/*', {
+        body: {
+          unitDef: [{ data: '{}' }],
+          player: [{ data: replayPlayer }],
+          highlightBaseVariables: variables,
+          vocs: [{ data: JSON.stringify({ variableCodings: variables.map(v => ({ ...v, sourceType: 'BASE' })) }) }]
+        }
+      });
+      cy.visit(`/#/replay/personA@code@booklet/UNIT/1/shared?workspaceId=5&mode=booklet&variableId=04&auth=${token()}&unitsData=${encodeURIComponent(data)}`);
+      frame().should('have.attr', 'data-targets', '["07"]');
+      cy.get('.current-position').should('have.text', '2');
+
+      cy.intercept({ method: 'GET', url: '**/replay-response/**', times: 1 }, { statusCode: 404 }).as('failedSwitch');
+      cy.get('.next-button').click();
+      cy.wait('@failedSwitch');
+      cy.get('coding-box-unit-player').should('not.exist');
+      cy.get('.next-button').should('be.enabled').click();
+      frame().should('contain.text', 'Answer B').and('have.attr', 'data-targets', '["04"]');
+      cy.get('.current-position').should('have.text', '3');
+    });
+
     it('starts the player in print mode', () => {
       cy.visit(`/#/print-view/UNIT?workspaceId=5&auth=${token()}`);
       cy.wait('@assets');

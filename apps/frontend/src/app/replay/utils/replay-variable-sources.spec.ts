@@ -32,6 +32,20 @@ describe('Replay variable sources', () => {
     expect(resolve('state')).toEqual([]);
   });
 
+  it('prefers the public coding alias for selection and the technical ID inside basedOn', () => {
+    const variables = [
+      { id: '04', alias: '02', sourceType: 'BASE' },
+      { id: '07', alias: '04', sourceType: 'BASE' },
+      { id: 'total', sourceType: 'SUM_SCORE' }
+    ];
+    const resolve = replayVariableSources({
+      ...assets([{ id: 'total', basedOn: ['04'] }], variables),
+      highlightBaseVariables: [{ id: '04' }, { id: '07' }]
+    })!;
+    expect(resolve('04')).toEqual(['07']);
+    expect(resolve('total')).toEqual(['04']);
+  });
+
   it('accepts reported chains independently of the internal scheme format', () => {
     const resolve = replayVariableSources(assets([
       { id: 'sum', basedOn: ['part', 'b'] }, { id: 'part', basedOn: ['first'] }

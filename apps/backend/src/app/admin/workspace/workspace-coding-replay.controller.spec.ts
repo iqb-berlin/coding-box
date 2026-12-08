@@ -113,6 +113,30 @@ describe('WorkspaceCodingReplayController', () => {
     expect(await controller.getReplayAssets(12, 'unit-1', res)).not.toHaveProperty('highlightBaseVariables');
   });
 
+  it('honors lowercase scheme references in document order like the workspace import', async () => {
+    const controller = createController();
+    workspacePlayerService.findUnit.mockResolvedValue([{
+      data: `<Unit><DefinitionRef player="Player-1.2"/><CodingSchemeRef/>
+        <codingSchemeRef schemer="S">shared.vocs</codingSchemeRef><CodingSchemeRef>other.vocs</CodingSchemeRef></Unit>`
+    }]);
+    await controller.getReplayAssets(12, 'unit-1', createResponse());
+    expect(workspaceFilesService.getVocs).toHaveBeenCalledWith(12, 'SHARED');
+  });
+
+  it('uses the XML text alias before the attribute and keeps the attribute for empty text', async () => {
+    const controller = createController('300', createHash('sha256').update('player').digest('hex'));
+    workspacePlayerService.findUnit.mockResolvedValue([{
+      data: `<Unit><DefinitionRef player="Player-1.2"/><BaseVariables>
+        <Variable id="V1"> Antwort </Variable>
+        <Variable id="V2" alias="previous"> new </Variable>
+        <Variable id="V3" alias="attribute">  </Variable></BaseVariables></Unit>`
+    }]);
+    const assets = await controller.getReplayAssets(12, 'unit-1', createResponse());
+    expect(assets.highlightBaseVariables).toEqual([
+      { id: 'V1', alias: 'Antwort' }, { id: 'V2', alias: 'new' }, { id: 'V3', alias: 'attribute' }
+    ]);
+  });
+
   it('should return replay response separately from static assets', async () => {
     const controller = createController();
     const res = createResponse();

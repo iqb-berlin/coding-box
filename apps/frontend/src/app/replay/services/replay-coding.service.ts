@@ -821,7 +821,7 @@ export class ReplayCodingService implements OnDestroy {
     };
   }
 
-  private normalizeCodingTestPerson(testPerson: string): string {
+  normalizeCodingTestPerson(testPerson: string): string {
     const normalizedTestPerson = (testPerson || '').trim();
     const parts = normalizedTestPerson.split('@');
 

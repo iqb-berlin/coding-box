@@ -1398,7 +1398,7 @@
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1234
+        "max-lines": 1233
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {

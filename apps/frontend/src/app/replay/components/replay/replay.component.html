@@ -8,7 +8,7 @@
   <coding-box-spinner [isLoaded]="isLoaded"></coding-box-spinner>
 
   @if (isCodingMode() || isBookletReplayMode()) {
-  @if (isBookletReplayMode() && !!player() && unitDef()) {
+  @if (isBookletReplayMode() && unitsDataValue?.units?.length) {
   <coding-box-units-replay [unitsData]="unitsDataValue" [freeNavigation]="isBookletReplayMode()"
     (unitChanged)="handleUnitChanged($event)">
   </coding-box-units-replay>

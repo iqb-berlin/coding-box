@@ -1061,6 +1061,60 @@ describe('ReplayComponent', () => {
     expect(component.codingService.notes.get('saved')).toBe('Keep this note');
   });
 
+  it('blocks coding and notes during a failed switch and permits editing after a successful retry', async () => {
+    const target = {
+      id: 2, name: 'unit-123', alias: null, bookletId: 0, testPerson: 'valid@test@other', variableId: 'next'
+    };
+    const pending = new Subject<never>();
+    replayBackendService.getReplayResponse.mockReturnValueOnce(pending);
+    const saveCode = jest.spyOn(component.codingService, 'handleCodeSelected').mockResolvedValue(null);
+    const saveNotes = jest.spyOn(component.codingService, 'saveNotes').mockResolvedValue();
+    const edit = async () => {
+      await component.onCodeSelected({ variableId: 'next', code: null, codingIssueOption: null });
+      component.onNotesChanged('note');
+    };
+    const navigation = component.handleUnitChanged(target);
+    await edit();
+    pending.error(new HttpErrorResponse({ status: 404 }));
+    await navigation;
+    await edit();
+    expect(saveCode).not.toHaveBeenCalled();
+    expect(saveNotes).not.toHaveBeenCalled();
+
+    await component.handleUnitChanged(target);
+    await edit();
+    expect(saveCode).toHaveBeenCalledTimes(1);
+    expect(saveNotes).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps booklet navigation available to retry a failed switch', async () => {
+    const current = { name: 'unit-123', testPerson: 'valid@test@person' };
+    const next = { ...current, name: 'next-unit' };
+    const units = {
+      id: 0, name: 'Booklet', units: [current, next], currentUnitIndex: 0
+    };
+    routeQueryParams = { auth: 'valid-token', mode: 'booklet', unitsData: btoa(JSON.stringify(units)) };
+    fixture.destroy();
+    fixture = TestBed.createComponent(ReplayComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    await fixture.whenStable();
+    const nextButton = () => fixture.nativeElement.querySelector('.next-button') as HTMLButtonElement;
+    replayBackendService.getReplayPayload.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 404 })));
+    nextButton().click();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    await fixture.whenStable();
+    expect(component.player()).toBe('');
+    expect(nextButton()?.disabled).toBe(false);
+    nextButton().click();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    await fixture.whenStable();
+    expect(component.unitId()).toBe('next-unit');
+    expect(component.player()).toBeTruthy();
+    expect(nextButton().disabled).toBe(true);
+  });
+
   it('should fall back to a full payload when the loaded player is not ready to navigate', async () => {
     replayBackendService.getReplayPayload.mockClear();
     jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
@@ -1085,7 +1139,6 @@ describe('ReplayComponent', () => {
     const canLeaveCurrentUnit = jest.fn().mockReturnValue(false);
 
     component.isCodingMode.set(true);
-    component.unitId.set('UNIT_1');
     component.page.set('0');
     component.codingService.currentVariableId = 'VAR_1';
     jest.spyOn(component, 'codeSelectorComponent').mockReturnValue({ canLeaveCurrentUnit } as unknown as CodeSelectorComponent);
@@ -1101,7 +1154,7 @@ describe('ReplayComponent', () => {
     });
 
     expect(canLeaveCurrentUnit).toHaveBeenCalled();
-    expect(component.unitId()).toBe('UNIT_1');
+    expect(component.unitId()).toBe(routeParams.unitId);
     expect(component.page()).toBe('0');
     expect(component.codingService.currentVariableId).toBe('VAR_1');
   });
@@ -1156,6 +1209,32 @@ describe('ReplayComponent', () => {
     expect(component.codingService.currentVariableId).toBe('total');
     expect(component.anchor()).toBe('old');
     expect(component.unitPlayerComponent()?.elementsToHighlight()).toEqual(['a']);
+  });
+
+  it('selects the explicitly linked case even when another session entry shares its anchor', async () => {
+    const first = {
+      name: 'unit-123', testPerson: 'valid@test@person', variableAnchor: 'shared', variableId: 'A'
+    };
+    const second = { ...first, variableId: 'B' };
+    routeParams.anchor = 'shared';
+    routeQueryParams = {
+      auth: 'valid-token',
+      mode: 'coding',
+      workspaceId: '47',
+      variableId: 'B',
+      unitsData: btoa(JSON.stringify({
+        id: 0, name: 'Job', units: [first, second], currentUnitIndex: 0
+      }))
+    };
+    fixture.destroy();
+    fixture = TestBed.createComponent(ReplayComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    await fixture.whenStable();
+    expect(component.codingService.currentVariableId).toBe('B');
+    expect(component.currentUnitIndex()).toBe(1);
+    expect(component.anchor()).toBe('shared');
   });
 
   it('should retry anchor highlighting after the player reports visible content', () => {

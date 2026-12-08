@@ -25,6 +25,11 @@ function readCodings(data?: string): Coding[] {
   }
 }
 
+function addAlias(aliases: Map<string, string | null>, alias: string | undefined, id: string): void {
+  if (!isVariableId(alias)) return;
+  aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== id ? null : id);
+}
+
 /** Undefined selects legacy replay. An empty array is a complete result with no visible sources. */
 export function replayVariableSources(assets: ReplayAssetsPayload) {
   const bases = assets.highlightBaseVariables;
@@ -32,20 +37,18 @@ export function replayVariableSources(assets: ReplayAssetsPayload) {
   const scheme = assets.vocs[0];
   const ids = new Map<string, Source | null>();
   const aliases = new Map<string, string | null>();
-  const addAlias = (alias: string | undefined, id: string) => {
-    if (!isVariableId(alias)) return;
-    aliases.set(alias, aliases.has(alias) && aliases.get(alias) !== id ? null : id);
-  };
+  const codingAliases = new Map<string, string | null>();
   bases.forEach(({ id, alias, type }) => {
     const noValue = type === 'no-value' || type === 'NO_VALUE';
     if (!isVariableId(id)) return;
-    addAlias(alias, id);
+    addAlias(aliases, alias, id);
     ids.set(id, ids.has(id) ? null : { bases: noValue ? [] : [id] });
   });
   const seen = new Set<string>();
   readCodings(scheme?.data).forEach(coding => {
     const { id, alias, sourceType } = coding;
-    addAlias(alias, id);
+    addAlias(aliases, alias, id);
+    if (isVariableId(alias)) addAlias(codingAliases, alias.trim(), id);
     const base = sourceType === 'BASE' || sourceType === 'BASE_NO_VALUE';
     if (seen.has(id) || (!base && ids.has(id))) {
       ids.set(id, null);
@@ -80,7 +83,13 @@ export function replayVariableSources(assets: ReplayAssetsPayload) {
     });
   }
 
-  return (name?: string) => resolveSources(name, lookup);
+  return (name?: string) => {
+    const selection = name?.trim();
+    if (!selection) return undefined;
+    // The coding panel selects public scheme aliases. Derivation edges refer to technical IDs first.
+    const id = codingAliases.has(selection) ? codingAliases.get(selection) : selection;
+    return resolveSources(id ?? undefined, lookup);
+  };
 }
 
 // Iterate rather than recurse so deeply nested imported schemes cannot exhaust the call stack.
