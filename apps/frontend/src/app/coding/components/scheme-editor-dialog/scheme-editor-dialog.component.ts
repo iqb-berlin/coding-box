@@ -52,7 +52,7 @@ export interface SchemeEditorDialogData {
   template: `
     <h2 mat-dialog-title>{{ data.fileName }}</h2>
     <mat-dialog-content>
-      @if (isLoading()) {
+      @if (isLoading() || (schemerHtml() && loadingVariables())) {
         <mat-spinner diameter="40" [attr.aria-label]="'coding.schemer.loading' | translate"></mat-spinner>
       } @else if (schemerHtml()) {
         <coding-box-unit-schemer
@@ -159,6 +159,7 @@ export class SchemeEditorDialogComponent implements OnInit {
   protected readonly referencedSchemer = signal<string | undefined>(undefined);
   readonly schemerHtml = signal('');
   readonly isLoading = signal(true);
+  protected readonly loadingVariables = signal(true);
   readonly hasChanges = signal(false);
 
   readonly unitScheme = signal<UnitScheme>({
@@ -201,7 +202,11 @@ export class SchemeEditorDialogComponent implements OnInit {
     });
     this.loadSchemerHtml();
     this.fileService.getVariableInfoForScheme(this.data.workspaceId, this.data.fileName)
-      .pipe(takeUntilDestroyed(this.destroyRef))
+      .pipe(
+        take(1),
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.loadingVariables.set(false))
+      )
       .subscribe({
         next: variables => {
           if (variables && variables.length > 0) {

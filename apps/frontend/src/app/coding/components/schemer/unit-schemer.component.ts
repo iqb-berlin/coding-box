@@ -4,14 +4,15 @@ import {
 } from '@angular/core';
 
 import { Subject, takeUntil } from 'rxjs';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitScheme } from './unit-scheme.interface';
 import { SchemerConfig } from './schemer-config.interface';
 import {
-  VosReadNotification,
+  VosReadyNotification, VosSchemeChangedNotification, VosReadNotification,
   VosStartCommand
 } from './message-types.interface';
 import { PostMessageService } from '../../../core/services/post-message.service';
-import { SchemerMessage } from '../../../core/services/post-message-types';
+import { schemerChangeTime, toSchemerVariable, usesSchemerApi4 } from './schemer-protocol';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,10 +46,14 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
   readonly readNotification = output<VosReadNotification>();
 
   private iFrameElement: HTMLIFrameElement | undefined;
+  private readonly translate = injectUiTranslator();
   private sessionId = '';
+  private api4 = false;
+  private lastChange = -Infinity;
   private destroy$ = new Subject<void>();
   private messageTimeout?: ReturnType<typeof setTimeout>;
   readonly message = signal('');
+  protected readonly protocolError = signal('');
 
   ngAfterViewInit(): void {
     this.iFrameElement = this.hostingIframe().nativeElement;
@@ -67,21 +72,23 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
   }
 
   private subscribeToSchemerMessages(): void {
-    this.postMessageService.getMessages<SchemerMessage>('vosReadyNotification')
+    this.postMessageService.getMessages<VosReadyNotification>('vosReadyNotification')
       .pipe(takeUntil(this.destroy$))
       .subscribe(event => {
-        if (event.source === this.iFrameElement?.contentWindow) {
+        if (event.source && event.source === this.iFrameElement?.contentWindow) {
+          this.protocolError.set('');
+          this.api4 = usesSchemerApi4(event.message.metadata);
+          this.lastChange = -Infinity;
           this.sessionId = this.postMessageService.generateSessionId();
-          this.sendUnitScheme();
-          this.ready.emit();
+          if (this.sendUnitScheme()) this.ready.emit();
         }
       });
 
-    this.postMessageService.getMessages<SchemerMessage>('vosSchemeChangedNotification')
+    this.postMessageService.getMessages<VosSchemeChangedNotification>('vosSchemeChangedNotification')
       .pipe(takeUntil(this.destroy$))
       .subscribe(event => {
-        if (event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
-          if (event.message.codingScheme) {
+        if (this.sessionId && event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
+          if (event.message.codingScheme && this.acceptsChange(event.message)) {
             const updatedScheme: UnitScheme = {
               scheme: event.message.codingScheme,
               schemeType: event.message.codingSchemeType || this.currentUnitScheme().schemeType,
@@ -94,11 +101,11 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
         }
       });
 
-    this.postMessageService.getMessages<SchemerMessage>('vosReadNotification')
+    this.postMessageService.getMessages<VosReadNotification>('vosReadNotification')
       .pipe(takeUntil(this.destroy$))
       .subscribe(event => {
-        if (event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
-          this.readNotification.emit(event.message as VosReadNotification);
+        if (this.sessionId && event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
+          this.readNotification.emit(event.message);
 
           // Optionally display a message in the component
           if (event.message.message) {
@@ -114,20 +121,44 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
       });
   }
 
-  sendUnitScheme(): void {
-    if (this.iFrameElement?.contentWindow) {
-      const variables = this.currentUnitScheme().variables || [];
-      const message: VosStartCommand = {
-        type: 'vosStartCommand',
-        sessionId: this.sessionId,
-        schemerConfig: this.schemerConfig(),
-        codingScheme: this.currentUnitScheme().scheme || '',
-        codingSchemeType: this.currentUnitScheme().schemeType || '',
-        variables: variables
-      };
-
-      this.postMessageService.sendMessageToIframe(message, this.iFrameElement);
+  private acceptsChange(change: VosSchemeChangedNotification): boolean {
+    if (typeof change.codingScheme !== 'string' ||
+      (change.codingSchemeType !== undefined && typeof change.codingSchemeType !== 'string')) return false;
+    if (!this.api4) return true;
+    const time = schemerChangeTime(change.timeStamp);
+    if (!Number.isFinite(time)) {
+      this.protocolError.set(this.translate('ui-text.unit-schemer.invalid-time'));
+      return false;
     }
+    if (time < this.lastChange) return false;
+    this.protocolError.set('');
+    this.lastChange = time;
+    return true;
+  }
+
+  sendUnitScheme(): boolean {
+    if (!this.iFrameElement?.contentWindow || !this.sessionId) return false;
+    const { scheme, schemeType, variables = [] } = this.currentUnitScheme();
+    const start = {
+      type: 'vosStartCommand' as const,
+      sessionId: this.sessionId,
+      codingScheme: scheme,
+      codingSchemeType: schemeType
+    };
+    let message: VosStartCommand;
+    if (this.api4) {
+      const converted = variables.map(toSchemerVariable);
+      if (!converted.every(variable => variable !== null)) {
+        this.sessionId = '';
+        this.protocolError.set(this.translate('ui-text.unit-schemer.invalid-variables'));
+        this.schemerError.emit(this.protocolError());
+        return false;
+      }
+      message = { ...start, variables: converted };
+    } else {
+      message = { ...start, variables, schemerConfig: this.schemerConfig() };
+    }
+    return this.postMessageService.sendMessageToIframe(message, this.iFrameElement);
   }
 
   private setupSchemerIFrame(schemerHtml: string): void {

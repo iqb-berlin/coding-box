@@ -12,6 +12,7 @@ describe('WorkspaceFileMetadataService.onModuleInit', () => {
   };
 
   const mockFileUploadRepository = {
+    find: jest.fn(),
     createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder)
   };
 
@@ -30,6 +31,42 @@ describe('WorkspaceFileMetadataService.onModuleInit', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('reads optional aliases, formats and typed XML options for editing without changing autocoder input', async () => {
+    const service = makeService();
+    mockFileUploadRepository.find.mockResolvedValue([{
+      file_id: 'UNIT.XML',
+      data: Buffer.from(`
+      <Unit><BaseVariables>
+        <Variable id="choice" type="boolean" multiple="1" nullable="false">
+          <Values complete="true"><Value><label>Nein</label><value>false</value></Value></Values>
+          <ValuePositionLabels><ValuePositionLabel>First</ValuePositionLabel></ValuePositionLabels>
+        </Variable>
+        <Variable id="count" alias="n" type="integer" format="non-negative" page="2" values="0|1"/>
+      </BaseVariables></Unit>`)
+    }]);
+    expect(await service.getVariableInfoForScheme(1, 'UNIT.VOCS', undefined, 'schemer')).toEqual([
+      expect.objectContaining({
+        id: 'choice',
+        alias: 'choice',
+        multiple: true,
+        nullable: false,
+        values: [{ label: 'Nein', value: false }],
+        valuesComplete: true,
+        valuePositionLabels: ['First']
+      }),
+      expect.objectContaining({
+        id: 'count',
+        alias: 'n',
+        format: 'non-negative',
+        page: '2',
+        values: [{ label: '0', value: 0 }, { label: '1', value: 1 }]
+      })
+    ]);
+    expect(await service.getVariableInfoForScheme(1, 'UNIT.VOCS')).toEqual([
+      expect.objectContaining({ id: 'count', alias: 'n', format: '' })
+    ]);
   });
 
   it('should refresh the startup unit variable cache for raw workspace_id values', async () => {

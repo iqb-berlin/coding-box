@@ -1,4 +1,7 @@
 <div class="unit-schemer-container">
+  @if (protocolError()) {
+    <div class="message" role="alert">{{ protocolError() }}</div>
+  }
   @if (message()) {
     <div class="message">{{ message() }}</div>
   }

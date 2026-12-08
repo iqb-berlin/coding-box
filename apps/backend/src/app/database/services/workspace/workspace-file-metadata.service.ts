@@ -5,10 +5,11 @@ import { EntityManager, Like, Repository } from 'typeorm';
 import * as cheerio from 'cheerio';
 import { parseStringPromise } from 'xml2js';
 import { VariableInfo } from '@iqbspecs/variable-info/variable-info.interface';
+import { extractVariableMetadata, readSchemerVariable } from './scheme-variable-info';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import FileUpload from '../../entities/file_upload.entity';
 import { isPostgresConnectionTimeout } from '../../postgres-connection-timeout';
-import { UnitVariableDetailsDto, VariableDetailDto, VariableValueInfo } from '../../../models/unit-variable-details.dto';
+import { UnitVariableDetailsDto, VariableDetailDto } from '../../../models/unit-variable-details.dto';
 import { CacheService } from '../../../cache/cache.service';
 import { isExcludedByResolvedExclusions, normalizeExclusionUnitId, WorkspaceExclusionService } from './workspace-exclusion.service';
 import { getManualCodingScopeKey } from '../../utils/manual-coding-scope.util';
@@ -29,18 +30,6 @@ type UnitVariableType =
   | 'attachment'
   | 'json'
   | 'no-value';
-
-interface ParsedVariableElement {
-  $?: {
-    id?: string;
-    alias?: string;
-    type?: UnitVariableType;
-    multiple?: string | boolean;
-    nullable?: string | boolean;
-  };
-  Values?: unknown;
-  ValuePositionLabels?: unknown;
-}
 
 @Injectable()
 export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFileMetadataReader {
@@ -170,7 +159,8 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
   async getVariableInfoForScheme(
     workspaceId: number,
     schemeFileId: string,
-    manager?: EntityManager
+    manager?: EntityManager,
+    consumer: 'autocoder' | 'schemer' = 'autocoder'
   ): Promise<VariableInfo[]> {
     try {
       const expectedUnitId = this.normalizeFileUnitId(schemeFileId);
@@ -206,49 +196,8 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
 
       for (const unitFile of filteredUnitFiles) {
         try {
-          const xmlContent = unitFile.data.toString();
-          const parsedXml = await parseStringPromise(xmlContent, {
-            explicitArray: false
-          });
-
-          if (
-            parsedXml.Unit &&
-            parsedXml.Unit.BaseVariables &&
-            parsedXml.Unit.BaseVariables.Variable
-          ) {
-            const baseVariables = Array.isArray(
-              parsedXml.Unit.BaseVariables.Variable
-            ) ?
-              parsedXml.Unit.BaseVariables.Variable :
-              [parsedXml.Unit.BaseVariables.Variable];
-
-            for (const variable of baseVariables) {
-              if (variable.$ && variable.$.alias && variable.$.type) {
-                const variableInfo: VariableInfo = {
-                  id: variable.$.id,
-                  alias: variable.$.alias,
-                  type: variable.$.type,
-                  multiple:
-                    variable.$.multiple === 'true' ||
-                    variable.$.multiple === true,
-                  nullable:
-                    variable.$.nullable !== 'false' &&
-                    variable.$.nullable !== false, // Default to true if not specified
-                  values: variable.$.values ?
-                    variable.$.values.split('|') :
-                    undefined,
-                  valuesComplete:
-                    variable.$.valuesComplete === 'true' ||
-                    variable.$.valuesComplete === true,
-                  page: variable.$.page,
-                  format: '',
-                  valuePositionLabels: []
-                };
-
-                variableInfoArray.push(variableInfo);
-              }
-            }
-          }
+          const variables = await WorkspaceFileMetadataService.parseSchemeVariables(unitFile.data.toString(), consumer);
+          variableInfoArray.push(...variables);
         } catch (e) {
           this.logger.error(
             `Error parsing XML for unit file ${unitFile.file_id}: ${getErrorMessage(e)}`
@@ -264,6 +213,48 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
       );
       return [];
     }
+  }
+
+  private static async parseSchemeVariables(
+    xmlContent: string,
+    consumer: 'autocoder' | 'schemer'
+  ): Promise<VariableInfo[]> {
+    const variableInfoArray: VariableInfo[] = [];
+    const parsedXml = await parseStringPromise(xmlContent, {
+      explicitArray: false
+    });
+
+    const baseVariables = parsedXml.Unit?.BaseVariables?.Variable;
+    if (!baseVariables) return [];
+    for (const variable of Array.isArray(baseVariables) ? baseVariables : [baseVariables]) {
+      if (consumer === 'schemer') {
+        const info = readSchemerVariable(variable);
+        if (info) variableInfoArray.push(info);
+      } else if (variable.$?.alias && variable.$.type) {
+        // Preserve the autocoder's existing variable selection and namespace.
+        variableInfoArray.push({
+          id: variable.$.id,
+          alias: variable.$.alias,
+          type: variable.$.type,
+          multiple:
+            variable.$.multiple === 'true' ||
+            variable.$.multiple === true,
+          nullable:
+            variable.$.nullable !== 'false' &&
+            variable.$.nullable !== false, // Default to true if not specified
+          values: variable.$.values ?
+            variable.$.values.split('|') :
+            undefined,
+          valuesComplete:
+            variable.$.valuesComplete === 'true' ||
+            variable.$.valuesComplete === true,
+          page: variable.$.page,
+          format: '',
+          valuePositionLabels: []
+        });
+      }
+    }
+    return variableInfoArray;
   }
 
   async onModuleInit(): Promise<void> {
@@ -1219,7 +1210,7 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
                   const processing =
                     codingSchemeProcessingMap.get(unitName)?.get(variableId);
                   const isDerived = this.isDerivedSourceType(sourceType);
-                  const variableMetadata = this.extractVariableMetadata(
+                  const variableMetadata = extractVariableMetadata(
                     variable
                   );
                   variables.push({
@@ -1297,7 +1288,7 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
                     unitTrainingRequired?.get(variableId) || false;
                   const processing =
                     codingSchemeProcessingMap.get(unitName)?.get(variableId);
-                  const variableMetadata = this.extractVariableMetadata(
+                  const variableMetadata = extractVariableMetadata(
                     variable
                   );
                   variables.push({
@@ -1411,119 +1402,6 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
       );
       return [];
     }
-  }
-
-  private extractVariableMetadata(
-    variable: ParsedVariableElement
-  ): Pick<
-    VariableDetailDto,
-    | 'multiple'
-    | 'nullable'
-    | 'values'
-    | 'valuesComplete'
-    | 'valuePositionLabels'
-  > {
-    return {
-      multiple: this.parseOptionalBoolean(variable.$?.multiple),
-      nullable: this.parseOptionalBoolean(variable.$?.nullable),
-      values: this.extractVariableValues(variable.Values),
-      valuesComplete: this.extractValuesComplete(variable.Values),
-      valuePositionLabels: this.extractValuePositionLabels(
-        variable.ValuePositionLabels
-      )
-    };
-  }
-
-  private extractVariableValues(
-    valuesElement: unknown
-  ): VariableValueInfo[] | undefined {
-    const valuesRecord = this.asRecord(valuesElement);
-    const valueItems = this.toArray(valuesRecord?.Value)
-      .map(valueElement => {
-        const valueRecord = this.asRecord(valueElement);
-        const rawValue = this.readXmlText(valueRecord?.value);
-        const label = this.readXmlText(valueRecord?.label) || rawValue;
-
-        if (rawValue === undefined) {
-          return undefined;
-        }
-
-        return {
-          value: rawValue,
-          label: label || rawValue
-        };
-      })
-      .filter((value): value is VariableValueInfo => Boolean(value));
-
-    return valueItems.length > 0 ? valueItems : undefined;
-  }
-
-  private extractValuesComplete(valuesElement: unknown): boolean | undefined {
-    const valuesRecord = this.asRecord(valuesElement);
-    const attributes = this.asRecord(valuesRecord?.$);
-    const complete = attributes?.complete;
-
-    return typeof complete === 'string' || typeof complete === 'boolean' ?
-      this.parseOptionalBoolean(complete) :
-      undefined;
-  }
-
-  private extractValuePositionLabels(
-    labelsElement: unknown
-  ): string[] | undefined {
-    const labelsRecord = this.asRecord(labelsElement);
-    const labels = this.toArray(labelsRecord?.ValuePositionLabel)
-      .map(label => this.readXmlText(label))
-      .filter((label): label is string => Boolean(label));
-
-    return labels.length > 0 ? labels : undefined;
-  }
-
-  private parseOptionalBoolean(value?: string | boolean): boolean | undefined {
-    if (value === undefined) {
-      return undefined;
-    }
-
-    if (typeof value === 'boolean') {
-      return value;
-    }
-
-    return value === 'true' || value === '1';
-  }
-
-  private toArray(value: unknown): unknown[] {
-    if (value === undefined || value === null) {
-      return [];
-    }
-
-    return Array.isArray(value) ? value : [value];
-  }
-
-  private asRecord(value: unknown): Record<string, unknown> | undefined {
-    return typeof value === 'object' && value !== null ?
-      value as Record<string, unknown> :
-      undefined;
-  }
-
-  private readXmlText(value: unknown): string | undefined {
-    if (Array.isArray(value)) {
-      return this.readXmlText(value[0]);
-    }
-
-    const record = this.asRecord(value);
-    if (record && record._ !== undefined) {
-      return this.readXmlText(record._);
-    }
-
-    if (
-      typeof value === 'string' ||
-      typeof value === 'number' ||
-      typeof value === 'boolean'
-    ) {
-      return String(value);
-    }
-
-    return undefined;
   }
 
   async invalidateMetadataCache(workspaceId: number): Promise<void> {
