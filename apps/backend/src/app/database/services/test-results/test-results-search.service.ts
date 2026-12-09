@@ -73,6 +73,16 @@ interface ResponseStatusFilter {
   expression: string;
 }
 
+function shouldBoundIdScan(
+  version: CodingVersion, filters: ResponseSearchFilters, status: ResponseStatusFilter, sortBy?: ResponseSearchSortBy
+): boolean {
+  if (sortBy || filters.geogebra) return false;
+  // A common v1 status can make PostgreSQL scan earlier workspaces in ID order
+  // before finding even the first page. Reuse the minimum ID from the count.
+  return status.grouped || !filters.codedStatus ||
+    (version === 'v1' && status.value === statusStringToNumber('CODING_COMPLETE'));
+}
+
 const RESPONSE_SEARCH_COLUMNS = [
   'response.id', 'response.variableid', 'response.value', 'response.status',
   'response.status_v1', 'response.status_v2', 'response.status_v3',
@@ -373,7 +383,7 @@ export class TestResultsSearchService {
       };
 
       const query = await buildQuery();
-      const boundIdScan = !options.sortBy && !searchParams.geogebra && (statusFilter.grouped || !searchParams.codedStatus);
+      const boundIdScan = shouldBoundIdScan(version, searchParams, statusFilter, options.sortBy);
       const readPage = async (queryRunner?: QueryRunner) => {
         if (queryRunner) query.setQueryRunner(queryRunner);
         const total = await this.countMatchingResponses(query, boundIdScan);

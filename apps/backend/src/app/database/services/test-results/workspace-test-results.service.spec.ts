@@ -1117,7 +1117,9 @@ describe('WorkspaceTestResultsService', () => {
         });
 
         expect(qb.getRawMany).toHaveBeenCalled();
-        expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
+        expect(dataSource.transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
+        const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
+        expect(runner.query).not.toHaveBeenCalled();
       }
     );
 
@@ -1454,6 +1456,32 @@ describe('WorkspaceTestResultsService', () => {
         status_v1: 'CODING_INCOMPLETE',
         status_v2: 'UNSET'
       });
+    });
+
+    it.each(['5', 'CODING_COMPLETE'])('starts the default v1 page at the first matching ID for %s', async codedStatus => {
+      const qb = mockQueryBuilder();
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([{ total: '250', firstId: 42000 }]);
+      qb.getRawAndEntities.mockResolvedValue({ entities: [], raw: [] });
+
+      await service.searchResponses(23, { version: 'v1', codedStatus, responseSource: 'all' }, { page: 2, limit: 100 });
+
+      expect(qb.addSelect).toHaveBeenCalledWith('MIN(response.id)', 'firstId');
+      expect(qb.andWhere).toHaveBeenCalledWith('response.id >= :firstId', { firstId: 42000 });
+      expect(qb.orderBy).toHaveBeenCalledWith('response.id', 'ASC');
+      expect(qb.offset).toHaveBeenCalledWith(100);
+      expect(dataSource.transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
+    });
+
+    it('keeps explicitly sorted v1 status pages independent of the minimum ID', async () => {
+      const qb = mockQueryBuilder();
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([{ total: '0' }]);
+
+      await service.searchResponses(23, { version: 'v1', codedStatus: '5' }, { sortBy: 'unitname' });
+
+      expect(qb.addSelect).not.toHaveBeenCalledWith('MIN(response.id)', 'firstId');
+      expect(qb.orderBy).toHaveBeenCalledWith('unit.name', 'ASC');
     });
 
     it('should apply DERIVE_ERROR codedStatus filters numerically', async () => {
