@@ -60,7 +60,7 @@ describe('ExportJobProcessor', () => {
       exportCodingListForJobAsExcelToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'xlsx')
       ),
       exportCodingListForJobAsJson: jest.fn(),
-      exportCodingResultsAggregatedToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'aggregated')
+      exportCodingResultsAggregatedToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'aggregated')
       ),
       exportCodingResultsByCoderToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'by-coder')
       ),
@@ -392,9 +392,9 @@ describe('ExportJobProcessor', () => {
     const { processor, codingExportService, cacheService } = createProcessor();
     let filePath: string | undefined;
     codingExportService.exportCodingResultsAggregatedToFile.mockImplementationOnce(
-      async (targetPath: string) => {
-        filePath = targetPath;
-        await fs.promises.writeFile(targetPath, 'partial export');
+      async ({ outputFilePath }) => {
+        filePath = outputFilePath;
+        await fs.promises.writeFile(outputFilePath, 'partial export');
         throw new Error('export exploded');
       }
     );
@@ -1260,24 +1260,25 @@ describe('ExportJobProcessor', () => {
       expect(
         codingExportService.exportCodingResultsAggregatedToFile
       ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        true,
-        'new-row-per-variable',
-        true,
-        true,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example',
-        true
+        {
+          outputFilePath: expect.stringMatching(/\.xlsx$/),
+          workspaceId: 7,
+          outputCommentsInsteadOfCodes: true,
+          includeReplayUrl: true,
+          anonymizeCoders: true,
+          usePseudoCoders: true,
+          doubleCodingMethod: 'new-row-per-variable',
+          includeComments: true,
+          includeModalValue: true,
+          authToken: 'auth-token',
+          excludeAutoCoded: true,
+          checkCancellation: expect.any(Function),
+          jobDefinitionIds: [1],
+          coderTrainingIds: [2],
+          coderIds: [3],
+          serverUrl: 'http://app.example',
+          includeResponseValues: true
+        }
       );
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(

@@ -1,4 +1,17 @@
 import ExcelJS from 'exceljs';
+import type { Request } from 'express';
+import type { OtherBackgroundExportRequest } from '../../../../../../../api-dto/coding/export-request.dto';
+
+export interface AggregatedExportOptions extends Pick<OtherBackgroundExportRequest,
+  'doubleCodingMethod' | 'outputCommentsInsteadOfCodes' | 'includeComments' | 'includeModalValue' |
+  'anonymizeCoders' | 'usePseudoCoders' | 'includeResponseValues' | 'excludeAutoCoded' |
+  'jobDefinitionIds' | 'coderTrainingIds' | 'coderIds' | 'includeReplayUrl' | 'authToken' | 'serverUrl'
+> {
+  workspaceId: number;
+  outputFilePath?: string;
+  req?: Request;
+  checkCancellation?: () => Promise<void>;
+}
 
 export interface ByVariableCombination {
   unitName: string;

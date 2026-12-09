@@ -1282,16 +1282,11 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'most-frequent',
-      false,
-      true
-    );
+    const buffer = await service.exportCodingResultsAggregated({
+      workspaceId: 7,
+      doubleCodingMethod: 'most-frequent',
+      includeModalValue: true
+    });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results');
@@ -1389,7 +1384,7 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     } as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(7);
+    const buffer = await service.exportCodingResultsAggregated({ workspaceId: 7 });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results')!;
@@ -1407,7 +1402,8 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     );
   });
 
-  it('does not attribute a marked v3 result to manual coders', async () => {
+  const aggregationMethods = ['most-frequent', 'new-row-per-variable', 'new-column-per-coder'] as const;
+  it.each(aggregationMethods)('exports a marked v3 result with %s and keeps manual coder values separate', async doubleCodingMethod => {
     const createQueryBuilder = (rawRows: unknown[] = []) => ({
       innerJoin: jest.fn().mockReturnThis(),
       leftJoin: jest.fn().mockReturnThis(),
@@ -1423,10 +1419,10 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       getRawMany: jest.fn().mockResolvedValue(rawRows)
     });
 
-    const variableRecordsQuery = createQueryBuilder([{
-      unitName: 'UNIT',
-      variableId: 'VAR'
-    }]);
+    const variableRecordsQuery = createQueryBuilder([
+      { unitName: 'UNIT', variableId: 'VAR', userName: 'Coder A' },
+      { unitName: 'UNIT', variableId: 'VAR', userName: 'Coder B' }
+    ]);
     const autoVariablesQuery = createQueryBuilder([{
       unitName: 'UNIT',
       variableId: 'VAR'
@@ -1460,13 +1456,13 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
         cju_score: '70',
         coding_issue_option: null,
         ...markedResponseValues,
-        notes: null,
+        notes: 'Review note',
         username: 'Coder A',
         jobId: '1',
         trainingId: null,
         missingsProfileId: null,
         responseId: '100',
-        responseValue: ''
+        responseValue: 'sample answer'
       },
       {
         personId: '10',
@@ -1482,18 +1478,18 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
         trainingId: null,
         missingsProfileId: null,
         responseId: '100',
-        responseValue: ''
+        responseValue: 'sample answer'
       }
     ]);
     const autoCodingQuery = createQueryBuilder([{
       personId: '10',
       unitName: 'UNIT',
       variableId: 'VAR',
-      responseValue: '',
+      responseValue: 'sample answer',
       ...markedResponseValues
     }]);
 
-    const service = createCodingExportService({
+    const createService = () => createCodingExportService({
       createQueryBuilder: jest.fn()
         .mockReturnValueOnce(autoVariablesQuery)
         .mockReturnValueOnce(personResultsQuery)
@@ -1510,7 +1506,7 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     } as unknown as Repository<CodingJobUnit>,
     { find: jest.fn() } as unknown as Repository<CoderTrainingDiscussionResult>,
     { findBy: jest.fn() } as unknown as Repository<User>,
-    {} as CodingListService,
+    { getVariablePageMap: jest.fn().mockResolvedValue(new Map([['VAR', '2']])) } as unknown as CodingListService,
     {
       resolveExclusionsForQueries: jest.fn().mockResolvedValue({
         globalIgnoredUnits: [],
@@ -1520,24 +1516,33 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     } as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'new-row-per-variable',
-      false,
-      true
-    );
+    const options = {
+      workspaceId: 7,
+      includeReplayUrl: true,
+      anonymizeCoders: true,
+      doubleCodingMethod,
+      includeComments: true,
+      includeModalValue: true,
+      serverUrl: 'https://replay.example',
+      includeResponseValues: true
+    };
+    const buffer = await createService().exportCodingResultsAggregated(options);
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results')!;
-    const headers = worksheet.getRow(1).values as unknown[];
+    const sheetValues = worksheet.getSheetValues().slice(1);
+    expect(sheetValues).toMatchSnapshot();
 
-    expect(worksheet.getRow(2).getCell(headers.indexOf('Coder A Code')).value).toBeNull();
-    expect(worksheet.getRow(2).getCell(headers.indexOf('Coder B Code')).value).toBeNull();
-    expect(worksheet.getRow(2).getCell(headers.indexOf('Häufigster Wert')).value).toBe(9);
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aggregated-export-'));
+    try {
+      const outputFilePath = path.join(directory, 'results.xlsx');
+      await createService().exportCodingResultsAggregatedToFile({ ...options, outputFilePath });
+      const fileWorkbook = new ExcelJS.Workbook();
+      await fileWorkbook.xlsx.readFile(outputFilePath);
+      expect(fileWorkbook.getWorksheet('Coding Results')?.getSheetValues().slice(1)).toEqual(sheetValues);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
     expect(autoCodingQuery.andWhere).toHaveBeenCalledWith(
       expect.stringContaining('NOT EXISTS')
     );
@@ -1626,14 +1631,10 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     } as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'new-row-per-variable'
-    );
+    const buffer = await service.exportCodingResultsAggregated({
+      workspaceId: 7,
+      doubleCodingMethod: 'new-row-per-variable'
+    });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results')!;
@@ -1739,25 +1740,11 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       missingsProfilesService as never
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'new-row-per-variable',
-      false,
-      false,
-      '',
-      undefined,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      '',
-      true
-    );
+    const buffer = await service.exportCodingResultsAggregated({
+      workspaceId: 7,
+      doubleCodingMethod: 'new-row-per-variable',
+      includeResponseValues: true
+    });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results')!;
@@ -1852,22 +1839,12 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       } as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'new-row-per-variable',
-      true,
-      false,
-      '',
-      undefined,
-      false,
-      undefined,
-      undefined,
-      [5]
-    );
+    const buffer = await service.exportCodingResultsAggregated({
+      workspaceId: 7,
+      doubleCodingMethod: 'new-row-per-variable',
+      includeComments: true,
+      coderTrainingIds: [5]
+    });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results')!;
@@ -2413,19 +2390,11 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'most-frequent',
-      false,
-      false,
-      '',
-      undefined,
-      true
-    );
+    const buffer = await service.exportCodingResultsAggregated({
+      workspaceId: 7,
+      doubleCodingMethod: 'most-frequent',
+      excludeAutoCoded: true
+    });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results');
@@ -2526,22 +2495,12 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsAggregated(
-      7,
-      false,
-      false,
-      false,
-      false,
-      'most-frequent',
-      false,
-      false,
-      '',
-      undefined,
-      true,
-      undefined,
-      undefined,
-      [21]
-    );
+    const buffer = await service.exportCodingResultsAggregated({
+      workspaceId: 7,
+      doubleCodingMethod: 'most-frequent',
+      excludeAutoCoded: true,
+      coderTrainingIds: [21]
+    });
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const worksheet = workbook.getWorksheet('Coding Results');

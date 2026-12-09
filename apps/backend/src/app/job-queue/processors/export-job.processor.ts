@@ -662,26 +662,25 @@ export class ExportJobProcessor extends WorkspaceWorkerHost implements OnModuleI
         }
 
         case 'aggregated':
-          await this.codingExportService.exportCodingResultsAggregatedToFile(
-            filePath,
-            job.data.workspaceId,
-            job.data.outputCommentsInsteadOfCodes || false,
-            job.data.includeReplayUrl || false,
-            job.data.anonymizeCoders || false,
-            job.data.usePseudoCoders || false,
-            job.data.doubleCodingMethod || 'most-frequent',
-            job.data.includeComments || false,
-            job.data.includeModalValue || false,
-            job.data.authToken || '',
-            undefined, // req is not available in background job
-            job.data.excludeAutoCoded || false,
-            checkCancellation,
-            job.data.jobDefinitionIds,
-            job.data.coderTrainingIds,
-            job.data.coderIds,
-            job.data.serverUrl || '',
-            job.data.includeResponseValues || false
-          );
+          await this.codingExportService.exportCodingResultsAggregatedToFile({
+            outputFilePath: filePath,
+            workspaceId: job.data.workspaceId,
+            outputCommentsInsteadOfCodes: job.data.outputCommentsInsteadOfCodes,
+            includeReplayUrl: job.data.includeReplayUrl,
+            anonymizeCoders: job.data.anonymizeCoders,
+            usePseudoCoders: job.data.usePseudoCoders,
+            doubleCodingMethod: job.data.doubleCodingMethod,
+            includeComments: job.data.includeComments,
+            includeModalValue: job.data.includeModalValue,
+            authToken: job.data.authToken,
+            excludeAutoCoded: job.data.excludeAutoCoded,
+            jobDefinitionIds: job.data.jobDefinitionIds,
+            coderTrainingIds: job.data.coderTrainingIds,
+            coderIds: job.data.coderIds,
+            serverUrl: job.data.serverUrl,
+            includeResponseValues: job.data.includeResponseValues,
+            checkCancellation
+          });
           break;
 
         case 'by-coder':

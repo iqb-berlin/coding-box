@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Readable } from 'stream';
 import { Request, Response } from 'express';
-import { ByVariableExportEstimate } from './coding-export.types';
+import { AggregatedExportOptions, ByVariableExportEstimate } from './coding-export.types';
 import { CodingExportDownloadService } from './coding-export-download.service';
 import { CodingVariableExportService } from './coding-variable-export.service';
 import { CodingAggregatedExportService } from './coding-aggregated-export.service';
@@ -136,50 +136,12 @@ export class CodingExportService {
     return this.byVariable.estimateCodingResultsByVariableExport(workspaceId, exportType, excludeAutoCoded, jobDefinitionIds, coderTrainingIds, coderIds);
   }
 
-  async exportCodingResultsAggregated(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    doubleCodingMethod: 'new-row-per-variable' | 'new-column-per-coder' | 'most-frequent' = 'most-frequent',
-    includeComments = false,
-    includeModalValue = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false,
-    outputFilePath?: string
-  ): Promise<Buffer> {
-    return this.aggregated.exportCodingResultsAggregated(workspaceId, outputCommentsInsteadOfCodes, includeReplayUrl, anonymizeCoders, usePseudoCoders, doubleCodingMethod, includeComments, includeModalValue, authToken, req, excludeAutoCoded, checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, includeResponseValues, outputFilePath);
+  async exportCodingResultsAggregated(options: AggregatedExportOptions): Promise<Buffer> {
+    return this.aggregated.exportCodingResultsAggregated(options);
   }
 
-  async exportCodingResultsAggregatedToFile(
-    filePath: string,
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    doubleCodingMethod: 'new-row-per-variable' | 'new-column-per-coder' | 'most-frequent' = 'most-frequent',
-    includeComments = false,
-    includeModalValue = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false
-  ): Promise<void> {
-    return this.aggregated.exportCodingResultsAggregatedToFile(filePath, workspaceId, outputCommentsInsteadOfCodes, includeReplayUrl, anonymizeCoders, usePseudoCoders, doubleCodingMethod, includeComments, includeModalValue, authToken, req, excludeAutoCoded, checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, includeResponseValues);
+  async exportCodingResultsAggregatedToFile(options: AggregatedExportOptions & { outputFilePath: string }): Promise<void> {
+    await this.aggregated.exportCodingResultsAggregated(options);
   }
 
   async exportCodingResultsByCoder(
