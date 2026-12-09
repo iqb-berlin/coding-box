@@ -11,6 +11,7 @@ import {
 } from 'bullmq';
 import Redis from 'ioredis';
 import { JobQueueService, TestPersonCodingJobData } from './job-queue.service';
+import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
 import { AutocoderRunService } from './autocoder-run.service';
 import { TestPersonCodingProcessor } from './processors/test-person-coding.processor';
 import { CodingResetPreviewProcessor } from './processors/coding-reset-preview.processor';
@@ -33,7 +34,9 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
   let queue: Queue<TestPersonCodingJobData>;
   let events: QueueEvents;
   let service: JobQueueService;
+  let workspaceJobs: WorkspaceJobService;
   const run = jest.fn();
+  const validationTasks = { find: jest.fn().mockResolvedValue([]) };
   const previewRun = jest.fn().mockResolvedValue({ status: 'valid', affectedResponseCount: 123 });
   const result = { totalResponses: 1, statusCounts: { CODED: 1 } };
   const legacyPrefix = `bullmq-test-${randomUUID()}`;
@@ -50,16 +53,17 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
         BullModule.registerQueue(...JOB_QUEUE_NAMES.map(name => ({ name })))
       ],
       providers: [
-        JobQueueService, TestPersonCodingProcessor, CodingResetPreviewProcessor,
+        JobQueueService, WorkspaceJobService, workspaceJobQueuesProvider, TestPersonCodingProcessor, CodingResetPreviewProcessor,
         { provide: CodingResetPreviewService, useValue: { preview: previewRun } },
         { provide: getDataSourceToken(), useValue: { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } },
         { provide: AutocoderRunService, useValue: { run } },
-        { provide: getRepositoryToken(ValidationTask), useValue: { find: jest.fn().mockResolvedValue([]) } }
+        { provide: getRepositoryToken(ValidationTask), useValue: validationTasks }
       ]
     }).compile();
     await app.init();
     queue = app.get<Queue<TestPersonCodingJobData>>(getQueueToken('test-person-coding'));
     service = app.get(JobQueueService);
+    workspaceJobs = app.get(WorkspaceJobService);
     events = new QueueEvents('test-person-coding', options);
     await events.waitUntilReady();
     await app.get(TestPersonCodingProcessor).worker.waitUntilReady();
@@ -239,6 +243,38 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     }
   });
 
+  it('uses the task row for persisted validation jobs and keeps the cleanup reference after deletion', async () => {
+    const validationQueue = app.get<Queue>(getQueueToken('validation-task'));
+    const legacy = await validationQueue.add('validation-task', { taskId: 71 });
+    const conflicting = await validationQueue.add('validation-task', { taskId: 71, workspaceId: 4 });
+    const id = requireJobId(legacy);
+    validationTasks.find.mockResolvedValue([{ id: 71, workspace_id: 3, status: 'pending' }]);
+    try {
+      await expect(service.getWorkspaceJob(3, 'validation-task', id)).resolves.toMatchObject({ id });
+      await expect(service.getWorkspaceJob(4, 'validation-task', id)).resolves.toBeNull();
+      await expect(service.cancelWorkspaceJob(4, 'validation-task', id)).resolves.toBe(false);
+      await expect(service.deleteJob('validation-task', requireJobId(conflicting), 4)).resolves.toBe(false);
+      const processes = (await workspaceJobs.listProcesses(3)).filter(job => job.queueName === 'validation-task');
+      expect(processes).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id, data: { taskId: 71 } }),
+        expect.objectContaining({ id: conflicting.id, data: { taskId: 71, workspaceId: 3 } })
+      ]));
+      expect((await workspaceJobs.listProcesses(4)).some(job => job.queueName === 'validation-task')).toBe(false);
+      await expect(workspaceJobs.getJobsForWorkspaceDeletion([3])).resolves.toEqual(expect.arrayContaining([
+        expect.objectContaining({ queueName: 'validation-task', workspaceId: 3, id })
+      ]));
+      const foreignCleanup = await workspaceJobs.getJobsForWorkspaceDeletion([4]);
+      expect(foreignCleanup.some(job => job.queueName === 'validation-task')).toBe(false);
+
+      validationTasks.find.mockResolvedValue([]);
+      await expect(service.getWorkspaceJob(3, 'validation-task', id)).resolves.toBeNull();
+      await expect(workspaceJobs.getJobForWorkspaceDeletionCleanup('validation-task', id)).resolves.toMatchObject({ id });
+    } finally {
+      validationTasks.find.mockResolvedValue([]);
+      await validationQueue.obliterate();
+    }
+  });
+
   it('reports a validation waiting for recovery when its active lock is gone', async () => {
     const validationQueue = app.get<Queue>(getQueueToken('validation-task'));
     const worker = new Worker('validation-task', null, { ...options, autorun: false });
@@ -262,11 +298,11 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     await queue.pause();
     const job = await service.addTestPersonCodingJob({ workspaceId: 3, personIds: ['1'], autoCoderRun: 1 }, { priority: 2 });
     expect(await job.getState()).toBe('prioritized');
-    expect(await service.getJobsForWorkspaceDeletion([3])).toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id, workspaceId: 3 })]));
+    expect(await workspaceJobs.getJobsForWorkspaceDeletion([3])).toEqual(expect.arrayContaining([expect.objectContaining({ id: job.id, workspaceId: 3 })]));
     await expect(service.addTestPersonCodingJob({ workspaceId: 3, personIds: ['2'], autoCoderRun: 1 }))
       .rejects.toThrow('already running');
     await expect(service.getWorkspaceJob(4, 'test-person-coding', requireJobId(job))).resolves.toBeNull();
-    expect((await service.getAllWorkspaceJobs(3))[0].status).toBe('paused');
+    expect((await workspaceJobs.listProcesses(3))[0].status).toBe('paused');
     await expect(service.checkRedisConnection()).resolves.toMatchObject({
       details: { queueStatus: { jobCounts: { waiting: 0, paused: 1 } } }
     });
@@ -274,8 +310,8 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     expect(await queue.getJob(requireJobId(job))).toBeUndefined();
     const waiting = await service.addTestPersonCodingJob({ workspaceId: 3, personIds: ['1'], autoCoderRun: 1 });
     expect(await waiting.getState()).toBe('waiting');
-    expect(await service.getJobsForWorkspaceDeletion([3])).toEqual(expect.arrayContaining([expect.objectContaining({ id: waiting.id, workspaceId: 3 })]));
-    expect((await service.getAllWorkspaceJobs(3)).some(item => item.id === waiting.id)).toBe(true);
+    expect(await workspaceJobs.getJobsForWorkspaceDeletion([3])).toEqual(expect.arrayContaining([expect.objectContaining({ id: waiting.id, workspaceId: 3 })]));
+    expect((await workspaceJobs.listProcesses(3)).some(item => item.id === waiting.id)).toBe(true);
     await queue.resume();
     await waiting.waitUntilFinished(events, 5_000);
   });

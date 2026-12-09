@@ -3,7 +3,7 @@ import { DataSource, In } from 'typeorm';
 import { Job } from 'bullmq';
 import * as fs from 'fs/promises';
 import * as path from 'path';
-import { JobQueueService, WorkspaceDeletionJob } from '../../../job-queue/job-queue.service';
+import { WorkspaceJobService, WorkspaceDeletionJob } from '../../../job-queue/workspace-job.service';
 import { requireJobId } from '../../../job-queue/job-queue.util';
 import { CacheService } from '../../../cache/cache.service';
 import ResourcePackage from '../../entities/resource-package.entity';
@@ -25,7 +25,7 @@ export interface WorkspaceDeletionResources extends CleanupManifest {
 export class WorkspaceDeletionService {
   constructor(
     private readonly connection: DataSource,
-    private readonly jobQueueService: JobQueueService,
+    private readonly workspaceJobs: WorkspaceJobService,
     private readonly cacheService: CacheService
   ) {}
 
@@ -33,7 +33,7 @@ export class WorkspaceDeletionService {
     const combined: WorkspaceDeletionResources = {
       workspaceIds: ids, jobs: [], packageNames: [], filePaths: [], cacheKeys: []
     };
-    const jobs = await this.jobQueueService.getJobsForWorkspaceDeletion(ids);
+    const jobs = await this.workspaceJobs.getJobsForWorkspaceDeletion(ids);
     const packages = await this.connection.getRepository(ResourcePackage).find({
       select: { name: true, workspaceId: true }, where: { workspaceId: In(ids), scope: 'workspace' }
     });
@@ -94,7 +94,7 @@ export class WorkspaceDeletionService {
 
   async cleanup(resources: WorkspaceDeletionResources): Promise<void> {
     for (const descriptor of resources.jobs) {
-      const job = await this.jobQueueService.getJobForWorkspaceDeletionCleanup(descriptor.queueName, descriptor.id);
+      const job = await this.workspaceJobs.getJobForWorkspaceDeletionCleanup(descriptor.queueName, descriptor.id);
       if (!job) continue;
       // An active job here has not acquired its shared lifecycle lock yet.
       // It will fail its existence check after the exclusive deletion lock releases.

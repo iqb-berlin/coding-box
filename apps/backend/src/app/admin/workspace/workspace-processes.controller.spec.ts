@@ -1,13 +1,14 @@
 import { WorkspaceProcessesController } from './workspace-processes.controller';
 import { JobQueueService } from '../../job-queue/job-queue.service';
+import { WorkspaceJobService } from '../../job-queue/workspace-job.service';
 import { TEST_FILES_UPLOAD_PROCESS, WorkspaceFileUploadProcessService } from '../../database/services/workspace/workspace-file-upload-process.service';
 
 describe('WorkspaceProcessesController', () => {
   let controller: WorkspaceProcessesController;
   let jobQueueService: {
-    getAllWorkspaceJobs: jest.Mock;
     cancelWorkspaceJob: jest.Mock;
   };
+  let workspaceJobs: { listProcesses: jest.Mock };
   let uploadProcesses: {
     getProcess: jest.Mock;
     removeFinishedProcess: jest.Mock;
@@ -15,15 +16,16 @@ describe('WorkspaceProcessesController', () => {
 
   beforeEach(() => {
     jobQueueService = {
-      getAllWorkspaceJobs: jest.fn().mockResolvedValue([]),
       cancelWorkspaceJob: jest.fn().mockResolvedValue(true)
     };
+    workspaceJobs = { listProcesses: jest.fn().mockResolvedValue([]) };
     uploadProcesses = {
       getProcess: jest.fn().mockResolvedValue(null),
       removeFinishedProcess: jest.fn().mockResolvedValue(true)
     };
     controller = new WorkspaceProcessesController(
       jobQueueService as unknown as JobQueueService,
+      workspaceJobs as unknown as WorkspaceJobService,
       uploadProcesses as unknown as WorkspaceFileUploadProcessService
     );
   });
@@ -31,7 +33,7 @@ describe('WorkspaceProcessesController', () => {
   it('loads workspace-scoped processes', async () => {
     await expect(controller.getProcesses(5)).resolves.toEqual([]);
 
-    expect(jobQueueService.getAllWorkspaceJobs).toHaveBeenCalledWith(5);
+    expect(workspaceJobs.listProcesses).toHaveBeenCalledWith(5);
     expect(uploadProcesses.getProcess).toHaveBeenCalledWith(5);
   });
 
@@ -40,7 +42,7 @@ describe('WorkspaceProcessesController', () => {
     const upload = { id: 'upload-1', queueName: TEST_FILES_UPLOAD_PROCESS, timestamp: 20 };
     const newer = { id: 'job-2', timestamp: 30 };
     uploadProcesses.getProcess.mockResolvedValue(upload);
-    jobQueueService.getAllWorkspaceJobs.mockResolvedValue([newer, older]);
+    workspaceJobs.listProcesses.mockResolvedValue([newer, older]);
 
     await expect(controller.getProcesses(5)).resolves.toEqual([newer, upload, older]);
   });
@@ -51,7 +53,7 @@ describe('WorkspaceProcessesController', () => {
     await expect(controller.getFileUpload(5)).resolves.toEqual(upload);
     await expect(controller.getFileUpload(5)).resolves.toBeNull();
     expect(uploadProcesses.getProcess).toHaveBeenCalledWith(5);
-    expect(jobQueueService.getAllWorkspaceJobs).not.toHaveBeenCalled();
+    expect(workspaceJobs.listProcesses).not.toHaveBeenCalled();
   });
 
   it('cancels processes through the workspace-scoped queue method', async () => {
