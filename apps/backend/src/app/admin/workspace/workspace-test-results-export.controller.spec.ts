@@ -5,6 +5,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { once } from 'node:events';
+import { get } from 'node:http';
+import { buffer } from 'node:stream/consumers';
+import { constants, zstdDecompressSync } from 'node:zlib';
 import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import { Logger } from '@nestjs/common';
@@ -101,7 +104,7 @@ describe('WorkspaceTestResultsExportController', () => {
     const url = '/api/admin/workspace/7/export/sqlite/job/job/download';
     const prepare = { user: { id: '5' }, originalUrl: `${url}/prepare` };
     const response = {
-      cookie: jest.fn(), json: jest.fn(), setHeader: jest.fn(), download: jest.fn()
+      cookie: jest.fn(), json: jest.fn(), setHeader: jest.fn(), download: jest.fn(), vary: jest.fn()
     };
     await expect(controller.availableWorkspaceDatabaseExport(7, prepare as never)).resolves.toMatchObject({ readyJobId: 'job' });
     await expect(controller.availableWorkspaceDatabaseExport(8, prepare as never)).resolves.not.toHaveProperty('readyJobId');
@@ -109,7 +112,7 @@ describe('WorkspaceTestResultsExportController', () => {
       .rejects.toMatchObject({ status: 403 });
     await controller.prepareDatabaseDownload(7, 'job', prepare as never, response as never);
     const [key, value] = response.cookie.mock.calls[0];
-    const request = { originalUrl: `${url}/file`, get: () => `${key}=${value}` };
+    const request = { originalUrl: `${url}/file`, get: () => `${key}=${value}`, acceptsEncodings: () => 'identity' };
     await controller.downloadPreparedDatabaseFile(7, 'job', request as never, response as never);
     await controller.downloadPreparedDatabaseFile(7, 'job', request as never, response as never);
     expect(response.download).toHaveBeenCalledTimes(2);
@@ -120,12 +123,66 @@ describe('WorkspaceTestResultsExportController', () => {
       .rejects.toMatchObject({ status: 404 });
   });
 
-  it('resumes an interrupted native SQLite download from the same completed file', async () => {
+  it('negotiates browser-compatible SQLite compression and retains the original for retries', async () => {
+    const { controller, databaseExportQueue } = createController();
+    const result = {
+      filePath: __filename, fileName: 'export.sqlite', workspaceId: 7, requestedByUserId: 5, createdAt: Date.now()
+    };
+    Object.assign(databaseExportQueue, {
+      getJob: async () => ({
+        data: { scope: 'workspace', workspaceId: 7 }, returnvalue: result, getState: async () => 'completed'
+      })
+    });
+    const app = express();
+    app.get('/file', (req, res) => controller.downloadWorkspaceDatabaseExport(
+      7, 'job', Object.assign(req, { user: { id: '5' } }), res
+    ));
+    const server = app.listen(0, '127.0.0.1');
+    try {
+      await once(server, 'listening');
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/file`;
+      const original = fs.readFileSync(result.filePath);
+      const request = get(url, { headers: { 'Accept-Encoding': 'gzip, br, ZSTD' } });
+      const [response] = await once(request, 'response');
+      const compressed = await buffer(response);
+      expect(response.statusCode).toBe(200);
+      expect(response.headers).toMatchObject({
+        'content-encoding': 'zstd',
+        'content-type': 'application/x-sqlite3',
+        'content-disposition': 'attachment; filename="export.sqlite"',
+        'cache-control': 'no-store, no-transform',
+        'accept-ranges': 'none',
+        vary: 'Accept-Encoding'
+      });
+      expect(response.headers['content-length']).toBeUndefined();
+      expect(compressed.length).toBeLessThan(original.length);
+      expect(zstdDecompressSync(compressed, {
+        params: { [constants.ZSTD_d_windowLogMax]: 23 }
+      })).toEqual(original);
+
+      const head = await fetch(url, { method: 'HEAD', headers: { 'Accept-Encoding': 'zstd' } });
+      expect(head.headers.get('content-encoding')).toBe('zstd');
+      expect(head.headers.get('content-length')).toBeNull();
+      const fallback = await Promise.all(['gzip', '*', 'zstd;q=0', 'identity;q=1, zstd;q=0.2'].map(
+        encoding => fetch(url, { headers: { 'Accept-Encoding': encoding } })
+      ));
+      expect(fallback.map(r => r.headers.get('content-encoding'))).toEqual([null, null, null, null]);
+      const files = await Promise.all(fallback.map(async r => Buffer.from(await r.arrayBuffer())));
+      expect(files.every(file => file.equals(original))).toBe(true);
+      const refused = await fetch(url, { headers: { 'Accept-Encoding': 'identity;q=0, zstd;q=0' } });
+      expect(refused.status).toBe(406);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => { server.close(() => resolve()); });
+    }
+  });
+
+  it('allows retry after cancelling compression and resumes raw SQLite downloads from the same file', async () => {
     const { controller, databaseExportQueue } = createController();
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-sqlite-download-'));
     const filePath = path.join(directory, 'export.sqlite');
     const db = new DatabaseSync(filePath);
-    db.exec('CREATE TABLE answers (content BLOB); INSERT INTO answers VALUES (zeroblob(4194304))');
+    db.exec('CREATE TABLE answers (content BLOB); INSERT INTO answers VALUES (randomblob(4194304))');
     db.close();
     const bytes = fs.readFileSync(filePath);
     const result = {
@@ -148,15 +205,22 @@ describe('WorkspaceTestResultsExportController', () => {
       const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
       const prepare = await fetch(`${base}/prepare`);
       const cookie = prepare.headers.getSetCookie()[0].split(';')[0];
+      const compressed = await fetch(`${base}/file`, { headers: { cookie, 'Accept-Encoding': 'zstd' } });
+      expect(compressed.headers.get('content-encoding')).toBe('zstd');
+      const reader = compressed.body!.getReader();
+      expect((await reader.read()).done).toBe(false);
+      await reader.cancel();
+
       const abort = new AbortController();
-      const first = await fetch(`${base}/file`, { headers: { cookie }, signal: abort.signal });
+      const first = await fetch(`${base}/file`, { headers: { cookie, 'Accept-Encoding': 'identity' }, signal: abort.signal });
       expect(first.status).toBe(200);
       const { value } = await first.body!.getReader().read();
       abort.abort();
       const offset = value!.length;
       expect(offset).toBeLessThan(bytes.length);
-      const rest = await fetch(`${base}/file`, { headers: { cookie, Range: `bytes=${offset}-` } });
+      const rest = await fetch(`${base}/file`, { headers: { cookie, Range: `bytes=${offset}-`, 'Accept-Encoding': 'zstd' } });
       expect(rest.status).toBe(206);
+      expect(rest.headers.get('content-encoding')).toBeNull();
       expect(rest.headers.get('content-range')).toBe(`bytes ${offset}-${bytes.length - 1}/${bytes.length}`);
       expect(Buffer.concat([value!, Buffer.from(await rest.arrayBuffer())]).equals(bytes)).toBe(true);
     } finally {

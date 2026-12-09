@@ -13,6 +13,8 @@ import {
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
+import { pipeline } from 'node:stream';
+import { constants, createZstdCompress } from 'node:zlib';
 import { isCancelledExport } from '../../job-queue/exceptions/export-job-cancelled.exception';
 import { WorkspaceDownloadTicket, workspaceDownloadPath } from './workspace-download-ticket';
 import { WORKSPACE_SQLITE_RETENTION_MS } from '../database/database-export-retention';
@@ -204,7 +206,7 @@ export class WorkspaceTestResultsExportController {
   @Get(':workspace_id/export/sqlite/job/:jobId/download')
   @ApiOperation({
     summary: 'Download completed workspace database export',
-    description: 'Downloads the SQLite file of a completed workspace database export job.'
+    description: 'Downloads SQLite with HTTP zstd when accepted. Byte ranges use the original file.'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -226,7 +228,7 @@ export class WorkspaceTestResultsExportController {
     @Res() res: Response
   ): Promise<void> {
     const result = await this.availableDatabaseFile(jobId, workspace_id, Number(req.user.id));
-    this.sendDatabaseFile(result, res);
+    this.sendDatabaseFile(result, req, res);
   }
 
   @Get(':workspace_id/export/sqlite/available')
@@ -278,7 +280,7 @@ export class WorkspaceTestResultsExportController {
     if (!this.downloadTicket.matches(workspaceDownloadPath(req), req.get('cookie'))) {
       throw new NotFoundException('Export download unavailable');
     }
-    this.sendDatabaseFile(await this.availableDatabaseFile(jobId, workspaceId), res);
+    this.sendDatabaseFile(await this.availableDatabaseFile(jobId, workspaceId), req, res);
   }
 
   private async availableDatabaseFile(jobId: string, workspaceId: number, userId?: number): Promise<DatabaseExportJobResult> {
@@ -297,9 +299,53 @@ export class WorkspaceTestResultsExportController {
     return result;
   }
 
-  private sendDatabaseFile(result: DatabaseExportJobResult, res: Response): void {
-    res.download(result.filePath, result.fileName, {
-      headers: { 'Cache-Control': 'no-store, no-transform', 'Content-Type': 'application/x-sqlite3' }
+  private sendDatabaseFile(result: DatabaseExportJobResult, req: Request, res: Response): void {
+    res.vary('Accept-Encoding');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    const supportsZstd = req.get('Accept-Encoding')?.split(',').some(
+      value => value.split(';')[0].trim().toLowerCase() === 'zstd'
+    );
+    // Byte offsets refer to the original SQLite file. Never splice encoded and raw ranges.
+    const encodings = supportsZstd && !req.get('Range') ?
+      ['zstd', 'identity'] : ['identity'];
+    const encoding = req.acceptsEncodings(...encodings);
+    if (!encoding) {
+      res.sendStatus(406);
+      return;
+    }
+    if (encoding === 'identity') {
+      res.download(result.filePath, result.fileName, { headers: { 'Content-Type': 'application/x-sqlite3' } });
+      return;
+    }
+
+    res.attachment(result.fileName);
+    res.setHeader('Content-Type', 'application/x-sqlite3');
+    res.setHeader('Content-Encoding', 'zstd');
+    res.setHeader('Accept-Ranges', 'none');
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+
+    // RFC 9659 limits HTTP encoders to an 8 MiB window. Match repeated data across SQLite pages.
+    const compressor = createZstdCompress({
+      params: {
+        [constants.ZSTD_c_compressionLevel]: 3,
+        [constants.ZSTD_c_windowLog]: 23,
+        [constants.ZSTD_c_enableLongDistanceMatching]: 1
+      }
+    });
+    const started = Date.now();
+    let encodedBytes = 0;
+    compressor.on('data', (chunk: Buffer) => { encodedBytes += chunk.length; });
+    pipeline(fs.createReadStream(result.filePath, { highWaterMark: 256 * 1024 }), compressor, res, error => {
+      if (error) {
+        this.logger.warn(`SQLite download interrupted (${error.message})`);
+      } else {
+        this.logger.log(
+          `SQLite download completed (zstd, ${compressor.bytesWritten} input bytes, ${encodedBytes} encoded bytes, ${Date.now() - started} ms)`
+        );
+      }
     });
   }
 
