@@ -414,13 +414,7 @@ export class CodingManagementService {
       sortDirection
     };
 
-    return this.responseService.searchResponses(workspaceId, backendParams, page, limit)
-      .pipe(
-        catchError(() => {
-          this.showErrorSnackbar(this.translateService.instant('ui-text.coding-management.filter-failed'), false);
-          return of({ data: [], total: 0 });
-        })
-      );
+    return this.responseService.searchResponses(workspaceId, backendParams, page, limit);
   }
 
   hasGeogebraResponses(): Observable<boolean> {

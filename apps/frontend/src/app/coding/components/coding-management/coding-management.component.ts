@@ -901,13 +901,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         this.sortBy() || undefined,
         this.sortDirection() || undefined
       )),
-      reduce(
-        (
-          responses: Success[],
-          response: { data: SearchResponseItem[]; total: number }
-        ) => responses.concat(this.mapSearchResponseItemsToSuccess(response.data)),
-        [] as Success[]
-      ),
+      reduce((responses: Success[], response) => responses.concat(response.data.map(codingResponseRow)), [] as Success[]),
       finalize(() => {
         this.isLoadingReview.set(false);
       }),
@@ -1309,7 +1303,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (!this.isCurrentResponseTableRequest(requestId)) {
           return;
         }
-        this.data = this.mapSearchResponseItemsToSuccess(response.data);
+        this.data = response.data.map(codingResponseRow);
         this.totalRecords.set(response.total);
         this.isLoading.set(false);
 
@@ -1325,16 +1319,17 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (!this.isCurrentResponseTableRequest(requestId)) {
           return;
         }
+        this.data = [];
+        this.totalRecords.set(0);
         this.isLoading.set(false);
+        this.snackBar.open(
+          this.uiTranslate('ui-text.coding-management.filter-failed'),
+          this.uiTranslate('deferred-view.close'),
+          { duration: 5000, panelClass: ['error-snackbar'] }
+        );
       }
     });
   }
-
-  private mapSearchResponseItemsToSuccess(items: SearchResponseItem[]): Success[] {
-    return items.map(item => this.mapSearchResponseItemToSuccess(item));
-  }
-
-  private mapSearchResponseItemToSuccess(item: SearchResponseItem): Success { return codingResponseRow(item); }
 
   private isSupportedResponseSort(sortBy: string): sortBy is CodingResponseSortBy {
     return [

@@ -1097,11 +1097,49 @@ describe('WorkspaceTestResultsService', () => {
       expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('effective_status_cju.response_id = response.id'), { codedStatus: 5 });
     });
 
+    it.each([{}, {
+      unitName: '  ',
+      value: 'answer',
+      codingCode: '1',
+      score: '2'
+    }])(
+      'does not apply the regex timeout to a status search without a pattern (%j)', async filters => {
+        const qb = mockQueryBuilder();
+        (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+        qb.getRawMany.mockResolvedValue([{ total: '0' }]);
+
+        await service.searchResponses(23, {
+          version: 'v1',
+          codedStatus: '5',
+          responseSource: 'all',
+          regexSearch: true,
+          ...filters
+        });
+
+        expect(qb.getRawMany).toHaveBeenCalled();
+        expect(dataSource.createQueryRunner).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each(['variableId', 'unitName', 'bookletName', 'group', 'code', 'personLogin'])(
+      'keeps the timeout and regex error for a pattern in %s', async field => {
+        const qb = mockQueryBuilder();
+        (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+        qb.getRawMany.mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+
+        await expect(service.searchResponses(23, { regexSearch: true, [field]: '^A' }))
+          .rejects.toThrow('Regular expression search timed out after 3000 ms');
+        const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
+        expect(runner.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
+        expect(runner.startTransaction).toHaveBeenCalledWith('REPEATABLE READ');
+      }
+    );
+
     it('preserves the database timeout reason when a normal status search is cancelled', async () => {
       const qb = mockQueryBuilder();
       (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
       qb.getRawMany.mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
-      await expect(service.searchResponses(1, { version: 'v2', codedStatus: '5' }))
+      await expect(service.searchResponses(1, { version: 'v2', codedStatus: '5', regexSearch: true }))
         .rejects.toThrow('canceling statement due to statement timeout');
     });
 

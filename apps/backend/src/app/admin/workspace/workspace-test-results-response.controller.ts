@@ -30,7 +30,6 @@ import { ResponseEntity } from '../../database/entities/response.entity';
 import { type RequestWithUser, ResponseSearchResult } from './dto/workspace-test-results.interfaces';
 import { CacheService } from '../../cache/cache.service';
 import { JobQueueService } from '../../job-queue/job-queue.service';
-import { toRegexSearchException } from '../../utils/regex-search.util';
 import { WorkspaceSettingsService } from '../../workspace/workspace-settings.service';
 
 @ApiTags('Admin Workspace Test Results')
@@ -305,11 +304,6 @@ export class WorkspaceTestResultsResponseController {
         }
       );
     } catch (error) {
-      const regexError = toRegexSearchException(error);
-      if (regexError) {
-        throw regexError;
-      }
-
       this.logger.error(`Error searching for responses: ${error}`);
       throw error;
     }
