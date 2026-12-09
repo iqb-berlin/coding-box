@@ -82,7 +82,7 @@
       <button
         mat-stroked-button
         color="primary"
-        (click)="toggleTableView()"
+        (click)="setTableView(!isTableView())"
         class="action-button"
       >
         <mat-icon>table_chart</mat-icon>
@@ -278,7 +278,7 @@
     <p class="loading-text">{{ uploadingMessage() }}</p>
   </div>
   } @if(!isUploadingResults()){
-  @if (isDeleteJobRunning() || canRetryDeletion()) {
+  @if (isDeleteJobRunning() || hasDeletionFailure()) {
   <div class="delete-progress-container" role="status" aria-live="polite">
     <div class="delete-progress-header">
       <mat-icon>delete_sweep</mat-icon>
@@ -326,56 +326,12 @@
   </div>
   }
   @if (dataSource) {
-  <div class="content-container">
+  <div class="content-container" [class.deleting-persons]="deleteMode()">
     <div class="data-card">
-      <div class="section-header">
-        <div class="section-info">
-          <h2 class="section-title">{{ 'ws-admin.test-persons' | translate }}</h2>
-          <p class="section-description">
-            {{ 'ui-text.test-results.person-selection-hint' | translate }}
-          </p>
-        </div>
-        <div class="section-actions">
-          <button
-            mat-stroked-button
-            [disabled]="selection.selected.length === 0 || !isPersonListCurrent() || isDeleteJobRunning()"
-            (click)="deleteSelectedPersons()"
-            class="delete-button"
-          >
-            <mat-icon>delete</mat-icon>
-            {{ 'test-results-page.deletion.selected-persons' | translate }}
-          </button>
-          <button
-            mat-stroked-button
-            [disabled]="selection.selected.length === 0 || !isPersonListCurrent() || isDeleteJobRunning()"
-            (click)="deleteSelectedGroups()"
-            class="delete-button"
-          >
-            <mat-icon>group_remove</mat-icon>
-            {{ 'test-results-page.deletion.selected-groups' | translate }}
-          </button>
-          <button
-            mat-stroked-button
-            [disabled]="totalRecords() === 0 || !isPersonListCurrent() || isDeleteJobRunning()"
-            (click)="deleteFilteredPersons()"
-            class="delete-button"
-          >
-            <mat-icon>filter_alt_off</mat-icon>
-            {{ (hasPersonFilter ? 'test-results-page.deletion.filtered-persons' : 'test-results-page.deletion.all-persons') | translate }}
-          </button>
-          <button
-            mat-stroked-button
-            [disabled]="totalRecords() === 0 || !isPersonListCurrent() || isDeleteJobRunning()"
-            (click)="deleteFilteredGroups()"
-            class="delete-button"
-          >
-            <mat-icon>group_remove</mat-icon>
-            {{ (hasPersonFilter ? 'test-results-page.deletion.filtered-groups' : 'test-results-page.deletion.all-groups') | translate }}
-          </button>
-        </div>
-      </div>
-      <p class="section-description">{{ 'test-results-page.deletion.scope-hint' | translate }}</p>
-      <mat-divider></mat-divider>
+      <h2 class="section-title">{{ 'ws-admin.test-persons' | translate }}</h2>
+      <p class="section-description">
+        {{ (deleteMode() ? 'test-results-page.deletion.mode-hint' : 'ui-text.test-results.person-selection-hint') | translate }}
+      </p>
 
       @if (isDeletingTestPersons()) {
       <div class="loading-container">
@@ -389,24 +345,79 @@
       </div>
       } @if (!isLoading() || isSearching()) {
       <div class="table-section">
-        <div class="search-container">
-          <mat-icon class="search-icon">search</mat-icon>
-          <input
-            matInput
-            [value]="personSearchText()"
-            (input)="applyFilter($event)"
-            [placeholder]="'ui-text.training-sample-editor.search' | translate"
-            class="search-input"
-          />
-          <button
-            mat-icon-button
-            (click)="clearSearch()"
-            class="clear-button"
-            [attr.aria-label]="'ui-text.test-results.clear-search' | translate"
-          >
-            <mat-icon>clear</mat-icon>
+        <div class="person-toolbar">
+          <div class="search-container">
+            <mat-icon class="search-icon">search</mat-icon>
+            <input
+              matInput
+              [value]="personSearchText()"
+              (input)="applyFilter($event)"
+              [placeholder]="'test-results-page.search-person' | translate"
+              [attr.aria-label]="'test-results-page.search-person' | translate"
+              class="search-input"
+            />
+            @if (personSearchText()) {
+            <button mat-icon-button type="button" (click)="clearSearch()" class="clear-button"
+              [attr.aria-label]="'ui-text.test-results.clear-search' | translate">
+              <mat-icon>clear</mat-icon>
+            </button>
+            }
+          </div>
+          <button mat-stroked-button type="button" class="delete-mode-toggle"
+            [attr.aria-expanded]="deleteMode()"
+            [disabled]="!deleteMode() && (isDeleteJobRunning() || !isPersonListCurrent() || !totalRecords())"
+            (click)="setDeleteMode(!deleteMode())">
+            <mat-icon>{{ deleteMode() ? 'close' : 'delete_outline' }}</mat-icon>
+            @if (deleteMode()) {
+              {{ (isDeleteJobRunning() ? 'test-results-page.deletion.back' : 'cancel') | translate }}
+            } @else {
+              {{ 'test-results-page.deletion.open' | translate }}
+            }
           </button>
         </div>
+        @if (deleteMode()) {
+        <section class="delete-options">
+          <div>
+            <h3 id="person-delete-scope">{{ 'test-results-page.deletion.scope' | translate }}</h3>
+            <mat-radio-group color="primary" aria-labelledby="person-delete-scope" [value]="allPages()"
+              [disabled]="!isPersonListCurrent() || isDeleteJobRunning()" (change)="changeDeleteOption('allPages', $event.value)">
+              <mat-radio-button [value]="false">
+                {{ 'test-results-page.deletion.marked' | translate : { count: selection.selected.length } }}
+              </mat-radio-button>
+              <mat-radio-button [value]="true">
+                @if (isPersonListCurrent()) {
+                  {{ (personSearchText().trim() ? 'test-results-page.deletion.matches' : 'test-results-page.deletion.workspace')
+                    | translate : { count: totalRecords() } }}
+                } @else {
+                  {{ 'test-results-page.deletion.all-pages' | translate }}
+                }
+              </mat-radio-button>
+            </mat-radio-group>
+          </div>
+          <div>
+            <h3 id="person-delete-target">{{ 'test-results-page.deletion.target' | translate }}</h3>
+            <mat-radio-group color="primary" aria-labelledby="person-delete-target" [value]="wholeGroups()"
+              [disabled]="isDeleteJobRunning()" (change)="changeDeleteOption('wholeGroups', $event.value)">
+              <mat-radio-button [value]="false">{{ 'test-results-page.deletion.persons-only' | translate }}</mat-radio-button>
+              <mat-radio-button [value]="true">{{ 'test-results-page.deletion.whole-groups' | translate }}</mat-radio-button>
+            </mat-radio-group>
+          </div>
+          <div class="preview-actions">
+            <div role="status">
+              @if (allPages() && !personSearchText().trim()) {
+                <p>{{ 'test-results-page.deletion.workspace-warning' | translate }}</p>
+              }
+              @if (wholeGroups()) {
+                <p>{{ 'test-results-page.deletion.group-warning' | translate }}</p>
+              }
+            </div>
+            <button type="button" mat-stroked-button color="primary" class="preview-persons"
+              [disabled]="!canPreviewPersons()" (click)="previewPersons()">
+              {{ 'test-results-page.deletion.preview' | translate }}
+            </button>
+          </div>
+        </section>
+        }
         <div class="table-container">
           @if (isSearching()) {
           <div class="search-loading-indicator">
@@ -417,20 +428,22 @@
           <mat-table [dataSource]="dataSource" matSort class="persons-table">
             <ng-container matColumnDef="select">
               <mat-header-cell *matHeaderCellDef>
-                <mat-checkbox
-                  [disabled]="!isPersonListCurrent()"
+                <mat-checkbox color="primary"
+                  [aria-label]="'test-results-page.deletion.mark-page' | translate"
+                  [disabled]="!canMarkRows() || !dataSource.data.length"
                   (change)="masterToggle()"
-                  [checked]="isAllSelected()"
-                  [indeterminate]="selection.hasValue() && !isAllSelected()"
+                  [checked]="allPages() || isAllSelected()"
+                  [indeterminate]="!allPages() && selection.hasValue() && !isAllSelected()"
                 >
                 </mat-checkbox>
               </mat-header-cell>
               <mat-cell *matCellDef="let row">
-                <mat-checkbox
+                <mat-checkbox color="primary"
                   (click)="$event.stopPropagation()"
-                  [disabled]="!isPersonListCurrent()"
+                  [aria-label]="'test-results-page.deletion.mark-person' | translate : { code: row.code, login: row.login }"
+                  [disabled]="!canMarkRows()"
                   (change)="toggleRowSelection(row)"
-                  [checked]="selection.isSelected(row)"
+                  [checked]="allPages() || selection.isSelected(row)"
                 >
                 </mat-checkbox>
               </mat-cell>
@@ -440,7 +453,15 @@
                 {{ 'ws-admin.export-options.matrix-value-code' | translate }}
               </mat-header-cell>
               <mat-cell *matCellDef="let element">
-                {{ element.code }}
+                @if (deleteMode()) {
+                  {{ element.code }}
+                } @else {
+                  <button type="button" class="person-code"
+                    [attr.aria-label]="'test-results-page.open-person' | translate : { code: element.code, login: element.login }"
+                    (click)="$event.stopPropagation(); onRowClick(element)">
+                    {{ element.code || '–' }}
+                  </button>
+                }
               </mat-cell>
             </ng-container>
             <ng-container matColumnDef="group">
@@ -468,13 +489,13 @@
               </mat-cell>
             </ng-container>
             <mat-header-row
-              *matHeaderRowDef="displayedColumns; sticky: true"
+              *matHeaderRowDef="displayedColumns(); sticky: true"
             ></mat-header-row>
             <mat-row
               (click)="onRowClick(row)"
-              *matRowDef="let row; columns: displayedColumns"
+              *matRowDef="let row; columns: displayedColumns()"
               class="clickable-row"
-              [class.active-test-person]="testPersonValue?.id === row.id"
+              [class.active-test-person]="deleteMode() ? allPages() || selection.isSelected(row) : testPersonValue?.id === row.id"
             ></mat-row>
           </mat-table>
 

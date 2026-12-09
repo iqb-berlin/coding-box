@@ -437,53 +437,6 @@
     opacity: 0.7;
   }
 
-  .section-header {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 12px 20px;
-    margin-bottom: 14px;
-
-    @media (max-width: 768px) {
-      flex-direction: column;
-      align-items: stretch;
-
-      .section-actions,
-      .delete-button {
-        width: 100%;
-      }
-    }
-
-    .section-info {
-      flex: 1 1 260px;
-      min-width: 0;
-      max-width: 520px;
-    }
-
-    .section-description {
-      margin-bottom: 0;
-    }
-
-    .section-actions {
-      display: flex;
-      flex: 1 1 430px;
-      flex-wrap: wrap;
-      justify-content: flex-end;
-      gap: 10px;
-      min-width: 0;
-    }
-
-    .delete-button {
-      white-space: normal;
-      flex: 0 1 auto;
-      max-width: 100%;
-      height: auto;
-      min-height: 40px;
-      padding-block: 8px;
-    }
-  }
-
   .delete-progress-container {
     background: #fff7ed;
     border: 1px solid #fed7aa;
@@ -731,14 +684,102 @@
   min-width: 0;
 }
 
+// Keep the current result details intact when switching back to browsing.
+.content-container.deleting-persons {
+  .data-card {
+    max-width: 100%;
+  }
+
+  .results-section {
+    display: none;
+  }
+}
+
+.person-toolbar,
+.preview-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.person-toolbar {
+  margin-bottom: 16px;
+}
+
+.delete-mode-toggle,
+.preview-persons {
+  min-height: 42px;
+  letter-spacing: normal;
+}
+
+.delete-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 12px 24px;
+  padding: 16px 20px;
+  margin-bottom: 16px;
+  border: 1px solid #d6dfe9;
+  border-radius: 8px;
+
+  h3 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+
+  mat-radio-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-left: -10px;
+  }
+}
+
+.preview-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+
+  div {
+    flex: 1 1 240px;
+  }
+
+  p {
+    color: #824308;
+    margin: 0;
+    line-height: 1.5;
+  }
+}
+
+.person-code {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  color: #1565c0;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+}
+
+@media (max-width: 560px) {
+  .delete-mode-toggle,
+  .preview-persons {
+    width: 100%;
+  }
+}
+
 // Search container styles
 .search-container {
   display: flex;
   align-items: center;
   background-color: #f5f9ff;
   border-radius: 8px;
-  padding: 6px 16px;
-  margin-bottom: 20px;
+  padding: 0 12px;
+  height: 44px;
+  flex: 1 1 200px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
   border: 1px solid rgba(25, 118, 210, 0.1);
   transition: all 0.2s ease;

@@ -44,6 +44,7 @@ import {
 } from '@angular/material/paginator';
 import { MatProgressBar } from '@angular/material/progress-bar';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
+import { MatRadioButton, MatRadioGroup } from '@angular/material/radio';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatSort, MatSortHeader } from '@angular/material/sort';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -129,8 +130,6 @@ import {
 import type { FlatResponseFilters } from './test-results-flat-table.component';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
 
-import { TestResultsDeleteRequestDto } from '../../../../../../../api-dto/test-results/test-results-deletion.dto';
-
 import { utf8ToBase64 } from '../../../shared/utils/common-utils';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 
@@ -173,6 +172,8 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     MatProgressSpinner,
     MatProgressBar,
     MatCheckbox,
+    MatRadioGroup,
+    MatRadioButton,
     MatAnchor,
     MatButton,
     MatIconButton,
@@ -220,13 +221,12 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   private readonly SEARCH_DEBOUNCE_TIME = 800;
   protected selection = new SelectionModel<P>(true, []);
   protected dataSource!: MatTableDataSource<P>;
-  protected displayedColumns: string[] = [
-    'select',
-    'code',
-    'group',
-    'login',
-    'uploaded_at'
-  ];
+  protected readonly deleteMode = signal(false);
+  protected readonly allPages = signal(false);
+  protected readonly wholeGroups = signal(false);
+  protected readonly displayedColumns = computed(() => [
+    ...(this.deleteMode() ? ['select'] : []), 'code', 'group', 'login', 'uploaded_at'
+  ]);
 
   readonly isTableView = signal<boolean>(false);
   readonly quickSearchTableFilters = signal<Partial<FlatResponseFilters> | null>(null);
@@ -254,6 +254,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   readonly isLoadingBooklets = this.details.isLoadingBooklets;
   protected readonly isDeletingTestPersons = this.deletion.isDeletingTestPersons;
   readonly activeDeleteTask = this.deletion.activeDeleteTask;
+  protected readonly hasDeletionFailure = this.deletion.hasFailure;
   protected readonly canRetryDeletion = this.deletion.canRetry;
   protected readonly deletionRetryLabelKey = this.deletion.retryLabelKey;
 
@@ -306,7 +307,8 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.deletion.resetDetails$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.resetSelectedResultDetails());
-    this.deletion.selectionCleared$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.selection.clear());
+    // Automatic resets must preserve retries for a failed job or a restored workspace.
+    this.deletion.selectionCleared$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.resetDeleteOptions(false));
     this.deletion.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(change => {
       if (change.scope === 'unit') this.details.removeUnit(change.unitId, change.bookletId);
       if (change.scope === 'response') this.details.removeResponse(change.responseId);
@@ -325,7 +327,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       if (id === workspaceId) return;
       workspaceId = id;
       this.resetSelectedResultDetails();
-      this.selection.clear();
+      this.resetDeleteOptions(false);
       this.data = [];
       this.dataSource = new MatTableDataSource<P>([]);
       this.quickSearchTableFilters.set(null);
@@ -387,7 +389,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
         }
         this.quickSearchTableFilters.set({ ...(request.filters || {}) });
         this.forceShowLogAnomalyTableColumn.set(this.showTestResultsLogAnomalies() && !!request.forceShowLogAnomalies);
-        this.isTableView.set(true);
+        this.setTableView(true);
         this.isLoading.set(false);
         this.imports.updateUploadProgress();
       });
@@ -417,8 +419,9 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     this.stopExportStatusPolling();
   }
 
-  protected toggleTableView(): void {
-    this.isTableView.set(!this.isTableView());
+  protected setTableView(enabled: boolean): void {
+    this.setDeleteMode(false);
+    this.isTableView.set(enabled);
   }
 
   private startValidationStatusCheck(): void {
@@ -527,7 +530,10 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     return 'not-run';
   }
 
-  onRowClick(row: P): void { return this.details.onRowClick(row); }
+  onRowClick(row: P): void {
+    if (this.deleteMode()) this.toggleRowSelection(row);
+    else this.details.onRowClick(row);
+  }
 
   sortBooklets(): void { return this.details.sortBooklets(); }
 
@@ -688,7 +694,8 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   protected applyFilter(event: Event): void {
     const filterValue = (event.target as HTMLInputElement).value;
-    this.selection.clear();
+    this.deletion.discardPersonPreview();
+    this.resetDeleteOptions();
     this.personSearchText.set(filterValue);
     this.isSearching.set(filterValue.trim() !== this.appliedPersonSearchText());
     this.searchSubject.next(filterValue);
@@ -820,18 +827,14 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   }
 
   protected clearSearch(): void {
+    this.deletion.discardPersonPreview();
     this.searchSubject.next('');
     this.createTestResultsList(0, this.pageSize());
   }
 
   protected onPaginatorChange(event: PageEvent): void {
-    this.pageSize.set(event.pageSize);
-    this.pageIndex.set(event.pageIndex);
-    this.createTestResultsList(
-      this.pageIndex(),
-      this.pageSize(),
-      this.getCurrentSearchText()
-    );
+    this.deletion.discardPersonPreview();
+    this.createTestResultsList(event.pageIndex, event.pageSize, this.getCurrentSearchText());
   }
 
   createTestResultsList(
@@ -842,6 +845,8 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     this.testResultsRequestGeneration += 1;
     const requestGeneration = this.testResultsRequestGeneration;
     const workspaceId = this.appService.selectedWorkspaceId;
+    if (this.deleteMode()) this.deletion.discardPersonPreview();
+    if (searchText !== this.personSearchText()) this.resetDeleteOptions();
     this.selection.clear();
     this.pageIndex.set(page);
     this.pageSize.set(limit);
@@ -907,7 +912,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   showLogAnomaliesInTable(): void {
     this.quickSearchTableFilters.set({ logAnomalies: 'any' });
     this.forceShowLogAnomalyTableColumn.set(this.showTestResultsLogAnomalies());
-    this.isTableView.set(true);
+    this.setTableView(true);
     this.isLoading.set(false);
     this.imports.updateUploadProgress();
   }
@@ -1082,7 +1087,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   protected openResponseStatusInTable(status: string): void {
     this.quickSearchTableFilters.set({ responseStatus: status });
     this.forceShowLogAnomalyTableColumn.set(false);
-    this.isTableView.set(true);
+    this.setTableView(true);
     this.isLoading.set(false);
     this.imports.updateUploadProgress();
   }
@@ -1094,15 +1099,20 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     return rows.length > 0 && rows.every(row => this.selection.isSelected(row));
   }
 
+  protected canMarkRows(): boolean {
+    return this.deleteMode() && !this.allPages() && this.isPersonListCurrent() && !this.isDeleteJobRunning();
+  }
+
   protected masterToggle(): void {
-    if (this.isAllSelected()) {
-      this.selection.clear();
-    } else {
-      this.dataSource?.data.forEach(row => this.selection.select(row));
-    }
+    if (!this.canMarkRows()) return;
+    this.deletion.discardPersonPreview();
+    if (this.isAllSelected()) this.selection.clear();
+    else this.selection.select(...this.dataSource.data);
   }
 
   protected toggleRowSelection(row: P): void {
+    if (!this.canMarkRows()) return;
+    this.deletion.discardPersonPreview();
     this.selection.toggle(row);
   }
 
@@ -1152,89 +1162,60 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     resultType: 'logs' | 'responses'
   ) { return this.imports.onFileSelected(targetElement, resultType); }
 
-  protected deleteSelectedPersons(): void {
-    const selectedTestPersons = this.selection.selected;
-    if (!this.isPersonListCurrent() || selectedTestPersons.length === 0) {
-      return;
+  protected changeDeleteOption(option: 'allPages' | 'wholeGroups', enabled: boolean): void {
+    this.deletion.discardPersonPreview();
+    this[option].set(enabled);
+  }
+
+  protected setDeleteMode(enabled: boolean): void {
+    this.deletion.discardPersonPreview();
+    this.resetDeleteOptions(enabled);
+  }
+
+  private resetDeleteOptions(enabled = this.deleteMode()): void {
+    this.deleteMode.set(enabled);
+    this.selection.clear();
+    this.allPages.set(false);
+    this.wholeGroups.set(false);
+  }
+
+  protected canPreviewPersons(): boolean {
+    return this.deleteMode() && this.isPersonListCurrent() && !this.isDeleteJobRunning() &&
+      (this.allPages() ? this.totalRecords() > 0 : this.selection.hasValue());
+  }
+
+  protected previewPersons(): void {
+    if (!this.canPreviewPersons()) return;
+    const selected = this.selection.selected;
+    if (this.allPages()) {
+      this.deletion.confirmAndStartDelete({
+        scope: this.wholeGroups() ? 'filteredGroups' : 'filteredPersons',
+        searchText: this.testResultsRequest.searchText
+      }, this.totalRecords());
+    } else if (this.wholeGroups()) {
+      const groups = Array.from(new Set(selected.map(person => person.group).filter(group => group?.trim())));
+      if (!groups.length) {
+        this.snackBar.open(this.uiTranslate('ui-text.test-results.no-test-group'), 'Info', { duration: 3000 });
+        return;
+      }
+      this.deletion.confirmAndStartDelete({ scope: 'groups', groups }, selected.length);
+    } else {
+      this.deletion.confirmAndStartDelete({ scope: 'persons', personIds: selected.map(person => person.id) });
     }
-
-    this.confirmAndStartDelete({
-      scope: 'persons',
-      personIds: selectedTestPersons.map(person => person.id)
-    });
-  }
-
-  protected deleteFilteredPersons(): void {
-    if (!this.isPersonListCurrent()) return;
-    this.confirmAndStartDelete({
-      scope: 'filteredPersons',
-      searchText: this.testResultsRequest.searchText
-    });
-  }
-
-  protected get hasPersonFilter(): boolean {
-    return this.personSearchText().trim().length > 0;
-  }
-
-  protected deleteFilteredGroups(): void {
-    if (!this.isPersonListCurrent()) return;
-    this.confirmAndStartDelete({
-      scope: 'filteredGroups',
-      searchText: this.testResultsRequest.searchText
-    });
-  }
-
-  protected deleteSelectedGroups(): void {
-    if (!this.isPersonListCurrent()) return;
-    const groups = Array.from(
-      new Set(
-        this.selection.selected
-          .map(person => person.group)
-          .filter(group => group && group.trim().length > 0)
-      )
-    );
-
-    if (groups.length === 0) {
-      this.snackBar.open(this.uiTranslate('ui-text.test-results.no-test-group'), 'Info', {
-        duration: 3000
-      });
-      return;
-    }
-
-    this.confirmAndStartDelete({
-      scope: 'groups',
-      groups
-    });
   }
 
   protected deleteBookletsByName(bookletName: string): void {
-    if (!bookletName) {
-      return;
-    }
-
-    this.confirmAndStartDelete({
-      scope: 'booklets',
-      bookletNames: [bookletName]
-    });
+    if (bookletName) this.deletion.confirmAndStartDelete({ scope: 'booklets', bookletNames: [bookletName] });
   }
 
   protected deleteUnitsByName(unit: Unit): void {
-    const unitName = unit.alias || unit.name;
-    if (!unitName) {
-      return;
-    }
-
-    this.confirmAndStartDelete({
-      scope: 'units',
-      unitNames: [unitName]
-    });
+    const name = unit.alias || unit.name;
+    if (name) this.deletion.confirmAndStartDelete({ scope: 'units', unitNames: [name] });
   }
 
   protected openResponseCleanupDialog(): void { return this.deletion.openResponseCleanupDialog(); }
 
   protected isDeleteJobRunning(): boolean { return this.deletion.isDeleteJobRunning(); }
-
-  private confirmAndStartDelete(request: TestResultsDeleteRequestDto): void { return this.deletion.confirmAndStartDelete(request); }
 
   private resetSelectedResultDetails(): void { return this.details.resetSelectedResultDetails(); }
 
@@ -1254,7 +1235,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       if (result.action === 'table') {
         this.quickSearchTableFilters.set(result.filters || null);
         this.forceShowLogAnomalyTableColumn.set(false);
-        this.isTableView.set(true);
+        this.setTableView(true);
         return;
       }
 
@@ -1264,6 +1245,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   private openQuickSearchBrowserTarget(item: QuickSearchResultItem): void {
     if (item.personId && this.appService.selectedWorkspaceId) this.isTableView.set(false);
+    this.setDeleteMode(false);
     this.details.openQuickSearchBrowserTarget(item);
   }
 

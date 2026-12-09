@@ -1,6 +1,6 @@
 import { DeferBlockBehavior, ComponentFixture, TestBed } from '@angular/core/testing';
 
-import { computed, provideZonelessChangeDetection } from '@angular/core';
+import { computed, provideZonelessChangeDetection, WritableSignal } from '@angular/core';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
@@ -14,6 +14,7 @@ import {
 import { MatDialog } from '@angular/material/dialog';
 import { provideRouter } from '@angular/router';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
+import { TestResultsDeletionFacade } from './test-results-deletion.facade';
 import { TestResultsStatisticsFacade } from './test-results-statistics.facade';
 import { environment } from '../../../../environments/environment';
 import { TestResultsComponent } from './test-results.component';
@@ -40,6 +41,19 @@ import { TestResultsUploadStateService } from '../../services/test-results-uploa
 describe('TestResultsComponent', () => {
   const statisticsFacade = () => fixture.debugElement.injector.get(TestResultsStatisticsFacade);
   let component: TestResultsComponent;
+  let controls: {
+    setDeleteMode(enabled: boolean): void;
+    changeDeleteOption(option: 'allPages' | 'wholeGroups', enabled: boolean): void;
+    applyFilter(event: Event): void;
+    deleteMode(): boolean;
+    allPages: WritableSignal<boolean>;
+    wholeGroups: WritableSignal<boolean>;
+    previewPersons(): void;
+    masterToggle(): void;
+    isAllSelected(): boolean;
+    selection: TestResultsComponent['selection'];
+    clearSearch(): void;
+  };
   let fixture: ComponentFixture<TestResultsComponent>;
   let unitsReplayService: { getUnitsFromFileUpload: jest.Mock };
   let appService: { selectedWorkspaceId: number; selectedWorkspaceId$: Subject<number>; loggedUser: { sub: string }; createOwnToken: jest.Mock };
@@ -380,9 +394,81 @@ describe('TestResultsComponent', () => {
 
     fixture = TestBed.createComponent(TestResultsComponent);
     component = fixture.componentInstance;
+    controls = component as unknown as typeof controls;
     unitsReplayService = TestBed.inject(UnitsReplayService) as unknown as { getUnitsFromFileUpload: jest.Mock };
     appService = TestBed.inject(AppService) as unknown as { selectedWorkspaceId: number; loggedUser: { sub: string }; createOwnToken: jest.Mock };
     fixture.detectChanges();
+  });
+
+  it('uses row clicks for marking only in delete mode and clears the selection on cancel', () => {
+    const service = TestBed.inject(TestResultService);
+    const person = {
+      id: 1, code: 'P1', group: 'G1', login: 'L1', uploaded_at: new Date()
+    };
+    jest.mocked(service.getTestResults).mockReturnValueOnce(of({ data: [person], total: 1 }) as never);
+    component.createTestResultsList();
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const click = (selector: string) => {
+      root.querySelector<HTMLElement>(selector)?.click();
+      fixture.detectChanges();
+    };
+    expect(root.querySelector('.persons-table mat-checkbox')).toBeNull();
+    click('.delete-mode-toggle');
+    expect(root.querySelector<HTMLButtonElement>('.preview-persons')?.disabled).toBe(true);
+    click('.persons-table mat-row');
+    expect(component.testPerson()).toBeNull();
+    expect(root.querySelector<HTMLInputElement>('mat-row input')?.checked).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('.preview-persons')?.disabled).toBe(false);
+    click('.delete-mode-toggle');
+    expect(root.querySelector('.persons-table mat-checkbox')).toBeNull();
+    click('.delete-mode-toggle');
+    expect(root.querySelector<HTMLInputElement>('mat-row input')?.checked).toBe(false);
+    expect(service.previewDeleteTestResults).not.toHaveBeenCalled();
+  });
+
+  it.each(['row', 'page selection', 'scope', 'target', 'filter', 'clear', 'page', 'exit'])(
+    'invalidates a failed person preview when changing the %s', change => {
+      const service = TestBed.inject(TestResultService);
+      const deletion = fixture.debugElement.injector.get(TestResultsDeletionFacade);
+      const person = {
+        id: 1, code: 'P1', group: 'G1', login: 'L1', uploaded_at: new Date()
+      };
+      jest.mocked(service.getTestResults).mockReturnValue(of({ data: [person], total: 51 }) as never);
+      component.createTestResultsList(0, 50, 'G1');
+      controls.setDeleteMode(true);
+      controls.masterToggle();
+      controls.previewPersons();
+      expect(deletion.canRetry()).toBe(true);
+
+      if (change === 'row') component.onRowClick(person);
+      if (change === 'page selection') controls.masterToggle();
+      if (change === 'scope') controls.changeDeleteOption('allPages', true);
+      if (change === 'target') controls.changeDeleteOption('wholeGroups', true);
+      if (change === 'filter') controls.applyFilter({ target: { value: 'G2' } } as unknown as Event);
+      if (change === 'clear') controls.clearSearch();
+      if (change === 'page') component.createTestResultsList(1, 50, 'G1');
+      if (change === 'exit') controls.setDeleteMode(false);
+
+      expect(deletion.canRetry()).toBe(false);
+      deletion.retry();
+      expect(service.previewDeleteTestResults).toHaveBeenCalledTimes(1);
+      expect(service.createDeleteTestResultsJob).not.toHaveBeenCalled();
+    }
+  );
+
+  it('never expands a filtered group deletion to the workspace when clearing the search', () => {
+    const service = TestBed.inject(TestResultService);
+    jest.mocked(service.getTestResults).mockReturnValue(of({ data: [], total: 10 }) as never);
+    component.createTestResultsList(0, 50, 'G1');
+    controls.setDeleteMode(true);
+    controls.allPages.set(true);
+    controls.wholeGroups.set(true);
+    controls.clearSearch();
+    expect(controls.allPages()).toBe(false);
+    expect(controls.wholeGroups()).toBe(false);
+    controls.previewPersons();
+    expect(service.previewDeleteTestResults).not.toHaveBeenCalled();
   });
 
   it('resets page selection across 130 persons and sends the complete filter for group deletion', () => {
@@ -397,38 +483,39 @@ describe('TestResultsComponent', () => {
     results.getTestResults = jest.fn((_workspace, page, limit) => of({
       data: rows.slice(page * limit, (page + 1) * limit), total: rows.length
     })) as never;
-    const view = component as unknown as {
-      masterToggle(): void;
-      isAllSelected(): boolean;
-      deleteSelectedGroups(): void;
-      deleteFilteredGroups(): void;
-      deleteFilteredPersons(): void;
-      selection: { selected: unknown[] };
-    };
+    controls.setDeleteMode(true);
     const preview = jest.mocked(results.previewDeleteTestResults);
     component.createTestResultsList(0, 50, 'needle');
-    view.masterToggle();
-    expect(view.isAllSelected()).toBe(true);
-    expect(view.selection.selected).toHaveLength(50);
-    view.deleteSelectedGroups();
+    controls.masterToggle();
+    expect(controls.isAllSelected()).toBe(true);
+    expect(controls.selection.selected).toHaveLength(50);
+    controls.wholeGroups.set(true);
+    controls.previewPersons();
     expect(preview).toHaveBeenLastCalledWith(1, { scope: 'groups', groups: ['G2', 'G1'] });
     component.createTestResultsList(1, 50, 'needle');
-    expect(view.selection.selected).toHaveLength(0);
-    expect(view.isAllSelected()).toBe(false);
-    view.masterToggle();
-    expect(view.selection.selected).toHaveLength(50);
+    expect(controls.selection.selected).toHaveLength(0);
+    expect(controls.isAllSelected()).toBe(false);
+    controls.masterToggle();
+    expect(controls.selection.selected).toHaveLength(50);
     component.createTestResultsList(0, 100, 'needle');
-    expect(view.selection.selected).toHaveLength(0);
-    view.deleteFilteredGroups();
+    expect(controls.selection.selected).toHaveLength(0);
+    controls.allPages.set(true);
+    controls.wholeGroups.set(true);
+    controls.previewPersons();
     expect(preview).toHaveBeenLastCalledWith(1, { scope: 'filteredGroups', searchText: 'needle' });
-    view.deleteFilteredPersons();
+    controls.wholeGroups.set(false);
+    controls.previewPersons();
     expect(preview).toHaveBeenLastCalledWith(1, { scope: 'filteredPersons', searchText: 'needle' });
     component.createTestResultsList(0, 500, 'different');
-    expect(view.isAllSelected()).toBe(false);
-    view.deleteFilteredGroups();
+    expect(controls.isAllSelected()).toBe(false);
+    controls.allPages.set(true);
+    controls.wholeGroups.set(true);
+    controls.previewPersons();
     expect(preview).toHaveBeenLastCalledWith(1, { scope: 'filteredGroups', searchText: 'different' });
     component.createTestResultsList(0, 50, '');
-    view.deleteFilteredGroups();
+    controls.allPages.set(true);
+    controls.wholeGroups.set(true);
+    controls.previewPersons();
     expect(preview).toHaveBeenLastCalledWith(1, { scope: 'filteredGroups', searchText: '' });
   });
 
@@ -450,8 +537,6 @@ describe('TestResultsComponent', () => {
     const view = component as unknown as {
       applyFilter(event: Event): void;
       isPersonListCurrent(): boolean;
-      deleteFilteredGroups(): void;
-      deleteFilteredPersons(): void;
     };
     const input = fixture.nativeElement.querySelector('.search-input') as HTMLInputElement;
     input.value = 'G2';
@@ -467,10 +552,13 @@ describe('TestResultsComponent', () => {
     expect(component.isLoading()).toBe(false);
     expect(component.isSearching()).toBe(true);
     expect(view.isPersonListCurrent()).toBe(false);
-    const buttons = fixture.nativeElement.querySelectorAll('.section-actions button') as NodeListOf<HTMLButtonElement>;
-    expect(Array.from(buttons).every(button => button.disabled)).toBe(true);
-    view.deleteFilteredGroups();
-    view.deleteFilteredPersons();
+    expect(fixture.nativeElement.querySelector('.delete-mode-toggle').disabled).toBe(true);
+    controls.setDeleteMode(true);
+    controls.allPages.set(true);
+    controls.wholeGroups.set(true);
+    controls.previewPersons();
+    controls.wholeGroups.set(false);
+    controls.previewPersons();
     expect(results.previewDeleteTestResults).not.toHaveBeenCalled();
 
     component.createTestResultsList(0, 50, 'G2');
@@ -485,9 +573,12 @@ describe('TestResultsComponent', () => {
     fixture.detectChanges();
     expect(view.isPersonListCurrent()).toBe(true);
     expect(component.isSearching()).toBe(false);
-    view.deleteFilteredGroups();
+    controls.allPages.set(true);
+    controls.wholeGroups.set(true);
+    controls.previewPersons();
     expect(results.previewDeleteTestResults).toHaveBeenLastCalledWith(1, { scope: 'filteredGroups', searchText: 'G2' });
-    view.deleteFilteredPersons();
+    controls.wholeGroups.set(false);
+    controls.previewPersons();
     expect(results.previewDeleteTestResults).toHaveBeenLastCalledWith(1, { scope: 'filteredPersons', searchText: 'G2' });
   });
 
@@ -1140,17 +1231,21 @@ describe('TestResultsComponent', () => {
     };
     const newPerson = { ...oldPerson, id: 99, code: 'NEW' };
     service.getTestResults.mockReturnValueOnce(of({ data: [oldPerson], total: 1 }));
-    component.createTestResultsList(0, 50, 'old filter'); component.selection.select(component.dataSource.data[0]);
+    component.createTestResultsList(0, 50, 'old filter');
+    controls.setDeleteMode(true);
+    controls.selection.select(component.dataSource.data[0]);
     component.testPerson.set(oldPerson);
     const pending = new Subject<{ data: typeof newPerson[]; total: number }>();
     service.getTestResults.mockReturnValueOnce(pending); service.previewDeleteTestResults = jest.fn().mockReturnValue(of(null));
     appService.selectedWorkspaceId = 2; appService.selectedWorkspaceId$.next(2);
     expect(component.selection.selected).toEqual([]); expect(component.dataSource.data).toEqual([]); expect(component.testPerson()).toBeNull();
     expect(service.getTestResults).toHaveBeenLastCalledWith(2, 0, 50, '');
-    const view = component as unknown as { deleteSelectedPersons(): void };
-    view.deleteSelectedPersons(); expect(service.previewDeleteTestResults).not.toHaveBeenCalled();
-    pending.next({ data: [newPerson], total: 1 }); pending.complete(); component.selection.select(component.dataSource.data[0]);
-    view.deleteSelectedPersons(); expect(service.previewDeleteTestResults).toHaveBeenCalledWith(2, { scope: 'persons', personIds: [99] });
+    expect(controls.deleteMode()).toBe(false);
+    controls.previewPersons(); expect(service.previewDeleteTestResults).not.toHaveBeenCalled();
+    pending.next({ data: [newPerson], total: 1 }); pending.complete();
+    controls.setDeleteMode(true);
+    controls.selection.select(component.dataSource.data[0]);
+    controls.previewPersons(); expect(service.previewDeleteTestResults).toHaveBeenCalledWith(2, { scope: 'persons', personIds: [99] });
   });
 
   it('should refresh overview and coding state after flat-table response deletion', () => {

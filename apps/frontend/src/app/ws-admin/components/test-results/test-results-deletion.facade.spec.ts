@@ -106,6 +106,91 @@ describe('TestResultsDeletionFacade', () => {
     expect(results.createDeleteTestResultsJob).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['pending', 'failed', 'confirmation'] as const)('discards a %s person preview and ignores late replies', stage => {
+    const pending = new Subject<TestResultsDeletePreviewDto>();
+    const confirmation = new Subject<boolean>();
+    if (stage === 'pending') results.previewDeleteTestResults.mockReturnValue(pending);
+    if (stage === 'failed') results.previewDeleteTestResults.mockReturnValue(of(null));
+    ref.afterClosed.mockReturnValue(confirmation);
+    facade.confirmAndStartDelete(request);
+    facade.discardPersonPreview();
+    facade.retry();
+    pending.next(preview);
+    confirmation.next(true);
+    expect(facade.canRetry()).toBe(false);
+    expect(facade.isDeleteJobRunning()).toBe(false);
+    expect(results.previewDeleteTestResults).toHaveBeenCalledTimes(1);
+    expect(results.createDeleteTestResultsJob).not.toHaveBeenCalled();
+    if (stage === 'confirmation') expect(ref.close).toHaveBeenCalled();
+  });
+
+  it('preserves the original group comparison on retry without adding it to the API request', () => {
+    const groups = { scope: 'groups' as const, groups: ['G1'] };
+    const expanded = { ...preview, scope: 'groups', persons: 38 };
+    results.previewDeleteTestResults.mockReturnValueOnce(of(null)).mockReturnValueOnce(of(expanded));
+    facade.confirmAndStartDelete(groups, 2);
+    facade.retry();
+    expect(dialog.open).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      data: { preview: expanded, sourcePersonCount: 2 }
+    }));
+    expect(results.previewDeleteTestResults).toHaveBeenLastCalledWith(5, groups);
+    expect(results.createDeleteTestResultsJob).toHaveBeenCalledWith(5, groups);
+  });
+
+  it('keeps the original comparison when a restored group job fails after partial changes', () => {
+    const groups = { scope: 'filteredGroups' as const, searchText: 'G1' };
+    facade.confirmAndStartDelete(groups, 4);
+    changeWorkspace(6);
+    validation.getValidationTask.mockReturnValue(of(task('failed', 50)));
+    changeWorkspace(5);
+    jest.advanceTimersByTime(0);
+    ref.afterClosed.mockReturnValue(of(false));
+    facade.retry();
+    expect(dialog.open).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
+      data: expect.objectContaining({ sourcePersonCount: 4 })
+    }));
+    expect(results.createDeleteTestResultsJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps tracking an unacknowledged start after exit without restoring the discarded selection', () => {
+    const start = new Subject<ValidationTaskDto>();
+    results.createDeleteTestResultsJob.mockReturnValue(start);
+    facade.confirmAndStartDelete(request);
+    facade.discardPersonPreview();
+    expect(start.observed).toBe(true);
+    start.next(task('pending'));
+    changeWorkspace(6);
+    validation.getValidationTask.mockReturnValue(of(task('failed', 50)));
+    changeWorkspace(5);
+    jest.advanceTimersByTime(0);
+    expect(validation.getValidationTask).toHaveBeenCalledWith(5, 17);
+    expect(changed).toHaveBeenCalledWith({ scope: 'workspace' });
+    expect(facade.hasFailure()).toBe(true);
+    expect(facade.canRetry()).toBe(false);
+    facade.retry();
+    expect(results.createDeleteTestResultsJob).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains the uncertain start warning without offering a discarded request again', () => {
+    results.createDeleteTestResultsJob.mockReturnValue(throwError(() => new Error('offline')));
+    facade.confirmAndStartDelete(request);
+    facade.discardPersonPreview();
+    expect(facade.hasFailure()).toBe(true);
+    expect(facade.deleteProgressMessage()).toContain('Hintergrund');
+    expect(facade.canRetry()).toBe(false);
+    facade.retry();
+    expect(results.previewDeleteTestResults).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves unrelated response cleanup retries available', () => {
+    results.previewDeleteTestResultResponses.mockReturnValueOnce(of(null));
+    facade.confirmAndStartResponseCleanup({ unitNames: ['U1'] });
+    facade.discardPersonPreview();
+    expect(facade.canRetry()).toBe(true);
+    facade.retry();
+    expect(results.previewDeleteTestResultResponses).toHaveBeenCalledTimes(2);
+  });
+
   it('requires another preview and confirmation after failure to enqueue a job', () => {
     results.createDeleteTestResultsJob.mockReturnValueOnce(throwError(() => new Error('offline')));
     facade.confirmAndStartDelete(request);

@@ -13,6 +13,7 @@ describe('zoneless test-results deletion', () => {
   beforeEach(() => {
     persons = [...originalPersons]; posts = 0; previews = 0; unexpected = [];
     cy.intercept('**/api/**', request => { unexpected.push(`${request.method} ${request.url}`); request.reply({ statusCode: 501, body: {} }); });
+    cy.intercept('GET', '**/api/legal-notice', { body: { html: '', isDefault: true } });
     cy.mockKeycloakAuthentication(); cy.stubWorkspace({ workspaceId: 5 });
     cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
     cy.intercept('GET', '**/api/admin/workspace/5/test-results/?*', request => request.reply({ body: { data: persons, total: persons.length } })).as('persons');
@@ -29,12 +30,16 @@ describe('zoneless test-results deletion', () => {
     cy.window().should('not.have.property', 'Zone');
     cy.then(() => expect(unexpected, 'unhandled API requests').to.deep.equal([]));
   });
-  function openPreview(): void {
+  function enterDeleteMode(): void {
     cy.visit('/'); cy.wait('@authData');
     cy.window().then(window => { window.location.hash = '/workspace-admin/5/test-results'; });
     cy.wait(['@persons', '@overview']);
-    cy.get('coding-box-test-results mat-header-row mat-checkbox').click();
-    cy.contains('coding-box-test-results button', 'Ausgewählte Personen löschen').click();
+    cy.get('.delete-mode-toggle').click();
+  }
+  function openPreview(): void {
+    enterDeleteMode();
+    cy.get('.persons-table mat-header-row mat-checkbox').click();
+    cy.get('.preview-persons').click();
     cy.wait('@preview'); cy.get('coding-box-test-results-delete-preview-dialog').should('be.visible');
   }
   function confirm(): void {
@@ -63,11 +68,60 @@ describe('zoneless test-results deletion', () => {
     });
   });
 
+  it('discards a failed preview on exit and submits only the newly marked person', () => {
+    cy.intercept('POST', '**/test-results/delete-preview', request => {
+      previews += 1;
+      if (previews === 1) request.reply({ statusCode: 503, body: {} });
+      else request.reply({ body: preview(1) });
+    }).as('personPreview');
+    cy.intercept('POST', '**/test-results/delete-jobs', request => {
+      posts += 1;
+      request.reply({ body: task('pending') });
+    }).as('personJob');
+    cy.intercept('GET', '**/validation-tasks/17', { body: task('completed', 100) });
+    cy.intercept('GET', '**/validation-tasks/17/results', { body: { deletedTargetCount: 1 } });
+    enterDeleteMode();
+    cy.get('.persons-table mat-row').first().click();
+    cy.get('.preview-persons').click();
+    cy.wait('@personPreview').its('request.body').should('deep.equal', { scope: 'persons', personIds: [1] });
+    cy.contains('button', 'Neue Löschvorschau').should('exist');
+    cy.get('.delete-mode-toggle').click();
+    cy.get('.delete-options').should('not.exist');
+    cy.contains('button', 'Neue Löschvorschau').should('not.exist');
+    cy.get('.delete-mode-toggle').click();
+    cy.get('.persons-table mat-row').last().click();
+    cy.get('.preview-persons').click();
+    cy.wait('@personPreview').its('request.body').should('deep.equal', { scope: 'persons', personIds: [2] });
+    cy.contains('coding-box-test-results-delete-preview-dialog button', 'Löschung starten').click();
+    cy.wait('@personJob').its('request.body').should('deep.equal', { scope: 'persons', personIds: [2] });
+    cy.then(() => expect(posts).to.equal(1));
+  });
+
+  it('keeps the original selection count when retrying a group preview', () => {
+    cy.intercept('POST', '**/test-results/delete-preview', request => {
+      previews += 1;
+      expect(request.body).to.deep.equal({ scope: 'groups', groups: ['G1'] });
+      if (previews === 1) request.reply({ statusCode: 503, body: {} });
+      else request.reply({ body: { ...preview(2), scope: 'groups', label: 'G1' } });
+    }).as('groupPreview');
+    enterDeleteMode();
+    cy.get('.persons-table mat-row').first().click();
+    cy.contains('mat-radio-button', 'Ganze Gruppen dieser Personen').click();
+    cy.get('.preview-persons').click();
+    cy.wait('@groupPreview');
+    cy.contains('button', 'Neue Löschvorschau').click();
+    cy.wait('@groupPreview');
+    cy.get('.warning-panel').should('contain.text', 'Ursprünglich markiert: 1')
+      .and('contain.text', 'Betroffene Personen insgesamt: 2');
+    cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();
+    cy.then(() => expect(posts).to.equal(0));
+  });
+
   it('cancels a preview without creating a job or clearing the current selection', () => {
     openPreview(); cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();
     cy.get('coding-box-test-results-delete-preview-dialog').should('not.exist');
     cy.get('coding-box-test-results .persons-table mat-row input[type="checkbox"]').should('have.length', 2).each(checkbox => cy.wrap(checkbox).should('be.checked'));
-    cy.contains('coding-box-test-results button', 'Ausgewählte Personen löschen').should('be.enabled');
+    cy.get('.preview-persons').should('be.enabled');
     cy.then(() => expect(posts).to.equal(0));
   });
 
@@ -96,7 +150,11 @@ describe('zoneless test-results deletion', () => {
     }).as('report');
     openPreview(); confirm(); cy.wait('@status');
     cy.contains('coding-box-test-results .delete-progress-container', 'Hintergrund').scrollIntoView().should('be.visible');
-    cy.contains('coding-box-test-results button', 'Ausgewählte Personen löschen').should('be.disabled');
+    cy.get('.preview-persons').should('be.disabled');
+    cy.get('.delete-mode-toggle').should('be.enabled').and('contain.text', 'Zurück zur Ansicht').click();
+    cy.get('.delete-options').should('not.exist');
+    cy.get('.results-section').should('not.have.css', 'display', 'none');
+    cy.get('.delete-mode-toggle').should('be.disabled');
     cy.contains('coding-box-test-results button', 'Fortschritt erneut laden').click(); cy.wait(['@status', '@report', '@persons']);
     cy.contains('coding-box-test-results .delete-progress-container', 'Ergebnisbericht').scrollIntoView().should('be.visible');
     cy.get('coding-box-test-results .persons-table mat-row').should('not.exist');
@@ -113,7 +171,7 @@ describe('zoneless test-results deletion', () => {
     openPreview(); confirm(); cy.wait(['@status', '@persons']);
     cy.contains('coding-box-test-results .delete-progress-container', 'Teilschritte').scrollIntoView().should('be.visible');
     cy.get('coding-box-test-results .persons-table mat-row').should('have.length', 1).and('contain.text', 'P02');
-    cy.get('coding-box-test-results .persons-table mat-row input[type="checkbox"]').should('not.be.checked');
+    cy.get('coding-box-test-results .persons-table mat-checkbox').should('not.exist');
     cy.contains('coding-box-test-results button', 'Neue Löschvorschau').click(); cy.wait('@preview');
     cy.get('coding-box-test-results-delete-preview-dialog .metric-value').first().should('have.text', '1');
     cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();

@@ -220,14 +220,14 @@ export function getDeleteLabel(
       return `${request.personIds.length} ausgewählte Testperson(en)`;
     case 'filteredPersons':
       return request.searchText ?
-        `alle Testpersonen mit Filter "${request.searchText}"` :
-        'alle Testpersonen des Arbeitsbereichs (alle Seiten)';
+        `alle berücksichtigten Testpersonen mit Filter "${request.searchText}"` :
+        'alle berücksichtigten Testpersonen des Arbeitsbereichs (alle Seiten)';
     case 'filteredGroups':
       return request.searchText ?
-        `alle Testgruppen mit Treffern für Filter "${request.searchText}" (einschließlich aller Gruppenmitglieder)` :
-        'alle Testgruppen des Arbeitsbereichs (alle Seiten)';
+        `alle berücksichtigten Mitglieder der Testgruppen mit Treffern für Filter "${request.searchText}"` :
+        'alle berücksichtigten Mitglieder aller Testgruppen des Arbeitsbereichs (alle Seiten)';
     case 'groups':
-      return `Testgruppe(n): ${request.groups.join(', ')}`;
+      return `berücksichtigte Mitglieder der Testgruppen: ${request.groups.join(', ')}`;
     case 'booklets':
       return `Testheft(e): ${request.bookletNames.join(', ')}`;
     case 'units':

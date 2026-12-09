@@ -24,7 +24,7 @@ import { TestResultsResponseCleanupDialogComponent } from './test-results-respon
 import { Response, Unit, TestResultsDeleteCommand as DeleteCommand } from './test-results.models';
 import { TestResultsDeletionTaskStore } from './test-results-deletion-task.store';
 
-type DeleteFailure = 'preview' | 'start' | 'poll' | 'result' | 'job';
+type DeleteFailure = 'preview' | 'start' | 'poll' | 'result' | 'job' | 'notice';
 export type TestResultsDeletionChange = { scope: 'workspace' } |
 { scope: 'unit'; unitId: number; bookletId: number } |
 { scope: 'response'; responseId: number };
@@ -68,7 +68,8 @@ export class TestResultsDeletionFacade {
   private readonly deleteProgressMessageState = signal('');
   readonly deleteProgressMessage = this.deleteProgressMessageState.asReadonly();
   private readonly failure = signal<DeleteFailure | null>(null);
-  readonly canRetry = computed(() => this.failure() !== null);
+  readonly hasFailure = computed(() => this.failure() !== null);
+  readonly canRetry = computed(() => this.hasFailure() && this.failure() !== 'notice');
   readonly retryLabelKey = computed(() => {
     if (this.failure() === 'poll') return 'test-results-page.deletion.retry-progress';
     if (this.failure() === 'result') return 'test-results-page.deletion.retry-result';
@@ -92,8 +93,8 @@ export class TestResultsDeletionFacade {
       this.activeDeleteTask()?.status === 'pending' || this.activeDeleteTask()?.status === 'processing';
   }
 
-  confirmAndStartDelete(request: TestResultsDeleteRequestDto): void {
-    this.preview({ kind: 'results', request: this.snapshotRequest(request) });
+  confirmAndStartDelete(request: TestResultsDeleteRequestDto, sourcePersonCount?: number): void {
+    this.preview({ kind: 'results', request: this.snapshotRequest(request), sourcePersonCount });
   }
 
   confirmAndStartResponseCleanup(request: TestResultsResponseCleanupRequestDto): void {
@@ -111,6 +112,24 @@ export class TestResultsDeletionFacade {
     ).subscribe(request => {
       if (request) this.confirmAndStartResponseCleanup(request);
     });
+  }
+
+  discardPersonPreview(): void {
+    const operation = this.operation;
+    const command = operation?.command;
+    if (!operation || command?.kind !== 'results' ||
+      !['persons', 'filteredPersons', 'groups', 'filteredGroups'].includes(command.request.scope)) return;
+
+    if (!operation.mutationStarted) {
+      this.clearOperation();
+      return;
+    }
+
+    // Forget the selection, but keep the enqueue response, status polling and report reads alive.
+    operation.command = undefined;
+    const task = this.activeDeleteTask();
+    if (task) this.jobs.remember(operation.workspaceId, task);
+    if (this.failure() === 'start' || this.failure() === 'job') this.failure.set('notice');
   }
 
   retry(): void {
@@ -131,7 +150,9 @@ export class TestResultsDeletionFacade {
       next: result => {
         if (!result) { this.fail('preview', 'preview-error'); return; }
         const ref = this.dialog.open(TestResultsDeletePreviewDialogComponent, {
-          width: command.kind === 'results' ? '680px' : '760px', maxWidth: '95vw', data: { preview: result }
+          width: command.kind === 'results' ? '680px' : '760px',
+          maxWidth: '95vw',
+          data: { preview: result, sourcePersonCount: command.kind === 'results' ? command.sourcePersonCount : undefined }
         });
         this.scoped(ref.afterClosed(), operation).pipe(take(1), finalize(() => ref.close?.())).subscribe(confirmed => {
           if (confirmed === true) this.startJob(operation, command);
@@ -153,10 +174,10 @@ export class TestResultsDeletionFacade {
       this.testResultService.createDeleteTestResultResponsesJob(operation.workspaceId, command.request);
     this.scoped(start, operation).subscribe({
       next: task => {
-        this.jobs.remember(operation.workspaceId, task, command);
+        this.jobs.remember(operation.workspaceId, task, operation.command);
         this.activeDeleteTaskState.set(task); this.monitorTask(operation, task.id);
       },
-      error: () => this.fail('start', 'start-error')
+      error: () => this.fail(operation.command ? 'start' : 'notice', 'start-error')
     });
   }
 
@@ -186,7 +207,7 @@ export class TestResultsDeletionFacade {
         } else if (task.status === 'failed') {
           // Each backend batch commits separately, so a failed job may already have deleted rows.
           this.emitTerminalChange(operation);
-          if (this.isCurrent(operation)) this.fail(operation.command ? 'job' : null, 'job-error', { detail: task.error || '' });
+          if (this.isCurrent(operation)) this.fail(operation.command ? 'job' : 'notice', 'job-error', { detail: task.error || '' });
         }
       },
       error: () => this.fail('poll', 'poll-error')
@@ -319,7 +340,7 @@ export class TestResultsDeletionFacade {
     this.changedSubject.next(change);
   }
 
-  private fail(failure: DeleteFailure | null, key: string, params?: Record<string, unknown>): void {
+  private fail(failure: DeleteFailure, key: string, params?: Record<string, unknown>): void {
     this.failure.set(failure);
     this.isDeletingTestPersonsState.set(false);
     this.deleteProgressMessageState.set(this.message(key, params));
