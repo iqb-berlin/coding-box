@@ -108,5 +108,12 @@ A cancelled compressed download can be restarted from the retained export
 within its 24-hour availability period. Use the download button again to
 renew the short-lived ticket. Compressed streams advertise `Accept-Ranges: none`.
 Clients needing byte-level resume should request `Accept-Encoding: identity`
-from the start. Range requests use the original file and its byte offsets.
+on both the initial request and the retry. A range request that negotiates
+`identity` uses the original file's byte offsets. When it negotiates `zstd`,
+the server ignores the range and sends the complete compressed stream with 200.
+
+The generated zstd stream has no ETag or Last-Modified date. On GET and HEAD,
+`If-Match: *` accepts the existing export, a concrete `If-Match` returns 412,
+and `If-None-Match: *` returns 304. The original file's validators apply only
+to the identity representation.
 The system-wide database export has a separate download lifecycle and is unchanged.

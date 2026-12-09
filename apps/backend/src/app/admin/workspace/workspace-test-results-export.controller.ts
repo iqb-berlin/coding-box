@@ -206,7 +206,7 @@ export class WorkspaceTestResultsExportController {
   @Get(':workspace_id/export/sqlite/job/:jobId/download')
   @ApiOperation({
     summary: 'Download completed workspace database export',
-    description: 'Downloads SQLite with HTTP zstd when accepted. Byte ranges use the original file.'
+    description: 'Downloads SQLite with HTTP zstd when accepted. Only the identity representation supports byte ranges.'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -305,9 +305,7 @@ export class WorkspaceTestResultsExportController {
     const supportsZstd = req.get('Accept-Encoding')?.split(',').some(
       value => value.split(';')[0].trim().toLowerCase() === 'zstd'
     );
-    // Byte offsets refer to the original SQLite file. Never splice encoded and raw ranges.
-    const encodings = supportsZstd && !req.get('Range') ?
-      ['zstd', 'identity'] : ['identity'];
+    const encodings = supportsZstd ? ['zstd', 'identity'] : ['identity'];
     const encoding = req.acceptsEncodings(...encodings);
     if (!encoding) {
       res.sendStatus(406);
@@ -315,6 +313,18 @@ export class WorkspaceTestResultsExportController {
     }
     if (encoding === 'identity') {
       res.download(result.filePath, result.fileName, { headers: { 'Content-Type': 'application/x-sqlite3' } });
+      return;
+    }
+
+    // The streamed representation exists but has no ETag or Last-Modified of its own.
+    // Only the wildcard matches it. Evaluate If-Match first, including on HEAD.
+    const ifMatch = req.get('If-Match');
+    if (ifMatch !== undefined && ifMatch !== '*') {
+      res.status(412).end();
+      return;
+    }
+    if (req.get('If-None-Match') === '*') {
+      res.status(304).end();
       return;
     }
 
