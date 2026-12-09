@@ -64,7 +64,6 @@ import {
 import {
   ManualCodingPlanning, ManualCodingTab
 } from './manual-coding-planning';
-import { ManualCodingTabLoadAction, planManualCodingTabLoad } from './manual-coding-tab-load';
 import { ManualCodingPlanningFacade } from './manual-coding-planning.facade';
 import { ManualCodingSettingsFacade } from './manual-coding-settings.facade';
 import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade';
@@ -835,26 +834,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private setResponseAnalysisGuardActive(isActive: boolean): void { return this.analysis.setResponseAnalysisGuardActive(isActive); }
 
-  private shouldSkipAutomaticManualTabLoad(
-    forceRefresh: boolean,
-    tab: ManualCodingTab
-  ): boolean {
-    if (forceRefresh || !this.appService.selectedWorkspaceId) {
-      return false;
-    }
-
-    if (!this.hasLoadedManualCodingJobRefreshSetting) {
-      this.pendingAutomaticManualTabLoad = tab;
-      return true;
-    }
-
-    return !this.autoRefreshManualCodingJobs();
-  }
-
-  private schedulePendingCodingJobsReloadForTab(tab: ManualCodingTab): void {
-    this.jobsRefresh.schedulePendingForTab(tab);
-  }
-
   private getProductiveCodingJobsComponent(): CodingJobsComponent | undefined {
     return this.productiveCodingJobsComponent() ??
       (this.activeManualTab === 'execution' ? this.codingJobsComponent() : undefined);
@@ -871,10 +850,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private refreshCodingJobsAfterDataChange(reloadScope: CodingJobsReloadScope): void {
     this.jobsRefresh.refreshAfterDataChange(reloadScope);
-  }
-
-  private reloadPendingCodingJobsForTab(tab: ManualCodingTab): void {
-    this.jobsRefresh.reloadPendingForTab(tab);
   }
 
   protected isAnyPlanningDataLoading(): boolean {
@@ -1181,58 +1156,59 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.settings.loadInitialSettings();
   }
 
-  private readonly manualTabLoadActions: Record<
-    ManualCodingTabLoadAction,
-    (tab: ManualCodingTab, scope: CodingJobsReloadScope, forceRefresh: boolean) => void
-  > = {
-    'response-analysis': () => this.loadResponseAnalysis(),
-    'planning-bundle': (_tab, _scope, forceRefresh) => this.loadPlanningDataBundle(forceRefresh),
-    'execution-statistics': () => {
-      this.loadCodingProgressOverview();
-      this.loadCaseCoverageOverview();
-      this.loadWorkspaceKappaSummary();
-    },
-    'completion-statistics': () => {
-      this.loadCodingIncompleteVariables();
-      this.loadCompletedJobsReadyForApply();
-    },
-    'reload-jobs': (tab, scope) => {
-      this.reloadCodingJobsList(scope);
-      this.schedulePendingCodingJobsReloadForTab(tab);
-    },
-    'reload-pending-jobs': tab => this.reloadPendingCodingJobsForTab(tab)
-  };
-
   private loadManualTabData(tab: ManualCodingTab, options: ManualCodingTabLoadOptions = {}): void {
     if (!this.isManualTabAvailable(tab)) return;
 
     this.renderedManualTabs.update(value => ({ ...value, [tab]: true }));
-    const {
-      reloadCodingJobs = false,
-      codingJobsReloadScope = 'active',
-      forceRefresh = false,
-      deferStatusChecks = false
-    } = options;
-    const hasPlanningSnapshot = !forceRefresh && this.restorePlanningDataBundleSnapshot();
-    const canUsePlanningSnapshot = tab === 'preparation' || tab === 'planning';
-    if (this.shouldSkipAutomaticManualTabLoad(forceRefresh, tab) &&
-      !(hasPlanningSnapshot && canUsePlanningSnapshot)) {
-      return;
-    }
+    const { forceRefresh = false, deferStatusChecks = false } = options;
+    const hasPlanningSnapshot = !forceRefresh && this.planningData.restorePlanningDataBundleSnapshot();
+    if (!this.canLoadManualTabData(tab, forceRefresh, hasPlanningSnapshot)) return;
 
     this.loadedManualTabData[tab] = true;
-    const actions = planManualCodingTabLoad(tab, {
-      hasPlanningSnapshot,
-      deferStatusChecks,
-      refreshPlanning: forceRefresh || this.autoRefreshManualCodingJobs(),
-      reloadCodingJobs
-    });
-    actions.forEach(action => this.manualTabLoadActions[action](tab, codingJobsReloadScope, forceRefresh));
+    switch (tab) {
+      case 'preparation':
+        if (!hasPlanningSnapshot) this.loadResponseAnalysis();
+        break;
+      case 'planning':
+        if (!hasPlanningSnapshot && !deferStatusChecks && (forceRefresh || this.autoRefreshManualCodingJobs())) {
+          this.planningData.loadPlanningDataBundle(forceRefresh);
+        }
+        break;
+      case 'training':
+        this.loadManualTabJobs(tab, options);
+        break;
+      case 'execution':
+        if (!deferStatusChecks) {
+          this.loadCodingProgressOverview();
+          this.loadCaseCoverageOverview();
+          this.statistics.loadWorkspaceKappaSummary();
+        }
+        this.loadManualTabJobs(tab, options);
+        break;
+      case 'completion':
+        this.loadCodingIncompleteVariables();
+        this.statistics.loadCompletedJobsReadyForApply();
+        break;
+      default:
+        break;
+    }
   }
 
-  private loadPlanningDataBundle(forceRefresh: boolean): void { return this.planningData.loadPlanningDataBundle(forceRefresh); }
+  private canLoadManualTabData(tab: ManualCodingTab, forceRefresh: boolean, hasPlanningSnapshot: boolean): boolean {
+    if (forceRefresh || !this.appService.selectedWorkspaceId) return true;
+    if (!this.hasLoadedManualCodingJobRefreshSetting) this.pendingAutomaticManualTabLoad = tab;
+    return (this.hasLoadedManualCodingJobRefreshSetting && this.autoRefreshManualCodingJobs()) ||
+      (hasPlanningSnapshot && (tab === 'preparation' || tab === 'planning'));
+  }
 
-  private restorePlanningDataBundleSnapshot(): boolean { return this.planningData.restorePlanningDataBundleSnapshot(); }
+  private loadManualTabJobs(tab: 'training' | 'execution', options: ManualCodingTabLoadOptions): void {
+    if (options.reloadCodingJobs) {
+      this.reloadCodingJobsList(options.codingJobsReloadScope);
+      this.jobsRefresh.schedulePendingForTab(tab);
+      return;
+    }
+    this.jobsRefresh.reloadPendingForTab(tab);
+  }
 
   private trySavePlanningDataBundleSnapshot(): void { return this.planningData.trySavePlanningDataBundleSnapshot(); }
 
@@ -1492,15 +1468,11 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private loadCaseCoverageOverview(): void { return this.statistics.loadCaseCoverageOverview(); }
 
-  private loadWorkspaceKappaSummary(): void { return this.statistics.loadWorkspaceKappaSummary(); }
-
   private loadCodingIncompleteVariables(): void { return this.statistics.loadCodingIncompleteVariables(); }
 
   private loadStatusDistribution(): void { return this.statistics.loadStatusDistribution(); }
 
   private loadStatusDistributionV2(): void { return this.statistics.loadStatusDistributionV2(); }
-
-  private loadCompletedJobsReadyForApply(): void { return this.statistics.loadCompletedJobsReadyForApply(); }
 
   private hasBlockingCodingIssues(progress?: Record<string, unknown>): boolean { return hasBlockingCodingIssues(progress); }
 
