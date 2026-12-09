@@ -25,6 +25,38 @@ Replay-Routen zu HTTP 503. Die Antwort enthält die Request-ID und keine
 Treiber-, SQL- oder Zugangsdaten. Bereits vorhandene HTTP-Ausnahmen sowie
 andere Fehler behalten ihren bisherigen Status.
 
+## SQLite-Exporte und Lastverteilung
+
+In den mitgelieferten Compose-Dateien verarbeitet der Export-Worker die
+Warteschlangen `data-export` und `database-export`. Letztere umfasst sowohl
+Arbeitsbereiche als auch das Gesamtsystem. Die API stellt Aufträge ein, meldet
+den Fortschritt und liefert die Dateien aus. Ohne separaten Worker kann die API
+wie bisher beide Warteschlangen selbst verarbeiten.
+
+Pro Worker läuft höchstens ein SQLite-Auftrag gleichzeitig. Er liest alle
+Tabellen über eine PostgreSQL-Verbindung in derselben schreibgeschützten
+Transaktion mit `REPEATABLE READ`. Für diese Transaktion gilt
+`max_parallel_workers_per_gather = 0`. Bei großen Antworttabellen sortiert
+PostgreSQL nur die IDs und liest die Daten anschließend portionsweise.
+Ein Arbeitsbereichsexport hält zusätzlich eine Verbindung für die Löschsperre.
+Andere Datenexporte und weitere Worker können gleichzeitig arbeiten. Die
+gemeinsame Datenbank und der Datenträger bleiben mögliche Engpässe.
+
+Vor dem Wechsel laufende Exporte abschließen lassen. API und Worker mit
+demselben Image, Redis-Präfix und gemeinsamem `temp`-Verzeichnis aktualisieren.
+Bei eigenen Compose-Dateien die beiden Einstellungen zusammen übernehmen.
+
+| Dienst | Einstellung |
+| --- | --- |
+| API | `DISABLED_JOB_QUEUE_PROCESSORS=data-export,database-export` |
+| Worker mit `APP_ROLE=export-worker` | `JOB_QUEUE_PROCESSORS=data-export,database-export` |
+
+Nach dem Start einen Arbeitsbereich exportieren. Im Worker-Log muss
+`Starting database export job` erscheinen. Den fertigen Export mit demselben
+Konto über die API herunterladen und mit `sqlite3 DATEI 'PRAGMA integrity_check'`
+prüfen. Erwartet wird `ok`. Für die Rückkehr zur vorherigen Aufteilung nach
+Abschluss der Aufträge beide Listen gemeinsam auf `data-export` zurücksetzen.
+
 ## Slow-Query-Logging
 
 Das zusätzliche Logging ist standardmäßig deaktiviert:
