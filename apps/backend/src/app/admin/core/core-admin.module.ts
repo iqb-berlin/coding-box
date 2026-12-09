@@ -1,4 +1,4 @@
-import { Module, Type } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
 import { HttpModule } from '@nestjs/axios';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -25,35 +25,17 @@ import { ReplayStatisticsController } from '../replay-statistics/replay-statisti
 import { VariableBundleController } from '../variable-bundle/variable-bundle.controller';
 import { CodingJobsController } from '../coding-jobs/coding-jobs.controller';
 import { DatabaseAdminController } from '../database/database-admin.controller';
-import { DatabaseExportProcessor } from '../database/database-export.processor';
-import { DatabaseExportService } from '../database/database-export.service';
+import { getDatabaseExportProviders } from '../database/database-export-providers';
 import { Setting } from '../../database/entities/setting.entity';
 import FileUpload from '../../database/entities/file_upload.entity';
 import { ContentPoolSettingsController } from '../content-pool/content-pool-settings.controller';
 import { ContentPoolModule } from '../content-pool/content-pool.module';
 import { LegalNoticeController } from '../legal-notice/legal-notice.controller';
 import { LegalNoticeService } from '../legal-notice/legal-notice.service';
-import { getEnabledProcessorNames } from '../../job-queue/job-queue-processor-selection';
 import { SystemNotification } from '../../database/entities/system-notification.entity';
 import { PublicSystemNotificationController } from '../system-notifications/system-notification.controller';
 import { AdminSystemNotificationController } from '../system-notifications/admin-system-notification.controller';
 import { SystemNotificationService } from '../system-notifications/system-notification.service';
-
-const processorProviders = {
-  'database-export': DatabaseExportProcessor
-} satisfies Record<string, Type<unknown>>;
-
-type CoreAdminProcessorName = keyof typeof processorProviders;
-
-export function getEnabledCoreAdminProcessors(
-  enabledValue = process.env.JOB_QUEUE_PROCESSORS,
-  disabledValue = process.env.DISABLED_JOB_QUEUE_PROCESSORS
-): Type<unknown>[] {
-  const allProcessorNames = Object.keys(processorProviders) as CoreAdminProcessorName[];
-
-  return getEnabledProcessorNames(allProcessorNames, enabledValue, disabledValue)
-    .map(name => processorProviders[name]);
-}
 
 @Module({
   imports: [
@@ -94,8 +76,7 @@ export function getEnabledCoreAdminProcessors(
   providers: [
     LogoService,
     LogoUploadInterceptor,
-    DatabaseExportService,
-    ...getEnabledCoreAdminProcessors(),
+    ...getDatabaseExportProviders(),
     LegalNoticeService,
     SystemNotificationService
   ]

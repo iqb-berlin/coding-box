@@ -1,24 +1,26 @@
 import { DatabaseExportProcessor } from '../database/database-export.processor';
-import { getEnabledCoreAdminProcessors } from './core-admin.module';
+import { getDatabaseExportProviders } from '../database/database-export-providers';
+import { DatabaseExportService } from '../database/database-export.service';
+import { DatabaseExportCleanupService } from '../database/database-export-cleanup.service';
 
 describe('CoreAdminModule processor selection', () => {
   it('enables the database export processor by default', () => {
-    expect(getEnabledCoreAdminProcessors(undefined, undefined)).toEqual([
-      DatabaseExportProcessor
+    expect(getDatabaseExportProviders(undefined, undefined)).toEqual([
+      DatabaseExportService, DatabaseExportProcessor, DatabaseExportCleanupService
     ]);
   });
 
   it('does not register database exports for the dedicated data export worker', () => {
-    expect(getEnabledCoreAdminProcessors('data-export', undefined)).toEqual([]);
+    expect(getDatabaseExportProviders('data-export', undefined)).toEqual([]);
   });
 
   it('can isolate the database export processor when requested', () => {
-    expect(getEnabledCoreAdminProcessors('database-export', undefined)).toEqual([
-      DatabaseExportProcessor
+    expect(getDatabaseExportProviders('database-export', undefined)).toEqual([
+      DatabaseExportService, DatabaseExportProcessor, DatabaseExportCleanupService
     ]);
   });
 
   it('can remove the database export processor from a process', () => {
-    expect(getEnabledCoreAdminProcessors('all', 'database-export')).toEqual([]);
+    expect(getDatabaseExportProviders('all', 'database-export')).toEqual([]);
   });
 });

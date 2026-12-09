@@ -991,7 +991,7 @@
       "file": {},
       "functions": {
         "class TestResultsSearchService#1/method searchResponses#1": {
-          "max-lines-per-function": 203
+          "max-lines-per-function": 202
         },
         "class TestResultsSearchService#1/method searchResponses#1/function buildQuery#1": {
           "complexity": 28,
@@ -1180,7 +1180,7 @@
     },
     "apps/backend/src/app/job-queue/processors/export-job.processor.ts": {
       "file": {
-        "max-lines": 823
+        "max-lines": 818
       },
       "functions": {
         "class ExportJobProcessor#1/method processWorkspaceJob#1": {

@@ -38,11 +38,15 @@ export function parseQuotedExactSearchFilter(filter: string): TextSearchFilter {
   };
 }
 
+export function isLiteralVariablePattern(pattern: string): boolean {
+  // These characters have literal meaning anywhere outside a bracket expression.
+  return /^[a-zA-Z0-9_-]+$/.test(pattern);
+}
+
 export function applyVariableRegexFilter<T extends ObjectLiteral>(
   query: SelectQueryBuilder<T>, pattern: string, parameter: 'variableIdRegex' | 'responseRegex'
 ): void {
-  // These characters have literal meaning anywhere outside a bracket expression.
-  const condition = /^[a-zA-Z0-9_-]+$/.test(pattern) ?
+  const condition = isLiteralVariablePattern(pattern) ?
     `CASE WHEN person.workspace_id = :workspaceId THEN strpos(response.variableid, :${parameter}) > 0 END` :
     `response.variableid ~ :${parameter}`;
   query.andWhere(condition, { [parameter]: pattern });
