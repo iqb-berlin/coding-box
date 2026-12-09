@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { Response } from 'express';
 import { ForbiddenException, HttpException } from '@nestjs/common';
 import { WorkspaceCodingReplayController } from './workspace-coding-replay.controller';
@@ -54,7 +53,7 @@ describe('WorkspaceCodingReplayController', () => {
   };
 
   const createController = (
-    replayPayloadBrowserCacheSeconds?: string, approved?: string
+    replayPayloadBrowserCacheSeconds?: string
   ): WorkspaceCodingReplayController => {
     workspacePlayerService = {
       findUnitDef: jest.fn().mockResolvedValue(unitDef),
@@ -73,7 +72,7 @@ describe('WorkspaceCodingReplayController', () => {
       workspacePlayerService as never,
       workspaceFilesService as never,
       workspaceTestResultsService as never,
-      { get: (key: string) => (key === 'REPLAY_HIGHLIGHT_PLAYER_SHA256' ? approved : replayPayloadBrowserCacheSeconds) } as never
+      { get: () => replayPayloadBrowserCacheSeconds } as never
     );
   };
 
@@ -86,6 +85,7 @@ describe('WorkspaceCodingReplayController', () => {
     expect(result).toEqual({
       unitDef,
       player,
+      highlightBaseVariables: [],
       vocs
     });
     expect(workspacePlayerService.findUnitDef).toHaveBeenCalledWith(12, 'UNIT-1');
@@ -96,8 +96,8 @@ describe('WorkspaceCodingReplayController', () => {
     expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization');
   });
 
-  it('binds the actual player bytes, Unit bases and referenced scheme in both replay endpoints', async () => {
-    const controller = createController('300', createHash('sha256').update('player').digest('hex'));
+  it('provides Unit bases and the referenced scheme independently of the player in both replay endpoints', async () => {
+    const controller = createController();
     workspacePlayerService.findUnit.mockResolvedValue([{
       data: `<Unit>
       <DefinitionRef player="Player-1.2"/><CodingSchemeRef schemer="S">shared.vocs</CodingSchemeRef>
@@ -107,10 +107,10 @@ describe('WorkspaceCodingReplayController', () => {
     const assets = await controller.getReplayAssets(12, 'unit-1', res);
     expect(workspaceFilesService.getVocs).toHaveBeenCalledWith(12, 'SHARED');
     expect(assets.highlightBaseVariables).toEqual([{ id: 'a', alias: 'A', type: 'string' }]);
-    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, max-age=300');
     expect(await controller.getReplayPayload(12, 'person', 'unit-1', res)).toMatchObject(assets);
     workspacePlayerService.findPlayer.mockResolvedValue([{ ...player[0], data: 'changed player' }]);
-    expect(await controller.getReplayAssets(12, 'unit-1', res)).not.toHaveProperty('highlightBaseVariables');
+    expect((await controller.getReplayAssets(12, 'unit-1', res)).highlightBaseVariables).toEqual(assets.highlightBaseVariables);
   });
 
   it('honors lowercase scheme references in document order like the workspace import', async () => {
@@ -124,7 +124,7 @@ describe('WorkspaceCodingReplayController', () => {
   });
 
   it('uses the XML text alias before the attribute and keeps the attribute for empty text', async () => {
-    const controller = createController('300', createHash('sha256').update('player').digest('hex'));
+    const controller = createController();
     workspacePlayerService.findUnit.mockResolvedValue([{
       data: `<Unit><DefinitionRef player="Player-1.2"/><BaseVariables>
         <Variable id="V1"> Antwort </Variable>
@@ -179,6 +179,7 @@ describe('WorkspaceCodingReplayController', () => {
     expect(result).toEqual({
       unitDef,
       player,
+      highlightBaseVariables: [],
       vocs,
       response,
       serverTimings: expect.objectContaining({

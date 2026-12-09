@@ -92,14 +92,26 @@ describe('Replay responsibilities without Zone.js', () => {
   }
 
   it('renews the token, navigates pages directly and replaces only responses for another person', () => {
+    cy.intercept('GET', '**/replay-assets/*', request => {
+      assetsRequests += 1;
+      request.reply({ body: {
+        unitDef: [{ data: '{}' }], player: [{ data: replayPlayer }],
+        vocs: [{ data: JSON.stringify(scheme) }],
+        highlightBaseVariables: scheme.variableCodings.map(({ id }) => ({ id }))
+      } });
+    }).as('assets');
     visitBooklet();
     cy.location('hash').should('not.include', 'auth=');
+    cy.get('coding-box-unit-player iframe').as('legacyFrame', { type: 'static' });
     cy.get('coding-box-units-replay .next-button').click();
     frame().should('have.attr', 'data-page', '1');
     cy.then(() => { expect(assetsRequests).to.equal(1); expect(responseRequests).to.equal(1); });
     cy.get('coding-box-units-replay .next-button').click();
     cy.wait('@response');
     frame().should('contain.text', 'Answer B').and('have.attr', 'data-page', '0');
+    cy.get<HTMLIFrameElement>('@legacyFrame').then(original => {
+      cy.get('coding-box-unit-player iframe').should(current => expect(current[0]).to.equal(original[0]));
+    });
     cy.then(() => { expect(assetsRequests).to.equal(1); expect(responseRequests).to.equal(2); });
   });
 

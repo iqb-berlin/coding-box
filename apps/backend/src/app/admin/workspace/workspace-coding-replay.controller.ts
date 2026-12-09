@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   Controller,
   Get,
@@ -56,7 +55,7 @@ interface ReplayAssetsPayload {
   unitDef: FilesDto[];
   player: FilesDto[];
   vocs: FilesDto[];
-  highlightBaseVariables?: ReplayBaseVariable[];
+  highlightBaseVariables: ReplayBaseVariable[];
 }
 
 interface ReplayResponsePayload {
@@ -77,10 +76,10 @@ export class WorkspaceCodingReplayController {
     private workspacePlayerService: WorkspacePlayerService,
     private workspaceFilesService: WorkspaceFilesService,
     private workspaceTestResultsService: WorkspaceTestResultsService,
-    private configService: ConfigService
+    configService: ConfigService
   ) {
     const configuredTtl = Number(
-      this.configService.get('REPLAY_PAYLOAD_BROWSER_CACHE_SECONDS')
+      configService.get('REPLAY_PAYLOAD_BROWSER_CACHE_SECONDS')
     );
     this.replayPayloadBrowserCacheSeconds = Number.isFinite(configuredTtl) ?
       Math.max(0, Math.floor(configuredTtl)) :
@@ -222,8 +221,7 @@ export class WorkspaceCodingReplayController {
       this.logger.debug(
         `Replay asset timings ws=${workspaceId} unit=${unitId.toUpperCase()}: ${JSON.stringify(serverTimings)}`
       );
-      if (assets.highlightBaseVariables) this.setReplayNoStoreHeaders(res);
-      else this.setReplayCacheHeaders(res);
+      this.setReplayCacheHeaders(res);
       return assets;
     } catch (error) {
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
@@ -338,13 +336,10 @@ export class WorkspaceCodingReplayController {
       throw new ReplayResourceNotFoundError('REPLAY_PLAYER_NOT_FOUND');
     }
 
-    // findPlayer may substitute a different patch release. Check the actual HTML served.
-    const approved = String(this.configService.get('REPLAY_HIGHLIGHT_PLAYER_SHA256') || '').toLowerCase().split(/[\s,]+/);
-    const enabled = approved.some(Boolean) && approved.includes(createHash('sha256').update(player[0].data).digest('hex'));
     return {
       unitDef,
       player,
-      ...(enabled ? { highlightBaseVariables: bases } : {}),
+      highlightBaseVariables: bases,
       vocs
     };
   }

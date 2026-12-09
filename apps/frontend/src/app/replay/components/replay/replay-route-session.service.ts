@@ -68,7 +68,7 @@ export class ReplayRouteSessionService {
 
   // Commit targets only when the matching response is available. Recreating the iframe clears
   // previous visibility, print state and DOM marks even for players without live config updates.
-  applySelection(assets?: ReplayAssetsPayload): boolean {
+  applySelection(assets?: ReplayAssetsPayload, supportsPlayerHighlights = true): boolean {
     if (assets) this.resolveSources = replayVariableSources(assets);
     const previous = this.targets();
     const changedAnchor = this.appliedAnchor !== this.anchor();
@@ -76,7 +76,8 @@ export class ReplayRouteSessionService {
     this.appliedAnchor = this.anchor();
     this.targets.set(targets);
     const resetLegacy = changedAnchor && (!this.anchor() || !this.page());
-    if (!assets && !previous && !targets && !resetLegacy) return false;
+    const resetPlayerHighlights = supportsPlayerHighlights && (previous || targets);
+    if (!assets && !resetPlayerHighlights && !resetLegacy) return false;
     this.reloadKey.update(value => value + 1);
     return true;
   }

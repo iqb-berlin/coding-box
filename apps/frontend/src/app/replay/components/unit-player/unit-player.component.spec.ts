@@ -139,7 +139,9 @@ describe('UnitPlayerComponent', () => {
     ['7.0', true, ['a'], 'SELECTED_ELEMENTS_ONLY'],
     ['6.3', true, ['a'], 'selected-elements-only'],
     ['7.0', true, [], undefined],
-    ['6.2', true, ['a'], undefined]
+    ['6.2', true, ['a'], undefined],
+    ['6.0', true, ['a'], undefined],
+    ['unknown', true, ['a'], undefined]
   ] as const)('negotiates highlights for %s, reduced %s, targets %j', (version, reduced, targets, mode) => {
     const source = component.hostingIframe()!.nativeElement.contentWindow!;
     const post = jest.spyOn(source, 'postMessage');
@@ -153,7 +155,7 @@ describe('UnitPlayerComponent', () => {
     }));
     const config = post.mock.lastCall![0].playerConfig;
     expect(config.printMode).toBe(mode);
-    if (version === '6.2') {
+    if (['6.0', '6.2', 'unknown'].includes(version)) {
       expect(config.startPage).toBe('legacy');
       expect(config.elementsToHighlight).toBeUndefined();
     } else {

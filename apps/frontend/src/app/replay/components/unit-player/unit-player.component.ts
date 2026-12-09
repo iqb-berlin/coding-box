@@ -54,10 +54,10 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
   readonly pageId = input<string>();
   readonly elementsToHighlight = input<string[]>();
   readonly selectedElementsOnly = input(false);
-  private highlightContract = false;
+  supportsPlayerHighlights = false;
 
   get usesPlayerHighlights(): boolean {
-    return this.highlightContract && this.elementsToHighlight() !== undefined;
+    return this.supportsPlayerHighlights && this.elementsToHighlight() !== undefined;
   }
 
   readonly printMode = input<boolean>(false);
@@ -383,7 +383,7 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
             case 'player':
             case 'vo.FromPlayer.ReadyNotification': {
               this.playerApiVersion = getPlayerApiVersion(msgData);
-              this.highlightContract = supportsHighlightContract(msgData);
+              this.supportsPlayerHighlights = supportsHighlightContract(msgData);
               this.postMessageTarget = m.source as Window;
               this.playerReady.emit();
               this.sendUnitData();

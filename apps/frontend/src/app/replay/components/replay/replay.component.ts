@@ -655,7 +655,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.isLoaded.next(false);
     const result = await this.replayPayload.loadResponse(context, attempt, authToken);
     if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
-    if (this.routeSession.applySelection()) this.checkPageError(null);
+    if (this.routeSession.applySelection(undefined, this.unitPlayerComponent()?.supportsPlayerHighlights)) this.checkPageError(null);
     this.responses.set(result.value.response);
     this.appliedReplayContext.set(context);
     this.setIsLoaded();
@@ -909,7 +909,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
         const page = this.page();
         this.replayPayload.invalidate();
         attempt.startDirectPageNavigation();
-        if (this.routeSession.applySelection()) {
+        if (this.routeSession.applySelection(undefined, this.unitPlayerComponent()?.supportsPlayerHighlights)) {
           this.checkPageError(null);
           return true;
         }

@@ -1,4 +1,3 @@
-import { createHash } from 'crypto';
 import type { Response } from 'express';
 import { execFileSync } from 'child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'fs';
@@ -251,7 +250,7 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
 
     const players = new WorkspacePlayerService(db.getRepository(FileUpload), null!, null!, null!, null!, null!);
     const controller = new WorkspaceCodingReplayController(null!, players, files, null!, {
-      get: () => createHash('sha256').update(player).digest('hex')
+      get: () => undefined
     } as never);
     const open = (id = workspace) => controller.getReplayAssets(id, 'UNIT', { setHeader: jest.fn() } as unknown as Response);
     expect(await open()).toMatchObject({

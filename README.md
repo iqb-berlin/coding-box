@@ -28,7 +28,7 @@ Die Kodierbox übersetzt die Protokollwerte beim Nachrichtenaustausch mit dem Pl
 
 ### Basisvariablen im Replay
 
-Die Übergabe an den Player ist zunächst ausgeschaltet. Für die Prüfung eines konkreten Builds und den späteren Betrieb siehe [Replay mit Basisvariablen](docs/replay-basisvariablen.md). Dort sind Datenquellen, Kompatibilität, reduzierte Ansicht und Grenzen des Austauschs beschrieben.
+Das Replay übergibt Basisvariablen automatisch an Player mit Verona-API 6.x ab 6.3 oder IQB-Player-API 7.x. Bei älteren Playern verwendet die Kodierbox weiterhin Seite und Anker. [Replay mit Basisvariablen](docs/replay-basisvariablen.md)
 
 ## Entwicklung
 
