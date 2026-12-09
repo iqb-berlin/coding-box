@@ -41,6 +41,7 @@ export class UserWorkspacesComponent {
   protected readonly searchQuery = signal('');
   protected readonly needsSearch = signal(false);
   private readonly results = viewChild<ElementRef<HTMLElement>>('results');
+  private readonly list = viewChild<ElementRef<HTMLElement>>('list');
   private readonly searchSlot = viewChild<ElementRef<HTMLElement>>('searchSlot');
 
   protected readonly filteredWorkspaces = computed(() => {
@@ -55,9 +56,10 @@ export class UserWorkspacesComponent {
     afterRenderEffect({
       read: onCleanup => {
         const results = this.results()?.nativeElement;
+        const list = this.list()?.nativeElement;
         const slot = this.searchSlot()?.nativeElement;
         const viewport = results?.closest<HTMLElement>('.app-main');
-        if (!results || !slot || !viewport || this.searchQuery()) return;
+        if (!results || !list || !slot || !viewport || this.searchQuery()) return;
 
         const visualViewport = viewport.ownerDocument.defaultView?.visualViewport;
         const measure = () => {
@@ -65,15 +67,21 @@ export class UserWorkspacesComponent {
           const visibleHeight = visualViewport ?
             Math.min(bounds.bottom, visualViewport.offsetTop + visualViewport.height) - Math.max(bounds.top, visualViewport.offsetTop) :
             bounds.height;
-          // Compare the unfiltered list at scroll origin, without the space occupied by search.
-          const listHeight = results.getBoundingClientRect().bottom - bounds.top + viewport.scrollTop - slot.getBoundingClientRect().height;
-          this.needsSearch.set(listHeight > visibleHeight + 0.5);
+          const box = results.getBoundingClientRect();
+          const top = box.top - bounds.top + viewport.scrollTop;
+          // In very short windows the search field can push the footer down once the list
+          // reaches its minimum height. Only count space the list would actually regain.
+          const searchHeight = slot.getBoundingClientRect().height;
+          const pageOverflow = viewport.scrollHeight - viewport.clientHeight;
+          const listSpace = box.height + Math.max(0, searchHeight - pageOverflow);
+          const available = Math.min(listSpace, visibleHeight - top + searchHeight) - results.clientTop;
+          this.needsSearch.set(list.getBoundingClientRect().height > available + 0.5);
         };
         measure();
         const observer = new ResizeObserver(measure);
         observer.observe(viewport);
         observer.observe(results);
-        if (results.parentElement) observer.observe(results.parentElement);
+        observer.observe(list);
         visualViewport?.addEventListener('resize', measure);
         visualViewport?.addEventListener('scroll', measure);
         onCleanup(() => {

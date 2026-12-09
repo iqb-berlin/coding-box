@@ -58,7 +58,7 @@
       </div>
       <div #results class="workspace-results">
         @if (filteredWorkspaces().length) {
-          <ul class="workspace-list">
+          <ul #list class="workspace-list">
             @for (workspace of filteredWorkspaces(); track workspace.id) {
               <li>
                 <a class="workspace" [routerLink]="['/workspace-admin', workspace.id]">

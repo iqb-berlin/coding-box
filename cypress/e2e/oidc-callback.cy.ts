@@ -42,11 +42,19 @@ describe('Backend OIDC callback', () => {
     cy.viewport(1000, 950);
     cy.get('.workspace-list a').should('have.length', 8);
     cy.get('input[type="search"]').should('not.exist');
-    cy.get('.workspace-list').then(list => {
-      const listBottom = Math.ceil(list[0].getBoundingClientRect().bottom);
-      cy.viewport(1000, listBottom - 5);
+    cy.get('.workspace-results').then(results => {
+      const list = results[0].querySelector('ul')!;
+      const requiredHeight = 950 - results[0].clientHeight + list.offsetHeight;
+      cy.viewport(1000, requiredHeight - 5);
       cy.get('input[type="search"]').should('be.visible');
-      cy.viewport(1000, listBottom + 5);
+      cy.get('.workspace-results').scrollTo('bottom');
+      cy.get('.workspace-results').should($results => {
+        expect($results[0].scrollTop).to.be.greaterThan(0);
+      });
+      cy.get('.app-main').should($main => {
+        expect($main[0].scrollHeight).to.equal($main[0].clientHeight);
+      });
+      cy.viewport(1000, requiredHeight + 5);
       cy.get('input[type="search"]').should('not.exist');
     });
     cy.viewport(1000, 460);
@@ -90,6 +98,25 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.intercept('GET', '**/api/auth-data*', {
       body: { userId: 7, userName: 'OIDC User', isAdmin: true, workspaces: [{ id: 12, name: 'Recovered Workspace' }] }
     }).as('authData');
+  });
+
+  it('fits 23 workspaces, the heading and footer on a large desktop without scrolling', () => {
+    cy.viewport(3012, 1427);
+    cy.intercept('GET', '**/api/auth-data*', {
+      body: {
+        userId: 7, userName: 'OIDC User', isAdmin: true,
+        workspaces: Array.from({ length: 23 }, (_, index) => ({ id: index + 1, name: `Bereich ${index + 1}` }))
+      }
+    });
+    cy.visit('/', { onBeforeLoad(win) {
+      win.localStorage.setItem('auth_token', token(3600));
+      win.localStorage.setItem('refresh_token', 'retained-refresh-token');
+    } });
+    cy.get('.workspace-list a').should('have.length', 23);
+    cy.get('input[type="search"]').should('not.exist');
+    cy.get('.app-main, .workspace-results').should('have.length', 2).each($area => {
+      expect($area[0].scrollHeight).to.equal($area[0].clientHeight);
+    });
   });
 
   it('F03 shows an authorization explanation after a protected view returns HTTP 403', () => {

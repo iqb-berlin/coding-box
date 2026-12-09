@@ -165,7 +165,7 @@ describe('UserWorkspacesComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('ui-text.user-workspaces.login-required');
   });
 
-  it('updates search when the visible viewport changes without resizing the app', () => {
+  it('shows search when the list exceeds the results area or the visible viewport', () => {
     const appViewport = document.createElement('div');
     appViewport.className = 'app-main';
     const host = fixture.nativeElement as HTMLElement;
@@ -181,9 +181,15 @@ describe('UserWorkspacesComponent', () => {
       unobserve(): void {}
       disconnect(): void {}
     };
+    let resultsHeight = 260;
+    let searchHeight = 0;
+    let pageOverflow = 0;
+    Object.defineProperty(appViewport, 'scrollHeight', { get: () => pageOverflow });
     const rect = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function getTestBounds(this: HTMLElement) {
       if (this === appViewport) return new DOMRect(0, 60, 800, 790);
-      if (this.classList.contains('workspace-results')) return new DOMRect(0, 300, 800, 260);
+      if (this.classList.contains('workspace-results')) return new DOMRect(0, 300, 800, resultsHeight);
+      if (this.classList.contains('workspace-search-slot')) return new DOMRect(0, 0, 800, searchHeight);
+      if (this.classList.contains('workspace-list')) return new DOMRect(0, 300, 800, 260);
       return new DOMRect();
     });
     const search = () => host.querySelector('input[type="search"]');
@@ -198,6 +204,23 @@ describe('UserWorkspacesComponent', () => {
       fixture.detectChanges();
       expect(search()).toBeNull();
 
+      resultsHeight = 250;
+      changeViewport('resize');
+      expect(search()).not.toBeNull();
+
+      // Part of the search field pushes the footer outside the viewport.
+      searchHeight = 60;
+      resultsHeight = 220;
+      pageOverflow = 30;
+      changeViewport('resize');
+      expect(search()).not.toBeNull();
+
+      pageOverflow = 0;
+      changeViewport('resize');
+      expect(search()).toBeNull();
+
+      searchHeight = 0;
+      resultsHeight = 260;
       visualViewport.height = 525;
       changeViewport('resize');
       expect(search()).not.toBeNull();

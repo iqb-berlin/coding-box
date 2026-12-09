@@ -70,6 +70,11 @@ h2 {
 }
 
 .workspace-results {
+  flex: 1;
+  // Keep the list's content height out of the parent flex containers' minimum sizes.
+  contain: size;
+  min-block-size: 3rem;
+  overflow-y: auto;
   margin-block-start: 0.75rem;
   border-block-start: 1px solid #dce5e5;
 }
@@ -90,7 +95,7 @@ h2 {
   justify-content: space-between;
   gap: 1rem;
   box-sizing: border-box;
-  min-block-size: 3.125rem;
+  min-block-size: 2.75rem;
   padding: 0.625rem 0.75rem;
   color: #183b43;
   font-weight: 500;
@@ -149,6 +154,16 @@ h2 {
   display: flex;
   flex-wrap: wrap;
   gap: 0.625rem;
+}
+
+@media (max-height: 32rem) {
+  .workspace-panel {
+    padding-block: 0.5rem;
+
+    h2 {
+      margin-block-end: 0.25rem;
+    }
+  }
 }
 
 @media (max-width: 480px) {
