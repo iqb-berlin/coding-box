@@ -12,6 +12,7 @@ import {
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import {
   assertValidRegexSearchPattern,
+  InvalidRegexSearchPatternException,
   toRegexSearchException,
   withRegexSearchStatementTimeout
 } from '../../../utils/regex-search.util';
@@ -31,7 +32,8 @@ import {
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
 import {
-  applyExclusionsToQuery, applyVariableRegexFilter, createGeoGebraValueCondition, excludeAutocoderGeneratedResponses, parseQuotedExactSearchFilter
+  applyExclusionsToQuery, applyVariableRegexFilter, createGeoGebraValueCondition, excludeAutocoderGeneratedResponses,
+  isLiteralVariablePattern, parseQuotedExactSearchFilter
 } from './test-results.util';
 import {
   EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS, ResponseSearchSortBy, ResponseSearchSortDirection
@@ -57,8 +59,10 @@ interface ResponseSearchFilters {
 }
 
 function usesRegexFilter(filters: ResponseSearchFilters): boolean {
-  return filters.regexSearch === true && [
-    filters.variableId,
+  if (!filters.regexSearch) return false;
+  const variable = filters.variableId?.trim();
+  if (variable && !isLiteralVariablePattern(variable)) return true;
+  return [
     filters.unitName,
     filters.bookletName,
     filters.group,
@@ -404,9 +408,8 @@ export class TestResultsSearchService {
       return { data, total };
     } catch (error) {
       const regexError = hasRegexFilter ? toRegexSearchException(error) : null;
-      if (regexError) {
-        throw regexError;
-      }
+      if (regexError) throw regexError;
+      if (error instanceof InvalidRegexSearchPatternException) throw error;
 
       this.logger.error(
         `Failed to search for responses in workspace: ${workspaceId}`,

@@ -39,6 +39,10 @@ Transaktion mit `REPEATABLE READ`. Für diese Transaktion gilt
 `max_parallel_workers_per_gather = 0`. Bei großen Antworttabellen sortiert
 PostgreSQL nur die IDs und liest die Daten anschließend portionsweise.
 Ein Arbeitsbereichsexport hält zusätzlich eine Verbindung für die Löschsperre.
+Der Prozess, der `database-export` verarbeitet, prüft beim Start und alle fünf
+Minuten, ob SQLite-Dateien von Arbeitsbereichen abgelaufen sind. Die Bereinigung
+läuft auch dann, wenn nur diese Warteschlange aktiviert ist. Dateien aktiver
+Aufträge bleiben erhalten.
 Andere Datenexporte und weitere Worker können gleichzeitig arbeiten. Die
 gemeinsame Datenbank und der Datenträger bleiben mögliche Engpässe.
 

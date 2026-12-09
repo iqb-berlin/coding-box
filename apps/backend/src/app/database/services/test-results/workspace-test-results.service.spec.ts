@@ -1123,6 +1123,35 @@ describe('WorkspaceTestResultsService', () => {
       }
     );
 
+    it.each([
+      { variableId: '  VAR_01  ', condition: 'strpos(response.variableid', timeout: false },
+      { variableId: '^VAR_01$', condition: 'response.variableid ~', timeout: true },
+      {
+        variableId: 'VAR_01', unitName: '^UNIT', condition: 'strpos(response.variableid', timeout: true
+      }
+    ])('selects SQL and timeout together for $variableId (timeout: $timeout)', async ({
+      variableId, unitName, condition, timeout
+    }) => {
+      const qb = mockQueryBuilder();
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([{ total: '0' }]);
+
+      await service.searchResponses(23, {
+        codedStatus: '5', regexSearch: true, variableId, unitName
+      });
+
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining(condition), { variableIdRegex: variableId.trim() });
+      const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
+      if (timeout) expect(runner.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
+      else expect(runner.query).not.toHaveBeenCalled();
+    });
+
+    it('retains the invalid-pattern response for an oversized literal variable ID', async () => {
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      await expect(service.searchResponses(23, { variableId: 'x'.repeat(257), regexSearch: true }))
+        .rejects.toMatchObject({ response: { statusCode: 400, code: 'INVALID_REGEX', field: 'variableId' } });
+    });
+
     it.each(['variableId', 'unitName', 'bookletName', 'group', 'code', 'personLogin'])(
       'keeps the timeout and regex error for a pattern in %s', async field => {
         const qb = mockQueryBuilder();
