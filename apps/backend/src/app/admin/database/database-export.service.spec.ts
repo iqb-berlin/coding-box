@@ -96,6 +96,7 @@ describe('DatabaseExportService', () => {
       expect(written).toBe(true);
       expect(transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
       expect(query).toHaveBeenCalledWith('SET TRANSACTION READ ONLY');
+      expect(query).toHaveBeenCalledWith('SET LOCAL max_parallel_workers_per_gather = 0');
       expect(progress).not.toHaveBeenCalledWith(100, expect.anything());
       expect(existsSync(output)).toBe(false);
     });
