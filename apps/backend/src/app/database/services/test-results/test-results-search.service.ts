@@ -56,6 +56,17 @@ interface ResponseSearchFilters {
   regexSearch?: boolean;
 }
 
+function usesRegexFilter(filters: ResponseSearchFilters): boolean {
+  return filters.regexSearch === true && [
+    filters.variableId,
+    filters.unitName,
+    filters.bookletName,
+    filters.group,
+    filters.code,
+    filters.personLogin
+  ].some(pattern => pattern?.trim());
+}
+
 interface ResponseStatusFilter {
   value: number | null;
   grouped: boolean;
@@ -203,8 +214,8 @@ export class TestResultsSearchService {
 
     const page = options.page || 1;
     const limit = options.limit || 10;
-    const skip = (page - 1) * limit;
     const version = this.normalizeCodingVersion(searchParams.version);
+    const hasRegexFilter = usesRegexFilter(searchParams);
 
     this.logger.log(`Searching for responses in workspace ${workspaceId}`);
 
@@ -369,20 +380,20 @@ export class TestResultsSearchService {
         this.applyResponseSearchSorting(query, version, searchParams.geogebra === true, options.sortBy, options.sortDirection);
         if (total === 0) return { total, entities: [], raw: [] };
 
-        query.offset(skip).limit(limit);
+        query.offset((page - 1) * limit).limit(limit);
         // Keep the computed alias distinct from the mapped status_v1 column in TypeORM.
         query.addSelect(`(${getEffectiveCodingStatusExpression(version)})`, EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS);
         return { total, ...await query.getRawAndEntities() };
       };
 
-      const { total, entities, raw } = await this.readResponseSearchPage(readPage, searchParams.regexSearch, boundIdScan);
+      const { total, entities, raw } = await this.readResponseSearchPage(readPage, hasRegexFilter, boundIdScan);
       this.logger.log(
         `Found ${total} responses matching the criteria in workspace: ${workspaceId}, returning ${entities.length} for page ${page}`
       );
       const data = await this.mapResponseSearchRows(workspaceId, version, entities, raw);
       return { data, total };
     } catch (error) {
-      const regexError = searchParams.regexSearch ? toRegexSearchException(error) : null;
+      const regexError = hasRegexFilter ? toRegexSearchException(error) : null;
       if (regexError) {
         throw regexError;
       }
@@ -398,10 +409,10 @@ export class TestResultsSearchService {
   }
 
   private readResponseSearchPage<T>(
-    readPage: (queryRunner?: QueryRunner) => Promise<T>, regexSearch: boolean | undefined, boundIdScan: boolean
+    readPage: (queryRunner?: QueryRunner) => Promise<T>, hasRegexFilter: boolean, boundIdScan: boolean
   ): Promise<T> {
     // The ID bound is valid only if count and page see the same committed rows.
-    if (regexSearch) {
+    if (hasRegexFilter) {
       return withRegexSearchStatementTimeout(this.connection, readPage, undefined, boundIdScan ? 'REPEATABLE READ' : undefined);
     }
     if (boundIdScan) {
