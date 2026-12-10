@@ -1935,7 +1935,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingIncompleteVariables(): void;
       loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(): void;
-      loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const statistics = fixture.debugElement.injector.get(ManualCodingStatisticsFacade);
@@ -1958,7 +1957,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCodingFreshness')
       .mockImplementation();
     const loadResponseAnalysisSpy = jest
-      .spyOn(componentInternals, 'loadResponseAnalysis')
+      .spyOn(analysisFacade(), 'loadResponseAnalysis')
       .mockImplementation();
 
     componentInternals.loadManualTabData('planning');
@@ -1989,7 +1988,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingFreshness(
         options?: { force?: boolean; invalidateCache?: boolean }
       ): void;
-      loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     setStatisticLoading('isLoadingCodingProgress', true);
@@ -2008,7 +2006,7 @@ describe('CodingManagementManualComponent', () => {
     const loadCodingFreshnessSpy = jest
       .spyOn(componentInternals, 'loadCodingFreshness')
       .mockImplementation();
-    jest.spyOn(componentInternals, 'loadResponseAnalysis')
+    jest.spyOn(analysisFacade(), 'loadResponseAnalysis')
       .mockImplementation();
 
     planningFacade().loadPlanningDataBundle(true);
@@ -2182,7 +2180,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingIncompleteVariables(): void;
       loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(): void;
-      loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const variableCoverageSpy = jest
@@ -2204,7 +2201,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCodingFreshness')
       .mockImplementation();
     const loadResponseAnalysisSpy = jest
-      .spyOn(componentInternals, 'loadResponseAnalysis')
+      .spyOn(analysisFacade(), 'loadResponseAnalysis')
       .mockImplementation();
 
     componentInternals.loadManualTabData('planning');
@@ -2231,7 +2228,6 @@ describe('CodingManagementManualComponent', () => {
       loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
       loadJobDefinitionsForExport(): void;
-      loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const statistics = fixture.debugElement.injector.get(ManualCodingStatisticsFacade);
@@ -2257,7 +2253,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadJobDefinitionsForExport')
       .mockImplementation();
     jest
-      .spyOn(componentInternals, 'loadResponseAnalysis')
+      .spyOn(analysisFacade(), 'loadResponseAnalysis')
       .mockImplementation();
 
     component.refreshManualCodingPlanning();

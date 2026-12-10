@@ -395,7 +395,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       else this.refreshAggregationDependentViews(request.includeResponseAnalysis);
     });
     this.planningData.freshnessRefreshRequested$.pipe(takeUntil(this.destroy$)).subscribe(options => this.loadCodingFreshness(options));
-    this.planningData.analysisRequested$.pipe(takeUntil(this.destroy$)).subscribe(() => this.loadResponseAnalysisForPlanningIfNeeded());
     this.planningData.restored$.pipe(takeUntil(this.destroy$)).subscribe(() => {
       this.loadedManualTabData.planning = true;
       this.focusManualFreshnessTargetIfReady();
@@ -904,30 +903,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly isResponseAnalysisOutdated = this.summary.isResponseAnalysisOutdated;
 
   readonly hasResponseAnalysisRestScopeDifference = this.summary.hasResponseAnalysisRestScopeDifference;
-
-  private shouldLoadResponseAnalysisForPlanning(): boolean {
-    const responseAnalysisSnapshot = this.responseAnalysis();
-
-    if (!responseAnalysisSnapshot) {
-      return true;
-    }
-
-    if (responseAnalysisSnapshot.isCalculating) {
-      return true;
-    }
-
-    if ((responseAnalysisSnapshot.aggregationSummary?.rawCases ?? 0) === 0) {
-      return true;
-    }
-
-    return this.isResponseAnalysisOutdated();
-  }
-
-  private loadResponseAnalysisForPlanningIfNeeded(): void {
-    if (!this.isLoadingResponseAnalysis() && this.shouldLoadResponseAnalysisForPlanning()) {
-      this.loadResponseAnalysis();
-    }
-  }
 
   scrollToSection(sectionId: string): void {
     this.document.getElementById(sectionId)?.scrollIntoView({
