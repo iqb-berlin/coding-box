@@ -10,6 +10,7 @@ import { CodingJobOperationsService } from '../coding/coding-job-operations.serv
 import { CodebookGenerationService } from '../coding/codebook-generation.service';
 import { CodingResponseQueryService } from '../coding/coding-response-query.service';
 import { CodingStatisticsService } from '../coding/coding-statistics.service';
+import type { AggregatedExportOptions } from '../coding/coding-export.types';
 import { CodingExportService } from '../coding/coding-export.service';
 import { VariableAnalysisReplayService } from '../test-results/variable-analysis-replay.service';
 import { WorkspaceTestResultsService } from '../test-results/workspace-test-results.service';
@@ -517,14 +518,8 @@ export class WorkspaceCodingService {
     );
   }
 
-  async exportCodingResultsAggregated(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false
-  ): Promise<Buffer> {
-    return this.codingExportService.exportCodingResultsAggregated(
-      workspaceId,
-      outputCommentsInsteadOfCodes
-    );
+  async exportCodingResultsAggregated(options: AggregatedExportOptions): Promise<Buffer> {
+    return this.codingExportService.exportCodingResultsAggregated(options);
   }
 
   async exportCodingResultsByVariable(

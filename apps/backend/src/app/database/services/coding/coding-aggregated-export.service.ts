@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Request } from 'express';
 import {
   calculateModalValue, getCurrentCoding, getCurrentManualCoding, getModalTieLabel, mapCodeForExport
 } from '../../../utils/coding-utils';
@@ -10,7 +9,7 @@ import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
-import { AggregatedMostFrequentVariableData } from './coding-export.types';
+import { AggregatedExportOptions, AggregatedMostFrequentVariableData } from './coding-export.types';
 import {
   createStreamingWorkbookTarget, getStreamingWorkbookBuffer, getCurrentCodingTuplePresenceCondition, getCurrentAutocodingCandidateCondition
 } from './coding-export.util';
@@ -37,94 +36,43 @@ export class CodingAggregatedExportService {
     private readonly columns: CodingAggregatedColumnsExportService
   ) {}
 
-  async exportCodingResultsAggregated(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    doubleCodingMethod: 'new-row-per-variable' | 'new-column-per-coder' | 'most-frequent' = 'most-frequent',
-    includeComments = false,
-    includeModalValue = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false,
-    outputFilePath?: string
-  ): Promise<Buffer> {
+  async exportCodingResultsAggregated(options: AggregatedExportOptions): Promise<Buffer> {
+    const {
+      workspaceId, doubleCodingMethod = 'most-frequent', outputCommentsInsteadOfCodes,
+      includeReplayUrl, anonymizeCoders, excludeAutoCoded, includeModalValue,
+      authToken = '', req, serverUrl, checkCancellation, outputFilePath
+    } = options;
     this.logger.log(`Exporting aggregated coding results for workspace ${workspaceId} with method: ${doubleCodingMethod}${outputCommentsInsteadOfCodes ? ' with comments instead of codes' : ''}${includeReplayUrl ? ' with replay URLs' : ''}${anonymizeCoders ? ' with anonymized coders' : ''}${excludeAutoCoded ? ' (manual coding only)' : ' (including auto-coded)'}`);
 
     this.replay.clearPageMapsCache();
-    const {
-      jobDefinitionIds: normalizedJobDefinitionIds,
-      coderTrainingIds: normalizedCoderTrainingIds,
-      coderIds: normalizedCoderIds
-    } = this.query.normalizeJobFilters(
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds
-    );
-
+    const filters = this.query.normalizeJobFilters(options.jobDefinitionIds, options.coderTrainingIds, options.coderIds);
+    const layoutOptions = { ...options, ...filters };
     if (doubleCodingMethod === 'new-row-per-variable') {
-      return this.rows.exportAggregatedNewRowPerVariable(
-        workspaceId,
-        outputCommentsInsteadOfCodes,
-        includeReplayUrl,
-        anonymizeCoders,
-        usePseudoCoders,
-        includeComments,
-        includeModalValue,
-        authToken,
-        req,
-        excludeAutoCoded,
-        checkCancellation,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds,
-        serverUrl,
-        includeResponseValues,
-        outputFilePath
-      );
-    } if (doubleCodingMethod === 'new-column-per-coder') {
-      return this.columns.exportAggregatedNewColumnPerCoder(
-        workspaceId,
-        outputCommentsInsteadOfCodes,
-        anonymizeCoders,
-        usePseudoCoders,
-        includeComments,
-        includeModalValue,
-        excludeAutoCoded,
-        checkCancellation,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds,
-        outputFilePath
-      );
+      return this.rows.exportAggregatedNewRowPerVariable(layoutOptions);
+    }
+    if (doubleCodingMethod === 'new-column-per-coder') {
+      return this.columns.exportAggregatedNewColumnPerCoder(layoutOptions);
     }
 
+    const { jobDefinitionIds, coderTrainingIds, coderIds } = filters;
     this.logger.log(`Exporting aggregated results with most-frequent method for workspace ${workspaceId}`);
     if (checkCancellation) await checkCancellation();
 
     const isExcluded = await this.query.getExclusionChecker(workspaceId);
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
     const hasScopedJobFilters = !!(
-      normalizedJobDefinitionIds.length ||
-      normalizedCoderTrainingIds.length ||
-      normalizedCoderIds.length
+      jobDefinitionIds.length ||
+      coderTrainingIds.length ||
+      coderIds.length
     );
 
     let manualCodingVariableSet: Set<string> | null = null;
     if (excludeAutoCoded) {
       manualCodingVariableSet = await this.query.getManualCodingVariableSet(
         workspaceId,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds
+        jobDefinitionIds,
+        coderTrainingIds,
+        coderIds
       );
     }
 
@@ -141,12 +89,12 @@ export class CodingAggregatedExportService {
 
     this.query.applyJobFilters(
       variableRecordsQuery,
-      normalizedJobDefinitionIds,
-      normalizedCoderTrainingIds,
-      normalizedCoderIds,
+      jobDefinitionIds,
+      coderTrainingIds,
+      coderIds,
       'cju'
     );
-    if (normalizedCoderTrainingIds.length === 0) {
+    if (coderTrainingIds.length === 0) {
       variableRecordsQuery.andWhere('cj.training_id IS NULL');
     }
 
@@ -208,17 +156,17 @@ export class CodingAggregatedExportService {
       .addSelect('MAX(bookletinfo.name)', 'bookletName')
       .where('person.workspace_id = :workspaceId', { workspaceId });
 
-    if (normalizedJobDefinitionIds.length || normalizedCoderTrainingIds.length || normalizedCoderIds.length) {
+    if (jobDefinitionIds.length || coderTrainingIds.length || coderIds.length) {
       personResultsQuery.innerJoin('coding_job_unit', 'cju', 'cju.response_id = resp.id')
         .innerJoin('cju.coding_job', 'cj');
       this.query.applyJobFilters(
         personResultsQuery,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds,
+        jobDefinitionIds,
+        coderTrainingIds,
+        coderIds,
         'cju'
       );
-      if (normalizedCoderTrainingIds.length === 0) {
+      if (coderTrainingIds.length === 0) {
         personResultsQuery.andWhere('cj.training_id IS NULL');
       }
     }
@@ -302,17 +250,17 @@ export class CodingAggregatedExportService {
 
       this.query.applyJobFilters(
         manualCodingQuery,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds,
+        jobDefinitionIds,
+        coderTrainingIds,
+        coderIds,
         'cju'
       );
-      if (normalizedCoderTrainingIds.length === 0) {
+      if (coderTrainingIds.length === 0) {
         manualCodingQuery.andWhere('cj.training_id IS NULL');
       }
 
       const manualCoding = await manualCodingQuery.getRawMany();
-      if (normalizedCoderTrainingIds.length > 0 && manualCoding.length > 0) {
+      if (coderTrainingIds.length > 0 && manualCoding.length > 0) {
         const responseIds = Array.from(new Set(
           manualCoding
             .map(row => parseInt(row.responseId, 10))
@@ -321,7 +269,7 @@ export class CodingAggregatedExportService {
 
         const discussionResultMap = await this.query.getTrainingDiscussionResultsMap(
           workspaceId,
-          normalizedCoderTrainingIds,
+          coderTrainingIds,
           responseIds
         );
         manualCoding.push(...buildTrainingManagerExportRows(manualCoding, discussionResultMap));
@@ -457,47 +405,5 @@ export class CodingAggregatedExportService {
 
     await workbook.commit();
     return getStreamingWorkbookBuffer(chunks, outputFilePath);
-  }
-
-  async exportCodingResultsAggregatedToFile(
-    filePath: string,
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    doubleCodingMethod: 'new-row-per-variable' | 'new-column-per-coder' | 'most-frequent' = 'most-frequent',
-    includeComments = false,
-    includeModalValue = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false
-  ): Promise<void> {
-    await this.exportCodingResultsAggregated(
-      workspaceId,
-      outputCommentsInsteadOfCodes,
-      includeReplayUrl,
-      anonymizeCoders,
-      usePseudoCoders,
-      doubleCodingMethod,
-      includeComments,
-      includeModalValue,
-      authToken,
-      req,
-      excludeAutoCoded,
-      checkCancellation,
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds,
-      serverUrl,
-      includeResponseValues,
-      filePath
-    );
   }
 }

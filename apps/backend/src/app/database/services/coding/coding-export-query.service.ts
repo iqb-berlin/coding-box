@@ -12,7 +12,7 @@ import User from '../../entities/user.entity';
 import { applyResolvedExclusionsToQuery, isExcludedByResolvedExclusions, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { createManualCodingVariablePairKeySet, createManualCodingVariableReferences, ManualCodingVariableReference } from '../../utils/manual-coding-candidate.util';
 import { applyNonCodingIssueReviewJobFilter } from './coding-job-type.util';
-import { ByVariableCombination, TrainingDiscussionExportResult } from './coding-export.types';
+import { AggregatedExportOptions, ByVariableCombination, TrainingDiscussionExportResult } from './coding-export.types';
 
 @Injectable()
 export class CodingExportQueryService {
@@ -272,17 +272,11 @@ export class CodingExportQueryService {
   }
 
   async getAggregatedExportCoders(
-    workspaceId: number,
-    options: {
-      jobDefinitionIds?: number[];
-      coderTrainingIds?: number[];
-      coderIds?: number[];
-      anonymizeCoders: boolean;
-      usePseudoCoders: boolean;
-    }
+    options: Pick<AggregatedExportOptions, 'workspaceId' | 'jobDefinitionIds' | 'coderTrainingIds' |
+    'coderIds' | 'anonymizeCoders' | 'usePseudoCoders'>
   ): Promise<{ allCoderNames: string[]; coderMapping: Map<string, string> }> {
     const {
-      jobDefinitionIds, coderTrainingIds, coderIds, anonymizeCoders, usePseudoCoders
+      workspaceId, jobDefinitionIds, coderTrainingIds, coderIds, anonymizeCoders, usePseudoCoders
     } = options;
     const coderRecordsQuery = this.codingJobRepository.createQueryBuilder('cj')
       .innerJoin('cj.codingJobCoders', 'cjc')

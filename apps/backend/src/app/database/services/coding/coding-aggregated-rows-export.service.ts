@@ -1,10 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Request } from 'express';
 import {
   calculateModalValue, formatModalCandidates, getCurrentCoding, getCurrentManualCoding, getModalTieLabel, mapCodeForExport
 } from '../../../utils/coding-utils';
+import type { AggregatedExportOptions } from './coding-export.types';
 import { buildTrainingManagerExportRows } from './training-discussion-export-rows';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
@@ -32,25 +32,12 @@ export class CodingAggregatedRowsExportService {
     private readonly replay: CodingExportReplayService
   ) {}
 
-  async exportAggregatedNewRowPerVariable(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes: boolean,
-    includeReplayUrl: boolean,
-    anonymizeCoders: boolean,
-    usePseudoCoders: boolean,
-    includeComments: boolean,
-    includeModalValue: boolean,
-    authToken: string,
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false,
-    outputFilePath?: string
-  ): Promise<Buffer> {
+  async exportAggregatedNewRowPerVariable(options: AggregatedExportOptions): Promise<Buffer> {
+    const {
+      workspaceId, outputCommentsInsteadOfCodes, includeReplayUrl, anonymizeCoders,
+      includeComments, includeModalValue, authToken = '', req, excludeAutoCoded,
+      checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, includeResponseValues, outputFilePath
+    } = options;
     this.logger.log(`Exporting aggregated results with new-row-per-variable method for workspace ${workspaceId}`);
     if (checkCancellation) await checkCancellation();
 
@@ -134,9 +121,7 @@ export class CodingAggregatedRowsExportService {
 
     const sortedVariables = Array.from(variableSet).sort();
 
-    const { allCoderNames, coderMapping } = await this.query.getAggregatedExportCoders(workspaceId, {
-      jobDefinitionIds, coderTrainingIds, coderIds, anonymizeCoders, usePseudoCoders
-    });
+    const { allCoderNames, coderMapping } = await this.query.getAggregatedExportCoders(options);
 
     // 3. Get all persons
     const personResultsQuery = this.responseRepository.createQueryBuilder('resp')
