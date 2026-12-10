@@ -24,7 +24,7 @@ import {
   createReplayAuthTokenError,
   ExportJobService
 } from '../../../shared/services/file/export-job.service';
-import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
+import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { CoderService } from '../../services/coder.service';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
 import { DoubleCodedReviewApiService } from '../../services/double-coded-review-api.service';
@@ -37,6 +37,7 @@ import { ManualCodingCompletionFacade } from './manual-coding-completion.facade'
 import { CodingManagementManualComponent } from './coding-management-manual.component';
 import { ManualCodingAggregationFacade } from './manual-coding-aggregation.facade';
 import { ManualCodingExportScopeFacade } from './manual-coding-export-scope.facade';
+import { ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
 import { ManualCodingPlanningFacade } from './manual-coding-planning.facade';
 import { ManualCodingSettingsFacade } from './manual-coding-settings.facade';
 import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade';
@@ -163,6 +164,7 @@ describe('CodingManagementManualComponent', () => {
           provide: Router,
           useValue: { navigate: jest.fn() }
         },
+        { provide: WorkspaceSettingsService, useValue: { getAutoRefreshManualCodingJobs: jest.fn().mockReturnValue(of(true)) } },
         provideHttpClient(),
         provideHttpClientTesting()
       ],
@@ -1919,9 +1921,8 @@ describe('CodingManagementManualComponent', () => {
 
   it('should load bundled planning data once when planning is first opened', () => {
     component.selectedManualTabIndex.set(1);
-    component.autoRefreshManualCodingJobs.set(true);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
     const componentInternals = component as unknown as {
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       hasLoadedPlanningDataBundle: boolean;
       appService: { selectedWorkspaceId: number };
       testPersonCodingService: {
@@ -1937,7 +1938,6 @@ describe('CodingManagementManualComponent', () => {
       loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     const statistics = fixture.debugElement.injector.get(ManualCodingStatisticsFacade);
     const variableCoverageSpy = jest
       .spyOn(statistics, 'loadVariableCoverageOverview')
@@ -2083,7 +2083,6 @@ describe('CodingManagementManualComponent', () => {
 
   it.each(['preparation', 'planning'] as const)('restores planning data without requests when opening %s', tab => {
     const componentInternals = component as unknown as {
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       hasLoadedPlanningDataBundle: boolean;
       appService: { selectedWorkspaceId: number };
       testPersonCodingService: {
@@ -2098,7 +2097,6 @@ describe('CodingManagementManualComponent', () => {
       loadManualTabData(tab: 'preparation' | 'planning'): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     planningFacade().resetPlanningDataBundleState();
     const responseAnalysis = {
       emptyResponses: { total: 0, totalUncoded: 0, items: [] },
@@ -2148,10 +2146,9 @@ describe('CodingManagementManualComponent', () => {
     fixture = TestBed.createComponent(CodingManagementManualComponent);
     component = fixture.componentInstance;
     component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf(tab));
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const restoredComponentInternals = component as unknown as typeof componentInternals;
     restoredComponentInternals.appService.selectedWorkspaceId = 5;
-    restoredComponentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     const loadBundle = jest.spyOn(planningFacade(), 'loadPlanningDataBundle');
     const loadAnalysis = jest.spyOn(analysisFacade(), 'loadResponseAnalysis');
 
@@ -2175,9 +2172,8 @@ describe('CodingManagementManualComponent', () => {
   });
 
   it('should skip automatic planning metrics when auto-refresh is disabled', () => {
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       appService: { selectedWorkspaceId: number };
       loadManualTabData(tab: 'planning'): void;
       loadVariableCoverageOverview(): void;
@@ -2189,7 +2185,6 @@ describe('CodingManagementManualComponent', () => {
       loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     const variableCoverageSpy = jest
       .spyOn(componentInternals, 'loadVariableCoverageOverview')
       .mockImplementation();
@@ -2226,9 +2221,8 @@ describe('CodingManagementManualComponent', () => {
 
   it('should load planning metrics through the manual refresh when auto-refresh is disabled', () => {
     component.selectedManualTabIndex.set(1);
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       appService: { selectedWorkspaceId: number };
       loadVariableCoverageOverview(): void;
       loadCaseCoverageOverview(): void;
@@ -2240,7 +2234,6 @@ describe('CodingManagementManualComponent', () => {
       loadResponseAnalysis(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     const statistics = fixture.debugElement.injector.get(ManualCodingStatisticsFacade);
     const variableCoverageSpy = jest
       .spyOn(statistics, 'loadVariableCoverageOverview')
@@ -2282,9 +2275,7 @@ describe('CodingManagementManualComponent', () => {
   });
 
   it('should not refresh after auto coding completes before auto-refresh setting is loaded', () => {
-    component.autoRefreshManualCodingJobs.set(true);
     const componentInternals = component as unknown as {
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       hasLoadedPlanningDataBundle: boolean;
       testPersonCodingService: {
         notifyAutoCodingCompleted(jobId?: string): void;
@@ -2295,7 +2286,7 @@ describe('CodingManagementManualComponent', () => {
       refreshCodingJobsAfterDataChange(scope: string): void;
       loadJobDefinitionsForExport(): void;
     };
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = false;
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(null);
     planningFacade().markPlanningDataAvailable();
     const refreshAllStatisticsSpy = jest
       .spyOn(componentInternals, 'refreshAllStatistics')
@@ -2325,9 +2316,8 @@ describe('CodingManagementManualComponent', () => {
 
   it('should not reload planning job definitions after auto coding completes in planning', () => {
     component.selectedManualTabIndex.set(1);
-    component.autoRefreshManualCodingJobs.set(true);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
     const componentInternals = component as unknown as {
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       appService: { selectedWorkspaceId: number };
       testPersonCodingService: {
         notifyAutoCodingCompleted(jobId?: string): void;
@@ -2344,7 +2334,6 @@ describe('CodingManagementManualComponent', () => {
     } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
     componentInternals.appService.selectedWorkspaceId = 5;
     setCompletePlanningState();
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     expect(component.shouldShowPlanningOverview()).toBe(true);
     const refreshAllStatisticsSpy = jest
       .spyOn(componentInternals, 'refreshAllStatistics')
@@ -2380,9 +2369,6 @@ describe('CodingManagementManualComponent', () => {
     const isolatedComponent = isolatedFixture.componentInstance;
     const componentInternals = isolatedComponent as unknown as {
       appService: { selectedWorkspaceId: number };
-      workspaceSettingsService: {
-        getAutoRefreshManualCodingJobs: (workspaceId: number) => Observable<boolean>;
-      };
       loadCodersForExport(): void;
       loadJobDefinitionsForExport(): void;
       loadInitialManualCodingState(): void;
@@ -2391,7 +2377,7 @@ describe('CodingManagementManualComponent', () => {
     };
     const previousWorkspaceId = componentInternals.appService.selectedWorkspaceId;
     const getSettingSpy = jest
-      .spyOn(componentInternals.workspaceSettingsService, 'getAutoRefreshManualCodingJobs')
+      .spyOn(TestBed.inject(WorkspaceSettingsService), 'getAutoRefreshManualCodingJobs')
       .mockReturnValue(manualRefreshSetting$.asObservable());
     jest.spyOn(componentInternals, 'loadCodersForExport').mockImplementation();
     jest.spyOn(componentInternals, 'loadJobDefinitionsForExport').mockImplementation();
@@ -2425,9 +2411,6 @@ describe('CodingManagementManualComponent', () => {
     const isolatedComponent = isolatedFixture.componentInstance;
     const componentInternals = isolatedComponent as unknown as {
       appService: { selectedWorkspaceId: number };
-      workspaceSettingsService: {
-        getAutoRefreshManualCodingJobs: (workspaceId: number) => Observable<boolean>;
-      };
       loadCodersForExport(): void;
       loadJobDefinitionsForExport(): void;
       loadInitialManualCodingState(): void;
@@ -2436,7 +2419,7 @@ describe('CodingManagementManualComponent', () => {
     };
     const previousWorkspaceId = componentInternals.appService.selectedWorkspaceId;
     const getSettingSpy = jest
-      .spyOn(componentInternals.workspaceSettingsService, 'getAutoRefreshManualCodingJobs')
+      .spyOn(TestBed.inject(WorkspaceSettingsService), 'getAutoRefreshManualCodingJobs')
       .mockReturnValue(manualRefreshSetting$.asObservable());
     jest.spyOn(componentInternals, 'loadCodersForExport').mockImplementation();
     jest.spyOn(componentInternals, 'loadJobDefinitionsForExport').mockImplementation();
@@ -2454,12 +2437,34 @@ describe('CodingManagementManualComponent', () => {
 
       expect(getSettingSpy).toHaveBeenCalledWith(5);
       expect(loadCodingFreshnessSpy).not.toHaveBeenCalled();
-      expect(isolatedComponent.autoRefreshManualCodingJobs()).toBe(false);
+      expect(isolatedFixture.debugElement.injector.get(ManualCodingSettingsFacade).autoRefreshSetting()).toBe(false);
     } finally {
       isolatedFixture.destroy();
       componentInternals.appService.selectedWorkspaceId = previousWorkspaceId;
       getSettingSpy.mockRestore();
     }
+  });
+
+  it('loads the last requested tab after the setting settles and ignores obsolete workspace replies', () => {
+    const app = TestBed.inject(AppService);
+    const old = new Subject<boolean>();
+    const current = new Subject<boolean>();
+    const setting = jest.spyOn(TestBed.inject(WorkspaceSettingsService), 'getAutoRefreshManualCodingJobs')
+      .mockReturnValueOnce(old).mockReturnValueOnce(of(false)).mockReturnValueOnce(current);
+    app.selectedWorkspaceId = 5;
+    app.selectedWorkspaceId = 6;
+    app.selectedWorkspaceId = 5;
+    const loadJobs = jest.spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reloadPendingForTab')
+      .mockImplementation();
+    component.goToManualTab('execution');
+    component.goToManualTab('training');
+    old.next(false);
+    expect(settingsFacade().autoRefreshSetting()).toBeNull();
+    expect(loadJobs).not.toHaveBeenCalled();
+    current.error(new Error('setting unavailable'));
+    expect(settingsFacade().autoRefreshSetting()).toBe(true);
+    expect(loadJobs.mock.calls).toEqual([['training']]);
+    expect(setting.mock.calls.slice(-3)).toEqual([[5], [6], [5]]);
   });
 
   it('should ignore duplicate tab change events for the active manual tab', () => {
@@ -2565,17 +2570,15 @@ describe('CodingManagementManualComponent', () => {
 
   it('should still reveal execution data when a background guard suppresses status checks', () => {
     component.selectedManualTabIndex.set(3);
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
       reloadCodingJobsList(reloadScope?: string): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     TestBed.inject(CodingBackgroundJobsService).setJobRunning(5, 'freshness-coding', true);
     const codingProgressSpy = jest
       .spyOn(componentInternals, 'loadCodingProgressOverview')
@@ -2605,14 +2608,12 @@ describe('CodingManagementManualComponent', () => {
 
   it('should still reveal training data when a background guard suppresses status checks', () => {
     component.selectedManualTabIndex.set(2);
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       reloadCodingJobsList(reloadScope?: string): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     TestBed.inject(CodingBackgroundJobsService).setJobRunning(5, 'freshness-coding', true);
     const reloadCodingJobsListSpy = jest
       .spyOn(componentInternals, 'reloadCodingJobsList')
@@ -2627,14 +2628,12 @@ describe('CodingManagementManualComponent', () => {
 
   it('should show a manual load hint for preparation data', () => {
     component.selectedManualTabIndex.set(0);
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      hasLoadedManualCodingJobRefreshSetting: boolean;
       loadedManualTabData: Record<string, boolean>;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
     componentInternals.loadedManualTabData.preparation = false;
 
     expect(component.shouldShowManualTabLoadHint('preparation')).toBe(true);
@@ -2785,7 +2784,7 @@ describe('CodingManagementManualComponent', () => {
 
   it('should not refresh manual workflow tabs on focus when auto-refresh is disabled', () => {
     component.selectedManualTabIndex.set(1);
-    component.autoRefreshManualCodingJobs.set(false);
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
       loadManualTabData(tab: 'planning', options?: { reloadCodingJobs?: boolean }): void;
       loadCodingFreshness(): void;

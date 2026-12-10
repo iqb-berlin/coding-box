@@ -26,7 +26,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  Subject, takeUntil, timer
+  Subject, map, startWith, switchMap, takeUntil, tap, timer
 } from 'rxjs';
 import { completionReadinessTitle } from './manual-completion-readiness';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -82,10 +82,7 @@ import {
 } from '../../services/coding-job-backend.service';
 import { MissingsProfileService } from '../../services/missings-profile.service';
 
-import {
-  ResponseMatchingFlag,
-  WorkspaceSettingsService
-} from '../../../shared/services/workspace/workspace-settings.service';
+import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
 import {
   ValidationProgress,
   ValidationStateService
@@ -195,7 +192,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private sessionRecoveryService = inject(SessionRecoveryService);
   private snackBar = inject(MatSnackBar);
   private validationStateService = inject(ValidationStateService);
-  private workspaceSettingsService = inject(WorkspaceSettingsService);
   private userBackendService = inject(UserBackendService);
   private translateService = inject(TranslateService);
   private dialog = inject(MatDialog);
@@ -206,8 +202,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   protected readonly validationProgress = signal<ValidationProgress | null>(null);
   private readonly validationIsLoading = signal(false);
   protected readonly isLoading = computed(() => this.validationIsLoading() || this.importFacade.isImporting());
-  readonly autoRefreshManualCodingJobs = signal(true);
-  private hasLoadedManualCodingJobRefreshSetting = false;
   readonly canApplyManualCodingResults = signal(false);
   readonly canManageManualCodingJobs = signal(false);
   readonly selectedManualTabIndex = signal(0);
@@ -381,8 +375,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   constructor() {
     this.refreshWorkflow.connect({
       activeTab: () => this.activeManualTab,
-      hasLoadedRefreshSetting: () => this.hasLoadedManualCodingJobRefreshSetting,
-      autoRefreshEnabled: () => this.autoRefreshManualCodingJobs(),
+      hasLoadedRefreshSetting: () => this.settings.autoRefreshSetting() !== null,
+      autoRefreshEnabled: () => this.settings.autoRefreshSetting() === true,
       loadTabData: (tab, options) => this.loadManualTabData(tab, options),
       jobDefinitions: () => this.codingJobDefinitionsComponent()
     });
@@ -464,8 +458,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => {
         this.resetPlanningDataBundleState();
-        if (!this.hasLoadedManualCodingJobRefreshSetting ||
-          !this.autoRefreshManualCodingJobs()) {
+        if (this.settings.autoRefreshSetting() !== true) {
           return;
         }
 
@@ -552,15 +545,14 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   shouldRenderManualTabData(tab: ManualCodingTab): boolean {
     return this.loadedManualTabData[tab] ||
       !this.appService.selectedWorkspaceId ||
-      (this.hasLoadedManualCodingJobRefreshSetting &&
-        this.autoRefreshManualCodingJobs());
+      this.settings.autoRefreshSetting() === true;
   }
 
   shouldShowManualRefreshButton(): boolean {
     return !!this.appService.selectedWorkspaceId &&
-      this.hasLoadedManualCodingJobRefreshSetting &&
+      this.settings.autoRefreshSetting() !== null &&
       (this.activeManualTab === 'planning' ||
-        !this.autoRefreshManualCodingJobs());
+        this.settings.autoRefreshSetting() === false);
   }
 
   shouldShowManualTabLoadHint(tab: ManualCodingTab): boolean {
@@ -1162,7 +1154,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
         if (!hasPlanningSnapshot) this.loadResponseAnalysis();
         break;
       case 'planning':
-        if (!hasPlanningSnapshot && !deferStatusChecks && (forceRefresh || this.autoRefreshManualCodingJobs())) {
+        if (!hasPlanningSnapshot && !deferStatusChecks && (forceRefresh || this.settings.autoRefreshSetting() === true)) {
           this.planningData.loadPlanningDataBundle(forceRefresh);
         }
         break;
@@ -1188,8 +1180,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private canLoadManualTabData(tab: ManualCodingTab, forceRefresh: boolean, hasPlanningSnapshot: boolean): boolean {
     if (forceRefresh || !this.appService.selectedWorkspaceId) return true;
-    if (!this.hasLoadedManualCodingJobRefreshSetting) this.pendingAutomaticManualTabLoad = tab;
-    return (this.hasLoadedManualCodingJobRefreshSetting && this.autoRefreshManualCodingJobs()) ||
+    if (this.settings.autoRefreshSetting() === null) this.pendingAutomaticManualTabLoad = tab;
+    return this.settings.autoRefreshSetting() === true ||
       (hasPlanningSnapshot && (tab === 'preparation' || tab === 'planning'));
   }
 
@@ -1207,46 +1199,20 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private discardPendingPlanningDataBundle(): void { return this.planningData.discardPendingPlanningDataBundle(); }
 
   private loadManualCodingJobRefreshSetting(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.hasLoadedManualCodingJobRefreshSetting = true;
-      this.autoRefreshManualCodingJobs.set(true);
-      return;
-    }
-
-    this.workspaceSettingsService
-      .getAutoRefreshManualCodingJobs(workspaceId)
-      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
-      .subscribe({
-        next: enabled => {
-          this.hasLoadedManualCodingJobRefreshSetting = true;
-          this.autoRefreshManualCodingJobs.set(enabled);
-
-          if (enabled) {
-            const pendingTab = this.pendingAutomaticManualTabLoad;
-            this.pendingAutomaticManualTabLoad = null;
-            if (pendingTab) {
-              this.loadManualTabData(pendingTab);
-            } else if (this.activeManualTab !== 'planning') {
-              this.loadCodingFreshness();
-            }
-          } else {
-            this.pendingAutomaticManualTabLoad = null;
-          }
-        },
-        error: () => {
-          this.hasLoadedManualCodingJobRefreshSetting = true;
-          this.autoRefreshManualCodingJobs.set(true);
-
-          const pendingTab = this.pendingAutomaticManualTabLoad;
-          this.pendingAutomaticManualTabLoad = null;
-          if (pendingTab) {
-            this.loadManualTabData(pendingTab);
-          } else if (this.activeManualTab !== 'planning') {
-            this.loadCodingFreshness();
-          }
-        }
-      });
+    this.appService.selectedWorkspaceId$.pipe(
+      tap(() => { this.pendingAutomaticManualTabLoad = null; }),
+      startWith(this.appService.selectedWorkspaceId),
+      switchMap((id, index) => this.settings.loadAutoRefreshSetting(id).pipe(
+        map(enabled => ({ enabled, initial: index === 0 }))
+      )),
+      takeUntil(this.destroy$)
+    ).subscribe(({ enabled, initial }) => {
+      const pendingTab = this.pendingAutomaticManualTabLoad;
+      this.pendingAutomaticManualTabLoad = null;
+      if (!enabled) return;
+      if (pendingTab) this.loadManualTabData(pendingTab);
+      else if (initial && this.activeManualTab !== 'planning') this.loadCodingFreshness();
+    });
   }
 
   private loadManualCodingApplyPermission(): void {

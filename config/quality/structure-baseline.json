@@ -1304,7 +1304,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management-manual/coding-management-manual.component.ts": {
       "file": {
-        "max-lines": 1288
+        "max-lines": 1257
       },
       "functions": {}
     },

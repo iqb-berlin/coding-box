@@ -17,7 +17,7 @@ import {
 } from 'rxjs';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { AppService } from '../../../core/services/app.service';
-import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
+import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 
@@ -36,6 +36,9 @@ export class ManualCodingSettingsFacade {
   private readonly destroyRef = inject(DestroyRef);
   private readonly appService = inject(AppService);
   private readonly testPersonCodingService = inject(TestPersonCodingService);
+  private readonly workspaceSettings = inject(WorkspaceSettingsService);
+  private readonly autoRefreshState = signal<boolean | null>(null);
+  readonly autoRefreshSetting = this.autoRefreshState.asReadonly();
   private readonly snackBar = inject(MatSnackBar);
   private readonly translateService = inject(TranslateService);
   private readonly initialSettingsLoadedSubject = new Subject<void>();
@@ -162,6 +165,18 @@ export class ManualCodingSettingsFacade {
   private setThresholdSaving(saving: boolean): void {
     this.isSavingThresholdState.set(saving);
     this.thresholdSavingSubject.next(saving);
+  }
+
+  loadAutoRefreshSetting(workspaceId: number): Observable<boolean> {
+    if (!workspaceId) {
+      this.autoRefreshState.set(true);
+      return EMPTY;
+    }
+    this.autoRefreshState.set(null);
+    return this.workspaceSettings.getAutoRefreshManualCodingJobs(workspaceId).pipe(
+      catchError(() => of(true)),
+      tap(enabled => this.autoRefreshState.set(enabled))
+    );
   }
 
   loadInitialSettings(): void {
