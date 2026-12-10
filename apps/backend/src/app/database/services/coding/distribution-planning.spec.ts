@@ -1,5 +1,5 @@
 import type { DistributionPlanCaseGroup, DistributionPlanItem, SlimResponse } from './coding-job.types';
-import { selectCasesWithGlobalCap } from './distribution-case-selection';
+import { markDoubleCodingCases, selectCasesWithGlobalCap } from './distribution-case-selection';
 
 function caseGroup(caseKey: string, ids: number[]): DistributionPlanCaseGroup {
   const responses: SlimResponse[] = ids.map(id => ({
@@ -46,5 +46,21 @@ describe('distribution case selection', () => {
     ]);
     expect(a.selectedCases).toEqual([a1, a2]);
     expect(b.selectedCases).toEqual([b1]);
+  });
+});
+
+describe('double coding selection', () => {
+  it.each([
+    [{ doubleCodingAbsolute: 1 }, [true, true, false, false, false, false]],
+    [{ doubleCodingPercentage: 50 }, [true, true, true, true, false, false]]
+  ] as const)('marks cases separately for each item with %j', (settings, expected) => {
+    const groups = [caseGroup('1', [1]), caseGroup('2', [2]), caseGroup('3', [3])];
+    const selected = selectCasesWithGlobalCap([planItem('A', groups), planItem('B', groups)]);
+    expect(markDoubleCodingCases(selected, settings).markedCases.map(entry => entry.isDoubleCoded)).toEqual(expected);
+  });
+
+  it('rejects simultaneous positive settings even when there are no selected cases', () => {
+    expect(() => markDoubleCodingCases([], { doubleCodingAbsolute: 1, doubleCodingPercentage: 50 }))
+      .toThrow('Use either doubleCodingAbsolute or doubleCodingPercentage, not both.');
   });
 });

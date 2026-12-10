@@ -16,7 +16,7 @@ import {
   lockWorkspaceTestResultsMutationInTransaction, tryWithWorkspaceTestResultsMutationTransaction, withWorkspaceTestResultsMutationTransaction
 } from '../shared/workspace-test-results-lock.util';
 import { buildJobDefinitionRefreshPreview } from './job-definition-refresh-preview';
-import { selectCasesWithGlobalCap } from './distribution-case-selection';
+import { markDoubleCodingCases, selectCasesWithGlobalCap } from './distribution-case-selection';
 import { CodingJobWorkspaceBusyException } from './coding-job-workspace-busy.exception';
 import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -894,45 +894,6 @@ export class CodingJobDistributionService {
     );
   }
 
-  private getDoubleCodingCount(
-    request: DistributionPlanRequest,
-    totalCases: number
-  ): number {
-    const { doubleCodingAbsolute, doubleCodingPercentage } =
-      this.getDoubleCodingSettings(request);
-
-    if (doubleCodingAbsolute > 0) {
-      return Math.min(doubleCodingAbsolute, totalCases);
-    }
-
-    if (doubleCodingPercentage > 0) {
-      return Math.min(
-        Math.ceil((doubleCodingPercentage / 100) * totalCases),
-        totalCases
-      );
-    }
-
-    return 0;
-  }
-
-  private getDoubleCodingSettings(
-    request: Pick<
-      DistributionPlanRequest,
-    'doubleCodingAbsolute' | 'doubleCodingPercentage'
-    >
-  ): { doubleCodingAbsolute: number; doubleCodingPercentage: number } {
-    const doubleCodingAbsolute = Number(request.doubleCodingAbsolute || 0);
-    const doubleCodingPercentage = Number(request.doubleCodingPercentage || 0);
-
-    if (doubleCodingAbsolute > 0 && doubleCodingPercentage > 0) {
-      throw new BadRequestException(
-        'Use either doubleCodingAbsolute or doubleCodingPercentage, not both.'
-      );
-    }
-
-    return { doubleCodingAbsolute, doubleCodingPercentage };
-  }
-
   private getResponseVariableKey(response: SlimResponse): string {
     return `${response.unitName}::${response.variableid}`;
   }
@@ -1138,27 +1099,11 @@ export class CodingJobDistributionService {
       planItems,
       request.maxCodingCases ?? undefined
     );
-    this.getDoubleCodingSettings(request);
-    const selectedCaseCountsByItemKey = new Map<string, number>();
-    selectedCases.forEach(selectedCase => {
-      selectedCaseCountsByItemKey.set(
-        selectedCase.item.itemKey,
-        (selectedCaseCountsByItemKey.get(selectedCase.item.itemKey) || 0) + 1
-      );
-    });
-    const doubleCodingCountsByItemKey = new Map<string, number>();
-    selectedCaseCountsByItemKey.forEach((caseCount, itemKey) => {
-      doubleCodingCountsByItemKey.set(
-        itemKey,
-        this.getDoubleCodingCount(request, caseCount)
-      );
-    });
-    const totalDoubleCodingCount = Array.from(
-      doubleCodingCountsByItemKey.values()
-    ).reduce((sum, count) => sum + count, 0);
+    const { markedCases, doubleCodingCountsByItemKey } = markDoubleCodingCases(selectedCases, request);
+    const hasDoubleCoding = markedCases.some(entry => entry.isDoubleCoded);
 
     if (
-      totalDoubleCodingCount > 0 &&
+      hasDoubleCoding &&
       coders.length < codersPerDoubleCodedCase
     ) {
       throw new BadRequestException(
@@ -1186,7 +1131,7 @@ export class CodingJobDistributionService {
     const jobsByItemAndCoder = new Map<string, Map<number, SlimResponse[]>>();
     const plannedCases: DistributionPlanCase[] = [];
     const doubleCodingCoderCombinations =
-      totalDoubleCodingCount > 0 ?
+      hasDoubleCoding ?
         this.distributionPlanner.getCoderCombinations(
           coders,
           codersPerDoubleCodedCase
@@ -1223,24 +1168,6 @@ export class CodingJobDistributionService {
         plannedDoublePairCounts = quotaPlan.plannedPairCounts;
       }
     }
-    const assignedDoubleCodingCountsByItemKey = new Map<string, number>();
-    const selectedCaseAssignments = selectedCases.map(selectedCase => {
-      const itemKey = selectedCase.item.itemKey;
-      const assignedDoubleCodingCount =
-        assignedDoubleCodingCountsByItemKey.get(itemKey) || 0;
-      const isDoubleCoded =
-        assignedDoubleCodingCount <
-        (doubleCodingCountsByItemKey.get(itemKey) || 0);
-
-      if (isDoubleCoded) {
-        assignedDoubleCodingCountsByItemKey.set(
-          itemKey,
-          assignedDoubleCodingCount + 1
-        );
-      }
-
-      return { selectedCase, isDoubleCoded };
-    });
     const assignmentsByCaseGroup = new Map<
       DistributionPlanCaseGroup,
       {
@@ -1250,9 +1177,10 @@ export class CodingJobDistributionService {
     >();
 
     [true, false].forEach(assignDoubleCodedCases => {
-      selectedCaseAssignments
+      markedCases
         .filter(({ isDoubleCoded }) => isDoubleCoded === assignDoubleCodedCases)
-        .forEach(({ selectedCase, isDoubleCoded }) => {
+        .forEach(selectedCase => {
+          const { isDoubleCoded } = selectedCase;
           const itemKey = selectedCase.item.itemKey;
           const itemCoderLoads = coderLoadsByItemKey.get(itemKey) ||
             new Map<number, DistributionCoderLoad>();
