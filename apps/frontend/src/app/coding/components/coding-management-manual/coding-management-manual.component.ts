@@ -598,15 +598,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.selectedManualTabIndex() !== tabIndex) {
-      const previousTab = this.activeManualTab;
-      this.selectedManualTabIndex.set(tabIndex);
-      if (this.isResponseAnalysisTab(previousTab) &&
-        !this.isResponseAnalysisTab(tab)) {
-        this.stopResponseAnalysisView();
-      }
-      this.loadManualTabData(tab);
-    }
+    this.onManualTabChanged(tabIndex);
 
     if (sectionId) {
       setTimeout(() => this.scrollToSection(sectionId), 0);
