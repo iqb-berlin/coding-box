@@ -164,7 +164,7 @@ describe('CodingManagementManualComponent', () => {
           provide: Router,
           useValue: { navigate: jest.fn() }
         },
-        { provide: WorkspaceSettingsService, useValue: { getAutoRefreshManualCodingJobs: jest.fn().mockReturnValue(of(true)) } },
+        { provide: WorkspaceSettingsService, useValue: { getAutoRefreshManualCodingJobs: jest.fn().mockReturnValue(of(false)) } },
         provideHttpClient(),
         provideHttpClientTesting()
       ],
@@ -222,6 +222,9 @@ describe('CodingManagementManualComponent', () => {
     }, true);
     translateService.use('de');
 
+    jest.spyOn(TestBed.inject(TestPersonCodingService), 'getAggregationSettings').mockReturnValue(of({
+      flags: [], threshold: 2, aggregationActive: false, success: true, revertedResponses: 0, message: ''
+    }));
     fixture = TestBed.createComponent(CodingManagementManualComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
@@ -797,7 +800,7 @@ describe('CodingManagementManualComponent', () => {
       completeRequest(0);
 
       expect(requests.map(request => request.threshold)).toEqual([3]);
-      expect(component.duplicateAggregationThreshold()).toBe(4);
+      expect(component.duplicateAggregationThreshold()).toBe(2);
       expect(component.isApplyingDuplicateAggregation()).toBe(false);
       expect(refreshSpy).not.toHaveBeenCalled();
     });
@@ -1247,6 +1250,7 @@ describe('CodingManagementManualComponent', () => {
         getBulkCodingProgress: jest.Mock;
       };
     };
+    jest.spyOn(TestBed.inject(WorkspaceSettingsService), 'getAutoRefreshManualCodingJobs').mockReturnValue(of(true));
     componentInternals.appService.selectedWorkspaceId = 5;
     component.canApplyManualCodingResults.set(true);
     const loadIncompleteVariables = jest.spyOn(statisticsFacade(), 'loadCodingIncompleteVariables').mockImplementation();
@@ -2439,6 +2443,30 @@ describe('CodingManagementManualComponent', () => {
       componentInternals.appService.selectedWorkspaceId = previousWorkspaceId;
       getSettingSpy.mockRestore();
     }
+  });
+
+  it.each([true, false])('loads the visible preparation with the new workspace threshold once (aggregation first: %s)', aggregationFirst => {
+    const app = TestBed.inject(AppService);
+    const api = TestBed.inject(TestPersonCodingService);
+    const settings = (threshold: number) => ({
+      flags: [], threshold, aggregationActive: true, success: true, revertedResponses: 0, message: ''
+    });
+    const newAggregation = new Subject<ReturnType<typeof settings>>();
+    const newRefresh = new Subject<boolean>();
+    const aggregation = jest.spyOn(api, 'getAggregationSettings')
+      .mockReturnValueOnce(of(settings(9))).mockReturnValueOnce(newAggregation);
+    jest.spyOn(TestBed.inject(WorkspaceSettingsService), 'getAutoRefreshManualCodingJobs')
+      .mockReturnValueOnce(of(false)).mockReturnValueOnce(newRefresh);
+    const analysis = jest.spyOn(api, 'getResponseAnalysis').mockReturnValue(new Subject());
+    app.selectedWorkspaceId = 5;
+    app.selectedWorkspaceId = 6;
+    if (aggregationFirst) newAggregation.next(settings(3));
+    else newRefresh.next(true);
+    expect(analysis).not.toHaveBeenCalled();
+    if (aggregationFirst) newRefresh.next(true);
+    else newAggregation.next(settings(3));
+    expect(aggregation.mock.calls).toEqual([[5], [6]]);
+    expect(analysis.mock.calls.map(([workspace, threshold]) => [workspace, threshold])).toEqual([[6, 3]]);
   });
 
   it('loads the last requested tab after the setting settles and ignores obsolete workspace replies', () => {
@@ -4422,6 +4450,7 @@ describe('CodingManagementManualComponent', () => {
     internals.loadCodingProgressOverview();
     if (change === 'workspace') internals.appService.selectedWorkspaceId = 6;
     else fixture.destroy();
+    focus.mockClear();
     response.next({ ...initial, completedCases: 7, completionPercentage: 70 });
     response.complete();
     expect(component.codingProgressOverview()).toBe(initial);

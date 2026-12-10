@@ -1177,7 +1177,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.appService.selectedWorkspaceId$.pipe(
       tap(() => { this.pendingAutomaticManualTabLoad = null; }),
       startWith(this.appService.selectedWorkspaceId),
-      switchMap((id, index) => this.settings.loadAutoRefreshSetting(id).pipe(
+      switchMap((id, index) => this.settings.loadAutoRefreshSetting(id, index > 0).pipe(
         map(enabled => ({ enabled, initial: index === 0 }))
       )),
       takeUntil(this.destroy$)
@@ -1185,8 +1185,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       const pendingTab = this.pendingAutomaticManualTabLoad;
       this.pendingAutomaticManualTabLoad = null;
       if (!enabled) return;
-      if (pendingTab) this.loadManualTabData(pendingTab);
-      else if (initial && this.activeManualTab !== 'planning') this.loadCodingFreshness();
+      if (!initial || pendingTab) this.loadManualTabData(pendingTab ?? this.activeManualTab);
+      else if (this.activeManualTab !== 'planning') this.loadCodingFreshness();
     });
   }
 

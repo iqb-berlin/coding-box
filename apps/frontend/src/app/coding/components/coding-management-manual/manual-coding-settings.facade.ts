@@ -8,6 +8,7 @@ import {
   EMPTY,
   Observable, Subject,
   catchError,
+  combineLatest,
   concatMap,
   debounceTime,
   finalize,
@@ -167,16 +168,18 @@ export class ManualCodingSettingsFacade {
     this.thresholdSavingSubject.next(saving);
   }
 
-  loadAutoRefreshSetting(workspaceId: number): Observable<boolean> {
+  loadAutoRefreshSetting(workspaceId: number, workspaceChanged: boolean): Observable<boolean> {
     if (!workspaceId) {
       this.autoRefreshState.set(true);
       return EMPTY;
     }
     this.autoRefreshState.set(null);
-    return this.workspaceSettings.getAutoRefreshManualCodingJobs(workspaceId).pipe(
-      catchError(() => of(true)),
-      tap(enabled => this.autoRefreshState.set(enabled))
-    );
+    const refresh$ = this.workspaceSettings.getAutoRefreshManualCodingJobs(workspaceId).pipe(catchError(() => of(true)));
+    // On first entry loadInitialSettings already owns the aggregation request.
+    const ready$ = workspaceChanged ?
+      combineLatest([refresh$, this.readAggregationSettings(workspaceId)]).pipe(map(([enabled]) => enabled)) :
+      refresh$;
+    return ready$.pipe(tap(enabled => this.autoRefreshState.set(enabled)));
   }
 
   loadInitialSettings(): void {
@@ -185,31 +188,21 @@ export class ManualCodingSettingsFacade {
       this.initialSettingsLoadedSubject.next();
       return;
     }
+    this.readAggregationSettings(workspaceId).pipe(
+      takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => this.initialSettingsLoadedSubject.next());
+  }
 
+  private readAggregationSettings(workspaceId: number): Observable<void> {
     this.isLoadingMatchingModeState.set(true);
-
-    this.testPersonCodingService
-      .getAggregationSettings(workspaceId)
-      .pipe(
-        finalize(() => {
-          this.isLoadingMatchingModeState.set(false);
-          this.settledSubject.next();
-        }),
-        takeUntilWorkspaceChanged(this.appService, workspaceId),
-        takeUntilDestroyed(this.destroyRef)
-      )
-      .subscribe({
-        next: settings => {
-          this.restoreSettings(settings);
-          this.initialSettingsLoadedSubject.next();
-        },
-        error: () => {
-          this.responseMatchingFlagsState.set([]);
-          this.persistedFlags.set([]);
-          this.duplicateAggregationThresholdState.set(2);
-          this.initialSettingsLoadedSubject.next();
-        }
-      });
+    return this.testPersonCodingService.getAggregationSettings(workspaceId).pipe(
+      catchError(() => of({ flags: [], threshold: 2 })),
+      map(settings => this.restoreSettings(settings)),
+      finalize(() => {
+        this.isLoadingMatchingModeState.set(false);
+        this.settledSubject.next();
+      })
+    );
   }
 
   getSelectedAggregationOptionFlags(
