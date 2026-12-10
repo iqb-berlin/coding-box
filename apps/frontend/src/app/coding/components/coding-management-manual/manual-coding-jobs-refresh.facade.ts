@@ -1,6 +1,9 @@
 import { DestroyRef, Injectable, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, debounceTime } from 'rxjs';
+import {
+  Subject, debounceTime, startWith, switchMap
+} from 'rxjs';
+import { AppService } from '../../../core/services/app.service';
 import type { ManualCodingTab } from './manual-coding-planning';
 
 type ConcreteCodingJobsReloadScope = 'productive' | 'training';
@@ -18,9 +21,11 @@ export interface ManualCodingJobViews {
 @Injectable()
 export class ManualCodingJobsRefreshFacade {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly appService = inject(AppService);
   private readonly definitionChanges = new Subject<CodingJobsReloadScope>();
-  readonly definitionChanges$ = this.definitionChanges.pipe(
-    debounceTime(500),
+  readonly definitionChanges$ = this.appService.selectedWorkspaceId$.pipe(
+    startWith(this.appService.selectedWorkspaceId),
+    switchMap(() => this.definitionChanges.pipe(debounceTime(500))),
     takeUntilDestroyed(this.destroyRef)
   );
 
@@ -34,9 +39,8 @@ export class ManualCodingJobsRefreshFacade {
   };
 
   constructor() {
-    this.destroyRef.onDestroy(() => {
-      if (this.pendingReloadTimer) clearTimeout(this.pendingReloadTimer);
-    });
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(() => this.clearPendingReloads());
+    this.destroyRef.onDestroy(() => this.clearPendingReloads());
   }
 
   connectViews(views: ManualCodingJobViews): void {
@@ -83,8 +87,14 @@ export class ManualCodingJobsRefreshFacade {
     if (this.pendingReloadTimer) clearTimeout(this.pendingReloadTimer);
     this.pendingReloadTimer = setTimeout(() => {
       this.pendingReloadTimer = undefined;
-      this.reloadPendingForTab(tab);
+      if (tab === this.views.activeTab()) this.reloadPendingForTab(tab);
     }, 0);
+  }
+
+  private clearPendingReloads(): void {
+    this.pendingScopes.clear();
+    clearTimeout(this.pendingReloadTimer);
+    this.pendingReloadTimer = undefined;
   }
 
   private concreteScopes(scope: CodingJobsReloadScope): ConcreteCodingJobsReloadScope[] {

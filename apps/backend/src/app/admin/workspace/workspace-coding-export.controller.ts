@@ -30,6 +30,7 @@ import {
   CodingPsychometricExportService,
   ExportArtifactService
 } from '../../database/services/coding';
+import type { AggregatedExportOptions } from '../../database/services/coding/coding-export.types';
 import { PsychometricDomainCandidatesDto } from '../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import {
   BackgroundExportRequest,
@@ -717,38 +718,25 @@ export class WorkspaceCodingExportController {
                    @Query('authToken') authToken?: string,
                    @Query('anonymizeCoders', new ParseBoolPipe({ optional: true })) anonymizeCoders?: boolean,
                    @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
-                   @Query('doubleCodingMethod') doubleCodingMethod?: string,
+                   @Query('doubleCodingMethod') doubleCodingMethod?: AggregatedExportOptions['doubleCodingMethod'],
                    @Query('includeComments', new ParseBoolPipe({ optional: true })) includeComments?: boolean,
                    @Query('includeModalValue', new ParseBoolPipe({ optional: true })) includeModalValue?: boolean,
                    @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const outputCommentsParam = outputCommentsInsteadOfCodes === true;
-      const includeReplayUrlParam = includeReplayUrl === true;
-      const anonymizeCodersParam = anonymizeCoders === true;
-      const usePseudoCodersParam = usePseudoCoders === true;
-      const doubleCodingMethodParam =
-        (doubleCodingMethod as
-          'new-row-per-variable' | 'new-column-per-coder' | 'most-frequent') ||
-        'most-frequent';
-      const includeCommentsParam = includeComments === true;
-      const includeModalValueParam = includeModalValue === true;
-      const excludeAutoCodedParam = excludeAutoCoded === true; // Default false
-
-      const buffer =
-        await this.codingExportService.exportCodingResultsAggregated(
-          workspace_id,
-          outputCommentsParam,
-          includeReplayUrlParam,
-          anonymizeCodersParam,
-          usePseudoCodersParam,
-          doubleCodingMethodParam,
-          includeCommentsParam,
-          includeModalValueParam,
-          authToken || '',
-          req,
-          excludeAutoCodedParam
-        );
+      const buffer = await this.codingExportService.exportCodingResultsAggregated({
+        workspaceId: workspace_id,
+        outputCommentsInsteadOfCodes,
+        includeReplayUrl,
+        anonymizeCoders,
+        usePseudoCoders,
+        doubleCodingMethod: doubleCodingMethod || 'most-frequent',
+        includeComments,
+        includeModalValue,
+        authToken,
+        req,
+        excludeAutoCoded
+      });
 
       res.setHeader(
         'Content-Type',

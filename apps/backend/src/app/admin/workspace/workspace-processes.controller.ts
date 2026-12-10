@@ -13,6 +13,7 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { JobQueueService } from '../../job-queue/job-queue.service';
+import { WorkspaceJobService } from '../../job-queue/workspace-job.service';
 import { TEST_FILES_UPLOAD_PROCESS, WorkspaceFileUploadProcessService } from '../../database/services/workspace/workspace-file-upload-process.service';
 import { ProcessDto } from '../../../../../../api-dto/workspaces/process-dto';
 
@@ -24,6 +25,7 @@ import { ProcessDto } from '../../../../../../api-dto/workspaces/process-dto';
 export class WorkspaceProcessesController {
   constructor(
     private readonly jobQueueService: JobQueueService,
+    private readonly workspaceJobs: WorkspaceJobService,
     private readonly uploadProcesses: WorkspaceFileUploadProcessService
   ) {}
 
@@ -34,7 +36,7 @@ export class WorkspaceProcessesController {
   })
   async getProcesses(@Param('workspace_id', ParseIntPipe) wsId: number): Promise<ProcessDto[]> {
     const [jobs, upload] = await Promise.all([
-      this.jobQueueService.getAllWorkspaceJobs(wsId),
+      this.workspaceJobs.listProcesses(wsId),
       this.uploadProcesses.getProcess(wsId)
     ]);
     return upload ? [...jobs, upload].sort((a, b) => b.timestamp - a.timestamp) : jobs;

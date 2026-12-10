@@ -11,6 +11,7 @@ import { createRequestValidationPipe } from '../../http/request-validation';
 import { ContentPoolIntegrationService } from './content-pool-integration.service';
 import { ContentPoolJobData, ContentPoolJobResult } from './content-pool-job';
 import { JobQueueService } from '../../job-queue/job-queue.service';
+import { WorkspaceJobService, workspaceJobQueuesProvider } from '../../job-queue/workspace-job.service';
 import { JOB_QUEUE_NAMES } from '../../job-queue/job-queue.config';
 import { ContentPoolProcessor } from '../../job-queue/processors/content-pool.processor';
 import { ValidationTask } from '../../database/entities/validation-task.entity';
@@ -44,7 +45,7 @@ describe('Content-Pool queued work and workspace ownership', () => {
       controllers: [WorkspaceContentPoolController],
       providers: [
         { provide: getDataSourceToken(), useValue: {} },
-        ContentPoolIntegrationService, JobQueueService,
+        ContentPoolIntegrationService, JobQueueService, WorkspaceJobService, workspaceJobQueuesProvider,
         { provide: AuthService, useValue: { canAccessWorkSpace: async (_userId: number, workspaceId: number) => workspaceId === 1 } },
         { provide: UsersService, useValue: { getUserIsAdmin: async () => false, getUserAccessLevel: async () => 3 } },
         ...JOB_QUEUE_NAMES.map(name => ({ provide: getQueueToken(name), useValue: queue })),

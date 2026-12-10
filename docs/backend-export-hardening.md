@@ -94,3 +94,26 @@ The HTTP regression table lists the expected public contracts independently of
 the installed parameter pipes: 69 route/flag combinations across 33 route entries,
 including the training-reliability alias. Additional HTTP cases exercise explicit
 `false`, the versioned-export defaults and the three-way training filter.
+
+## Workspace SQLite downloads
+
+Both workspace download routes negotiate HTTP compression after checking access.
+Clients that explicitly accept and prefer `zstd` receive a streamed attachment
+with `Content-Encoding: zstd`. The browser saves a regular SQLite file. The
+encoder uses an 8 MiB window (RFC 9659) and long-distance matching for repeated
+data across SQLite pages. No second export file is stored. The compressed
+length is unknown until the stream ends, so browsers may omit the percentage.
+
+A cancelled compressed download can be restarted from the retained export
+within its 24-hour availability period. Use the download button again to
+renew the short-lived ticket. Compressed streams advertise `Accept-Ranges: none`.
+Clients needing byte-level resume should request `Accept-Encoding: identity`
+on both the initial request and the retry. A range request that negotiates
+`identity` uses the original file's byte offsets. When it negotiates `zstd`,
+the server ignores the range and sends the complete compressed stream with 200.
+
+The generated zstd stream has no ETag or Last-Modified date. On GET and HEAD,
+`If-Match: *` accepts the existing export, a concrete `If-Match` returns 412,
+and `If-None-Match: *` returns 304. The original file's validators apply only
+to the identity representation.
+The system-wide database export has a separate download lifecycle and is unchanged.

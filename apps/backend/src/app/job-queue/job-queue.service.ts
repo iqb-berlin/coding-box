@@ -4,28 +4,21 @@ import {
   ConflictException
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
-import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import {
-  DataSource, EntityManager, In, Repository
-} from 'typeorm';
-import {
-  Queue, JobsOptions, Job, JobType
+  Queue, JobsOptions, Job
 } from 'bullmq';
 import {
   startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
 } from './workspace-result-job-start';
-import { isCancelledExport } from './exceptions/export-job-cancelled.exception';
 import { VariableAnalysisOptions } from '../../../../../api-dto/coding/variable-analysis-options';
 import { cancelPendingCodingJob } from './cancel-pending-coding-job';
-import { overviewProgress, sanitizeJobData } from './job-queue-overview';
 import { ContentPoolJobData, ContentPoolJobResult, validateContentPoolJobData } from '../admin/content-pool/content-pool-job';
 import { requireJobId, withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
 import { listWorkspaceExportJobs, removeExpiredCsvExportJobs } from './data-export-queue-jobs';
 import { enqueueVariableAnalysis } from './variable-analysis-queue';
 import { addCodingResetPreviewJob, ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
-import { ValidationTask } from '../database/entities/validation-task.entity';
-import { ProcessDto } from '../../../../../api-dto/workspaces/process-dto';
 import {
   CodebookExportFormat,
   CodebookTrainingRequirementFilter
@@ -33,28 +26,10 @@ import {
 import { BackgroundExportRequest } from '../../../../../api-dto/coding/export-request.dto';
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
 import { readValidationTaskRecovery, validationTaskJobId } from './validation-task-queue-state';
+import { WorkspaceJobService } from './workspace-job.service';
 
 export type { QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions } from './workspace-result-job-start';
 export type { ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
-
-/** Retain only cleanup pointers, never uploaded buffers or analysis result payloads. */
-export interface WorkspaceDeletionJob {
-  workspaceId: number;
-  id: string;
-  queueName: string;
-  data: {
-    tempFilePath?: string;
-    file?: { path: string };
-    workspaceArtifactPaths?: string[];
-  };
-  returnvalue?: { filePath: string };
-}
-
-type ProcessOverviewValidationTask = Pick<
-  ValidationTask,
-|
-'id' | 'workspace_id' | 'validation_type' | 'status' | 'progress' | 'progress_message' | 'error'
->;
 
 export interface TestPersonCodingJobData {
   workspaceId: number;
@@ -257,12 +232,10 @@ export class JobQueueService {
     @InjectQueue('response-analysis') private responseAnalysisQueue: Queue,
     @InjectQueue('variable-analysis') private variableAnalysisQueue: Queue,
     @InjectQueue('external-coding-import') private externalCodingImportQueue: Queue,
-    @InjectQueue('database-export') private databaseExportQueue: Queue<DatabaseExportJobData>,
-    @InjectRepository(ValidationTask)
-    private readonly validationTaskRepository: Repository<ValidationTask>,
     @InjectQueue('content-pool') private readonly contentPoolQueue: Queue<ContentPoolJobData, ContentPoolJobResult>,
     @InjectQueue('coding-reset-preview') private readonly resetPreviewQueue: Queue,
-    private readonly database: DataSource
+    private readonly database: DataSource,
+    private readonly workspaceJobs: WorkspaceJobService
   ) { }
 
   async addContentPoolJob(data: ContentPoolJobData): Promise<Job<ContentPoolJobData, ContentPoolJobResult>> {
@@ -274,179 +247,18 @@ export class JobQueueService {
     }));
   }
 
-  private getQueue(name: string): Queue | undefined {
-    return this.getAllQueues().get(name);
-  }
-
-  private getAllQueues(): Map<string, Queue> {
-    return new Map([
-      ['test-person-coding', this.testPersonCodingQueue],
-      ['coding-statistics', this.codingStatisticsQueue],
-      ['data-export', this.dataExportQueue],
-      ['flat-response-filter-options', this.flatResponseFilterOptionsQueue],
-      ['test-results-upload', this.testResultsUploadQueue],
-      ['codebook-generation', this.codebookGenerationQueue],
-      ['reset-coding-version', this.resetCodingVersionQueue],
-      ['coding-reset-preview', this.resetPreviewQueue],
-      ['validation-task', this.validationTaskQueue],
-      ['response-analysis', this.responseAnalysisQueue],
-      ['variable-analysis', this.variableAnalysisQueue],
-      ['external-coding-import', this.externalCodingImportQueue],
-      ['database-export', this.databaseExportQueue],
-      ['content-pool', this.contentPoolQueue]
-    ]);
-  }
-
-  async getWorkspaceJob<T = Record<string, unknown>, R = Job['returnvalue']>(
+  getWorkspaceJob<T = Record<string, unknown>, R = Job['returnvalue']>(
     workspaceId: number,
     queueName: string,
     jobId: string
   ): Promise<Job<T, R> | null> {
-    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1) return null;
-    const queue = this.getQueue(queueName);
-    if (!queue) return null;
-    const job = await queue.getJob(jobId);
-    if (!job || !await this.jobBelongsToWorkspace(queueName, job, workspaceId)) return null;
-    return job as Job<T, R>;
-  }
-
-  async getJobForWorkspaceDeletionCleanup(queueName: string, jobId: string): Promise<Job | undefined> {
-    return this.getQueue(queueName)?.getJob(jobId);
-  }
-
-  /** Snapshot before deleting validation-task rows, so legacy task-only payloads remain attributable. */
-  async getJobsForWorkspaceDeletion(workspaceIds: number[]): Promise<WorkspaceDeletionJob[]> {
-    const result: WorkspaceDeletionJob[] = [];
-    const requestedIds = new Set(workspaceIds);
-    const states: JobType[] = ['active', 'waiting', 'prioritized', 'delayed', 'waiting-children', 'completed', 'failed'];
-    for (const [name, queue] of this.getAllQueues()) {
-      const seen = new Set<string>();
-      // Upload jobs can contain entire files; keep at most one such payload in a page.
-      const pageSize = name === 'test-results-upload' ? 1 : 25;
-      for (const state of states) {
-        for (let start = 0; ; start += pageSize) {
-          const page = await queue.getJobs([state], start, start + pageSize - 1);
-          if (page.length === 0) break;
-          const jobs = page.filter(job => job && !seen.has(requireJobId(job)));
-          let taskOwners = new Map<number, number>();
-          if (name === 'validation-task') {
-            const taskIds = [...new Set(jobs.map(job => Number(job.data?.taskId)).filter(id => Number.isSafeInteger(id) && id > 0))];
-            if (taskIds.length > 0) {
-              const tasks = await this.validationTaskRepository.find({ where: { id: In(taskIds) }, select: { id: true, workspace_id: true } });
-              taskOwners = new Map(tasks.map(task => [Number(task.id), Number(task.workspace_id)]));
-            }
-          }
-          for (const job of jobs) {
-            if (name === 'database-export' && job.data?.scope !== 'workspace') continue;
-            const owner = name === 'validation-task' ? taskOwners.get(Number(job.data?.taskId)) : Number(job.data?.workspaceId);
-            if (owner !== undefined && requestedIds.has(owner)) {
-              seen.add(requireJobId(job));
-              result.push(this.snapshotForWorkspaceDeletion(name, job, owner));
-            }
-          }
-        }
-      }
-    }
-    return result;
-  }
-
-  private snapshotForWorkspaceDeletion(queueName: string, job: Job, workspaceId: number): WorkspaceDeletionJob {
-    return {
-      workspaceId,
-      id: requireJobId(job),
-      queueName,
-      data: {
-        tempFilePath: typeof job.data.tempFilePath === 'string' ? job.data.tempFilePath : undefined,
-        file: typeof job.data.file?.path === 'string' ? { path: job.data.file.path } : undefined,
-        workspaceArtifactPaths: Array.isArray(job.data.workspaceArtifactPaths) ?
-          job.data.workspaceArtifactPaths.filter((file: unknown): file is string => typeof file === 'string') : undefined
-      },
-      returnvalue: typeof job.returnvalue?.filePath === 'string' ? { filePath: job.returnvalue.filePath } : undefined
-    };
+    return this.workspaceJobs.getWorkspaceJob<T, R>(workspaceId, queueName, jobId);
   }
 
   private normalizeCodingStatisticsVersion(
     version?: 'v1' | 'v2' | 'v3'
   ): 'v1' | 'v2' | 'v3' {
     return version || 'v1';
-  }
-
-  private mapBullStateToProcessStatus(state: string): ProcessDto['status'] {
-    if (state === 'prioritized' || state === 'waiting-children') return 'waiting';
-    if (
-      state === 'active' ||
-      state === 'waiting' ||
-      state === 'delayed' ||
-      state === 'completed' ||
-      state === 'failed' ||
-      state === 'paused' ||
-      state === 'cancelled'
-    ) {
-      return state;
-    }
-
-    return 'unknown';
-  }
-
-  private mapValidationTaskStatus(
-    status: string | undefined,
-    fallbackBullState: string
-  ): ProcessDto['status'] {
-    if (fallbackBullState === 'active') return 'active';
-    if (status === 'pending') return 'waiting';
-    if (status === 'processing') return 'active';
-    if (status === 'completed') return 'completed';
-    if (status === 'failed') return 'failed';
-    if (status === 'paused') return 'paused';
-    if (status === 'cancelled') return 'cancelled';
-
-    return this.mapBullStateToProcessStatus(fallbackBullState);
-  }
-
-  private getProcessOverviewStatus(
-    queueName: string,
-    bullState: string,
-    job: Job,
-    validationTask?: ProcessOverviewValidationTask
-  ): ProcessDto['status'] {
-    if (queueName === 'coding-reset-preview' && bullState === 'failed' && job.data?.superseded === true) return 'cancelled';
-    if (queueName === 'data-export' && isCancelledExport(bullState, job)) return 'cancelled';
-    if (queueName === 'database-export' && job.data?.isCancelled) return 'cancelled';
-    if (queueName === 'validation-task') return this.mapValidationTaskStatus(validationTask?.status, bullState);
-
-    if (queueName === 'test-person-coding' && bullState === 'completed' && job.data?.isPaused === true) {
-      return 'paused';
-    }
-
-    return this.mapBullStateToProcessStatus(bullState);
-  }
-
-  private getProcessFailedReason(
-    status: ProcessDto['status'],
-    job: Job,
-    validationTask?: ProcessOverviewValidationTask
-  ): string | undefined {
-    if (status !== 'failed') return undefined;
-    return validationTask?.error || job.failedReason;
-  }
-
-  private async jobBelongsToWorkspace(
-    queueName: string,
-    job: Job,
-    workspaceId: number
-  ): Promise<boolean> {
-    if (queueName === 'validation-task') {
-      const taskId = Number((job.data as ValidationTaskJobData | undefined)?.taskId);
-      if (!taskId) return false;
-
-      const tasks = await this.validationTaskRepository.find({
-        where: { id: In([taskId]) },
-        select: { id: true, workspace_id: true }
-      });
-      return tasks.some(task => Number(task.workspace_id) === Number(workspaceId));
-    }
-
-    return jobMatchesWorkspace(job, workspaceId);
   }
 
   private async removeOrCancelDatabaseExport(job: Job, workspaceId: number): Promise<boolean> {
@@ -504,121 +316,13 @@ export class JobQueueService {
     }
   }
 
-  async getAllWorkspaceJobs(workspaceId: number): Promise<ProcessDto[]> {
-    const queues = this.getAllQueues();
-    const processPromises: Promise<ProcessDto[]>[] = [];
-
-    for (const [queueName, queue] of queues.entries()) {
-      processPromises.push(
-        queue.getJobs(['active', 'waiting', 'prioritized', 'delayed', 'completed', 'failed']).then(async jobs => {
-          const existingJobs = jobs.filter(Boolean);
-          const isQueuePaused = existingJobs.length > 0 && await queue.isPaused();
-          let matchedJobs = existingJobs;
-          let validationTaskMap = new Map<number, ProcessOverviewValidationTask>();
-          if (queueName === 'validation-task') {
-            const taskIds = existingJobs.map(j => j.data?.taskId as number).filter(Boolean);
-            if (taskIds.length === 0) return [];
-            const tasks = (await this.validationTaskRepository.find({
-              where: { id: In(taskIds) },
-              select: {
-                id: true,
-                workspace_id: true,
-                validation_type: true,
-                status: true,
-                progress: true,
-                progress_message: true,
-                error: true
-              }
-            })) as ProcessOverviewValidationTask[];
-            validationTaskMap = new Map(tasks.map(t => [Number(t.id), t]));
-            matchedJobs = existingJobs.filter(j => Number(validationTaskMap.get(Number(j.data?.taskId))?.workspace_id) === Number(workspaceId)
-            );
-          } else {
-            matchedJobs = existingJobs.filter(j => jobMatchesWorkspace(j, workspaceId));
-          }
-
-          const mappedPromises = matchedJobs.map(async job => {
-            const state = await job.getState();
-            const bullState = isQueuePaused && (state === 'waiting' || state === 'prioritized') ? 'paused' : state;
-            const validationTask = queueName === 'validation-task' ?
-              validationTaskMap.get(Number(job.data?.taskId)) :
-              undefined;
-            const status = this.getProcessOverviewStatus(
-              queueName,
-              bullState,
-              job,
-              validationTask
-            );
-            const presentation = overviewProgress(queueName, job.progress);
-            let progress: unknown = typeof validationTask?.progress === 'number' ?
-              validationTask.progress :
-              presentation.progress;
-
-            // For completed jobs, ensure progress shows as 100% if it's numeric/empty
-            if (status === 'completed') {
-              if (typeof progress !== 'object' || progress === null) {
-                progress = 100;
-              }
-            } else if (progress === undefined || progress === null) {
-              progress = 0;
-            }
-
-            return {
-              id: requireJobId(job),
-              queueName: queueName,
-              status: status,
-              progress: progress,
-              data: sanitizeJobData({
-                ...job.data,
-                validationType: validationTask?.validation_type,
-                progressMessage: validationTask?.progress_message ??
-                  presentation.message
-              }),
-              failedReason: this.getProcessFailedReason(status, job, validationTask),
-              timestamp: job.timestamp,
-              processedOn: job.processedOn,
-              finishedOn: job.finishedOn
-            } as ProcessDto;
-          });
-          return Promise.all(mappedPromises);
-        })
-      );
-    }
-
-    const results = await Promise.all(processPromises);
-    return results.flat().sort((a, b) => b.timestamp - a.timestamp);
-  }
-
-  private async hasActiveJobForWorkspace(
-    queueName: string,
-    workspaceId: number, manager?: EntityManager
-  ): Promise<Job | undefined> {
-    const queue = this.getQueue(queueName);
-    if (!queue) return undefined;
-    const jobs = (await queue.getJobs(['active', 'waiting', 'prioritized', 'delayed'])).filter(Boolean);
-
-    if (queueName === 'validation-task') {
-      const taskIds = jobs.map(j => j.data?.taskId as number).filter(Boolean);
-      if (taskIds.length === 0) return undefined;
-      const repository = manager?.getRepository(ValidationTask) ?? this.validationTaskRepository;
-      const tasks = await repository.find({
-        where: { id: In(taskIds) },
-        select: { id: true, workspace_id: true }
-      });
-      const taskWorkspaceMap = new Map(tasks.map(t => [t.id, t.workspace_id]));
-      return jobs.find(j => taskWorkspaceMap.get(j.data?.taskId) === workspaceId);
-    }
-
-    return jobs.find(j => jobMatchesWorkspace(j, workspaceId));
-  }
-
   async assertNoDependencyConflicts(
     targetQueue: string,
     workspaceId: number, manager?: EntityManager
   ): Promise<void> {
     const rules = this.DEPENDENCY_RULES.filter(r => r.target === targetQueue);
     for (const rule of rules) {
-      const blockingJob = await this.hasActiveJobForWorkspace(rule.blockedBy, workspaceId, manager);
+      const blockingJob = await this.workspaceJobs.findActiveWorkspaceJob(rule.blockedBy, workspaceId, manager);
       if (blockingJob) {
         throw new ConflictException(
           `Cannot start: a ${rule.label} job is still active for this workspace (job ${blockingJob.id}). Please wait until it completes.`
@@ -735,7 +439,7 @@ export class JobQueueService {
     return startWorkspaceResultJob(
       manager ?? this.database,
       workspaceId,
-      queue => this.hasActiveJobForWorkspace(queue, workspaceId),
+      queue => this.workspaceJobs.findActiveWorkspaceJob(queue, workspaceId),
       enqueue
     );
   }

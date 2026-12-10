@@ -559,12 +559,12 @@ describe('WorkspaceCodingService', () => {
     });
 
     it('should successfully export aggregated coding results', async () => {
-      const result = await service.exportCodingResultsAggregated(workspaceId);
+      const result = await service.exportCodingResultsAggregated({ workspaceId, outputCommentsInsteadOfCodes: true });
 
       expect(result).toBeInstanceOf(Buffer);
       expect(
         mockCodingExportService.exportCodingResultsAggregated
-      ).toHaveBeenCalledWith(workspaceId, false);
+      ).toHaveBeenCalledWith({ workspaceId, outputCommentsInsteadOfCodes: true });
     });
 
     it('should throw error when no coded responses found', async () => {
@@ -573,7 +573,7 @@ describe('WorkspaceCodingService', () => {
       );
 
       await expect(
-        service.exportCodingResultsAggregated(workspaceId)
+        service.exportCodingResultsAggregated({ workspaceId })
       ).rejects.toThrow('Could not export aggregated coding results');
     });
 
@@ -583,7 +583,7 @@ describe('WorkspaceCodingService', () => {
       );
 
       await expect(
-        service.exportCodingResultsAggregated(workspaceId)
+        service.exportCodingResultsAggregated({ workspaceId })
       ).rejects.toThrow('Could not export aggregated coding results');
     });
   });

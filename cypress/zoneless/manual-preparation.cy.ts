@@ -206,6 +206,51 @@ describe('Zoneless manual preparation workflows', () => {
     }
   }
 
+  it('loads planning on request with automatic refresh disabled and restores it after navigation', () => {
+    setup();
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/progress-overview', {
+      body: {
+        totalCasesToCode: 30, completedCases: 7, completionPercentage: 23,
+        rawTotalCasesToCode: 30, rawCompletedCases: 7, rawCompletionPercentage: 23,
+        aggregationActive: false, aggregationThreshold: null, aggregatedDuplicateCases: 0
+      }
+    }).as('planningProgress');
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/applied-results-overview', {
+      body: {
+        totalIncompleteResponses: 30, appliedResponses: 0, remainingResponses: 30, completionPercentage: 0,
+        rawTotalIncompleteResponses: 30, rawAppliedResponses: 0, rawCompletionPercentage: 0,
+        aggregationActive: false, aggregationThreshold: null, aggregatedDuplicateCases: 0
+      }
+    }).as('appliedResults');
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/freshness', {
+      body: { workspaceId: 5, currentRevision: 0, items: [] }
+    }).as('planningFreshness');
+    cy.intercept('GET', '**/api/wsg-admin/workspace/5/coding-job?*', {
+      body: { data: [], total: 0, page: 1, limit: 50 }
+    });
+
+    const planningTab = '.manual-coding-tabs [role="tab"]';
+    const refresh = '#manual-planning button[aria-label="Planungsdaten aktualisieren"]';
+    const openCases = '.planning-overview-grid .overview-metric:first-child .metric-value';
+    openManual();
+    cy.contains(planningTab, 'Planung').click();
+    cy.get(refresh).should('be.enabled');
+    cy.get('.planning-overview-grid').should('not.exist');
+    cy.get('@planningProgress.all').should('have.length', 0);
+    cy.get(refresh).click();
+    cy.wait(['@planningProgress', '@appliedResults', '@planningFreshness', '@preparationAnalysis']);
+    cy.get(openCases).should('have.text', '23');
+    cy.get(refresh).should('be.enabled');
+
+    cy.window().then(win => { win.location.hash = ''; });
+    cy.get('coding-box-home').should('be.visible');
+    cy.window().then(win => { win.location.hash = '/workspace-admin/5/coding/manual'; });
+    cy.contains(planningTab, 'Planung').click();
+    cy.get(openCases).should('be.visible').and('have.text', '23');
+    cy.get('@planningProgress.all').should('have.length', 1);
+    cy.get('@preparationAnalysis.all').should('have.length', 1);
+  });
+
   function closeTraining(): void {
     cy.get('@training').find<HTMLButtonElement>('.close-button')
       .should('be.visible')

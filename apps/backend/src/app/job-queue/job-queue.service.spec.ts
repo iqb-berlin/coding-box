@@ -1,5 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { JobQueueService } from './job-queue.service';
+import { ValidationTask } from '../database/entities/validation-task.entity';
+import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
 
 const createJob = (
   data: Record<string, unknown> | null = { workspaceId: 1, taskId: 7 },
@@ -32,16 +34,22 @@ const createQueue = (job = createJob()) => ({
   getBackend: jest.fn().mockReturnValue({ client: Promise.resolve({ runCommand: jest.fn().mockResolvedValue('PONG') }) })
 });
 
-describe('JobQueueService', () => {
+describe('JobQueueService and workspace queue access', () => {
   let queues: ReturnType<typeof createQueue>[];
   let validationTaskRepository: { find: jest.Mock };
   let service: JobQueueService;
+  let workspaceJobs: WorkspaceJobService;
 
   beforeEach(() => {
     queues = Array.from({ length: 14 }, () => createQueue());
     validationTaskRepository = {
       find: jest.fn().mockResolvedValue([{ id: 7, workspace_id: 1 }])
     };
+    const providerQueues = [...queues.slice(0, 7), queues[13], ...queues.slice(7, 13)];
+    workspaceJobs = new WorkspaceJobService(
+      workspaceJobQueuesProvider.useFactory(...providerQueues as never[]),
+      validationTaskRepository as never
+    );
     service = new JobQueueService(
       queues[0] as never,
       queues[1] as never,
@@ -54,11 +62,10 @@ describe('JobQueueService', () => {
       queues[8] as never,
       queues[9] as never,
       queues[10] as never,
-      queues[11] as never,
-      validationTaskRepository as never,
       queues[12] as never,
       queues[13] as never,
-      { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } as never
+      { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } as never,
+      workspaceJobs
     );
   });
 
@@ -112,7 +119,7 @@ describe('JobQueueService', () => {
     queues[2].getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [owned, foreign] : []));
     queues[7].getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [validation] : []));
     queues[11].getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [global] : []));
-    await expect(service.getJobsForWorkspaceDeletion([1])).resolves.toEqual([expect.objectContaining({ id: 'job-1', queueName: 'data-export' }), expect.objectContaining({ id: 'job-1', queueName: 'validation-task' })]);
+    await expect(workspaceJobs.getJobsForWorkspaceDeletion([1])).resolves.toEqual([expect.objectContaining({ id: 'job-1', queueName: 'data-export' }), expect.objectContaining({ id: 'job-1', queueName: 'validation-task' })]);
     expect(queues[2].getJobs.mock.calls.map(([states]) => states[0])).toEqual(expect.arrayContaining(['active', 'waiting-children', 'completed', 'failed']));
     expect(owned.remove).not.toHaveBeenCalled();
   });
@@ -126,7 +133,7 @@ describe('JobQueueService', () => {
     validationTaskRepository.find.mockResolvedValue([1, 26, 51].map(id => ({ id, workspace_id: 1 })));
     const upload = createJob({ workspaceId: 1, file: { path: '/tmp/chunked-uploads/a.csv', buffer: Buffer.alloc(1024) } });
     queues[4].getJobs.mockImplementation(async (states, start: number) => (states[0] === 'waiting' && start === 0 ? [upload] : []));
-    const result = await service.getJobsForWorkspaceDeletion([1]);
+    const result = await workspaceJobs.getJobsForWorkspaceDeletion([1]);
     expect(result).toHaveLength(4);
     expect(validationTaskRepository.find).toHaveBeenCalledTimes(3);
     expect(queues[7].getJobs).toHaveBeenCalledWith(['completed'], 25, 49);
@@ -363,6 +370,37 @@ describe('JobQueueService', () => {
     expect(validationJob.remove).toHaveBeenCalled();
   });
 
+  it('uses the transaction repository when checking dependencies for validation jobs', async () => {
+    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    const validationJob = createJob({ taskId: '7', workspaceId: 2 });
+    queues[7].getJobs.mockResolvedValue([validationJob]);
+    const transactionRepository = { find: jest.fn().mockResolvedValue([{ id: 7, workspace_id: 1 }]) };
+    const manager = { getRepository: jest.fn().mockReturnValue(transactionRepository) };
+
+    await expect(service.assertNoDependencyConflicts('test-results-upload', 1, manager as never))
+      .rejects.toThrow('a validation job is still active');
+    await expect(service.assertNoDependencyConflicts('test-results-upload', 2, manager as never))
+      .resolves.toBeUndefined();
+    expect(manager.getRepository).toHaveBeenCalledWith(ValidationTask);
+    expect(validationTaskRepository.find).not.toHaveBeenCalled();
+  });
+
+  it.each([{ scope: 'system' }, {}])('excludes system database exports from workspace access for payload %j', async scope => {
+    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    const job = createJob({ workspaceId: 1, ...scope });
+    queues[11].getJob.mockResolvedValue(job);
+    queues[11].getJobs.mockImplementation(async (_states, start) => (start === undefined || start === 0 ? [job] : []));
+
+    await expect(service.getWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBeNull();
+    await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(false);
+    await expect(service.deleteJob('database-export', 'job-1', 1)).resolves.toBe(false);
+    await expect(workspaceJobs.listProcesses(1)).resolves.toEqual([]);
+    await expect(workspaceJobs.getJobsForWorkspaceDeletion([1])).resolves.toEqual([]);
+    expect(job.getState).not.toHaveBeenCalled();
+    expect(job.remove).not.toHaveBeenCalled();
+    expect(job.updateData).not.toHaveBeenCalled();
+  });
+
   it('signals a database export claimed by a worker during removal using its latest data', async () => {
     const queued = createJob({ workspaceId: 1, scope: 'workspace', requestedByUserId: 3 });
     const active = createJob({ ...queued.data, progressMessage: 'started' }, 'active');
@@ -459,7 +497,7 @@ describe('JobQueueService', () => {
       }
     };
     queues[12].getJobs.mockResolvedValue([job] as never);
-    const result = (await service.getAllWorkspaceJobs(1)).find(row => row.queueName === 'content-pool');
+    const result = (await workspaceJobs.listProcesses(1)).find(row => row.queueName === 'content-pool');
     expect(result).toMatchObject({
       progress: state === 'completed' ? 100 : 45,
       data: {
@@ -471,9 +509,9 @@ describe('JobQueueService', () => {
   });
 
   it('lists workspace jobs and queue-specific jobs', async () => {
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
-    expect(workspaceJobs.length).toBeGreaterThan(0);
-    expect(workspaceJobs[0]).toMatchObject({ queueName: expect.any(String), status: 'waiting' });
+    const processes = await workspaceJobs.listProcesses(1);
+    expect(processes.length).toBeGreaterThan(0);
+    expect(processes[0]).toMatchObject({ queueName: expect.any(String), status: 'waiting' });
 
     await expect(service.getTestPersonCodingJobs(1)).resolves.toHaveLength(1);
     await expect(service.getExportJobs(1)).resolves.toHaveLength(1);
@@ -538,7 +576,7 @@ describe('JobQueueService', () => {
       { ...createJob({ workspaceId: 1 }, 'active'), progress: { percentage: 41, message: 'Writing CSV' } },
       { ...createJob({ workspaceId: 1 }, 'failed'), failedReason: 'Export job job-1 was cancelled' }
     ]);
-    expect(await service.getAllWorkspaceJobs(1)).toEqual([
+    expect(await workspaceJobs.listProcesses(1)).toEqual([
       expect.objectContaining({ status: 'active', progress: 41, data: expect.objectContaining({ progressMessage: 'Writing CSV' }) }),
       expect.objectContaining({ status: 'cancelled' })
     ]);
@@ -553,7 +591,7 @@ describe('JobQueueService', () => {
       createJob({ workspaceId: 1, superseded: true }, 'active')
     ]);
 
-    expect(await service.getAllWorkspaceJobs(1)).toMatchObject([
+    expect(await workspaceJobs.listProcesses(1)).toMatchObject([
       { status: 'cancelled', failedReason: undefined },
       { status: 'failed', failedReason: 'statement timeout' },
       { status: 'active', failedReason: undefined }
@@ -561,9 +599,10 @@ describe('JobQueueService', () => {
   });
 
   it('covers all registered process overview queues', async () => {
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    queues[11].getJobs.mockResolvedValue([createJob({ scope: 'workspace', workspaceId: 1 })]);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs.map(job => job.queueName).sort()).toEqual([
+    expect(processes.map(job => job.queueName).sort()).toEqual([
       'codebook-generation',
       'coding-reset-preview',
       'coding-statistics',
@@ -596,9 +635,9 @@ describe('JobQueueService', () => {
       error: 'Schema validation failed'
     }]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toEqual([
+    expect(processes).toEqual([
       expect.objectContaining({
         queueName: 'validation-task',
         status: 'active',
@@ -628,9 +667,9 @@ describe('JobQueueService', () => {
       error: 'Cancelled by user'
     }]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toEqual([
+    expect(processes).toEqual([
       expect.objectContaining({
         queueName: 'validation-task',
         status: 'cancelled',
@@ -660,9 +699,9 @@ describe('JobQueueService', () => {
       error: 'Cancelled by user'
     }]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toEqual([
+    expect(processes).toEqual([
       expect.objectContaining({
         queueName: 'validation-task',
         status: 'active',
@@ -692,9 +731,9 @@ describe('JobQueueService', () => {
       error: 'Schema validation failed'
     }]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toEqual([
+    expect(processes).toEqual([
       expect.objectContaining({
         queueName: 'validation-task',
         status: 'failed',
@@ -715,9 +754,9 @@ describe('JobQueueService', () => {
       createJob({ workspaceId: 1, isPaused: true }, 'completed')
     ]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toEqual([
+    expect(processes).toEqual([
       expect.objectContaining({
         queueName: 'test-person-coding',
         status: 'paused',
@@ -743,16 +782,16 @@ describe('JobQueueService', () => {
       })
     ]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toHaveLength(1);
-    expect(workspaceJobs[0].data).toEqual({
+    expect(processes).toHaveLength(1);
+    expect(processes[0].data).toEqual({
       workspaceId: 1,
       exportType: 'test-results',
       personCount: 2
     });
-    expect(JSON.stringify(workspaceJobs[0].data)).not.toContain('secret-token');
-    expect(JSON.stringify(workspaceJobs[0].data)).not.toContain('example.test');
+    expect(JSON.stringify(processes[0].data)).not.toContain('secret-token');
+    expect(JSON.stringify(processes[0].data)).not.toContain('example.test');
   });
 
   it('lists workspace-scoped database export jobs in the process overview', async () => {
@@ -766,10 +805,10 @@ describe('JobQueueService', () => {
       })
     ]);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toHaveLength(1);
-    expect(workspaceJobs[0]).toMatchObject({
+    expect(processes).toHaveLength(1);
+    expect(processes[0]).toMatchObject({
       queueName: 'database-export',
       status: 'waiting',
       progress: 40,
@@ -779,7 +818,7 @@ describe('JobQueueService', () => {
         isCancelled: false
       }
     });
-    expect(JSON.stringify(workspaceJobs[0].data)).not.toContain('requestedByUserId');
+    expect(JSON.stringify(processes[0].data)).not.toContain('requestedByUserId');
   });
 
   it('ignores stale null jobs returned by Bull when listing workspace jobs', async () => {
@@ -789,10 +828,10 @@ describe('JobQueueService', () => {
       createJob({ workspaceId: 1, version: 'v1' })
     ] as never);
 
-    const workspaceJobs = await service.getAllWorkspaceJobs(1);
+    const processes = await workspaceJobs.listProcesses(1);
 
-    expect(workspaceJobs).toHaveLength(1);
-    expect(workspaceJobs[0]).toMatchObject({
+    expect(processes).toHaveLength(1);
+    expect(processes[0]).toMatchObject({
       queueName: 'coding-statistics',
       status: 'waiting'
     });

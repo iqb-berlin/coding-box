@@ -1,5 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { Subject } from 'rxjs';
+import { AppService } from '../../../core/services/app.service';
 import { CodingJobsReloadScope, ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
 import type { ManualCodingTab } from './manual-coding-planning';
 
@@ -19,10 +21,18 @@ describe('ManualCodingJobsRefreshFacade', () => {
   let productive: { loadCodingJobs: jest.Mock } | undefined;
   let training: { loadCodingJobs: jest.Mock } | undefined;
   let coderTrainings: { loadCoderTrainings: jest.Mock } | undefined;
+  let workspaceChanges: Subject<number>;
 
   beforeEach(() => {
     jest.useFakeTimers();
-    TestBed.configureTestingModule({ imports: [JobsRefreshHost] });
+    workspaceChanges = new Subject<number>();
+    TestBed.configureTestingModule({
+      imports: [JobsRefreshHost],
+      providers: [{
+        provide: AppService,
+        useValue: { selectedWorkspaceId: 5, selectedWorkspaceId$: workspaceChanges }
+      }]
+    });
     fixture = TestBed.createComponent(JobsRefreshHost);
     refresh = fixture.componentInstance.refresh;
     activeTab = 'preparation';
@@ -119,6 +129,7 @@ describe('ManualCodingJobsRefreshFacade', () => {
   });
 
   it('reads deferred view queries again after rendering and consumes the pending reload once', () => {
+    activeTab = 'execution';
     productive = undefined;
     refresh.reload('productive');
     refresh.schedulePendingForTab('execution');
@@ -132,6 +143,7 @@ describe('ManualCodingJobsRefreshFacade', () => {
   });
 
   it('keeps a reload pending if the deferred view is still absent at the scheduled retry', () => {
+    activeTab = 'training';
     training = undefined;
     coderTrainings = undefined;
     refresh.reload('training');
@@ -147,7 +159,9 @@ describe('ManualCodingJobsRefreshFacade', () => {
 
   it('replaces a scheduled retry without dropping the other pending scope', () => {
     refresh.refreshAfterDataChange('rendered');
+    activeTab = 'execution';
     refresh.schedulePendingForTab('execution');
+    activeTab = 'training';
     refresh.schedulePendingForTab('training');
     jest.runOnlyPendingTimers();
 
@@ -155,6 +169,21 @@ describe('ManualCodingJobsRefreshFacade', () => {
     expect(training?.loadCodingJobs).toHaveBeenCalledTimes(1);
     refresh.reloadPendingForTab('execution');
     expect(productive?.loadCodingJobs).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a scheduled reload pending if the user leaves its tab before the retry', () => {
+    refresh.refreshAfterDataChange('productive');
+    activeTab = 'execution';
+    refresh.schedulePendingForTab(activeTab);
+    activeTab = 'training';
+    jest.runOnlyPendingTimers();
+    expect(productive?.loadCodingJobs).not.toHaveBeenCalled();
+
+    activeTab = 'execution';
+    refresh.reloadPendingForTab(activeTab);
+    refresh.reloadPendingForTab(activeTab);
+    expect(productive?.loadCodingJobs).toHaveBeenCalledTimes(1);
+    expect(training?.loadCodingJobs).not.toHaveBeenCalled();
   });
 
   it('does not schedule a retry when the tab has no pending reload', () => {
@@ -178,6 +207,30 @@ describe('ManualCodingJobsRefreshFacade', () => {
     refresh.definitionChanged();
     jest.advanceTimersByTime(500);
     expect(changes).toEqual(['training', 'active']);
+  });
+
+  it('discards queued work on a workspace change and accepts definition changes in the new workspace', () => {
+    const changed = jest.fn();
+    refresh.definitionChanges$.subscribe(changed);
+    refresh.definitionChanged('rendered');
+    refresh.refreshAfterDataChange('rendered');
+    activeTab = 'execution';
+    refresh.schedulePendingForTab(activeTab);
+
+    workspaceChanges.next(6);
+    jest.runOnlyPendingTimers();
+    activeTab = 'training';
+    refresh.reloadPendingForTab(activeTab);
+
+    expect(changed).not.toHaveBeenCalled();
+    expect(productive?.loadCodingJobs).not.toHaveBeenCalled();
+    expect(training?.loadCodingJobs).not.toHaveBeenCalled();
+    expect(coderTrainings?.loadCoderTrainings).not.toHaveBeenCalled();
+
+    refresh.definitionChanged('training');
+    jest.advanceTimersByTime(500);
+    expect(changed).toHaveBeenCalledTimes(1);
+    expect(changed).toHaveBeenCalledWith('training');
   });
 
   it('cancels deferred reloads and debounced notifications on host destruction', () => {

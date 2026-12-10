@@ -429,6 +429,51 @@ describe('WorkspaceCodingExportController', () => {
     });
   });
 
+  it('forwards direct aggregated export options and sends the generated workbook', async () => {
+    const workbook = Buffer.from('xlsx');
+    const codingExportService = { exportCodingResultsAggregated: jest.fn().mockResolvedValue(workbook) };
+    const controller = createController(
+      {} as CodingListExportService,
+      codingExportService as unknown as CodingExportService,
+      {} as CodingExportOrchestratorService,
+      {} as JobQueueService,
+      {} as CacheService,
+      codingPsychometricExportServiceMock
+    );
+    const request = {};
+    const response = { setHeader: jest.fn(), send: jest.fn() };
+
+    await controller.exportCodingResultsAggregated(
+      5,
+      response as never,
+      request as never,
+      false,
+      true,
+      'token',
+      true,
+      false,
+      'new-column-per-coder',
+      true,
+      false,
+      true
+    );
+
+    expect(codingExportService.exportCodingResultsAggregated).toHaveBeenCalledWith({
+      workspaceId: 5,
+      outputCommentsInsteadOfCodes: false,
+      includeReplayUrl: true,
+      authToken: 'token',
+      req: request,
+      anonymizeCoders: true,
+      usePseudoCoders: false,
+      doubleCodingMethod: 'new-column-per-coder',
+      includeComments: true,
+      includeModalValue: false,
+      excludeAutoCoded: true
+    });
+    expect(response.send).toHaveBeenCalledWith(workbook);
+  });
+
   it('uses the streaming-capable export service for direct by-coder exports', async () => {
     const codingExportService = {
       exportCodingResultsByCoder: jest

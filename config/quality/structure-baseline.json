@@ -67,14 +67,14 @@
     },
     "apps/backend/src/app/admin/workspace/workspace-coding-export.controller.ts": {
       "file": {
-        "max-lines": 1769
+        "max-lines": 1758
       },
       "functions": {
         "class WorkspaceCodingExportController#1/method cancelExportJob#1": {
           "max-lines-per-function": 101
         },
         "class WorkspaceCodingExportController#1/method exportCodingResultsAggregated#1": {
-          "max-lines-per-function": 128
+          "max-lines-per-function": 116
         },
         "class WorkspaceCodingExportController#1/method exportCodingResultsByVariable#1": {
           "max-lines-per-function": 125
@@ -313,8 +313,8 @@
       "file": {},
       "functions": {
         "class CodingAggregatedColumnsExportService#1/method exportAggregatedNewColumnPerCoder#1": {
-          "complexity": 69,
-          "max-lines-per-function": 316
+          "complexity": 68,
+          "max-lines-per-function": 305
         }
       }
     },
@@ -322,9 +322,9 @@
       "file": {},
       "functions": {
         "class CodingAggregatedExportService#1/method exportCodingResultsAggregated#1": {
-          "complexity": 67,
+          "complexity": 59,
           "max-depth": 5,
-          "max-lines-per-function": 375
+          "max-lines-per-function": 325
         }
       }
     },
@@ -332,9 +332,9 @@
       "file": {},
       "functions": {
         "class CodingAggregatedRowsExportService#1/method exportAggregatedNewRowPerVariable#1": {
-          "complexity": 80,
+          "complexity": 79,
           "max-depth": 5,
-          "max-lines-per-function": 344
+          "max-lines-per-function": 329
         },
         "class CodingAggregatedRowsExportService#1/method exportAggregatedNewRowPerVariable#1/anonymous:e6219d941f002821#1": {
           "complexity": 24
@@ -1175,22 +1175,18 @@
     },
     "apps/backend/src/app/job-queue/job-queue.service.ts": {
       "file": {
-        "max-lines": 1146
+        "max-lines": 881
       },
-      "functions": {
-        "class JobQueueService#1/method getJobsForWorkspaceDeletion#1": {
-          "max-depth": 5
-        }
-      }
+      "functions": {}
     },
     "apps/backend/src/app/job-queue/processors/export-job.processor.ts": {
       "file": {
-        "max-lines": 819
+        "max-lines": 818
       },
       "functions": {
         "class ExportJobProcessor#1/method processWorkspaceJob#1": {
-          "complexity": 113,
-          "max-lines-per-function": 493
+          "complexity": 102,
+          "max-lines-per-function": 492
         }
       }
     },
@@ -1308,7 +1304,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management-manual/coding-management-manual.component.ts": {
       "file": {
-        "max-lines": 1316
+        "max-lines": 1296
       },
       "functions": {}
     },

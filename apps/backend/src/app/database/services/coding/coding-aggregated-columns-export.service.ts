@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import {
   calculateModalValue, formatModalCandidates, getCurrentCoding, getCurrentManualCoding, getModalTieLabel, mapCodeForExport
 } from '../../../utils/coding-utils';
+import type { AggregatedExportOptions } from './coding-export.types';
 import { buildTrainingManagerExportRows } from './training-discussion-export-rows';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
@@ -29,20 +30,11 @@ export class CodingAggregatedColumnsExportService {
     private readonly formatting: CodingExportFormattingService
   ) {}
 
-  async exportAggregatedNewColumnPerCoder(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes: boolean,
-    anonymizeCoders: boolean,
-    usePseudoCoders: boolean,
-    includeComments: boolean,
-    includeModalValue: boolean,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    outputFilePath?: string
-  ): Promise<Buffer> {
+  async exportAggregatedNewColumnPerCoder(options: AggregatedExportOptions): Promise<Buffer> {
+    const {
+      workspaceId, outputCommentsInsteadOfCodes, anonymizeCoders,
+      includeComments, includeModalValue, excludeAutoCoded, checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, outputFilePath
+    } = options;
     this.logger.log(`Exporting aggregated results with new-column-per-coder method for workspace ${workspaceId}`);
     if (checkCancellation) await checkCancellation();
 
@@ -67,9 +59,7 @@ export class CodingAggregatedColumnsExportService {
     }
 
     // 1. Get all coders to build mapping
-    const { coderMapping } = await this.query.getAggregatedExportCoders(workspaceId, {
-      jobDefinitionIds, coderTrainingIds, coderIds, anonymizeCoders, usePseudoCoders
-    });
+    const { coderMapping } = await this.query.getAggregatedExportCoders(options);
 
     // 2. Get all variable-coder pairs for columns
     const variableCoderPairsQuery = this.codingJobUnitRepository.createQueryBuilder('cju')
