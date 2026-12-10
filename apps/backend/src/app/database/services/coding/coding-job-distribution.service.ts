@@ -16,6 +16,7 @@ import {
   lockWorkspaceTestResultsMutationInTransaction, tryWithWorkspaceTestResultsMutationTransaction, withWorkspaceTestResultsMutationTransaction
 } from '../shared/workspace-test-results-lock.util';
 import { buildJobDefinitionRefreshPreview } from './job-definition-refresh-preview';
+import { projectDistributionPlan } from './distribution-plan-result';
 import { markDoubleCodingCases, selectCasesWithGlobalCap } from './distribution-case-selection';
 import { CodingJobWorkspaceBusyException } from './coding-job-workspace-busy.exception';
 import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
@@ -28,7 +29,7 @@ import { CodingJobQueryService } from './coding-job-query.service';
 import { CodingJobResponsesService } from './coding-job-responses.service';
 import { DERIVED_VARIABLE_READER, type DerivedVariableReader } from '../workspace/derived-variable-reader.token';
 import {
-  isSafeKey, JobCreationWarning, VariableReference, BundleItem, DistributionItem, DistributionCoderInput, NormalizedDistributionCoder, DistributionDoubleCodingInfo, DistributionPlanRequest, DistributionVariableUsageRequest, DistributionVariableUsageBatchRequest, DistributionVariableUsageByStatus, DistributionVariableUsageCaseStatus, DistributionVariableUsageContext, DistributionPlanItem, DistributionPlanCaseGroup, DistributionPlanCase, DistributionPlanJob, DistributionPlan, JobDefinitionExistingTaskRow, DistributionCreatedJob, DistributedCodingJobsResult, DistributedCodingJobsTransactionHook, RefreshDistributedCodingJobsTransactionHook, JobDefinitionRefreshCodingJobsResult, DEFAULT_DISTRIBUTION_CODER_WEIGHT, MIN_DISTRIBUTION_CODER_CAPACITY_PERCENT, MAX_DISTRIBUTION_CODER_CAPACITY_PERCENT, SlimResponse, DistributableResponses, InternalCreateCodingJobDto
+  isSafeKey, JobCreationWarning, VariableReference, BundleItem, DistributionItem, DistributionCoderInput, NormalizedDistributionCoder, DistributionDoubleCodingInfo, DistributionPlanRequest, DistributionVariableUsageRequest, DistributionVariableUsageBatchRequest, DistributionVariableUsageByStatus, DistributionVariableUsageCaseStatus, DistributionVariableUsageContext, DistributionPlanItem, DistributionPlanCaseGroup, DistributionPlan, JobDefinitionExistingTaskRow, DistributionCreatedJob, DistributedCodingJobsResult, DistributedCodingJobsTransactionHook, RefreshDistributedCodingJobsTransactionHook, JobDefinitionRefreshCodingJobsResult, DEFAULT_DISTRIBUTION_CODER_WEIGHT, MIN_DISTRIBUTION_CODER_CAPACITY_PERCENT, MAX_DISTRIBUTION_CODER_CAPACITY_PERCENT, SlimResponse, DistributableResponses, InternalCreateCodingJobDto
 } from './coding-job.types';
 
 @Injectable()
@@ -898,30 +899,6 @@ export class CodingJobDistributionService {
     return `${response.unitName}::${response.variableid}`;
   }
 
-  private buildEmptyDoubleCodingInfo(
-    coders: NormalizedDistributionCoder[]
-  ): DistributionDoubleCodingInfo {
-    const doubleCodedCasesPerCoder: Record<string, number> = {};
-    const doubleCodedCasesPerCoderId: Record<string, number> = {};
-
-    coders.forEach(coder => {
-      if (isSafeKey(coder.displayKey)) {
-        doubleCodedCasesPerCoder[coder.displayKey] = 0;
-      }
-      doubleCodedCasesPerCoderId[String(coder.id)] = 0;
-    });
-
-    return {
-      totalCases: 0,
-      distinctCases: 0,
-      codingTasksTotal: 0,
-      doubleCodedCases: 0,
-      singleCodedCasesAssigned: 0,
-      doubleCodedCasesPerCoder,
-      doubleCodedCasesPerCoderId
-    };
-  }
-
   private async buildDistributionPlan(
     workspaceId: number,
     request: DistributionPlanRequest,
@@ -1023,14 +1000,6 @@ export class CodingJobDistributionService {
     }
 
     const planItems: DistributionPlanItem[] = [];
-    const distribution: Record<string, Record<string, number>> = {};
-    const distributionByCoderId: Record<string, Record<string, number>> = {};
-    const doubleCodingInfo: Record<string, DistributionDoubleCodingInfo> = {};
-    const aggregationInfo: Record<
-      string,
-      { uniqueCases: number; totalResponses: number }
-    > = {};
-
     for (const itemObj of items) {
       const {
         itemVariables, itemKey, itemLabel, itemCaseOrderingMode
@@ -1079,20 +1048,6 @@ export class CodingJobDistributionService {
       };
 
       planItems.push(planItem);
-      aggregationInfo[itemKey] = {
-        uniqueCases: availableCases.length,
-        totalResponses
-      };
-      distribution[itemKey] = {};
-      distributionByCoderId[itemKey] = {};
-      doubleCodingInfo[itemKey] = this.buildEmptyDoubleCodingInfo(coders);
-
-      for (const coder of coders) {
-        if (isSafeKey(coder.displayKey)) {
-          distribution[itemKey][coder.displayKey] = 0;
-        }
-        distributionByCoderId[itemKey][String(coder.id)] = 0;
-      }
     }
 
     const selectedCases = selectCasesWithGlobalCap(
@@ -1111,117 +1066,10 @@ export class CodingJobDistributionService {
       );
     }
 
-    const { assignedCases, coderLoads, pairCounts } = this.distributionPlanner.assignCoders(
+    const allocation = this.distributionPlanner.assignCoders(
       coders, markedCases, doubleCodingCountsByItemKey, distributionSeed
     );
-    const coderById = new Map(coders.map(coder => [coder.id, coder]));
-    const jobsByItemAndCoder = new Map<string, Map<number, SlimResponse[]>>();
-    const plannedCases: DistributionPlanCase[] = [];
-    assignedCases.forEach(selectedCase => {
-      const { isDoubleCoded, assignedCoders } = selectedCase;
-      const assignedCoderIds = assignedCoders.map(coder => coder.id);
-
-      assignedCoders.forEach(coder => {
-        if (isSafeKey(coder.displayKey)) {
-          distribution[selectedCase.item.itemKey][coder.displayKey] += 1;
-        }
-        distributionByCoderId[selectedCase.item.itemKey][String(coder.id)] += 1;
-        if (isDoubleCoded && isSafeKey(coder.displayKey)) {
-          doubleCodingInfo[selectedCase.item.itemKey].doubleCodedCasesPerCoder[
-            coder.displayKey
-          ] += 1;
-        }
-        if (isDoubleCoded) {
-          doubleCodingInfo[
-            selectedCase.item.itemKey
-          ].doubleCodedCasesPerCoderId[String(coder.id)] += 1;
-        }
-
-        const itemJobs =
-          jobsByItemAndCoder.get(selectedCase.item.itemKey) ||
-          new Map<number, SlimResponse[]>();
-        const coderResponses = itemJobs.get(coder.id) || [];
-        coderResponses.push(...selectedCase.caseGroup.responses);
-        itemJobs.set(coder.id, coderResponses);
-        jobsByItemAndCoder.set(selectedCase.item.itemKey, itemJobs);
-      });
-
-      selectedCase.caseGroup.responses.forEach(response => {
-        plannedCases.push({
-          item: selectedCase.item,
-          response,
-          allocationCaseKey: selectedCase.caseGroup.caseKey,
-          isDoubleCoded,
-          assignedCoderIds
-        });
-      });
-    });
-
-    for (const planItem of planItems) {
-      const itemCases = plannedCases.filter(
-        plannedCase => plannedCase.item.itemKey === planItem.itemKey
-      );
-      const distinctCaseKeys = new Set(
-        itemCases.map(plannedCase => plannedCase.allocationCaseKey)
-      );
-      const doubleCaseKeys = new Set(
-        itemCases
-          .filter(plannedCase => plannedCase.isDoubleCoded)
-          .map(plannedCase => plannedCase.allocationCaseKey)
-      );
-      const codingTasksTotal = itemCases.reduce(
-        (sum, plannedCase) => sum + plannedCase.assignedCoderIds.length,
-        0
-      );
-      const doubleCases = doubleCaseKeys.size;
-      const singleCases = distinctCaseKeys.size - doubleCases;
-
-      doubleCodingInfo[planItem.itemKey].distinctCases = distinctCaseKeys.size;
-      doubleCodingInfo[planItem.itemKey].codingTasksTotal = codingTasksTotal;
-      doubleCodingInfo[planItem.itemKey].totalCases = codingTasksTotal;
-      doubleCodingInfo[planItem.itemKey].doubleCodedCases = doubleCases;
-      doubleCodingInfo[planItem.itemKey].singleCodedCasesAssigned = singleCases;
-    }
-
-    const jobsToCreate: DistributionPlanJob[] = [];
-    for (const planItem of planItems) {
-      const itemJobs = jobsByItemAndCoder.get(planItem.itemKey);
-      if (!itemJobs) {
-        continue;
-      }
-
-      for (const [coderId, unitSubset] of itemJobs.entries()) {
-        const coder = coderById.get(coderId);
-        if (coder && unitSubset.length > 0) {
-          jobsToCreate.push({
-            coder,
-            item: planItem,
-            unitSubset
-          });
-        }
-      }
-    }
-
-    const tasksPerCoder: Record<string, number> = {};
-    const coderWeights: Record<string, number> = {};
-    coders.forEach(coder => {
-      tasksPerCoder[String(coder.id)] = coderLoads.get(coder.id)?.tasks || 0;
-      coderWeights[String(coder.id)] = coder.weight;
-    });
-
-    return {
-      distribution,
-      distributionByCoderId,
-      doubleCodingInfo,
-      aggregationInfo,
-      matchingFlags,
-      warnings,
-      jobsToCreate,
-      plannedCases,
-      pairDistribution: Object.fromEntries(pairCounts.entries()),
-      tasksPerCoder,
-      coderWeights
-    };
+    return { ...projectDistributionPlan(planItems, coders, allocation), matchingFlags, warnings };
   }
 
   async calculateDistributionVariableUsage(

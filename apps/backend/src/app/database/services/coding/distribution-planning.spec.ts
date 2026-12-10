@@ -1,3 +1,4 @@
+import { projectDistributionPlan } from './distribution-plan-result';
 import type { DistributionPlanCaseGroup, DistributionPlanItem, SlimResponse } from './coding-job.types';
 import { markDoubleCodingCases, selectCasesWithGlobalCap } from './distribution-case-selection';
 
@@ -62,5 +63,32 @@ describe('double coding selection', () => {
   it('rejects simultaneous positive settings even when there are no selected cases', () => {
     expect(() => markDoubleCodingCases([], { doubleCodingAbsolute: 1, doubleCodingPercentage: 50 }))
       .toThrow('Use either doubleCodingAbsolute or doubleCodingPercentage, not both.');
+  });
+});
+
+describe('distribution result', () => {
+  it('projects one double-coded bundle with two responses into four tasks and two jobs', () => {
+    const group = caseGroup('P1', [4, 5]);
+    const item = planItem('bundle:7', [group]);
+    item.type = 'bundle';
+    item.item = { id: 7, name: 'Bundle', variables: item.itemVariables };
+    const coders = [1, 2].map(id => ({
+      id, name: String(id), username: String(id), displayKey: String(id), weight: 1, tieBreaker: id
+    }));
+    const result = projectDistributionPlan([item], coders, {
+      assignedCases: [{
+        item, caseGroup: group, isDoubleCoded: true, assignedCoders: coders
+      }],
+      coderLoads: new Map(coders.map(coder => [coder.id, { tasks: 2, doubleTasks: 2 }])),
+      pairCounts: new Map([['1-2', 1]])
+    });
+
+    expect(result.doubleCodingInfo[item.itemKey]).toMatchObject({
+      distinctCases: 1, doubleCodedCases: 1, singleCodedCasesAssigned: 0, codingTasksTotal: 4, totalCases: 4
+    });
+    expect(result.jobsToCreate).toEqual(coders.map(coder => ({ coder, item, unitSubset: group.responses })));
+    expect(result.plannedCases.map(entry => [entry.response.id, entry.assignedCoderIds])).toEqual([[4, [1, 2]], [5, [1, 2]]]);
+    expect(result.tasksPerCoder).toEqual({ 1: 2, 2: 2 });
+    expect(result.distributionByCoderId[item.itemKey]).toEqual({ 1: 1, 2: 1 });
   });
 });
