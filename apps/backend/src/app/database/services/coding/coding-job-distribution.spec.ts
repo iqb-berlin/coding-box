@@ -315,6 +315,8 @@ describe('CodingJobService distribution from job definitions', () => {
       jobDefinitionId: 77
     });
 
+    expect(createdJobCalls.map(({ dto, subset }) => [dto.assignedCoders?.[0], subset.map(response => response.id)]))
+      .toEqual([[1, [1, 2, 4]], [2, [1, 3]], [1, [10, 12]], [2, [10, 11]]]);
     expect(result.success).toBe(true);
     expect(cacheService.incr).toHaveBeenCalledWith('coding_incomplete_variables_version:5');
     expect(cacheService.delete).toHaveBeenCalledWith('coding_incomplete_variables_v9:5');
