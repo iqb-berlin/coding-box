@@ -439,12 +439,11 @@
     },
     "apps/backend/src/app/database/services/coding/coding-job-distribution.service.ts": {
       "file": {
-        "max-lines": 1813
+        "max-lines": 1667
       },
       "functions": {
         "class CodingJobDistributionService#1/method buildDistributionPlan#1": {
-          "complexity": 22,
-          "max-lines-per-function": 422
+          "max-lines-per-function": 276
         },
         "class CodingJobDistributionService#1/method refreshDistributedCodingJobs#1": {
           "max-lines-per-function": 105

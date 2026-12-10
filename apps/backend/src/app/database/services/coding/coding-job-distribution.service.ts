@@ -20,7 +20,7 @@ import { markDoubleCodingCases, selectCasesWithGlobalCap } from './distribution-
 import { CodingJobWorkspaceBusyException } from './coding-job-workspace-busy.exception';
 import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
-import { CodingJobDistributionPlanner, DistributionCoderLoad } from './coding-job-distribution-planner';
+import { CodingJobDistributionPlanner } from './coding-job-distribution-planner';
 import { CodingJobAccessService } from './coding-job-access.service';
 import { CodingJobAggregationService } from './coding-job-aggregation.service';
 import { CodingJobMutationService } from './coding-job-mutation.service';
@@ -1111,169 +1111,14 @@ export class CodingJobDistributionService {
       );
     }
 
-    const coderLoads = new Map<number, DistributionCoderLoad>(
-      coders.map(coder => [coder.id, { tasks: 0, doubleTasks: 0 }])
-    );
-    const coderLoadsByItemKey = new Map<
-      string,
-      Map<number, DistributionCoderLoad>
-    >(
-      planItems.map(item => [
-        item.itemKey,
-        new Map(coders.map(coder => [coder.id, { tasks: 0, doubleTasks: 0 }]))
-      ])
-    );
-    const pairCounts = new Map<string, number>();
-    const pairCountsByItemKey = new Map<string, Map<string, number>>(
-      planItems.map(item => [item.itemKey, new Map<string, number>()])
+    const { assignedCases, coderLoads, pairCounts } = this.distributionPlanner.assignCoders(
+      coders, markedCases, doubleCodingCountsByItemKey, distributionSeed
     );
     const coderById = new Map(coders.map(coder => [coder.id, coder]));
     const jobsByItemAndCoder = new Map<string, Map<number, SlimResponse[]>>();
     const plannedCases: DistributionPlanCase[] = [];
-    const doubleCodingCoderCombinations =
-      hasDoubleCoding ?
-        this.distributionPlanner.getCoderCombinations(
-          coders,
-          codersPerDoubleCodedCase
-        ) :
-        [];
-    const codersHaveEqualWeights = coders.every(
-      coder => coder.weight === coders[0]?.weight
-    );
-    const doubleCodingPairQuotasByItemKey = new Map<
-      string,
-      Map<string, number>
-    >();
-    let plannedDoubleCoderAssignments = new Map(
-      coders.map(coder => [coder.id, 0])
-    );
-    let plannedDoublePairCounts = new Map<string, number>();
-    if (codersHaveEqualWeights) {
-      for (const [itemKey, doubleCodingCount] of doubleCodingCountsByItemKey) {
-        const quotaPlan =
-          this.distributionPlanner.planBalancedDoubleCodingPairQuotas(
-            coders,
-            doubleCodingCoderCombinations,
-            doubleCodingCount,
-            distributionSeed,
-            itemKey,
-            plannedDoubleCoderAssignments,
-            plannedDoublePairCounts
-          );
-        doubleCodingPairQuotasByItemKey.set(
-          itemKey,
-          quotaPlan.pairQuotas
-        );
-        plannedDoubleCoderAssignments = quotaPlan.plannedCoderAssignments;
-        plannedDoublePairCounts = quotaPlan.plannedPairCounts;
-      }
-    }
-    const assignmentsByCaseGroup = new Map<
-      DistributionPlanCaseGroup,
-      {
-        isDoubleCoded: boolean;
-        assignedCoders: NormalizedDistributionCoder[];
-      }
-    >();
-
-    [true, false].forEach(assignDoubleCodedCases => {
-      markedCases
-        .filter(({ isDoubleCoded }) => isDoubleCoded === assignDoubleCodedCases)
-        .forEach(selectedCase => {
-          const { isDoubleCoded } = selectedCase;
-          const itemKey = selectedCase.item.itemKey;
-          const itemCoderLoads = coderLoadsByItemKey.get(itemKey) ||
-            new Map<number, DistributionCoderLoad>();
-          const itemPairCounts = pairCountsByItemKey.get(itemKey) ||
-            new Map<string, number>();
-          const taskCount = selectedCase.caseGroup.responses.length;
-          let assignedCoders: NormalizedDistributionCoder[];
-
-          if (isDoubleCoded) {
-            const pairQuotas = doubleCodingPairQuotasByItemKey.get(itemKey);
-            const availableDoubleCodingCombinations = pairQuotas ?
-              doubleCodingCoderCombinations.filter(combination => {
-                const pairKey =
-                  this.distributionPlanner.getPairKey(combination);
-                return (
-                  (itemPairCounts.get(pairKey) || 0) <
-                  (pairQuotas.get(pairKey) || 0)
-                );
-              }) :
-              doubleCodingCoderCombinations;
-
-            if (availableDoubleCodingCombinations.length === 0) {
-              throw new Error('No planned double-coding pair is available.');
-            }
-            assignedCoders =
-              this.distributionPlanner.chooseDoubleCodingCoders(
-                availableDoubleCodingCombinations,
-                itemCoderLoads,
-                coderLoads,
-                itemPairCounts,
-                pairCounts,
-                distributionSeed,
-                selectedCase.caseGroup.representativeResponse.id,
-                taskCount
-              );
-          } else {
-            assignedCoders = [
-              this.distributionPlanner.chooseSingleCoder(
-                coders,
-                itemCoderLoads,
-                coderLoads,
-                distributionSeed,
-                selectedCase.caseGroup.representativeResponse.id,
-                taskCount
-              )
-            ];
-          }
-
-          if (isDoubleCoded) {
-            const pairKey = this.distributionPlanner.getPairKey(assignedCoders);
-            itemPairCounts.set(
-              pairKey,
-              (itemPairCounts.get(pairKey) || 0) + 1
-            );
-            pairCounts.set(pairKey, (pairCounts.get(pairKey) || 0) + 1);
-          }
-
-          assignedCoders.forEach(coder => {
-            const itemLoad = itemCoderLoads.get(coder.id) || {
-              tasks: 0,
-              doubleTasks: 0
-            };
-            const load = coderLoads.get(coder.id) || {
-              tasks: 0,
-              doubleTasks: 0
-            };
-
-            itemLoad.tasks += taskCount;
-            load.tasks += taskCount;
-            if (isDoubleCoded) {
-              itemLoad.doubleTasks += taskCount;
-              load.doubleTasks += taskCount;
-            }
-            itemCoderLoads.set(coder.id, itemLoad);
-            coderLoads.set(coder.id, load);
-          });
-
-          coderLoadsByItemKey.set(itemKey, itemCoderLoads);
-          pairCountsByItemKey.set(itemKey, itemPairCounts);
-          assignmentsByCaseGroup.set(selectedCase.caseGroup, {
-            isDoubleCoded,
-            assignedCoders
-          });
-        });
-    });
-
-    selectedCases.forEach(selectedCase => {
-      const assignment = assignmentsByCaseGroup.get(selectedCase.caseGroup);
-      if (!assignment) {
-        throw new Error('Missing distribution assignment.');
-      }
-
-      const { isDoubleCoded, assignedCoders } = assignment;
+    assignedCases.forEach(selectedCase => {
+      const { isDoubleCoded, assignedCoders } = selectedCase;
       const assignedCoderIds = assignedCoders.map(coder => coder.id);
 
       assignedCoders.forEach(coder => {
