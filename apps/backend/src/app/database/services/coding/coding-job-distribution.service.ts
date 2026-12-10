@@ -16,6 +16,7 @@ import {
   lockWorkspaceTestResultsMutationInTransaction, tryWithWorkspaceTestResultsMutationTransaction, withWorkspaceTestResultsMutationTransaction
 } from '../shared/workspace-test-results-lock.util';
 import { buildJobDefinitionRefreshPreview } from './job-definition-refresh-preview';
+import { selectCasesWithGlobalCap } from './distribution-case-selection';
 import { CodingJobWorkspaceBusyException } from './coding-job-workspace-busy.exception';
 import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -893,65 +894,6 @@ export class CodingJobDistributionService {
     );
   }
 
-  private selectCasesWithGlobalCap(
-    planItems: DistributionPlanItem[],
-    maxCodingCases?: number
-  ): { item: DistributionPlanItem; caseGroup: DistributionPlanCaseGroup }[] {
-    const totalAvailable = planItems.reduce(
-      (sum, item) => sum + item.availableCases.length,
-      0
-    );
-    const targetCases =
-      typeof maxCodingCases === 'number' && maxCodingCases > 0 ?
-        Math.min(maxCodingCases, totalAvailable) :
-        totalAvailable;
-    const queues = planItems.map(item => ({
-      item,
-      cases: [...item.availableCases]
-    }));
-    const selected: {
-      item: DistributionPlanItem;
-      caseGroup: DistributionPlanCaseGroup;
-    }[] = [];
-    const selectedCaseKeys = new Set<string>();
-
-    while (selected.length < targetCases) {
-      let progressed = false;
-
-      for (const queue of queues) {
-        if (selected.length >= targetCases) {
-          break;
-        }
-
-        while (queue.cases.length > 0) {
-          const caseGroup = queue.cases.shift();
-          const selectedCaseKey = caseGroup ?
-            `${queue.item.itemKey}\u0000${caseGroup.caseKey}` :
-            null;
-          if (
-            !caseGroup ||
-            !selectedCaseKey ||
-            selectedCaseKeys.has(selectedCaseKey)
-          ) {
-            continue;
-          }
-
-          selected.push({ item: queue.item, caseGroup });
-          queue.item.selectedCases.push(caseGroup);
-          selectedCaseKeys.add(selectedCaseKey);
-          progressed = true;
-          break;
-        }
-      }
-
-      if (!progressed) {
-        break;
-      }
-    }
-
-    return selected;
-  }
-
   private getDoubleCodingCount(
     request: DistributionPlanRequest,
     totalCases: number
@@ -1192,7 +1134,7 @@ export class CodingJobDistributionService {
       }
     }
 
-    const selectedCases = this.selectCasesWithGlobalCap(
+    const selectedCases = selectCasesWithGlobalCap(
       planItems,
       request.maxCodingCases ?? undefined
     );
@@ -1740,7 +1682,7 @@ export class CodingJobDistributionService {
       });
     }
 
-    const selectedCases = this.selectCasesWithGlobalCap(
+    const selectedCases = selectCasesWithGlobalCap(
       planItems,
       request.maxCodingCases ?? undefined
     );
