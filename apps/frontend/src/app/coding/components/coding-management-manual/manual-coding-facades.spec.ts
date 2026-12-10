@@ -7,7 +7,7 @@ import { BehaviorSubject, of, Subject } from 'rxjs';
 import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
 import { ResponseAnalysisDto } from '../../../../../../../api-dto/coding/response-analysis.dto';
 import { AppService } from '../../../core/services/app.service';
-import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
+import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { CodingBackgroundJobsService } from '../../services/coding-background-jobs.service';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
 import { CodingStatisticsService } from '../../services/coding-statistics.service';
@@ -17,12 +17,13 @@ import { TestPersonCodingService } from '../../services/test-person-coding.servi
 import { ManualCodingAnalysisFacade } from './manual-coding-analysis.facade';
 import { ManualCodingPlanningFacade } from './manual-coding-planning.facade';
 import { ManualCodingSettingsFacade } from './manual-coding-settings.facade';
+import { ManualCodingSummaryFacade } from './manual-coding-summary.facade';
 import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade';
 
 @Component({
   standalone: true,
   template: '<span class="count">{{statistics.variableCoverageOverview()?.totalVariables}}</span><span class="analysis">{{analysis.responseAnalysis()?.analysisTimestamp}}</span>',
-  providers: [ManualCodingStatisticsFacade, ManualCodingSettingsFacade, ManualCodingAnalysisFacade, ManualCodingPlanningFacade]
+  providers: [ManualCodingStatisticsFacade, ManualCodingSettingsFacade, ManualCodingAnalysisFacade, ManualCodingPlanningFacade, ManualCodingSummaryFacade]
 })
 class ManualFacadeHost {
   readonly planning = inject(ManualCodingPlanningFacade);
@@ -84,6 +85,7 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
     TestBed.configureTestingModule({
       imports: [GermanTranslationsTestingModule, ManualFacadeHost],
       providers: [
+        { provide: WorkspaceSettingsService, useValue: {} },
         { provide: AppService, useValue: app }, { provide: TestPersonCodingService, useValue: api },
         { provide: CodingJobBackendService, useValue: {} }, { provide: CodingStatisticsService, useValue: {} },
         { provide: DoubleCodedReviewApiService, useValue: {} }, { provide: CodingBackgroundJobsService, useValue: {} },
@@ -131,6 +133,32 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
     expect(host.analysis.emptyPageSize()).toBe(25);
     host.statistics.restorePlanningSnapshot({ variableCoverageOverview: coverage(4) });
     expect(host.statistics.variableCoverageOverview()?.totalVariables).toBe(4);
+  });
+
+  it.each([
+    ['missing', false, false, 0, true],
+    ['calculating', true, true, 3, true],
+    ['empty', true, false, 0, true],
+    ['outdated', true, false, 3, true],
+    ['current', true, false, 3, false]
+  ] as const)('loads the %s planning analysis only when needed', (state, exists, calculating, rawCases, expected) => {
+    host.analysis.restoreAnalysis(exists ? {
+      ...analysisValue(calculating),
+      aggregationSummary: {
+        duplicateGroups: 0,
+        duplicateResponses: 0,
+        collapsedCases: 0,
+        rawCases,
+        effectiveCases: rawCases,
+        threshold: null,
+        aggregationActive: false
+      }
+    } : null);
+    const pending = new Subject<ResponseAnalysisDto>();
+    api.getResponseAnalysis.mockReturnValue(pending);
+    host.analysis.loadForPlanningIfNeeded(state === 'outdated');
+    host.analysis.loadForPlanningIfNeeded(state === 'outdated');
+    expect(api.getResponseAnalysis).toHaveBeenCalledTimes(expected ? 1 : 0);
   });
 
   it('renders a delayed statistic and cancels its superseded request', async () => {

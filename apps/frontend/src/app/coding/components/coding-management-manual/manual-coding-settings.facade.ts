@@ -8,6 +8,7 @@ import {
   EMPTY,
   Observable, Subject,
   catchError,
+  combineLatest,
   concatMap,
   debounceTime,
   finalize,
@@ -17,7 +18,7 @@ import {
 } from 'rxjs';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { AppService } from '../../../core/services/app.service';
-import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
+import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 
@@ -36,6 +37,9 @@ export class ManualCodingSettingsFacade {
   private readonly destroyRef = inject(DestroyRef);
   private readonly appService = inject(AppService);
   private readonly testPersonCodingService = inject(TestPersonCodingService);
+  private readonly workspaceSettings = inject(WorkspaceSettingsService);
+  private readonly autoRefreshState = signal<boolean | null>(null);
+  readonly autoRefreshSetting = this.autoRefreshState.asReadonly();
   private readonly snackBar = inject(MatSnackBar);
   private readonly translateService = inject(TranslateService);
   private readonly initialSettingsLoadedSubject = new Subject<void>();
@@ -164,37 +168,41 @@ export class ManualCodingSettingsFacade {
     this.thresholdSavingSubject.next(saving);
   }
 
+  loadAutoRefreshSetting(workspaceId: number, workspaceChanged: boolean): Observable<boolean> {
+    if (!workspaceId) {
+      this.autoRefreshState.set(true);
+      return EMPTY;
+    }
+    this.autoRefreshState.set(null);
+    const refresh$ = this.workspaceSettings.getAutoRefreshManualCodingJobs(workspaceId).pipe(catchError(() => of(true)));
+    // On first entry loadInitialSettings already owns the aggregation request.
+    const ready$ = workspaceChanged ?
+      combineLatest([refresh$, this.readAggregationSettings(workspaceId)]).pipe(map(([enabled]) => enabled)) :
+      refresh$;
+    return ready$.pipe(tap(enabled => this.autoRefreshState.set(enabled)));
+  }
+
   loadInitialSettings(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
       this.initialSettingsLoadedSubject.next();
       return;
     }
+    this.readAggregationSettings(workspaceId).pipe(
+      takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => this.initialSettingsLoadedSubject.next());
+  }
 
+  private readAggregationSettings(workspaceId: number): Observable<void> {
     this.isLoadingMatchingModeState.set(true);
-
-    this.testPersonCodingService
-      .getAggregationSettings(workspaceId)
-      .pipe(
-        finalize(() => {
-          this.isLoadingMatchingModeState.set(false);
-          this.settledSubject.next();
-        }),
-        takeUntilWorkspaceChanged(this.appService, workspaceId),
-        takeUntilDestroyed(this.destroyRef)
-      )
-      .subscribe({
-        next: settings => {
-          this.restoreSettings(settings);
-          this.initialSettingsLoadedSubject.next();
-        },
-        error: () => {
-          this.responseMatchingFlagsState.set([]);
-          this.persistedFlags.set([]);
-          this.duplicateAggregationThresholdState.set(2);
-          this.initialSettingsLoadedSubject.next();
-        }
-      });
+    return this.testPersonCodingService.getAggregationSettings(workspaceId).pipe(
+      catchError(() => of({ flags: [], threshold: 2 })),
+      map(settings => this.restoreSettings(settings)),
+      finalize(() => {
+        this.isLoadingMatchingModeState.set(false);
+        this.settledSubject.next();
+      })
+    );
   }
 
   getSelectedAggregationOptionFlags(

@@ -261,6 +261,14 @@ export class ManualCodingAnalysisFacade {
     }, 5000);
   }
 
+  loadForPlanningIfNeeded(outdated: boolean): void {
+    if (this.isLoadingResponseAnalysis()) return;
+    const analysis = this.responseAnalysis();
+    if (!analysis || analysis.isCalculating || (analysis.aggregationSummary?.rawCases ?? 0) === 0 || outdated) {
+      this.loadResponseAnalysis();
+    }
+  }
+
   loadResponseAnalysis(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
