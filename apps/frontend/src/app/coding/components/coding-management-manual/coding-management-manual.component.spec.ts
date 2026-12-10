@@ -1244,9 +1244,10 @@ describe('CodingManagementManualComponent', () => {
         getCodingJobs: jest.Mock;
         getBulkCodingProgress: jest.Mock;
       };
-      loadCompletedJobsReadyForApply: () => void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
+    component.canApplyManualCodingResults.set(true);
+    const loadIncompleteVariables = jest.spyOn(statisticsFacade(), 'loadCodingIncompleteVariables').mockImplementation();
     Object.assign(TestBed.inject(CodingJobBackendService), {
       getCodingJobs: jest.fn().mockReturnValue(of({ data: jobs })),
       getBulkCodingProgress: jest.fn().mockReturnValue(of({
@@ -1263,8 +1264,9 @@ describe('CodingManagementManualComponent', () => {
       }))
     });
 
-    componentInternals.loadCompletedJobsReadyForApply();
+    component.goToManualTab('completion');
 
+    expect(loadIncompleteVariables).toHaveBeenCalledTimes(1);
     expect(component.completedJobsReadyForApply()).toHaveLength(2);
     expect(component.completedJobsReadyForApply().map(job => job.id)).toEqual([1, 2]);
     expect(component.completedJobsReadyForApply()[0].hasIssues).toBe(true);
@@ -1978,7 +1980,6 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
       isLoadingCodingProgress: WritableSignal<boolean>;
-      loadPlanningDataBundle(forceRefresh: boolean): void;
       trySavePlanningDataBundleSnapshot(): void;
       loadVariableCoverageOverview(): void;
       loadCaseCoverageOverview(): void;
@@ -2010,7 +2011,7 @@ describe('CodingManagementManualComponent', () => {
     jest.spyOn(componentInternals, 'loadResponseAnalysis')
       .mockImplementation();
 
-    componentInternals.loadPlanningDataBundle(true);
+    planningFacade().loadPlanningDataBundle(true);
 
     expect(variableCoverageSpy).not.toHaveBeenCalled();
 
@@ -2080,9 +2081,7 @@ describe('CodingManagementManualComponent', () => {
     expect(planningFacade().isRefreshPending).toBe(false);
   });
 
-  it('should restore planning data without requests after navigation', () => {
-    component.selectedManualTabIndex.set(1);
-    component.autoRefreshManualCodingJobs.set(false);
+  it.each(['preparation', 'planning'] as const)('restores planning data without requests when opening %s', tab => {
     const componentInternals = component as unknown as {
       hasLoadedManualCodingJobRefreshSetting: boolean;
       hasLoadedPlanningDataBundle: boolean;
@@ -2096,14 +2095,7 @@ describe('CodingManagementManualComponent', () => {
         ): void;
       };
       invalidateCodingStatusCache(): void;
-      loadManualTabData(tab: 'planning'): void;
-      loadVariableCoverageOverview(): void;
-      loadCaseCoverageOverview(): void;
-      loadCodingProgressOverview(): void;
-      loadCodingIncompleteVariables(): void;
-      loadManualFreshnessDecisionData(): void;
-      loadCodingFreshness(): void;
-      loadResponseAnalysis(): void;
+      loadManualTabData(tab: 'preparation' | 'planning'): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     componentInternals.hasLoadedManualCodingJobRefreshSetting = true;
@@ -2155,26 +2147,20 @@ describe('CodingManagementManualComponent', () => {
     fixture.destroy();
     fixture = TestBed.createComponent(CodingManagementManualComponent);
     component = fixture.componentInstance;
-    component.selectedManualTabIndex.set(1);
+    component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf(tab));
     component.autoRefreshManualCodingJobs.set(false);
     const restoredComponentInternals = component as unknown as typeof componentInternals;
     restoredComponentInternals.appService.selectedWorkspaceId = 5;
     restoredComponentInternals.hasLoadedManualCodingJobRefreshSetting = true;
-    const requestSpies = [
-      jest.spyOn(restoredComponentInternals, 'loadVariableCoverageOverview'),
-      jest.spyOn(restoredComponentInternals, 'loadCaseCoverageOverview'),
-      jest.spyOn(restoredComponentInternals, 'loadCodingProgressOverview'),
-      jest.spyOn(restoredComponentInternals, 'loadCodingIncompleteVariables'),
-      jest.spyOn(restoredComponentInternals, 'loadManualFreshnessDecisionData'),
-      jest.spyOn(restoredComponentInternals, 'loadCodingFreshness'),
-      jest.spyOn(restoredComponentInternals, 'loadResponseAnalysis')
-    ].map(spy => spy.mockImplementation());
+    const loadBundle = jest.spyOn(planningFacade(), 'loadPlanningDataBundle');
+    const loadAnalysis = jest.spyOn(analysisFacade(), 'loadResponseAnalysis');
 
-    restoredComponentInternals.loadManualTabData('planning');
+    restoredComponentInternals.loadManualTabData(tab);
 
     expect(component.responseAnalysis()).toBe(responseAnalysis);
-    requestSpies.forEach(spy => expect(spy).not.toHaveBeenCalled());
-    expect(component.shouldRenderManualTabData('planning')).toBe(true);
+    expect(loadBundle).not.toHaveBeenCalled();
+    expect(loadAnalysis).not.toHaveBeenCalled();
+    expect(component.shouldRenderManualTabData(tab)).toBe(true);
     expect(component.planningView().status.title).not.toBe(
       'Planungsdaten aktualisieren'
     );
@@ -2182,6 +2168,7 @@ describe('CodingManagementManualComponent', () => {
     restoredComponentInternals.invalidateCodingStatusCache();
 
     expect(restoredComponentInternals.hasLoadedPlanningDataBundle).toBe(false);
+    component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf('planning'));
     expect(component.planningView().status.title).toBe(
       'Planungsdaten aktualisieren'
     );
@@ -2494,7 +2481,6 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
-      loadWorkspaceKappaSummary(): void;
       reloadCodingJobsList(): void;
     };
     jest
@@ -2504,7 +2490,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCaseCoverageOverview')
       .mockImplementation();
     jest
-      .spyOn(componentInternals, 'loadWorkspaceKappaSummary')
+      .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
     const reloadCodingJobsListSpy = jest
       .spyOn(componentInternals, 'reloadCodingJobsList')
@@ -2522,7 +2508,6 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
-      loadWorkspaceKappaSummary(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
       reloadCodingJobsList(reloadScope?: string): void;
       loadJobDefinitionsForExport(): void;
@@ -2534,7 +2519,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCaseCoverageOverview')
       .mockImplementation();
     jest
-      .spyOn(componentInternals, 'loadWorkspaceKappaSummary')
+      .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
     jest
       .spyOn(componentInternals, 'loadCodingFreshness')
@@ -2560,7 +2545,6 @@ describe('CodingManagementManualComponent', () => {
       hasLoadedManualCodingJobRefreshSetting: boolean;
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
-      loadWorkspaceKappaSummary(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
       reloadCodingJobsList(reloadScope?: string): void;
     };
@@ -2574,7 +2558,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCaseCoverageOverview')
       .mockImplementation();
     const kappaSummarySpy = jest
-      .spyOn(componentInternals, 'loadWorkspaceKappaSummary')
+      .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
     const loadCodingFreshnessSpy = jest
       .spyOn(componentInternals, 'loadCodingFreshness')
@@ -2703,7 +2687,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingIncompleteVariables(): void;
       loadStatusDistributionV2(): void;
       loadJobDefinitionsForExport(): void;
-      loadWorkspaceKappaSummary(): void;
     };
     jest
       .spyOn(componentInternals, 'loadVariableCoverageOverview')
@@ -2724,7 +2707,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadJobDefinitionsForExport')
       .mockImplementation();
     jest
-      .spyOn(componentInternals, 'loadWorkspaceKappaSummary')
+      .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
 
     componentInternals.refreshAggregationDependentViews(false);
@@ -2800,7 +2783,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingFreshness(): void;
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
-      loadWorkspaceKappaSummary(): void;
       reloadCodingJobsList(): void;
     };
     const loadCodingFreshnessSpy = jest
@@ -2813,7 +2795,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCaseCoverageOverview')
       .mockImplementation();
     jest
-      .spyOn(componentInternals, 'loadWorkspaceKappaSummary')
+      .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
     const reloadCodingJobsListSpy = jest
       .spyOn(componentInternals, 'reloadCodingJobsList')
