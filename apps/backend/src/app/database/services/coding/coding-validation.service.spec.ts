@@ -1899,7 +1899,10 @@ describe('CodingValidationService', () => {
 
     it.each([
       ['text', '<p>Manuell auswählbar</p>'],
-      ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">']
+      ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">'],
+      ['URL-encoded SVG', '<img src="data:image/svg+xml,%3Csvg%2F%3E">'],
+      ['folded PNG', '<img src="data:image/png;base64,AA\nAA">'],
+      ['formula only', '<span class="iqb-math-formula" data-latex="x^2"></span>']
     ])('does not warn when a regular code has a %s instruction', async (_label, manualInstruction) => {
       mockManualScopeQueries();
       mockWorkspaceFilesService.getUnitVariableDetails.mockResolvedValue([

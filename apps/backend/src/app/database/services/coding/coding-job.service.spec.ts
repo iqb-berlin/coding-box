@@ -3789,7 +3789,10 @@ describe('CodingJobService', () => {
 
   it.each([
     ['text', '<p>Manual instruction</p>'],
-    ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">']
+    ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">'],
+    ['URL-encoded SVG', '<img src="data:image/svg+xml,%3Csvg%2F%3E">'],
+    ['folded PNG', '<img src="data:image/png;base64,AA\nAA">'],
+    ['formula only', '<span class="iqb-math-formula" data-latex="x^2"></span>']
   ])('uses the coding scheme score when saving a code with a %s instruction', async (_label, manualInstruction) => {
     const job = { id: 1, workspace_id: 3 };
     const unit = {
