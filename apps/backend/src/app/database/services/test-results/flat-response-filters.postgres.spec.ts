@@ -58,7 +58,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
         id INT PRIMARY KEY, unitid INT, variableid TEXT, status SMALLINT, value TEXT,
         is_autocoder_generated BOOLEAN DEFAULT false,
         status_v1 SMALLINT, status_v2 SMALLINT, status_v3 SMALLINT,
-        code_v1 BIGINT, code_v2 BIGINT, code_v3 BIGINT, score_v2 BIGINT);
+        code_v1 BIGINT, code_v2 BIGINT, code_v3 BIGINT, score_v1 BIGINT, score_v2 BIGINT);
       CREATE UNLOGGED TABLE "${schema}".coding_job (id INT PRIMARY KEY, status TEXT, workspace_id INT);
       CREATE UNLOGGED TABLE "${schema}".coding_job_unit (response_id INT, coding_job_id INT, workspace_id INT);
       CREATE UNLOGGED TABLE "${schema}".unit_tag (id INT PRIMARY KEY, "unitId" INT, tag TEXT);
@@ -109,7 +109,10 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     searchService = new TestResultsSearchService(
       db.getRepository(ResponseEntity),
       db,
-      createMock<CodingListService>({ getVariablePageMap: async () => new Map() }),
+      createMock<CodingListService>({
+        getVariablePageMap: async () => new Map(),
+        getValidVariablePairKeys: async () => ['UNIT_A\u001FX_1', 'UNIT_B\u001Fother']
+      }),
       exclusions
     );
   });
@@ -184,6 +187,36 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses({ logAnomalies: 'connection_lost', response: 'D' }, [4]);
     await expectResponses({ logAnomalies: 'connection_lost', unit: 'UNIT_B' }, []);
     await expectResponses({ logAnomalies: 'debug' }, []);
+  });
+
+  it('keeps interleaved rows from matching booklets with tied sort keys across pages', async () => {
+    await db.query(`INSERT INTO booklet (id, personid, infoid) VALUES (41, 1, 1);
+      INSERT INTO unit (id, bookletid, name, alias) VALUES (41, 41, 'UNIT_A', 'UNIT_A');
+      INSERT INTO response (id, unitid, variableid, status, value) VALUES (41, 41, 'B', 3, 'extra');
+      INSERT INTO bookletlog (id, bookletid, key, parameter, ts) VALUES
+        (41, 41, 'CONNECTION', 'LOST', 1), (42, 41, 'CONNECTION', 'LOST', 2)`);
+    try {
+      const filters = { logAnomalies: 'connection_lost', limit: 2 };
+      await expectResponses(filters, [1, 2], 5);
+      await expectResponses({ ...filters, limit: 1 }, [1], 5);
+      await expectResponses({ ...filters, page: 2 }, [41, 3], 5);
+      await expectResponses({ ...filters, page: 3 }, [4], 5);
+      await expectResponses({ ...filters, page: 4 }, [], 5);
+    } finally {
+      await db.query(`DELETE FROM bookletlog WHERE id IN (41, 42);
+        DELETE FROM response WHERE id = 41; DELETE FROM unit WHERE id = 41; DELETE FROM booklet WHERE id = 41`);
+    }
+  });
+
+  it('fills the first log page when its earliest booklet has no matching responses', async () => {
+    await db.query(`INSERT INTO bookletinfo (id, name) VALUES (41, 'A_FIRST');
+      INSERT INTO booklet (id, personid, infoid) VALUES (41, 1, 41);
+      INSERT INTO bookletlog (id, bookletid, key, parameter, ts) VALUES (41, 41, 'CONNECTION', 'LOST', 1)`);
+    try {
+      await expectResponses({ logAnomalies: 'connection_lost', limit: 1 }, [1], 4);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id = 41; DELETE FROM booklet WHERE id = 41; DELETE FROM bookletinfo WHERE id = 41');
+    }
   });
 
   it('uses the earliest start and latest end on the same visible unit for log anomalies', async () => {
@@ -293,6 +326,28 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await expectResponses({ regexSearch: true, response: '^X[AB]1$' }, [52]);
     } finally {
       await db.query(`DELETE FROM "${schema}".response WHERE id BETWEEN 51 AND 54`);
+    }
+  });
+
+  it('counts exact variable matches once across pages and both ID directions', async () => {
+    await db.query(`INSERT INTO response (id, unitid, variableid, status) VALUES
+      (51, 1, 'X_1', 3), (52, 2, 'X_1', 3), (53, 1, 'x_1', 3), (54, 6, 'X_1', 3)`);
+    try {
+      const filters = { variableId: '^X_1$', regexSearch: true, version: 'v2' as const };
+      await expect(searchService.searchResponses(42, filters, { page: 2, limit: 1 }))
+        .resolves.toMatchObject({ total: 2, data: [{ responseId: 52 }] });
+      await expect(searchService.searchResponses(42, filters, { sortDirection: 'desc', limit: 1 }))
+        .resolves.toMatchObject({ total: 2, data: [{ responseId: 52 }] });
+      await expect(searchService.searchResponses(42, filters, { page: 3, limit: 1 }))
+        .resolves.toEqual({ total: 2, data: [] });
+      await db.query('UPDATE response SET status_v1 = 5 WHERE id BETWEEN 51 AND 54');
+      const coding = { ...filters, version: 'v1' as const, responseSource: 'all' as const };
+      await expect(searchService.searchResponses(42, coding))
+        .resolves.toMatchObject({ total: 1, data: [{ responseId: 51 }] });
+      await expect(searchService.searchResponses(42, { ...coding, variableId: '^absent$' }))
+        .resolves.toEqual({ total: 0, data: [] });
+    } finally {
+      await db.query('DELETE FROM response WHERE id BETWEEN 51 AND 54');
     }
   });
 
