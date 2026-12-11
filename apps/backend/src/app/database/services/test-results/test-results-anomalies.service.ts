@@ -269,12 +269,10 @@ export class TestResultsAnomaliesService {
           JOIN unitlog ul ON ul.unitid = u.id
           WHERE u.bookletid = "bookletEntity"."id"
             AND ${unitVisibility.sql}
+            AND ul.key = 'PLAYER' AND ul.parameter IN ('LOADING', 'RUNNING')
           GROUP BY u.id
-          HAVING COUNT(*) FILTER (
-            WHERE ul.key = 'PLAYER' AND ul.parameter = 'LOADING'
-          ) > COUNT(*) FILTER (
-            WHERE ul.key = 'PLAYER' AND ul.parameter = 'RUNNING'
-          )
+          HAVING COUNT(*) FILTER (WHERE ul.parameter = 'LOADING')
+               > COUNT(*) FILTER (WHERE ul.parameter = 'RUNNING')
         )`,
           params: unitVisibility.params
         };
@@ -301,13 +299,12 @@ export class TestResultsAnomaliesService {
         OR EXISTS (
           SELECT 1
           FROM unit u
-          JOIN unitlog ul_started ON ul_started.unitid = u.id
-          JOIN unitlog ul_ended ON ul_ended.unitid = u.id
+          JOIN unitlog ul ON ul.unitid = u.id
           WHERE u.bookletid = "bookletEntity"."id"
-            AND ${unitVisibility.sql}
-            AND ul_started.key = 'STARTED'
-            AND ul_ended.key = 'ENDED'
-            AND (ul_ended.ts - ul_started.ts) >= ${longLoadingThreshold}
+            AND ${unitVisibility.sql} AND ul.key IN ('STARTED', 'ENDED')
+          GROUP BY u.id
+          HAVING MAX(ul.ts) FILTER (WHERE ul.key = 'ENDED')
+               - MIN(ul.ts) FILTER (WHERE ul.key = 'STARTED') >= ${longLoadingThreshold}
         )`,
           params: unitVisibility.params
         };
@@ -371,12 +368,6 @@ export class TestResultsAnomaliesService {
             ) >= ${focusLostThreshold}
         )`;
       case 'unit_progress_incomplete': {
-        const availableUnitVisibility =
-          this.buildLogAnomalyUnitVisibilitySql(
-            'u2.name',
-            exclusions,
-            `${parameterPrefix}UnitProgressAvailable`
-          );
         const missingUnitVisibility =
           this.buildLogAnomalyUnitVisibilitySql(
             'u3.name',
@@ -385,12 +376,6 @@ export class TestResultsAnomaliesService {
           );
         return {
           sql: `EXISTS (
-          SELECT 1 FROM unit u2
-          WHERE u2.bookletid = "bookletEntity"."id"
-            AND u2.alias IS NOT NULL
-            AND ${availableUnitVisibility.sql}
-        )
-        AND EXISTS (
           SELECT 1 FROM unit u3
           WHERE u3.bookletid = "bookletEntity"."id"
             AND u3.alias IS NOT NULL
@@ -402,10 +387,7 @@ export class TestResultsAnomaliesService {
                 AND bl.parameter = u3.alias
             )
         )`,
-          params: {
-            ...availableUnitVisibility.params,
-            ...missingUnitVisibility.params
-          }
+          params: missingUnitVisibility.params
         };
       }
       case 'progress_incomplete': {

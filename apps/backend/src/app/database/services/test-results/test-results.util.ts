@@ -46,6 +46,11 @@ export function isLiteralVariablePattern(pattern: string): boolean {
 export function applyVariableRegexFilter<T extends ObjectLiteral>(
   query: SelectQueryBuilder<T>, pattern: string, parameter: 'variableIdRegex' | 'responseRegex'
 ): void {
+  const exact = pattern.startsWith('^') && pattern.endsWith('$') ? pattern.slice(1, -1) : '';
+  if (isLiteralVariablePattern(exact)) {
+    query.andWhere(`response.variableid = :${parameter}`, { [parameter]: exact });
+    return;
+  }
   const condition = isLiteralVariablePattern(pattern) ?
     `CASE WHEN person.workspace_id = :workspaceId THEN strpos(response.variableid, :${parameter}) > 0 END` :
     `response.variableid ~ :${parameter}`;
