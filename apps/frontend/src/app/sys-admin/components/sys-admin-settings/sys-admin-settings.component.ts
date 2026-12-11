@@ -47,7 +47,7 @@ export class SysAdminSettingsComponent implements OnInit, OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
 
   protected appService = inject(AppService);
-  private readonly databaseExport = inject(DatabaseExportService);
+  protected readonly databaseExport = inject(DatabaseExportService);
   private readonly translateService = inject(TranslateService);
   private logoService = inject(LogoService);
   private systemSettingsService = inject(SystemSettingsService);

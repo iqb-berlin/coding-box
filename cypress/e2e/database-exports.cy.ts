@@ -47,7 +47,7 @@ describe('Database exports from settings', () => {
     cy.window().then(win => { win.location.hash = '/workspace-admin/5/settings'; });
     cy.get('.database-export-actions button').first().should('be.disabled').then(() => release());
     cy.wait('@status');
-    cy.get('.export-progress').should('contain.text', '42%');
+    cy.get('.export-progress').should('contain.text', '42 %');
     cy.get('@newJob.all').should('have.length', 0);
   });
 
@@ -76,7 +76,7 @@ describe('Database exports from settings', () => {
       cy.wait('@start');
       cy.get('@export').should('be.disabled');
       cy.wait('@status');
-      cy.get(scope.host).find('.export-progress').should('contain.text', '42%');
+      cy.get(scope.host).find('.export-progress').should('contain.text', '42 %');
       cy.wait('@status');
       if (scope.name === 'workspace') {
         cy.intercept('GET', `**/api${scope.api}/job/export-1/download/prepare`, { body: {} }).as('prepare');

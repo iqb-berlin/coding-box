@@ -30,6 +30,8 @@ import {
   DatabaseExportJobResult
 } from './database-export.processor';
 
+import { readDatabaseExportProgress, type DatabaseExportPhase } from './database-export-progress';
+
 interface RequestWithUser extends Request {
   user: {
     id: number | string;
@@ -37,6 +39,7 @@ interface RequestWithUser extends Request {
 }
 
 interface DatabaseExportJobStatusResponse {
+  phase?: DatabaseExportPhase;
   status: string;
   progress: number;
   result?: PublicDatabaseExportJobResult;
@@ -117,12 +120,10 @@ export class DatabaseAdminController {
 
     const state = await job.getState();
     const status = this.mapJobState(state, job);
-    const progressValue = job.progress;
-    const progress = this.toNumericProgress(progressValue, status);
 
     return {
       status,
-      progress,
+      ...readDatabaseExportProgress(job.progress, status),
       ...(status === 'completed' && job.returnvalue ?
         { result: this.toPublicJobResult(job.returnvalue as DatabaseExportJobResult) } :
         {}),
@@ -220,18 +221,6 @@ export class DatabaseAdminController {
       default:
         return 'failed';
     }
-  }
-
-  private toNumericProgress(progress: unknown, status: string): number {
-    if (typeof progress === 'number') {
-      return Math.max(0, Math.min(100, Math.round(progress)));
-    }
-
-    if (status === 'completed') {
-      return 100;
-    }
-
-    return 0;
   }
 
   private toPublicJobResult(

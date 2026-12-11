@@ -345,10 +345,9 @@
           <div class="export-progress">
             <mat-progress-bar mode="determinate" [value]="databaseExportProgress()"></mat-progress-bar>
             <p class="progress-text">
-              {{ 'ws-settings.export-status' | translate }}:
-              {{ getDatabaseExportStatusLabel() }} - {{ databaseExportProgress() }}%
+              {{ 'database-export.progress' | translate:{status: getDatabaseExportStatusLabel(), progress: databaseExportProgress()} }}
             </p>
-            <p class="progress-text">{{ 'ws-settings.export-may-take-minutes' | translate }}</p>
+            <p class="progress-text">{{ databaseExport.getHintKey('workspace') | translate }}</p>
           </div>
         }
         @if (databaseExportErrorValue) {

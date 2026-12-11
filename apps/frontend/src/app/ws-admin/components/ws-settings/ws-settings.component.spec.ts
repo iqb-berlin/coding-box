@@ -1,6 +1,6 @@
 /* eslint-disable max-classes-per-file */
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { TranslateModule } from '@ngx-translate/core';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog } from '@angular/material/dialog';
 import { of, Subject, throwError } from 'rxjs';
@@ -11,6 +11,7 @@ import {
   HttpTestingController,
   provideHttpClientTesting
 } from '@angular/common/http/testing';
+import applicationTranslations from '../../../../assets/i18n/de.json';
 import { WorkspaceSettings } from '../../../shared/models/workspace-settings.model';
 import { JournalComponent } from '../journal/journal.component';
 import { WsAccessRightsComponent } from '../ws-access-rights/ws-access-rights.component';
@@ -902,6 +903,9 @@ describe('WsSettingsComponent', () => {
     it('renders background export progress after polling without another UI event', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
       try {
+        const translate = TestBed.inject(TranslateService);
+        translate.setTranslation('de', applicationTranslations);
+        translate.use('de');
         component.exportWorkspaceDatabase();
         fixture.detectChanges();
 
@@ -909,11 +913,12 @@ describe('WsSettingsComponent', () => {
           .flush({ jobId: 'job-1', message: 'started' });
         await jest.advanceTimersByTimeAsync(0);
         httpMock.expectOne('http://test-url/admin/workspace/1/export/sqlite/job/job-1')
-          .flush({ status: 'running', progress: 42 });
+          .flush({ status: 'running', progress: 1, phase: 'counting' });
         await jest.advanceTimersByTimeAsync(0);
 
-        expect(fixture.nativeElement.querySelector('.database-export-card .progress-text').textContent)
-          .toContain('42');
+        const lines = fixture.nativeElement.querySelectorAll('.export-progress .progress-text');
+        expect(lines[0].textContent.trim()).toBe('Exportumfang wird ermittelt · 1 %');
+        expect(lines[1].textContent.trim()).toBe('Bei großen Arbeitsbereichen kann dieser Schritt einige Minuten dauern.');
         component.ngOnDestroy();
       } finally {
         jest.useRealTimers();

@@ -858,7 +858,7 @@ describe('real Keycloak coding session', () => {
     for (let poll = 0; poll < 3; poll += 1) {
       cy.wait('@databaseExportStatus').its('response.body.status').should('eq', 'running');
       cy.get('coding-box-ws-settings .database-export-card .progress-text')
-        .should('contain.text', '42%');
+        .should('contain.text', '42 %');
       cy.contains('coding-box-ws-settings .database-export-actions button', 'Exportiere...')
         .should('be.visible')
         .and('be.disabled');

@@ -1701,6 +1701,7 @@
     "export-database": "Datenbank exportieren",
     "export-status": "Status",
     "export-status-queued": "In Warteschlange",
+    "export-status-persons": "Personendaten und Testhefte werden kopiert",
     "export-status-running": "Läuft",
     "export-status-completed": "Abgeschlossen",
     "export-status-failed": "Fehlgeschlagen",
@@ -3588,11 +3589,17 @@
     "test-connection": "Verbindung testen",
     "export-running": "Export läuft...",
     "export-sqlite": "Datenbank als SQLite exportieren",
-    "export-progress": "Status: {{status}} - {{progress}}%",
     "content-pool-test-success": "Verbindung erfolgreich. {{count}} ACPs erreichbar."
   },
   "database-export": {
+    "progress": "{{status}} · {{progress}} %",
+    "counting": "Exportumfang wird ermittelt",
+    "persons-hint": "Bei großen Testheften kann die Prozentanzeige mehrere Minuten unverändert bleiben.",
+    "workspace": {
+      "counting-hint": "Bei großen Arbeitsbereichen kann dieser Schritt einige Minuten dauern."
+    },
     "system": {
+      "counting-hint": "Bei großen Datenbanken kann dieser Schritt einige Minuten dauern.",
       "start-error": "Fehler beim Starten des Datenbank-Exports.",
       "failed": "Der Datenbank-Export ist fehlgeschlagen. Sie können den Export erneut starten.",
       "success": "Datenbank erfolgreich exportiert"
