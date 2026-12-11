@@ -159,6 +159,36 @@ describe('Embedded Schemer feedback without Zone.js', () => {
     expect(variables[0]).toMatchObject({ type: 'no-value', format: 'math-ml', page: '2' });
   });
 
+  it.each([
+    ['3.2', '@id'], ['4.0', 'id']
+  ])('starts IQB API %s in guest mode and keeps the original schema', (specVersion, idKey) => {
+    const original = { scheme: 'original', schemeType: 'iqb@3.5' };
+    fixture.componentRef.setInput('unitScheme', original);
+    fixture.componentRef.setInput('schemerConfig', { definitionReportPolicy: 'eager', role: 'viewer' });
+    const changed = jest.fn();
+    fixture.componentInstance.schemeChanged.subscribe(changed);
+    announce(JSON.stringify({ [idKey]: 'iqb-schemer', specVersion }));
+    const sender = TestBed.inject(PostMessageService).sendMessageToIframe;
+    expect(sender).toHaveBeenLastCalledWith(expect.objectContaining({
+      codingScheme: 'original', schemerConfig: { definitionReportPolicy: 'eager', role: 'guest' }
+    }), expect.anything());
+    const frame = fixture.nativeElement.querySelector('iframe');
+    expect(frame.contentDocument.getElementById('coding-box-schemer-viewer')).not.toBeNull();
+    changes$.next({
+      source: frame.contentWindow,
+      origin: '',
+      message: {
+        type: 'vosSchemeChangedNotification',
+        sessionId: 'schemer-session',
+        timeStamp: '2026-01-02T00:00:00Z',
+        codingScheme: 'edited'
+      }
+    });
+    expect(changed).not.toHaveBeenCalled();
+    fixture.componentInstance.sendUnitScheme();
+    expect(sender).toHaveBeenLastCalledWith(expect.objectContaining({ codingScheme: 'original' }), expect.anything());
+  });
+
   it('rejects an invalid API 4 variable list without starting a partial session', () => {
     fixture.componentRef.setInput('unitScheme', { scheme: '{}', schemeType: '', variables: [{ type: 'string' }] });
     const error = jest.fn();

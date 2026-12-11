@@ -147,6 +147,44 @@ describe('CodeSelectorComponent', () => {
     }
   });
 
+  it('renders formula tokens and selects imported formula-only codes', () => {
+    const scheme = JSON.parse(JSON.stringify(mixedCodingScheme));
+    scheme.variableCodings[0].manualInstruction = '<p>Wert [[iqb-math:x%5E2]]</p>';
+    scheme.variableCodings[0].codes[0].manualInstruction =
+      '<aspect-nodeview-math-formula formula="\\placeholder[id]{n}"></aspect-nodeview-math-formula>';
+    fixture.componentRef.setInput('codingScheme', scheme);
+    fixture.componentRef.setInput('variableId', 'VAR1');
+    fixture.componentRef.setInput('isCodingActive', true);
+    fixture.detectChanges();
+    const variable = fixture.nativeElement.querySelector('.general-instruction-row');
+    expect(variable.querySelector('math msup')).toBeTruthy();
+    expect(variable.textContent).not.toContain('[[iqb-math:');
+    const row = fixture.nativeElement.querySelector('[data-code-id="1"]');
+    expect(row.querySelector('math mi').textContent).toBe('n');
+    const selected = jest.fn();
+    component.codeSelected.subscribe(selected);
+    row.click();
+    expect(selected).toHaveBeenCalledWith(expect.objectContaining({ code: expect.objectContaining({ id: 1 }) }));
+  });
+
+  it('renders and selects a code whose instruction is an image', () => {
+    const scheme = JSON.parse(JSON.stringify(mixedCodingScheme));
+    scheme.variableCodings[0].codes[0].manualInstruction =
+      '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">';
+    fixture.componentRef.setInput('codingScheme', scheme);
+    fixture.componentRef.setInput('variableId', 'VAR1');
+    fixture.componentRef.setInput('isCodingActive', true);
+    fixture.detectChanges();
+    const row = fixture.nativeElement.querySelector('[data-code-id="1"]');
+    expect(row?.querySelector('img')?.alt).toBe('Bildinstruktion');
+    const selected = jest.fn();
+    component.codeSelected.subscribe(selected);
+    row.click();
+    expect(selected).toHaveBeenCalledWith(expect.objectContaining({
+      code: expect.objectContaining({ id: 1 })
+    }));
+  });
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [GermanTranslationsTestingModule, FormsModule, TranslateModule.forRoot(), CodeSelectorComponent]

@@ -12,7 +12,9 @@ import {
   VosStartCommand
 } from './message-types.interface';
 import { PostMessageService } from '../../../core/services/post-message.service';
-import { schemerChangeTime, toSchemerVariable, usesSchemerApi4 } from './schemer-protocol';
+import {
+  readSchemerMetadata, schemerChangeTime, toSchemerVariable, usesSchemerApi4
+} from './schemer-protocol';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -49,6 +51,7 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
   private readonly translate = injectUiTranslator();
   private sessionId = '';
   private api4 = false;
+  private iqbSchemer = false;
   private lastChange = -Infinity;
   private destroy$ = new Subject<void>();
   private messageTimeout?: ReturnType<typeof setTimeout>;
@@ -77,7 +80,9 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
       .subscribe(event => {
         if (event.source && event.source === this.iFrameElement?.contentWindow) {
           this.protocolError.set('');
-          this.api4 = usesSchemerApi4(event.message.metadata);
+          const metadata = readSchemerMetadata(event.message.metadata);
+          this.api4 = usesSchemerApi4(metadata);
+          this.iqbSchemer = (metadata.id ?? metadata['@id']) === 'iqb-schemer';
           this.lastChange = -Infinity;
           this.sessionId = this.postMessageService.generateSessionId();
           if (this.sendUnitScheme()) this.ready.emit();
@@ -87,6 +92,7 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
     this.postMessageService.getMessages<VosSchemeChangedNotification>('vosSchemeChangedNotification')
       .pipe(takeUntil(this.destroy$))
       .subscribe(event => {
+        if (this.readOnly) return;
         if (this.sessionId && event.source === this.iFrameElement?.contentWindow && event.message.sessionId === this.sessionId) {
           if (event.message.codingScheme && this.acceptsChange(event.message)) {
             const updatedScheme: UnitScheme = {
@@ -121,6 +127,27 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
       });
   }
 
+  private get readOnly(): boolean {
+    const { role } = this.schemerConfig();
+    return role === 'viewer' || role === 'guest';
+  }
+
+  private updateReadOnlyControls(): void {
+    const frameDocument = this.iFrameElement?.contentDocument;
+    if (!frameDocument?.head) return;
+    const existing = frameDocument.getElementById('coding-box-schemer-viewer');
+    if (!this.iqbSchemer || !this.readOnly) {
+      existing?.remove();
+      return;
+    }
+    if (existing) return;
+    // IQB's guest role disables the editors. Older bundles still expose the variable instruction's clear button.
+    const style = frameDocument.createElement('style');
+    style.id = 'coding-box-schemer-viewer';
+    style.textContent = 'var-coding .manual-instruction .wipe-button { display: none !important; }';
+    frameDocument.head.append(style);
+  }
+
   private acceptsChange(change: VosSchemeChangedNotification): boolean {
     if (typeof change.codingScheme !== 'string' ||
       (change.codingSchemeType !== undefined && typeof change.codingSchemeType !== 'string')) return false;
@@ -145,6 +172,9 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
       codingScheme: scheme,
       codingSchemeType: schemeType
     };
+    const config: SchemerConfig = this.iqbSchemer && this.readOnly ?
+      { ...this.schemerConfig(), role: 'guest' } : this.schemerConfig();
+    this.updateReadOnlyControls();
     let message: VosStartCommand;
     if (this.api4) {
       const converted = variables.map(toSchemerVariable);
@@ -154,9 +184,9 @@ export class StandaloneUnitSchemerComponent implements AfterViewInit, OnDestroy 
         this.schemerError.emit(this.protocolError());
         return false;
       }
-      message = { ...start, variables: converted };
+      message = { ...start, variables: converted, ...(this.readOnly ? { schemerConfig: config } : {}) };
     } else {
-      message = { ...start, variables, schemerConfig: this.schemerConfig() };
+      message = { ...start, variables, schemerConfig: config };
     }
     return this.postMessageService.sendMessageToIframe(message, this.iFrameElement);
   }
