@@ -427,13 +427,8 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
 
   private selectStatisticsVersion(version: 'v1' | 'v2' | 'v3'): void {
     this.selectedStatisticsVersion.set(version);
-    this.filterParams.set({
-      ...this.filterParams(),
-      version
-    });
-    this.data = [];
-    this.currentStatusFilter.set(null);
-    this.totalRecords.set(0);
+    this.filterParams.update(filters => ({ ...filters, version }));
+    this.resetResponseTable();
     this.referenceStatistics.set(null);
     this.referenceVersion.set(null);
   }
@@ -768,9 +763,13 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   onClearFilters(): void {
+    this.filterParams.set(this.createDefaultFilterParams(this.selectedStatisticsVersion()));
+    this.resetResponseTable();
+  }
+
+  private resetResponseTable(): void {
     this.startResponseTableRequest();
     this.isLoading.set(false);
-    this.filterParams.set(this.createDefaultFilterParams(this.selectedStatisticsVersion()));
     this.data = [];
     this.totalRecords.set(0);
     this.currentStatusFilter.set(null);

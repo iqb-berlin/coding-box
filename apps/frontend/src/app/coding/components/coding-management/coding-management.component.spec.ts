@@ -1601,6 +1601,30 @@ describe('CodingManagementComponent', () => {
       expect(mockCodingManagementService.searchResponses).toHaveBeenCalledTimes(2);
     });
 
+    it.each(['before', 'after'])('discards a filter error arriving %s a coding run change', timing => {
+      const firstRunSearch = new Subject<never>();
+      (mockCodingManagementService.searchResponses as jest.Mock).mockReturnValueOnce(firstRunSearch);
+      const alert = () => fixture.nativeElement.querySelector('.data-section [role="alert"]');
+      component.onStatusClick('5');
+
+      if (timing === 'before') {
+        firstRunSearch.error(new Error('V1 search failed'));
+        fixture.detectChanges();
+        expect(alert()).not.toBeNull();
+      }
+
+      component.onVersionChange('v2');
+      if (timing === 'after') {
+        expect(firstRunSearch.observed).toBe(false);
+        firstRunSearch.error(new Error('V1 search failed'));
+      }
+
+      fixture.detectChanges();
+      expect(alert()).toBeNull();
+      expect(fixture.nativeElement.querySelector('.data-section mat-spinner')).toBeNull();
+      expect(component.filterParams()).toMatchObject({ version: 'v2', codedStatus: '5' });
+    });
+
     it('reports no matches after a successful empty search', () => {
       component.onStatusClick('5');
 
