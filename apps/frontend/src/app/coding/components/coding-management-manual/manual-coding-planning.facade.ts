@@ -8,6 +8,7 @@ import { ManualCodingPlanningSnapshot } from '../../services/manual-coding-plann
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { ManualCodingAnalysisFacade } from './manual-coding-analysis.facade';
 import { ManualCodingSettingsFacade } from './manual-coding-settings.facade';
+import { ManualCodingSummaryFacade } from './manual-coding-summary.facade';
 import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade';
 
 /** A coherent planning snapshot is cached only after all requested parts have settled. */
@@ -23,8 +24,7 @@ export class ManualCodingPlanningFacade {
   readonly restored$ = this.restoredSubject.asObservable();
   private readonly freshnessRefreshRequested = new Subject<{ force?: boolean; invalidateCache?: boolean }>();
   readonly freshnessRefreshRequested$ = this.freshnessRefreshRequested.asObservable();
-  private readonly analysisRequested = new Subject<void>();
-  readonly analysisRequested$ = this.analysisRequested.asObservable();
+  private readonly summary = inject(ManualCodingSummaryFacade);
   private readonly hasLoadedBundle = signal(false);
   get hasLoadedPlanningDataBundle(): boolean { return this.hasLoadedBundle(); }
   private isPlanningDataBundleLoadPending = false;
@@ -54,7 +54,7 @@ export class ManualCodingPlanningFacade {
     this.appService.selectedWorkspaceId$?.pipe(takeUntilDestroyed()).subscribe(id => {
       if (workspaceId !== id) { this.resetPlanningDataBundleState(); workspaceId = id; }
     });
-    this.destroyRef.onDestroy(() => { this.resetPlanningDataBundleState(); this.restoredSubject.complete(); this.freshnessRefreshRequested.complete(); this.analysisRequested.complete(); });
+    this.destroyRef.onDestroy(() => { this.resetPlanningDataBundleState(); this.restoredSubject.complete(); this.freshnessRefreshRequested.complete(); });
   }
 
   private isLoading(): boolean {
@@ -85,7 +85,7 @@ export class ManualCodingPlanningFacade {
       force: forceRefresh,
       invalidateCache: false
     });
-    this.analysisRequested.next();
+    this.analysis.loadForPlanningIfNeeded(this.summary.isResponseAnalysisOutdated());
     this.isStartingPlanningDataBundleLoad = false;
     this.trySavePlanningDataBundleSnapshot();
   }

@@ -206,8 +206,9 @@ describe('Zoneless manual preparation workflows', () => {
     }
   }
 
-  it('loads planning on request with automatic refresh disabled and restores it after navigation', () => {
+  it('loads planning on request and restores its warnings only in the same workspace', () => {
     setup();
+    stubNextWorkspace();
     cy.intercept('GET', '**/api/admin/workspace/5/coding/progress-overview', {
       body: {
         totalCasesToCode: 30, completedCases: 7, completionPercentage: 23,
@@ -223,7 +224,10 @@ describe('Zoneless manual preparation workflows', () => {
       }
     }).as('appliedResults');
     cy.intercept('GET', '**/api/admin/workspace/5/coding/freshness', {
-      body: { workspaceId: 5, currentRevision: 0, items: [] }
+      body: {
+        workspaceId: 5, currentRevision: 10,
+        items: [{ version: 'v2', state: 'MANUAL_REVIEW_REQUIRED', unitCount: 17, affectedResponseCount: 901 }]
+      }
     }).as('planningFreshness');
     cy.intercept('GET', '**/api/wsg-admin/workspace/5/coding-job?*', {
       body: { data: [], total: 0, page: 1, limit: 50 }
@@ -249,6 +253,12 @@ describe('Zoneless manual preparation workflows', () => {
     cy.get(openCases).should('be.visible').and('have.text', '23');
     cy.get('@planningProgress.all').should('have.length', 1);
     cy.get('@preparationAnalysis.all').should('have.length', 1);
+    cy.get('.manual-freshness-banner').should('contain.text', '901');
+
+    cy.window().then(win => { win.location.hash = '/workspace-admin/6/coding/manual'; });
+    cy.wait('@newWorkspace');
+    cy.get(refresh).should('be.enabled');
+    cy.get('.manual-freshness-banner').should('not.exist');
   });
 
   function closeTraining(): void {
@@ -920,6 +930,45 @@ describe('Zoneless manual preparation workflows', () => {
       });
     }
   }
+
+  it('loads the open preparation with the new workspace aggregation threshold', () => {
+    setup();
+    stubNextWorkspace();
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/aggregation-settings', {
+      body: { flags: [], threshold: 9 }
+    }).as('aggregationA');
+    cy.intercept('GET', '**/api/workspace/6/settings/auto-refresh-manual-coding-jobs', {
+      body: { value: '{"enabled":true}' }
+    });
+    cy.intercept('GET', '**/api/admin/workspace/6/coding/aggregation-settings', {
+      body: { flags: [], threshold: 3 }
+    });
+    cy.intercept('GET', '**/api/admin/workspace/6/variable-bundle?*', { body: [] });
+    cy.intercept('GET', '**/api/admin/workspace/6/coding/freshness', {
+      body: {
+        workspaceId: 6, currentRevision: 3,
+        items: [{ version: 'v2', state: 'MANUAL_REVIEW_REQUIRED', unitCount: 2, affectedResponseCount: 47 }]
+      }
+    });
+    cy.intercept('GET', '**/api/admin/workspace/6/coding/response-analysis?*', {
+      body: {
+        emptyResponses: { total: 0, totalUncoded: 0, items: [] },
+        duplicateValues: { total: 0, totalResponses: 0, groups: [], isAggregationApplied: false },
+        aggregationSummary: { rawCases: 23, effectiveCases: 23, duplicateGroups: 0, duplicateResponses: 0,
+          threshold: 3, aggregationActive: true, collapsedCases: 0 }, matchingFlags: []
+      }
+    }).as('analysisB');
+
+    openManual();
+    cy.wait('@aggregationA');
+    cy.get('button[aria-label="Manuelle Kodierung aktualisieren"]').should('be.visible');
+    cy.window().then(win => { win.location.hash = '/workspace-admin/6/coding/manual'; });
+
+    cy.wait('@analysisB').its('request.query.threshold').should('equal', '3');
+    cy.get('coding-box-manual-coding-preparation-view .analysis-summary').should('be.visible');
+    cy.get('.manual-freshness-banner').should('contain.text', '47');
+    cy.get('@analysisB.all').should('have.length', 1);
+  });
 
   it('reloads the existing job view and closes old confirmations when only the workspace route parameter changes', () => {
     setup();
