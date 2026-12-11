@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
   Param,
+  Query,
   Res,
   Req,
   ServiceUnavailableException,
@@ -16,11 +17,13 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
+  ApiQuery,
   ApiServiceUnavailableResponse,
   ApiTags
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { parseStringPromise } from 'xml2js';
+import { setReplayAssetCacheHeaders } from './replay-cache-headers';
 import { JwtOrWorkspaceTokenAuthGuard } from '../../auth/jwt-or-workspace-token-auth.guard';
 import {
   AllowWorkspaceTokenScopes,
@@ -55,6 +58,8 @@ interface ReplayAssetsPayload {
   vocs: FilesDto[];
 }
 
+type ReplayMaterialPayload = Omit<ReplayAssetsPayload, 'player'> & { playerName: string };
+
 interface ReplayResponsePayload {
   response: ReplayUnitResponsePayload;
   serverTimings: Record<string, number>;
@@ -66,7 +71,6 @@ type ReplayPayload = ReplayAssetsPayload & ReplayResponsePayload;
 @Controller('admin/workspace')
 export class WorkspaceCodingReplayController {
   private readonly logger = new Logger(WorkspaceCodingReplayController.name);
-  private readonly replayPayloadBrowserCacheSeconds: number;
 
   constructor(
     private codingReplayService: CodingReplayService,
@@ -74,14 +78,7 @@ export class WorkspaceCodingReplayController {
     private workspaceFilesService: WorkspaceFilesService,
     private workspaceTestResultsService: WorkspaceTestResultsService,
     private configService: ConfigService
-  ) {
-    const configuredTtl = Number(
-      this.configService.get('REPLAY_PAYLOAD_BROWSER_CACHE_SECONDS')
-    );
-    this.replayPayloadBrowserCacheSeconds = Number.isFinite(configuredTtl) ?
-      Math.max(0, Math.floor(configuredTtl)) :
-      300;
-  }
+  ) {}
 
   @Get(':workspace_id/coding/responses/:responseId/replay-url')
   @AllowWorkspaceTokenScopes(WORKSPACE_TOKEN_SCOPE_REPLAY_READ)
@@ -195,6 +192,7 @@ export class WorkspaceCodingReplayController {
     type: String,
     description: 'Unit alias/ID'
   })
+  @ApiQuery({ name: 'replayPart', required: false, enum: ['assets', 'material'] })
   @ApiOkResponse({
     description: 'Replay unit assets retrieved successfully.'
   })
@@ -206,19 +204,22 @@ export class WorkspaceCodingReplayController {
   async getReplayAssets(
     @WorkspaceId() workspaceId: number,
     @Param('unitId') unitId: string,
-    @Res({ passthrough: true }) res: Response
-  ): Promise<ReplayAssetsPayload> {
+    @Res({ passthrough: true }) res: Response,
+    @Query('replayPart') replayPart?: string
+  ): Promise<ReplayAssetsPayload | ReplayMaterialPayload> {
     const startedAt = performance.now();
     const timings: Record<string, number> = {};
 
     try {
-      const assets = await this.getReplayAssetsData(workspaceId, unitId, timings);
+      const assets = replayPart === 'material' ?
+        await this.getReplayMaterial(workspaceId, unitId, timings) :
+        await this.getReplayAssetsData(workspaceId, unitId, timings);
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
       const serverTimings = this.withTotalTiming(timings, totalMs);
       this.logger.debug(
         `Replay asset timings ws=${workspaceId} unit=${unitId.toUpperCase()}: ${JSON.stringify(serverTimings)}`
       );
-      this.setReplayCacheHeaders(res);
+      setReplayAssetCacheHeaders(res, this.configService);
       return assets;
     } catch (error) {
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
@@ -300,6 +301,29 @@ export class WorkspaceCodingReplayController {
     unitId: string,
     timings: Record<string, number>
   ): Promise<ReplayAssetsPayload> {
+    const { unitDef, vocs, playerName } = await this.getReplayMaterial(workspaceId, unitId, timings);
+    const player = await this.timed(
+      timings,
+      'findPlayerMs',
+      () => this.workspacePlayerService.findPlayer(workspaceId, playerName)
+    );
+
+    if (!player?.length) {
+      throw new ReplayResourceNotFoundError('REPLAY_PLAYER_NOT_FOUND');
+    }
+
+    return {
+      unitDef,
+      player,
+      vocs
+    };
+  }
+
+  private async getReplayMaterial(
+    workspaceId: number,
+    unitId: string,
+    timings: Record<string, number>
+  ): Promise<ReplayMaterialPayload> {
     const normalizedUnitId = unitId.toUpperCase();
     const [unitDef, unit, vocs] = await Promise.all([
       this.timed(timings, 'findUnitDefMs', () => this.workspacePlayerService.findUnitDef(
@@ -329,21 +353,7 @@ export class WorkspaceCodingReplayController {
       () => this.extractNormalizedPlayerIdFromUnit(unit[0])
     );
 
-    const player = await this.timed(
-      timings,
-      'findPlayerMs',
-      () => this.workspacePlayerService.findPlayer(workspaceId, playerName)
-    );
-
-    if (!player?.length) {
-      throw new ReplayResourceNotFoundError('REPLAY_PLAYER_NOT_FOUND');
-    }
-
-    return {
-      unitDef,
-      player,
-      vocs
-    };
+    return { unitDef, vocs, playerName };
   }
 
   private async getReplayResponseData(
@@ -397,18 +407,6 @@ export class WorkspaceCodingReplayController {
       },
       {}
     );
-  }
-
-  private setReplayCacheHeaders(res: Response): void {
-    if (this.replayPayloadBrowserCacheSeconds > 0) {
-      res.setHeader(
-        'Cache-Control',
-        `private, max-age=${this.replayPayloadBrowserCacheSeconds}`
-      );
-    } else {
-      res.setHeader('Cache-Control', 'no-store');
-    }
-    res.setHeader('Vary', 'Authorization');
   }
 
   private setReplayNoStoreHeaders(res: Response): void {

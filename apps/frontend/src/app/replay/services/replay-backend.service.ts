@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import {
-  Observable, catchError, forkJoin, map, shareReplay, throwError, timeout
+  Observable, catchError, forkJoin, map, of, shareReplay, switchMap, throwError, timeout
 } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
@@ -41,6 +41,8 @@ export type ReplayAssetsPayload = {
   player: FilesDto[];
   vocs: FilesDto[];
 };
+
+type ReplayMaterialPayload = Omit<ReplayAssetsPayload, 'player'> & { playerName: string };
 
 export type ReplayResponsePayload = {
   response: ReplayUnitResponse;
@@ -221,33 +223,45 @@ export class ReplayBackendService {
       { Authorization: `Bearer ${authToken}` } :
       this.authHeader;
     const headers = withReplayAttemptHeader(authHeaders, replayAttemptId);
-    const params = new HttpParams().set('replayPart', 'assets');
+    const params = new HttpParams().set('replayPart', 'material');
     const identity = {};
-    const request$ = this.http.get<ReplayAssetsPayload>(url, {
+    const request$ = this.http.get<ReplayAssetsPayload | ReplayMaterialPayload>(url, {
       headers,
       params,
       observe: 'response'
     }).pipe(
+      switchMap(response => {
+        const material = response.body;
+        if (!material) throw new Error('Replay assets response body is empty.');
+        const expiresAt = ReplayBackendService.cacheExpiry(response.headers.get('Cache-Control'));
+        // Older backends include the player in the material response.
+        if ('player' in material) return of({ assets: material, expiresAt });
+        const playerUrl = `${this.serverUrl}admin/workspace/${workspaceId}/player/${encodeURIComponent(material.playerName)}`;
+        return this.http.get<FilesDto[]>(playerUrl, {
+          headers, params: { replayPart: 'player' }, observe: 'response'
+        }).pipe(map(playerResponse => {
+          if (!playerResponse.body?.length) throw new Error('Replay player response is empty.');
+          return {
+            assets: { unitDef: material.unitDef, vocs: material.vocs, player: playerResponse.body },
+            expiresAt: Math.min(expiresAt, ReplayBackendService.cacheExpiry(playerResponse.headers.get('Cache-Control')))
+          };
+        }));
+      }),
       timeout({ first: REPLAY_ASSETS_REQUEST_TIMEOUT_MS }),
-      map(response => {
-        const maxAgeSeconds = ReplayBackendService.getCacheMaxAgeSeconds(
-          response.headers.get('Cache-Control')
-        );
+      map(({ assets, expiresAt }) => {
         const current = this.replayAssetsCache.get(cacheKey);
         if (current?.identity === identity) {
-          if (maxAgeSeconds > 0) {
-            current.expiresAt = Date.now() + maxAgeSeconds * 1000;
+          const remainingMs = expiresAt - Date.now();
+          if (remainingMs > 0) {
+            current.expiresAt = expiresAt;
             current.expirationTimer = setTimeout(() => {
               this.deleteReplayAssetsCacheEntry(cacheKey, identity);
-            }, maxAgeSeconds * 1000);
+            }, remainingMs);
           } else {
             this.deleteReplayAssetsCacheEntry(cacheKey, identity);
           }
         }
-        if (!response.body) {
-          throw new Error('Replay assets response body is empty.');
-        }
-        return ReplayBackendService.createAssetsCacheValue(response.body);
+        return ReplayBackendService.createAssetsCacheValue(assets);
       }),
       catchError(error => {
         this.deleteReplayAssetsCacheEntry(cacheKey, identity);
@@ -284,12 +298,12 @@ export class ReplayBackendService {
     this.replayAssetsCache.delete(key);
   }
 
-  private static getCacheMaxAgeSeconds(cacheControl: string | null): number {
+  private static cacheExpiry(cacheControl: string | null): number {
     if (!cacheControl || /(?:^|,)\s*(?:no-store|no-cache)\s*(?:,|$)/i.test(cacheControl)) {
       return 0;
     }
     const maxAgeMatch = cacheControl.match(/(?:^|,)\s*max-age\s*=\s*(\d+)\s*(?:,|$)/i);
-    return maxAgeMatch ? Number(maxAgeMatch[1]) : 0;
+    return maxAgeMatch ? Date.now() + Number(maxAgeMatch[1]) * 1000 : 0;
   }
 
   private static parseCodingScheme(vocs: FilesDto[]): CodingScheme | null | undefined {

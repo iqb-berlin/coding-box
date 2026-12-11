@@ -18,6 +18,7 @@ import { GlobalHttpExceptionFilter } from './app/http/global-http-exception.filt
 import {
   createRequestMonitoringMiddleware
 } from './app/http/request-monitoring.middleware';
+import { useReplayAssetCompression } from './app/http/replay-asset-compression';
 import { REQUEST_ID_HEADER } from './app/http/request-id';
 import { requestIdMiddleware } from './app/http/request-id.middleware';
 import { createPostgresPoolSnapshotProvider } from './app/database/postgres-pool-monitor';
@@ -61,6 +62,8 @@ async function bootstrap() {
     logStartedRequests: runtimeConfig.requestStartLogging,
     slowRequestThresholdMs: runtimeConfig.slowRequestThresholdMs
   }));
+
+  useReplayAssetCompression(app);
 
   const packagesRoot = path.resolve('./packages');
   const packageDirectoryMap = new Map<string, string>();
