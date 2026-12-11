@@ -6,9 +6,9 @@ describe('database export progress', () => {
     expect(readDatabaseExportProgress(undefined, 'completed')).toEqual({ progress: 100 });
   });
 
-  it('exposes only the explicitly supported phase of a running job', () => {
-    const raw = { percentage: 3, phase: 'persons', message: 'internal' };
-    expect(readDatabaseExportProgress(raw, 'running')).toEqual({ progress: 3, phase: 'persons' });
+  it.each(['counting', 'persons'])('exposes the supported %s phase only for running jobs', phase => {
+    const raw = { percentage: 3, phase, message: 'internal' };
+    expect(readDatabaseExportProgress(raw, 'running')).toEqual({ progress: 3, phase });
     expect(readDatabaseExportProgress(raw, 'failed')).toEqual({ progress: 3 });
     expect(readDatabaseExportProgress({ ...raw, phase: 'unknown' }, 'running')).toEqual({ progress: 3 });
   });

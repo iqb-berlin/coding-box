@@ -323,11 +323,12 @@ describe('SysAdminSettingsComponent', () => {
           .flush({ jobId: 'job-1', message: 'started' });
         await jest.advanceTimersByTimeAsync(0);
         httpMock.expectOne('http://test-url/admin/database/export/sqlite/job/job-1')
-          .flush({ status: 'running', progress: 42 });
+          .flush({ status: 'running', progress: 1, phase: 'counting' });
         await jest.advanceTimersByTimeAsync(0);
 
-        expect(fixture.nativeElement.querySelector('.export-progress .progress-text').textContent)
-          .toContain('42%');
+        const lines = fixture.nativeElement.querySelectorAll('.export-progress .progress-text');
+        expect(lines[0].textContent.trim()).toBe('Exportumfang wird ermittelt · 1 %');
+        expect(lines[1].textContent.trim()).toBe('Bei großen Datenbanken kann dieser Schritt einige Minuten dauern.');
         component.ngOnDestroy();
       } finally {
         jest.useRealTimers();

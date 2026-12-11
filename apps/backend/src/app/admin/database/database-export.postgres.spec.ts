@@ -56,7 +56,7 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
       const match = /^Tabelle persons: (\d+)\//.exec(message);
       if (match) batches.push(Number(match[1]));
     });
-    expect(phases).toEqual(['persons', undefined]);
+    expect(phases).toEqual(['counting', undefined, 'persons', undefined]);
     expect(batches[batches.length - 1]).toBe(2500);
     expect(batches.every((end, i) => end - (batches[i - 1] || 0) <= 16)).toBe(true);
     const sqlite = new DatabaseSync(file, { readOnly: true });

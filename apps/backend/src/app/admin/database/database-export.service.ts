@@ -83,7 +83,7 @@ export class DatabaseExportService {
 
         await this.dataSource.transaction('REPEATABLE READ', async manager => {
           await manager.query('SET TRANSACTION READ ONLY');
-          await this.reportProgress(onProgress, 1, 'Initialisierung gestartet');
+          await this.reportProgress(onProgress, 1, 'Exportumfang wird ermittelt', 'counting');
           await this.writeTables(manager, db, workspaceId, onProgress, isCancelled);
         });
       } finally {

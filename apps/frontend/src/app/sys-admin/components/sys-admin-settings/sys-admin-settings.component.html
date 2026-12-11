@@ -263,9 +263,9 @@
           <div class="export-progress">
             <mat-progress-bar mode="determinate" [value]="databaseExportProgress()"></mat-progress-bar>
             <p class="progress-text">
-              {{ 'sys-admin-settings.export-progress' | translate:{status: getDatabaseExportStatusLabel(), progress: databaseExportProgress()} }}
+              {{ 'database-export.progress' | translate:{status: getDatabaseExportStatusLabel(), progress: databaseExportProgress()} }}
             </p>
-            <p class="progress-text">{{ 'sys-admin-settings.export-duration-hint' | translate }}</p>
+            <p class="progress-text">{{ databaseExport.getHintKey('system') | translate }}</p>
           </div>
         }
         @if (databaseExportErrorValue) {

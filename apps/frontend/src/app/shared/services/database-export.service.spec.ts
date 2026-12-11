@@ -138,13 +138,20 @@ describe('DatabaseExportService', () => {
     expect(service.canStart()).toBe(true);
   });
 
-  it('names the persons phase and clears it when the same percentage continues without a phase', async () => {
+  it('shows the counting and copying hints and clears them at the same percentage', async () => {
     await startSystemJob();
+    http.expectOne(`${baseUrl}/job/job-1`).flush({ status: 'running', progress: 1, phase: 'counting' });
+    expect(service.getStatusLabel()).toBe('Exportumfang wird ermittelt');
+    expect(service.getHintKey('workspace')).toBe('database-export.workspace.counting-hint');
+    expect(service.getHintKey('system')).toBe('database-export.system.counting-hint');
+    await jest.advanceTimersByTimeAsync(2000);
     http.expectOne(`${baseUrl}/job/job-1`).flush({ status: 'running', progress: 3, phase: 'persons' });
-    expect(service.getStatusLabel()).toContain('Personendaten und gespeicherte Testhefte');
+    expect(service.getStatusLabel()).toBe('Personendaten und Testhefte werden kopiert');
+    expect(service.getHintKey('workspace')).toBe('database-export.persons-hint');
     await jest.advanceTimersByTimeAsync(2000);
     http.expectOne(`${baseUrl}/job/job-1`).flush({ status: 'running', progress: 3 });
     expect(service.getStatusLabel()).toBe('Läuft');
+    expect(service.getHintKey('workspace')).toBe('ws-settings.export-may-take-minutes');
     expect(service.progress()).toBe(3);
   });
 

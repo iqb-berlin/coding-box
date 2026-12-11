@@ -40,13 +40,16 @@ describe('Database export audit outcomes', () => {
   it('reports the persons phase at an unchanged percentage without repeating Redis updates', async () => {
     const f = fixture();
     f.exportService.exportWorkspaceToSqliteFile.mockImplementation(async (_path, _id, report) => {
+      await report(1, 'counting', 'counting');
       await report(3, 'counted');
       await report(3, 'copy', 'persons');
       await report(3, 'copy', 'persons');
       await report(3, 'done');
     });
     await f.processor.processWorkspaceJob(f.job as never);
-    expect(f.job.updateProgress.mock.calls).toEqual([[0], [3], [{ percentage: 3, phase: 'persons' }], [3], [100]]);
+    expect(f.job.updateProgress.mock.calls).toEqual([
+      [0], [{ percentage: 1, phase: 'counting' }], [3], [{ percentage: 3, phase: 'persons' }], [3], [100]
+    ]);
   });
 
   it('keeps the completed export and its single success event if the final progress update fails', async () => {

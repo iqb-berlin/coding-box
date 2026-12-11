@@ -18,7 +18,7 @@ type DatabaseExportScope = { kind: 'system' } | { kind: 'workspace'; workspaceId
 type DatabaseExportStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
 type ExportPhase = 'start' | 'status' | 'download';
 interface DatabaseExportJobState {
-  phase?: 'persons';
+  phase?: 'counting' | 'persons';
   status: DatabaseExportStatus;
   progress: number;
   error?: string;
@@ -52,7 +52,7 @@ export class DatabaseExportService {
   private readonly translate = inject(TranslateService);
   private readonly snackBar = inject(MatSnackBar);
   private readonly exporting = signal(false);
-  private readonly copyingPersons = signal(false);
+  private readonly progressPhase = signal<DatabaseExportJobState['phase']>(undefined);
   private readonly progressState = signal(0);
   private readonly statusState = signal<DatabaseExportStatus | null>(null);
   private readonly errorState = signal<string | null>(null);
@@ -126,7 +126,7 @@ export class DatabaseExportService {
     const text = messages[scope.kind];
     this.exporting.set(true);
     this.progressState.set(0);
-    this.copyingPersons.set(false);
+    this.progressPhase.set(undefined);
     this.statusState.set('queued');
     this.errorState.set(null);
     const export$ = job.pipe(
@@ -136,7 +136,7 @@ export class DatabaseExportService {
           exhaustMap(() => this.http.get<DatabaseExportJobState>(`${baseUrl}/job/${jobId}`, { headers: this.headers })),
           takeWhile(state => state.status === 'queued' || state.status === 'running', true),
           concatMap(state => {
-            this.copyingPersons.set(state.status === 'running' && state.phase === 'persons');
+            this.progressPhase.set(state.status === 'running' ? state.phase : undefined);
             this.statusState.set(state.status);
             this.progressState.set(Math.max(0, Math.min(100, Math.round(state.progress || 0))));
             if (state.status === 'failed' || state.status === 'cancelled') {
@@ -169,6 +169,7 @@ export class DatabaseExportService {
       })
     ).subscribe({
       error: error => {
+        this.progressPhase.set(undefined);
         this.statusState.set('failed');
         this.reportError(extractHttpErrorMessage(error, this.translate.instant(text[phase])));
       }
@@ -184,15 +185,24 @@ export class DatabaseExportService {
   }
 
   getStatusLabel(): string {
-    if (this.status() === 'running' && this.copyingPersons()) return this.translate.instant('ws-settings.export-status-persons');
+    if (this.progressPhase() === 'counting') return this.translate.instant('database-export.counting');
+    if (this.progressPhase() === 'persons') return this.translate.instant('ws-settings.export-status-persons');
     return this.translate.instant(`ws-settings.export-status-${this.status() || 'unknown'}`);
+  }
+
+  getHintKey(scope: DatabaseExportScope['kind']): string {
+    if (this.progressPhase() === 'persons') return 'database-export.persons-hint';
+    if (this.progressPhase() === 'counting') {
+      return scope === 'system' ? 'database-export.system.counting-hint' : 'database-export.workspace.counting-hint';
+    }
+    return scope === 'system' ? 'sys-admin-settings.export-duration-hint' : 'ws-settings.export-may-take-minutes';
   }
 
   private reset(): void {
     this.exporting.set(false);
     this.progressState.set(0);
     this.readyFile.set(null);
-    this.copyingPersons.set(false);
+    this.progressPhase.set(undefined);
     this.statusState.set(null);
     this.errorState.set(null);
   }
