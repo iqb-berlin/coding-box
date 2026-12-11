@@ -31,6 +31,8 @@ describe('TestResultsFlatTableComponent', () => {
           '/admin/workspace/9/test-results/flat-responses'
         );
         if (req.query.responseStatus === 'VALUE_CHANGED') req.alias = 'filteredResponses';
+        if (req.query.unitProgress === 'no_logs') req.alias = 'noLogResponses';
+        const noLogs = req.query.unitProgress === 'no_logs';
         req.reply({
           statusCode: 200,
           body: {
@@ -45,7 +47,8 @@ describe('TestResultsFlatTableComponent', () => {
                 booklet: 'B1',
                 unit: 'U1',
                 bookletUnitName: 'U1-second',
-                logAnomalies: [{ code: 'connection_lost', severity: 'info', label: 'LOST gemeldet', evidence: 'CONNECTION : LOST', count: 1 }],
+                hasImportedLogs: !noLogs,
+                logAnomalies: noLogs ? [] : [{ code: 'controller_error', severity: 'critical', label: 'Controller-Fehler', evidence: 'CONTROLLER = ERROR', count: 2 }],
                 response: 'VAR_1',
                 responseStatus: 'VALUE_CHANGED',
                 responseValue: '42',
@@ -94,7 +97,7 @@ describe('TestResultsFlatTableComponent', () => {
     cy.contains('VAR_1');
     cy.contains('U1-second');
     cy.contains('Original-ID U1');
-    cy.contains('.log-status-chip', 'Testheft');
+    cy.contains('.log-status-chip', 'Testheft').should('contain.text', 'Regeln: 1');
 
     cy.contains('mat-label', 'Antwortstatus').click();
     cy.contains('mat-label', 'Antwortstatus')
@@ -102,5 +105,12 @@ describe('TestResultsFlatTableComponent', () => {
       .find('input')
       .type('VALUE_CHANGED');
     cy.wait('@filteredResponses', { timeout: 20000 });
+    cy.contains('mat-label', 'Spezialfilter').parents('mat-form-field').find('mat-select').click();
+    cy.contains('mat-option', 'Navigationsmeldung für alle berücksichtigten Aufgaben').scrollIntoView().should('be.visible');
+    cy.contains('mat-option', 'Keine Logdaten importiert').click();
+    cy.get('body').type('{esc}');
+    cy.wait('@noLogResponses');
+    cy.contains('.log-status-chip', 'Keine Logdaten importiert').should('not.have.class', 'clean');
+    cy.get('.log-status-count').should('not.exist');
   });
 });

@@ -33,6 +33,12 @@ import { TestResultsFlatTableActionsFacade } from './test-results-flat-table-act
 
 export { FlatResponseFilters } from './test-results-flat-table.models';
 
+const navigationFilters = [
+  ['unitProgressComplete', 'Vollständig'],
+  ['missingNavigation', 'Unvollständig'],
+  ['noLogs', 'no_logs']
+] as const;
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-flat-table',
@@ -247,9 +253,9 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
     if (this.processingDurationEnabled()) {
       next.push('processingDuration');
     }
-    if (this.unitProgressFilters().includes('Vollständig')) {
-      next.push('unitProgressComplete');
-    }
+    navigationFilters.forEach(([filter, value]) => {
+      if (this.unitProgressFilters().includes(value)) next.push(filter);
+    });
     const selectedAnomalyGroups = new Set(
       String(this.flatFilters().logAnomalies || '')
         .split(',')
@@ -305,13 +311,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
 
     this.processingDurationEnabled.set(selected.has('processingDuration'));
 
-    if (selected.has('unitProgressComplete')) {
-      if (!this.unitProgressFilters().includes('Vollständig')) {
-        this.unitProgressFilters.set(['Vollständig']);
-      }
-    } else {
-      this.unitProgressFilters.set(this.unitProgressFilters().filter(f => f !== 'Vollständig'));
-    }
+    this.unitProgressFilters.set(navigationFilters.filter(([filter]) => selected.has(filter)).map(([, value]) => value));
 
     const anomalyGroups: string[] = [];
     if (selected.has('logAny')) {
@@ -649,14 +649,20 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       case 'info':
         return this.translateService.instant('common.info');
       default:
-        return this.translateService.instant('test-results-table.severity-none');
+        return this.getLogCoverageLabel(row);
     }
+  }
+
+  private getLogCoverageLabel(row: FlatResponseRow): string {
+    if (row.hasImportedLogs === false) return this.translateService.instant('test-results-table.no-logs');
+    if (row.hasImportedLogs === true) return this.translateService.instant('test-results-table.severity-none');
+    return this.translateService.instant('test-results-table.coverage-unknown');
   }
 
   protected getLogAnomalyTooltip(row: FlatResponseRow): string {
     const anomalies = row.logAnomalies || [];
     if (anomalies.length === 0) {
-      return this.translateService.instant('test-results-table.no-anomalies');
+      return this.getLogCoverageLabel(row);
     }
     return anomalies
       .map(anomaly => {

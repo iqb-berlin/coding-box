@@ -960,8 +960,8 @@ describe('WorkspaceTestResultsService', () => {
       expect((dataSource.query as jest.Mock).mock.calls[1][1]).toEqual([[5], [], '{}', 500]);
       expect(result.processingDurations).toEqual(['Kurz', 'Lang']);
       expect(result.unitProgresses).toEqual([
-        'Vollständig',
-        'Unvollständig'
+        'Navigationsmeldung für alle berücksichtigten Aufgaben',
+        'Navigationsmeldung fehlt'
       ]);
     });
   });
@@ -2546,7 +2546,7 @@ describe('WorkspaceTestResultsService', () => {
 
       privateService.applyLogAnomalyFilters(
         qb,
-        ['player_stuck_loading', 'unit_progress_incomplete'],
+        ['player_loading_exceeds_running', 'navigation_not_recorded'],
         thresholds,
         {
           globalIgnoredUnits: ['ignored-unit.xml'],
@@ -2564,9 +2564,6 @@ describe('WorkspaceTestResultsService', () => {
         "REGEXP_REPLACE(UPPER(u.name), '\\.XML$', '', 'i') NOT IN"
       );
       expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u2.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).toContain(
         "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
       );
       expect(sql).toContain(
@@ -2576,7 +2573,7 @@ describe('WorkspaceTestResultsService', () => {
         logAnomaly0PlayerLoadingIgnoredUnits: ['IGNORED-UNIT'],
         logAnomaly0PlayerLoadingBooklet0: 'BOOKLET-A',
         logAnomaly0PlayerLoadingUnit0: 'TESTLET-UNIT',
-        logAnomaly1UnitProgressAvailableIgnoredUnits: ['IGNORED-UNIT'],
+        logAnomaly1CoverageIgnoredUnits: ['IGNORED-UNIT'],
         logAnomaly1UnitProgressMissingIgnoredUnits: ['IGNORED-UNIT']
       });
     });
@@ -2945,9 +2942,10 @@ describe('WorkspaceTestResultsService', () => {
       };
 
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
-      unitQb.getCount.mockResolvedValue(1);
+      unitQb.getCount.mockResolvedValue(3);
       unitQb.getMany
-        .mockResolvedValueOnce([unit])
+        .mockResolvedValueOnce([unit, { ...unit, id: 2, booklet: { ...unit.booklet, id: 11 } },
+          { ...unit, id: 3, booklet: { ...unit.booklet, id: 12 } }])
         .mockResolvedValueOnce([]);
       (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(responseQb);
       responseQb.getMany.mockResolvedValue([]);
@@ -2968,7 +2966,7 @@ describe('WorkspaceTestResultsService', () => {
                 severity: 'critical',
                 label: 'Controller error',
                 evidence: '',
-                count: 1
+                count: 2
               },
               {
                 code: 'connection_lost',
@@ -2978,7 +2976,8 @@ describe('WorkspaceTestResultsService', () => {
                 count: 2
               }
             ]
-          ]
+          ],
+          [11, []]
         ]));
 
       await service.exportTestResultsToStream(
@@ -2988,13 +2987,15 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       const output = await outputPromise;
-      const [header, row] = output.trim().split('\n');
+      const [header, row, covered, absent] = output.trim().split('\n');
 
       expect(header).toContain(
-        'log_anomaly_scope;log_anomaly_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
+        'log_anomaly_scope;log_availability;log_rule_count;controller_error_event_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
       );
+      expect(covered).toContain('person_booklet;imported;0;0;;;');
+      expect(absent).toContain('person_booklet;no_logs;;;;;');
       expect(row).toContain(
-        '3;critical;"controller_error|connection_lost";"Controller error|Connection lost"'
+        '2;2;critical;"controller_error|connection_lost";"Controller error|Connection lost"'
       );
     });
   });

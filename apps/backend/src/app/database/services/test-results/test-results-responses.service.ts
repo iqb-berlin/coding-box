@@ -199,6 +199,7 @@ export class TestResultsResponsesService {
     return [
       mapped.map(row => ({
         ...row,
+        hasImportedLogs: filters.includeLogAnomalies ? anomaliesByBooklet.has(row.bookletId) : undefined,
         logAnomalies: anomaliesByBooklet.get(row.bookletId) || []
       })),
       total

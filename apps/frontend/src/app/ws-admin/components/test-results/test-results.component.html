@@ -135,9 +135,9 @@
         class="log-quality-pill"
         [class.critical]="summary.criticalBooklets > 0"
         [class.warning]="summary.criticalBooklets === 0 && summary.warningBooklets > 0"
-        [class.clean]="summary.affectedBooklets === 0"
+        [class.clean]="(summary.bookletsWithLogs ?? 0) > 0 && summary.affectedBooklets === 0"
       >
-        {{ summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
+        {{ summary.bookletsWithLogs === 0 ? ('test-results-table.no-logs' | translate) : summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
       </span>
       }
     </div>
@@ -204,14 +204,14 @@
       </div>
       <div class="log-quality-metric">
         <div class="label">{{ 'ui-text.test-results.events' | translate }}</div>
-        <div class="value">{{ summary.totalAnomalyEvents }}</div>
+        <div class="value">{{ summary.totalAnomalyRules }}</div>
       </div>
     </div>
 
     @if (summary.affectedBooklets === 0) {
-    <div class="log-quality-note clean">
-      <mat-icon>check_circle</mat-icon>
-      <span>{{ 'ui-text.test-results.no-log-anomalies' | translate }}</span>
+    <div class="log-quality-note" [class.clean]="(summary.bookletsWithLogs ?? 0) > 0">
+      <mat-icon>{{ summary.bookletsWithLogs ? 'check_circle' : 'info' }}</mat-icon>
+      <span>{{ (summary.bookletsWithLogs ? 'ui-text.test-results.no-log-anomalies' : 'test-results-table.no-logs') | translate }}</span>
     </div>
     }
 

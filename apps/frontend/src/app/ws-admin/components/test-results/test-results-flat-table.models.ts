@@ -72,6 +72,8 @@ export type FlatTableMediaFilter =
   | 'longLoading'
   | 'processingDuration'
   | 'unitProgressComplete'
+  | 'missingNavigation'
+  | 'noLogs'
   | 'logAny'
   | 'logCritical'
   | 'logTechnical'

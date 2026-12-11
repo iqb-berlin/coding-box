@@ -178,6 +178,66 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses(filters, ids);
   });
 
+  it('counts a run resumed from a saved pause from its first RUNNING', async () => {
+    await db.query(`INSERT INTO bookletlog VALUES
+      (91, 5, 'CONTROLLER', 'LOADING', 100), (92, 5, 'CONTROLLER', 'PAUSED', 200),
+      (93, 5, 'CONTROLLER', 'RUNNING', 1000), (94, 5, 'CONTROLLER', 'TERMINATED', 61000)`);
+    try {
+      await expectResponses({ unit: 'UNIT_E', processingDurationMin: '01:00', processingDurationMax: '01:00' }, [8]);
+      await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, []);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 94');
+    }
+  });
+
+  it('distinguishes no logs, a session alone and navigation with only a loading message', async () => {
+    const filters = { unit: 'UNIT_E', includeLogAnomalies: 'true' };
+    await db.query('UPDATE session SET bookletid = 6 WHERE id = 501');
+    try {
+      const [empty] = await expectResponses({ ...filters, unitProgress: 'no_logs' }, [8]);
+      expect(empty).toMatchObject({ hasImportedLogs: false, logAnomalies: [] });
+      await expectResponses({ ...filters, logAnomalies: 'any' }, []);
+      await expectResponses({ ...filters, unitProgress: 'incomplete' }, []);
+      await db.query('UPDATE session SET bookletid = 5 WHERE id = 501');
+      const [partial] = await expectResponses({ ...filters, logAnomalies: 'navigation_not_recorded' }, [8]);
+      expect(partial.logAnomalies).toEqual([expect.objectContaining({ code: 'navigation_not_recorded', severity: 'info' })]);
+      await db.query("INSERT INTO bookletlog VALUES (91, 5, 'CURRENT_UNIT_ID', 'UNIT_E', 100)");
+      await db.query("INSERT INTO unitlog VALUES (91, 5, 'PLAYER', 'LOADING', 100)");
+      const [loading] = await expectResponses({ ...filters, unitProgress: 'complete', logAnomalies: 'player_stuck_loading' }, [8]);
+      expect(loading).toMatchObject({ hasImportedLogs: true });
+      expect(loading.logAnomalies).toContainEqual(expect.objectContaining({ code: 'player_loading_exceeds_running' }));
+    } finally {
+      await db.query('UPDATE session SET bookletid = 5 WHERE id = 501');
+      await db.query('DELETE FROM bookletlog WHERE id = 91');
+      await db.query('DELETE FROM unitlog WHERE id = 91');
+    }
+  });
+
+  it('keeps error context independent of tie order and ambiguous ends out of the missing-end filter', async () => {
+    const filters = { unit: 'UNIT_E', includeLogAnomalies: 'true' };
+    await db.query(`INSERT INTO bookletlog VALUES
+      (91, 5, 'CONTROLLER', 'RUNNING', 100), (92, 5, 'CURRENT_UNIT_ID', 'UNIT_E', 200),
+      (93, 5, 'CONTROLLER', 'ERROR', 200), (94, 5, 'CONTROLLER', 'TERMINATED', 0)`);
+    try {
+      for (const ts of [0, 100]) {
+        await db.query('UPDATE bookletlog SET ts = $1 WHERE id = 94', [ts]);
+        await expectResponses({ ...filters, logAnomalies: 'missing_termination' }, []);
+        const [row] = await expectResponses({ ...filters, logAnomalies: 'termination_order_unknown' }, [8]);
+        expect(row.logAnomalies).toContainEqual(expect.objectContaining({ code: 'termination_order_unknown' }));
+      }
+      const readError = async () => {
+        const [row] = await expectResponses({ ...filters, logAnomalies: 'controller_error' }, [8]);
+        return row.logAnomalies.find(a => a.code === 'controller_error')?.evidence;
+      };
+      const evidence = await readError();
+      expect(evidence).toContain('zeitlich nicht zuordenbar');
+      await db.query('UPDATE bookletlog SET id = 95 WHERE id = 92');
+      expect(await readError()).toBe(evidence);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 95');
+    }
+  });
+
   it('pairs each controller run with its own end and keeps open runs unknown', async () => {
     await db.query(`INSERT INTO bookletlog VALUES
       (91, 5, 'CONTROLLER', 'RUNNING', 100),
@@ -223,6 +283,26 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     }
   });
 
+  it('orders neither contradictory timer nor progress values by import ID', async () => {
+    const filters = { unit: 'UNIT_E', includeLogAnomalies: 'true' };
+    await db.query(`INSERT INTO bookletlog VALUES
+      (91, 5, 'TESTLETS_TIMELEFT', '{"a":1}', 200), (92, 5, 'TESTLETS_TIMELEFT', '{"a":0 }', 200)`);
+    await db.query(`INSERT INTO unitlog VALUES
+      (91, 5, 'RESPONSE_PROGRESS', 'complete', 200), (92, 5, 'RESPONSE_PROGRESS', 'some', 200)`);
+    try {
+      const [row] = await expectResponses(filters, [8]);
+      for (const code of ['last_progress_some_or_none', 'last_timer_value_positive', 'timer_zero_not_recorded']) {
+        await expectResponses({ ...filters, logAnomalies: code }, []);
+        expect(row.logAnomalies.map(a => a.code)).not.toContain(code);
+      }
+      await db.query('UPDATE unitlog SET ts = 300 WHERE id = 92');
+      await expectResponses({ ...filters, logAnomalies: 'last_progress_some_or_none' }, [8]);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 92');
+      await db.query('DELETE FROM unitlog WHERE id BETWEEN 91 AND 92');
+    }
+  });
+
   it('requires the focus return event within the same run', async () => {
     await db.query("INSERT INTO bookletlog VALUES (91, 5, 'FOCUS', 'HAS_NOT', 1000)");
     try {
@@ -231,6 +311,8 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await db.query("INSERT INTO bookletlog VALUES (92, 5, 'FOCUS', 'HAS', 3000)");
       await expectResponses(filter, [8]);
       await db.query("INSERT INTO bookletlog VALUES (93, 5, 'CONTROLLER', 'LOADING', 2000)");
+      await expectResponses(filter, []);
+      await db.query("UPDATE bookletlog SET parameter = 'ERROR', ts = 3000 WHERE id = 93");
       await expectResponses(filter, []);
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 93');

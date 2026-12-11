@@ -889,17 +889,17 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
       "file": {
-        "max-lines": 1187
+        "max-lines": 1105
       },
       "functions": {
         "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
-          "max-lines-per-function": 241
+          "max-lines-per-function": 233
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalyDetails#1": {
           "max-lines-per-function": 103
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalySql#1": {
-          "max-lines-per-function": 218
+          "max-lines-per-function": 178
         }
       }
     },
@@ -929,7 +929,7 @@
       "file": {},
       "functions": {
         "class TestResultsFilterOptionsService#1/method findFlatResponseFilterOptions#1": {
-          "max-lines-per-function": 132
+          "max-lines-per-function": 129
         }
       }
     },
@@ -1419,12 +1419,6 @@
           "max-lines-per-function": 115
         }
       }
-    },
-    "apps/frontend/src/app/shared/services/test-result/test-result.service.ts": {
-      "file": {
-        "max-lines": 805
-      },
-      "functions": {}
     },
     "apps/frontend/src/app/ws-admin/components/export/export.component.ts": {
       "file": {},

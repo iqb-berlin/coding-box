@@ -71,17 +71,16 @@ export class TestResultsExportService {
   }
 
   private getLogAnomalyExportColumns(
-    anomalies: LogAnomalySummary[]
+    anomalies?: LogAnomalySummary[]
   ): Record<string, string | number> {
     return {
       log_anomaly_scope: 'person_booklet',
-      log_anomaly_count: anomalies.reduce(
-        (sum, anomaly) => sum + anomaly.count,
-        0
-      ),
-      log_anomaly_max_severity: anomalies[0]?.severity || '',
-      log_anomaly_codes: anomalies.map(anomaly => anomaly.code).join('|'),
-      log_anomaly_labels: anomalies.map(anomaly => anomaly.label).join('|')
+      log_availability: anomalies ? 'imported' : 'no_logs',
+      log_rule_count: anomalies?.length ?? '',
+      controller_error_event_count: anomalies ? (anomalies.find(a => a.code === 'controller_error')?.count ?? 0) : '',
+      log_anomaly_max_severity: anomalies?.[0]?.severity || '',
+      log_anomaly_codes: (anomalies || []).map(anomaly => anomaly.code).join('|'),
+      log_anomaly_labels: (anomalies || []).map(anomaly => anomaly.label).join('|')
     };
   }
 
@@ -122,7 +121,7 @@ export class TestResultsExportService {
     ];
 
     if (includeLogAnomalies) {
-      headers.push('log_anomaly_scope', 'log_anomaly_count', 'log_anomaly_max_severity', 'log_anomaly_codes', 'log_anomaly_labels');
+      headers.push('log_anomaly_scope', 'log_availability', 'log_rule_count', 'controller_error_event_count', 'log_anomaly_max_severity', 'log_anomaly_codes', 'log_anomaly_labels');
     }
 
     const csvStream = csv.format({
@@ -359,7 +358,7 @@ export class TestResultsExportService {
           Object.assign(
             row,
             this.getLogAnomalyExportColumns(
-              anomaliesByBookletId.get(unit.booklet.id) || []
+              anomaliesByBookletId.get(unit.booklet.id)
             )
           );
         }

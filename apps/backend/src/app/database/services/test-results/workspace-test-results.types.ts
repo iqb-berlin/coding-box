@@ -85,16 +85,17 @@ export type LogAnomalySeverity = 'critical' | 'warning' | 'info';
 export type LogAnomalyCode =
   | 'controller_error'
   | 'missing_termination'
+  | 'termination_order_unknown'
   | 'connection_lost'
   | 'timestamp_zero'
-  | 'player_stuck_loading'
+  | 'player_loading_exceeds_running'
   | 'repeated_start'
   | 'long_loading'
-  | 'timer_left_on_exit'
-  | 'timer_never_finished'
+  | 'last_timer_value_positive'
+  | 'timer_zero_not_recorded'
   | 'focus_lost_long'
-  | 'unit_progress_incomplete'
-  | 'progress_incomplete'
+  | 'navigation_not_recorded'
+  | 'last_progress_some_or_none'
   | 'debug_command'
   | 'session_span_long'
   | 'orphan_logs';
@@ -280,6 +281,7 @@ export type FlatResponseRow = {
   responseStatus: string;
   responseValue: string;
   tags: string[];
+  hasImportedLogs?: boolean;
   logAnomalies: LogAnomalySummary[];
 };
 export type FlatResponseResult = [FlatResponseRow[], number];

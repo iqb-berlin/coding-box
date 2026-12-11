@@ -151,6 +151,8 @@
                 {{ 'test-results-table.processing' | translate }}
               </span>
             </mat-option>
+            <mat-option value="noLogs">{{ 'test-results-table.no-logs' | translate }}</mat-option>
+            <mat-option value="missingNavigation">{{ 'ui-text.test-results-summary.missing-units' | translate }}</mat-option>
             <mat-option value="unitProgressComplete">
               <span [matTooltip]="'test-results-table.completed-help' | translate">
                 {{ 'test-results-table.completed' | translate }}
@@ -285,12 +287,12 @@
                 [class.critical]="getLogAnomalySeverity(row) === 'critical'"
                 [class.warning]="getLogAnomalySeverity(row) === 'warning'"
                 [class.info]="getLogAnomalySeverity(row) === 'info'"
-                [class.clean]="!hasLogAnomaliesForRow(row)"
+                [class.clean]="row.hasImportedLogs && !hasLogAnomaliesForRow(row)"
                 [matTooltip]="getLogAnomalyTooltip(row)"
               >
                 {{ 'test-results-table.booklet-scope' | translate }} · {{ getLogAnomalySeverityLabel(row) }}
                 @if (row.logAnomalies?.length) {
-                <span class="log-status-count">{{ row.logAnomalies.length }}</span>
+                <span class="log-status-count">{{ 'test-results-table.rule-count' | translate: { count: row.logAnomalies.length } }}</span>
                 }
               </span>
             </td>

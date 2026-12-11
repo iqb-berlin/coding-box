@@ -8,6 +8,10 @@ import {
   Repository,
   SelectQueryBuilder
 } from 'typeorm';
+import { controllerEndAnomaly, controllerEndStatusSql, controllerErrorEvidence } from './controller-log-context';
+import { longestFocusInterval, focusIntervalSql } from './focus-log-interval';
+import { allLastValuesMatchSql, possibleLastValues } from './last-log-values';
+import { hasBookletLogsSql } from './booklet-visit-status';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletLog } from '../../entities/bookletLog.entity';
 import { Session } from '../../entities/session.entity';
@@ -80,48 +84,55 @@ export class TestResultsAnomaliesService {
     const allCodes: LogAnomalyCode[] = [
       'controller_error',
       'missing_termination',
+      'termination_order_unknown',
       'connection_lost',
       'timestamp_zero',
-      'player_stuck_loading',
+      'player_loading_exceeds_running',
       'repeated_start',
       'long_loading',
-      'timer_left_on_exit',
-      'timer_never_finished',
+      'last_timer_value_positive',
+      'timer_zero_not_recorded',
       'focus_lost_long',
-      'unit_progress_incomplete',
-      'progress_incomplete',
+      'navigation_not_recorded',
+      'last_progress_some_or_none',
       'debug_command',
       'session_span_long',
       'orphan_logs'
     ];
     const groups: Record<string, LogAnomalyCode[]> = {
+      timer_left_on_exit: ['last_timer_value_positive'],
+      timer_never_finished: ['timer_zero_not_recorded'],
+      progress_incomplete: ['last_progress_some_or_none'],
+      player_stuck_loading: ['player_loading_exceeds_running'],
+      unit_progress_incomplete: ['navigation_not_recorded'],
       any: allCodes,
       all: allCodes,
       critical: ['controller_error'],
-      warning: ['long_loading', 'unit_progress_incomplete', 'progress_incomplete'],
+      warning: ['long_loading'],
       info: [
-        'missing_termination', 'connection_lost', 'player_stuck_loading', 'repeated_start',
-        'timer_left_on_exit', 'timer_never_finished', 'focus_lost_long',
-        'timestamp_zero', 'debug_command', 'session_span_long', 'orphan_logs'
+        'missing_termination', 'termination_order_unknown', 'connection_lost', 'player_loading_exceeds_running', 'repeated_start',
+        'last_timer_value_positive', 'timer_zero_not_recorded', 'focus_lost_long',
+        'last_progress_some_or_none', 'navigation_not_recorded', 'timestamp_zero', 'debug_command', 'session_span_long', 'orphan_logs'
       ],
       technical: [
         'controller_error',
         'connection_lost',
         'timestamp_zero',
-        'player_stuck_loading',
+        'player_loading_exceeds_running',
         'long_loading'
       ],
       incomplete: [
         'missing_termination',
-        'unit_progress_incomplete',
-        'progress_incomplete',
-        'timer_left_on_exit',
-        'timer_never_finished',
+        'termination_order_unknown',
+        'navigation_not_recorded',
+        'last_progress_some_or_none',
+        'last_timer_value_positive',
+        'timer_zero_not_recorded',
         'orphan_logs'
       ],
       connection: ['connection_lost'],
       connection_lost: ['connection_lost'],
-      timer: ['timer_left_on_exit', 'timer_never_finished'],
+      timer: ['last_timer_value_positive', 'timer_zero_not_recorded'],
       focus: ['focus_lost_long'],
       debug: ['debug_command'],
       reloads: ['repeated_start'],
@@ -207,10 +218,9 @@ export class TestResultsAnomaliesService {
             AND bl.parameter = 'ERROR'
         )`;
       case 'missing_termination':
-        return `(SELECT bl.parameter FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id" AND bl.key = 'CONTROLLER' AND bl.ts IS NOT NULL
-            AND bl.parameter IN ('LOADING', 'RUNNING', 'TERMINATED', 'TERMINATED_PAUSED')
-          ORDER BY bl.ts DESC NULLS LAST, bl.id DESC LIMIT 1) IN ('LOADING', 'RUNNING')`;
+        return `${controllerEndStatusSql('"bookletEntity"."id"')} = 'missing'`;
+      case 'termination_order_unknown':
+        return `${controllerEndStatusSql('"bookletEntity"."id"')} = 'unordered'`;
       case 'connection_lost':
         return `EXISTS (
           SELECT 1 FROM bookletlog bl
@@ -240,7 +250,7 @@ export class TestResultsAnomaliesService {
           params: unitVisibility.params
         };
       }
-      case 'player_stuck_loading': {
+      case 'player_loading_exceeds_running': {
         const unitVisibility = this.buildLogAnomalyUnitVisibilitySql(
           'u.name',
           exclusions,
@@ -272,22 +282,12 @@ export class TestResultsAnomaliesService {
       case 'long_loading':
         return `EXISTS (SELECT 1 FROM session s WHERE s.bookletid = "bookletEntity"."id"
           AND s.loadcompletems >= ${longLoadingThreshold})`;
-      case 'timer_left_on_exit':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'TESTLETS_TIMELEFT'
-            AND bl.id = (
-              SELECT bl_last.id
-              FROM bookletlog bl_last
-              WHERE bl_last.bookletid = "bookletEntity"."id"
-                AND bl_last.key = 'TESTLETS_TIMELEFT'
-              ORDER BY bl_last.ts DESC NULLS LAST, bl_last.id DESC
-              LIMIT 1
-            )
-            AND COALESCE(bl.parameter, '') ~ ':[[:space:]]*(0\\.[0-9]*[1-9]|[1-9][0-9]*(\\.[0-9]+)?)'
-        )`;
-      case 'timer_never_finished':
+      case 'last_timer_value_positive':
+        return allLastValuesMatchSql(
+          'bookletlog WHERE bookletid = "bookletEntity"."id" AND key = \'TESTLETS_TIMELEFT\'',
+          'COALESCE(parameter, \'\') ~ \':[[:space:]]*(0\\.[0-9]*[1-9]|[1-9][0-9]*(\\.[0-9]+)?)\''
+        );
+      case 'timer_zero_not_recorded':
         return `EXISTS (
           SELECT 1 FROM bookletlog bl
           WHERE bl.bookletid = "bookletEntity"."id"
@@ -298,28 +298,12 @@ export class TestResultsAnomaliesService {
           SELECT 1 FROM bookletlog bl_zero
           WHERE bl_zero.bookletid = "bookletEntity"."id"
             AND bl_zero.key = 'TESTLETS_TIMELEFT'
-            AND COALESCE(bl_zero.parameter, '') ~ ':[[:space:]]*0(\\.0+)?([,}])'
+            AND COALESCE(bl_zero.parameter, '') ~ ':[[:space:]]*0(\\.0+)?[[:space:]]*([,}])'
         )`;
       case 'focus_lost_long':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog lost
-          JOIN LATERAL (
-            SELECT event.key, event.ts FROM bookletlog event
-            WHERE event.bookletid = lost.bookletid AND (event.ts, event.id) > (lost.ts, lost.id)
-              AND ((event.key = 'FOCUS' AND event.parameter = 'HAS')
-                OR (event.key = 'CONTROLLER' AND event.parameter IN ('LOADING', 'TERMINATED', 'TERMINATED_PAUSED')))
-            ORDER BY event.ts, event.id LIMIT 1
-          ) next_event ON next_event.key = 'FOCUS'
-          WHERE lost.bookletid = "bookletEntity"."id" AND lost.key = 'FOCUS' AND lost.parameter = 'HAS_NOT'
-            AND lost.ts > 0 AND next_event.ts - lost.ts >= ${focusLostThreshold}
-        )`;
-      case 'unit_progress_incomplete': {
-        const availableUnitVisibility =
-          this.buildLogAnomalyUnitVisibilitySql(
-            'u2.name',
-            exclusions,
-            `${parameterPrefix}UnitProgressAvailable`
-          );
+        return focusIntervalSql('"bookletEntity"."id"', focusLostThreshold);
+      case 'navigation_not_recorded': {
+        const coveredUnits = this.buildLogAnomalyUnitVisibilitySql('u.name', exclusions, `${parameterPrefix}Coverage`);
         const missingUnitVisibility =
           this.buildLogAnomalyUnitVisibilitySql(
             'u3.name',
@@ -327,12 +311,7 @@ export class TestResultsAnomaliesService {
             `${parameterPrefix}UnitProgressMissing`
           );
         return {
-          sql: `EXISTS (
-          SELECT 1 FROM unit u2
-          WHERE u2.bookletid = "bookletEntity"."id"
-            AND NULLIF(u2.name, '') IS NOT NULL
-            AND ${availableUnitVisibility.sql}
-        )
+          sql: `${hasBookletLogsSql('"bookletEntity"."id"', coveredUnits.sql)}
         AND EXISTS (
           SELECT 1 FROM unit u3
           WHERE u3.bookletid = "bookletEntity"."id"
@@ -346,12 +325,12 @@ export class TestResultsAnomaliesService {
             )
         )`,
           params: {
-            ...availableUnitVisibility.params,
+            ...coveredUnits.params,
             ...missingUnitVisibility.params
           }
         };
       }
-      case 'progress_incomplete': {
+      case 'last_progress_some_or_none': {
         const unitVisibility = this.buildLogAnomalyUnitVisibilitySql(
           'u.name',
           exclusions,
@@ -364,15 +343,7 @@ export class TestResultsAnomaliesService {
           WHERE u.bookletid = "bookletEntity"."id"
             AND ${unitVisibility.sql}
             AND ul.key IN ('PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS')
-            AND ul.id = (
-              SELECT ul_last.id
-              FROM unitlog ul_last
-              WHERE ul_last.unitid = ul.unitid
-                AND ul_last.key = ul.key
-              ORDER BY ul_last.ts DESC NULLS LAST, ul_last.id DESC
-              LIMIT 1
-            )
-            AND COALESCE(ul.parameter, '') <> 'complete'
+            AND ${allLastValuesMatchSql('unitlog WHERE unitid = ul.unitid AND key = ul.key', "COALESCE(parameter, '') IN ('none', 'some')")}
         )`,
           params: unitVisibility.params
         };
@@ -554,24 +525,12 @@ export class TestResultsAnomaliesService {
     logs: BookletLog[], controllerLogs: BookletLog[]
   ): void {
     const errors = controllerLogs.filter(log => log.parameter === 'ERROR');
-    const lastError = errors[errors.length - 1];
-    if (lastError) {
-      const errorIndex = logs.indexOf(lastError);
-      const before = logs.slice(0, errorIndex);
-      const navigation = before.filter(log => log.key === 'CURRENT_UNIT_ID' ||
-        (log.key === 'CONTROLLER' && ['LOADING', 'TERMINATED', 'TERMINATED_PAUSED'].includes(String(log.parameter)))).pop();
-      const unit = navigation?.key === 'CURRENT_UNIT_ID' ? navigation.parameter : undefined;
-      const next = logs.slice(errorIndex + 1).find(log => log.key === 'CONTROLLER' || log.key === 'CURRENT_UNIT_ID');
-      const context = [
-        `CONTROLLER : ERROR bei ${lastError.ts || 'unbekannter Zeit'}`,
-        unit ? `Letzte protokollierte Aufgabe: ${unit}` : 'Keine vorherige Aufgabenzuordnung im Lauf',
-        next ? `Danach: ${next.key} = ${next.parameter}` : 'Keine weitere Controller- oder Navigationsmeldung'
-      ];
+    if (errors.length) {
       this.addLogAnomaly(result, bookletId, {
         code: 'controller_error',
         severity: 'critical',
         label: 'Controller-Fehler',
-        evidence: context.join(' · '),
+        evidence: controllerErrorEvidence(logs, errors),
         count: errors.length
       });
     }
@@ -583,22 +542,16 @@ export class TestResultsAnomaliesService {
   ): void {
     const nonZeroTimerPattern =
       /:\s*(?:0\.[0-9]*[1-9]|[1-9][0-9]*(?:\.[0-9]+)?)/;
-    const zeroTimerPattern = /:\s*0(?:\.0+)?(?=[,}])/;
+    const zeroTimerPattern = /:\s*0(?:\.0+)?(?=\s*[,}])/;
 
     const timerLogs = logs.filter(log => log.key === 'TESTLETS_TIMELEFT');
-    const lastTimer = [...timerLogs].sort((a, b) => {
-      const tsDelta = Number(b.ts || 0) - Number(a.ts || 0);
-      return tsDelta || (Number(b.id || 0) - Number(a.id || 0));
-    })[0];
-    if (
-      lastTimer &&
-      nonZeroTimerPattern.test(String(lastTimer.parameter || ''))
-    ) {
+    const lastValues = possibleLastValues(timerLogs);
+    if (lastValues.length && lastValues.every(value => nonZeroTimerPattern.test(value))) {
       this.addLogAnomaly(result, bookletId, {
-        code: 'timer_left_on_exit',
+        code: 'last_timer_value_positive',
         severity: 'info',
         label: 'Letzter Timerstand positiv',
-        evidence: `Letzter Timerstatus: ${lastTimer.parameter}`,
+        evidence: 'Jeder zeitlich als letzter infrage kommende Timerstand enthält einen positiven Wert.',
         count: 1
       });
     }
@@ -608,7 +561,7 @@ export class TestResultsAnomaliesService {
       !timerLogs.some(log => zeroTimerPattern.test(String(log.parameter || '')))
     ) {
       this.addLogAnomaly(result, bookletId, {
-        code: 'timer_never_finished',
+        code: 'timer_zero_not_recorded',
         severity: 'info',
         label: 'Kein Timerstand null protokolliert',
         evidence: 'Timer wurde gesetzt, aber kein 0-Status gefunden.',
@@ -621,34 +574,13 @@ export class TestResultsAnomaliesService {
     result: Map<number, LogAnomalySummary[]>, bookletId: number,
     logs: BookletLog[], thresholds: LogAnomalyThresholds
   ): void {
-    const focusLogs = logs.filter(log => this.toLogTimestamp(log.ts) !== null && (log.key === 'FOCUS' ||
-      (log.key === 'CONTROLLER' && ['LOADING', 'TERMINATED', 'TERMINATED_PAUSED'].includes(String(log.parameter)))));
-    let currentFocusLost: BookletLog | null = null;
-    let maxFocusLostMs = 0;
-    for (const log of focusLogs) {
-      if (log.key === 'CONTROLLER') {
-        currentFocusLost = null;
-        continue;
-      }
-      if (log.parameter === 'HAS_NOT' && currentFocusLost === null) {
-        currentFocusLost = log;
-        continue;
-      }
-      if (log.parameter === 'HAS' && currentFocusLost !== null) {
-        const startTs = this.toLogTimestamp(currentFocusLost.ts);
-        const endTs = this.toLogTimestamp(log.ts);
-        if (startTs !== null && endTs !== null && endTs >= startTs) {
-          maxFocusLostMs = Math.max(maxFocusLostMs, endTs - startTs);
-        }
-        currentFocusLost = null;
-      }
-    }
+    const maxFocusLostMs = longestFocusInterval(logs);
     if (maxFocusLostMs >= thresholds.focusLostThresholdMs) {
       this.addLogAnomaly(result, bookletId, {
         code: 'focus_lost_long',
         severity: 'info',
-        label: 'Langer Fokusverlust',
-        evidence: `Längste Fokus-Abwesenheit ${this.formatDurationForEvidence(maxFocusLostMs)}`,
+        label: 'Langes Intervall zwischen Fokusmeldungen',
+        evidence: `Längstes protokolliertes Intervall von HAS_NOT bis HAS: ${this.formatDurationForEvidence(maxFocusLostMs)}`,
         count: 1
       });
     }
@@ -670,9 +602,9 @@ export class TestResultsAnomaliesService {
     const missingUnitAliases = unitAliases.filter(alias => !visitedUnitAliases.has(alias));
     if (unitAliases.length > 0 && missingUnitAliases.length > 0) {
       this.addLogAnomaly(result, bookletId, {
-        code: 'unit_progress_incomplete',
-        severity: 'warning',
-        label: 'Aufgaben ohne Besuchseintrag',
+        code: 'navigation_not_recorded',
+        severity: 'info',
+        label: 'Navigationsmeldung fehlt',
         evidence: `${missingUnitAliases.length} von ${unitAliases.length} Unit-Aliasen ohne CURRENT_UNIT_ID`,
         count: missingUnitAliases.length
       });
@@ -683,14 +615,8 @@ export class TestResultsAnomaliesService {
     bookletUnits.forEach(unit => {
       const logsForUnit = unitLogsByUnit.get(unit.id) || [];
       ['PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS'].forEach(key => {
-        const progressLogs = logsForUnit
-          .filter(log => log.key === key)
-          .sort((a, b) => {
-            const tsDelta = Number(b.ts || 0) - Number(a.ts || 0);
-            return tsDelta || (Number(b.id || 0) - Number(a.id || 0));
-          });
-        const lastProgress = progressLogs[0];
-        if (lastProgress && lastProgress.parameter !== 'complete') {
+        const lastValues = possibleLastValues(logsForUnit.filter(log => log.key === key));
+        if (lastValues.length && lastValues.every(value => ['none', 'some'].includes(value))) {
           incompleteUnitProgressCount += 1;
         }
       });
@@ -707,16 +633,16 @@ export class TestResultsAnomaliesService {
     });
     if (incompleteUnitProgressCount > 0) {
       this.addLogAnomaly(result, bookletId, {
-        code: 'progress_incomplete',
-        severity: 'warning',
-        label: 'Progress unvollständig',
-        evidence: `${incompleteUnitProgressCount} finale Unit-Progress-Werte nicht complete`,
+        code: 'last_progress_some_or_none',
+        severity: 'info',
+        label: 'Fortschritt als some oder none gemeldet',
+        evidence: `${incompleteUnitProgressCount} Fortschrittsmeldungen je Aufgabe und Fortschrittsart zuletzt mit some oder none`,
         count: incompleteUnitProgressCount
       });
     }
     if (playerLoadingUnits.length) {
       this.addLogAnomaly(result, bookletId, {
-        code: 'player_stuck_loading',
+        code: 'player_loading_exceeds_running',
         severity: 'info',
         label: 'Mehr Lade- als Bereitschaftsmeldungen',
         evidence: `Mehr PLAYER=LOADING als PLAYER=RUNNING: ${playerLoadingUnits.join(', ')}`,
@@ -888,12 +814,12 @@ export class TestResultsAnomaliesService {
       const logs = logsByBooklet.get(bookletId) || [];
       const bookletSessions = sessionsByBooklet.get(bookletId) || [];
       const bookletUnits = unitsByBooklet.get(bookletId) || [];
-      if (logs.length || bookletSessions.length || bookletUnits.some(unit => unitLogsByUnit.has(unit.id))) {
-        recordLogCoverage?.(bookletId);
-      }
+      if (!logs.length && !bookletSessions.length && !bookletUnits.some(unit => unitLogsByUnit.has(unit.id))) return;
+      // Presence in the map distinguishes covered booklets with zero rule matches from missing logs.
+      result.set(bookletId, []);
+      recordLogCoverage?.(bookletId);
       const controllerLogs = logs.filter(log => log.key === 'CONTROLLER');
       const startedLogs = controllerLogs.filter(log => ['LOADING', 'RUNNING'].includes(String(log.parameter || '')));
-      const lastBoundary = controllerLogs.filter(log => log.ts != null && ['LOADING', 'RUNNING', 'TERMINATED', 'TERMINATED_PAUSED'].includes(String(log.parameter))).pop();
       const allTimestamps = [
         ...logs.map(log => this.toLogTimestamp(log.ts)),
         ...bookletSessions.map(session => this.toLogTimestamp(session.ts))
@@ -901,15 +827,8 @@ export class TestResultsAnomaliesService {
 
       this.addControllerError(result, bookletId, logs, controllerLogs);
 
-      if (lastBoundary && ['LOADING', 'RUNNING'].includes(String(lastBoundary.parameter))) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'missing_termination',
-          severity: 'info',
-          label: 'Endereignis fehlt',
-          evidence: 'Nach dem letzten protokollierten Start fehlt ein Endereignis.',
-          count: 1
-        });
-      }
+      const endAnomaly = controllerEndAnomaly(controllerLogs);
+      if (endAnomaly) this.addLogAnomaly(result, bookletId, endAnomaly);
 
       const connectionLostCount = logs.filter(
         log => log.key === 'CONNECTION' && log.parameter === 'LOST'

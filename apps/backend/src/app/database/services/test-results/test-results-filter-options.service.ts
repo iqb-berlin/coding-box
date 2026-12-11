@@ -1,7 +1,7 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
-import { bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
+import { bookletVisitStatus, navigationStatusLabels, visitExclusionParameters } from './booklet-visit-status';
 import type { ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
 import { controllerRunDurations, durationCategory } from './controller-run-duration';
 import { Booklet } from '../../entities/booklet.entity';
@@ -195,11 +195,8 @@ export class TestResultsFilterOptionsService {
 
     const processingDurationsOut = mapVals(processingDurationRows);
 
-    const unitProgressesOut = Array.from(
-      new Set(mapVals(unitProgressRows).map(v => v.toLowerCase()))
-    )
-      .filter(v => v === 'complete' || v === 'incomplete')
-      .map(v => (v === 'complete' ? 'Vollständig' : 'Unvollständig'));
+    const visitOptions = new Map<string, string>(Object.entries(navigationStatusLabels));
+    const unitProgressesOut = mapVals(unitProgressRows).flatMap(value => visitOptions.get(value.toLowerCase()) || []);
 
     return {
       codes: mapVals(codeRows),

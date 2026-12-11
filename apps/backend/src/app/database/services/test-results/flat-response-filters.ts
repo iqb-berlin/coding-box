@@ -1,5 +1,5 @@
 import { SelectQueryBuilder } from 'typeorm';
-import { bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
+import { bookletVisitStatus, normalizeNavigationStatus, visitExclusionParameters } from './booklet-visit-status';
 import type { ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
 import { controllerRunDurations, durationCategory } from './controller-run-duration';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -61,12 +61,7 @@ export function normalizeFlatResponseFilters(options: Omit<FlatResponseOptions, 
     processingDurationMinMs: parseMmSsToMs(options.processingDurationMin),
     processingDurationMaxMs: parseMmSsToMs(options.processingDurationMax),
     processingDurations: parseCsv(options.processingDurations),
-    unitProgress: parseCsv(options.unitProgress).map(value => {
-      const normalized = value.toLowerCase();
-      if (normalized === 'vollständig') return 'complete';
-      if (normalized === 'unvollständig') return 'incomplete';
-      return normalized;
-    }).filter(value => value === 'complete' || value === 'incomplete'),
+    unitProgress: parseCsv(options.unitProgress).map(normalizeNavigationStatus).filter(Boolean),
     sessionBrowsers: parseCsv(options.sessionBrowsers),
     sessionOs: parseCsv(options.sessionOs),
     sessionScreens: parseCsv(options.sessionScreens),

@@ -16,7 +16,8 @@ export function controllerRunDurations(bookletId: string): string {
   )
   SELECT CASE WHEN NOT BOOL_OR(unknown_order OR at_timestamp > 1)
     AND NOT BOOL_OR(parameter IS NULL OR parameter NOT IN ('LOADING', 'RUNNING', 'PAUSED', 'TERMINATED', 'TERMINATED_PAUSED')
-      OR (parameter = 'PAUSED' AND previous IS DISTINCT FROM 'RUNNING'))
+      OR (parameter = 'PAUSED' AND COALESCE(previous, '') NOT IN ('LOADING', 'RUNNING')))
+    AND COUNT(*) FILTER (WHERE parameter = 'RUNNING' AND previous = 'RUNNING') = 0
     AND COUNT(*) FILTER (WHERE parameter = 'RUNNING') > 0
     AND COUNT(*) FILTER (WHERE parameter = 'RUNNING'
       AND (previous IS NULL OR previous <> 'PAUSED')) <= 1
