@@ -3,6 +3,7 @@ import { HttpService } from '@nestjs/axios';
 import { ConfigService } from '@nestjs/config';
 import { firstValueFrom } from 'rxjs';
 import { createHash, randomBytes } from 'crypto';
+import type { AccountAction, AccountActionResult } from '../../../../../../api-dto/account-action';
 import { CacheService } from '../../cache/cache.service';
 import { AuthFailureException } from '../auth-failure.exception';
 import { AuthErrorCode } from '../../../../../../api-dto/auth-error-dto';
@@ -25,6 +26,13 @@ export interface OidcTokenResponse {
   refresh_token?: string;
   scope?: string;
   id_token?: string;
+}
+
+export type LoginExchange = OidcTokenResponse & { accountActionResult?: AccountActionResult };
+interface PkceSession {
+  codeVerifier: string;
+  browserChallenge: string;
+  accountAction?: AccountAction;
 }
 
 export interface OidcUserInfo {
@@ -79,7 +87,7 @@ export class OidcAuthService {
    * @param redirectUri - Callback URL after authentication
    * @returns Authorization URL
    */
-  getAuthorizationUrl(state: string, redirectUri: string, codeChallenge?: string): string {
+  getAuthorizationUrl(state: string, redirectUri: string, codeChallenge?: string, accountAction?: AccountAction): string {
     if (!isHttpEndpoint(this.oidcConfiguration.authorization_endpoint) || !this.oAuth2ClientId?.trim()) {
       throw new AuthFailureException('configuration-error');
     }
@@ -92,6 +100,7 @@ export class OidcAuthService {
       scope: 'openid profile email'
     });
 
+    if (accountAction) params.set('kc_action', accountAction);
     if (codeChallenge) {
       params.set('code_challenge', codeChallenge);
       params.set('code_challenge_method', 'S256');
@@ -323,28 +332,26 @@ export class OidcAuthService {
   async storePkceVerifier(
     state: string,
     codeVerifier: string,
-    browserChallenge: string
+    browserChallenge: string,
+    accountAction?: AccountAction
   ): Promise<boolean> {
     return this.cacheService.set(
       this.pkceCacheKey(state),
-      { codeVerifier, browserChallenge },
+      { codeVerifier, browserChallenge, accountAction },
       this.pkceTtlSeconds
     );
   }
 
   async consumePkceVerifier(
     state: string
-  ): Promise<{ codeVerifier: string; browserChallenge: string } | null> {
-    return this.cacheService.getAndDelete<{
-      codeVerifier: string;
-      browserChallenge: string;
-    }>(
+  ): Promise<PkceSession | null> {
+    return this.cacheService.getAndDelete<PkceSession>(
       this.pkceCacheKey(state)
     );
   }
 
   async storeTokenExchange(
-    tokenResponse: OidcTokenResponse,
+    tokenResponse: LoginExchange,
     browserChallenge: string
   ): Promise<string | null> {
     const code = randomBytes(32).toString('base64url');
@@ -360,7 +367,7 @@ export class OidcAuthService {
   async consumeTokenExchange(
     code: string,
     browserVerifier: string
-  ): Promise<OidcTokenResponse | null> {
+  ): Promise<LoginExchange | null> {
     if (
       !code ||
       typeof code !== 'string' ||
@@ -375,7 +382,7 @@ export class OidcAuthService {
       .update(browserVerifier)
       .digest('base64url');
     const cached = await this.cacheService.getAndDeleteIfFieldMatches<{
-      tokenResponse: OidcTokenResponse;
+      tokenResponse: LoginExchange;
       browserChallenge: string;
     }>(cacheKey, 'browserChallenge', browserChallenge);
     return cached?.tokenResponse ?? null;

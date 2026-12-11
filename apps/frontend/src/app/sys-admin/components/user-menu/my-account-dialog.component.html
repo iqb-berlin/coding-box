@@ -1,0 +1,27 @@
+<h2 mat-dialog-title>{{ 'home.editMyData' | translate }}</h2>
+<mat-dialog-content>
+  <dl>
+    <dt>{{ 'home.user-name' | translate }}</dt><dd>{{ profile().username }}</dd>
+    <dt>{{ 'home.firstName' | translate }}</dt><dd>{{ profile().firstName || '—' }}</dd>
+    <dt>{{ 'home.lastName' | translate }}</dt><dd>{{ profile().lastName || '—' }}</dd>
+    <dt>{{ 'home.email' | translate }}</dt><dd>{{ profile().email || '—' }}</dd>
+  </dl>
+  <button mat-stroked-button (click)="auth.startAccountAction('UPDATE_PROFILE')">
+    {{ 'ui-text.my-account.edit-profile' | translate }}
+  </button>
+  <h3>{{ 'ui-text.my-account.security' | translate }}</h3>
+  <div class="security-actions">
+    <button mat-stroked-button (click)="auth.startAccountAction('UPDATE_PASSWORD')">
+      {{ 'home.changePassword' | translate }}
+    </button>
+    <button mat-stroked-button (click)="auth.startAccountAction('CONFIGURE_TOTP')">
+      {{ 'ui-text.my-account.configure-otp' | translate }}
+    </button>
+    <a [href]="auth.accountConsoleUrl" target="_blank" rel="noopener">
+      {{ 'ui-text.my-account.more-settings' | translate }}
+    </a>
+  </div>
+</mat-dialog-content>
+<mat-dialog-actions align="end">
+  <button mat-button mat-dialog-close>{{ 'deferred-view.close' | translate }}</button>
+</mat-dialog-actions>
