@@ -1186,7 +1186,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       this.pendingAutomaticManualTabLoad = null;
       if (!enabled) return;
       if (!initial || pendingTab) this.loadManualTabData(pendingTab ?? this.activeManualTab);
-      else if (this.activeManualTab !== 'planning') this.loadCodingFreshness();
+      if (this.activeManualTab !== 'planning') this.loadCodingFreshness();
     });
   }
 

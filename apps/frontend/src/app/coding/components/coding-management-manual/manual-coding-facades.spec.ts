@@ -5,6 +5,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService } from '@ngx-translate/core';
 import { BehaviorSubject, of, Subject } from 'rxjs';
 import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
+import type { CodingFreshnessSummaryDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { ResponseAnalysisDto } from '../../../../../../../api-dto/coding/response-analysis.dto';
 import { AppService } from '../../../core/services/app.service';
 import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
@@ -64,6 +65,7 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
   let host: ManualFacadeHost;
   let app: { selectedWorkspaceId: number; selectedWorkspaceId$: BehaviorSubject<number> };
   let api: {
+    getCodingFreshness: jest.Mock;
     getVariableCoverageOverview: jest.Mock; getResponseAnalysis: jest.Mock; saveAggregationSettings: jest.Mock;
     setResponseAnalysisGuardRunning: jest.Mock; trackResponseAnalysisGuardUntilComplete: jest.Mock;
     saveManualCodingPlanningSnapshot: jest.Mock; beginManualCodingPlanningSnapshot?: jest.Mock;
@@ -74,6 +76,7 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
   beforeEach(() => {
     app = { selectedWorkspaceId: 5, selectedWorkspaceId$: new BehaviorSubject(5) };
     api = {
+      getCodingFreshness: jest.fn(),
       getVariableCoverageOverview: jest.fn(),
       getResponseAnalysis: jest.fn(),
       saveAggregationSettings: jest.fn(),
@@ -159,6 +162,42 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
     host.analysis.loadForPlanningIfNeeded(state === 'outdated');
     host.analysis.loadForPlanningIfNeeded(state === 'outdated');
     expect(api.getResponseAnalysis).toHaveBeenCalledTimes(expected ? 1 : 0);
+  });
+
+  it('throttles freshness within a workspace and saves only the new workspace summary after switching', () => {
+    const first: CodingFreshnessSummaryDto = {
+      workspaceId: 5,
+      currentRevision: 10,
+      items: [{
+        version: 'v2',
+        state: 'MANUAL_REVIEW_REQUIRED',
+        unitCount: 17,
+        affectedResponseCount: 901
+      }]
+    };
+    const second: CodingFreshnessSummaryDto = { workspaceId: 6, currentRevision: 1, items: [] };
+    const pending = new Subject<CodingFreshnessSummaryDto>();
+    api.getCodingFreshness.mockReturnValueOnce(of(first)).mockReturnValueOnce(pending);
+    api.beginManualCodingPlanningSnapshot = jest.fn(() => 1);
+
+    host.statistics.loadCodingFreshness();
+    host.statistics.loadCodingFreshness();
+    expect(api.getCodingFreshness.mock.calls).toEqual([[5]]);
+    expect(host.statistics.codingFreshnessSummary()).toEqual(first);
+
+    changeWorkspace(6);
+    expect(host.statistics.codingFreshnessSummary()).toBeNull();
+    host.planning.beginPlanningDataRefresh();
+    host.statistics.loadCodingFreshness();
+    expect(api.getCodingFreshness.mock.calls).toEqual([[5], [6]]);
+    host.planning.trySavePlanningDataBundleSnapshot();
+    expect(api.saveManualCodingPlanningSnapshot).not.toHaveBeenCalled();
+
+    pending.next(second);
+    pending.complete();
+    expect(api.saveManualCodingPlanningSnapshot).toHaveBeenCalledWith(
+      6, expect.objectContaining({ codingFreshnessSummary: second }), 1
+    );
   });
 
   it('renders a delayed statistic and cancels its superseded request', async () => {
