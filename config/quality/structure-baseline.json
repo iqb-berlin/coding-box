@@ -171,7 +171,7 @@
       "file": {},
       "functions": {
         "class WorkspaceTestResultsResponseController#1/method searchResponses#1": {
-          "max-lines-per-function": 125
+          "max-lines-per-function": 121
         }
       }
     },
@@ -888,7 +888,7 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
       "file": {
-        "max-lines": 1238
+        "max-lines": 1220
       },
       "functions": {
         "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
@@ -902,7 +902,7 @@
           "max-lines-per-function": 103
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalySql#1": {
-          "max-lines-per-function": 267
+          "max-lines-per-function": 249
         }
       }
     },
@@ -991,7 +991,7 @@
       "file": {},
       "functions": {
         "class TestResultsSearchService#1/method searchResponses#1": {
-          "max-lines-per-function": 203
+          "max-lines-per-function": 193
         },
         "class TestResultsSearchService#1/method searchResponses#1/function buildQuery#1": {
           "complexity": 28,
@@ -1328,7 +1328,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1409
+        "max-lines": 1397
       },
       "functions": {
         "class CodingManagementComponent#1/method fetchResponsesByStatus#1/function next#1/anonymous:9e93dd2ca83edb03#1": {
@@ -1363,7 +1363,7 @@
     },
     "apps/frontend/src/app/coding/services/coding-management.service.ts": {
       "file": {
-        "max-lines": 820
+        "max-lines": 814
       },
       "functions": {
         "class CodingManagementService#1/method statisticsDiffer#1": {
@@ -1419,7 +1419,7 @@
       "functions": {
         "class ResponseService#1/method searchResponses#1": {
           "complexity": 21,
-          "max-lines-per-function": 115
+          "max-lines-per-function": 113
         }
       }
     },

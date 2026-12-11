@@ -161,6 +161,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     'actions'
   ];
 
+  protected readonly filterFailed = signal(false);
   protected readonly isLoading = signal(false);
   protected readonly isLoadingStatistics = signal(false);
   protected readonly isLoadingReview = signal(false);
@@ -426,13 +427,8 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
 
   private selectStatisticsVersion(version: 'v1' | 'v2' | 'v3'): void {
     this.selectedStatisticsVersion.set(version);
-    this.filterParams.set({
-      ...this.filterParams(),
-      version
-    });
-    this.data = [];
-    this.currentStatusFilter.set(null);
-    this.totalRecords.set(0);
+    this.filterParams.update(filters => ({ ...filters, version }));
+    this.resetResponseTable();
     this.referenceStatistics.set(null);
     this.referenceVersion.set(null);
   }
@@ -761,14 +757,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       version: this.selectedStatisticsVersion()
     }));
 
-    if (!this.hasActiveFilters(this.filterParams())) {
-      this.data = [];
-      this.totalRecords.set(0);
-      this.currentStatusFilter.set(null);
-      this.pageIndex.set(0);
-      return;
-    }
-
     this.currentStatusFilter.set(null);
     this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
@@ -776,6 +764,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
 
   onClearFilters(): void {
     this.filterParams.set(this.createDefaultFilterParams(this.selectedStatisticsVersion()));
+    this.resetResponseTable();
+  }
+
+  private resetResponseTable(): void {
+    this.startResponseTableRequest();
+    this.isLoading.set(false);
     this.data = [];
     this.totalRecords.set(0);
     this.currentStatusFilter.set(null);
@@ -901,13 +895,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         this.sortBy() || undefined,
         this.sortDirection() || undefined
       )),
-      reduce(
-        (
-          responses: Success[],
-          response: { data: SearchResponseItem[]; total: number }
-        ) => responses.concat(this.mapSearchResponseItemsToSuccess(response.data)),
-        [] as Success[]
-      ),
+      reduce((responses: Success[], response) => responses.concat(response.data.map(codingResponseRow)), [] as Success[]),
       finalize(() => {
         this.isLoadingReview.set(false);
       }),
@@ -1203,6 +1191,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private startResponseTableRequest(): number {
+    this.filterFailed.set(false);
     this.responseTableRequestCancel$.next();
     this.responseTableRequestId += 1;
     return this.responseTableRequestId;
@@ -1281,7 +1270,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     });
   }
 
-  private fetchResponsesWithFilters(): void {
+  protected fetchResponsesWithFilters(): void {
     const requestId = this.startResponseTableRequest();
     this.isLoading.set(true);
 
@@ -1309,7 +1298,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (!this.isCurrentResponseTableRequest(requestId)) {
           return;
         }
-        this.data = this.mapSearchResponseItemsToSuccess(response.data);
+        this.data = response.data.map(codingResponseRow);
         this.totalRecords.set(response.total);
         this.isLoading.set(false);
 
@@ -1325,16 +1314,13 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (!this.isCurrentResponseTableRequest(requestId)) {
           return;
         }
+        this.data = [];
+        this.totalRecords.set(0);
         this.isLoading.set(false);
+        this.filterFailed.set(true);
       }
     });
   }
-
-  private mapSearchResponseItemsToSuccess(items: SearchResponseItem[]): Success[] {
-    return items.map(item => this.mapSearchResponseItemToSuccess(item));
-  }
-
-  private mapSearchResponseItemToSuccess(item: SearchResponseItem): Success { return codingResponseRow(item); }
 
   private isSupportedResponseSort(sortBy: string): sortBy is CodingResponseSortBy {
     return [

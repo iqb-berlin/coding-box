@@ -52,7 +52,7 @@ describe('Zoneless asynchronous coding dialogs', () => {
       body: { jobId: '', message: 'Use cached statistics' }
     });
     cy.intercept({ method: 'GET', pathname: '/api/admin/workspace/5/coding/statistics' }, {
-      delay: 300, body: { totalResponses: 1, statusCounts: { CODING_COMPLETE: 1 } }
+      delay: 300, body: { totalResponses: 1, statusCounts: { 5: 1 } }
     }).as('statistics');
     cy.get('coding-box-statistics-card .statistics-load-button').click();
     cy.wait('@statistics');
@@ -76,6 +76,29 @@ describe('Zoneless asynchronous coding dialogs', () => {
     cy.get('coding-box-statistics-card .loading-container').should('be.visible');
     cy.wait('@completedStatistics');
     cy.get('coding-box-statistics-card .statistics-card .statistic-value').first().invoke('text').should('match', /^\s*42\s*$/);
+  });
+
+  it('reports a failed status search without showing the empty result message', () => {
+    cy.intercept('GET', '**/api/workspace/5/settings/enable-regex-search', {
+      body: { value: '{"enabled":true}' }
+    }).as('regexSetting');
+    cy.intercept({ method: 'GET', pathname: '/api/admin/workspace/5/responses/search' }, {
+      statusCode: 400, body: { message: 'Search timed out' }
+    }).as('failedSearch');
+
+    openManagement();
+    cy.wait('@regexSetting');
+    loadStatistics();
+    cy.contains('coding-box-statistics-card .statistic-item', 'CODING_COMPLETE').click();
+    cy.wait('@failedSearch').its('request.query').should('include', { codedStatus: '5', regexSearch: 'true' });
+    cy.contains('.error-message', 'Search timed out').find('button.close-button').click();
+    cy.get('coding-box-coding-management [role="alert"]').should('contain.text', 'Fehler beim Filtern der Kodierdaten');
+    cy.contains('Noch keine Kodierdaten angezeigt').should('not.exist');
+    cy.intercept('GET', '**/responses/search*', { body: { data: [], total: 0 } }).as('retry');
+    cy.contains('coding-box-coding-management [role="alert"] button', 'Erneut versuchen').click({ scrollBehavior: 'center' });
+    cy.wait('@retry').its('request.query').should('include', { codedStatus: '5' });
+    cy.contains('Fehler beim Filtern der Kodierdaten').should('not.exist');
+    cy.contains('Keine Daten mit den angegebenen Filtern gefunden.').should('be.visible');
   });
 
   it('renders delayed distribution rows and updates the page without another interaction', () => {

@@ -285,8 +285,6 @@ export class ResponseService {
     }>(
       `${this.serverUrl}admin/workspace/${workspaceId}/responses/search`,
       { headers: this.authHeader, params }
-    ).pipe(
-      catchError(() => of({ data: [], total: 0 }))
     );
   }
 

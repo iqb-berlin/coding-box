@@ -1579,6 +1579,60 @@ describe('CodingManagementComponent', () => {
   });
 
   describe('Response Filters Integration', () => {
+    it('clears stale results and reports a failed search without claiming there were no matches', () => {
+      component.data = [{ id: 1 } as Success];
+      component.totalRecords.set(1);
+      (mockCodingManagementService.searchResponses as jest.Mock).mockReturnValueOnce(
+        throwError(() => new Error('Search timed out'))
+      );
+      (mockSnackBar.open as jest.Mock).mockClear();
+
+      component.onStatusClick('5');
+
+      expect(component.data).toEqual([]);
+      expect(component.totalRecords()).toBe(0);
+      fixture.detectChanges();
+      const alert = fixture.nativeElement.querySelector('.data-section [role="alert"]');
+      expect(alert).not.toBeNull();
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+      alert.querySelector('button').click();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.data-section [role="alert"]')).toBeNull();
+      expect(mockCodingManagementService.searchResponses).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['before', 'after'])('discards a filter error arriving %s a coding run change', timing => {
+      const firstRunSearch = new Subject<never>();
+      (mockCodingManagementService.searchResponses as jest.Mock).mockReturnValueOnce(firstRunSearch);
+      const alert = () => fixture.nativeElement.querySelector('.data-section [role="alert"]');
+      component.onStatusClick('5');
+
+      if (timing === 'before') {
+        firstRunSearch.error(new Error('V1 search failed'));
+        fixture.detectChanges();
+        expect(alert()).not.toBeNull();
+      }
+
+      component.onVersionChange('v2');
+      if (timing === 'after') {
+        expect(firstRunSearch.observed).toBe(false);
+        firstRunSearch.error(new Error('V1 search failed'));
+      }
+
+      fixture.detectChanges();
+      expect(alert()).toBeNull();
+      expect(fixture.nativeElement.querySelector('.data-section mat-spinner')).toBeNull();
+      expect(component.filterParams()).toMatchObject({ version: 'v2', codedStatus: '5' });
+    });
+
+    it('reports no matches after a successful empty search', () => {
+      component.onStatusClick('5');
+
+      expect(mockSnackBar.open).toHaveBeenCalledWith(
+        translateGerman('ui-text.coding-management.no-filter-matches'), 'Schließen', expect.anything()
+      );
+    });
+
     it('should handle filter change from filters component', () => {
       const filterParams = {
         unitName: 'test',

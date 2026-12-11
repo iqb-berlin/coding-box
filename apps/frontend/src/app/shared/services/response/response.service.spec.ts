@@ -77,6 +77,18 @@ describe('ResponseService', () => {
   });
 
   describe('searchResponses', () => {
+    it('propagates search failures instead of returning an empty page', () => {
+      const next = jest.fn();
+      const error = jest.fn();
+      service.searchResponses(mockWorkspaceId, { codedStatus: '5' }).subscribe({ next, error });
+
+      httpMock.expectOne(request => request.url.endsWith('/responses/search'))
+        .flush({ message: 'Search timed out' }, { status: 400, statusText: 'Bad Request' });
+
+      expect(next).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }));
+    });
+
     it('should build query params correctly', () => {
       const searchParams = {
         version: 'v1' as const,
