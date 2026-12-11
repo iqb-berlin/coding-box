@@ -186,6 +186,31 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses({ logAnomalies: 'debug' }, []);
   });
 
+  it('uses the earliest start and latest end on the same visible unit for log anomalies', async () => {
+    await db.query(`INSERT INTO "${schema}".unitlog (id, unitid, key, ts) VALUES
+      (71, 2, 'STARTED', 2100), (72, 2, 'ENDED', 4000), (73, 1, 'STARTED', 0),
+      (74, 3, 'ENDED', 8000), (75, 8, 'STARTED', 0), (76, 8, 'ENDED', 9000)`);
+    try {
+      await expectResponses({ logAnomalies: 'long_loading', longLoadingThresholdMs: 3000 }, [5]);
+      await expectResponses({ logAnomalies: 'long_loading', longLoadingThresholdMs: 3001 }, []);
+    } finally {
+      await db.query(`DELETE FROM "${schema}".unitlog WHERE id BETWEEN 71 AND 76`);
+    }
+  });
+
+  it('counts only player starts and runs on visible units when checking stuck players', async () => {
+    await db.query(`INSERT INTO "${schema}".unitlog (id, unitid, key, parameter) VALUES
+      (71, 2, 'PLAYER', 'LOADING'), (72, 2, 'PLAYER', 'RUNNING'), (73, 2, 'OTHER', 'LOADING'),
+      (74, 1, 'PLAYER', 'LOADING'), (75, 8, 'PLAYER', 'LOADING')`);
+    try {
+      await expectResponses({ logAnomalies: 'player_stuck_loading' }, [1, 2, 3, 4]);
+      await db.query(`DELETE FROM "${schema}".unitlog WHERE id = 74`);
+      await expectResponses({ logAnomalies: 'player_stuck_loading' }, []);
+    } finally {
+      await db.query(`DELETE FROM "${schema}".unitlog WHERE id BETWEEN 71 AND 75`);
+    }
+  });
+
   it('applies person, booklet and unit regexes before collecting log matches', async () => {
     const filters = {
       logAnomalies: 'connection_lost',
@@ -252,6 +277,56 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await expectResponses({ regexSearch: true, response: 'a'.repeat(256) }, []);
     } finally {
       await db.query(`DELETE FROM "${schema}".response WHERE id BETWEEN 41 AND 43`);
+    }
+  });
+
+  it('treats only anchored plain variable IDs as case-sensitive equality', async () => {
+    await db.query(`INSERT INTO "${schema}".response (id, unitid, variableid, status) VALUES
+      (51, 1, 'X_1', 3), (52, 1, 'XA1', 3), (53, 1, 'x_1', 3), (54, 1, E'X_1\\n', 3)`);
+    try {
+      await expectResponses({ regexSearch: true, response: '^X_1$' }, [51]);
+      const [rows, total] = await service.findFlatResponses(42, {
+        page: 1, limit: 50, regexSearch: true, response: '^X.1$'
+      });
+      expect(total).toBe(2);
+      expect(rows.map(row => row.responseId).sort((a, b) => a - b)).toEqual([51, 52]);
+      await expectResponses({ regexSearch: true, response: '^X[AB]1$' }, [52]);
+    } finally {
+      await db.query(`DELETE FROM "${schema}".response WHERE id BETWEEN 51 AND 54`);
+    }
+  });
+
+  it('pages full-value matches in either ID direction and retains totals outside the page', async () => {
+    const filters = { value: 'AnSwEr _', version: 'v2' as const };
+    const asc = await searchService.searchResponses(42, filters, { page: 2, limit: 1 });
+    expect(asc).toMatchObject({ total: 3, data: [{ responseId: 5 }] });
+    const desc = await searchService.searchResponses(42, filters, { limit: 1, sortDirection: 'desc' });
+    expect(desc).toMatchObject({ total: 3, data: [{ responseId: 6 }] });
+    await expect(searchService.searchResponses(42, filters, { page: 5, limit: 1 }))
+      .resolves.toEqual({ total: 3, data: [] });
+    await expect(searchService.searchResponses(42, { ...filters, value: 'absent' }))
+      .resolves.toEqual({ total: 0, data: [] });
+  });
+
+  it('keeps matches after character 2000 in the coding overview only', async () => {
+    await db.query(`INSERT INTO "${schema}".response (id, unitid, variableid, status, value) VALUES
+      (61, 1, 'ZZ1', 3, repeat('x', 2000) || 'Needle')`);
+    try {
+      await expect(searchService.searchResponses(42, { value: 'needle', version: 'v2' }, { limit: 1 }))
+        .resolves.toMatchObject({ total: 1, data: [{ responseId: 61 }] });
+      await expectResponses({ responseValue: 'needle' }, []);
+    } finally {
+      await db.query(`DELETE FROM "${schema}".response WHERE id = 61`);
+    }
+  });
+
+  it('matches numeric substrings only inside the displayed prefix', async () => {
+    await db.query(`INSERT INTO "${schema}".response (id, unitid, variableid, status, value) VALUES
+      (61, 1, 'ZZ1', 3, repeat('x', 1999) || '0'), (62, 1, 'ZZ2', 3, repeat('x', 2000) || '0')`);
+    try {
+      await expectResponses({ unit: 'UNIT_A', responseValue: '0' }, [61]);
+    } finally {
+      await db.query(`DELETE FROM "${schema}".response WHERE id IN (61,62)`);
     }
   });
 

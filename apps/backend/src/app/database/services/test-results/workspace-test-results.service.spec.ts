@@ -215,7 +215,7 @@ describe('WorkspaceTestResultsService', () => {
       createQueryRunner: jest.fn().mockReturnValue({
         connect: jest.fn().mockResolvedValue(undefined),
         startTransaction: jest.fn().mockResolvedValue(undefined),
-        query: jest.fn().mockResolvedValue([]),
+        query: jest.fn((sql: string) => Promise.resolve(sql.startsWith('WITH matches') ? [{ ids: [], total: '0' }] : [])),
         commitTransaction: jest.fn().mockResolvedValue(undefined),
         rollbackTransaction: jest.fn().mockResolvedValue(undefined),
         release: jest.fn().mockResolvedValue(undefined)
@@ -1116,21 +1116,22 @@ describe('WorkspaceTestResultsService', () => {
           ...filters
         });
 
-        expect(qb.getRawMany).toHaveBeenCalled();
         expect(dataSource.transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
         const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
-        expect(runner.query).not.toHaveBeenCalled();
+        expect(runner.query).not.toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
       }
     );
 
     it.each([
       { variableId: '  VAR_01  ', condition: 'strpos(response.variableid', timeout: false },
-      { variableId: '^VAR_01$', condition: 'response.variableid ~', timeout: true },
+      {
+        variableId: '^VAR_01$', condition: 'response.variableid =', timeout: true, operand: 'VAR_01'
+      },
       {
         variableId: 'VAR_01', unitName: '^UNIT', condition: 'strpos(response.variableid', timeout: true
       }
     ])('selects SQL and timeout together for $variableId (timeout: $timeout)', async ({
-      variableId, unitName, condition, timeout
+      variableId, unitName, condition, timeout, operand
     }) => {
       const qb = mockQueryBuilder();
       (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
@@ -1140,7 +1141,7 @@ describe('WorkspaceTestResultsService', () => {
         codedStatus: '5', regexSearch: true, variableId, unitName
       });
 
-      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining(condition), { variableIdRegex: variableId.trim() });
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining(condition), { variableIdRegex: operand ?? variableId.trim() });
       const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
       if (timeout) expect(runner.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
       else expect(runner.query).not.toHaveBeenCalled();
@@ -2665,9 +2666,7 @@ describe('WorkspaceTestResultsService', () => {
       expect(sql).toContain(
         "REGEXP_REPLACE(UPPER(u.name), '\\.XML$', '', 'i') NOT IN"
       );
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u2.name), '\\.XML$', '', 'i') NOT IN"
-      );
+      expect(sql).not.toContain('FROM unit u2');
       expect(sql).toContain(
         "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
       );
@@ -2678,7 +2677,6 @@ describe('WorkspaceTestResultsService', () => {
         logAnomaly0LongLoadingIgnoredUnits: ['IGNORED-UNIT'],
         logAnomaly0LongLoadingBooklet0: 'BOOKLET-A',
         logAnomaly0LongLoadingUnit0: 'TESTLET-UNIT',
-        logAnomaly1UnitProgressAvailableIgnoredUnits: ['IGNORED-UNIT'],
         logAnomaly1UnitProgressMissingIgnoredUnits: ['IGNORED-UNIT']
       });
     });

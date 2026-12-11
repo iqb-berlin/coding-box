@@ -39,6 +39,8 @@ import {
   EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS, ResponseSearchSortBy, ResponseSearchSortDirection
 } from './workspace-test-results.types';
 
+import { selectResponseValuePage } from './response-value-page';
+
 interface ResponseSearchFilters {
   value?: string;
   variableId?: string;
@@ -234,12 +236,6 @@ export class TestResultsSearchService {
     this.logger.log(`Searching for responses in workspace ${workspaceId}`);
 
     try {
-      this.logger.log(
-        `Searching for responses in workspace: ${workspaceId} with params: ${JSON.stringify(
-          searchParams
-        )} (page: ${page}, limit: ${limit})`
-      );
-
       const requestedResponseSource = searchParams.derivedOnly ? 'derived' : searchParams.responseSource || 'base';
       const responseSource = searchParams.geogebra && requestedResponseSource === 'all' ?
         'base' :
@@ -388,19 +384,12 @@ export class TestResultsSearchService {
 
       const query = await buildQuery();
       const boundIdScan = shouldBoundIdScan(version, searchParams, statusFilter, options.sortBy);
-      const readPage = async (queryRunner?: QueryRunner) => {
-        if (queryRunner) query.setQueryRunner(queryRunner);
-        const total = await this.countMatchingResponses(query, boundIdScan);
-        this.applyResponseSearchSorting(query, version, searchParams.geogebra === true, options.sortBy, options.sortDirection);
-        if (total === 0) return { total, entities: [], raw: [] };
-
-        query.offset((page - 1) * limit).limit(limit);
-        // Keep the computed alias distinct from the mapped status_v1 column in TypeORM.
-        query.addSelect(`(${getEffectiveCodingStatusExpression(version)})`, EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS);
-        return { total, ...await query.getRawAndEntities() };
-      };
-
-      const { total, entities, raw } = await this.readResponseSearchPage(readPage, hasRegexFilter, boundIdScan);
+      const idOrderedValue = Boolean(searchParams.value && !searchParams.geogebra && !options.sortBy);
+      const { total, entities, raw } = await this.readResponseSearchPage(
+        runner => this.loadSearchPage(query, version, searchParams, options, page, limit, boundIdScan, idOrderedValue, runner),
+        hasRegexFilter,
+        boundIdScan || idOrderedValue
+      );
       this.logger.log(
         `Found ${total} responses matching the criteria in workspace: ${workspaceId}, returning ${entities.length} for page ${page}`
       );
@@ -419,6 +408,30 @@ export class TestResultsSearchService {
         `An error occurred while searching for responses: ${getErrorMessage(error)}`
       );
     }
+  }
+
+  private async loadSearchPage(
+    query: SelectQueryBuilder<ResponseEntity>, version: CodingVersion, filters: ResponseSearchFilters,
+    options: { sortBy?: ResponseSearchSortBy; sortDirection?: ResponseSearchSortDirection },
+    page: number, limit: number, boundIdScan: boolean, idOrderedValue: boolean, runner?: QueryRunner
+  ) {
+    if (runner) query.setQueryRunner(runner);
+    let offset = (page - 1) * limit;
+    let total: number;
+    if (idOrderedValue && runner) {
+      const selected = await selectResponseValuePage(query, runner, offset, limit, options.sortDirection === 'desc');
+      total = Number(selected.total);
+      if (!selected.ids.length) return { total, entities: [], raw: [] };
+      query.andWhere('response.id = ANY(:pageIds)', { pageIds: selected.ids });
+      offset = 0;
+    } else {
+      total = await this.countMatchingResponses(query, boundIdScan);
+    }
+    this.applyResponseSearchSorting(query, version, filters.geogebra === true, options.sortBy, options.sortDirection);
+    if (offset >= total) return { total, entities: [], raw: [] };
+    query.offset(offset).limit(limit);
+    query.addSelect(`(${getEffectiveCodingStatusExpression(version)})`, EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS);
+    return { total, ...await query.getRawAndEntities() };
   }
 
   private readResponseSearchPage<T>(
