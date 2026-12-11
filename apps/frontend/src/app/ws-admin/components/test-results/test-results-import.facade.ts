@@ -14,13 +14,28 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
 import { TestCenterImportComponent } from '../test-center-import/test-center-import.component';
 import { PendingUploadBatch, TestResultsUploadStateService } from '../../services/test-results-upload-state.service';
 import { ImportResultDto } from '../../../../../../../api-dto/files/import-options.dto';
-import { TestResultsUploadIssueDto, TestResultsUploadResultDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
+import { TestResultsUploadResultDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { TestResultsImportProgressDialogComponent, TestResultsImportProgressState } from './test-results-import-progress-dialog.component';
-import { TestResultsUploadResultDialogComponent } from './test-results-upload-result-dialog.component';
+import { TestResultsUploadResultDialogComponent, TestResultsUploadResultDialogData } from './test-results-upload-result-dialog.component';
 import {
   OverwriteMode, TestResultsUploadOptionsDialogComponent, TestResultsUploadOptionsDialogData, TestResultsUploadOptionsDialogResult
 } from './test-results-upload-options-dialog.component';
 import { TestResultsStatisticsFacade } from './test-results-statistics.facade';
+
+type TestcenterImportPayload = Pick<TestResultsUploadResultDto, 'importedLogs' | 'importedResponses' | 'issues' | 'logMetrics'> & {
+  didImport?: boolean;
+  resultType?: 'logs' | 'responses';
+  uploadResult?: ImportResultDto;
+};
+
+function overviewCounts(overview: TestResultsOverviewResponse): TestResultsUploadResultDto['before'] {
+  const {
+    testPersons, testGroups, uniqueBooklets, uniqueUnits, uniqueResponses
+  } = overview;
+  return {
+    testPersons, testGroups, uniqueBooklets, uniqueUnits, uniqueResponses
+  };
+}
 
 /** Import attempt orchestration; chunked uploads retain their existing workspace service. */
 @Injectable()
@@ -64,6 +79,43 @@ export class TestResultsImportFacade {
       this.cancelTestCenterImport?.();
       this.imported$.complete(); this.loadingChanged$.complete();
     });
+  }
+
+  private testcenterResult(
+    payload: TestcenterImportPayload, beforeOverview: TestResultsOverviewResponse, afterOverview: TestResultsOverviewResponse,
+    overviewPending: boolean, codingFreshness: TestResultsUploadResultDto['codingFreshness'] | null
+  ): TestResultsUploadResultDto {
+    const before = overviewCounts(beforeOverview);
+    const after = overviewCounts(afterOverview);
+    const delta = {
+      testPersons: after.testPersons - before.testPersons,
+      testGroups: after.testGroups - before.testGroups,
+      uniqueBooklets: after.uniqueBooklets - before.uniqueBooklets,
+      uniqueUnits: after.uniqueUnits - before.uniqueUnits,
+      uniqueResponses: after.uniqueResponses - before.uniqueResponses
+    };
+    const imported = payload.uploadResult;
+    return {
+      expected: { ...delta },
+      before,
+      after,
+      delta,
+      responseStatusCounts: afterOverview.responseStatusCounts,
+      issues: imported?.issues || payload.issues || [],
+      logMetrics: imported ? {
+        bookletsWithLogs: imported.bookletsWithLogs ?? 0,
+        totalBooklets: imported.totalBooklets ?? 0,
+        unitsWithLogs: imported.unitsWithLogs ?? 0,
+        totalUnits: imported.totalUnits ?? 0,
+        bookletDetails: imported.bookletDetails || [],
+        unitDetails: imported.unitDetails || []
+      } : payload.logMetrics,
+      importedLogs: payload.importedLogs,
+      importedResponses: payload.importedResponses,
+      overviewPending,
+      overviewMessage: overviewPending ? this.translateService.instant('testcenter-import.overview-pending') : undefined,
+      codingFreshness: codingFreshness || undefined
+    };
   }
 
   async testCenterImport(): Promise<void> {
@@ -192,20 +244,8 @@ export class TestResultsImportFacade {
     dialogRef.afterClosed().pipe(takeUntil(cancellation), takeUntilDestroyed(this.destroyRef)).subscribe(result => {
       ownedDialogs.delete(dialogRef);
       let awaitingOverview = false;
-      const maybePayload = result as
-        | {
-          didImport?: boolean;
-          resultType?: 'logs' | 'responses';
-        }
-        | boolean
-        | undefined;
-
-      if (
-        maybePayload &&
-        typeof maybePayload === 'object' &&
-        'didImport' in maybePayload &&
-        (maybePayload as { didImport?: boolean }).didImport
-      ) {
+      const payload = result as TestcenterImportPayload | boolean | undefined;
+      if (payload && typeof payload === 'object' && payload.didImport) {
         awaitingOverview = true;
         (async () => {
           const progressState$ = new BehaviorSubject<TestResultsImportProgressState>({
@@ -255,51 +295,6 @@ export class TestResultsImportFacade {
             progressState$.complete();
           }
 
-          const afterOverview = overviewResult.overview;
-
-          const delta = {
-            testPersons: afterOverview.testPersons - beforeOverview.testPersons,
-            testGroups: afterOverview.testGroups - beforeOverview.testGroups,
-            uniqueBooklets:
-              afterOverview.uniqueBooklets - beforeOverview.uniqueBooklets,
-            uniqueUnits: afterOverview.uniqueUnits - beforeOverview.uniqueUnits,
-            uniqueResponses:
-              afterOverview.uniqueResponses - beforeOverview.uniqueResponses
-          };
-
-          const payload = maybePayload as {
-            resultType?: 'logs' | 'responses';
-            importedLogs?: boolean;
-            importedResponses?: boolean;
-            uploadResult?: ImportResultDto;
-            // Legacy/Fallback properties
-            issues?: TestResultsUploadIssueDto[];
-            logMetrics?: {
-              bookletsWithLogs: number;
-              totalBooklets: number;
-              unitsWithLogs: number;
-              totalUnits: number;
-              bookletDetails?: { name: string; hasLog: boolean }[];
-              unitDetails?: {
-                bookletName: string;
-                unitKey: string;
-                hasLog: boolean;
-              }[];
-            };
-          };
-
-          const logMetrics = payload.uploadResult ?
-            {
-              bookletsWithLogs: payload.uploadResult.bookletsWithLogs ?? 0,
-              totalBooklets: payload.uploadResult.totalBooklets ?? 0,
-              unitsWithLogs: payload.uploadResult.unitsWithLogs ?? 0,
-              totalUnits: payload.uploadResult.totalUnits ?? 0,
-              bookletDetails: payload.uploadResult.bookletDetails || [],
-              unitDetails: payload.uploadResult.unitDetails || []
-            } :
-            payload.logMetrics;
-
-          const overviewPending = !overviewResult.loaded;
           let codingFreshness = payload.uploadResult?.codingFreshness || null;
           if (!codingFreshness && workspaceId) {
             codingFreshness = await this.statistics.fetchCodingFreshnessSummary(workspaceId);
@@ -317,44 +312,16 @@ export class TestResultsImportFacade {
           if (cancelled) return;
           this.statistics.acceptImportedManualOverview(manualOverviewResult);
 
-          const dialogResult: TestResultsUploadResultDto = {
-            expected: { ...delta },
-            before: {
-              testPersons: beforeOverview.testPersons,
-              testGroups: beforeOverview.testGroups,
-              uniqueBooklets: beforeOverview.uniqueBooklets,
-              uniqueUnits: beforeOverview.uniqueUnits,
-              uniqueResponses: beforeOverview.uniqueResponses
-            },
-            after: {
-              testPersons: afterOverview.testPersons,
-              testGroups: afterOverview.testGroups,
-              uniqueBooklets: afterOverview.uniqueBooklets,
-              uniqueUnits: afterOverview.uniqueUnits,
-              uniqueResponses: afterOverview.uniqueResponses
-            },
-            delta,
-            responseStatusCounts: afterOverview.responseStatusCounts,
-            issues: payload.uploadResult?.issues || payload.issues || [],
-            logMetrics: logMetrics,
-            importedLogs: payload.importedLogs,
-            importedResponses: payload.importedResponses,
-            overviewPending,
-            overviewMessage: overviewPending ?
-              this.translateService.instant('testcenter-import.overview-pending') :
-              undefined,
-            codingFreshness: codingFreshness || undefined
-          };
-
           this.dialog.open(TestResultsUploadResultDialogComponent, {
             width: '1040px',
             maxWidth: '95vw',
             data: {
               resultType: payload.resultType || 'responses',
-              result: dialogResult,
+              result: this.testcenterResult(payload, beforeOverview, overviewResult.overview, !overviewResult.loaded, codingFreshness),
+              logMetricsScope: 'workspace',
               manualAppliedResultsOverview: manualOverviewResult.overview,
               manualAppliedResultsOverviewLoadFailed: manualOverviewResult.loadFailed
-            }
+            } satisfies TestResultsUploadResultDialogData
           });
         })().finally(cancel);
       }

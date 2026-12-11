@@ -10,7 +10,7 @@ import {
 } from 'typeorm';
 import { controllerEndAnomaly, controllerEndStatusSql, controllerErrorEvidence } from './controller-log-context';
 import { longestFocusInterval, focusIntervalSql } from './focus-log-interval';
-import { allLastValuesMatchSql, possibleLastValues } from './last-log-values';
+import { allLastValuesMatchSql, lastIncompleteProgressSql, possibleLastValues } from './last-log-values';
 import { hasBookletLogsSql } from './booklet-visit-status';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletLog } from '../../entities/bookletLog.entity';
@@ -337,14 +337,7 @@ export class TestResultsAnomaliesService {
           `${parameterPrefix}ProgressIncomplete`
         );
         return {
-          sql: `EXISTS (
-          SELECT 1 FROM unit u
-          JOIN unitlog ul ON ul.unitid = u.id
-          WHERE u.bookletid = "bookletEntity"."id"
-            AND ${unitVisibility.sql}
-            AND ul.key IN ('PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS')
-            AND ${allLastValuesMatchSql('unitlog WHERE unitid = ul.unitid AND key = ul.key', "COALESCE(parameter, '') IN ('none', 'some')")}
-        )`,
+          sql: lastIncompleteProgressSql('"bookletEntity"."id"', unitVisibility.sql),
           params: unitVisibility.params
         };
       }

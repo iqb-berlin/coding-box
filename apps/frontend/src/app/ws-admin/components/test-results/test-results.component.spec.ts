@@ -1518,9 +1518,11 @@ describe('TestResultsComponent', () => {
             didImport: true,
             resultType: 'responses',
             importedResponses: true,
-            importedLogs: false,
+            importedLogs: true,
             uploadResult: {
               success: true,
+              bookletsWithLogs: 5,
+              totalBooklets: 8,
               issues: [],
               codingFreshness: {
                 workspaceId: 1,
@@ -1552,7 +1554,9 @@ describe('TestResultsComponent', () => {
     expect(resultCall).toBeTruthy();
     expect(resultCall?.[1]).toEqual(expect.objectContaining({
       data: expect.objectContaining({
+        logMetricsScope: 'workspace',
         result: expect.objectContaining({
+          logMetrics: expect.objectContaining({ bookletsWithLogs: 5, totalBooklets: 8 }),
           overviewPending: false,
           delta: expect.objectContaining({
             testPersons: 0,

@@ -143,13 +143,16 @@ describe('TestResultService', () => {
 
   it('uses the same custom thresholds for the overview, details and queued export', () => {
     const preferences = TestBed.inject(TestResultPreferences);
-    preferences.settings = { ...preferences.settings, focusLostThresholdMs: 12000 };
+    (localStorage.getItem as jest.Mock).mockImplementation(key => (key.endsWith('focus-lost-threshold-ms') ? '12000.5' : null));
+    const restored = new TestResultPreferences().settings;
+    expect(restored.focusLostThresholdMs).toBe(12001);
+    preferences.settings = restored;
     service.getLogAnomalySummary(1).subscribe();
     service.getLogAnomalyDetails(1).subscribe();
     TestBed.inject(TestResultBackendService).startExportTestResultsJob(1, { includeLogAnomalies: true }).subscribe();
     for (const suffix of ['log-anomaly-summary', 'log-anomaly-details']) {
       const request = httpMock.expectOne(req => req.url.endsWith(suffix));
-      expect(request.request.params.get('focusLostThresholdMs')).toBe('12000');
+      expect(request.request.params.get('focusLostThresholdMs')).toBe('12001');
       request.flush({});
     }
     const job = httpMock.expectOne(req => req.url.endsWith('results/export/job'));

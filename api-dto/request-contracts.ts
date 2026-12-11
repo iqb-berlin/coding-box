@@ -7,8 +7,9 @@ const positiveInteger = { type: 'integer', minimum: 1, maximum: 2147483647 } as 
 const nonNegativeInteger = { type: 'integer', minimum: 0, maximum: 2147483647 } as const;
 const percentage = { type: 'number', minimum: 0, maximum: 100 } as const;
 
+const integer = { type: 'integer' } as const;
 const logThresholds = object({
-  longLoadingThresholdMs: number, focusLostThresholdMs: number, sessionSpanThresholdMs: number, repeatedStartThreshold: number
+  longLoadingThresholdMs: integer, focusLostThresholdMs: integer, sessionSpanThresholdMs: integer, repeatedStartThreshold: integer
 });
 
 const testcenterSource = {

@@ -44,6 +44,7 @@ import type { UploadCodingContext } from '../../services/test-results-upload-cod
 
 export type TestResultsUploadResultDialogData = {
   resultType: 'logs' | 'responses';
+  logMetricsScope: 'workspace' | 'files';
   result: TestResultsUploadResultDto;
   manualAppliedResultsOverview: ManualCodingCompletionOverview | null;
   manualAppliedResultsOverviewLoadFailed: boolean;

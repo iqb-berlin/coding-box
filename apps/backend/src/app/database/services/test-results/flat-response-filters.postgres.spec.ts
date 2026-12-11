@@ -27,6 +27,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
   const schema = `flat_response_filters_${process.pid}_${Date.now()}`;
   let db: DataSource;
   let service: TestResultsResponsesService;
+  let anomalies: TestResultsAnomaliesService;
   const globalIgnoredUnits = ['IGNORED'];
   let optionsService: TestResultsFilterOptionsService;
   let searchService: TestResultsSearchService;
@@ -103,7 +104,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     const exclusions = createMock<WorkspaceExclusionService>({
       resolveExclusionsForQueries: async () => ({ globalIgnoredUnits, ignoredBooklets: [], testletIgnoredUnits: [] })
     });
-    const anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
+    anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
     service = new TestResultsResponsesService(db.getRepository(ResponseEntity), db, exclusions, anomalies);
     optionsService = new TestResultsFilterOptionsService(db.getRepository(ResponseEntity), db, exclusions);
     searchService = new TestResultsSearchService(
@@ -177,6 +178,28 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     [{ processingDurationMin: '00:59', processingDurationMax: '01:01' }, [1, 2, 3, 4, 5, 6]]
   ])('applies inclusive duration bounds to IDs and total: %j', async (filters, ids) => {
     await expectResponses(filters, ids);
+  });
+
+  it('keeps rows, total and duration options stable when run boundaries share a timestamp', async () => {
+    const filters = { unit: 'UNIT_E', processingDurationMin: '01:00', processingDurationMax: '01:00' };
+    await db.query(`INSERT INTO bookletlog VALUES
+      (91, 5, 'CONTROLLER', 'RUNNING', 1000), (92, 5, 'CONTROLLER', 'LOADING', 2000),
+      (93, 5, 'CONTROLLER', 'TERMINATED', 2000), (94, 5, 'CONTROLLER', 'RUNNING', 3000),
+      (95, 5, 'CONTROLLER', 'TERMINATED', 63000)`);
+    try {
+      for (const loadingId of [92, 96]) {
+        await db.query("UPDATE bookletlog SET id = $1 WHERE bookletid = 5 AND parameter = 'LOADING'", [loadingId]);
+        await expectResponses(filters, [8]);
+        const options = await optionsService.findFlatResponseFilterOptions(42, { unit: 'UNIT_E' });
+        expect(options.processingDurations).toEqual(['Lang', 'Unbekannt']);
+      }
+      // A concurrent RUNNING could belong to the next run. Its start stays ambiguous.
+      await db.query("UPDATE bookletlog SET parameter = 'RUNNING' WHERE id = 96");
+      await expectResponses(filters, []);
+      await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, [8]);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 96');
+    }
   });
 
   it('counts a run resumed from a saved pause from its first RUNNING', async () => {
@@ -303,6 +326,10 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await db.query("INSERT INTO bookletlog VALUES (91, 2, 'CURRENT_UNIT_ID', 'UNIT_B', 1000)");
     try {
       await expectResponses({ unitProgress: 'Vollständig' }, [5]);
+      const byOriginal = await optionsService.findFlatResponseFilterOptions(42, { unit: 'ORIGINAL' });
+      expect(byOriginal.units).toEqual(['ORIGINAL', 'UNIT_B', 'UNIT_C']);
+      const byBookletName = await optionsService.findFlatResponseFilterOptions(42, { unit: 'UNIT_B' });
+      expect(byBookletName.units).toEqual(['ORIGINAL', 'UNIT_B']);
       await expectResponses({ logAnomalies: 'unit_progress_incomplete', response: 'E' }, []);
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id = 91');
@@ -345,6 +372,45 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 92');
       await db.query('DELETE FROM unitlog WHERE id BETWEEN 91 AND 92');
+    }
+  });
+
+  it('groups progress candidates by unit and kind, retaining undated possible last values', async () => {
+    const filters = { unit: 'UNIT_E', logAnomalies: 'last_progress_some_or_none', includeLogAnomalies: 'true' };
+    await db.query(`INSERT INTO unitlog
+      SELECT 100 + n, 5, 'RESPONSE_PROGRESS', 'some', n FROM generate_series(1, 200) n`);
+    try {
+      await db.query(`INSERT INTO unitlog VALUES
+        (301, 5, 'RESPONSE_PROGRESS', 'complete', 201),
+        (302, 5, 'PRESENTATION_PROGRESS', 'none', 100),
+        (303, 5, 'PRESENTATION_PROGRESS', 'some', NULL)`);
+      const [row] = await expectResponses(filters, [8]);
+      expect(row.logAnomalies).toContainEqual(expect.objectContaining({ code: 'last_progress_some_or_none', count: 1 }));
+      await db.query("UPDATE unitlog SET parameter = 'complete' WHERE id = 303");
+      await expectResponses(filters, []);
+    } finally {
+      await db.query('DELETE FROM unitlog WHERE id BETWEEN 101 AND 303');
+    }
+  });
+
+  it('does not rescan unit logs per progress event when the last value is complete', async () => {
+    await db.query(`INSERT INTO unitlog
+      SELECT 100 + n, 5, 'RESPONSE_PROGRESS', CASE WHEN n = 200 THEN 'complete' ELSE 'some' END, n
+      FROM generate_series(1, 200) n`);
+    try {
+      const query = db.getRepository(Booklet).createQueryBuilder('bookletEntity').select('bookletEntity.id')
+        .where('bookletEntity.id = :id', { id: 5 });
+      anomalies.applyLogAnomalyFilters(query, ['last_progress_some_or_none'], anomalies.buildLogAnomalyThresholds({}));
+      const [sql, parameters] = query.getQueryAndParameters();
+      const [explain] = await db.query(`EXPLAIN (ANALYZE, FORMAT JSON) ${sql}`, parameters);
+      type PlanNode = { 'Relation Name'?: string; 'Actual Loops': number; Plans?: PlanNode[] };
+      const flatten = (node: PlanNode): PlanNode[] => [node, ...(node.Plans || []).flatMap(flatten)];
+      const scans = flatten(explain['QUERY PLAN'][0].Plan).filter(node => node['Relation Name'] === 'unitlog');
+      expect(scans.length).toBeGreaterThan(0);
+      // One booklet with one unit: reading its history once per message would require 200 scans.
+      expect(scans.reduce((sum, scan) => sum + scan['Actual Loops'], 0)).toBeLessThan(10);
+    } finally {
+      await db.query('DELETE FROM unitlog WHERE id BETWEEN 101 AND 300');
     }
   });
 

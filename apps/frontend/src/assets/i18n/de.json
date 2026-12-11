@@ -4849,6 +4849,8 @@
       "distinct-responses": "Antwortwerte (eindeutig)",
       "no-new-records": "Import abgeschlossen. Die Übersicht wurde geladen; es wurden keine neuen Datenbankeinträge angelegt.",
       "log-coverage": "Logdaten in den importierten Dateien",
+      "workspace-log-coverage": "Logdaten im Arbeitsbereich nach dem Import",
+      "workspace-log-coverage-hint": "Die Zahlen umfassen auch Testhefte und Aufgaben aus früheren Importen.",
       "unit-occurrence-hint": "Gezählt werden Heftnamen und Paare aus Heftname und Aufgabenkennung. Bei mehreren Importaufträgen werden deren Zähler addiert.",
       "booklets-with-logs": "Testhefte mit Logs",
       "units-with-logs": "Aufgaben-Vorkommen mit Logs",

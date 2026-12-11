@@ -216,15 +216,20 @@
 
     @if (result.importedLogs && result.logMetrics) {
     <div class="section log-coverage-section">
+      @if (data.logMetricsScope === 'workspace') {
+      <div class="section-title">{{ 'ui-text.test-results-upload-result-dialog.workspace-log-coverage' | translate }}</div>
+      <div class="db-change-note">{{ 'ui-text.test-results-upload-result-dialog.workspace-log-coverage-hint' | translate }}</div>
+      } @else {
       <div class="section-title">{{ 'ui-text.test-results-upload-result-dialog.log-coverage' | translate }}</div>
-      <div class="db-change-note">
-        {{ 'ui-text.test-results-upload-result-dialog.unit-occurrence-hint' | translate }}
-      </div>
+      <div class="db-change-note">{{ 'ui-text.test-results-upload-result-dialog.unit-occurrence-hint' | translate }}</div>
+      }
       <div class="kv">
         <div class="k">{{ 'ui-text.test-results-upload-result-dialog.booklets-with-logs' | translate }}</div>
         <div class="v">{{ result.logMetrics.bookletsWithLogs | number:'1.0-0' }} / {{ result.logMetrics.totalBooklets | number:'1.0-0' }}</div>
         <div class="k">{{ 'ui-text.test-results-upload-result-dialog.units-with-logs' | translate }}</div>
-        <div class="v">{{ result.logMetrics.unitsWithLogs | number:'1.0-0' }}</div>
+        <div class="v">{{ result.logMetrics.unitsWithLogs | number:'1.0-0' }}
+          @if (data.logMetricsScope === 'workspace') { / {{ result.logMetrics.totalUnits | number:'1.0-0' }} }
+        </div>
       </div>
     </div>
     }

@@ -161,7 +161,7 @@ export class TestResultsFilterOptionsService {
       distinctValues(booklets, 'person.group'),
       distinctValues(booklets, 'person.login'),
       distinctValues(booklets, 'bookletinfo.name'),
-      distinctValues(baseQb, 'COALESCE(unit.alias, unit.name)'),
+      distinctValues(baseQb, "unnest(array_remove(ARRAY[NULLIF(unit.name, ''), NULLIF(unit.alias, '')], NULL))"),
       distinctValues(baseQb, 'response.variableid'),
       distinctValues(baseQb, 'response.status'),
       distinctValues(tagged, 'unitTag.tag', true),

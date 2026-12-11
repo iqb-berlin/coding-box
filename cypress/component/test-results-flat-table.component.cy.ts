@@ -1,7 +1,7 @@
 import { GermanTranslationsTestingModule } from '../../apps/frontend/src/testing/german-translations';
 import { BehaviorSubject, of } from 'rxjs';
 import { provideHttpClient } from '@angular/common/http';
-import { MatDialog } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService } from '@ngx-translate/core';
 
@@ -10,6 +10,7 @@ import { AppService } from '../../apps/frontend/src/app/core/services/app.servic
 import { BackendService } from '../../apps/frontend/src/app/core/services/backend.service';
 import { TestResultService } from '../../apps/frontend/src/app/shared/services/test-result/test-result.service';
 import { TestResultsFlatTableComponent } from '../../apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table.component';
+import { TestResultsFlatTableSettingsDialogComponent } from '../../apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table-settings-dialog.component';
 import translations from '../../apps/frontend/src/assets/i18n/de.json';
 
 class AppServiceMock {
@@ -18,6 +19,19 @@ class AppServiceMock {
 }
 
 describe('TestResultsFlatTableComponent', () => {
+  it('saves fractional log thresholds as whole milliseconds', () => {
+    cy.mount(TestResultsFlatTableSettingsDialogComponent, {
+      imports: [GermanTranslationsTestingModule],
+      providers: [
+        { provide: MAT_DIALOG_DATA, useValue: {} },
+        { provide: MatDialogRef, useValue: { close: cy.stub().as('saveSettings') } }
+      ]
+    });
+    cy.contains('mat-form-field', 'Langer Fokusverlust').find('input').clear().type('12000.5');
+    cy.contains('button', 'Speichern').click();
+    cy.get('@saveSettings').should('have.been.calledOnceWith', Cypress.sinon.match({ focusLostThresholdMs: 12001 }));
+  });
+
   it('requests flat responses via /test-results/flat-responses', () => {
     cy.window().then(win => {
       win.localStorage.setItem('id_token', 'ct-dummy-token');

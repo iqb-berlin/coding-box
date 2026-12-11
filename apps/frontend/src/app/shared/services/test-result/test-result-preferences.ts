@@ -30,6 +30,22 @@ export const STORAGE_KEYS: Record<keyof FlatTableSettings, string> = {
   sessionScreensAllowlist: 'session-screens-allowlist'
 };
 
+type LogThresholdSettings = Pick<FlatTableSettings,
+  'longLoadingThresholdMs' | 'focusLostThresholdMs' | 'sessionSpanThresholdMs' | 'repeatedStartThreshold'>;
+
+export function normalizeLogThresholds(settings: LogThresholdSettings): LogThresholdSettings {
+  const integer = (key: keyof LogThresholdSettings, minimum = 1): number => {
+    const value = Math.round(settings[key]);
+    return Number.isSafeInteger(value) && settings[key] > 0 ? Math.max(minimum, value) : DEFAULT_SETTINGS[key];
+  };
+  return {
+    longLoadingThresholdMs: integer('longLoadingThresholdMs'),
+    focusLostThresholdMs: integer('focusLostThresholdMs'),
+    sessionSpanThresholdMs: integer('sessionSpanThresholdMs'),
+    repeatedStartThreshold: integer('repeatedStartThreshold', 2)
+  };
+}
+
 function loadSettings(): FlatTableSettings {
   const settings = { ...DEFAULT_SETTINGS };
   (Object.keys(STORAGE_KEYS) as Array<keyof FlatTableSettings>).forEach(key => {
@@ -39,13 +55,13 @@ function loadSettings(): FlatTableSettings {
       const fallback = DEFAULT_SETTINGS[key];
       if (typeof fallback === 'number') {
         const number = Number(raw);
-        if (Number.isFinite(number)) Object.assign(settings, { [key]: key === 'repeatedStartThreshold' ? Math.max(2, Math.round(number)) : number });
+        if (Number.isFinite(number)) Object.assign(settings, { [key]: number });
       } else if (raw.trim() || fallback === '') Object.assign(settings, { [key]: raw });
     } catch {
       // Browser privacy settings can make local storage unavailable.
     }
   });
-  return settings;
+  return { ...settings, ...normalizeLogThresholds(settings) };
 }
 
 @Injectable({ providedIn: 'root' })
@@ -53,11 +69,6 @@ export class TestResultPreferences {
   settings = loadSettings();
 
   get logThresholds() {
-    const {
-      longLoadingThresholdMs, focusLostThresholdMs, sessionSpanThresholdMs, repeatedStartThreshold
-    } = this.settings;
-    return {
-      longLoadingThresholdMs, focusLostThresholdMs, sessionSpanThresholdMs, repeatedStartThreshold
-    };
+    return normalizeLogThresholds(this.settings);
   }
 }
