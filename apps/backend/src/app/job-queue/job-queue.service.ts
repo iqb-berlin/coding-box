@@ -26,6 +26,8 @@ import {
 import { BackgroundExportRequest } from '../../../../../api-dto/coding/export-request.dto';
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
 import { readValidationTaskRecovery, validationTaskJobId } from './validation-task-queue-state';
+import { assertWorkspaceJobCanStart } from './workspace-job-dependencies';
+import { ExportJobCancellation } from './export-job-cancellation';
 import { WorkspaceJobService } from './workspace-job.service';
 
 export type { QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions } from './workspace-result-job-start';
@@ -192,32 +194,7 @@ export interface RedisConnectionStatus {
 export class JobQueueService {
   private readonly logger = new Logger(JobQueueService.name);
 
-  private readonly exportCancellationControllers = new Map<string, AbortController>();
-
-  private readonly DEPENDENCY_RULES: ReadonlyArray<{
-    target: string;
-    blockedBy: string;
-    label: string;
-  }> = [
-    { target: 'test-results-upload', blockedBy: 'validation-task', label: 'validation' },
-    { target: 'test-results-upload', blockedBy: 'test-person-coding', label: 'auto-coding' },
-    { target: 'test-results-upload', blockedBy: 'reset-coding-version', label: 'reset coding version' },
-    { target: 'test-results-upload', blockedBy: 'external-coding-import', label: 'external coding import' },
-    { target: 'test-person-coding', blockedBy: 'test-results-upload', label: 'test results upload' },
-    { target: 'test-person-coding', blockedBy: 'reset-coding-version', label: 'reset coding version' },
-    { target: 'test-person-coding', blockedBy: 'external-coding-import', label: 'external coding import' },
-    { target: 'validation-task', blockedBy: 'test-person-coding', label: 'auto-coding' },
-    { target: 'validation-task', blockedBy: 'test-results-upload', label: 'test results upload' },
-    { target: 'validation-task', blockedBy: 'reset-coding-version', label: 'reset coding version' },
-    { target: 'coding-statistics', blockedBy: 'test-person-coding', label: 'auto-coding' },
-    { target: 'coding-statistics', blockedBy: 'external-coding-import', label: 'external coding import' },
-    { target: 'data-export', blockedBy: 'test-person-coding', label: 'auto-coding' },
-    { target: 'reset-coding-version', blockedBy: 'test-person-coding', label: 'auto-coding' },
-    { target: 'reset-coding-version', blockedBy: 'external-coding-import', label: 'external coding import' },
-    { target: 'external-coding-import', blockedBy: 'test-person-coding', label: 'auto-coding' },
-    { target: 'external-coding-import', blockedBy: 'test-results-upload', label: 'test results upload' },
-    { target: 'external-coding-import', blockedBy: 'reset-coding-version', label: 'reset coding version' }
-  ];
+  private readonly exportCancellation = new ExportJobCancellation();
 
   constructor(
     @InjectQueue('test-person-coding') private testPersonCodingQueue: Queue,
@@ -287,9 +264,12 @@ export class JobQueueService {
       }
 
       if (state !== 'active') return false;
-      if (queueName === 'data-export' || queueName === 'database-export') {
+      if (queueName === 'data-export') {
+        await this.exportCancellation.mark(job, requireJobId(job));
+        return true;
+      }
+      if (queueName === 'database-export') {
         await job.updateData({ ...job.data, isCancelled: true });
-        if (queueName === 'data-export') this.abortExportJob(requireJobId(job));
         return true;
       }
       if (queueName !== 'test-person-coding') return false;
@@ -320,15 +300,7 @@ export class JobQueueService {
     targetQueue: string,
     workspaceId: number, manager?: EntityManager
   ): Promise<void> {
-    const rules = this.DEPENDENCY_RULES.filter(r => r.target === targetQueue);
-    for (const rule of rules) {
-      const blockingJob = await this.workspaceJobs.findActiveWorkspaceJob(rule.blockedBy, workspaceId, manager);
-      if (blockingJob) {
-        throw new ConflictException(
-          `Cannot start: a ${rule.label} job is still active for this workspace (job ${blockingJob.id}). Please wait until it completes.`
-        );
-      }
-    }
+    await assertWorkspaceJobCanStart(targetQueue, workspaceId, this.workspaceJobs, manager);
   }
 
   private async findActiveJob<T>(
@@ -536,17 +508,11 @@ export class JobQueueService {
   }
 
   createExportJobCancellationSignal(jobId: string): AbortSignal {
-    const controller = new AbortController();
-    this.exportCancellationControllers.set(jobId, controller);
-    return controller.signal;
+    return this.exportCancellation.createSignal(jobId);
   }
 
   clearExportJobCancellationSignal(jobId: string): void {
-    this.exportCancellationControllers.delete(jobId);
-  }
-
-  private abortExportJob(jobId: string): void {
-    this.exportCancellationControllers.get(jobId)?.abort();
+    this.exportCancellation.clearSignal(jobId);
   }
 
   async cancelExportJob(jobId: string, workspaceId: number): Promise<boolean> {
@@ -571,8 +537,7 @@ export class JobQueueService {
       // For active jobs, we can't remove them - the processor will check the isCancelled flag
       // and handle cancellation. The worker suppresses retries for cancelled jobs.
       if (state === 'active') {
-        await job.updateData({ ...job.data, isCancelled: true });
-        this.abortExportJob(jobId);
+        await this.exportCancellation.mark(job, jobId);
         this.logger.log(
           `Export job ${jobId} is active, marked for cancellation (will stop at next checkpoint)`
         );
@@ -610,12 +575,7 @@ export class JobQueueService {
     }
 
     try {
-      const updatedData = {
-        ...job.data,
-        isCancelled: true
-      };
-      await job.updateData(updatedData);
-      this.abortExportJob(jobId);
+      await this.exportCancellation.mark(job, jobId);
       this.logger.log(`Export job ${jobId} has been marked as cancelled`);
       return true;
     } catch (error) {

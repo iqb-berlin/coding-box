@@ -191,6 +191,7 @@ export class ManualCodingStatisticsFacade {
   }
 
   constructor() {
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(() => this.cancelFreshness(true));
     this.destroyRef.onDestroy(() => {
       this.requests.forEach(request => request.unsubscribe());
       this.settledSubject.complete();

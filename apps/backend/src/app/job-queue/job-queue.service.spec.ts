@@ -344,6 +344,20 @@ describe('JobQueueService and workspace queue access', () => {
     expect(signal.aborted).toBe(true);
   });
 
+  it('signals only the data export whose cancellation was persisted', async () => {
+    const job = createJob({ workspaceId: 1 }, 'active');
+    queues[2].getJob.mockResolvedValue(job);
+    const signal = service.createExportJobCancellationSignal('job-1');
+    const otherSignal = service.createExportJobCancellationSignal('job-2');
+    job.updateData.mockRejectedValueOnce(new Error('Redis write failed'));
+
+    await expect(service.cancelWorkspaceJob(1, 'data-export', 'job-1')).resolves.toBe(false);
+    expect(signal.aborted).toBe(false);
+    await expect(service.cancelWorkspaceJob(1, 'data-export', 'job-1')).resolves.toBe(true);
+    expect(signal.aborted).toBe(true);
+    expect(otherSignal.aborted).toBe(false);
+  });
+
   it('only cancels workspace jobs that belong to the requested workspace', async () => {
     const ownJob = createJob({ workspaceId: 1 }, 'waiting');
     const otherWorkspaceJob = createJob({ workspaceId: 2 }, 'waiting');
@@ -517,6 +531,18 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.getExportJobs(1)).resolves.toHaveLength(1);
     await expect(service.getVariableAnalysisJobs(1)).resolves.toHaveLength(1);
     await expect(service.getActiveResetCodingVersionJob(1)).resolves.toHaveProperty('id', 'job-1');
+  });
+
+  it('reports the first blocking queue for uploads and skips unrelated queues', async () => {
+    const findActive = jest.spyOn(workspaceJobs, 'findActiveWorkspaceJob');
+    await expect(service.assertNoDependencyConflicts('test-results-upload', 1)).rejects.toThrow(
+      'a validation job is still active for this workspace (job job-1)'
+    );
+    expect(findActive.mock.calls.map(([queue]) => queue)).toEqual(['validation-task']);
+
+    findActive.mockClear();
+    await expect(service.assertNoDependencyConflicts('codebook-generation', 1)).resolves.toBeUndefined();
+    expect(findActive).not.toHaveBeenCalled();
   });
 
   it('ignores stale null jobs when listing export jobs', async () => {

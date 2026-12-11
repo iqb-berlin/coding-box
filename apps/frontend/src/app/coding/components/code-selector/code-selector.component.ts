@@ -1,5 +1,5 @@
 import {
-  afterNextRender, ChangeDetectionStrategy, Component, computed, ElementRef, inject, Injector, input, OnChanges, output, SecurityContext, signal, SimpleChanges, viewChild, linkedSignal
+  afterNextRender, ChangeDetectionStrategy, Component, computed, ElementRef, inject, Injector, input, OnChanges, output, signal, SimpleChanges, viewChild, linkedSignal
 } from '@angular/core';
 
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -34,6 +34,7 @@ import {
   SelectableItem,
   CodingIssueDto
 } from '../../../models/coding-interfaces';
+import { renderManualInstruction } from '../../utils/render-manual-instruction';
 import { hasManualInstruction } from '../../utils/manual-coding.util';
 import { findVariableCodingByPublicId } from '../../utils/coding-scheme.util';
 
@@ -322,8 +323,7 @@ export class CodeSelectorComponent implements OnChanges {
     const cached = this.safeHtmlCache.get(html);
     if (cached) return cached;
 
-    const sanitized = this.sanitizer.sanitize(SecurityContext.HTML, html) || '';
-    const trustedHtml = this.sanitizer.bypassSecurityTrustHtml(sanitized);
+    const trustedHtml = this.sanitizer.bypassSecurityTrustHtml(renderManualInstruction(html));
     this.safeHtmlCache.set(html, trustedHtml);
     return trustedHtml;
   }

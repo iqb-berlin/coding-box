@@ -133,7 +133,10 @@ export class TestResultsResponsesService {
     const createQuery = () => {
       const query = this.createFlatResponseQuery(workspaceId, filters, exclusions, queryRunner);
       applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
-      if (matchingBooklets) query.andWhere('bookletEntity.id = ANY(:matchingBooklets)', { matchingBooklets });
+      if (matchingBooklets) {
+        // A semi-join lets PostgreSQL hash the matching IDs once for broad log filters.
+        query.andWhere('bookletEntity.id IN (SELECT unnest(CAST(:matchingBooklets AS int[])))', { matchingBooklets });
+      }
       return query;
     };
     const rowQuery = createQuery();
@@ -155,7 +158,9 @@ export class TestResultsResponsesService {
       total = await countRows();
       raw = await pageQuery.getRawMany();
     } else {
-      [total, raw] = await Promise.all([countRows(), pageQuery.getRawMany()]);
+      const firstLogPage = validPage === 1 && matchingBooklets && matchingBooklets.length > validLimit;
+      const rows = firstLogPage ? this.readFirstLogPage(pageQuery, validLimit) : pageQuery.getRawMany();
+      [total, raw] = await Promise.all([countRows(), rows]);
     }
 
     const mapped = (raw || []).map(r => {
@@ -204,6 +209,19 @@ export class TestResultsResponsesService {
       })),
       total
     ];
+  }
+
+  private async readFirstLogPage(page: SelectQueryBuilder<ResponseEntity>, limit: number) {
+    // All rows of these booklets precede the rest under the page's first two sort keys.
+    // WITH TIES retains booklets from different people sharing the same code and name.
+    const prefix = await page.clone().andWhere(`bookletEntity.id IN (
+      SELECT b.id FROM booklet b
+      JOIN persons p ON p.id = b.personid JOIN bookletinfo bi ON bi.id = b.infoid
+      WHERE b.id IN (SELECT unnest(CAST(:matchingBooklets AS int[])))
+      ORDER BY p.code, bi.name FETCH FIRST (:bookletLimit) ROWS WITH TIES
+    )`, { bookletLimit: limit }).getRawMany();
+    // Other filters or empty booklets can leave fewer than a full page in the prefix.
+    return prefix.length === limit ? prefix : page.getRawMany();
   }
 
   private async findMatchingBookletIds(

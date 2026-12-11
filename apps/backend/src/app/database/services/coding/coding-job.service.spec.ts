@@ -3787,7 +3787,13 @@ describe('CodingJobService', () => {
     ).resolves.toEqual({ code: 7, label: 'Code 7', score: 2 });
   });
 
-  it('uses the coding scheme score instead of a client-provided score', async () => {
+  it.each([
+    ['text', '<p>Manual instruction</p>'],
+    ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">'],
+    ['URL-encoded SVG', '<img src="data:image/svg+xml,%3Csvg%2F%3E">'],
+    ['folded PNG', '<img src="data:image/png;base64,AA\nAA">'],
+    ['formula only', '<span class="iqb-math-formula" data-latex="x^2"></span>']
+  ])('uses the coding scheme score when saving a code with a %s instruction', async (_label, manualInstruction) => {
     const job = { id: 1, workspace_id: 3 };
     const unit = {
       coding_job_id: 1,
@@ -3805,7 +3811,7 @@ describe('CodingJobService', () => {
     };
     codingJobRepository.findOne.mockResolvedValue(job);
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
-    mockCodingScheme({ codeId: 7, score: 2 });
+    mockCodingScheme({ codeId: 7, score: 2, manualInstruction });
     (
       service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();

@@ -7,6 +7,7 @@ import { WorkspaceWorkerHost } from '../../job-queue/workspace-worker-host';
 import { requireJobId, rethrowJobError } from '../../job-queue/job-queue.util';
 import { getErrorMessage, getErrorStack } from '../../utils/error.util';
 import { DatabaseExportCancelledError } from './database-export-cancelled.error';
+import type { DatabaseExportPhase } from './database-export-progress';
 import { DatabaseExportService } from './database-export.service';
 import { JournalService } from '../../database/services/shared/journal.service';
 
@@ -63,12 +64,13 @@ export class DatabaseExportProcessor extends WorkspaceWorkerHost {
           `database-export-${job.id}-${Date.now()}.sqlite`
       );
 
-      // The queue stores only the percentage. Avoid a Redis write for every fetch
-      // and reserve 100 for the point where the result is available.
+      // Publish phase transitions even when a large table does not move the percentage.
       let lastProgress = 0;
-      const reportProgress = async (progress: number) => {
-        if (progress <= lastProgress || progress >= 100) return;
-        await job.updateProgress(progress);
+      let lastPhase: DatabaseExportPhase | undefined;
+      const reportProgress = async (progress: number, _message: string, phase?: DatabaseExportPhase) => {
+        if (progress >= 100 || progress < lastProgress || (progress === lastProgress && phase === lastPhase)) return;
+        await job.updateProgress(phase ? { percentage: progress, phase } : progress);
+        lastPhase = phase;
         lastProgress = progress;
       };
 

@@ -118,9 +118,10 @@ function applyResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, p
   if (responseValue) {
     // Short terms have no searchable trigram. Read only the displayed prefix
     // after the workspace join instead of inspecting values in other workspaces.
+    const operator = /^[0-9]+$/.test(responseValue) ? 'LIKE' : 'ILIKE';
     const predicate = responseValue.length < 3 ?
-      `CASE WHEN person.workspace_id = :workspaceId THEN SUBSTRING(response.value, 1, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ILIKE :responseValue END` :
-      `LEFT(response.value, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ILIKE :responseValue`;
+      `CASE WHEN person.workspace_id = :workspaceId THEN SUBSTRING(response.value, 1, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ${operator} :responseValue END` :
+      `LEFT(response.value, ${RESPONSE_VALUE_SEARCH_PREFIX_LENGTH}) ${operator} :responseValue`;
     qb.andWhere(
       predicate,
       { responseValue: `%${responseValue}%` }

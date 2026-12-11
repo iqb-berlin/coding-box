@@ -262,12 +262,10 @@ export class TestResultsAnomaliesService {
           JOIN unitlog ul ON ul.unitid = u.id
           WHERE u.bookletid = "bookletEntity"."id"
             AND ${unitVisibility.sql}
+            AND ul.key = 'PLAYER' AND ul.parameter IN ('LOADING', 'RUNNING')
           GROUP BY u.id
-          HAVING COUNT(*) FILTER (
-            WHERE ul.key = 'PLAYER' AND ul.parameter = 'LOADING'
-          ) > COUNT(*) FILTER (
-            WHERE ul.key = 'PLAYER' AND ul.parameter = 'RUNNING'
-          )
+          HAVING COUNT(*) FILTER (WHERE ul.parameter = 'LOADING')
+               > COUNT(*) FILTER (WHERE ul.parameter = 'RUNNING')
         )`,
           params: unitVisibility.params
         };

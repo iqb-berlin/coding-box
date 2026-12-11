@@ -215,7 +215,7 @@ describe('WorkspaceTestResultsService', () => {
       createQueryRunner: jest.fn().mockReturnValue({
         connect: jest.fn().mockResolvedValue(undefined),
         startTransaction: jest.fn().mockResolvedValue(undefined),
-        query: jest.fn().mockResolvedValue([]),
+        query: jest.fn((sql: string) => Promise.resolve(sql.startsWith('WITH matches') ? [{ ids: [], total: '0' }] : [])),
         commitTransaction: jest.fn().mockResolvedValue(undefined),
         rollbackTransaction: jest.fn().mockResolvedValue(undefined),
         release: jest.fn().mockResolvedValue(undefined)
@@ -1097,11 +1097,81 @@ describe('WorkspaceTestResultsService', () => {
       expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('effective_status_cju.response_id = response.id'), { codedStatus: 5 });
     });
 
+    it.each([{}, {
+      unitName: '  ',
+      value: 'answer',
+      codingCode: '1',
+      score: '2'
+    }])(
+      'does not apply the regex timeout to a status search without a pattern (%j)', async filters => {
+        const qb = mockQueryBuilder();
+        (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+        qb.getRawMany.mockResolvedValue([{ total: '0' }]);
+
+        await service.searchResponses(23, {
+          version: 'v1',
+          codedStatus: '5',
+          responseSource: 'all',
+          regexSearch: true,
+          ...filters
+        });
+
+        expect(dataSource.transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
+        const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
+        expect(runner.query).not.toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
+      }
+    );
+
+    it.each([
+      { variableId: '  VAR_01  ', condition: 'strpos(response.variableid', timeout: false },
+      {
+        variableId: '^VAR_01$', condition: 'response.variableid =', timeout: true, operand: 'VAR_01'
+      },
+      {
+        variableId: 'VAR_01', unitName: '^UNIT', condition: 'strpos(response.variableid', timeout: true
+      }
+    ])('selects SQL and timeout together for $variableId (timeout: $timeout)', async ({
+      variableId, unitName, condition, timeout, operand
+    }) => {
+      const qb = mockQueryBuilder();
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([{ total: '0' }]);
+
+      await service.searchResponses(23, {
+        codedStatus: '5', regexSearch: true, variableId, unitName
+      });
+
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining(condition), { variableIdRegex: operand ?? variableId.trim() });
+      const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
+      if (timeout) expect(runner.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
+      else expect(runner.query).not.toHaveBeenCalled();
+    });
+
+    it('retains the invalid-pattern response for an oversized literal variable ID', async () => {
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      await expect(service.searchResponses(23, { variableId: 'x'.repeat(257), regexSearch: true }))
+        .rejects.toMatchObject({ response: { statusCode: 400, code: 'INVALID_REGEX', field: 'variableId' } });
+    });
+
+    it.each(['variableId', 'unitName', 'bookletName', 'group', 'code', 'personLogin'])(
+      'keeps the timeout and regex error for a pattern in %s', async field => {
+        const qb = mockQueryBuilder();
+        (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+        qb.getRawMany.mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+
+        await expect(service.searchResponses(23, { regexSearch: true, [field]: '^A' }))
+          .rejects.toThrow('Regular expression search timed out after 3000 ms');
+        const runner = (dataSource.createQueryRunner as jest.Mock).mock.results[0].value;
+        expect(runner.query).toHaveBeenCalledWith("SET LOCAL statement_timeout = '3000ms'");
+        expect(runner.startTransaction).toHaveBeenCalledWith('REPEATABLE READ');
+      }
+    );
+
     it('preserves the database timeout reason when a normal status search is cancelled', async () => {
       const qb = mockQueryBuilder();
       (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
       qb.getRawMany.mockRejectedValue(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
-      await expect(service.searchResponses(1, { version: 'v2', codedStatus: '5' }))
+      await expect(service.searchResponses(1, { version: 'v2', codedStatus: '5', regexSearch: true }))
         .rejects.toThrow('canceling statement due to statement timeout');
     });
 
@@ -1416,6 +1486,32 @@ describe('WorkspaceTestResultsService', () => {
         status_v1: 'CODING_INCOMPLETE',
         status_v2: 'UNSET'
       });
+    });
+
+    it.each(['5', 'CODING_COMPLETE'])('starts the default v1 page at the first matching ID for %s', async codedStatus => {
+      const qb = mockQueryBuilder();
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([{ total: '250', firstId: 42000 }]);
+      qb.getRawAndEntities.mockResolvedValue({ entities: [], raw: [] });
+
+      await service.searchResponses(23, { version: 'v1', codedStatus, responseSource: 'all' }, { page: 2, limit: 100 });
+
+      expect(qb.addSelect).toHaveBeenCalledWith('MIN(response.id)', 'firstId');
+      expect(qb.andWhere).toHaveBeenCalledWith('response.id >= :firstId', { firstId: 42000 });
+      expect(qb.orderBy).toHaveBeenCalledWith('response.id', 'ASC');
+      expect(qb.offset).toHaveBeenCalledWith(100);
+      expect(dataSource.transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
+    });
+
+    it('keeps explicitly sorted v1 status pages independent of the minimum ID', async () => {
+      const qb = mockQueryBuilder();
+      (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValue([{ total: '0' }]);
+
+      await service.searchResponses(23, { version: 'v1', codedStatus: '5' }, { sortBy: 'unitname' });
+
+      expect(qb.addSelect).not.toHaveBeenCalledWith('MIN(response.id)', 'firstId');
+      expect(qb.orderBy).toHaveBeenCalledWith('unit.name', 'ASC');
     });
 
     it('should apply DERIVE_ERROR codedStatus filters numerically', async () => {
@@ -2563,6 +2659,7 @@ describe('WorkspaceTestResultsService', () => {
       expect(sql).toContain(
         "REGEXP_REPLACE(UPPER(u.name), '\\.XML$', '', 'i') NOT IN"
       );
+      expect(sql).not.toContain('FROM unit u2');
       expect(sql).toContain(
         "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
       );

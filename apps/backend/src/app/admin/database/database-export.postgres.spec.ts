@@ -50,10 +50,13 @@ describePostgres('SQLite exports during concurrent PostgreSQL changes', () => {
       WHERE id IN (SELECT id FROM persons WHERE workspace_id = $1 ORDER BY id LIMIT 35)`, [workspaceId]);
     const file = join(directory, 'large-booklets.sqlite');
     const batches: number[] = [];
-    await new DatabaseExportService(source).exportWorkspaceToSqliteFile(file, workspaceId, (_progress, message) => {
+    const phases: Array<string | undefined> = [];
+    await new DatabaseExportService(source).exportWorkspaceToSqliteFile(file, workspaceId, (_progress, message, phase) => {
+      if (phases[phases.length - 1] !== phase) phases.push(phase);
       const match = /^Tabelle persons: (\d+)\//.exec(message);
       if (match) batches.push(Number(match[1]));
     });
+    expect(phases).toEqual(['counting', undefined, 'persons', undefined]);
     expect(batches[batches.length - 1]).toBe(2500);
     expect(batches.every((end, i) => end - (batches[i - 1] || 0) <= 16)).toBe(true);
     const sqlite = new DatabaseSync(file, { readOnly: true });
