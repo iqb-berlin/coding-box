@@ -325,6 +325,39 @@ describe('ReplayBackendService', () => {
       });
     });
 
+    it.each([
+      { dateAge: 299, age: 0 },
+      { dateAge: 0, age: 299 }
+    ])('honors remaining player freshness on a unit switch (Date: $dateAge s, Age: $age s)', ({ dateAge, age }) => {
+      const start = Date.UTC(2026, 0, 1);
+      jest.useFakeTimers({ now: start });
+      const workspace = `${mockServerUrl}admin/workspace/4`;
+      const playerUrl = `${workspace}/player/P?replayPart=player`;
+      const material = { unitDef: [], vocs: [], playerName: 'P' };
+      const cacheHeaders = { 'Cache-Control': 'private, max-age=300' };
+
+      service.getReplayAssets(4, 'first').subscribe();
+      httpMock.expectOne(`${workspace}/replay-assets/first?replayPart=material`)
+        .flush(material, { headers: cacheHeaders });
+      httpMock.expectOne(playerUrl).flush(replayAssets.player, { headers: cacheHeaders });
+      jest.advanceTimersByTime(299_000);
+
+      const nextMaterialUrl = `${workspace}/replay-assets/next?replayPart=material`;
+      service.getReplayAssets(4, 'next').subscribe();
+      httpMock.expectOne(nextMaterialUrl).flush(material, { headers: cacheHeaders });
+      httpMock.expectOne(playerUrl).flush(replayAssets.player, {
+        headers: { ...cacheHeaders, Date: new Date(Date.now() - dateAge * 1000).toUTCString(), Age: String(age) }
+      });
+
+      jest.advanceTimersByTime(999);
+      const cached = jest.fn();
+      service.getReplayAssets(4, 'next').subscribe(cached);
+      expect(cached).toHaveBeenCalledWith({ unitDef: [], vocs: [], player: replayAssets.player });
+      jest.advanceTimersByTime(1);
+      service.getReplayAssets(4, 'next').subscribe();
+      httpMock.expectOne(nextMaterialUrl).flush(replayAssets);
+    });
+
     it('expires the material while a slow player request is still in flight', () => {
       jest.useFakeTimers();
       const materialUrl = `${mockServerUrl}admin/workspace/4/replay-assets/u?replayPart=material`;

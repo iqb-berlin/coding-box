@@ -146,7 +146,8 @@ for (const [name, version] of Object.entries({
   handlebars: '4.7.10'
 })) {
   test(`all ${name} installations use the corrected release`, () => {
-    const installations = Object.entries(lock.packages).filter(([location]) => location.endsWith(`/${name}`));
+    const installations = Object.entries(lock.packages).filter(([location]) =>
+      location === `node_modules/${name}` || location.endsWith(`/node_modules/${name}`));
     assert.ok(installations.length > 0);
     for (const [location, entry] of installations) {
       assert.equal(entry.version, version, location);
