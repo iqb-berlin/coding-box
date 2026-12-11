@@ -24,7 +24,7 @@ interface StartCommand extends SchemerSessionMessage {
 
 export type VosStartCommand = StartCommand & (
   { schemerConfig: SchemerConfig; variables: VariableInfo[] } |
-  { schemerConfig?: never; variables: SchemerVariableV4[] }
+  { schemerConfig?: SchemerConfig; variables: SchemerVariableV4[] }
 );
 
 export interface VosSchemeChangedNotification extends SchemerSessionMessage {

@@ -1,13 +1,24 @@
 import { normalizeVariableInfoFormat, normalizeVariableInfoType } from '@iqb/responses/normalize/variable-info-spelling';
 import type { SchemeVariable, SchemerVariableV4, VosReadyNotification } from './message-types.interface';
 
-export function usesSchemerApi4(metadata: VosReadyNotification['metadata']): boolean {
+interface SchemerMetadata extends Record<string, unknown> {
+  id?: unknown;
+  '@id'?: unknown;
+  specVersion?: unknown;
+}
+
+export function readSchemerMetadata(metadata: VosReadyNotification['metadata']): SchemerMetadata {
   try {
-    const version = (typeof metadata === 'string' ? JSON.parse(metadata) : metadata)?.specVersion;
-    return typeof version === 'string' && /^4\.\d+(?:\.\d+)?$/.test(version);
+    const data: unknown = typeof metadata === 'string' ? JSON.parse(metadata) : metadata;
+    return data && typeof data === 'object' && !Array.isArray(data) ? data as SchemerMetadata : {};
   } catch {
-    return false;
+    return {};
   }
+}
+
+export function usesSchemerApi4(metadata: VosReadyNotification['metadata']): boolean {
+  const { specVersion } = readSchemerMetadata(metadata);
+  return typeof specVersion === 'string' && /^4\.\d+(?:\.\d+)?$/.test(specVersion);
 }
 
 const types: SchemerVariableV4['type'][] = [

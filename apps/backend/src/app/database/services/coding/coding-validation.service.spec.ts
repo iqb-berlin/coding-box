@@ -1897,7 +1897,10 @@ describe('CodingValidationService', () => {
       });
     });
 
-    it('should not warn when at least one regular code has a manual instruction', async () => {
+    it.each([
+      ['text', '<p>Manuell auswählbar</p>'],
+      ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">']
+    ])('does not warn when a regular code has a %s instruction', async (_label, manualInstruction) => {
       mockManualScopeQueries();
       mockWorkspaceFilesService.getUnitVariableDetails.mockResolvedValue([
         {
@@ -1918,7 +1921,7 @@ describe('CodingValidationService', () => {
                 {
                   id: 2,
                   label: 'Manual',
-                  manualInstruction: '<p>Manuell auswählbar</p>'
+                  manualInstruction
                 }
               ]
             }

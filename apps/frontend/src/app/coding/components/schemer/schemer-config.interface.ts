@@ -14,6 +14,7 @@ export interface SchemerConfig {
    * - 'editor': Can edit the scheme
    * - 'viewer': Can only view the scheme
    * - 'admin': Has full access to the scheme
+   * - 'guest': Read-only role understood by IQB Schemer
    */
-  role: 'editor' | 'viewer' | 'admin';
+  role: 'editor' | 'viewer' | 'admin' | 'guest';
 }
