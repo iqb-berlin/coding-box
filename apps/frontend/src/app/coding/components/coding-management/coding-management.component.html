@@ -221,6 +221,12 @@
 
       <!-- Data Section -->
       <div class="data-section">
+        @if (filterFailed()) {
+          <div role="alert">
+            <p>{{ 'ui-text.coding-management.filter-failed' | translate }}</p>
+            <button type="button" mat-stroked-button (click)="fetchResponsesWithFilters()">{{ 'coding-management.actions.retry' | translate }}</button>
+          </div>
+        } @else {
         <coding-box-response-table [data]="data" [displayedColumns]="displayedColumns" [totalRecords]="totalRecords()"
           [pageSize]="pageSize()" [pageIndex]="pageIndex()" [pageSizeOptions]="pageSizeOptions" [isLoading]="isLoading()"
           [currentStatusFilter]="filterParams().codedStatus || currentStatusFilterValue" [selectedVersion]="selectedStatisticsVersion()"
@@ -230,6 +236,7 @@
           (replayClick)="onReplayClick($event)" (showCodingScheme)="onShowCodingScheme($event)"
           (showUnitXml)="onShowUnitXml($event)" (reviewClick)="onReviewClick()" (sortChange)="onSortChange($event)">
         </coding-box-response-table>
+        }
       </div>
     </div>
   </div>

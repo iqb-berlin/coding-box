@@ -6,6 +6,7 @@ import { Job } from 'bullmq';
 import * as path from 'path';
 import * as fs from 'fs';
 import { pipeline } from 'stream/promises';
+import { removeExpiredWorkspaceDatabase } from '../../admin/database/database-export-retention';
 import { WorkspaceWorkerHost } from '../workspace-worker-host';
 import { requireJobId, rethrowJobError } from '../job-queue.util';
 import { getErrorMessage, getErrorStack } from '../../utils/error.util';
@@ -223,6 +224,10 @@ export class ExportJobProcessor extends WorkspaceWorkerHost implements OnModuleI
       for (const entry of entries) {
         const expiredPath = path.join(tempDir, entry.name);
         try {
+          if (entry.isFile()) {
+            await removeExpiredWorkspaceDatabase(expiredPath, this.jobQueueService);
+            continue;
+          }
           if (
             !entry.isDirectory() ||
             !entry.name.startsWith(
