@@ -17,7 +17,7 @@ import { normalizeRequestId, type RequestWithRequestId } from '../http/request-i
 import { AuthFailureException } from './auth-failure.exception';
 import { ValidatedBody } from '../http/validated-body.decorator';
 import type { RequestBody } from '../../../../../api-dto/request-contracts';
-import { ACCOUNT_ACTIONS, type AccountAction } from '../../../../../api-dto/account-action';
+import { isAccountAction, type AccountAction, type AccountActionResult } from '../../../../../api-dto/account-action';
 import { AuthErrorCode } from '../../../../../api-dto/auth-error-dto';
 
 @ApiTags('Authentication')
@@ -224,7 +224,7 @@ export class AuthController {
     required: true,
     description: 'Base64url-encoded SHA-256 challenge for the initiating browser session'
   })
-  @ApiQuery({ name: 'account_action', enum: [...ACCOUNT_ACTIONS], required: false })
+  @ApiQuery({ name: 'account_action', description: 'Account action or delete_credential:<UUID>', required: false })
   async login(
     @Res() res: Response,
     @Query('redirect_uri') redirectUri?: string,
@@ -232,7 +232,7 @@ export class AuthController {
     @Req() request?: RequestWithRequestId,
     @Query('account_action') accountAction?: AccountAction
   ): Promise<void> {
-    if (accountAction !== undefined && !ACCOUNT_ACTIONS.includes(accountAction)) {
+    if (accountAction !== undefined && !isAccountAction(accountAction)) {
       res.status(HttpStatus.BAD_REQUEST).json({ error: 'Unsupported account action' });
       return;
     }
@@ -279,6 +279,16 @@ export class AuthController {
     }
   }
 
+  private accountActionResult(
+    action?: AccountAction, returnedAction?: string, status?: string
+  ): AccountActionResult | undefined {
+    if (!action || (status !== 'success' && status !== 'cancelled')) return undefined;
+    // Some providers return only the action name without its credential parameter.
+    const actionName = action.split(':')[0];
+    if (returnedAction !== undefined && returnedAction !== action && returnedAction !== actionName) return undefined;
+    return { action, status };
+  }
+
   /**
    * Handle OpenID Connect Provider callback after authentication
    * @param code - Authorization code from OpenID Connect Provider
@@ -293,7 +303,7 @@ export class AuthController {
   @ApiQuery({ name: 'code', description: 'Authorization code from OpenID Connect Provider' })
   @ApiQuery({ name: 'state', description: 'State parameter for security' })
   @ApiQuery({ name: 'kc_action_status', enum: ['success', 'cancelled'], required: false })
-  @ApiQuery({ name: 'kc_action', enum: [...ACCOUNT_ACTIONS], required: false })
+  @ApiQuery({ name: 'kc_action', description: 'Account action reported by the provider', required: false })
   async callback(
     @Query('code') code: string,
     @Query('state') state: string,
@@ -363,11 +373,9 @@ export class AuthController {
         return;
       }
 
-      const action = pkceSession.accountAction;
-      const hasResult = action && (returnedAction === undefined || returnedAction === action) &&
-        (actionStatus === 'success' || actionStatus === 'cancelled');
+      const accountActionResult = this.accountActionResult(pkceSession.accountAction, returnedAction, actionStatus);
       const exchangeCode = await this.oidcAuthService.storeTokenExchange(
-        hasResult ? { ...tokenResponse, accountActionResult: { action, status: actionStatus } } : tokenResponse,
+        accountActionResult ? { ...tokenResponse, accountActionResult } : tokenResponse,
         pkceSession.browserChallenge
       );
       if (!exchangeCode) {

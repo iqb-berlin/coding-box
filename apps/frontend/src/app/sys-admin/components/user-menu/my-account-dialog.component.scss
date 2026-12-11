@@ -14,3 +14,16 @@ dd {
   justify-items: start;
   gap: 0.75rem;
 }
+
+.device-list {
+  list-style: none;
+  padding: 0;
+}
+
+.device-list li {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  padding-block: 0.5rem;
+  overflow-wrap: anywhere;
+}

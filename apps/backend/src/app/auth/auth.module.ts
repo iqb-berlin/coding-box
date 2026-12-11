@@ -7,6 +7,8 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthService } from './service/auth.service';
 import { OAuth2ClientCredentialsService } from './service/oauth2-client-credentials.service';
 import { OidcAuthService } from './service/oidc-auth.service';
+import { AccountSecurityController } from './account-security.controller';
+import { AccountSecurityService } from './service/account-security.service';
 import { AuthController } from './auth.controller';
 import { DatabaseModule } from '../database/database.module';
 import { UserModule } from '../user/user.module';
@@ -33,8 +35,8 @@ import { JournalService } from '../database/services/shared/journal.service';
       })
     })
   ],
-  controllers: [AuthController],
-  providers: [AuthService, OAuth2ClientCredentialsService, OidcAuthService, JwtStrategy, WorkspaceTokenStrategy, JournalService],
+  controllers: [AuthController, AccountSecurityController],
+  providers: [AccountSecurityService, AuthService, OAuth2ClientCredentialsService, OidcAuthService, JwtStrategy, WorkspaceTokenStrategy, JournalService],
   exports: [AuthService, OAuth2ClientCredentialsService, OidcAuthService, UserModule]
 })
 export class AuthModule { }
