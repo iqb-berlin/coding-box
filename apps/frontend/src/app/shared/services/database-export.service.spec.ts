@@ -138,6 +138,16 @@ describe('DatabaseExportService', () => {
     expect(service.canStart()).toBe(true);
   });
 
+  it('names the persons phase and clears it when the same percentage continues without a phase', async () => {
+    await startSystemJob();
+    http.expectOne(`${baseUrl}/job/job-1`).flush({ status: 'running', progress: 3, phase: 'persons' });
+    expect(service.getStatusLabel()).toContain('Personendaten und gespeicherte Testhefte');
+    await jest.advanceTimersByTimeAsync(2000);
+    http.expectOne(`${baseUrl}/job/job-1`).flush({ status: 'running', progress: 3 });
+    expect(service.getStatusLabel()).toBe('Läuft');
+    expect(service.progress()).toBe(3);
+  });
+
   it('lets a slow status request finish without overlapping or cancelling it', async () => {
     await startSystemJob();
     const status = http.expectOne(`${baseUrl}/job/job-1`);

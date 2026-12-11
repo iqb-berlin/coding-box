@@ -1,4 +1,5 @@
 import type { Job } from 'bullmq';
+import { readDatabaseExportProgress } from '../admin/database/database-export-progress';
 import type { ProcessDto } from '../../../../../api-dto/workspaces/process-dto';
 import { readTestResultsUploadProgress } from '../../../../../api-dto/files/test-results-upload-progress.dto';
 import type { ValidationTask } from '../database/entities/validation-task.entity';
@@ -77,6 +78,7 @@ function sanitizeJobData(data: unknown): Record<string, unknown> | undefined {
 }
 
 function overviewProgress(queueName: string, raw: unknown): { progress: unknown; message?: string } {
+  if (queueName === 'database-export') return readDatabaseExportProgress(raw, 'running');
   if (queueName === 'test-results-upload') return { progress: readTestResultsUploadProgress(raw).progress };
   if (!raw || typeof raw !== 'object' || !['content-pool', 'data-export'].includes(queueName)) return { progress: raw };
   const data = raw as { percentage?: unknown; progress?: unknown; message?: unknown };

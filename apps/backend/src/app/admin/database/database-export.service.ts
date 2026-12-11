@@ -11,9 +11,12 @@ import {
 import { openResponseIdCursor, readResponses, withResponseReaders } from './response-export-reader';
 import { DatabaseExportCancelledError } from './database-export-cancelled.error';
 
+import type { DatabaseExportPhase } from './database-export-progress';
+
 type ExportProgressCallback = (
   progress: number,
-  message: string
+  message: string,
+  phase?: DatabaseExportPhase
 ) => Promise<void> | void;
 
 type ExportCancellationCheck = () => Promise<boolean> | boolean;
@@ -130,12 +133,20 @@ export class DatabaseExportService {
       await runSqlite(db, `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(table.name)} (${definitions.join(', ')})`);
       if (table.rowCount) {
         const rowsBeforeTable = processedRows;
+        const phase = table.name === 'persons' ? 'persons' : undefined;
+        if (phase) {
+          await this.reportProgress(onProgress, this.calculateProgress(rowsBeforeTable, totalRows, index, tables.length), 'Personendaten', phase);
+        }
         await this.copyTable(manager, db, table, parameters, isCancelled, written => this.reportProgress(
           onProgress,
           this.calculateProgress(rowsBeforeTable + written, totalRows, index, tables.length),
-          `Tabelle ${table.name}: ${written}/${table.rowCount}`
+          `Tabelle ${table.name}: ${written}/${table.rowCount}`,
+          phase
         ));
         processedRows += table.rowCount;
+        if (phase) {
+          await this.reportProgress(onProgress, this.calculateProgress(processedRows, totalRows, index, tables.length), 'Personendaten abgeschlossen');
+        }
       } else {
         await this.reportProgress(
           onProgress,
@@ -243,14 +254,14 @@ export class DatabaseExportService {
   private async reportProgress(
     callback: ExportProgressCallback | undefined,
     progress: number,
-    message: string
+    message: string, phase?: DatabaseExportPhase
   ): Promise<void> {
     if (!callback) {
       return;
     }
 
     const boundedProgress = Math.max(0, Math.min(100, Math.round(progress)));
-    await callback(boundedProgress, message);
+    await callback(boundedProgress, message, phase);
   }
 
   private async getStableOrderByClause(

@@ -1701,6 +1701,7 @@
     "export-database": "Datenbank exportieren",
     "export-status": "Status",
     "export-status-queued": "In Warteschlange",
+    "export-status-persons": "Personendaten und gespeicherte Testhefte werden kopiert. Bei großen Testheften kann die Prozentanzeige mehrere Minuten unverändert bleiben.",
     "export-status-running": "Läuft",
     "export-status-completed": "Abgeschlossen",
     "export-status-failed": "Fehlgeschlagen",

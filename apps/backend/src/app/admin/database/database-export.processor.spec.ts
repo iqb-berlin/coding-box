@@ -37,6 +37,18 @@ describe('Database export audit outcomes', () => {
     expect(calls[calls.length - 1]).toBeGreaterThan(f.journalService.recordEvent.mock.invocationCallOrder[0]);
   });
 
+  it('reports the persons phase at an unchanged percentage without repeating Redis updates', async () => {
+    const f = fixture();
+    f.exportService.exportWorkspaceToSqliteFile.mockImplementation(async (_path, _id, report) => {
+      await report(3, 'counted');
+      await report(3, 'copy', 'persons');
+      await report(3, 'copy', 'persons');
+      await report(3, 'done');
+    });
+    await f.processor.processWorkspaceJob(f.job as never);
+    expect(f.job.updateProgress.mock.calls).toEqual([[0], [3], [{ percentage: 3, phase: 'persons' }], [3], [100]]);
+  });
+
   it('keeps the completed export and its single success event if the final progress update fails', async () => {
     const f = fixture();
     f.job.updateProgress.mockImplementation(async (progress: number) => {
