@@ -2476,6 +2476,32 @@ describe('CodingManagementManualComponent', () => {
     expect(loadManualTabDataSpy).not.toHaveBeenCalled();
   });
 
+  it('scrolls within the active tab without loading it twice after navigation', () => {
+    jest.useFakeTimers();
+    try {
+      component.selectedManualTabIndex.set(0);
+      const internals = component as unknown as {
+        loadManualTabData(tab: 'execution'): void;
+        stopResponseAnalysisView(): void;
+      };
+      const load = jest.spyOn(internals, 'loadManualTabData').mockImplementation();
+      const leaveAnalysis = jest.spyOn(internals, 'stopResponseAnalysisView').mockImplementation();
+      const scroll = jest.spyOn(component, 'scrollToSection').mockImplementation();
+
+      component.goToManualTab('execution');
+      component.onManualTabChanged(component.selectedManualTabIndex());
+      component.goToManualTab('execution', 'manual-execution');
+      jest.runOnlyPendingTimers();
+
+      expect(leaveAnalysis).toHaveBeenCalledTimes(1);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(load).toHaveBeenCalledWith('execution');
+      expect(scroll).toHaveBeenCalledWith('manual-execution');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('should not reload coding jobs when switching to the execution tab', () => {
     component.selectedManualTabIndex.set(1);
     const componentInternals = component as unknown as {
