@@ -131,11 +131,11 @@ describe('ReplayBackendService', () => {
 
       const assetsReq = httpMock.expectOne(req => {
         const expectedUrl = `${mockServerUrl}admin/workspace/1/replay-assets/unit%201`;
-        return req.url === expectedUrl && req.params.get('replayPart') === 'assets';
+        return req.url === expectedUrl && req.params.get('replayPart') === 'material';
       });
       expect(assetsReq.request.method).toBe('GET');
       expect(assetsReq.request.urlWithParams).toBe(
-        `${mockServerUrl}admin/workspace/1/replay-assets/unit%201?replayPart=assets`
+        `${mockServerUrl}admin/workspace/1/replay-assets/unit%201?replayPart=material`
       );
       expect(assetsReq.request.headers.get('Authorization')).toBe('Bearer url-token');
       assetsReq.flush({
@@ -237,16 +237,30 @@ describe('ReplayBackendService', () => {
   });
 
   describe('getReplayAssets', () => {
+    it('loads referenced players through the same authenticated URL across units', () => {
+      for (const unit of ['unit-a', 'unit-b']) {
+        const result = jest.fn();
+        service.getReplayAssets(4, unit, 'url-token', 'attempt-1').subscribe(result);
+        httpMock.expectOne(`${mockServerUrl}admin/workspace/4/replay-assets/${unit}?replayPart=material`)
+          .flush({ unitDef: [{ data: unit }], vocs: [], playerName: 'ASPECT-2.0.0' });
+        const player = httpMock.expectOne(`${mockServerUrl}admin/workspace/4/player/ASPECT-2.0.0?replayPart=player`);
+        expect(player.request.headers.get('Authorization')).toBe('Bearer url-token');
+        expect(player.request.headers.get('X-Replay-Attempt-Id')).toBe('attempt-1');
+        player.flush([{ data: 'html' }]);
+        expect(result).toHaveBeenCalledWith({ unitDef: [{ data: unit }], vocs: [], player: [{ data: 'html' }] });
+      }
+    });
+
     it('should fetch assets with the stored auth token when no URL token is supplied', () => {
       service.getReplayAssets(1, 'unit-1').subscribe();
 
       const req = httpMock.expectOne(request => {
         const expectedUrl = `${mockServerUrl}admin/workspace/1/replay-assets/unit-1`;
-        return request.url === expectedUrl && request.params.get('replayPart') === 'assets';
+        return request.url === expectedUrl && request.params.get('replayPart') === 'material';
       });
       expect(req.request.method).toBe('GET');
       expect(req.request.urlWithParams).toBe(
-        `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=assets`
+        `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=material`
       );
       expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
       req.flush({ unitDef: [], player: [], vocs: [] });
@@ -295,7 +309,7 @@ describe('ReplayBackendService', () => {
     it('should keep cache entries separate when the signed-in user changes', () => {
       service.getReplayAssets(1, 'unit-1').subscribe();
       const firstRequest = httpMock.expectOne(
-        `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=assets`
+        `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=material`
       );
       firstRequest.flush(replayAssets, {
         headers: { 'Cache-Control': 'private, max-age=300' }
@@ -304,11 +318,25 @@ describe('ReplayBackendService', () => {
       authServiceMock.getLoggedUser.mockReturnValue({ sub: 'different-internal-user' });
       service.getReplayAssets(1, 'unit-1').subscribe();
       const secondRequest = httpMock.expectOne(
-        `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=assets`
+        `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=material`
       );
       secondRequest.flush(replayAssets, {
         headers: { 'Cache-Control': 'private, max-age=300' }
       });
+    });
+
+    it('expires the material while a slow player request is still in flight', () => {
+      jest.useFakeTimers();
+      const materialUrl = `${mockServerUrl}admin/workspace/4/replay-assets/u?replayPart=material`;
+      service.getReplayAssets(4, 'u').subscribe();
+      httpMock.expectOne(materialUrl).flush({ unitDef: [], vocs: [], playerName: 'P' }, {
+        headers: { 'Cache-Control': 'private, max-age=1' }
+      });
+      const player = httpMock.expectOne(`${mockServerUrl}admin/workspace/4/player/P?replayPart=player`);
+      jest.advanceTimersByTime(1100);
+      player.flush([{ data: 'html' }], { headers: { 'Cache-Control': 'private, max-age=300' } });
+      service.getReplayAssets(4, 'u').subscribe();
+      httpMock.expectOne(materialUrl).flush(replayAssets);
     });
 
     it('should reload assets after the server max-age expires', () => {
