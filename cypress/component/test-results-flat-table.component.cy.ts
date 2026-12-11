@@ -107,10 +107,10 @@ describe('TestResultsFlatTableComponent', () => {
     cy.wait('@filteredResponses', { timeout: 20000 });
     cy.contains('mat-label', 'Spezialfilter').parents('mat-form-field').find('mat-select').click();
     cy.contains('mat-option', 'Navigationsmeldung für alle berücksichtigten Aufgaben').scrollIntoView().should('be.visible');
-    cy.contains('mat-option', 'Keine Logdaten importiert').click();
+    cy.contains('mat-option', 'Keine Logdaten für diese Auswertung').click();
     cy.get('body').type('{esc}');
     cy.wait('@noLogResponses');
-    cy.contains('.log-status-chip', 'Keine Logdaten importiert').should('not.have.class', 'clean');
+    cy.contains('.log-status-chip', 'Keine Logdaten für diese Auswertung').should('not.have.class', 'clean');
     cy.get('.log-status-count').should('not.exist');
   });
 });

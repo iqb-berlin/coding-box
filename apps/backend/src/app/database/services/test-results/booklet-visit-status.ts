@@ -5,11 +5,12 @@ import {
 export const navigationStatusLabels = {
   complete: 'Navigationsmeldung für alle berücksichtigten Aufgaben',
   incomplete: 'Navigationsmeldung fehlt',
-  no_logs: 'Keine Logdaten importiert'
+  no_logs: 'Keine Logdaten für diese Auswertung'
 } as const;
 
 export function normalizeNavigationStatus(value: string): string {
   const lower = value.toLowerCase();
+  if (lower === 'keine logdaten importiert') return 'no_logs';
   if (lower === 'vollständig') return 'complete';
   if (lower === 'unvollständig') return 'incomplete';
   return Object.entries(navigationStatusLabels).find(([key, label]) => key === lower || label.toLowerCase() === lower)?.[0] ?? '';

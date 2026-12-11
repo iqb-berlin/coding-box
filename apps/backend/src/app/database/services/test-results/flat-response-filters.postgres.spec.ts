@@ -27,6 +27,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
   const schema = `flat_response_filters_${process.pid}_${Date.now()}`;
   let db: DataSource;
   let service: TestResultsResponsesService;
+  const globalIgnoredUnits = ['IGNORED'];
   let optionsService: TestResultsFilterOptionsService;
   let searchService: TestResultsSearchService;
 
@@ -100,7 +101,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
         (1, 2, 'STARTED', 1000), (2, 2, 'ENDED', 2000);
     `);
     const exclusions = createMock<WorkspaceExclusionService>({
-      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: ['IGNORED'], ignoredBooklets: [], testletIgnoredUnits: [] })
+      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits, ignoredBooklets: [], testletIgnoredUnits: [] })
     });
     const anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
     service = new TestResultsResponsesService(db.getRepository(ResponseEntity), db, exclusions, anomalies);
@@ -210,6 +211,50 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await db.query('UPDATE session SET bookletid = 5 WHERE id = 501');
       await db.query('DELETE FROM bookletlog WHERE id = 91');
       await db.query('DELETE FROM unitlog WHERE id = 91');
+    }
+  });
+
+  it('reports the absence of logs within the selected units when the only unit log is excluded', async () => {
+    const filters = { unit: 'UNIT_E', includeLogAnomalies: 'true' };
+    const label = 'Keine Logdaten für diese Auswertung';
+    try {
+      await db.query('UPDATE session SET bookletid = 6 WHERE id = 501');
+      await db.query("INSERT INTO unit VALUES (91, 5, 'SECOND', 'SECOND')");
+      await db.query("INSERT INTO unitlog VALUES (91, 91, 'PLAYER', 'RUNNING', 1000)");
+      const [before] = await expectResponses({ ...filters, unitProgress: 'incomplete' }, [8]);
+      expect(before.hasImportedLogs).toBe(true);
+      globalIgnoredUnits.push('SECOND');
+      const [after] = await expectResponses({ ...filters, unitProgress: label }, [8]);
+      expect(after).toMatchObject({ hasImportedLogs: false, logAnomalies: [] });
+      await expectResponses({ ...filters, unitProgress: 'Keine Logdaten importiert' }, [8]);
+      await expectResponses({ ...filters, unitProgress: 'incomplete' }, []);
+      expect((await optionsService.findFlatResponseFilterOptions(42, filters)).unitProgresses).toEqual([label]);
+    } finally {
+      globalIgnoredUnits.splice(1);
+      await db.query('DELETE FROM unitlog WHERE id = 91');
+      await db.query('DELETE FROM unit WHERE id = 91');
+      await db.query('UPDATE session SET bookletid = 5 WHERE id = 501');
+    }
+  });
+
+  it('retains the recorded error time without ordering undated events', async () => {
+    const filters = { unit: 'UNIT_E', includeLogAnomalies: 'true', logAnomalies: 'controller_error' };
+    const open = 'Zeitliche Zuordnung von Fehler, Aufgabe und Folgemeldung offen';
+    const expectError = async (count: number, evidence: string) => {
+      const [row] = await expectResponses(filters, [8]);
+      expect(row.logAnomalies).toContainEqual(expect.objectContaining({ code: 'controller_error', count, evidence }));
+    };
+    try {
+      await db.query(`INSERT INTO bookletlog VALUES
+        (91, 5, 'CONTROLLER', 'RUNNING', 1000), (92, 5, 'CURRENT_UNIT_ID', 'UNIT_E', 2000),
+        (93, 5, 'CONTROLLER', 'ERROR', 3000), (94, 5, 'CONTROLLER', 'PAUSED', NULL)`);
+      await expectError(1, `CONTROLLER : ERROR bei 3000 · ${open}`);
+      await db.query("INSERT INTO bookletlog VALUES (95, 5, 'CONTROLLER', 'ERROR', 0)");
+      await expectError(2, `CONTROLLER : ERROR bei 3000 · ${open}`);
+      await db.query('UPDATE bookletlog SET ts = NULL WHERE id = 93');
+      await expectError(2, `CONTROLLER = ERROR gemeldet · ${open}`);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 95');
     }
   });
 

@@ -49,7 +49,9 @@ export function controllerEndStatusSql(bookletId: string): string {
 export function controllerErrorEvidence(logs: Event[], errors: Event[]): string {
   const events = logs.filter(event => event.key === 'CURRENT_UNIT_ID' || event.key === 'CONTROLLER');
   if (events.some(event => !(Number(event.ts) > 0))) {
-    return 'CONTROLLER = ERROR gemeldet · Zeitliche Zuordnung von Fehler, Aufgabe und Folgemeldung offen';
+    const datedError = errors.find(error => Number(error.ts) > 0);
+    const errorText = datedError ? `CONTROLLER : ERROR bei ${datedError.ts}` : 'CONTROLLER = ERROR gemeldet';
+    return `${errorText} · Zeitliche Zuordnung von Fehler, Aufgabe und Folgemeldung offen`;
   }
   // The repository returns events sorted by timestamp.
   const time = Number(errors[errors.length - 1].ts);

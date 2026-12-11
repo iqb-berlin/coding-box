@@ -3685,7 +3685,7 @@
     "empty-help": "Bitte versuchen Sie es mit anderen Filtern.",
     "severity-critical": "kritisch",
     "severity-warning": "Warnung",
-    "no-logs": "Keine Logdaten importiert",
+    "no-logs": "Keine Logdaten für diese Auswertung",
     "coverage-unknown": "Logabdeckung unbekannt",
     "rule-count": "Regeln: {{count}}",
     "severity-none": "Keine Regel ausgelöst",
