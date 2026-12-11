@@ -899,7 +899,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
     this.loadLogAnomalySummary();
   }
 
-  private reloadLogAnomalySummaryIfRequested(): void { return this.statistics.reloadLogAnomalySummaryIfRequested(); }
+  protected reloadLogAnomalySummaryIfRequested(): void { return this.statistics.reloadLogAnomalySummaryIfRequested(); }
 
   readonly hasLogAnomalySummary = this.summary.hasLogAnomalySummary;
 

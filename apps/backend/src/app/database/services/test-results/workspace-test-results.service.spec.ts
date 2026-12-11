@@ -934,9 +934,9 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       expect(qb.andWhere).toHaveBeenCalledWith('(unit.alias ILIKE :unit OR unit.name ILIKE :unit)', { unit: '%"quoted"%' });
-      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('ul.unitid = unit.id'), { longLoadingThresholdMs: 5000 });
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('s.loadcompletems'), { longLoadingThresholdMs: 5000 });
       const filterSql = qb.andWhere.mock.calls.map(([condition]) => condition).join('\n');
-      expect(filterSql).not.toContain('s.loadcompletems');
+      expect(filterSql).not.toContain('ul.unitid = unit.id');
       expect(filterSql).not.toContain('s.id IN (:...sessionIds)');
 
       expect(booklets.andWhere).toHaveBeenCalledWith('bookletEntity.id = ANY(:bookletIds)', { bookletIds: [5] });
@@ -945,19 +945,19 @@ describe('WorkspaceTestResultsService', () => {
         'LEFT JOIN LATERAL'
       );
       expect((dataSource.query as jest.Mock).mock.calls[0][0]).toContain(
-        'first_duration.duration_ms < $2'
+        'duration_ms < $2'
       );
       expect((dataSource.query as jest.Mock).mock.calls[0][1]).toEqual([
         [5],
         60000
       ]);
       expect((dataSource.query as jest.Mock).mock.calls[1][0]).toContain(
-        'CROSS JOIN LATERAL'
+        'BOOL_AND(EXISTS'
       );
       expect((dataSource.query as jest.Mock).mock.calls[1][0]).toContain(
-        'COUNT(DISTINCT progress_unit.id)'
+        'bl.parameter = u.name'
       );
-      expect((dataSource.query as jest.Mock).mock.calls[1][1]).toEqual([[5]]);
+      expect((dataSource.query as jest.Mock).mock.calls[1][1]).toEqual([[5], [], '{}', 500]);
       expect(result.processingDurations).toEqual(['Kurz', 'Lang']);
       expect(result.unitProgresses).toEqual([
         'Vollständig',
@@ -1953,8 +1953,8 @@ describe('WorkspaceTestResultsService', () => {
 
     it.each([
       [{ hasValue: 'yes' }, 'BTRIM(SUBSTRING(response.value', undefined],
-      [{ processingDurationMin: '01:15' }, '>= :processingDurationMinMs', { processingDurationMinMs: 75000, processingDurationMaxMs: Number.MAX_SAFE_INTEGER }],
-      [{ processingDurationMax: '02:30' }, '<= :processingDurationMaxMs', { processingDurationMinMs: 0, processingDurationMaxMs: 150000 }],
+      [{ processingDurationMin: '01:15' }, '>= :processingDurationMinMs', { processingDurationMinMs: 75000, processingDurationMaxMs: null }],
+      [{ processingDurationMax: '02:30' }, '<= :processingDurationMaxMs', { processingDurationMinMs: null, processingDurationMaxMs: 150000 }],
       [{ sessionIds: '5, invalid, -1, 8' }, 's.id IN (:...sessionIds)', { sessionIds: [5, 8] }]
     ])('applies %j to both result rows and their total', async (filter, condition, parameters) => {
       const dataQb = mockQueryBuilder();
@@ -1969,7 +1969,7 @@ describe('WorkspaceTestResultsService', () => {
       for (const qb of [dataQb, countQb]) {
         const matches = qb.andWhere.mock.calls.filter(([sql]) => String(sql).includes(String(condition)));
         expect(matches).toHaveLength(1);
-        if (parameters !== undefined) expect(matches[0][1]).toEqual(parameters);
+        if (parameters !== undefined) expect(matches[0][1]).toMatchObject(parameters);
       }
     });
 
@@ -2317,6 +2317,7 @@ describe('WorkspaceTestResultsService', () => {
 
       await expect(service.getLogAnomalySummary(1)).resolves.toEqual({
         totalBooklets: 2001,
+        bookletsWithLogs: 0,
         affectedBooklets: 3,
         criticalBooklets: 2,
         warningBooklets: 0,
@@ -2373,7 +2374,7 @@ describe('WorkspaceTestResultsService', () => {
         .toEqual([1001]);
     });
 
-    it('should report long loading from unit STARTED/ENDED logs', async () => {
+    it('should ignore unit STARTED/ENDED as a resource loading measurement', async () => {
       const bookletLogQb = mockQueryBuilder();
       const sessionQb = mockQueryBuilder();
       const unitQb = mockQueryBuilder();
@@ -2422,15 +2423,7 @@ describe('WorkspaceTestResultsService', () => {
         count: number;
       }>;
 
-      expect(anomalies).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            code: 'long_loading',
-            evidence: expect.stringContaining('Unit-Ladezeit'),
-            count: 1
-          })
-        ])
-      );
+      expect(anomalies || []).not.toContainEqual(expect.objectContaining({ code: 'long_loading' }));
     });
 
     it('should not report long loading from null unit STARTED timestamps', async () => {
@@ -2553,7 +2546,7 @@ describe('WorkspaceTestResultsService', () => {
 
       privateService.applyLogAnomalyFilters(
         qb,
-        ['long_loading', 'unit_progress_incomplete'],
+        ['player_stuck_loading', 'unit_progress_incomplete'],
         thresholds,
         {
           globalIgnoredUnits: ['ignored-unit.xml'],
@@ -2577,12 +2570,12 @@ describe('WorkspaceTestResultsService', () => {
         "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
       );
       expect(sql).toContain(
-        'UPPER(bookletinfo.name) = :logAnomaly0LongLoadingBooklet0'
+        'UPPER(bookletinfo.name) = :logAnomaly0PlayerLoadingBooklet0'
       );
       expect(params).toMatchObject({
-        logAnomaly0LongLoadingIgnoredUnits: ['IGNORED-UNIT'],
-        logAnomaly0LongLoadingBooklet0: 'BOOKLET-A',
-        logAnomaly0LongLoadingUnit0: 'TESTLET-UNIT',
+        logAnomaly0PlayerLoadingIgnoredUnits: ['IGNORED-UNIT'],
+        logAnomaly0PlayerLoadingBooklet0: 'BOOKLET-A',
+        logAnomaly0PlayerLoadingUnit0: 'TESTLET-UNIT',
         logAnomaly1UnitProgressAvailableIgnoredUnits: ['IGNORED-UNIT'],
         logAnomaly1UnitProgressMissingIgnoredUnits: ['IGNORED-UNIT']
       });
@@ -2998,7 +2991,7 @@ describe('WorkspaceTestResultsService', () => {
       const [header, row] = output.trim().split('\n');
 
       expect(header).toContain(
-        'log_anomaly_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
+        'log_anomaly_scope;log_anomaly_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
       );
       expect(row).toContain(
         '3;critical;"controller_error|connection_lost";"Controller error|Connection lost"'

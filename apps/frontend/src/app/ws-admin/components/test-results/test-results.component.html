@@ -185,6 +185,9 @@
       <div class="log-quality-metric">
         <div class="label">{{ 'ui-text.test-results.checked-booklets' | translate }}</div>
         <div class="value">{{ summary.totalBooklets }}</div>
+        @if (summary.bookletsWithLogs !== undefined) {
+        <div class="hint">{{ 'ui-text.test-results.with-log-data' | translate: { count: summary.bookletsWithLogs } }}</div>
+        }
       </div>
       <div class="log-quality-metric affected">
         <div class="label">{{ 'ui-text.test-results.anomalous-booklets' | translate }}</div>
@@ -301,6 +304,7 @@
         [showWorkspaceLogAnomalies]="showTestResultsLogAnomalies()"
         [forceShowLogAnomalies]="forceShowLogAnomalyTableColumn()"
         [enableRegexSearch]="enableRegexSearch()"
+        (settingsChanged)="reloadLogAnomalySummaryIfRequested()"
         (responseDeleted)="onFlatTableResponseDeleted()"
       />
     } @loading (after 100ms) {

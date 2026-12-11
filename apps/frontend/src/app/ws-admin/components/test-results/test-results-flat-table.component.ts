@@ -135,6 +135,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
 
   readonly enableRegexSearch = input(false);
 
+  readonly settingsChanged = output<void>();
   readonly responseDeleted = output<void>();
   private readonly flatSearchSubject = new Subject<void>();
 
@@ -146,7 +147,10 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       if (!this.hasInvalidRegexFilters()) this.fetchFlatResponses(0, this.flatPageSize());
     });
     this.data.errors$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(error => this.showFlatResponseLoadError(error));
-    this.settings.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.onFlatFilterChanged());
+    this.settings.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.onFlatFilterChanged();
+      this.settingsChanged.emit();
+    });
     this.actions.deleted$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.data.invalidateCaches();
       this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
@@ -238,25 +242,8 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   }
 
   private syncMediaFiltersFromFlatFilters(): void {
-    const next: FlatTableMediaFilter[] = [];
-    if (this.flatFilters().geogebra) {
-      next.push('geogebra');
-    }
-    if (this.flatFilters().audioLow) {
-      next.push('audioLow');
-    }
-    if (this.flatFilters().nonEmptyResponse) {
-      next.push('nonEmptyResponse');
-    }
-    if (this.flatFilters().sessionFilter) {
-      next.push('sessionFilter');
-    }
-    if (this.flatFilters().shortProcessing) {
-      next.push('shortProcessing');
-    }
-    if (this.flatFilters().longLoading) {
-      next.push('longLoading');
-    }
+    const switches = ['geogebra', 'audioLow', 'nonEmptyResponse', 'sessionFilter', 'unknownDuration', 'shortProcessing', 'longLoading'] as const;
+    const next: FlatTableMediaFilter[] = switches.filter(key => this.flatFilters()[key]);
     if (this.processingDurationEnabled()) {
       next.push('processingDuration');
     }
@@ -313,7 +300,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
     this.flatFilters.update(value => ({ ...value, audioLow: selected.has('audioLow') }));
     this.flatFilters.update(value => ({ ...value, nonEmptyResponse: selected.has('nonEmptyResponse') }));
     this.flatFilters.update(value => ({ ...value, sessionFilter: selected.has('sessionFilter') }));
-    this.flatFilters.update(value => ({ ...value, shortProcessing: selected.has('shortProcessing') }));
+    this.flatFilters.update(value => ({ ...value, shortProcessing: selected.has('shortProcessing'), unknownDuration: selected.has('unknownDuration') }));
     this.flatFilters.update(value => ({ ...value, longLoading: selected.has('longLoading') }));
 
     this.processingDurationEnabled.set(selected.has('processingDuration'));
@@ -569,7 +556,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       focusLostThresholdMs: String(this.focusLostThresholdMs()),
       sessionSpanThresholdMs: String(this.sessionSpanThresholdMs()),
       repeatedStartThreshold: String(this.repeatedStartThreshold()),
-      processingDurations: '',
+      processingDurations: this.flatFilters().unknownDuration ? 'Unbekannt' : '',
       processingDurationMin: this.processingDurationEnabled() ?
         String(this.processingDurationMin()) :
         '',

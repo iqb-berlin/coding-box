@@ -2,7 +2,6 @@ import { createMock } from '@golevelup/ts-jest';
 import { DataSource, SelectQueryBuilder } from 'typeorm';
 import { TestResultsResponsesService } from './test-results-responses.service';
 import { TestResultsSearchService } from './test-results-search.service';
-import { findLongLoadingUnitIds } from './flat-response-filters';
 import { TestResultsFilterOptionsService } from './test-results-filter-options.service';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import { FlatResponseOptions } from './workspace-test-results.types';
@@ -64,7 +63,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       CREATE UNLOGGED TABLE "${schema}".unit_tag (id INT PRIMARY KEY, "unitId" INT, tag TEXT);
       CREATE UNLOGGED TABLE "${schema}".bookletlog (id INT PRIMARY KEY, bookletid INT, key TEXT, parameter TEXT, ts BIGINT);
       CREATE UNLOGGED TABLE "${schema}".session (
-        id INT PRIMARY KEY, bookletid INT, browser TEXT, os TEXT, screen TEXT, loadcompletems BIGINT);
+        id INT PRIMARY KEY, bookletid INT, browser TEXT, os TEXT, screen TEXT, loadcompletems BIGINT, ts BIGINT);
       CREATE UNLOGGED TABLE "${schema}".unitlog (id INT PRIMARY KEY, unitid INT, key TEXT, parameter TEXT, ts BIGINT);
 
       INSERT INTO "${schema}".persons VALUES
@@ -179,6 +178,65 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses(filters, ids);
   });
 
+  it('pairs each controller run with its own end and keeps open runs unknown', async () => {
+    await db.query(`INSERT INTO bookletlog VALUES
+      (91, 5, 'CONTROLLER', 'RUNNING', 100),
+      (92, 5, 'CONTROLLER', 'TERMINATED_PAUSED', 60100),
+      (93, 5, 'CONTROLLER', 'LOADING', 100000),
+      (94, 5, 'CONTROLLER', 'RUNNING', 110000)`);
+    try {
+      await expectResponses({ unit: 'UNIT_E', processingDurationMin: '01:00', processingDurationMax: '01:00' }, [8]);
+      await expectResponses({ unit: 'UNIT_E', shortProcessing: 'true' }, []);
+      await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, [8]);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 94');
+    }
+  });
+
+  it('matches navigation by the exported booklet alias when two units share an original ID', async () => {
+    await db.query("UPDATE unit SET alias = 'ORIGINAL' WHERE id IN (2,3)");
+    await db.query("INSERT INTO bookletlog VALUES (91, 2, 'CURRENT_UNIT_ID', 'UNIT_B', 1000)");
+    try {
+      await expectResponses({ unitProgress: 'Vollständig' }, [5]);
+      await expectResponses({ logAnomalies: 'unit_progress_incomplete', response: 'E' }, []);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id = 91');
+      await db.query('UPDATE unit SET alias = name WHERE id IN (2,3)');
+    }
+  });
+
+  it('does not pair a start with an earlier end or span two completed runs', async () => {
+    await db.query(`INSERT INTO bookletlog VALUES
+      (91, 5, 'CONTROLLER', 'RUNNING', 100),
+      (92, 5, 'CONTROLLER', 'TERMINATED', 600100),
+      (93, 5, 'CONTROLLER', 'RUNNING', 1200100),
+      (94, 5, 'CONTROLLER', 'TERMINATED_PAUSED', 1800100)`);
+    try {
+      await expectResponses({ unit: 'UNIT_E', shortProcessing: 'true' }, []);
+      await expectResponses({ unit: 'UNIT_E', processingDurationMin: '20:00' }, []);
+      await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, []);
+      await db.query('UPDATE bookletlog SET ts = 100 WHERE id = 92');
+      await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, [8]);
+      await expectResponses({ unit: 'UNIT_E', shortProcessing: 'true' }, []);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 94');
+    }
+  });
+
+  it('requires the focus return event within the same run', async () => {
+    await db.query("INSERT INTO bookletlog VALUES (91, 5, 'FOCUS', 'HAS_NOT', 1000)");
+    try {
+      const filter = { logAnomalies: 'focus_lost_long', focusLostThresholdMs: 2000 };
+      await expectResponses(filter, []);
+      await db.query("INSERT INTO bookletlog VALUES (92, 5, 'FOCUS', 'HAS', 3000)");
+      await expectResponses(filter, [8]);
+      await db.query("INSERT INTO bookletlog VALUES (93, 5, 'CONTROLLER', 'LOADING', 2000)");
+      await expectResponses(filter, []);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 93');
+    }
+  });
+
   it('keeps booklet anomaly counts independent of the page and other filters', async () => {
     await expectResponses({ logAnomalies: 'connection_lost', limit: 2, page: 2 }, [3, 4], 4);
     await expectResponses({ logAnomalies: 'connection_lost', response: 'D' }, [4]);
@@ -201,19 +259,19 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses({ ...filters, response: '^D$' }, [4]);
   });
 
-  it('matches session or unit loading, including equality at the threshold', async () => {
+  it('matches reported resource loading, including equality at the threshold', async () => {
     await expectResponses({ longLoading: 'true', longLoadingThresholdMs: 100 }, [1, 2, 3, 4, 5, 6, 7, 8]);
-    await expectResponses({ longLoading: 'true', longLoadingThresholdMs: 1000 }, [5]);
+    await expectResponses({ longLoading: 'true', longLoadingThresholdMs: 1000 }, []);
     await expectResponses({ longLoading: 'true', longLoadingThresholdMs: 1001 }, []);
   });
 
-  it('checks loading on filtered units and counts session-only matches only in the results table', async () => {
+  it('uses the same session loading threshold for result rows and choices', async () => {
     const filters = { code: 'A', longLoading: 'yes', longLoadingThresholdMs: 100 };
     await expectResponses({ ...filters, unit: 'UNIT_A' }, [1, 2, 3, 4]);
-    await expectResponses({ ...filters, unit: 'UNIT_B', longLoadingThresholdMs: 1000 }, [5]);
+    await expectResponses({ ...filters, unit: 'UNIT_B', longLoadingThresholdMs: 1000 }, []);
     await expectResponses({ ...filters, unit: 'UNIT_B', longLoadingThresholdMs: 1001 }, []);
     const choices = await optionsService.findFlatResponseFilterOptions(42, filters);
-    expect(choices.units).toEqual(['UNIT_B']);
+    expect(choices.units).toEqual(['UNIT_A', 'UNIT_B', 'UNIT_C', 'UNIT_D', 'UNIT_E']);
   });
 
   it('searches short values within the displayed Unicode prefix and handles ambiguous leading spaces', async () => {
@@ -304,8 +362,6 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       (10, 6, 'STARTED', 0), (11, 6, 'ENDED', 5000),
       (12, 7, 'STARTED', 0), (13, 7, 'ENDED', 5000)`);
     try {
-      await expect(findLongLoadingUnitIds(db, 43, 5000)).resolves.toEqual([6]);
-      await expect(findLongLoadingUnitIds(db, 42, 5000)).resolves.toEqual([]);
       const empty = await optionsService.findFlatResponseFilterOptions(42, { longLoading: 'yes', longLoadingThresholdMs: 5000 });
       expect(Object.values(empty).every(values => values.length === 0)).toBe(true);
     } finally {

@@ -23,18 +23,14 @@ describe('TestResultsFlatTableComponent', () => {
       win.localStorage.setItem('id_token', 'ct-dummy-token');
     });
 
-    let callIndex = 0;
     cy.intercept(
       'GET',
       '**/admin/workspace/**/test-results/flat-responses*',
       req => {
-        callIndex += 1;
         expect(req.url).to.contain(
           '/admin/workspace/9/test-results/flat-responses'
         );
-        if (callIndex >= 2) {
-          expect(req.query.responseStatus).to.eq('VALUE_CHANGED');
-        }
+        if (req.query.responseStatus === 'VALUE_CHANGED') req.alias = 'filteredResponses';
         req.reply({
           statusCode: 200,
           body: {
@@ -48,6 +44,8 @@ describe('TestResultsFlatTableComponent', () => {
                 login: 'user1',
                 booklet: 'B1',
                 unit: 'U1',
+                bookletUnitName: 'U1-second',
+                logAnomalies: [{ code: 'connection_lost', severity: 'info', label: 'LOST gemeldet', evidence: 'CONNECTION : LOST', count: 1 }],
                 response: 'VAR_1',
                 responseStatus: 'VALUE_CHANGED',
                 responseValue: '42',
@@ -87,18 +85,22 @@ describe('TestResultsFlatTableComponent', () => {
       const translate = fixture.debugElement.injector.get(TranslateService);
       translate.setTranslation('de', translations);
       translate.use('de');
+      fixture.componentRef.setInput('showWorkspaceLogAnomalies', true);
       fixture.autoDetectChanges();
     });
 
     cy.wait('@flatResponses', { timeout: 20000 });
     cy.contains('P001');
     cy.contains('VAR_1');
+    cy.contains('U1-second');
+    cy.contains('Original-ID U1');
+    cy.contains('.log-status-chip', 'Testheft');
 
     cy.contains('mat-label', 'Antwortstatus').click();
     cy.contains('mat-label', 'Antwortstatus')
       .parents('mat-form-field')
       .find('input')
       .type('VALUE_CHANGED');
-    cy.wait('@flatResponses', { timeout: 20000 });
+    cy.wait('@filteredResponses', { timeout: 20000 });
   });
 });

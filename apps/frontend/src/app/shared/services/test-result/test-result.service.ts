@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   catchError, Observable, of, Subject, tap
 } from 'rxjs';
+import { TestResultPreferences } from './test-result-preferences';
 import { SERVER_URL } from '../../../injection-tokens';
 import { TestResultCacheService } from './test-result-cache.service';
 import { ValidationTaskStateService } from '../validation/validation-task-state.service';
@@ -43,6 +44,7 @@ export interface FlatTestResultResponseRow {
   login: string;
   booklet: string;
   unit: string;
+  bookletUnitName?: string;
   response: string;
   responseStatus: string;
   responseValue: string;
@@ -62,6 +64,7 @@ export interface LogAnomalySummary {
 
 export interface LogAnomalyDashboardSummary {
   totalBooklets: number;
+  bookletsWithLogs?: number;
   affectedBooklets: number;
   criticalBooklets: number;
   warningBooklets: number;
@@ -191,6 +194,7 @@ export type { QuickSearchResult, QuickSearchResultItem, QuickSearchResultKind } 
   providedIn: 'root'
 })
 export class TestResultService {
+  private readonly preferences = inject(TestResultPreferences);
   readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
   private cacheService = inject(TestResultCacheService);
@@ -245,6 +249,14 @@ export class TestResultService {
       .pipe(catchError(() => of(null)));
   }
 
+  private logAnomalyParams(options: Record<string, string | undefined>): HttpParams {
+    let params = new HttpParams({ fromObject: this.preferences.logThresholds });
+    Object.entries(options).forEach(([key, value]) => {
+      if (value?.trim()) params = params.set(key, value.trim());
+    });
+    return params;
+  }
+
   getLogAnomalySummary(
     workspaceId: number,
     options: {
@@ -254,18 +266,7 @@ export class TestResultService {
       repeatedStartThreshold?: string;
     } = {}
   ): Observable<LogAnomalyDashboardSummary> {
-    let params = new HttpParams();
-    const addIf = (key: string, value?: string) => {
-      const v = (value || '').trim();
-      if (v) {
-        params = params.set(key, v);
-      }
-    };
-
-    addIf('longLoadingThresholdMs', options.longLoadingThresholdMs);
-    addIf('focusLostThresholdMs', options.focusLostThresholdMs);
-    addIf('sessionSpanThresholdMs', options.sessionSpanThresholdMs);
-    addIf('repeatedStartThreshold', options.repeatedStartThreshold);
+    const params = this.logAnomalyParams(options);
 
     return this.http
       .get<LogAnomalyDashboardSummary>(
@@ -284,19 +285,7 @@ export class TestResultService {
       limit?: string;
     } = {}
   ): Observable<LogAnomalyDetailsResponse> {
-    let params = new HttpParams();
-    const addIf = (key: string, value?: string) => {
-      const v = (value || '').trim();
-      if (v) {
-        params = params.set(key, v);
-      }
-    };
-
-    addIf('longLoadingThresholdMs', options.longLoadingThresholdMs);
-    addIf('focusLostThresholdMs', options.focusLostThresholdMs);
-    addIf('sessionSpanThresholdMs', options.sessionSpanThresholdMs);
-    addIf('repeatedStartThreshold', options.repeatedStartThreshold);
-    addIf('limit', options.limit);
+    const params = this.logAnomalyParams(options);
 
     return this.http
       .get<LogAnomalyDetailsResponse>(

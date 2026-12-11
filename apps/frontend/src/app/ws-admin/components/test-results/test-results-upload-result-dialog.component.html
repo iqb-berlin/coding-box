@@ -224,13 +224,7 @@
         <div class="k">{{ 'ui-text.test-results-upload-result-dialog.booklets-with-logs' | translate }}</div>
         <div class="v">{{ result.logMetrics.bookletsWithLogs | number:'1.0-0' }} / {{ result.logMetrics.totalBooklets | number:'1.0-0' }}</div>
         <div class="k">{{ 'ui-text.test-results-upload-result-dialog.units-with-logs' | translate }}</div>
-        <div class="v">{{ result.logMetrics.unitsWithLogs | number:'1.0-0' }} / {{ result.logMetrics.totalUnits | number:'1.0-0' }}</div>
-        <div class="k">{{ 'ui-text.test-results-upload-result-dialog.booklet-coverage' | translate }}</div>
-        <div class="v">{{ (result.logMetrics.totalBooklets > 0 ? (result.logMetrics.bookletsWithLogs /
-          result.logMetrics.totalBooklets * 100) : 0) | number:'1.0-1' }}%</div>
-        <div class="k">{{ 'ui-text.test-results-upload-result-dialog.unit-coverage' | translate }}</div>
-        <div class="v">{{ (result.logMetrics.totalUnits > 0 ? (result.logMetrics.unitsWithLogs /
-          result.logMetrics.totalUnits * 100) : 0) | number:'1.0-1' }}%</div>
+        <div class="v">{{ result.logMetrics.unitsWithLogs | number:'1.0-0' }}</div>
       </div>
     </div>
     }

@@ -74,6 +74,7 @@ export class TestResultsExportService {
     anomalies: LogAnomalySummary[]
   ): Record<string, string | number> {
     return {
+      log_anomaly_scope: 'person_booklet',
       log_anomaly_count: anomalies.reduce(
         (sum, anomaly) => sum + anomaly.count,
         0
@@ -121,12 +122,7 @@ export class TestResultsExportService {
     ];
 
     if (includeLogAnomalies) {
-      headers.push(
-        'log_anomaly_count',
-        'log_anomaly_max_severity',
-        'log_anomaly_codes',
-        'log_anomaly_labels'
-      );
+      headers.push('log_anomaly_scope', 'log_anomaly_count', 'log_anomaly_max_severity', 'log_anomaly_codes', 'log_anomaly_labels');
     }
 
     const csvStream = csv.format({
@@ -245,7 +241,7 @@ export class TestResultsExportService {
       const anomaliesByBookletId = includeLogAnomalies ?
         await this.anomalies.findLogAnomaliesForBooklets(
           Array.from(new Set(units.map(unit => unit.booklet.id))),
-          this.anomalies.buildLogAnomalyThresholds({}),
+          this.anomalies.buildLogAnomalyThresholds(filters?.logThresholds || {}),
           exclusions
         ) :
         new Map<number, LogAnomalySummary[]>();

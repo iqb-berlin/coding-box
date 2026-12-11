@@ -126,6 +126,7 @@ export interface TextSearchFilter {
 
 export interface LogAnomalyDashboardSummary {
   totalBooklets: number;
+  bookletsWithLogs: number;
   affectedBooklets: number;
   criticalBooklets: number;
   warningBooklets: number;
@@ -157,6 +158,7 @@ export interface TestResultsExportFilters {
   unitNames?: string[];
   personIds?: number[];
   includeLogAnomalies?: boolean;
+  logThresholds?: Partial<LogAnomalyThresholds>;
 }
 
 export type TestResultsDeleteTargetKind = 'persons' | 'booklets' | 'units';
@@ -273,6 +275,7 @@ export type FlatResponseRow = {
   login: string;
   booklet: string;
   unit: string;
+  bookletUnitName?: string;
   response: string;
   responseStatus: string;
   responseValue: string;
