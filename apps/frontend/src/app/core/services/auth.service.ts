@@ -9,10 +9,11 @@ import {
   tap
 } from 'rxjs';
 import { jwtDecode } from 'jwt-decode';
+import type { AccountSecurity } from '../../../../../../api-dto/account-security';
 import type { AccountAction } from '../../../../../../api-dto/account-action';
 import { AppService } from './app.service';
 import { AuthExchangeResponse, DecodedToken, UserProfile } from './auth.models';
-import { suppressGlobalAndAuthRedirectHttpErrorContext } from '../interceptors/http-error-context';
+import { suppressGlobalAndAuthRedirectHttpErrorContext, suppressGlobalAndForbiddenHttpErrorContext } from '../interceptors/http-error-context';
 import { AuthRequestCancelledError } from '../interceptors/auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from '../interceptors/auth-refresh-unavailable.error';
 import { SessionRecoveryService } from './session-recovery.service';
@@ -173,6 +174,18 @@ export class AuthService {
     } else {
       this.document.location.href = this.document.location.origin;
     }
+  }
+
+  loadAccountSecurity(): Observable<AccountSecurity> {
+    return this.http.get<AccountSecurity>(`${this.appService.serverUrl}auth/account-security`, {
+      context: suppressGlobalAndForbiddenHttpErrorContext()
+    });
+  }
+
+  endAccountSession(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.appService.serverUrl}auth/account-security/sessions/${encodeURIComponent(id)}`, {
+      context: suppressGlobalAndForbiddenHttpErrorContext()
+    });
   }
 
   get accountConsoleUrl(): string {

@@ -17,10 +17,56 @@
     <button mat-stroked-button (click)="auth.startAccountAction('CONFIGURE_TOTP')">
       {{ 'ui-text.my-account.configure-otp' | translate }}
     </button>
-    <a [href]="auth.accountConsoleUrl" target="_blank" rel="noopener">
-      {{ 'ui-text.my-account.more-settings' | translate }}
-    </a>
+    <button mat-stroked-button (click)="loadSecurity()" [disabled]="busy()" [attr.aria-expanded]="expanded()">
+      {{ (expanded() ? 'ui-text.my-account.refresh' : 'ui-text.my-account.manage-devices') | translate }}
+    </button>
   </div>
+  @if (busy()) {
+    <p role="status">{{ 'ui-text.my-account.loading' | translate }}</p>
+  }
+  @if (failed()) {
+    <p role="alert">{{ 'ui-text.my-account.load-error' | translate }}</p>
+    <a [href]="auth.accountConsoleUrl" target="_blank" rel="noopener">{{ 'ui-text.my-account.fallback' | translate }}</a>
+  }
+  @if (security(); as data) {
+    <h3>{{ 'ui-text.my-account.authenticators' | translate }}</h3>
+    <ul class="device-list">
+      @for (device of data.authenticators; track device.id) {
+        <li>
+          <span>{{ device.name || ('ui-text.my-account.unnamed-authenticator' | translate) }}</span>
+          @if (device.removable) {
+            <button mat-button [disabled]="busy()" (click)="removeAuthenticator(device.id)">
+              {{ 'ui-text.my-account.remove-device' | translate }}
+            </button>
+          }
+        </li>
+      } @empty {
+        <li>{{ 'ui-text.my-account.no-authenticators' | translate }}</li>
+      }
+    </ul>
+    <h3>{{ 'ui-text.my-account.active-sessions' | translate }}</h3>
+    <ul class="device-list">
+      @for (session of data.sessions; track session.id) {
+        <li>
+          <strong>{{ session.browser }} · {{ session.os }}</strong>
+          <span>{{ 'ui-text.my-account.last-access' | translate }} {{ session.lastAccess | date:'dd.MM.yyyy, HH:mm' }}</span>
+          @if (session.current) {
+            <span>{{ 'ui-text.my-account.current-session' | translate }}</span>
+          } @else if (pendingSession() === session.id) {
+            <span>{{ 'ui-text.my-account.confirm-session' | translate }}</span>
+            <div>
+              <button mat-button [disabled]="busy()" (click)="pendingSession.set(null)">{{ 'common.cancel' | translate }}</button>
+              <button mat-stroked-button [disabled]="busy()" (click)="endSession(session.id)">{{ 'ui-text.my-account.confirm-end' | translate }}</button>
+            </div>
+          } @else {
+            <button mat-button [disabled]="busy()" (click)="pendingSession.set(session.id)">{{ 'ui-text.my-account.end-session' | translate }}</button>
+          }
+        </li>
+      } @empty {
+        <li>{{ 'ui-text.my-account.no-sessions' | translate }}</li>
+      }
+    </ul>
+  }
 </mat-dialog-content>
 <mat-dialog-actions align="end">
   <button mat-button mat-dialog-close>{{ 'deferred-view.close' | translate }}</button>

@@ -54,6 +54,40 @@ describe('My account in a workspace', () => {
     cy.get('mat-dialog-container dd').should('contain.text', 'Geändert');
   });
 
+  it('lists authenticators and confirms ending only another session', () => {
+    const current = { id: 'here', os: 'Linux', browser: 'Chrome', lastAccess: 1735689600000, current: true };
+    const other = { ...current, id: 'other', browser: 'Firefox', current: false };
+    let sessions = [current, other];
+    cy.intercept('GET', '**/api/auth/account-security', req => req.reply({
+      authenticators: [{ id: 'device', name: 'Diensthandy', removable: true }], sessions
+    }));
+    cy.intercept('DELETE', '**/api/auth/account-security/sessions/other', req => {
+      sessions = [current];
+      req.reply({ statusCode: 204 });
+    }).as('endSession');
+    cy.contains('button', 'Geräte und Sitzungen verwalten').click();
+    cy.contains('li', 'Diensthandy').should('contain.text', 'Gerät entfernen');
+    cy.contains('li', 'Diese Sitzung').should('not.contain.text', 'Sitzung abmelden');
+    cy.contains('li', 'Firefox').contains('button', 'Sitzung abmelden').click();
+    cy.contains('button', 'Abbrechen').click();
+    cy.contains('li', 'Firefox').contains('button', 'Sitzung abmelden').click();
+    cy.contains('button', 'Jetzt abmelden').click();
+    cy.wait('@endSession');
+    cy.contains('li', 'Firefox').should('not.exist');
+    cy.contains('li', 'Diese Sitzung').should('be.visible');
+    cy.contains('a', 'Kontoverwaltung bei Keycloak').should('not.exist');
+  });
+
+  it('offers retry and the provider when the account cannot use the management API', () => {
+    cy.intercept('GET', '**/api/auth/account-security', { statusCode: 403 });
+    cy.contains('button', 'Geräte und Sitzungen verwalten').click();
+    cy.contains('a', 'Kontoverwaltung bei Keycloak').should('be.visible');
+    cy.intercept('GET', '**/api/auth/account-security', { authenticators: [], sessions: [] });
+    cy.contains('button', 'Geräte und Sitzungen aktualisieren').click();
+    cy.contains('li', 'Kein Authenticator eingerichtet').should('be.visible');
+    cy.contains('a', 'Kontoverwaltung bei Keycloak').should('not.exist');
+  });
+
   it('shows login when the provider rejects the returning tab’s session', () => {
     cy.intercept('POST', '**/api/auth/validate', { statusCode: 401 }).as('sessionCheck');
     cy.intercept('POST', '**/api/auth/refresh', { statusCode: 401 });

@@ -179,7 +179,7 @@
       "file": {},
       "functions": {
         "class AuthController#1/method callback#1": {
-          "complexity": 29
+          "complexity": 25
         }
       }
     },

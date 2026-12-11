@@ -167,6 +167,23 @@ describe('AuthController', () => {
     expect(exchange?.accountActionResult).toEqual(expected ? { action: 'UPDATE_PASSWORD', status: expected } : undefined);
   });
 
+  it('binds a credential removal to the identifier stored with the browser challenge', async () => {
+    const action = 'delete_credential:12af3456-a123-0123-4123-123456789abc';
+    await controller.login(response, '/workspace/1', browserChallenge, undefined, action);
+    expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(expect.any(String), 'code-verifier', browserChallenge, action);
+    oidcAuthService.consumePkceVerifier?.mockResolvedValue({ codeVerifier: 'code-verifier', browserChallenge, accountAction: action });
+    await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, 'success', 'delete_credential');
+    expect(oidcAuthService.storeTokenExchange?.mock.calls[0][0].accountActionResult).toEqual({ action, status: 'success' });
+  });
+
+  it.each(['delete_credential:', 'delete_credential:../password', 'delete_credential:1&next=update'])(
+    'rejects malformed credential actions (%s)', async action => {
+      await controller.login(response, '/workspace/1', browserChallenge, undefined, action as never);
+      expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+      expect(oidcAuthService.storePkceVerifier).not.toHaveBeenCalled();
+    }
+  );
+
   it('omits action feedback on a regular login even if a callback includes a status', async () => {
     await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, 'success', 'UPDATE_PASSWORD');
     expect(oidcAuthService.storeTokenExchange?.mock.calls[0][0].accountActionResult).toBeUndefined();
