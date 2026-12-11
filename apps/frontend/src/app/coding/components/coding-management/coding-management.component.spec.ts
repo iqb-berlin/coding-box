@@ -1591,10 +1591,14 @@ describe('CodingManagementComponent', () => {
 
       expect(component.data).toEqual([]);
       expect(component.totalRecords()).toBe(0);
-      expect(component['filterFailed']()).toBe(true);
+      fixture.detectChanges();
+      const alert = fixture.nativeElement.querySelector('.data-section [role="alert"]');
+      expect(alert).not.toBeNull();
       expect(mockSnackBar.open).not.toHaveBeenCalled();
-      component['fetchResponsesWithFilters']();
-      expect(component['filterFailed']()).toBe(false);
+      alert.querySelector('button').click();
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.data-section [role="alert"]')).toBeNull();
+      expect(mockCodingManagementService.searchResponses).toHaveBeenCalledTimes(2);
     });
 
     it('reports no matches after a successful empty search', () => {
