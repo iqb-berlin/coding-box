@@ -1755,8 +1755,10 @@ describe('WorkspaceTestResultsService', () => {
 
       const bookletQb = mockQueryBuilder();
       (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(bookletQb);
-      bookletQb.getMany.mockResolvedValue([
-        { id: 10, bookletinfo: { name: 'Booklet 1' } }
+      bookletQb.getRawMany.mockResolvedValue([
+        {
+          id: 10, name: 'Booklet 1', navigationStatus: 'incomplete', shortestRunDurationMs: null
+        }
       ]);
 
       const unitQb = mockQueryBuilder();

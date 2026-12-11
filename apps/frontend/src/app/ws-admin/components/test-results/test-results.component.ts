@@ -54,9 +54,8 @@ import {
   debounceTime, finalize,
   Subject, Subscription
 } from 'rxjs';
-import {
-  calculateBookletProcessingTime, isBookletComplete, hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime
-} from './booklet-result-status';
+import { hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime } from './booklet-result-status';
+import { TestResultPreferences } from '../../../shared/services/test-result/test-result-preferences';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import {
   Booklet, TestResultPerson as P, Response, Unit
@@ -267,7 +266,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   readonly unitNotesMap = this.details.unitNotesMap;
   readonly isVariableValidationRunning = signal<boolean>(false);
   readonly variableValidationResult = signal<VariableValidationDto | null>(null);
-  readonly SHORT_PROCESSING_TIME_THRESHOLD_MS: number = 60000;
+  private readonly preferences = inject(TestResultPreferences);
   private validationStatusInterval: number | null = null;
 
   private isInitialized: boolean = false;
@@ -812,11 +811,9 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   protected setSelectedBooklet(booklet: Booklet) { return this.details.setSelectedBooklet(booklet); }
 
-  calculateBookletProcessingTime(booklet: Booklet): number | null { return calculateBookletProcessingTime(booklet); }
-
-  protected isBookletComplete(booklet: Booklet): boolean { return isBookletComplete(booklet); }
-
-  protected hasShortProcessingTime(booklet: Booklet): boolean { return hasShortBookletProcessingTime(booklet, this.SHORT_PROCESSING_TIME_THRESHOLD_MS); }
+  protected hasShortProcessingTime(booklet: Booklet): boolean {
+    return hasShortBookletProcessingTime(booklet, this.preferences.settings.shortProcessingThresholdMs);
+  }
 
   protected hasGeogebraResponse(unit: Unit): boolean { return hasGeogebraResponse(unit); }
 

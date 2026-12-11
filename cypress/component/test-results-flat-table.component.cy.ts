@@ -45,6 +45,7 @@ describe('TestResultsFlatTableComponent', () => {
           '/admin/workspace/9/test-results/flat-responses'
         );
         if (req.query.responseStatus === 'VALUE_CHANGED') req.alias = 'filteredResponses';
+        if (req.query.longLoading === 'true') req.alias = 'longLoadingResponses';
         if (req.query.unitProgress === 'no_logs') req.alias = 'noLogResponses';
         const noLogs = req.query.unitProgress === 'no_logs';
         req.reply({
@@ -126,5 +127,12 @@ describe('TestResultsFlatTableComponent', () => {
     cy.wait('@noLogResponses');
     cy.contains('.log-status-chip', 'Keine Logdaten für diese Auswertung').should('not.have.class', 'clean');
     cy.get('.log-status-count').should('not.exist');
+
+    cy.get('button[aria-label="Filter zurücksetzen"]').click();
+    cy.contains('mat-label', 'Spezialfilter').parents('mat-form-field').find('mat-select').click();
+    cy.contains('mat-option', 'Keine Logdaten für diese Auswertung').should('have.attr', 'aria-selected', 'false');
+    cy.contains('mat-option', 'Lange Ressourcenladezeit').click();
+    cy.get('body').type('{esc}');
+    cy.wait('@longLoadingResponses').its('request.query').should('not.have.property', 'unitProgress');
   });
 });

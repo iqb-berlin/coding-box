@@ -1,15 +1,16 @@
 // A controller can resume from PAUSED several times in one run. A new load or
 // a terminal event separates runs even when the browser reuses the same booklet.
-// Tied events form one unknown moment. If every event there is a boundary,
+// Distinct states at one timestamp form an unknown moment. If all are boundaries,
 // a subsequent RUNNING starts a measurable interval in either ordering.
 export function controllerRunDurations(bookletId: string): string {
-  return `WITH moments AS (
+  return `WITH distinct_events AS (
+    SELECT DISTINCT ts, parameter FROM bookletlog
+    WHERE bookletid = ${bookletId} AND key = 'CONTROLLER'
+  ), moments AS (
     SELECT ts, CASE WHEN COUNT(*) = 1 THEN MIN(parameter) END AS parameter,
       BOOL_AND(COALESCE(parameter IN ('LOADING', 'TERMINATED', 'TERMINATED_PAUSED', 'ERROR'), FALSE)) AS boundaries_only,
       COUNT(*) > 1 AS tied
-    FROM bookletlog
-    WHERE bookletid = ${bookletId} AND key = 'CONTROLLER'
-    GROUP BY ts
+    FROM distinct_events GROUP BY ts
   ), events AS (
     SELECT *, LAG(parameter) OVER (ORDER BY ts) AS previous,
       LAG(boundaries_only AND tied) OVER (ORDER BY ts) AS follows_tied_boundaries,

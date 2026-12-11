@@ -955,14 +955,14 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 1040
+        "max-lines": 1003
       },
       "functions": {
         "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
           "max-lines-per-function": 118
         },
         "class TestResultsQueryService#1/method findPersonTestResults#1": {
-          "max-lines-per-function": 216
+          "max-lines-per-function": 176
         },
         "class TestResultsQueryService#1/method findUnitsByName#1": {
           "max-lines-per-function": 127
@@ -1486,7 +1486,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1224
+        "max-lines": 1223
       },
       "functions": {}
     },

@@ -44,7 +44,7 @@ export function bookletVisitStatus(bookletId: string, bookletName: string, ignor
   const visible = `NOT (${normalized} = ANY(CAST(${ignored} AS text[])))
     AND NOT (COALESCE(CAST(${byBooklet} AS jsonb) -> UPPER(${bookletName}), '[]'::jsonb) ? ${normalized})`;
   return `(CASE WHEN NOT ${hasBookletLogsSql(bookletId, visible)} THEN 'no_logs'
-    ELSE (SELECT CASE WHEN BOOL_AND(EXISTS (
+    ELSE (SELECT CASE WHEN COUNT(*) = 0 THEN NULL WHEN BOOL_AND(EXISTS (
       SELECT 1 FROM bookletlog bl WHERE bl.bookletid = u.bookletid
         AND bl.key = 'CURRENT_UNIT_ID' AND bl.parameter = u.name
     )) THEN 'complete' ELSE 'incomplete' END

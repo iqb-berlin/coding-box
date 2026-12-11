@@ -6,6 +6,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository
 } from 'typeorm';
+import { bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
+import { controllerRunDurations } from './controller-run-duration';
+import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { CacheService } from '../../../cache/cache.service';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { Booklet } from '../../entities/booklet.entity';
@@ -224,42 +227,7 @@ export class TestResultsQueryService {
   async findPersonTestResults(
     personId: number,
     workspaceId: number
-  ): Promise<
-    {
-      id: number;
-      name: string;
-      logs: {
-        id: number;
-        bookletid: number;
-        ts: string;
-        parameter: string;
-        key: string;
-      }[];
-      units: {
-        id: number;
-        name: string;
-        alias: string | null;
-        results: {
-          id: number;
-          unitid: number;
-          variableid: string;
-          status: string;
-          value: string;
-          subform: string;
-          code?: number | null;
-          score?: number | null;
-          codedstatus?: string;
-        }[];
-        tags: {
-          id: number;
-          unitId: number;
-          tag: string;
-          color?: string;
-          createdAt: Date;
-        }[];
-      }[];
-    }[]
-  > {
+  ): Promise<PersonTestResult[]> {
     if (!personId || !workspaceId) {
       throw new Error('Both personId and workspaceId are required.');
     }
@@ -274,17 +242,19 @@ export class TestResultsQueryService {
       );
 
       const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-      const globalIgnoredSet = new Set(exclusions.globalIgnoredUnits.map(u => u.toUpperCase().replace(/\.XML$/i, '')));
-      const ignoredBookletsSet = new Set(exclusions.ignoredBooklets.map(b => b.toUpperCase()));
-
-      const bookletsQuery = this.bookletRepository
-        .createQueryBuilder('booklet')
-        .innerJoinAndSelect('booklet.bookletinfo', 'bookletinfo')
-        .where('booklet.personid = :personId', { personId })
-        .select(['booklet.id', 'bookletinfo.name']);
+      const visit = bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet');
+      const runs = controllerRunDurations('booklet.id');
+      const bookletsQuery = this.bookletRepository.createQueryBuilder('booklet')
+        .innerJoin('booklet.bookletinfo', 'bookletinfo')
+        .innerJoin('booklet.person', 'person')
+        .where('booklet.personid = :personId AND person.workspace_id = :workspaceId', { personId, workspaceId })
+        .select('booklet.id', 'id')
+        .addSelect('bookletinfo.name', 'name')
+        .addSelect(visit, 'navigationStatus')
+        .addSelect(`(SELECT MIN(duration_ms)::double precision FROM (${runs}) durations)`, 'shortestRunDurationMs')
+        .setParameters(visitExclusionParameters(exclusions));
       applyIgnoredBookletsToQuery(bookletsQuery, exclusions.ignoredBooklets);
-      const booklets = await bookletsQuery
-        .getMany();
+      const booklets = await bookletsQuery.getRawMany<Omit<PersonTestResult, 'logs' | 'units'>>();
 
       if (!booklets || booklets.length === 0) {
         this.logger.log(`No booklets found for personId: ${personId}`);
@@ -408,7 +378,7 @@ export class TestResultsQueryService {
         bookletLogsMap.get(log.bookletid)?.push({
           id: log.id,
           bookletid: log.bookletid,
-          ts: log.ts.toString(),
+          ts: String(log.ts ?? 0),
           key: log.key,
           parameter: log.parameter
         });
@@ -423,18 +393,10 @@ export class TestResultsQueryService {
       });
 
       return booklets.map(booklet => ({
-        id: booklet.id,
-        name: booklet.bookletinfo.name,
+        ...booklet,
         logs: bookletLogsMap.get(booklet.id) || [],
         units: (unitsMap.get(booklet.id) || [])
-          .filter(unit => {
-            const uName = unit.name.toUpperCase().replace(/\.XML$/i, '');
-            const bName = booklet.bookletinfo.name.toUpperCase();
-            if (globalIgnoredSet.has(uName)) return false;
-            if (ignoredBookletsSet.has(bName)) return false;
-            return !exclusions.testletIgnoredUnits.some(t => t.bookletId.toUpperCase() === bName && t.unitId.toUpperCase()
-              .replace(/\.XML$/i, '') === uName);
-          })
+          .filter(unit => !isExcludedByResolvedExclusions(exclusions, booklet.name, unit.name))
           .map(unit => ({
             id: unit.id,
             name: unit.name,

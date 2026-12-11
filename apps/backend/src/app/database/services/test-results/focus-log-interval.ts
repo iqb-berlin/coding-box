@@ -9,7 +9,11 @@ export function longestFocusInterval(logs: BookletLog[]): number {
     const boundary = log.key === 'CONTROLLER' && boundaries.includes(log.parameter);
     if (!boundary && !(log.key === 'FOCUS' && ['HAS', 'HAS_NOT'].includes(log.parameter))) continue;
     const time = Number(log.ts);
-    if (!(time > 0)) return 0;
+    if (!(time > 0)) {
+      // A repeated loss cannot shorten a dated interval or start a measurable one.
+      if (!boundary && log.parameter === 'HAS_NOT') continue;
+      return 0;
+    }
     const signals = events.get(time) || new Set<string>();
     signals.add(boundary ? 'boundary' : log.parameter);
     events.set(time, signals);
@@ -34,7 +38,7 @@ export function focusIntervalSql(bookletId: string, threshold: number): string {
       OR (key = 'CONTROLLER' AND parameter IN ('LOADING', 'ERROR', 'TERMINATED', 'TERMINATED_PAUSED')))
   ), moments AS (
     SELECT ts, CASE WHEN COUNT(DISTINCT signal) = 1 THEN MIN(signal) ELSE 'boundary' END AS signal
-    FROM signals GROUP BY ts
+    FROM signals WHERE ts > 0 OR signal <> 'HAS_NOT' GROUP BY ts
   ), intervals AS (
     SELECT *, COUNT(*) FILTER (WHERE signal <> 'HAS_NOT') OVER (
       ORDER BY ts ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS interval_id FROM moments

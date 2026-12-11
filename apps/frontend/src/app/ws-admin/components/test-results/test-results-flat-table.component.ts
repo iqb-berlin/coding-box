@@ -469,10 +469,9 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   protected clearFlatFilters(): void {
     this.backendInvalidRegexFields.clear();
     this.flatFilters.set(this.createDefaultFlatFilters());
-    this.syncMediaFiltersFromFlatFilters();
-
     this.processingDurationEnabled.set(false);
     this.unitProgressFilters.set([]);
+    this.syncMediaFiltersFromFlatFilters();
 
     this.flatPageIndex.set(0);
     this.fetchFlatResponses(0, this.flatPageSize());

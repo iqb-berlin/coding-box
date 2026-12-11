@@ -1,5 +1,8 @@
 import { createMock } from '@golevelup/ts-jest';
 import { DataSource, SelectQueryBuilder } from 'typeorm';
+import { TestResultsQueryService } from './test-results-query.service';
+import { UnitTagService } from '../workspace/unit-tag.service';
+import { CacheService } from '../../../cache/cache.service';
 import { TestResultsResponsesService } from './test-results-responses.service';
 import { TestResultsSearchService } from './test-results-search.service';
 import { TestResultsFilterOptionsService } from './test-results-filter-options.service';
@@ -29,6 +32,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
   let service: TestResultsResponsesService;
   let anomalies: TestResultsAnomaliesService;
   const globalIgnoredUnits = ['IGNORED'];
+  let personResults: TestResultsQueryService;
   let optionsService: TestResultsFilterOptionsService;
   let searchService: TestResultsSearchService;
 
@@ -59,7 +63,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
         id INT PRIMARY KEY, unitid INT, variableid TEXT, status SMALLINT, value TEXT,
         is_autocoder_generated BOOLEAN DEFAULT false,
         status_v1 SMALLINT, status_v2 SMALLINT, status_v3 SMALLINT,
-        code_v1 BIGINT, code_v2 BIGINT, code_v3 BIGINT, score_v1 BIGINT, score_v2 BIGINT);
+        code_v1 BIGINT, code_v2 BIGINT, code_v3 BIGINT, score_v1 BIGINT, score_v2 BIGINT, subform TEXT);
       CREATE UNLOGGED TABLE "${schema}".coding_job (id INT PRIMARY KEY, status TEXT, workspace_id INT);
       CREATE UNLOGGED TABLE "${schema}".coding_job_unit (response_id INT, coding_job_id INT, workspace_id INT);
       CREATE UNLOGGED TABLE "${schema}".unit_tag (id INT PRIMARY KEY, "unitId" INT, tag TEXT);
@@ -106,6 +110,9 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     });
     anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
     service = new TestResultsResponsesService(db.getRepository(ResponseEntity), db, exclusions, anomalies);
+    personResults = new TestResultsQueryService(
+      db.getRepository(Persons), db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(ResponseEntity), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), createMock<UnitTagService>({ findAllByUnitIds: async () => [] }), createMock<CacheService>(), exclusions
+    );
     optionsService = new TestResultsFilterOptionsService(db.getRepository(ResponseEntity), db, exclusions);
     searchService = new TestResultsSearchService(
       db.getRepository(ResponseEntity),
@@ -202,6 +209,45 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, [8]);
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 96');
+    }
+  });
+
+  it('keeps person details and filters consistent for visits, open runs and duplicate ends', async () => {
+    const details = async () => (await personResults.findPersonTestResults(1, 42)).find(booklet => booklet.id === 5);
+    const filters = { unit: 'UNIT_E', unitProgress: 'complete' };
+    try {
+      await db.query("UPDATE unit SET alias = 'ORIGINAL' WHERE id = 5");
+      await db.query(`INSERT INTO bookletlog VALUES
+        (91,5,'CURRENT_UNIT_ID','UNIT_E',2000), (92,5,'CONTROLLER','RUNNING',1000),
+        (93,5,'CONTROLLER','PAUSED',61000)`);
+      expect(await details()).toMatchObject({ navigationStatus: 'complete', shortestRunDurationMs: null });
+      await expectResponses({ ...filters, shortProcessing: 'true' }, []);
+      await db.query(`INSERT INTO bookletlog VALUES
+        (94,5,'CONTROLLER','TERMINATED_PAUSED',121000), (95,5,'CONTROLLER','TERMINATED_PAUSED',121000)`);
+      expect(await details()).toMatchObject({ shortestRunDurationMs: 120000 });
+      await expectResponses({ ...filters, processingDurationMin: '02:00', processingDurationMax: '02:00' }, [8]);
+      await expectResponses({ ...filters, processingDurations: 'Unbekannt' }, []);
+      await db.query('DELETE FROM bookletlog WHERE id = 91');
+      expect(await details()).toMatchObject({ navigationStatus: 'incomplete' });
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 95');
+      await db.query('UPDATE unit SET alias = name WHERE id = 5');
+    }
+  });
+
+  it('retains a dated focus interval with an undated loss but not an undated return', async () => {
+    const filters = { unit: 'UNIT_D', focusLostThresholdMs: 60000, includeLogAnomalies: 'true' };
+    try {
+      await db.query(`INSERT INTO bookletlog VALUES
+        (91,4,'FOCUS','HAS_NOT',2000), (92,4,'FOCUS','HAS',62000), (93,4,'FOCUS','HAS_NOT',0)`);
+      const [row] = await expectResponses({ ...filters, logAnomalies: 'focus_lost_long' }, [7]);
+      expect(row.logAnomalies.map(rule => rule.code)).toContain('focus_lost_long');
+      await db.query("UPDATE bookletlog SET parameter = 'HAS' WHERE id = 93");
+      await expectResponses({ ...filters, logAnomalies: 'focus_lost_long' }, []);
+      const [ambiguous] = await expectResponses(filters, [7]);
+      expect(ambiguous.logAnomalies.map(rule => rule.code)).not.toContain('focus_lost_long');
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 93');
     }
   });
 

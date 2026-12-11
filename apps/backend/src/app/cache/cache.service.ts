@@ -47,7 +47,7 @@ export class CacheService {
     cacheVersion: number,
     processingDurationThresholdMs: number
   ): string {
-    return `flat_response_filter_options:${workspaceId}:schema2:v${cacheVersion}:thr${processingDurationThresholdMs}`;
+    return `flat_response_filter_options:${workspaceId}:schema3:v${cacheVersion}:thr${processingDurationThresholdMs}`;
   }
 
   /** Read ownership/cleanup metadata without treating Redis failures as cache misses. */

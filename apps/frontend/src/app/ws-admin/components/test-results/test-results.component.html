@@ -624,20 +624,22 @@
                 {{ 'ui-text.test-results.delete-matching' | translate }}
               </button>
             </div>
-            @if (hasShortProcessingTime(booklet) || !isBookletComplete(booklet))
+            @let shortRun = hasShortProcessingTime(booklet);
+            @let missingNavigation = booklet.navigationStatus === 'incomplete';
+            @if (shortRun || missingNavigation)
             {
             <div class="booklet-warnings">
-              @if (hasShortProcessingTime(booklet)) {
+              @if (shortRun) {
               <mat-icon
                 class="warning-icon short-time-warning"
-                matTooltip="Kurze Bearbeitungszeit (weniger als 1 Minute)"
+                [matTooltip]="'test-results-table.short-processing' | translate"
               >
                 timer
               </mat-icon>
-              } @if (!isBookletComplete(booklet)) {
+              } @if (missingNavigation) {
               <mat-icon
                 class="warning-icon incomplete-warning"
-                matTooltip="Nicht vollständig bearbeitet"
+                [matTooltip]="'ui-text.test-results-summary.missing-units' | translate"
               >
                 warning
               </mat-icon>
