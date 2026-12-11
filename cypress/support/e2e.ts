@@ -39,6 +39,7 @@ Cypress.Commands.add(
       win.localStorage.setItem('refresh_token', token);
       win.localStorage.setItem('id_token', token);
     });
+    cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity } });
     cy.intercept('POST', '**/api/auth/refresh', {
       body: { access_token: token, refresh_token: token, expires_in: 3600, token_type: 'Bearer' }
     });

@@ -27,6 +27,7 @@ describe('AppComponent', () => {
     getValidToken: jest.Mock;
     isLoggedIn: jest.Mock;
     getLoggedUser: jest.Mock;
+    getToken: jest.Mock;
     getRoles: jest.Mock;
   };
   let appService: {
@@ -73,6 +74,7 @@ describe('AppComponent', () => {
       setRefreshToken: jest.fn(),
       getValidToken: jest.fn().mockResolvedValue('access-token'),
       isLoggedIn: jest.fn().mockReturnValue(true),
+      getToken: jest.fn().mockReturnValue('access-token'),
       getLoggedUser: jest.fn().mockReturnValue({ sub: 'oidc-user-id', preferred_username: 'tester' }),
       getRoles: jest.fn().mockReturnValue([])
     };
@@ -172,6 +174,21 @@ describe('AppComponent', () => {
     expect(window.location.href).toBe('http://localhost/#/workspace-admin/1/test-results');
     expect(window.location.href).not.toContain('auth_code=');
     expect(window.location.href).not.toContain('#/#');
+  });
+
+  it.each([
+    ['UPDATE_PROFILE', 'success', 'Profildaten geändert.'],
+    ['UPDATE_PASSWORD', 'success', 'Passwort geändert.'],
+    ['CONFIGURE_TOTP', 'success', 'Zwei-Faktor-Anmeldung eingerichtet.'],
+    ['UPDATE_PROFILE', 'cancelled', 'Änderung abgebrochen.']
+  ])('announces %s %s once after bootstrap', async (action, status, message) => {
+    window.history.replaceState(null, '', '/?auth_code=once#/workspace-admin/2/test-results');
+    authService.exchangeLoginCode.mockReturnValue(of({ access_token: 'access-token', accountActionResult: { action, status } }));
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    const snackbar = TestBed.inject(MatSnackBar);
+    expect(snackbar.open).toHaveBeenCalledTimes(1);
+    expect(snackbar.open).toHaveBeenCalledWith(message, expect.any(String), expect.objectContaining({ duration: 6000 }));
   });
 
   it('starts the direct replay route only after a delayed callback and auth-data bootstrap', async () => {

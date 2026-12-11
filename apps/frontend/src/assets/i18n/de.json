@@ -453,7 +453,7 @@
     "logout": "Abmelden",
     "confirm-logout": "Möchten Sie sich abmelden?",
     "user-name": "Anmeldename",
-    "editMyData": "Nutzerdaten verwalten",
+    "editMyData": "Mein Konto",
     "edit-my-data-title": "Meine Daten ändern",
     "login": "Anmelden",
     "lastName": "Nachname",
@@ -4305,6 +4305,18 @@
       "anchor-reset": "Replay-Anchor zurückgesetzt",
       "anchor-reset-failed": "Replay-Anchor konnte nicht zurückgesetzt werden",
       "schema-loading": "Kodierungsschema wird geladen..."
+    },
+    "my-account": {
+      "edit-profile": "Profildaten ändern",
+      "result": {
+        "UPDATE_PROFILE": "Profildaten geändert.",
+        "UPDATE_PASSWORD": "Passwort geändert.",
+        "CONFIGURE_TOTP": "Zwei-Faktor-Anmeldung eingerichtet.",
+        "cancelled": "Änderung abgebrochen."
+      },
+      "security": "Sicherheit",
+      "configure-otp": "Zwei-Faktor-Anmeldung einrichten",
+      "more-settings": "Weitere Kontoeinstellungen (neuer Tab)"
     },
     "user-menu": {
       "signed-in-as": "Angemeldet als {{login}}",

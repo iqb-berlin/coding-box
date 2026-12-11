@@ -235,9 +235,9 @@ All routes below include the global backend prefix `/api`:
 
 | Route | Contract |
 | --- | --- |
-| `GET /api/auth/login` | Requires `browser_challenge` (43-character base64url SHA256), optional allowed application return `redirect_uri`; creates server-side PKCE and redirects. |
+| `GET /api/auth/login` | Requires `browser_challenge` (43-character base64url SHA256), optional allowed application return `redirect_uri`; creates server-side PKCE and redirects. The account dialog can also request `UPDATE_PROFILE`, `UPDATE_PASSWORD` or `CONFIGURE_TOTP` via `account_action`. The backend passes the selection to Keycloak as `kc_action`. |
 | `GET /api/auth/callback` | Provider `code`/`state`; consumes PKCE, exchanges code, requests userinfo, stores identity; redirects with `auth_code`. |
-| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; returns tokens once to the matching initiating browser. |
+| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; returns tokens once to the matching initiating browser. Account actions may include `accountActionResult` with the requested action and Keycloak’s `success` or `cancelled` status. |
 | `POST /api/auth/refresh` | JSON `{ "refresh_token": "<refresh-token>" }`; refreshes provider tokens, returns 401 for an invalid session or 503 for provider/configuration failures. |
 | `POST /api/auth/logout` | Refresh token in body; attempts provider logout. Local logout remains possible if the provider call fails. |
 | `GET /api/auth/profile` | Redirects to separately configured account management. |

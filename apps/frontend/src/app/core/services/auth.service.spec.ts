@@ -6,8 +6,9 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { firstValueFrom, of } from 'rxjs';
+import { AuthSessionState } from './auth-session-state.service';
 import { SessionRecoveryService } from './session-recovery.service';
-import { AuthService } from './auth.service';
+import { AuthService, EXPLICIT_LOGOUT_KEY } from './auth.service';
 import { AppService } from './app.service';
 import { authInterceptor } from '../interceptors/auth.interceptor';
 import { AuthRequestCancelledError } from '../interceptors/auth-request-cancelled.error';
@@ -23,7 +24,7 @@ describe('AuthService', () => {
   let service: AuthService;
   let httpMock: HttpTestingController;
   let appService: jest.Mocked<Pick<AppService, 'serverUrl' | 'reAuthenticationReturnUrl' | 'createLoginRedirectUri' | 'clearLoginFailure' | 'markExplicitLogoutInProgress' | 'clearAuthState' | 'requireReAuthentication' | 'addErrorMessage' | 'setBackendUnavailable'>>;
-  let locationMock: Pick<Location, 'href' | 'origin'>;
+  let locationMock: Pick<Location, 'href' | 'origin' | 'reload'>;
   let storageMock: {
     getItem: jest.Mock;
     setItem: jest.Mock;
@@ -67,7 +68,7 @@ describe('AuthService', () => {
   }
 
   beforeEach(() => {
-    locationMock = { href: 'http://localhost/', origin: 'http://localhost' };
+    locationMock = { href: 'http://localhost/', origin: 'http://localhost', reload: jest.fn() };
 
     storageMock = {
       getItem: jest.fn().mockReturnValue(null),
@@ -117,7 +118,7 @@ describe('AuthService', () => {
         provideHttpClient(withInterceptors([authInterceptor])),
         provideHttpClientTesting(),
         AuthService,
-        { provide: Router, useValue: { url: '/coding' } },
+        { provide: Router, useValue: { url: '/coding', navigateByUrl: jest.fn() } },
         { provide: MatSnackBar, useValue: { open: jest.fn() } },
         { provide: SERVER_URL, useValue: appService.serverUrl },
         { provide: AppService, useValue: appService },
@@ -170,6 +171,97 @@ describe('AuthService', () => {
     expect(loginUrl.searchParams.get('browser_challenge')).not.toBe(
       sessionStorageMock.setItem.mock.calls[0][1]
     );
+  });
+
+  it('starts account changes with the current workspace route', async () => {
+    await service.startAccountAction('UPDATE_PASSWORD');
+    expect(appService.createLoginRedirectUri).toHaveBeenCalledWith('/coding');
+    expect(new URL(locationMock.href).searchParams.get('account_action')).toBe('UPDATE_PASSWORD');
+  });
+
+  it('recovers the current workspace when another tab expires the session', () => {
+    TestBed.inject(AuthSessionState).establish({ sub: 'oidc-user-id' });
+    service.handleRemovedCredentials();
+    expect(appService.requireReAuthentication).toHaveBeenCalledWith('/coding');
+    expect(appService.clearAuthState).not.toHaveBeenCalled();
+    expect(TestBed.inject(Router).navigateByUrl).toHaveBeenCalledWith('/home', { replaceUrl: true });
+  });
+
+  it('clears local drafts on explicit logout even if this tab already expired', () => {
+    storageMock.getItem.mockImplementation(key => (key === EXPLICIT_LOGOUT_KEY ? 'new-logout' : null));
+    service.handleRemovedCredentials();
+    expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+    expect(locationMock.reload).not.toHaveBeenCalled();
+  });
+
+  it('updates profile fields for the verified subject without resetting workspace permissions', async () => {
+    const tokens = storeSession();
+    tokens.set('auth_token', createToken(300));
+    const session = TestBed.inject(AuthSessionState);
+    session.establish({ sub: 'oidc-user-id', email: 'old@example.invalid' });
+    const data = session.authData();
+    const check = service.checkReturningSession();
+    await flushPendingRequests();
+    httpMock.expectOne(`${appService.serverUrl}auth/validate`).flush({ sub: 'oidc-user-id', given_name: 'Neu' });
+    await check;
+    expect(session.userProfile()).toMatchObject({ firstName: 'Neu', email: undefined });
+    expect(session.authData()).toBe(data);
+    expect(appService.clearAuthState).not.toHaveBeenCalled();
+  });
+
+  it('cancels the old workspace request before sending a different account’s token', async () => {
+    const tokens = storeSession();
+    tokens.set('auth_token', createToken(300, 'different-user'));
+    TestBed.inject(AuthSessionState).establish({ sub: 'old-user' });
+    await expect(firstValueFrom(TestBed.inject(HttpClient).get(`${appService.serverUrl}old-workspace`))).rejects.toBeInstanceOf(AuthRequestCancelledError);
+    httpMock.expectNone(`${appService.serverUrl}old-workspace`);
+    expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+    expect(locationMock.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the session during a provider outage on tab return', async () => {
+    const tokens = storeSession();
+    tokens.set('auth_token', createToken(300));
+    TestBed.inject(AuthSessionState).establish({ sub: 'oidc-user-id' });
+    const check = service.checkReturningSession();
+    await flushPendingRequests();
+    httpMock.expectOne(`${appService.serverUrl}auth/validate`).flush({}, { status: 503, statusText: 'Unavailable' });
+    await check;
+    expect(tokens.get('refresh_token')).toBe('old-refresh-token');
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+  });
+
+  it('keeps the newest profile when validation responses arrive out of order', async () => {
+    const tokens = storeSession();
+    tokens.set('auth_token', createToken(300));
+    const session = TestBed.inject(AuthSessionState);
+    session.establish({ sub: 'oidc-user-id' });
+    const first = service.checkReturningSession();
+    await flushPendingRequests();
+    const oldRequest = httpMock.expectOne(`${appService.serverUrl}auth/validate`);
+    tokens.set('auth_token', createToken(600));
+    const second = service.checkReturningSession();
+    await flushPendingRequests();
+    httpMock.expectOne(`${appService.serverUrl}auth/validate`).flush({ sub: 'oidc-user-id', given_name: 'Neu' });
+    await second;
+    oldRequest.flush({ sub: 'oidc-user-id', given_name: 'Alt' });
+    await first;
+    expect(session.userProfile().firstName).toBe('Neu');
+  });
+
+  it('ignores a delayed validation failure for a replaced session', async () => {
+    const tokens = storeSession();
+    tokens.set('auth_token', createToken(300));
+    TestBed.inject(AuthSessionState).establish({ sub: 'oidc-user-id' });
+    const check = service.checkReturningSession();
+    await flushPendingRequests();
+    service.setToken(createToken(300, 'new-user'));
+    httpMock.expectOne(`${appService.serverUrl}auth/validate`).flush({}, { status: 401, statusText: 'Unauthorized' });
+    await check;
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+    httpMock.expectNone(`${appService.serverUrl}auth/refresh`);
   });
 
   it('should fall back to the stored reauthentication return URL during login', async () => {
@@ -290,13 +382,13 @@ describe('AuthService', () => {
       } else {
         appService.clearAuthState();
       }
-      expect(tokens.size).toBe(0);
+      expect(tokens.has('auth_token')).toBe(false);
       refresh.flush({
         access_token: createToken(300), id_token: 'late-id-token', refresh_token: 'late-refresh-token'
       });
 
       await expect(pendingToken).resolves.toBeUndefined();
-      expect(tokens.size).toBe(0);
+      expect(tokens.has('auth_token')).toBe(false);
       expect(service.isLoggedIn()).toBe(false);
       if (action === 'logout') httpMock.expectOne('http://localhost:3333/api/auth/logout').flush({});
     }
@@ -498,7 +590,7 @@ describe('AuthService', () => {
     await rejection;
 
     httpMock.expectNone('http://localhost:3333/api/workspaces');
-    expect(tokens.size).toBe(0);
+    expect(tokens.has('auth_token')).toBe(false);
     expect(appService.requireReAuthentication).toHaveBeenCalledWith('/coding');
     expect(appService.addErrorMessage).not.toHaveBeenCalled();
   });
@@ -588,6 +680,6 @@ describe('AuthService', () => {
     expect(error).toHaveBeenCalledWith(expect.any(AuthRequestCancelledError));
     expect(complete).not.toHaveBeenCalled();
     expect(appService.requireReAuthentication).toHaveBeenCalledWith('/coding');
-    expect(tokens.size).toBe(0);
+    expect(tokens.has('auth_token')).toBe(false);
   });
 });

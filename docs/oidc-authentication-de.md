@@ -241,9 +241,9 @@ Alle folgenden Routen enthalten den globalen Backend-Präfix `/api`:
 
 | Route | Vertrag |
 | --- | --- |
-| `GET /api/auth/login` | Erfordert `browser_challenge` (43 Zeichen Base64url-SHA256), optionales erlaubtes Anwendungsziel `redirect_uri`; erzeugt serverseitiges PKCE und Redirect. |
+| `GET /api/auth/login` | Erfordert `browser_challenge` (43 Zeichen Base64url-SHA256), optionales erlaubtes Anwendungsziel `redirect_uri`; erzeugt serverseitiges PKCE und Redirect. „Mein Konto“ nutzt zusätzlich `account_action` für `UPDATE_PROFILE`, `UPDATE_PASSWORD` oder `CONFIGURE_TOTP`. Der Backend-Redirect übergibt die Auswahl als `kc_action` an Keycloak. |
 | `GET /api/auth/callback` | Provider-`code`/`state`; konsumiert PKCE, tauscht Code, ruft Userinfo, speichert Identität; Redirect mit `auth_code`. |
-| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; liefert Tokens nur an den passenden initiierenden Browser, einmalig. |
+| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; liefert Tokens nur an den passenden initiierenden Browser, einmalig. Bei einer Kontoaktion enthält die Antwort optional `accountActionResult` mit der angeforderten Aktion und dem von Keycloak gemeldeten Status `success` oder `cancelled`. |
 | `POST /api/auth/refresh` | JSON `{ "refresh_token": "<refresh-token>" }`; erneuert Provider-Tokens, liefert 401 bei ungültiger Sitzung bzw. 503 bei Provider-/Konfigurationsfehler. |
 | `POST /api/auth/logout` | Refresh-Token im Body; versucht Provider-Logout. Lokales Logout bleibt auch bei Providerfehler möglich. |
 | `GET /api/auth/profile` | Leitet an das gesondert konfigurierte Accountmanagement weiter. |

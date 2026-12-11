@@ -21,6 +21,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
 import { UnitNoteService } from '../../../shared/services/unit/unit-note.service';
+import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { AppService } from '../../../core/services/app.service';
 import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/create-unit-note.dto';
 
@@ -269,6 +270,8 @@ export class NoteDialogComponent implements OnInit {
 
   private unitNoteService = inject(UnitNoteService);
   private appService = inject(AppService);
+  private readonly recovery = inject(SessionRecoveryService);
+  private readonly draftKey = `unit-note:${this.appService.selectedWorkspaceId}:${this.data.unitId}`;
   private snackBar = inject(MatSnackBar);
   private cdr = inject(ChangeDetectorRef);
 
@@ -277,6 +280,16 @@ export class NoteDialogComponent implements OnInit {
 
   ngOnInit(): void {
     this.notes = [...this.data.notes];
+    const owner = this.appService.loggedUser?.sub;
+    if (!owner) return;
+    this.newNoteText = this.recovery.consumeDraft<string>(this.draftKey) ?? '';
+    this.destroyRef.onDestroy(this.recovery.registerProvider({
+      key: this.draftKey,
+      capture: () => (this.appService.loggedUser?.sub === owner ? this.newNoteText : null)
+    }));
+    this.dialogRef.beforeClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      if (!this.appService.needsReAuthentication) this.recovery.clearDraft(this.draftKey);
+    });
   }
 
   /**
@@ -318,7 +331,8 @@ export class NoteDialogComponent implements OnInit {
     ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: note => {
         this.notes.unshift(note); // Add to the beginning of the array
-        this.newNoteText = ''; // Clear the input field
+        this.newNoteText = '';
+        this.recovery.clearDraft(this.draftKey);
         this.cdr.markForCheck();
 
         this.snackBar.open(

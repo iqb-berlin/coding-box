@@ -5,6 +5,7 @@ import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   Router, RouterLink, RouterOutlet, NavigationEnd
 } from '@angular/router';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { TranslateModule } from '@ngx-translate/core';
@@ -16,6 +17,7 @@ import { filter, firstValueFrom } from 'rxjs';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { injectUiTranslator } from './shared/utils/ui-translator';
 import { AppService, standardLogo } from './core/services/app.service';
+import type { AuthExchangeResponse } from './core/services/auth.models';
 import { AuthService } from './core/services/auth.service';
 import { AuthRefreshUnavailableError } from './core/interceptors/auth-refresh-unavailable.error';
 import { AuthSessionState } from './core/services/auth-session-state.service';
@@ -87,10 +89,15 @@ export class AppComponent implements OnInit, OnDestroy {
   });
 
   private readonly destroyRef = inject(DestroyRef);
+  private readonly dialogs = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
   private authDataFailureSnackBar?: MatSnackBarRef<TextOnlySnackBar>;
 
   constructor() {
+    effect(onCleanup => {
+      if (this.session.isLoggedIn()) onCleanup(() => this.dialogs.closeAll());
+    });
+
     effect(() => {
       if (this.appService.authBootstrapStatus === 'ready') {
         this.authDataFailureSnackBar?.dismiss();
@@ -142,7 +149,7 @@ export class AppComponent implements OnInit, OnDestroy {
         this.handleAuthenticationRestored().catch(() => undefined);
       });
     this.systemNotifications.startPolling();
-    await this.handleAuthCallback();
+    const exchange = await this.handleAuthCallback();
     let refreshUnavailable = false;
     const activeToken = await this.authService.getValidToken(0).catch(error => {
       if (!(error instanceof AuthRefreshUnavailableError)) throw error;
@@ -153,7 +160,12 @@ export class AppComponent implements OnInit, OnDestroy {
 
     if (activeToken) {
       this.setAuthState();
-      await this.loadAuthData(this.session.loggedUser()?.sub || '');
+      const loaded = await this.loadAuthData(this.session.loggedUser()?.sub || '');
+      const accountResult = exchange?.accountActionResult;
+      if (loaded && accountResult && exchange.access_token === this.authService.getToken()) {
+        const outcome = accountResult.status === 'cancelled' ? 'cancelled' : accountResult.action;
+        this.snackBar.open(this.uiTranslate(`ui-text.my-account.result.${outcome}`), this.uiTranslate('common.close'), { duration: 6000 });
+      }
     } else if (!refreshUnavailable) {
       this.appService.setAuthBootstrapStatus('ready');
     }
@@ -197,7 +209,7 @@ export class AppComponent implements OnInit, OnDestroy {
     this.appService.loadLogoSettings();
   }
 
-  private async handleAuthCallback(): Promise<string | undefined> {
+  private async handleAuthCallback(): Promise<AuthExchangeResponse | undefined> {
     try {
       const urlParams = new URLSearchParams(window.location.search);
       const authCode = urlParams.get('auth_code');
@@ -224,7 +236,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
         const postLoginReturnUrl = this.getPostLoginReturnUrl();
         this.removeAuthCallbackParams(postLoginReturnUrl);
-        return postLoginReturnUrl;
+        return tokenResponse;
       }
       if (hasLegacyTokenParams) {
         this.removeAuthCallbackParams();
@@ -244,7 +256,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private getPostLoginReturnUrl(): string | undefined {
     const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
     const queryStart = hash.indexOf('?');
-    if (queryStart < 0) {
+    if (queryStart < 0 || hash.slice(0, queryStart) !== '/home') {
       return undefined;
     }
 
