@@ -1591,10 +1591,10 @@ describe('CodingManagementComponent', () => {
 
       expect(component.data).toEqual([]);
       expect(component.totalRecords()).toBe(0);
-      expect(mockSnackBar.open).toHaveBeenCalledTimes(1);
-      expect(mockSnackBar.open).toHaveBeenCalledWith(
-        translateGerman('ui-text.coding-management.filter-failed'), 'Schließen', expect.anything()
-      );
+      expect(component['filterFailed']()).toBe(true);
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+      component['fetchResponsesWithFilters']();
+      expect(component['filterFailed']()).toBe(false);
     });
 
     it('reports no matches after a successful empty search', () => {

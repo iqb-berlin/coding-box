@@ -100,7 +100,7 @@ services:
       RESPONSE_CACHE_ITEM_CONCURRENCY: ${RESPONSE_CACHE_ITEM_CONCURRENCY:-4}
       CODING_FILE_LOAD_CONCURRENCY: ${CODING_FILE_LOAD_CONCURRENCY:-4}
       AUTOCODER_SCHEMA_VALIDATION_MODE: ${AUTOCODER_SCHEMA_VALIDATION_MODE:-compatible}
-      DISABLED_JOB_QUEUE_PROCESSORS: data-export,database-export
+      DISABLED_JOB_QUEUE_PROCESSORS: data-export
       <<: [ *env-redis, *env-postgres, *env-oidc, *env-auth-policy ]
     volumes:
       - "./config/trusted-cas:/etc/coding-box/trusted-cas:ro"
@@ -136,7 +136,7 @@ services:
       POSTGRES_POOL_ACQUIRE_TIMEOUT_MS: ${EXPORT_WORKER_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS:-${POSTGRES_POOL_ACQUIRE_TIMEOUT_MS:-0}}
       POSTGRES_SLOW_QUERY_MS: ${POSTGRES_SLOW_QUERY_MS:-0}
       POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${EXPORT_WORKER_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS:-0}
-      JOB_QUEUE_PROCESSORS: data-export,database-export
+      JOB_QUEUE_PROCESSORS: data-export
       PGOPTIONS: ${EXPORT_WORKER_PGOPTIONS:--c jit=off}
       <<: [ *env-redis, *env-postgres, *env-oidc, *env-auth-policy ]
     networks:

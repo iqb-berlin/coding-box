@@ -161,6 +161,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     'actions'
   ];
 
+  protected readonly filterFailed = signal(false);
   protected readonly isLoading = signal(false);
   protected readonly isLoadingStatistics = signal(false);
   protected readonly isLoadingReview = signal(false);
@@ -761,20 +762,14 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       version: this.selectedStatisticsVersion()
     }));
 
-    if (!this.hasActiveFilters(this.filterParams())) {
-      this.data = [];
-      this.totalRecords.set(0);
-      this.currentStatusFilter.set(null);
-      this.pageIndex.set(0);
-      return;
-    }
-
     this.currentStatusFilter.set(null);
     this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
 
   onClearFilters(): void {
+    this.startResponseTableRequest();
+    this.isLoading.set(false);
     this.filterParams.set(this.createDefaultFilterParams(this.selectedStatisticsVersion()));
     this.data = [];
     this.totalRecords.set(0);
@@ -1197,6 +1192,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private startResponseTableRequest(): number {
+    this.filterFailed.set(false);
     this.responseTableRequestCancel$.next();
     this.responseTableRequestId += 1;
     return this.responseTableRequestId;
@@ -1275,7 +1271,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     });
   }
 
-  private fetchResponsesWithFilters(): void {
+  protected fetchResponsesWithFilters(): void {
     const requestId = this.startResponseTableRequest();
     this.isLoading.set(true);
 
@@ -1322,11 +1318,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         this.data = [];
         this.totalRecords.set(0);
         this.isLoading.set(false);
-        this.snackBar.open(
-          this.uiTranslate('ui-text.coding-management.filter-failed'),
-          this.uiTranslate('deferred-view.close'),
-          { duration: 5000, panelClass: ['error-snackbar'] }
-        );
+        this.filterFailed.set(true);
       }
     });
   }

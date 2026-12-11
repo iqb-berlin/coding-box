@@ -1181,7 +1181,7 @@
     },
     "apps/backend/src/app/job-queue/processors/export-job.processor.ts": {
       "file": {
-        "max-lines": 818
+        "max-lines": 823
       },
       "functions": {
         "class ExportJobProcessor#1/method processWorkspaceJob#1": {
@@ -1329,7 +1329,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1406
+        "max-lines": 1399
       },
       "functions": {
         "class CodingManagementComponent#1/method fetchResponsesByStatus#1/function next#1/anonymous:9e93dd2ca83edb03#1": {
