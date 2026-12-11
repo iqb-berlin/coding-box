@@ -219,6 +219,19 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     }
   });
 
+  it('matches zero and missing timestamps on booklet logs and visible unit logs', async () => {
+    await db.query(`INSERT INTO bookletlog (id, bookletid, ts) VALUES
+      (81, 2, NULL), (82, 3, 0), (83, 6, 0);
+      INSERT INTO unitlog (id, unitid, ts) VALUES
+      (81, 4, NULL), (82, 5, 0), (83, 8, 0), (84, 6, NULL)`);
+    try {
+      await expectResponses({ logAnomalies: 'timestamp_zero' }, [5, 6, 7, 8]);
+      await expectResponses({ logAnomalies: 'connection_lost' }, [1, 2, 3, 4]);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id BETWEEN 81 AND 83; DELETE FROM unitlog WHERE id BETWEEN 81 AND 84');
+    }
+  });
+
   it('uses the earliest start and latest end on the same visible unit for log anomalies', async () => {
     await db.query(`INSERT INTO "${schema}".unitlog (id, unitid, key, ts) VALUES
       (71, 2, 'STARTED', 2100), (72, 2, 'ENDED', 4000), (73, 1, 'STARTED', 0),
