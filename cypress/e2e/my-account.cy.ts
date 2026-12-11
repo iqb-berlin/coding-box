@@ -30,6 +30,9 @@ describe('My account in a workspace', () => {
   });
 
   it('returns from a profile update to the same workspace and shows the updated profile', () => {
+    cy.intercept('GET', '**/assets/i18n/de.json*', req => {
+      req.continue(response => response.setDelay(750));
+    });
     cy.intercept('GET', '**/api/auth/login?*', req => {
       const url = new URL(req.url);
       expect(url.searchParams.get('account_action')).to.equal('UPDATE_PROFILE');
@@ -44,7 +47,7 @@ describe('My account in a workspace', () => {
     }).as('accountExchange');
     cy.contains('button', 'Profildaten ändern').click();
     cy.wait('@accountExchange');
-    cy.contains('mat-snack-bar-container', 'Profildaten geändert.').should('be.visible');
+    cy.get('mat-snack-bar-container').should('contain.text', 'Profildaten geändert.');
     cy.location('hash').should('equal', `#${route}`);
     cy.get('coding-box-my-coding-jobs').should('be.visible');
     openAccount();

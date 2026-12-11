@@ -8,7 +8,7 @@ import {
 import { MatDialog } from '@angular/material/dialog';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
-import { TranslateModule } from '@ngx-translate/core';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatButton } from '@angular/material/button';
 import { LocationStrategy } from '@angular/common';
@@ -91,6 +91,7 @@ export class AppComponent implements OnInit, OnDestroy {
   private readonly destroyRef = inject(DestroyRef);
   private readonly dialogs = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
+  private readonly translate = inject(TranslateService);
   private authDataFailureSnackBar?: MatSnackBarRef<TextOnlySnackBar>;
 
   constructor() {
@@ -162,9 +163,14 @@ export class AppComponent implements OnInit, OnDestroy {
       this.setAuthState();
       const loaded = await this.loadAuthData(this.session.loggedUser()?.sub || '');
       const accountResult = exchange?.accountActionResult;
-      if (loaded && accountResult && exchange.access_token === this.authService.getToken()) {
+      if (loaded && accountResult) {
         const outcome = accountResult.status === 'cancelled' ? 'cancelled' : accountResult.action;
-        this.snackBar.open(this.uiTranslate(`ui-text.my-account.result.${outcome}`), this.uiTranslate('common.close'), { duration: 6000 });
+        const messageKey = `ui-text.my-account.result.${outcome}`;
+        this.translate.get([messageKey, 'common.close']).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(labels => {
+          if (exchange.access_token === this.authService.getToken()) {
+            this.snackBar.open(labels[messageKey], labels['common.close'], { duration: 6000 });
+          }
+        });
       }
     } else if (!refreshUnavailable) {
       this.appService.setAuthBootstrapStatus('ready');
