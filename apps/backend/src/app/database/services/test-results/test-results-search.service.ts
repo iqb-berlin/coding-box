@@ -27,17 +27,20 @@ import {
   statusNumberToString,
   statusStringToNumber
 } from '../../utils/response-status-converter';
+import { MANUAL_CODING_SCOPE_KEY_SEPARATOR } from '../../utils/manual-coding-scope.util';
 import { CodingListService } from '../coding/coding-list.service';
 import {
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
 import {
   applyExclusionsToQuery, applyVariableRegexFilter, createGeoGebraValueCondition, excludeAutocoderGeneratedResponses,
-  isLiteralVariablePattern, parseQuotedExactSearchFilter
+  exactVariableIdFromRegex, isLiteralVariablePattern, parseQuotedExactSearchFilter
 } from './test-results.util';
 import {
   EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS, ResponseSearchSortBy, ResponseSearchSortDirection
 } from './workspace-test-results.types';
+
+import { selectResponseIdPage } from './response-id-page';
 
 interface ResponseSearchFilters {
   value?: string;
@@ -69,6 +72,12 @@ function usesRegexFilter(filters: ResponseSearchFilters): boolean {
     filters.code,
     filters.personLogin
   ].some(pattern => pattern?.trim());
+}
+
+function getIdPageOptions(filters: ResponseSearchFilters, sortBy?: ResponseSearchSortBy) {
+  const exactVariableId = filters.regexSearch ? exactVariableIdFromRegex(filters.variableId?.trim() || '') : undefined;
+  const reuseMatchIds = Boolean((filters.value || exactVariableId) && !filters.geogebra && !sortBy);
+  return { exactVariableId, reuseMatchIds };
 }
 
 interface ResponseStatusFilter {
@@ -230,16 +239,11 @@ export class TestResultsSearchService {
     const limit = options.limit || 10;
     const version = this.normalizeCodingVersion(searchParams.version);
     const hasRegexFilter = usesRegexFilter(searchParams);
+    const { exactVariableId, reuseMatchIds } = getIdPageOptions(searchParams, options.sortBy);
 
     this.logger.log(`Searching for responses in workspace ${workspaceId}`);
 
     try {
-      this.logger.log(
-        `Searching for responses in workspace: ${workspaceId} with params: ${JSON.stringify(
-          searchParams
-        )} (page: ${page}, limit: ${limit})`
-      );
-
       const requestedResponseSource = searchParams.derivedOnly ? 'derived' : searchParams.responseSource || 'base';
       const responseSource = searchParams.geogebra && requestedResponseSource === 'all' ?
         'base' :
@@ -382,25 +386,17 @@ export class TestResultsSearchService {
           );
         }
 
-        await this.applyResponseSourceFilter(query, workspaceId, responseSource, statusFilter);
+        await this.applyResponseSourceFilter(query, workspaceId, responseSource, statusFilter, exactVariableId);
         return query;
       };
 
       const query = await buildQuery();
       const boundIdScan = shouldBoundIdScan(version, searchParams, statusFilter, options.sortBy);
-      const readPage = async (queryRunner?: QueryRunner) => {
-        if (queryRunner) query.setQueryRunner(queryRunner);
-        const total = await this.countMatchingResponses(query, boundIdScan);
-        this.applyResponseSearchSorting(query, version, searchParams.geogebra === true, options.sortBy, options.sortDirection);
-        if (total === 0) return { total, entities: [], raw: [] };
-
-        query.offset((page - 1) * limit).limit(limit);
-        // Keep the computed alias distinct from the mapped status_v1 column in TypeORM.
-        query.addSelect(`(${getEffectiveCodingStatusExpression(version)})`, EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS);
-        return { total, ...await query.getRawAndEntities() };
-      };
-
-      const { total, entities, raw } = await this.readResponseSearchPage(readPage, hasRegexFilter, boundIdScan);
+      const { total, entities, raw } = await this.readResponseSearchPage(
+        runner => this.loadSearchPage(query, version, searchParams, options, page, limit, boundIdScan, reuseMatchIds, runner),
+        hasRegexFilter,
+        boundIdScan || reuseMatchIds
+      );
       this.logger.log(
         `Found ${total} responses matching the criteria in workspace: ${workspaceId}, returning ${entities.length} for page ${page}`
       );
@@ -419,6 +415,30 @@ export class TestResultsSearchService {
         `An error occurred while searching for responses: ${getErrorMessage(error)}`
       );
     }
+  }
+
+  private async loadSearchPage(
+    query: SelectQueryBuilder<ResponseEntity>, version: CodingVersion, filters: ResponseSearchFilters,
+    options: { sortBy?: ResponseSearchSortBy; sortDirection?: ResponseSearchSortDirection },
+    page: number, limit: number, boundIdScan: boolean, reuseMatchIds: boolean, runner?: QueryRunner
+  ) {
+    if (runner) query.setQueryRunner(runner);
+    let offset = (page - 1) * limit;
+    let total: number;
+    if (reuseMatchIds && runner) {
+      const selected = await selectResponseIdPage(query, runner, offset, limit, options.sortDirection === 'desc');
+      total = Number(selected.total);
+      if (!selected.ids.length) return { total, entities: [], raw: [] };
+      query.andWhere('response.id = ANY(:pageIds)', { pageIds: selected.ids });
+      offset = 0;
+    } else {
+      total = await this.countMatchingResponses(query, boundIdScan);
+    }
+    this.applyResponseSearchSorting(query, version, filters.geogebra === true, options.sortBy, options.sortDirection);
+    if (offset >= total) return { total, entities: [], raw: [] };
+    query.offset(offset).limit(limit);
+    query.addSelect(`(${getEffectiveCodingStatusExpression(version)})`, EFFECTIVE_CODING_STATUS_OUTPUT_ALIAS);
+    return { total, ...await query.getRawAndEntities() };
   }
 
   private readResponseSearchPage<T>(
@@ -502,7 +522,7 @@ export class TestResultsSearchService {
     query: SelectQueryBuilder<ResponseEntity>,
     workspaceId: number,
     responseSource: NonNullable<ResponseSearchFilters['responseSource']>,
-    status: ResponseStatusFilter
+    status: ResponseStatusFilter, exactVariableId?: string
   ): Promise<void> {
     if (responseSource === 'derived') {
       query.andWhere('response.is_autocoder_generated = :derivedOnly', { derivedOnly: true });
@@ -516,7 +536,7 @@ export class TestResultsSearchService {
           ignoredDerivedCodingStatuses: TestResultsSearchService.ignoredDerivedCodingStatuses
         });
       }
-      await this.applyValidCodingVariableFilter(query, workspaceId);
+      await this.applyValidCodingVariableFilter(query, workspaceId, exactVariableId);
     } else {
       excludeAutocoderGeneratedResponses(query);
     }
@@ -617,9 +637,17 @@ export class TestResultsSearchService {
 
   private async applyValidCodingVariableFilter(
     query: SelectQueryBuilder<ResponseEntity>,
-    workspaceId: number
+    workspaceId: number, exactVariableId?: string
   ): Promise<void> {
     const validVariablePairKeys = await this.codingListService.getValidVariablePairKeys(workspaceId);
+    if (exactVariableId) {
+      // The response equality already fixes the variable. Restrict its units directly
+      // so PostgreSQL can use the unit/variable index before joining the other rows.
+      const suffix = MANUAL_CODING_SCOPE_KEY_SEPARATOR + exactVariableId;
+      const unitNames = validVariablePairKeys.filter(key => key.endsWith(suffix)).map(key => key.slice(0, -suffix.length));
+      query.andWhere('unit.name = ANY(:eligibleUnitNames)', { eligibleUnitNames: unitNames });
+      return;
+    }
     if (validVariablePairKeys.length === 0) {
       query.andWhere('1 = 0');
       return;

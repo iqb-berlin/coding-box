@@ -53,6 +53,16 @@ wenn die Statistikansicht fehlt oder PostgreSQL die Erweiterung beim Start
 nicht über `shared_preload_libraries` geladen hat. In beiden Fällen ist
 `pgStatStatementsAvailable` auf `false` gesetzt und `queries` ist leer.
 
+## Indizes für auffällige Testhefte
+
+Für die Regeln „Verbindung verloren“ und „Timestamp 0“ hält PostgreSQL
+partielle Indizes vor. Sie enthalten die Testheft-ID bei einem
+`CONNECTION/LOST`-Ereignis sowie die Testheft- oder Aufgaben-ID bei einem
+Zeitstempel von 0 oder einem fehlenden Zeitstempel. Jeder Index wird in
+einem eigenen Liquibase-Changeset mit `CREATE INDEX CONCURRENTLY` aufgebaut.
+Bei großen Beständen erzeugt der Aufbau vorübergehend Leselast auf den
+Logtabellen. Ein Rollback entfernt die drei Indizes einzeln.
+
 ## Vorabprüfung der neuen Log-/Session-Primärschlüssel
 
 Die Migration erhält alle vorhandenen Zeilen und IDs. Sie ergänzt die
