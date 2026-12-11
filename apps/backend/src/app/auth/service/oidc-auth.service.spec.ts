@@ -47,6 +47,22 @@ describe('OidcAuthService', () => {
 
   it('uses the configured issuer for OIDC user identities', () => {
     expect(service.getIssuer()).toBe('https://issuer.example.test/realms/coding-box');
+    expect(service.getAccountApiEndpoint()).toBe('https://issuer.example.test/realms/coding-box/account');
+  });
+
+  it('keeps internal Account API requests separate from browser account links', () => {
+    const config: Record<string, string> = {
+      OIDC_ACCOUNT_API_ENDPOINT: 'http://keycloak:8080/realms/users/account/',
+      OIDC_ACCOUNT_ENDPOINT: 'https://login.example.test/realms/users/account',
+      OAUTH2_CLIENT_ID: 'coding-box'
+    };
+    const oidc = new OidcAuthService(
+      httpService as unknown as HttpService,
+      { get: (key: string) => config[key] } as ConfigService,
+      cacheService as unknown as CacheService
+    );
+    expect(oidc.getAccountApiEndpoint()).toBe('http://keycloak:8080/realms/users/account');
+    expect(oidc.getProfileUrl()).toBe(config.OIDC_ACCOUNT_ENDPOINT);
   });
 
   it('rejects missing issuer configuration before creating an OIDC identity', () => {

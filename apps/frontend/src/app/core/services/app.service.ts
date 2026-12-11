@@ -473,7 +473,6 @@ export class AppService {
   completeBackendLogin(): void {
     this.authDataFailureStatusState.set(null);
     this.authDataFailureCodeState.set(null);
-    this.clearLoginFailure();
     this.authProviderFailureState.set(null);
     this.clearAuthenticationErrorMessages();
     this.setSessionExpiryWarning(false);

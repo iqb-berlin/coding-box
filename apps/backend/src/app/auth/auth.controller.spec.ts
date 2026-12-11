@@ -156,6 +156,7 @@ describe('AuthController', () => {
     ['success', undefined, 'success'],
     ['cancelled', 'UPDATE_PASSWORD', 'cancelled'],
     ['success', 'CONFIGURE_TOTP', undefined],
+    ['error', 'UPDATE_PASSWORD', 'error'],
     ['unexpected', undefined, undefined],
     [undefined, undefined, undefined]
   ])('binds callback status %s and action %s to the initiating password change', async (statusValue, action, expected) => {
@@ -167,16 +168,17 @@ describe('AuthController', () => {
     expect(exchange?.accountActionResult).toEqual(expected ? { action: 'UPDATE_PASSWORD', status: expected } : undefined);
   });
 
-  it('binds a credential removal to the identifier stored with the browser challenge', async () => {
-    const action = 'delete_credential:12af3456-a123-0123-4123-123456789abc';
-    await controller.login(response, '/workspace/1', browserChallenge, undefined, action);
-    expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(expect.any(String), 'code-verifier', browserChallenge, action);
-    oidcAuthService.consumePkceVerifier?.mockResolvedValue({ codeVerifier: 'code-verifier', browserChallenge, accountAction: action });
-    await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, 'success', 'delete_credential');
-    expect(oidcAuthService.storeTokenExchange?.mock.calls[0][0].accountActionResult).toEqual({ action, status: 'success' });
-  });
+  it.each(['delete_credential:12af3456-a123-0123-4123-123456789abc', 'delete_credential:otp-id'] as const)(
+    'binds %s to the initiating browser', async action => {
+      await controller.login(response, '/workspace/1', browserChallenge, undefined, action);
+      expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(expect.any(String), 'code-verifier', browserChallenge, action);
+      oidcAuthService.consumePkceVerifier?.mockResolvedValue({ codeVerifier: 'code-verifier', browserChallenge, accountAction: action });
+      await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, 'success', 'delete_credential');
+      expect(oidcAuthService.storeTokenExchange?.mock.calls[0][0].accountActionResult).toEqual({ action, status: 'success' });
+    }
+  );
 
-  it.each(['delete_credential:', 'delete_credential:../password', 'delete_credential:1&next=update'])(
+  it.each(['delete_credential:', 'delete_credential:../password', 'delete_credential:1&next=update', 'delete_credential:password-id'])(
     'rejects malformed credential actions (%s)', async action => {
       await controller.login(response, '/workspace/1', browserChallenge, undefined, action as never);
       expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);

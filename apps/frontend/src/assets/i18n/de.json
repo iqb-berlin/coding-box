@@ -4316,7 +4316,8 @@
         "update-password": "Passwort geändert.",
         "configure-totp": "Zwei-Faktor-Anmeldung eingerichtet.",
         "credential-removed": "Authenticator entfernt.",
-        "cancelled": "Änderung abgebrochen."
+        "cancelled": "Änderung abgebrochen.",
+        "error": "Die Kontoänderung konnte nicht bestätigt werden."
       },
       "security": "Sicherheit",
       "configure-otp": "Zwei-Faktor-Anmeldung einrichten",

@@ -49,7 +49,10 @@ export class AuthService {
   };
 
   constructor() {
-    if (this.consumeExternalLogout()) this.appService.clearAuthState({ preserveStoredTokens: true });
+    if (this.consumeExternalLogout()) {
+      this.appService.clearAuthState({ preserveStoredTokens: true });
+      this.appService.setAuthBootstrapStatus('checking');
+    }
     this.checkTokenValidity();
     this.session.setCredentialsAvailable(this.hasStoredSession());
   }
@@ -141,7 +144,10 @@ export class AuthService {
     }, {
       context: suppressGlobalAndAuthRedirectHttpErrorContext()
     }).pipe(
-      tap(() => globalThis.sessionStorage.removeItem(this.loginVerifierKey))
+      tap(() => {
+        globalThis.sessionStorage.removeItem(this.loginVerifierKey);
+        this.appService.clearLoginFailure();
+      })
     );
   }
 

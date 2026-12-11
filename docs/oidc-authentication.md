@@ -40,6 +40,7 @@ infrastructure settings are also required. Shipped values such as `change_me` an
 | `OIDC_JWKS_URI` | JWKS endpoint reachable by the backend for RS256 verification. |
 | `OIDC_END_SESSION_ENDPOINT` | Logout endpoint reachable by the backend. |
 | `OIDC_ACCOUNT_ENDPOINT` | Separately configured account/profile management; currently called with Keycloak parameters. |
+| `OIDC_ACCOUNT_API_ENDPOINT` | Keycloak Account API base URL reachable by the backend. Local Compose uses its `keycloak` service. When developing against an external realm, set this to that realm's Account API. The backend default is `OIDC_ISSUER` plus `/account`. |
 | `OAUTH2_CLIENT_ID` | Client for login, token exchange and client/audience checks. |
 | `OAUTH2_CLIENT_SECRET` | Confidential-client secret; may explicitly be empty for a suitably configured public client. Never publish a real secret. |
 | `OAUTH2_REDIRECT_URL` | Scheme-relative backend callback, normally `//HOST/api/auth/callback`; see below. |
@@ -79,6 +80,7 @@ API_PORT=3333
 OIDC_PROVIDER_URL=http://${SERVER_NAME}:8080
 OIDC_ISSUER=http://${SERVER_NAME}:8080/realms/coding-box
 OIDC_ACCOUNT_ENDPOINT=http://${SERVER_NAME}:8080/realms/coding-box/account
+OIDC_ACCOUNT_API_ENDPOINT=http://keycloak:8080/realms/coding-box/account
 OIDC_AUTHORIZATION_ENDPOINT=http://${SERVER_NAME}:8080/realms/coding-box/protocol/openid-connect/auth
 OIDC_TOKEN_ENDPOINT=http://keycloak:8080/realms/coding-box/protocol/openid-connect/token
 OIDC_USERINFO_ENDPOINT=http://keycloak:8080/realms/coding-box/protocol/openid-connect/userinfo
@@ -100,7 +102,7 @@ exported process variables can provide the host-specific settings.
 The application uses explicit endpoints, not automatic discovery configuration.
 Compare values with the particular provider's discovery metadata.
 `/auth/realms/...` applies only if the provider is actually deployed with that
-context path. The shipped Keycloak 22 examples use `/realms/coding-box` without
+context path. The shipped Keycloak examples use `/realms/coding-box` without
 an extra `/auth` prefix. Set active `OIDC_*` and `OAUTH2_*` values manually
 when upgrading. Use existing `KEYCLOAK_*` settings as a reference.
 
@@ -237,10 +239,12 @@ All routes below include the global backend prefix `/api`:
 | --- | --- |
 | `GET /api/auth/login` | Requires `browser_challenge` (43-character base64url SHA256), optional allowed application return `redirect_uri`; creates server-side PKCE and redirects. The account dialog can also request `UPDATE_PROFILE`, `UPDATE_PASSWORD` or `CONFIGURE_TOTP` via `account_action`. The backend passes the selection to Keycloak as `kc_action`. |
 | `GET /api/auth/callback` | Provider `code`/`state`; consumes PKCE, exchanges code, requests userinfo, stores identity; redirects with `auth_code`. |
-| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; returns tokens once to the matching initiating browser. Account actions may include `accountActionResult` with the requested action and Keycloak’s `success` or `cancelled` status. |
+| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; returns tokens once to the matching initiating browser. Account actions may include `accountActionResult` with the requested action and Keycloak’s `success`, `cancelled` or `error` status. |
 | `POST /api/auth/refresh` | JSON `{ "refresh_token": "<refresh-token>" }`; refreshes provider tokens, returns 401 for an invalid session or 503 for provider/configuration failures. |
 | `POST /api/auth/logout` | Refresh token in body; attempts provider logout. Local logout remains possible if the provider call fails. |
 | `GET /api/auth/profile` | Redirects to separately configured account management. |
+| `GET /api/auth/account-security` | Lists the signed-in user’s OTP devices and sessions. The user token needs the `account` audience and the corresponding account roles. |
+| `DELETE /api/auth/account-security/sessions/:id` | Ends another session belonging to the caller. Removing an authenticator uses the interactive Keycloak action `delete_credential`. |
 | `POST /api/auth/token` | Relays client credentials to the provider; does not define additional machine API rights. |
 | `POST /api/auth/validate` | Requests userinfo with an access token; does not replace route/workspace authorization. |
 

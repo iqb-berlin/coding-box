@@ -7,7 +7,7 @@ import { OidcAuthService } from './oidc-auth.service';
 describe('AccountSecurityService', () => {
   const request = jest.fn();
   const service = new AccountSecurityService({ request } as unknown as HttpService, {
-    getIssuer: () => 'https://identity.example/realms/users'
+    getAccountApiEndpoint: () => 'http://keycloak:8080/realms/users/account'
   } as OidcAuthService);
   const authorization = 'Bearer user-token';
   const devices = [{
@@ -52,7 +52,7 @@ describe('AccountSecurityService', () => {
     await service.endSession(authorization, 'other');
     expect(request).toHaveBeenLastCalledWith(expect.objectContaining({
       method: 'DELETE',
-      url: 'https://identity.example/realms/users/account/sessions/other',
+      url: 'http://keycloak:8080/realms/users/account/sessions/other',
       headers: expect.objectContaining({ Authorization: authorization })
     }));
   });

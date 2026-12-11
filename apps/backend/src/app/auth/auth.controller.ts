@@ -224,7 +224,7 @@ export class AuthController {
     required: true,
     description: 'Base64url-encoded SHA-256 challenge for the initiating browser session'
   })
-  @ApiQuery({ name: 'account_action', description: 'Account action or delete_credential:<UUID>', required: false })
+  @ApiQuery({ name: 'account_action', description: 'Account action or delete_credential:<UUID or otp-id>', required: false })
   async login(
     @Res() res: Response,
     @Query('redirect_uri') redirectUri?: string,
@@ -282,7 +282,7 @@ export class AuthController {
   private accountActionResult(
     action?: AccountAction, returnedAction?: string, status?: string
   ): AccountActionResult | undefined {
-    if (!action || (status !== 'success' && status !== 'cancelled')) return undefined;
+    if (!action || (status !== 'success' && status !== 'cancelled' && status !== 'error')) return undefined;
     // Some providers return only the action name without its credential parameter.
     const actionName = action.split(':')[0];
     if (returnedAction !== undefined && returnedAction !== action && returnedAction !== actionName) return undefined;
@@ -302,7 +302,7 @@ export class AuthController {
   })
   @ApiQuery({ name: 'code', description: 'Authorization code from OpenID Connect Provider' })
   @ApiQuery({ name: 'state', description: 'State parameter for security' })
-  @ApiQuery({ name: 'kc_action_status', enum: ['success', 'cancelled'], required: false })
+  @ApiQuery({ name: 'kc_action_status', enum: ['success', 'cancelled', 'error'], required: false })
   @ApiQuery({ name: 'kc_action', description: 'Account action reported by the provider', required: false })
   async callback(
     @Query('code') code: string,

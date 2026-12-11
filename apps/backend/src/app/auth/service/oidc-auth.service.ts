@@ -81,6 +81,12 @@ export class OidcAuthService {
     return this.oidcConfiguration.issuer;
   }
 
+  getAccountApiEndpoint(): string {
+    const endpoint = this.configService.get<string>('OIDC_ACCOUNT_API_ENDPOINT') || `${this.getIssuer().replace(/\/$/, '')}/account`;
+    if (!isHttpEndpoint(endpoint)) throw new AuthFailureException('configuration-error');
+    return endpoint.replace(/\/$/, '');
+  }
+
   /**
    * Generate the OpenID Connect authorization URL for the Authorization Code flow
    * @param state - Random state parameter for security

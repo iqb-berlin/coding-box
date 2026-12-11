@@ -40,6 +40,7 @@ sind ausgelieferte Platzhalter, keine für den Betrieb geeigneten Zugangsdaten.
 | `OIDC_JWKS_URI` | Vom Backend erreichbare JWKS-Adresse für die RS256-Prüfung. |
 | `OIDC_END_SESSION_ENDPOINT` | Vom Backend erreichbarer Logout-Endpunkt. |
 | `OIDC_ACCOUNT_ENDPOINT` | Gesondertes Account-/Profilmanagement; aktuell mit Keycloak-Parametern verwendet. |
+| `OIDC_ACCOUNT_API_ENDPOINT` | Vom Backend erreichbare Basis-URL der Keycloak Account API. Die lokale Compose-Umgebung verwendet ihren Dienst `keycloak`. Bei einem externen Entwicklungs-Realm dessen Account API eintragen. Im Backend ist der Standard `OIDC_ISSUER` mit Pfad `/account`. |
 | `OAUTH2_CLIENT_ID` | Client für Login, Token-Austausch und Client-/Audience-Prüfung. |
 | `OAUTH2_CLIENT_SECRET` | Geheimnis eines vertraulichen Clients; bei einem entsprechend eingerichteten öffentlichen Client ausdrücklich leer möglich. Niemals ein reales Geheimnis veröffentlichen. |
 | `OAUTH2_REDIRECT_URL` | Schema-relative Backend-Callback-Adresse, standardmäßig `//HOST/api/auth/callback`; siehe unten. |
@@ -80,6 +81,7 @@ API_PORT=3333
 OIDC_PROVIDER_URL=http://${SERVER_NAME}:8080
 OIDC_ISSUER=http://${SERVER_NAME}:8080/realms/coding-box
 OIDC_ACCOUNT_ENDPOINT=http://${SERVER_NAME}:8080/realms/coding-box/account
+OIDC_ACCOUNT_API_ENDPOINT=http://keycloak:8080/realms/coding-box/account
 OIDC_AUTHORIZATION_ENDPOINT=http://${SERVER_NAME}:8080/realms/coding-box/protocol/openid-connect/auth
 OIDC_TOKEN_ENDPOINT=http://keycloak:8080/realms/coding-box/protocol/openid-connect/token
 OIDC_USERINFO_ENDPOINT=http://keycloak:8080/realms/coding-box/protocol/openid-connect/userinfo
@@ -101,8 +103,7 @@ exportierte passende Prozessvariablen können die Host-Konfiguration vorgeben.
 Die Anwendung verwendet explizite Endpunkte und führt keine automatische
 Discovery-Konfiguration aus. Werte mit den Discovery-Metadaten des konkreten
 Providers vergleichen. `/auth/realms/...` ist nur bei einem tatsächlich so
-konfigurierten Provider-Kontextpfad korrekt. Die ausgelieferten Keycloak-22-
-Beispiele verwenden `/realms/coding-box` ohne zusätzliches `/auth` davor.
+konfigurierten Provider-Kontextpfad korrekt. Die ausgelieferten Keycloak-Beispiele verwenden `/realms/coding-box` ohne zusätzliches `/auth` davor.
 Beim Upgrade die aktiven `OIDC_*`- und `OAUTH2_*`-Werte manuell setzen.
 Alte `KEYCLOAK_*`-Werte dienen dabei als Referenz.
 
@@ -243,10 +244,12 @@ Alle folgenden Routen enthalten den globalen Backend-Präfix `/api`:
 | --- | --- |
 | `GET /api/auth/login` | Erfordert `browser_challenge` (43 Zeichen Base64url-SHA256), optionales erlaubtes Anwendungsziel `redirect_uri`; erzeugt serverseitiges PKCE und Redirect. „Mein Konto“ nutzt zusätzlich `account_action` für `UPDATE_PROFILE`, `UPDATE_PASSWORD` oder `CONFIGURE_TOTP`. Der Backend-Redirect übergibt die Auswahl als `kc_action` an Keycloak. |
 | `GET /api/auth/callback` | Provider-`code`/`state`; konsumiert PKCE, tauscht Code, ruft Userinfo, speichert Identität; Redirect mit `auth_code`. |
-| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; liefert Tokens nur an den passenden initiierenden Browser, einmalig. Bei einer Kontoaktion enthält die Antwort optional `accountActionResult` mit der angeforderten Aktion und dem von Keycloak gemeldeten Status `success` oder `cancelled`. |
+| `POST /api/auth/exchange` | JSON `{ "code": "<one-time-code>", "browser_verifier": "<browser-verifier>" }`; liefert Tokens nur an den passenden initiierenden Browser, einmalig. Bei einer Kontoaktion enthält die Antwort optional `accountActionResult` mit der angeforderten Aktion und dem von Keycloak gemeldeten Status `success`, `cancelled` oder `error`. |
 | `POST /api/auth/refresh` | JSON `{ "refresh_token": "<refresh-token>" }`; erneuert Provider-Tokens, liefert 401 bei ungültiger Sitzung bzw. 503 bei Provider-/Konfigurationsfehler. |
 | `POST /api/auth/logout` | Refresh-Token im Body; versucht Provider-Logout. Lokales Logout bleibt auch bei Providerfehler möglich. |
 | `GET /api/auth/profile` | Leitet an das gesondert konfigurierte Accountmanagement weiter. |
+| `GET /api/auth/account-security` | Eigene OTP-Geräte und Sitzungen aus der Keycloak Account API. Das Benutzertoken benötigt die Audience `account` und die passenden Kontorollen. |
+| `DELETE /api/auth/account-security/sessions/:id` | Meldet eine andere eigene Sitzung ab. Authenticatoren werden über die bestätigte Keycloak-Aktion `delete_credential` entfernt. |
 | `POST /api/auth/token` | Client-Credentials-Weiterleitung zum Provider; daraus folgt keine zusätzliche Maschinen-API-Berechtigung. |
 | `POST /api/auth/validate` | Userinfo-Abfrage mit Access-Token; ersetzt keine Route-/Workspace-Autorisierung. |
 

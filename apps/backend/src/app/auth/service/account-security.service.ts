@@ -21,10 +21,10 @@ export class AccountSecurityService {
   constructor(private readonly http: HttpService, private readonly oidc: OidcAuthService) {}
 
   private async request<T>(authorization: string, method: 'GET' | 'DELETE', path: string): Promise<T> {
-    const issuer = this.oidc.getIssuer().replace(/\/$/, '');
+    const endpoint = this.oidc.getAccountApiEndpoint();
     try {
       const response = await firstValueFrom(this.http.request<T>({
-        url: `${issuer}/account/${path}`,
+        url: `${endpoint}/${path}`,
         method,
         headers: { Authorization: authorization, Accept: 'application/json' },
         timeout: 10000,

@@ -54,6 +54,20 @@ describe('My account in a workspace', () => {
     cy.get('mat-dialog-container dd').should('contain.text', 'Geändert');
   });
 
+  it('keeps callback failure feedback after the existing session reloads', () => {
+    cy.intercept('GET', '**/api/auth/login?*', req => {
+      const redirect = new URL(new URL(req.url).searchParams.get('redirect_uri')!);
+      redirect.searchParams.set('auth_code', 'failed-exchange');
+      req.redirect(redirect.href);
+    });
+    cy.intercept('POST', '**/api/auth/exchange', { statusCode: 503, body: { code: 'provider-unavailable' } });
+    cy.contains('button', 'Profildaten ändern').click();
+    cy.get('coding-box-my-coding-jobs').should('be.visible');
+    cy.get('.auth-login-failed').should('contain.text', 'Die Kontoänderung konnte nicht bestätigt werden.')
+      .find('button').click();
+    cy.get('.auth-login-failed').should('not.exist');
+  });
+
   it('lists authenticators and confirms ending only another session', () => {
     const current = { id: 'here', os: 'Linux', browser: 'Chrome', lastAccess: 1735689600000, current: true };
     const other = { ...current, id: 'other', browser: 'Firefox', current: false };
@@ -95,5 +109,23 @@ describe('My account in a workspace', () => {
     cy.wait('@sessionCheck');
     cy.get('.login-button').should('be.visible');
     cy.get('coding-box-my-coding-jobs, mat-dialog-container').should('not.exist');
+  });
+});
+
+describe('Login in a second browser document', () => {
+  it('loads the workspace list in a tab that opened before login', () => {
+    cy.stubWorkspace({ workspaceId: 12, identity: 'account-user' });
+    cy.visit('/#/home');
+    cy.get('.login-button').should('be.visible');
+    cy.window().then(win => {
+      const sibling = win.document.createElement('iframe');
+      win.document.body.appendChild(sibling);
+      const storage = sibling.contentWindow!.localStorage;
+      const claims = { sub: 'account-user', exp: Math.floor(Date.now() / 1000) + 3600 };
+      storage.setItem('auth_token', `header.${Cypress.Buffer.from(JSON.stringify(claims)).toString('base64')}.signature`);
+      storage.setItem('refresh_token', 'session');
+      sibling.remove();
+    });
+    cy.get('.workspace-list').should('contain.text', 'E2E Workspace');
   });
 });

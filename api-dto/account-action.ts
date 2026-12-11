@@ -10,10 +10,12 @@ export function isAccountAction(value: unknown): value is AccountAction {
   if (typeof value !== 'string') return false;
   if (ACCOUNT_ACTIONS.some(action => action === value)) return true;
   const prefix = 'delete_credential:';
-  return value.startsWith(prefix) && isKeycloakId(value.slice(prefix.length));
+  if (!value.startsWith(prefix)) return false;
+  const id = value.slice(prefix.length);
+  return id === 'otp-id' || isKeycloakId(id);
 }
 
 export interface AccountActionResult {
   action: AccountAction;
-  status: 'success' | 'cancelled';
+  status: 'success' | 'cancelled' | 'error';
 }

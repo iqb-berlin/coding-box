@@ -167,7 +167,7 @@ export class AppComponent implements OnInit, OnDestroy {
       if (loaded && accountResult) {
         const actionKey = accountResult.action.startsWith('delete_credential:') ?
           'credential-removed' : accountResult.action.toLowerCase().replaceAll('_', '-');
-        const outcome = accountResult.status === 'cancelled' ? 'cancelled' : actionKey;
+        const outcome = accountResult.status === 'success' ? actionKey : accountResult.status;
         const messageKey = `ui-text.my-account.result.${outcome}`;
         this.translate.get([messageKey, 'common.close']).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(labels => {
           if (exchange.access_token === this.authService.getToken()) {
