@@ -77,22 +77,23 @@ export class TestResultsAnomaliesService {
   }
 
   expandLogAnomalyCodes(rawCodes: string[]): LogAnomalyCode[] {
+    // For the broad OR, try booklet-level checks before scanning per-unit log histories.
     const allCodes: LogAnomalyCode[] = [
+      'session_span_long',
       'controller_error',
       'missing_termination',
       'connection_lost',
-      'timestamp_zero',
-      'player_stuck_loading',
       'repeated_start',
-      'long_loading',
       'timer_left_on_exit',
       'timer_never_finished',
-      'focus_lost_long',
-      'unit_progress_incomplete',
-      'progress_incomplete',
       'debug_command',
-      'session_span_long',
-      'orphan_logs'
+      'orphan_logs',
+      'unit_progress_incomplete',
+      'focus_lost_long',
+      'progress_incomplete',
+      'timestamp_zero',
+      'player_stuck_loading',
+      'long_loading'
     ];
     const groups: Record<string, LogAnomalyCode[]> = {
       any: allCodes,

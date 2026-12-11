@@ -1,7 +1,7 @@
 import { QueryRunner, SelectQueryBuilder } from 'typeorm';
 import { ResponseEntity } from '../../entities/response.entity';
 
-export async function selectResponseValuePage(
+export async function selectResponseIdPage(
   query: SelectQueryBuilder<ResponseEntity>, runner: QueryRunner,
   offset: number, limit: number, descending: boolean
 ): Promise<{ total: string; ids: number[] }> {
