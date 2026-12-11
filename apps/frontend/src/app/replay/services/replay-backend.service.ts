@@ -1,7 +1,7 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import {
-  Observable, catchError, forkJoin, map, of, shareReplay, switchMap, throwError, timeout
+  Observable, catchError, defer, forkJoin, map, of, shareReplay, switchMap, throwError, timeout
 } from 'rxjs';
 import { AuthService } from '../../core/services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
@@ -223,29 +223,23 @@ export class ReplayBackendService {
       { Authorization: `Bearer ${authToken}` } :
       this.authHeader;
     const headers = withReplayAttemptHeader(authHeaders, replayAttemptId);
-    const params = new HttpParams().set('replayPart', 'material');
     const identity = {};
-    const request$ = this.http.get<ReplayAssetsPayload | ReplayMaterialPayload>(url, {
-      headers,
-      params,
-      observe: 'response'
-    }).pipe(
-      switchMap(response => {
-        const material = response.body;
+    const material$ = this.getReplayAssetPart<ReplayAssetsPayload | ReplayMaterialPayload>(url, headers, 'material');
+    const request$ = material$.pipe(
+      switchMap(({ body: material, expiresAt }) => {
         if (!material) throw new Error('Replay assets response body is empty.');
-        const expiresAt = ReplayBackendService.cacheExpiry(response.headers.get('Cache-Control'));
         // Older backends include the player in the material response.
         if ('player' in material) return of({ assets: material, expiresAt });
         const playerUrl = `${this.serverUrl}admin/workspace/${workspaceId}/player/${encodeURIComponent(material.playerName)}`;
-        return this.http.get<FilesDto[]>(playerUrl, {
-          headers, params: { replayPart: 'player' }, observe: 'response'
-        }).pipe(map(playerResponse => {
-          if (!playerResponse.body?.length) throw new Error('Replay player response is empty.');
-          return {
-            assets: { unitDef: material.unitDef, vocs: material.vocs, player: playerResponse.body },
-            expiresAt: Math.min(expiresAt, ReplayBackendService.cacheExpiry(playerResponse.headers.get('Cache-Control')))
-          };
-        }));
+        return this.getReplayAssetPart<FilesDto[]>(playerUrl, headers, 'player').pipe(
+          map(({ body: player, expiresAt: playerExpiresAt }) => {
+            if (!player?.length) throw new Error('Replay player response is empty.');
+            return {
+              assets: { unitDef: material.unitDef, vocs: material.vocs, player },
+              expiresAt: Math.min(expiresAt, playerExpiresAt)
+            };
+          })
+        );
       }),
       timeout({ first: REPLAY_ASSETS_REQUEST_TIMEOUT_MS }),
       map(({ assets, expiresAt }) => {
@@ -298,12 +292,36 @@ export class ReplayBackendService {
     this.replayAssetsCache.delete(key);
   }
 
-  private static cacheExpiry(cacheControl: string | null): number {
+  private getReplayAssetPart<T>(
+    url: string,
+    headers: Record<string, string>,
+    replayPart: 'material' | 'player'
+  ): Observable<{ body: T | null; expiresAt: number }> {
+    return defer(() => {
+      const requestedAt = Date.now();
+      return this.http.get<T>(url, { headers, params: { replayPart }, observe: 'response' }).pipe(
+        map(response => ({
+          body: response.body,
+          expiresAt: ReplayBackendService.cacheExpiry(response.headers, requestedAt)
+        }))
+      );
+    });
+  }
+
+  private static cacheExpiry(headers: HttpHeaders, requestedAt: number): number {
+    const cacheControl = headers.get('Cache-Control');
     if (!cacheControl || /(?:^|,)\s*(?:no-store|no-cache)\s*(?:,|$)/i.test(cacheControl)) {
       return 0;
     }
     const maxAgeMatch = cacheControl.match(/(?:^|,)\s*max-age\s*=\s*(\d+)\s*(?:,|$)/i);
-    return maxAgeMatch ? Date.now() + Number(maxAgeMatch[1]) * 1000 : 0;
+    const age = headers.get('Age') ?? '0';
+    if (!maxAgeMatch || !/^\d+$/.test(age)) return 0;
+
+    // Both the origin date and the age reported by a cache bound the remaining freshness.
+    const responseDate = Date.parse(headers.get('Date') ?? '');
+    const ageBasedStart = requestedAt - Number(age) * 1000;
+    const freshSince = Number.isFinite(responseDate) ? Math.min(responseDate, ageBasedStart) : ageBasedStart;
+    return freshSince + Number(maxAgeMatch[1]) * 1000;
   }
 
   private static parseCodingScheme(vocs: FilesDto[]): CodingScheme | null | undefined {
