@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
+import { resolveLogExclusions } from './log-exclusions';
 import {
-  applyLogUnitExclusions, bookletVisitStatus, navigationStatusLabels, visitExclusionParameters
+  bookletVisitStatus, navigationStatusLabels, visitExclusionParameters
 } from './booklet-visit-status';
 import type { ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
 import { controllerRunDurations, durationCategory } from './controller-run-duration';
@@ -10,7 +11,7 @@ import { Booklet } from '../../entities/booklet.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { statusNumberToString } from '../../utils/response-status-converter';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { excludeAutocoderGeneratedResponses } from './test-results.util';
+import { applyExclusionsToQuery, excludeAutocoderGeneratedResponses } from './test-results.util';
 
 import {
   applyFlatResponseFilters, FlatResponseFilters, normalizeFlatResponseFilters
@@ -63,13 +64,14 @@ export class TestResultsFilterOptionsService {
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    applyLogUnitExclusions(baseQb, exclusions);
+    applyExclusionsToQuery(baseQb, exclusions);
+    const logExclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.connection.manager, exclusions);
     excludeAutocoderGeneratedResponses(baseQb);
 
     if (filters.tags) baseQb.innerJoin('unit.tags', 'unitTag');
-    applyFlatResponseFilters(baseQb, filters, 'options', exclusions);
+    applyFlatResponseFilters(baseQb, filters, 'options', logExclusions);
 
-    return { baseQb, exclusions };
+    return { baseQb, exclusions: logExclusions };
   }
 
   async findFlatResponseFilterOptions(
@@ -161,7 +163,7 @@ export class TestResultsFilterOptionsService {
       distinctValues(booklets, 'person.group'),
       distinctValues(booklets, 'person.login'),
       distinctValues(booklets, 'bookletinfo.name'),
-      distinctValues(baseQb, "unnest(array_remove(ARRAY[NULLIF(unit.name, ''), NULLIF(unit.alias, '')], NULL))"),
+      distinctValues(baseQb, 'COALESCE(unit.alias, unit.name)'),
       distinctValues(baseQb, 'response.variableid'),
       distinctValues(baseQb, 'response.status'),
       distinctValues(tagged, 'unitTag.tag', true),

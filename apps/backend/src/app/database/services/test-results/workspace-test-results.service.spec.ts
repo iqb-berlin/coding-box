@@ -1,7 +1,6 @@
 import { Repository, DataSource } from 'typeorm';
 import { Logger } from '@nestjs/common';
 import { PassThrough } from 'stream';
-import { normalizedUnitSql } from '../workspace/workspace-exclusion-query.util';
 import { TestResultsFilterOptionsService } from './test-results-filter-options.service';
 import { parseStoredResponseValue } from './test-results.util';
 import { responseMatchesChunkCondition } from './test-results-deletion.util';
@@ -485,7 +484,7 @@ describe('WorkspaceTestResultsService', () => {
         { ignoredBookletsOnly: ['IGNORED_BOOKLET'] }
       );
       expect(unitsCountQb.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining(`${normalizedUnitSql('unit.name')} NOT IN`),
+        expect.stringContaining("REGEXP_REPLACE(UPPER(unit.name), '\\.XML$', '', 'i') NOT IN"),
         expect.objectContaining({ workspaceExclusionIgnoredUnits: ['IGNORED_UNIT'] })
       );
       expect(responsesCountQb.andWhere).toHaveBeenCalledWith(
@@ -1741,7 +1740,7 @@ describe('WorkspaceTestResultsService', () => {
       expect(emptyOverview.uniqueResponses).toBe(0);
 
       expect(unitQb.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining(`${normalizedUnitSql('unit.name')} NOT IN`),
+        expect.stringContaining("REGEXP_REPLACE(UPPER(unit.name), '\\.XML$', '', 'i') NOT IN"),
         expect.objectContaining({ workspaceExclusionIgnoredUnits: ['UNIT1'] }) // .XML stripped and uppercase
       );
     });
@@ -2659,8 +2658,8 @@ describe('WorkspaceTestResultsService', () => {
 
       const [sql, params] = qb.andWhere.mock.calls[0];
 
-      expect(sql).toContain(`COALESCE(NULLIF(${normalizedUnitSql('u.alias')}, ''), ${normalizedUnitSql('u.name')})`);
-      expect(sql).toContain(normalizedUnitSql('u.name'));
+      expect(sql).toContain('COALESCE(NULLIF(REGEXP_REPLACE(UPPER(BTRIM(u.alias,');
+      expect(sql).toContain('REGEXP_REPLACE(UPPER(BTRIM(u.name,');
       expect(params).toEqual({
         ignoredVisitUnits: ['IGNORED-UNIT'],
         ignoredVisitUnitsByBooklet: JSON.stringify({ 'BOOKLET-A': ['TESTLET-UNIT'] })
@@ -2683,7 +2682,7 @@ describe('WorkspaceTestResultsService', () => {
 
       expect(qb.where).toHaveBeenCalledWith('person.workspace_id = :workspace_id', { workspace_id: 1 });
       expect(qb.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining(`${normalizedUnitSql('unit.name')} NOT IN`),
+        expect.stringContaining("REGEXP_REPLACE(UPPER(unit.name), '\\.XML$', '', 'i') NOT IN"),
         expect.objectContaining({ workspaceExclusionIgnoredUnits: ['UNIT1'] })
       );
       expect(qb.andWhere).toHaveBeenCalledWith(

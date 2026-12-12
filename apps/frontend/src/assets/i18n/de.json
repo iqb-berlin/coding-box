@@ -3649,7 +3649,6 @@
     "non-empty": "Nur nicht leere Antwortwerte",
     "session-help": "Aktiviert Session-Filterung anhand der Einstellungen (Browser/OS/Screen) im Zahnrad.",
     "session": "Session-Filter",
-    "original-unit": "Original-ID {{id}}",
     "booklet-scope": "Testheft",
     "unknown-duration": "Dauer unbestimmt",
     "short-processing-help": "Zeit zwischen dem ersten RUNNING und dem Endereignis desselben Controller-Laufs, einschließlich Pausen. Der Filter wählt Läufe unterhalb des eingestellten Schwellwerts.",

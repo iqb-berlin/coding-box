@@ -6,7 +6,8 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository
 } from 'typeorm';
-import { applyLogUnitExclusions, bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
+import { resolveLogExclusions } from './log-exclusions';
+import { bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
 import { controllerRunDurations } from './controller-run-duration';
 import type { BookletLogsForUnitResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { CacheService } from '../../../cache/cache.service';
@@ -242,6 +243,10 @@ export class TestResultsQueryService {
       );
 
       const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+      const globalIgnoredSet = new Set(exclusions.globalIgnoredUnits.map(u => u.toUpperCase().replace(/\.XML$/i, '')));
+      const ignoredBookletsSet = new Set(exclusions.ignoredBooklets.map(b => b.toUpperCase()));
+
+      const logExclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager, exclusions);
       const visit = bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet');
       const runs = controllerRunDurations('booklet.id');
       const bookletsQuery = this.bookletRepository.createQueryBuilder('booklet')
@@ -252,7 +257,7 @@ export class TestResultsQueryService {
         .addSelect('bookletinfo.name', 'name')
         .addSelect(visit, 'navigationStatus')
         .addSelect(`(SELECT MIN(duration_ms)::double precision FROM (${runs}) durations)`, 'shortestRunDurationMs')
-        .setParameters(visitExclusionParameters(exclusions));
+        .setParameters(visitExclusionParameters(logExclusions));
       applyIgnoredBookletsToQuery(bookletsQuery, exclusions.ignoredBooklets);
       const booklets = await bookletsQuery.getRawMany<Omit<PersonTestResult, 'logs' | 'units'>>();
 
@@ -396,7 +401,14 @@ export class TestResultsQueryService {
         ...booklet,
         logs: bookletLogsMap.get(booklet.id) || [],
         units: (unitsMap.get(booklet.id) || [])
-          .filter(unit => !isExcludedByResolvedExclusions(exclusions, booklet.name, unit))
+          .filter(unit => {
+            const uName = unit.name.toUpperCase().replace(/\.XML$/i, '');
+            const bName = booklet.name.toUpperCase();
+            if (globalIgnoredSet.has(uName)) return false;
+            if (ignoredBookletsSet.has(bName)) return false;
+            return !exclusions.testletIgnoredUnits.some(t => t.bookletId.toUpperCase() === bName && t.unitId.toUpperCase()
+              .replace(/\.XML$/i, '') === uName);
+          })
           .map(unit => ({
             id: unit.id,
             name: unit.name,
@@ -540,7 +552,7 @@ export class TestResultsQueryService {
       .andWhere('(unit.name ILIKE :query OR unit.alias ILIKE :query)', {
         query: likeQuery
       });
-    applyLogUnitExclusions(unitQb, exclusions);
+    applyExclusionsToQuery(unitQb, exclusions);
 
     const responseQb = this.responseRepository
       .createQueryBuilder('response')
@@ -554,7 +566,7 @@ export class TestResultsQueryService {
         '(response.variableid ILIKE :query OR response.value ILIKE :query)',
         { query: likeQuery }
       );
-    applyLogUnitExclusions(responseQb, exclusions);
+    applyExclusionsToQuery(responseQb, exclusions);
     excludeAutocoderGeneratedResponses(responseQb);
 
     const run = <T>(
@@ -746,6 +758,7 @@ export class TestResultsQueryService {
     }
 
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const logExclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager, exclusions);
     const unitQuery = this.unitRepository
       .createQueryBuilder('unit')
       .innerJoin('unit.booklet', 'booklet')
@@ -755,8 +768,8 @@ export class TestResultsQueryService {
       .andWhere('unit.id = :unitId', { unitId })
       .select('booklet.id', 'bookletId')
       .addSelect(bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet'), 'navigationStatus')
-      .setParameters(visitExclusionParameters(exclusions));
-    applyLogUnitExclusions(unitQuery, exclusions);
+      .setParameters(visitExclusionParameters(logExclusions));
+    applyExclusionsToQuery(unitQuery, exclusions);
     const unitRow = await unitQuery.getRawOne<Pick<BookletLogsForUnitResponse, 'bookletId' | 'navigationStatus'>>();
 
     if (!unitRow) {
@@ -771,7 +784,7 @@ export class TestResultsQueryService {
       .where('unit.bookletid = :bookletId', { bookletId })
       .select(['unit.id', 'unit.bookletid', 'unit.name', 'unit.alias'])
       .orderBy('unit.id', 'ASC');
-    applyLogUnitExclusions(unitsInBookletQuery, exclusions);
+    applyExclusionsToQuery(unitsInBookletQuery, exclusions);
 
     const [bookletLogs, sessions, units] = await Promise.all([
       this.bookletLogRepository
@@ -1051,7 +1064,7 @@ export class TestResultsQueryService {
           booklet.units.filter(unit => !isExcludedByResolvedExclusions(
             exclusions,
             booklet.bookletinfo.name,
-            unit
+            unit.name
           )).map(unit => ({
             unitId: unit.id,
             unitName: unit.name,

@@ -8,6 +8,7 @@ import {
   Repository,
   SelectQueryBuilder
 } from 'typeorm';
+import { isExcludedLogUnit, resolveLogExclusions } from './log-exclusions';
 import { controllerEndAnomaly, controllerEndStatusSql, controllerErrorEvidence } from './controller-log-context';
 import { longestFocusInterval, focusIntervalSql } from './focus-log-interval';
 import { observedLogSpan, observedLogSpanSql } from './observed-log-span';
@@ -630,7 +631,7 @@ export class TestResultsAnomaliesService {
 
     const visibleUnits = shouldApplyExclusions ?
       (units || []).filter(unit => (
-        !isExcludedByResolvedExclusions(
+        !isExcludedLogUnit(
           exclusions,
           bookletNamesById.get(unit.bookletid),
           unit
@@ -874,10 +875,7 @@ export class TestResultsAnomaliesService {
       byCode: {}
     };
 
-    const exclusions =
-      await this.workspaceExclusionService.resolveExclusionsForQueries(
-        workspaceId
-      );
+    const exclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager);
     const qb = this.bookletRepository
       .createQueryBuilder('bookletEntity')
       .innerJoin('bookletEntity.person', 'person')
@@ -957,10 +955,7 @@ export class TestResultsAnomaliesService {
       Math.min(Math.round(parsedLimit), 1000) :
       200;
 
-    const exclusions =
-      await this.workspaceExclusionService.resolveExclusionsForQueries(
-        workspaceId
-      );
+    const exclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager);
     const rows = await this.bookletRepository
       .createQueryBuilder('bookletEntity')
       .innerJoin('bookletEntity.person', 'person')

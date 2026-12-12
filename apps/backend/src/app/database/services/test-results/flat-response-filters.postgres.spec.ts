@@ -12,6 +12,7 @@ import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import { FlatResponseOptions } from './workspace-test-results.types';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { CodingListService } from '../coding/coding-list.service';
+import FileUpload from '../../entities/file_upload.entity';
 import Workspace from '../../entities/workspace.entity';
 import Persons from '../../entities/persons.entity';
 import { Booklet } from '../../entities/booklet.entity';
@@ -34,7 +35,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
   let service: TestResultsResponsesService;
   let anomalies: TestResultsAnomaliesService;
   const globalIgnoredUnits = ['IGNORED'];
-  const testletIgnoredUnits: { bookletId: string; unitId: string; unitAlias?: string }[] = [];
+  const testletIgnoredUnits: { bookletId: string; unitId: string }[] = [];
   let importStatistics: PersonQueryService;
   let personResults: TestResultsQueryService;
   let frequencies: TestResultsFrequenciesService;
@@ -52,13 +53,18 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       schema,
       // Raw EXISTS fragments and ORM queries must see the same disposable schema.
       extra: { max: 2, options: `-c search_path=${schema},pg_catalog` },
-      entities: [Workspace, Persons, Booklet, BookletInfo, Unit, ResponseEntity, Session,
+      entities: [Workspace, FileUpload, Persons, Booklet, BookletInfo, Unit, ResponseEntity, Session,
         BookletLog, UnitLog, UnitLastState, ChunkEntity, UnitTag, UnitNote],
       synchronize: false
     });
     await db.initialize();
     await db.query(`CREATE SCHEMA "${schema}"`);
     await db.query(`
+      CREATE UNLOGGED TABLE "${schema}".file_upload (id INT PRIMARY KEY, workspace_id INT, file_type TEXT, file_id TEXT, data TEXT);
+      INSERT INTO "${schema}".file_upload VALUES (1, 42, 'Booklet', 'BOOKLET_E',
+        '<Booklet><Testlet id="ignored"><Unit id="ORIGINAL" alias="LEFT"/>
+          <Testlet id="nested"><Unit id="ORIGINAL" alias="HIDDEN"/><Unit id="ORIGINAL" alias="SECOND"/></Testlet>
+        </Testlet><Unit id="ORIGINAL" alias="RIGHT"/></Booklet>');
       CREATE UNLOGGED TABLE "${schema}".persons (
         id INT PRIMARY KEY, workspace_id INT, consider BOOLEAN, code TEXT, login TEXT, "group" TEXT);
       CREATE UNLOGGED TABLE "${schema}".bookletinfo (id INT PRIMARY KEY, name TEXT);
@@ -111,6 +117,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
         (1, 2, 'STARTED', 1000), (2, 2, 'ENDED', 2000);
     `);
     const exclusions = createMock<WorkspaceExclusionService>({
+      getExclusions: async () => ({ ignoredTestlets: [{ bookletId: 'BOOKLET_E', testletId: 'ignored' }] }),
       resolveExclusionsForQueries: async () => ({ globalIgnoredUnits, ignoredBooklets: [], testletIgnoredUnits })
     });
     anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
@@ -239,28 +246,34 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     }
   });
 
-  it('uses the same visible occurrences for table rows, frequencies and quick search', async () => {
+  it('keeps log exclusions out of answer rows, frequencies, person details and quick search', async () => {
     await db.query(`INSERT INTO unit VALUES (91,5,'LEFT','ORIGINAL'), (92,5,'RIGHT','ORIGINAL');
       INSERT INTO response (id,unitid,variableid,status,value) VALUES (91,91,'measure',3,'1'), (92,92,'measure',3,'0')`);
-    testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL', unitAlias: 'LEFT' });
+    testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL' });
     const combos = [{ unitKey: 'ORIGINAL', variableId: 'measure', values: ['0', '1'] }];
     try {
-      await expectResponses({ response: 'measure' }, [92]);
-      expect((await frequencies.findFlatResponseFrequencies(42, combos))['ORIGINAL:measure']).toEqual({
-        total: 1, values: [{ value: '0', count: 1, p: 1 }, { value: '1', count: 0, p: 0 }]
-      });
-      const units = await personResults.quickSearchTestResults(42, 'ORIGINAL', 8, 'unit');
-      expect(units.totals.unit).toBe(1);
-      expect(units.units.map(row => row.unitName)).toEqual(['RIGHT']);
-      const responses = await personResults.quickSearchTestResults(42, 'measure', 8, 'response');
-      expect(responses.totals.response).toBe(1);
-      expect(responses.responses.map(row => row.responseId)).toEqual([92]);
-
+      const assertAnswerSelection = async () => {
+        await expectResponses({ response: 'measure' }, [91, 92]);
+        await expectResponses({ response: 'measure', includeLogAnomalies: 'true' }, [91, 92]);
+        expect((await frequencies.findFlatResponseFrequencies(42, combos))['ORIGINAL:measure']).toEqual({
+          total: 2, values: [{ value: '0', count: 1, p: 0.5 }, { value: '1', count: 1, p: 0.5 }]
+        });
+        const units = await personResults.quickSearchTestResults(42, 'ORIGINAL', 8, 'unit');
+        expect(units.totals.unit).toBe(2);
+        expect(units.units.map(row => row.unitName).sort()).toEqual(['LEFT', 'RIGHT']);
+        const responses = await personResults.quickSearchTestResults(42, 'measure', 8, 'response');
+        expect(responses.totals.response).toBe(2);
+        expect(responses.responses.map(row => row.responseId).sort()).toEqual([91, 92]);
+        const details = (await personResults.findPersonTestResults(1, 42)).find(b => b.id === 5);
+        expect(details?.units.map(unit => unit.id).sort()).toEqual([5, 91, 92]);
+        expect(await personResults.findBookletLogsByUnitId(42, 91)).toMatchObject({ bookletId: 5 });
+      };
+      await assertAnswerSelection();
+      testletIgnoredUnits.length = 0;
       globalIgnoredUnits.push('ORIGINAL');
-      await expectResponses({ response: 'measure' }, []);
-      expect((await frequencies.findFlatResponseFrequencies(42, combos))['ORIGINAL:measure'].total).toBe(0);
-      expect((await personResults.quickSearchTestResults(42, 'ORIGINAL', 8, 'unit')).units).toEqual([]);
-      expect((await personResults.quickSearchTestResults(42, 'measure', 8, 'response')).responses).toEqual([]);
+      await assertAnswerSelection();
+      globalIgnoredUnits.push('LEFT');
+      await expectResponses({ response: 'measure' }, [92]);
     } finally {
       globalIgnoredUnits.splice(1);
       testletIgnoredUnits.length = 0;
@@ -280,7 +293,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await db.query(`INSERT INTO unit VALUES (91,5,'HIDDEN','ORIGINAL');
         INSERT INTO unitlog VALUES (91,5,'PLAYER','RUNNING',1000), (92,5,'PLAYER','RUNNING',172801000),
           (93,91,'PLAYER','RUNNING',345601000), (94,5,'PLAYER','RUNNING',0)`);
-      testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL', unitAlias: 'HIDDEN' });
+      testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL' });
       await check(true); // the two dated, visible unit events span 48 hours
       await db.query('UPDATE unitlog SET ts = NULL WHERE id = 91');
       await check(false);
@@ -422,15 +435,15 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       const [before] = await expectResponses({ ...filters, unitProgress: 'incomplete' }, [8]);
       expect(before.hasImportedLogs).toBe(true);
       if (scope === 'workspace') globalIgnoredUnits.push('ORIGINAL');
-      else testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL', unitAlias: 'SECOND' });
-      await expectResponses({ response: 'PADDED_UNIT' }, []);
+      else testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL' });
+      await expectResponses({ response: 'PADDED_UNIT' }, [91]);
       const [after] = await expectResponses({ ...filters, unitProgress: label }, [8]);
       expect(after).toMatchObject({ hasImportedLogs: false, logAnomalies: [] });
       await expectResponses({ ...filters, logAnomalies: 'navigation_not_recorded' }, []);
       const details = (await personResults.findPersonTestResults(1, 42)).find(b => b.id === 5);
       expect(details?.navigationStatus).toBe('no_logs');
       expect(await personResults.findBookletLogsByUnitId(42, 5)).toMatchObject({ navigationStatus: 'no_logs' });
-      expect(details?.units.map(unit => unit.id).sort()).toEqual(scope === 'workspace' ? [5] : [5, 92]);
+      expect(details?.units.map(unit => unit.id).sort()).toEqual([5, 91, 92]);
       const coverage = await importStatistics.getLogCoverageStats(42);
       expect(coverage.bookletDetails).toContainEqual({ name: 'BOOKLET_E', hasLog: false });
       await expectResponses({ ...filters, unitProgress: 'Keine Logdaten importiert' }, [8]);
@@ -513,9 +526,9 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     try {
       await expectResponses({ unitProgress: 'Vollständig' }, [5]);
       const byOriginal = await optionsService.findFlatResponseFilterOptions(42, { unit: 'ORIGINAL' });
-      expect(byOriginal.units).toEqual(['ORIGINAL', 'UNIT_B', 'UNIT_C']);
+      expect(byOriginal.units).toEqual(['ORIGINAL']);
       const byBookletName = await optionsService.findFlatResponseFilterOptions(42, { unit: 'UNIT_B' });
-      expect(byBookletName.units).toEqual(['ORIGINAL', 'UNIT_B']);
+      expect(byBookletName.units).toEqual(['ORIGINAL']);
       await expectResponses({ logAnomalies: 'unit_progress_incomplete', response: 'E' }, []);
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id = 91');

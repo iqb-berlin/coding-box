@@ -61,7 +61,6 @@ describe('TestResultsFlatTableComponent', () => {
                 login: 'user1',
                 booklet: 'B1',
                 unit: 'U1',
-                bookletUnitName: 'U1-second',
                 hasImportedLogs: !noLogs,
                 logAnomalies: noLogs ? [] : [{ code: 'controller_error', severity: 'critical', label: 'Controller-Fehler', evidence: 'CONTROLLER = ERROR', count: 2 }],
                 response: 'VAR_1',
@@ -110,8 +109,6 @@ describe('TestResultsFlatTableComponent', () => {
     cy.wait('@flatResponses', { timeout: 20000 });
     cy.contains('P001');
     cy.contains('VAR_1');
-    cy.contains('U1-second');
-    cy.contains('Original-ID U1');
     cy.contains('.log-status-chip', 'Testheft').should('contain.text', 'Regeln: 1');
 
     cy.contains('mat-label', 'Antwortstatus').click();

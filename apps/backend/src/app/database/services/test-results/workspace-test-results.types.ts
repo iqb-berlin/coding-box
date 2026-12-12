@@ -271,7 +271,6 @@ export type FlatResponseRow = {
   login: string;
   booklet: string;
   unit: string;
-  bookletUnitName?: string;
   response: string;
   responseStatus: string;
   responseValue: string;

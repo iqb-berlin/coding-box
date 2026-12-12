@@ -1,5 +1,4 @@
 import { Repository } from 'typeorm';
-import { normalizedUnitSql } from '../workspace/workspace-exclusion-query.util';
 import { PersonQueryService } from './person-query.service';
 import Persons from '../../entities/persons.entity';
 import { Booklet } from '../../entities/booklet.entity';
@@ -194,7 +193,7 @@ describe('PersonQueryService', () => {
         { ignoredBookletsOnly: ['IGNORED-BOOKLET'] }
       );
       expect(unitsQb.andWhere).toHaveBeenCalledWith(
-        expect.stringContaining(`${normalizedUnitSql('unit.name')} NOT IN`),
+        expect.stringContaining("REGEXP_REPLACE(UPPER(unit.name), '\\.XML$', '', 'i') NOT IN"),
         expect.objectContaining({ workspaceExclusionIgnoredUnits: ['IGNORED-UNIT'] })
       );
       expect(unitsQb.andWhere).toHaveBeenCalledWith(

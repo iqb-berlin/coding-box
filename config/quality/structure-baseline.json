@@ -841,14 +841,11 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
       "file": {
-        "max-lines": 980
+        "max-lines": 975
       },
       "functions": {
         "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
           "max-lines-per-function": 227
-        },
-        "class TestResultsAnomaliesService#1/method getLogAnomalyDetails#1": {
-          "max-lines-per-function": 103
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalySql#1": {
           "max-lines-per-function": 114
@@ -873,7 +870,7 @@
           "max-lines-per-function": 294
         },
         "class TestResultsExportService#1/method exportTestResultsToStream#1": {
-          "max-lines-per-function": 244
+          "max-lines-per-function": 246
         }
       }
     },
@@ -889,7 +886,7 @@
       "file": {},
       "functions": {
         "class TestResultsFrequenciesService#1/method findFlatResponseFrequencies#1": {
-          "max-lines-per-function": 167
+          "max-lines-per-function": 169
         }
       }
     },
@@ -908,11 +905,11 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 976
+        "max-lines": 988
       },
       "functions": {
         "class TestResultsQueryService#1/method findPersonTestResults#1": {
-          "max-lines-per-function": 176
+          "max-lines-per-function": 186
         },
         "class TestResultsQueryService#1/method findUnitsByName#1": {
           "max-lines-per-function": 127

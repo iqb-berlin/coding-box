@@ -111,7 +111,7 @@ export class WorkspaceExclusionService {
 
     const globalIgnoredUnits = (exclusions.ignoredUnits || []).map(normalizeExclusionUnitId);
     const ignoredBooklets = (exclusions.ignoredBooklets || []).map(normalizeExclusionBookletId);
-    const testletIgnoredUnits: ResolvedWorkspaceExclusions['testletIgnoredUnits'] = [];
+    const testletIgnoredUnits: { bookletId: string; unitId: string }[] = [];
 
     // If there are ignored testlets, we must parse the booklets to find out which units are inside them.
     if (exclusions.ignoredTestlets && exclusions.ignoredTestlets.length > 0) {
@@ -142,11 +142,9 @@ export class WorkspaceExclusionService {
                 while (current.length && current[0].tagName.toLowerCase() === 'testlet') {
                   const testletId = current.attr('id');
                   if (testletId && testletsToIgnore.includes(normalizeExclusionBookletId(testletId))) {
-                    const unitAlias = normalizeExclusionUnitId($(element).attr('alias'));
                     testletIgnoredUnits.push({
                       bookletId: fileId,
-                      unitId: normalizeExclusionUnitId(unitId),
-                      ...(unitAlias ? { unitAlias } : {})
+                      unitId: normalizeExclusionUnitId(unitId)
                     });
                     break; // No need to check ancestors if one matches
                   }

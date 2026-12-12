@@ -28,7 +28,7 @@ import { Chunk, TcMergeResponse } from '../shared';
 import {
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
-import { applyLogUnitExclusions } from './booklet-visit-status';
+import { resolveLogExclusions } from './log-exclusions';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import {
   applyExclusionsToQuery, applyIgnoredBookletsToQuery, createGeoGebraValueCondition, nonAutocoderGeneratedResponseCondition, parseStoredResponseValue
@@ -137,6 +137,9 @@ export class TestResultsExportService {
     let processedCount = 0;
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
 
+    const logExclusions = includeLogAnomalies ?
+      await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.connection.manager, exclusions) : exclusions;
+
     const createBaseQuery = () => {
       const qb = this.unitRepository
         .createQueryBuilder('unit')
@@ -155,7 +158,7 @@ export class TestResultsExportService {
         ])
         .where('person.workspace_id = :workspaceId', { workspaceId })
         .andWhere('person.consider = :consider', { consider: true });
-      applyLogUnitExclusions(qb, exclusions);
+      applyExclusionsToQuery(qb, exclusions);
 
       if (filters?.groupNames?.length) {
         qb.andWhere('person.group IN (:...groupNames)', {
@@ -242,7 +245,7 @@ export class TestResultsExportService {
         await this.anomalies.findLogAnomaliesForBooklets(
           Array.from(new Set(units.map(unit => unit.booklet.id))),
           this.anomalies.buildLogAnomalyThresholds(filters?.logThresholds || {}),
-          exclusions
+          logExclusions
         ) :
         new Map<number, LogAnomalySummary[]>();
 
@@ -693,7 +696,7 @@ export class TestResultsExportService {
         .addSelect('bookletinfo.name', 'bookletname')
         .where('person.workspace_id = :workspaceId', { workspaceId })
         .andWhere('person.consider = :consider', { consider: true });
-      applyLogUnitExclusions(qb, exclusions);
+      applyExclusionsToQuery(qb, exclusions);
 
       if (filters?.groupNames?.length) {
         qb.andWhere('person.group IN (:...groupNames)', {
@@ -834,7 +837,7 @@ export class TestResultsExportService {
       .select('DISTINCT unit.name', 'name')
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
-    applyLogUnitExclusions(unitsQuery, exclusions);
+    applyExclusionsToQuery(unitsQuery, exclusions);
     const units = await unitsQuery
       .orderBy('unit.name', 'ASC')
       .getRawMany();

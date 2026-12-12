@@ -11,6 +11,12 @@ Die optionalen Logspalten beschreiben das Person-Testheft. Jede Aufgabenzeile de
 | `log_anomaly_max_severity` | Höchster technischer Schweregrad unter den ausgelösten Regeln. |
 | `log_anomaly_codes`, `log_anomaly_labels` | Kennungen und Kurztexte der ausgelösten Regeln, je Feld mit `|` getrennt. |
 
+## Welche Aufgaben berücksichtigt werden
+
+Die optionalen Logspalten ändern die Auswahl der exportierten Antworten nicht. Auch Tabelle, Häufigkeiten, Personendetails und Kodierung behalten ihre bisherigen Auswahlregeln. Erst ein aktiv gewählter Logfilter schränkt die Tabellenzeilen anhand der Ereignisse ein.
+
+Für die Auswertung von Aufgabenlogs gilt ein globaler Ausschluss für die Original-ID. Ein Testlet-Ausschluss betrifft nur die Vorkommen in diesem Testlet. Eine Aufgabe mit abweichender Vorkommenskennung kann daher als Antwort sichtbar sein, obwohl ihre Aufgabenlogs bei der Auswertung des Hefts nicht mitzählen. Die Spalten enthalten auch dann die Befunde zum gesamten berücksichtigten Person-Testheft.
+
 ## Was die Logdaten belegen
 
 Ein Controllerfehler vor der ersten Aufgabe zählt mit, wenn das zugehörige Person-Testheft und der Heftlogeintrag importiert wurden. Fehlt beim Import die Zuordnung zum Person-Testheft, kann die Auswertung den Fehler nicht erfassen. Für ein Heft ohne exportierbare Aufgabenzeile gibt es im Antwortexport keine Zeile. Ein leerer Fehlerzähler bei fehlenden Logs hat deshalb eine andere Bedeutung als die Zahl 0 bei vorhandenen Logs.

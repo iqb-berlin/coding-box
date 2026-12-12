@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Brackets, Repository, SelectQueryBuilder, ObjectLiteral
 } from 'typeorm';
+import { resolveLogExclusions } from './log-exclusions';
 import {
   applyLogUnitExclusions, hasBookletLogsSql, visibleLogUnitSql, visitExclusionParameters
 } from './booklet-visit-status';
@@ -301,7 +302,7 @@ export class PersonQueryService {
   }> {
     try {
       const start = Date.now();
-      const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+      const exclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager);
       const hasLogs = hasBookletLogsSql('booklet.id', visibleLogUnitSql('u', 'bookletinfo.name'));
       const bookletQuery = this.bookletRepository.createQueryBuilder('booklet')
         .innerJoin('booklet.person', 'person')
