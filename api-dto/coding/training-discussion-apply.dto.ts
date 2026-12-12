@@ -1,4 +1,5 @@
 import type { RequestBody } from '../request-contracts';
+
 export type TrainingDiscussionApplySource = RequestBody<'TrainingDiscussionApplySource'>;
 
 export type TrainingDiscussionExistingResultStrategy = NonNullable<RequestBody<'ApplyTrainingDiscussionResultsRequestDto'>['existingResultStrategy']>;

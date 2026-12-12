@@ -102,11 +102,11 @@ export interface TrainingComparisonPageDto<TData, TCoder> {
 }
 
 export type TrainingCodingComparisonPageDto = TrainingComparisonPageDto<
-TrainingCodingComparisonRowDto,
-TrainingComparisonCoderDto
+  TrainingCodingComparisonRowDto,
+  TrainingComparisonCoderDto
 >;
 
 export type WithinTrainingCodingComparisonPageDto = TrainingComparisonPageDto<
-WithinTrainingCodingComparisonRowDto,
-WithinTrainingComparisonCoderDto
+  WithinTrainingCodingComparisonRowDto,
+  WithinTrainingComparisonCoderDto
 >;

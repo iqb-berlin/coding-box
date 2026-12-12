@@ -74,10 +74,10 @@ function containsInstructionMedia(html: string): boolean {
   const document = parseDocument(html);
   return !!DomUtils.findOne(element => {
     const { name, attribs } = element;
-    const isFormula = (name === 'aspect-nodeview-math-formula' && !!attribs['formula']?.trim()) ||
-      (name === 'span' && attribs['class']?.split(/\s+/).includes('iqb-math-formula') && !!attribs['data-latex']?.trim());
+    const isFormula = (name === 'aspect-nodeview-math-formula' && !!attribs.formula?.trim()) ||
+      (name === 'span' && attribs.class?.split(/\s+/).includes('iqb-math-formula') && !!attribs['data-latex']?.trim());
     if (!isFormula) {
-      const src = attribs['src']?.trim();
+      const src = attribs.src?.trim();
       if (name !== 'img' || !src || !isImageSource(src)) return false;
     }
 

@@ -2,14 +2,14 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class FeaturePermissionDto {
   @ApiProperty()
-    featureKey!: string;
+  featureKey!: string;
 
   @ApiProperty()
-    translationKey!: string;
+  translationKey!: string;
 
   @ApiProperty()
-    minAccessLevel!: number;
+  minAccessLevel!: number;
 
   @ApiProperty()
-    description?: string;
+  description?: string;
 }

@@ -1,4 +1,6 @@
-import { array, boolean, either, number, object, string, values, InferRequest } from './request-schema';
+import {
+  array, boolean, either, number, object, string, values, InferRequest
+} from './request-schema';
 import { ResponseMatchingFlag } from './coding/response-matching-flag';
 
 const trainingDiscussionApplySource = values('manual', 'auto_agreement');
@@ -139,8 +141,15 @@ export const requestBodySchemas = {
       ...testcenterSource,
       options: {
         ...object({
-          responses: boolean, definitions: boolean, units: boolean, player: boolean, codings: boolean,
-          logs: boolean, testTakers: boolean, booklets: boolean, metadata: boolean
+          responses: boolean,
+          definitions: boolean,
+          units: boolean,
+          player: boolean,
+          codings: boolean,
+          logs: boolean,
+          testTakers: boolean,
+          booklets: boolean,
+          metadata: boolean
         }),
         additionalProperties: false
       },
@@ -365,8 +374,18 @@ export const requestBodySchemas = {
   WorkspaceCodingVersionController_previewReset: object({
     dialog: object({ id: { type: 'string', minLength: 1, maxLength: 64 }, sequence: positiveInteger }, ['id', 'sequence']),
     version: values('v1', 'v2', 'v3'),
-    unitFilters: { ...array({ type: 'string', minLength: 1, maxLength: 100, pattern: '\\S' }), maxItems: 2000 },
-    variableFilters: { ...array({ type: 'string', minLength: 1, maxLength: 255, pattern: '\\S' }), maxItems: 2000 }
+    unitFilters: {
+      ...array({
+        type: 'string', minLength: 1, maxLength: 100, pattern: '\\S'
+      }),
+      maxItems: 2000
+    },
+    variableFilters: {
+      ...array({
+        type: 'string', minLength: 1, maxLength: 255, pattern: '\\S'
+      }),
+      maxItems: 2000
+    }
   }, ['version', 'unitFilters', 'variableFilters']),
   WorkspaceCoderTrainingController_generateCoderTrainingPackages: object({
     selectedCoders: array(object({

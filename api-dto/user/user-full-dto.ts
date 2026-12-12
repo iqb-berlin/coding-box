@@ -2,17 +2,17 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class UserFullDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty()
-    username?: string;
+  username?: string;
 
   @ApiProperty({ required: false, description: 'Given name followed by family name from the OIDC profile' })
-    displayName?: string;
+  displayName?: string;
 
   @ApiProperty()
-    isAdmin?: boolean;
+  isAdmin?: boolean;
 
   @ApiProperty()
-    description?: string;
+  description?: string;
 }

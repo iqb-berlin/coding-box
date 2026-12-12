@@ -6,5 +6,5 @@ import { BookletConfigItemDto } from './booklet-config-item.dto';
  */
 export class BookletConfigDto {
   @ApiProperty({ description: 'List of configuration items', type: [BookletConfigItemDto] })
-    items!: BookletConfigItemDto[];
+  items!: BookletConfigItemDto[];
 }

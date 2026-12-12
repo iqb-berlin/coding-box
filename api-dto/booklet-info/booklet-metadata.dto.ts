@@ -5,11 +5,11 @@ import { ApiProperty } from '@nestjs/swagger';
  */
 export class BookletMetadataDto {
   @ApiProperty({ description: 'Booklet ID', example: 'BOOKLET123' })
-    id!: string;
+  id!: string;
 
   @ApiProperty({ description: 'Booklet label', example: 'Math Test 2023' })
-    label?: string;
+  label?: string;
 
   @ApiProperty({ description: 'Booklet description', example: 'Mathematics assessment for grade 10' })
-    description?: string;
+  description?: string;
 }

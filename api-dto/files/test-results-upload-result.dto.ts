@@ -4,19 +4,19 @@ import { CodingFreshnessSummaryDto } from '../coding/coding-freshness.dto';
 
 export class TestResultsUploadStatsDto {
   @ApiProperty({ type: Number })
-    testPersons!: number;
+  testPersons!: number;
 
   @ApiProperty({ type: Number })
-    testGroups!: number;
+  testGroups!: number;
 
   @ApiProperty({ type: Number })
-    uniqueBooklets!: number;
+  uniqueBooklets!: number;
 
   @ApiProperty({ type: Number })
-    uniqueUnits!: number;
+  uniqueUnits!: number;
 
   @ApiProperty({ type: Number })
-    uniqueResponses!: number;
+  uniqueResponses!: number;
 }
 
 export type TestResultsUploadIssueCategory =
@@ -65,28 +65,28 @@ export type TestResultsUploadSummaryDto = {
 
 export class TestResultsUploadResultDto {
   @ApiProperty({ type: TestResultsUploadStatsDto })
-    expected!: TestResultsUploadStatsDto;
+  expected!: TestResultsUploadStatsDto;
 
   @ApiProperty({ type: TestResultsUploadStatsDto })
-    before!: TestResultsUploadStatsDto;
+  before!: TestResultsUploadStatsDto;
 
   @ApiProperty({ type: TestResultsUploadStatsDto })
-    after!: TestResultsUploadStatsDto;
+  after!: TestResultsUploadStatsDto;
 
   @ApiProperty({ type: TestResultsUploadStatsDto })
-    delta!: TestResultsUploadStatsDto;
+  delta!: TestResultsUploadStatsDto;
 
   @ApiProperty({ type: Object, required: false })
-    responseStatusCounts?: Record<string, number>;
+  responseStatusCounts?: Record<string, number>;
 
   @ApiProperty({ type: [Object], required: false })
-    issues?: TestResultsUploadIssueDto[];
+  issues?: TestResultsUploadIssueDto[];
 
   @ApiProperty({ type: Object, required: false })
-    importSummary?: TestResultsUploadSummaryDto;
+  importSummary?: TestResultsUploadSummaryDto;
 
   @ApiProperty({ type: Object, required: false })
-    logMetrics?: {
+  logMetrics?: {
     bookletsWithLogs: number;
     totalBooklets: number;
     unitsWithLogs: number;
@@ -96,17 +96,17 @@ export class TestResultsUploadResultDto {
   };
 
   @ApiProperty({ type: Boolean, required: false })
-    importedLogs?: boolean;
+  importedLogs?: boolean;
 
   @ApiProperty({ type: Boolean, required: false })
-    importedResponses?: boolean;
+  importedResponses?: boolean;
 
   @ApiProperty({ type: Boolean, required: false })
-    overviewPending?: boolean;
+  overviewPending?: boolean;
 
   @ApiProperty({ type: String, required: false })
-    overviewMessage?: string;
+  overviewMessage?: string;
 
   @ApiProperty({ type: Object, required: false })
-    codingFreshness?: CodingFreshnessSummaryDto;
+  codingFreshness?: CodingFreshnessSummaryDto;
 }

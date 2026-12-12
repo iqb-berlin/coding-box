@@ -2,16 +2,16 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class FilesInListDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty({ required: false })
   file_id?: string;
 
   @ApiProperty()
-    filename!: string;
+  filename!: string;
 
   @ApiProperty()
-    file_type?: string;
+  file_type?: string;
 
   @ApiProperty({ type: Number })
   file_size?: string | number;

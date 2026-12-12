@@ -3,37 +3,37 @@ import { IsNotEmpty, IsString } from 'class-validator';
 
 export class ResourcePackageDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty()
-    workspaceId?: number;
+  workspaceId?: number;
 
   @ApiProperty()
-    name!: string;
+  name!: string;
 
   @ApiProperty()
   @IsString({ each: true })
   @IsNotEmpty()
-    elements!: string[];
+  elements!: string[];
 
   @ApiProperty()
-    packageType?: 'resource' | 'geogebra';
+  packageType?: 'resource' | 'geogebra';
 
   @ApiProperty()
-    scope?: 'workspace' | 'global';
+  scope?: 'workspace' | 'global';
 
   @ApiProperty()
-    detectedVersion?: string | null;
+  detectedVersion?: string | null;
 
   @ApiProperty()
-    contentHash?: string | null;
+  contentHash?: string | null;
 
   @ApiProperty()
-    originalFilename?: string | null;
+  originalFilename?: string | null;
 
   @ApiProperty()
-    packageSize?: number;
+  packageSize?: number;
 
   @ApiProperty()
-    createdAt?: Date;
+  createdAt?: Date;
 }

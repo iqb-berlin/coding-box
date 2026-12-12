@@ -1,4 +1,5 @@
 import type { RequestBody } from '../request-contracts';
+
 export type CodingFreshnessVersion = 'v1' | 'v2' | 'v3';
 
 export type CodingFreshnessState =
