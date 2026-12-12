@@ -2,7 +2,6 @@ import {
   DataSource,
   Repository
 } from 'typeorm';
-import { createFacadeTestProxy } from '../shared/facade-test.factory';
 import { CacheService } from '../../../cache/cache.service';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
@@ -38,7 +37,7 @@ import { TestResultsResponsesService } from './test-results-responses.service';
 import { TestResultsSearchService } from './test-results-search.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 
-export function createWorkspaceTestResultsService(personsRepository: Repository<Persons>,
+export function createWorkspaceTestResultsFixture(personsRepository: Repository<Persons>,
   unitRepository: Repository<Unit>,
   bookletRepository: Repository<Booklet>,
   responseRepository: Repository<ResponseEntity>,
@@ -58,7 +57,7 @@ export function createWorkspaceTestResultsService(personsRepository: Repository<
   workspaceExclusionService: WorkspaceExclusionService,
   workspaceStatsCacheService: WorkspaceStatsCacheService,
   codingFreshnessService?: CodingFreshnessService,
-  codingStatisticsService?: CodingStatisticsService): WorkspaceTestResultsService {
+  codingStatisticsService?: CodingStatisticsService) {
   const anomalies = new TestResultsAnomaliesService(unitRepository, bookletRepository, bookletLogRepository, sessionRepository, unitLogRepository, workspaceExclusionService);
   const cache = new TestResultsCacheService(codingValidationService, workspaceStatsCacheService, codingStatisticsService);
   const query = new TestResultsQueryService(personsRepository, unitRepository, bookletRepository, responseRepository, bookletLogRepository, sessionRepository, unitLogRepository, unitTagService, cacheService, workspaceExclusionService);
@@ -71,6 +70,11 @@ export function createWorkspaceTestResultsService(personsRepository: Repository<
   const search = new TestResultsSearchService(responseRepository, connection, codingListService, workspaceExclusionService);
   const exporter = new TestResultsExportService(personsRepository, unitRepository, bookletRepository, responseRepository, bookletLogRepository, sessionRepository, unitLogRepository, chunkRepository, connection, workspaceExclusionService, anomalies);
   const facade = new WorkspaceTestResultsService(anomalies, cache, query, responses, frequencies, filterOptions, replay, mutation, search, exporter);
-  const providers = [anomalies, cache, query, responses, frequencies, filterOptions, replay, deletionQuery, mutation, search, exporter];
-  return createFacadeTestProxy(facade, providers);
+  return {
+    anomalies, cache, query, responses, frequencies, filterOptions, replay, deletionQuery, mutation, search, exporter, facade
+  };
+}
+
+export function createWorkspaceTestResultsService(...args: Parameters<typeof createWorkspaceTestResultsFixture>): WorkspaceTestResultsService {
+  return createWorkspaceTestResultsFixture(...args).facade;
 }

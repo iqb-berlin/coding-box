@@ -1,5 +1,4 @@
 import { Repository } from 'typeorm';
-import { createFacadeTestProxy } from '../shared/facade-test.factory';
 import { CodingListService } from './coding-list.service';
 import { CodingReplayAnchorService } from './coding-replay-anchor.service';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -24,7 +23,7 @@ import { CodingCompactExportService } from './coding-compact-export.service';
 import { CodingDetailedExportService } from './coding-detailed-export.service';
 import { CodingTimingReportExportService } from './coding-timing-report-export.service';
 
-export function createCodingExportService(responseRepository: Repository<ResponseEntity>,
+export function createCodingExportFixture(responseRepository: Repository<ResponseEntity>,
   codingJobRepository: Repository<CodingJob>,
   codingJobVariableRepository: Repository<CodingJobVariable>,
   codingJobUnitRepository: Repository<CodingJobUnit>,
@@ -33,22 +32,25 @@ export function createCodingExportService(responseRepository: Repository<Respons
   codingListService: CodingListService,
   workspaceExclusionService: WorkspaceExclusionService,
   missingsProfilesService?: MissingsProfilesService,
-  replayAnchorService?: CodingReplayAnchorService): CodingExportService {
+  replayAnchorService?: CodingReplayAnchorService) {
   const query = new CodingExportQueryService(responseRepository, codingJobUnitRepository, coderTrainingDiscussionResultRepository, userRepository, codingListService, workspaceExclusionService, codingJobRepository);
   const formatting = new CodingExportFormattingService(missingsProfilesService);
   const replay = new CodingExportReplayService(codingListService, replayAnchorService);
   const downloads = new CodingExportDownloadService(codingListService);
-  const rows = new CodingAggregatedRowsExportService(responseRepository, codingJobUnitRepository, workspaceExclusionService, query, formatting, replay);
-  const columns = new CodingAggregatedColumnsExportService(responseRepository, codingJobUnitRepository, workspaceExclusionService, query, formatting);
-  const aggregated = new CodingAggregatedExportService(responseRepository, codingJobUnitRepository, workspaceExclusionService, query, formatting, replay, rows, columns);
+  const rows = new CodingAggregatedRowsExportService(query, formatting, replay);
+  const columns = new CodingAggregatedColumnsExportService(query, formatting);
+  const aggregated = new CodingAggregatedExportService(query, formatting, replay, rows, columns);
   const byCoder = new CodingCoderExportService(responseRepository, codingJobRepository, codingJobUnitRepository, workspaceExclusionService, query, formatting, replay);
   const byVariable = new CodingVariableExportService(responseRepository, codingJobUnitRepository, workspaceExclusionService, query, formatting, replay);
   const compact = new CodingCompactExportService(codingJobRepository, codingJobUnitRepository, workspaceExclusionService, query, formatting, replay);
   const detailed = new CodingDetailedExportService(codingJobRepository, codingJobUnitRepository, query, formatting, replay);
   const times = new CodingTimingReportExportService(codingJobUnitRepository, workspaceExclusionService, query);
   const facade = new CodingExportService(downloads, byVariable, aggregated, byCoder, compact, detailed, times);
-  const providers = [query, formatting, replay, downloads, aggregated, rows, columns, byCoder, byVariable, compact, detailed, times];
-  // Legacy fixtures probe/stub private methods; production uses explicit DI.
-  // Prefer the public facade when a provider implements a method with the same name.
-  return createFacadeTestProxy(facade, [...providers, facade]);
+  return {
+    service: facade, query, formatting, replay, rows
+  };
+}
+
+export function createCodingExportService(...args: Parameters<typeof createCodingExportFixture>): CodingExportService {
+  return createCodingExportFixture(...args).service;
 }

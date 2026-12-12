@@ -2,11 +2,11 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class UserWorkspaceAccessDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty()
-    accessLevel!: number;
+  accessLevel!: number;
 
   @ApiProperty({ required: false })
-    canCode?: boolean;
+  canCode?: boolean;
 }

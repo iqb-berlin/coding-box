@@ -21,23 +21,23 @@ export type TestFilesUploadUploadedDto = {
 
 export class TestFilesUploadResultDto {
   @ApiProperty({ type: Number })
-    total!: number;
+  total!: number;
 
   @ApiProperty({ type: Number })
-    uploaded!: number;
+  uploaded!: number;
 
   @ApiProperty({ type: Number })
-    failed!: number;
+  failed!: number;
 
   @ApiProperty({ type: [Object], required: false })
-    conflicts?: TestFilesUploadConflictDto[];
+  conflicts?: TestFilesUploadConflictDto[];
 
   @ApiProperty({ type: [Object], required: false })
-    failedFiles?: TestFilesUploadFailedDto[];
+  failedFiles?: TestFilesUploadFailedDto[];
 
   @ApiProperty({ type: [Object], required: false })
-    uploadedFiles?: TestFilesUploadUploadedDto[];
+  uploadedFiles?: TestFilesUploadUploadedDto[];
 
   @ApiProperty({ type: [Object], required: false })
-    issues?: TestResultsUploadIssueDto[];
+  issues?: TestResultsUploadIssueDto[];
 }

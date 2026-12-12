@@ -16,6 +16,8 @@ import {
   TestResultsResponseCleanupRequestDto
 } from '../../../../../../../api-dto/test-results/test-results-deletion.dto';
 
+type ReportProgress = (progress: number, message?: string) => Promise<void>;
+
 @Injectable()
 export class ValidationTaskService {
   private readonly logger = new Logger(ValidationTaskService.name);
@@ -291,182 +293,11 @@ export class ValidationTaskService {
         }
       };
 
-      let result: unknown;
-      let taskData: Record<string, unknown> | null = null;
-
-      if (task.result) {
-        try {
-          taskData = JSON.parse(task.result);
-        } catch (error) {
-          this.logger.error(
-            `Error parsing task data for task ${taskId}: ${getErrorMessage(error)}`,
-            getErrorStack(error)
-          );
-        }
-      }
-
-      switch (task.validation_type) {
-        case 'variables':
-          result = await this.validationService.validateVariables(
-            task.workspace_id,
-            task.page || 1,
-            task.limit || 10,
-            onProgress
-          );
-          break;
-        case 'variableTypes':
-          result = await this.validationService.validateVariableTypes(
-            task.workspace_id,
-            task.page || 1,
-            task.limit || 10,
-            onProgress
-          );
-          break;
-        case 'responseStatus':
-          result = await this.validationService.validateResponseStatus(
-            task.workspace_id,
-            task.page || 1,
-            task.limit || 10,
-            onProgress
-          );
-          break;
-        case 'duplicateResponses':
-          result = await this.validationService.validateDuplicateResponses(
-            task.workspace_id,
-            task.page || 1,
-            task.limit || 10,
-            onProgress
-          );
-          break;
-        case 'testTakers':
-          result = await this.validationService.validateTestTakers(
-            task.workspace_id,
-            onProgress
-          );
-          break;
-        case 'testFiles': {
-          const cacheKey =
-            task.cache_key ||
-            await this.validationService.getTestFilesValidationCacheKey(
-              task.workspace_id
-            );
-          task.cache_key = cacheKey;
-
-          const cachedTask = await this.findCachedTestFilesValidationTask(
-            task.workspace_id,
-            cacheKey,
-            task.id
-          );
-          if (cachedTask?.result) {
-            task.result = cachedTask.result;
-            task.status = 'completed';
-            task.progress = 100;
-            task.progress_message =
-              'Letztes Validierungsergebnis wurde wiederverwendet.';
-            await this.taskRepository.save(task);
-            this.logger.log(
-              `Completed validation task ${taskId} from cached task ${cachedTask.id}`
-            );
-            return;
-          }
-
-          result = await this.validationService.validateTestFiles(
-            task.workspace_id,
-            onProgress
-          );
-          break;
-        }
-        case 'groupResponses':
-          result = await this.validationService.validateGroupResponses(
-            task.workspace_id,
-            task.page || 1,
-            task.limit || 10,
-            onProgress
-          );
-          break;
-        case 'deleteResponses':
-          if (taskData) {
-            const responseIds = ValidationTaskService.parseResponseIds(
-              taskData.responseIds
-            );
-            if (responseIds.length === 0) {
-              throw new Error('No response IDs provided for deletion');
-            }
-            const deletedCount =
-              await this.validationService.deleteInvalidResponses(
-                task.workspace_id,
-                responseIds,
-                { actorUserId: typeof taskData.userId === 'string' || typeof taskData.userId === 'number' ? taskData.userId : undefined, jobId: task.id }
-              );
-            result = { deletedCount };
-          } else {
-            throw new Error('No response IDs provided for deletion');
-          }
-          break;
-        case 'deleteAllResponses':
-          if (taskData && typeof taskData.validationType === 'string') {
-            const validationType = taskData.validationType as
-              | 'variables'
-              | 'variableTypes'
-              | 'responseStatus'
-              | 'duplicateResponses';
-            const deletedCount =
-              await this.validationService.deleteAllInvalidResponses(
-                task.workspace_id,
-                validationType,
-                { actorUserId: typeof taskData.userId === 'string' || typeof taskData.userId === 'number' ? taskData.userId : undefined, jobId: task.id }
-              );
-            result = { deletedCount };
-          } else {
-            throw new Error('No validation type provided for deletion');
-          }
-          break;
-        case 'deleteTestResults':
-          if (taskData && typeof taskData.scope === 'string') {
-            result = await this.testResultsService.deleteTestResultsByRequest(
-              task.workspace_id,
-              taskData as unknown as TestResultsDeleteRequestDto,
-              typeof taskData.userId === 'string' || typeof taskData.userId === 'number' ? String(taskData.userId) : '',
-              onProgress
-            );
-          } else {
-            throw new Error('No test result deletion scope provided');
-          }
-          break;
-        case 'deleteTestResultResponses':
-          if (
-            taskData &&
-            Array.isArray(taskData.unitNames) &&
-            taskData.answeredBefore !== undefined
-          ) {
-            result =
-              await this.testResultsService.deleteTestResultResponsesByRequest(
-                task.workspace_id,
-                taskData as unknown as TestResultsResponseCleanupRequestDto,
-                typeof taskData.userId === 'string' || typeof taskData.userId === 'number' ? String(taskData.userId) : '',
-                onProgress
-              );
-          } else {
-            throw new Error(
-              'No response cleanup unit names or cutoff timestamp provided'
-            );
-          }
-          break;
-        case 'deleteTestLogs':
-          if (taskData && typeof taskData.scope === 'string') {
-            result = await this.testResultsService.deleteTestLogsByRequest(
-              task.workspace_id,
-              taskData as unknown as TestResultsDeleteRequestDto,
-              typeof taskData.userId === 'string' || typeof taskData.userId === 'number' ? String(taskData.userId) : '',
-              onProgress
-            );
-          } else {
-            throw new Error('No test log deletion scope provided');
-          }
-          break;
-        default:
-          throw new Error(`Unknown validation type: ${task.validation_type}`);
-      }
+      const taskData = this.parseTaskData(task);
+      if (task.validation_type === 'testFiles' && await this.reuseTestFilesResult(task)) return;
+      const result = ValidationTaskService.isDeletionTask(task.validation_type) ?
+        await this.processDeletion(task, taskData, onProgress) :
+        await this.validate(task, onProgress);
 
       task.result = JSON.stringify(result);
       task.status = 'completed';
@@ -492,6 +323,110 @@ export class ValidationTaskService {
       }
       this.logger.error(`Failed to process task ${taskId}: ${getErrorMessage(error)}`, getErrorStack(error));
     }
+  }
+
+  private parseTaskData(task: ValidationTask): Record<string, unknown> | null {
+    if (!task.result) return null;
+    try {
+      return JSON.parse(task.result);
+    } catch (error) {
+      this.logger.error(`Error parsing task data for task ${task.id}: ${getErrorMessage(error)}`, getErrorStack(error));
+      return null;
+    }
+  }
+
+  private async reuseTestFilesResult(task: ValidationTask): Promise<boolean> {
+    const cacheKey =
+      task.cache_key ||
+      await this.validationService.getTestFilesValidationCacheKey(
+        task.workspace_id
+      );
+    task.cache_key = cacheKey;
+
+    const cachedTask = await this.findCachedTestFilesValidationTask(
+      task.workspace_id,
+      cacheKey,
+      task.id
+    );
+    if (!cachedTask?.result) return false;
+    task.result = cachedTask.result;
+    task.status = 'completed';
+    task.progress = 100;
+    task.progress_message =
+      'Letztes Validierungsergebnis wurde wiederverwendet.';
+    await this.taskRepository.save(task);
+    this.logger.log(
+      `Completed validation task ${task.id} from cached task ${cachedTask.id}`
+    );
+    return true;
+  }
+
+  private validate(task: ValidationTask, onProgress: ReportProgress): Promise<unknown> {
+    const { workspace_id: workspaceId } = task;
+    const page = task.page || 1;
+    const limit = task.limit || 10;
+    switch (task.validation_type) {
+      case 'variables':
+        return this.validationService.validateVariables(workspaceId, page, limit, onProgress);
+      case 'variableTypes':
+        return this.validationService.validateVariableTypes(workspaceId, page, limit, onProgress);
+      case 'responseStatus':
+        return this.validationService.validateResponseStatus(workspaceId, page, limit, onProgress);
+      case 'duplicateResponses':
+        return this.validationService.validateDuplicateResponses(workspaceId, page, limit, onProgress);
+      case 'groupResponses':
+        return this.validationService.validateGroupResponses(workspaceId, page, limit, onProgress);
+      case 'testTakers':
+        return this.validationService.validateTestTakers(workspaceId, onProgress);
+      case 'testFiles':
+        return this.validationService.validateTestFiles(workspaceId, onProgress);
+      default:
+        throw new Error(`Unknown validation type: ${task.validation_type}`);
+    }
+  }
+
+  private async processDeletion(
+    task: ValidationTask, data: Record<string, unknown> | null, onProgress: ReportProgress
+  ): Promise<unknown> {
+    const { workspace_id: workspaceId } = task;
+    const actorUserId = ValidationTaskService.actorUserId(data?.userId);
+    const userId = String(actorUserId ?? '');
+    const actor = { actorUserId, jobId: task.id };
+    switch (task.validation_type) {
+      case 'deleteResponses': {
+        const ids = ValidationTaskService.parseResponseIds(data?.responseIds);
+        if (!ids.length) throw new Error('No response IDs provided for deletion');
+        return { deletedCount: await this.validationService.deleteInvalidResponses(workspaceId, ids, actor) };
+      }
+      case 'deleteAllResponses': {
+        if (typeof data?.validationType !== 'string') throw new Error('No validation type provided for deletion');
+        const type = data.validationType as Parameters<WorkspaceFilesService['deleteAllInvalidResponses']>[1];
+        return { deletedCount: await this.validationService.deleteAllInvalidResponses(workspaceId, type, actor) };
+      }
+      case 'deleteTestResults':
+        if (typeof data?.scope !== 'string') throw new Error('No test result deletion scope provided');
+        return this.testResultsService.deleteTestResultsByRequest(
+          workspaceId, data as unknown as TestResultsDeleteRequestDto, userId, onProgress
+        );
+      case 'deleteTestResultResponses':
+        if (!Array.isArray(data?.unitNames) || data.answeredBefore === undefined) {
+          throw new Error('No response cleanup unit names or cutoff timestamp provided');
+        }
+        return this.testResultsService.deleteTestResultResponsesByRequest(
+          workspaceId, data as unknown as TestResultsResponseCleanupRequestDto, userId, onProgress
+        );
+      case 'deleteTestLogs':
+        if (typeof data?.scope !== 'string') throw new Error('No test log deletion scope provided');
+        return this.testResultsService.deleteTestLogsByRequest(
+          workspaceId, data as unknown as TestResultsDeleteRequestDto, userId, onProgress
+        );
+      default:
+        throw new Error(`Unknown validation type: ${task.validation_type}`);
+    }
+  }
+
+  private static actorUserId(value: unknown): string | number | undefined {
+    return typeof value === 'string' || typeof value === 'number' ? value : undefined;
   }
 
   private static isDeletionTask(validationType: ValidationType): boolean {

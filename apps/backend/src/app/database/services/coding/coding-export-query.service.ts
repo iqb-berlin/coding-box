@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   In, Repository, SelectQueryBuilder, FindOperator, ObjectLiteral
 } from 'typeorm';
+import { AggregatedExportReader } from './aggregated-export-reader';
 import { CodingListService } from './coding-list.service';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJob } from '../../entities/coding-job.entity';
@@ -32,6 +33,10 @@ export class CodingExportQueryService {
     @InjectRepository(CodingJob)
     private readonly codingJobRepository: Repository<CodingJob>
   ) {}
+
+  aggregated(options: AggregatedExportOptions): AggregatedExportReader {
+    return new AggregatedExportReader(options, this.responseRepository, this.codingJobUnitRepository, this.workspaceExclusionService, this);
+  }
 
   async getExclusionChecker(workspaceId: number): Promise<(bookletName: string, unitName: string) => boolean> {
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
@@ -355,7 +360,7 @@ export class CodingExportQueryService {
   }
 
   applyJobFilters(
-    query: SelectQueryBuilder<ObjectLiteral>,
+    query: Pick<SelectQueryBuilder<ObjectLiteral>, 'andWhere'>,
     jobDefinitionIds?: number[],
     coderTrainingIds?: number[],
     coderIds?: number[],

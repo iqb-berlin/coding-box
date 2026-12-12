@@ -73,25 +73,25 @@ export type ReplayCompatibilityWarning = {
 
 export class FileValidationResultDto {
   @ApiProperty({ type: Boolean, description: 'Indicates whether test takers were found' })
-    testTakersFound!: boolean;
+  testTakersFound!: boolean;
 
   @ApiProperty({ type: [Object], description: 'Array of filtered test takers with specific modes' })
-    filteredTestTakers?: FilteredTestTaker[];
+  filteredTestTakers?: FilteredTestTaker[];
 
   @ApiProperty({ type: [Object], description: 'Array of duplicate test takers found across files' })
-    duplicateTestTakers?: DuplicateTestTaker[];
+  duplicateTestTakers?: DuplicateTestTaker[];
 
   @ApiProperty({ type: [Object], description: 'Array of files not reachable from TestTakers -> Booklets -> Units -> referenced resources' })
-    unusedTestFiles?: UnusedTestFile[];
+  unusedTestFiles?: UnusedTestFile[];
 
   @ApiProperty({ type: Object, description: 'GeoGebra usage and package availability' })
-    geogebra?: GeoGebraValidationResult;
+  geogebra?: GeoGebraValidationResult;
 
   @ApiProperty({ type: [Object], description: 'Replay compatibility warnings for referenced players' })
-    replayCompatibilityWarnings?: ReplayCompatibilityWarning[];
+  replayCompatibilityWarnings?: ReplayCompatibilityWarning[];
 
   @ApiProperty({ type: [Object], description: 'Array of validation results for each test taker' })
-    validationResults!: {
+  validationResults!: {
     testTaker: string;
     testTakerSchemaValid?: boolean;
     testTakerSchemaErrors?: string[];

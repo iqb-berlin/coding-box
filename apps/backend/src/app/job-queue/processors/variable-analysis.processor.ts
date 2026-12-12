@@ -4,6 +4,7 @@ import { createHash } from 'crypto';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
+import { getVariableComboChunkKey, getFrequencyChunkKey } from '../variable-analysis-cache-keys';
 import {
   FrequencyCounts,
   getSchemaFrequencyCounts,
@@ -378,7 +379,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
 
     try {
       for (let index = 0; index < variableComboChunks.length; index += 1) {
-        const chunkKey = this.getVariableComboChunkKey(cacheKey, index);
+        const chunkKey = getVariableComboChunkKey(cacheKey, index);
         const stored = await this.cacheService.set(
           chunkKey,
           variableComboChunks[index],
@@ -391,7 +392,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       }
 
       for (let index = 0; index < frequencyChunks.length; index += 1) {
-        const chunkKey = this.getFrequencyChunkKey(cacheKey, index);
+        const chunkKey = getFrequencyChunkKey(cacheKey, index);
         const stored = await this.cacheService.set(
           chunkKey,
           frequencyChunks[index],
@@ -437,14 +438,6 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       chunks.push(items.slice(index, index + size));
     }
     return chunks;
-  }
-
-  private getVariableComboChunkKey(cacheKey: string, index: number): string {
-    return `${cacheKey}:variable-combos:${index}`;
-  }
-
-  private getFrequencyChunkKey(cacheKey: string, index: number): string {
-    return `${cacheKey}:frequencies:${index}`;
   }
 
   private createResultCacheKey(workspaceId: number, jobId: Job['id']): string {

@@ -39,7 +39,9 @@ export function object<const P extends Record<string, RequestSchema>, const R ex
 export function object(properties: Record<string, RequestSchema>, required: readonly string[] = []) {
   // Existing clients send display fields. Preserve them; persistence must use
   // explicit write fields rather than spreading an entire request into entities.
-  return { type: 'object' as const, properties, required, additionalProperties: true as const };
+  return {
+    type: 'object' as const, properties, required, additionalProperties: true as const
+  };
 }
 
 type RequiredKeys<S> = S extends { required: readonly (infer K)[] } ? K : never;
@@ -52,12 +54,12 @@ type ObjectBody<S, P> = {
 
 export type InferRequest<S> =
   S extends { enum: readonly (infer V)[] } ? V :
-  S extends { type: 'string' } ? string :
-  S extends { type: 'number' | 'integer' } ? number :
-  S extends { type: 'boolean' } ? boolean :
-  S extends { type: 'null' } ? null :
-  S extends { type: 'array'; items: infer I } ? InferRequest<I>[] :
-  S extends { type: 'object'; properties: infer P } ? ObjectBody<S, P> :
-  S extends { type: 'object'; additionalProperties: infer A extends RequestSchema } ? Record<string, InferRequest<A>> :
-  S extends { type: 'object' } ? Record<string, unknown> :
-  S extends { anyOf: readonly (infer V)[] } ? InferRequest<V> : unknown;
+    S extends { type: 'string' } ? string :
+      S extends { type: 'number' | 'integer' } ? number :
+        S extends { type: 'boolean' } ? boolean :
+          S extends { type: 'null' } ? null :
+            S extends { type: 'array'; items: infer I } ? InferRequest<I>[] :
+              S extends { type: 'object'; properties: infer P } ? ObjectBody<S, P> :
+                S extends { type: 'object'; additionalProperties: infer A extends RequestSchema } ? Record<string, InferRequest<A>> :
+                  S extends { type: 'object' } ? Record<string, unknown> :
+                    S extends { anyOf: readonly (infer V)[] } ? InferRequest<V> : unknown;

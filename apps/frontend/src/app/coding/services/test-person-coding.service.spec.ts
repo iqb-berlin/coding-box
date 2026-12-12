@@ -1156,6 +1156,52 @@ describe('TestPersonCodingService', () => {
       }
     });
 
+    it('keeps in-flight requests and planning snapshots valid in other workspaces', () => {
+      const other = mockWorkspaceId + 1;
+      const snapshot = createPlanningSnapshot();
+      const generation = service.beginManualCodingPlanningSnapshot();
+      service.getCodingFreshness(mockWorkspaceId).subscribe();
+      const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/freshness`;
+      const pending = httpMock.expectOne(url);
+      const response = { workspaceId: mockWorkspaceId, currentRevision: 42, items: [] };
+      service.notifyTestResultsChanged({ workspaceId: other });
+      service.saveManualCodingPlanningSnapshot(mockWorkspaceId, snapshot, generation);
+      service.saveManualCodingPlanningSnapshot(other, snapshot, generation);
+      expect(service.getManualCodingPlanningSnapshot(mockWorkspaceId)).toBe(snapshot);
+      expect(service.getManualCodingPlanningSnapshot(other)).toBeNull();
+      const subscriber = jest.fn();
+      service.getCodingFreshness(mockWorkspaceId).subscribe(subscriber);
+      httpMock.expectNone(url);
+      pending.flush(response);
+      service.getCodingFreshness(mockWorkspaceId).subscribe(subscriber);
+      httpMock.expectNone(url);
+      expect(subscriber).toHaveBeenCalledTimes(2);
+      expect(subscriber).toHaveBeenLastCalledWith(response);
+    });
+
+    it('discards all outstanding snapshots and cache-only results on global invalidation', () => {
+      const generation = service.beginManualCodingPlanningSnapshot();
+      const subscriber = jest.fn();
+      service.getCachedAutocodingReadiness(mockWorkspaceId).subscribe(subscriber);
+      const pending = httpMock.expectOne(req => req.params.get('cacheOnly') === 'true');
+      service.invalidateCodingStatusCache();
+      pending.flush({ readiness: 'READY' });
+      expect(subscriber).toHaveBeenCalledWith(null);
+      service.saveManualCodingPlanningSnapshot(mockWorkspaceId + 1, createPlanningSnapshot(), generation);
+      expect(service.getManualCodingPlanningSnapshot(mockWorkspaceId + 1)).toBeNull();
+    });
+
+    it('keeps a full refresh when an earlier cache-only request finishes later', () => {
+      const subscriber = jest.fn();
+      service.getCachedAutocodingReadiness(mockWorkspaceId).subscribe(subscriber);
+      const lookup = httpMock.expectOne(req => req.params.get('cacheOnly') === 'true');
+      service.getAutocodingReadiness(mockWorkspaceId, 1, true).subscribe();
+      httpMock.expectOne(req => req.params.get('forceRefresh') === 'true').flush({ readiness: 'READY' });
+      lookup.flush({ readiness: 'BLOCKED' });
+      service.getAutocodingReadiness(mockWorkspaceId).subscribe(subscriber);
+      expect(subscriber.mock.calls).toEqual([[{ readiness: 'READY' }], [{ readiness: 'READY' }]]);
+    });
+
     it('should keep a planning snapshot until its workspace is invalidated', () => {
       const snapshot = createPlanningSnapshot();
       const generation = service.beginManualCodingPlanningSnapshot();

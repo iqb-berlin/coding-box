@@ -11,8 +11,7 @@ import User from '../../entities/user.entity';
 import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
 import type { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import type { CodingListService } from './coding-list.service';
-import type { CodingExportService } from './coding-export.service';
-import { createCodingExportService } from './coding-export-test.factory';
+import { createCodingExportFixture } from './coding-export-test.factory';
 import { KappaPostgresFixture } from './kappa-query.postgres.test.factory';
 
 const serverUrl = process.env.KAPPA_QUERY_TEST_DATABASE_URL;
@@ -21,7 +20,7 @@ const describePostgres = serverUrl ? describe : describe.skip;
 describePostgres('Aggregated Excel exports', () => {
   const fixture = new KappaPostgresFixture();
   let workspaceId: number;
-  let service: CodingExportService;
+  let services: ReturnType<typeof createCodingExportFixture>;
   let directory: string;
 
   beforeAll(async () => {
@@ -31,21 +30,21 @@ describePostgres('Aggregated Excel exports', () => {
     workspaceId = workspace.workspaceId;
     const response = await fixture.response(workspaceId, 'UNIT', 'VAR', 'login');
     const { db } = fixture;
-    await db.getRepository(ResponseEntity).update(response, { status_v1: DERIVE_ERROR_STATUS });
+    await db.getRepository(ResponseEntity).update(response, { status_v1: DERIVE_ERROR_STATUS, value: 'sample answer' });
     const [{ bookletid }] = await db.query('SELECT u.bookletid FROM unit u JOIN response r ON r.unitid = u.id WHERE r.id = $1', [response]);
     const hiddenUnit = await fixture.insert('unit', { bookletid, name: 'HIDDEN' });
     const hiddenResponse = await fixture.insert('response', { unitid: hiddenUnit, variableid: 'OMITTED', status: 1 });
     for (const code of [7, 8]) {
       const coder = await fixture.insert('user', { username: `Coder ${code}`, identity: String(code), issuer: 'test' });
       const job = await fixture.job(workspaceId, workspace.profileId, coder);
-      await fixture.result(job, response, 'UNIT', 'VAR', { code });
+      await fixture.result(job, response, 'UNIT', 'VAR', { code, score: code === 7 ? 2 : 0 });
       await fixture.result(job, hiddenResponse, 'HIDDEN', 'OMITTED', { code: 9 });
     }
     const exclusions = {
       resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: ['HIDDEN'], ignoredBooklets: [], testletIgnoredUnits: [] })
     } as unknown as WorkspaceExclusionService;
     const codingList = { getCodingListVariables: async () => [] } as unknown as CodingListService;
-    service = createCodingExportService(db.getRepository(ResponseEntity), db.getRepository(CodingJob), db.getRepository(CodingJobVariable), db.getRepository(CodingJobUnit), db.getRepository(CoderTrainingDiscussionResult), db.getRepository(User), codingList, exclusions);
+    services = createCodingExportFixture(db.getRepository(ResponseEntity), db.getRepository(CodingJob), db.getRepository(CodingJobVariable), db.getRepository(CodingJobUnit), db.getRepository(CoderTrainingDiscussionResult), db.getRepository(User), codingList, exclusions);
   }, 60000);
 
   afterAll(async () => {
@@ -55,7 +54,7 @@ describePostgres('Aggregated Excel exports', () => {
 
   it('exports the manually coded DERIVE_ERROR variable even when the coding list is empty', async () => {
     const outputFilePath = path.join(directory, 'variables.xlsx');
-    await service.exportCodingResultsByVariableToFile({
+    await services.service.exportCodingResultsByVariableToFile({
       workspaceId, outputFilePath, excludeAutoCoded: true, includeModalValue: true
     });
     const workbook = new ExcelJS.Workbook();
@@ -69,10 +68,25 @@ describePostgres('Aggregated Excel exports', () => {
     expect(values.get('Modalwert-Kandidaten')).toBe('7,8');
   });
 
+  it('includes the response and scores when calling the row export without an explicit layout', async () => {
+    const outputFilePath = path.join(directory, 'direct-rows.xlsx');
+    await services.rows.exportAggregatedNewRowPerVariable({
+      workspaceId, includeResponseValues: true, outputFilePath
+    });
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(outputFilePath);
+    const sheet = workbook.getWorksheet('Coding Results')!;
+    const cells = new Map<string, ExcelJS.CellValue>();
+    sheet.getRow(1).eachCell((cell, column) => cells.set(cell.text, sheet.getCell(2, column).value));
+    expect(cells.get('value')).toBe('sample answer');
+    expect(cells.get('Coder 7 Score')).toBe(2);
+    expect(cells.get('Coder 8 Score')).toBe(0);
+  });
+
   it.each(['most-frequent', 'new-row-per-variable', 'new-column-per-coder'] as const)(
     'writes the eligible tied codes in the %s workbook', async doubleCodingMethod => {
       const outputFilePath = path.join(directory, `${doubleCodingMethod}.xlsx`);
-      await service.exportCodingResultsAggregatedToFile({
+      await services.service.exportCodingResultsAggregatedToFile({
         workspaceId, doubleCodingMethod, includeModalValue: true, outputFilePath
       });
       const workbook = new ExcelJS.Workbook();

@@ -2,23 +2,23 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class LogsDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty()
-    test_group!: string;
+  test_group!: string;
 
   @ApiProperty()
-    unit_id!: string;
+  unit_id!: string;
 
   @ApiProperty()
-    workspace_id!: number;
+  workspace_id!: number;
 
   @ApiProperty()
-    timestamp!: number;
+  timestamp!: number;
 
   @ApiProperty()
-    log_entry:string;
+  log_entry!: string;
 
   @ApiProperty()
-    booklet_id!: string;
+  booklet_id!: string;
 }

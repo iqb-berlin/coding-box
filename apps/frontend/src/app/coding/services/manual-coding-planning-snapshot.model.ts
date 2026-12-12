@@ -2,8 +2,8 @@ import type { ResponseAnalysisDto } from '../../../../../../api-dto/coding/respo
 import type { CodingFreshnessSummaryDto } from '../../../../../../api-dto/coding/coding-freshness.dto';
 import type { ManualCodeAvailabilityWarningDto } from '../../../../../../api-dto/coding/manual-code-availability.dto';
 import type { ManualCodingScopeSummary } from './coding-job-backend.service';
+import type { AppliedResultsOverview } from './coding-workspace-status';
 import type {
-  AppliedResultsOverview,
   CaseCoverageOverview,
   CodingProgressOverview
 } from './test-person-coding.service';

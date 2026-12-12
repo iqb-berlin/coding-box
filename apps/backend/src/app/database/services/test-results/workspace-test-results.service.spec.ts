@@ -4,7 +4,7 @@ import { PassThrough } from 'stream';
 import { TestResultsFilterOptionsService } from './test-results-filter-options.service';
 import { parseStoredResponseValue } from './test-results.util';
 import { responseMatchesChunkCondition } from './test-results-deletion.util';
-import { createWorkspaceTestResultsService } from './workspace-test-results-test.factory';
+import { createWorkspaceTestResultsFixture } from './workspace-test-results-test.factory';
 import { WorkspaceStatsCacheService } from '../workspace/workspace-stats-cache.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { ResponseManagementService } from './response-management.service';
@@ -83,6 +83,7 @@ type WorkspaceTestResultsServiceWithLogAnomalyLookup = {
 };
 
 describe('WorkspaceTestResultsService', () => {
+  let fixture: ReturnType<typeof createWorkspaceTestResultsFixture>;
   let service: WorkspaceTestResultsService;
   let responseManagementService: ResponseManagementService;
   let workspaceCoreService: WorkspaceCoreService;
@@ -228,7 +229,7 @@ describe('WorkspaceTestResultsService', () => {
       transaction: jest.fn((_isolation, work) => work({ queryRunner: dataSource.createQueryRunner() }))
     } as unknown as DataSource;
 
-    service = createWorkspaceTestResultsService(personsRepository,
+    fixture = createWorkspaceTestResultsFixture(personsRepository,
       unitRepository,
       bookletRepository,
       responseRepository,
@@ -250,6 +251,7 @@ describe('WorkspaceTestResultsService', () => {
       undefined,
       codingStatisticsService
     );
+    service = fixture.facade;
   });
 
   describe('page-independent deletion targets', () => {
@@ -333,7 +335,7 @@ describe('WorkspaceTestResultsService', () => {
       answeredAt: 1600000000000,
       timestampSource: 'chunk'
     }));
-    const privateService = service as unknown as {
+    const privateService = fixture.deletionQuery as unknown as {
       getResponseCleanupRows: jest.Mock;
       countResponseCleanupUnknownTimestamps: jest.Mock;
     };
@@ -495,7 +497,7 @@ describe('WorkspaceTestResultsService', () => {
 
   describe('bulk deletion safety', () => {
     it('previews log deletion with log-specific counts', async () => {
-      const privateService = service as unknown as {
+      const privateService = fixture.deletionQuery as unknown as {
         resolveDeleteTargets: jest.Mock;
         collectLogDeleteSnapshot: jest.Mock;
         getLogDeleteCounts: jest.Mock;
@@ -570,12 +572,12 @@ describe('WorkspaceTestResultsService', () => {
           return qb;
         })
       };
-      const privateService = service as unknown as {
+      const privateService = fixture.deletionQuery as unknown as {
         resolveDeleteTargets: jest.Mock;
         buildLogDeletePreview: jest.Mock;
         collectLogDeleteSnapshot: jest.Mock;
-        assertLogDeleteCompleted: jest.Mock;
       };
+      const completion = fixture.mutation as unknown as { assertLogDeleteCompleted: jest.Mock };
       const resolveSpy = jest
         .spyOn(privateService, 'resolveDeleteTargets')
         .mockResolvedValue({
@@ -619,7 +621,7 @@ describe('WorkspaceTestResultsService', () => {
           unitIds: [30, 31]
         });
       const assertSpy = jest
-        .spyOn(privateService, 'assertLogDeleteCompleted')
+        .spyOn(completion, 'assertLogDeleteCompleted')
         .mockResolvedValue(undefined);
 
       (dataSource.transaction as jest.Mock).mockImplementation(cb => cb(manager));
@@ -708,10 +710,10 @@ describe('WorkspaceTestResultsService', () => {
           samples: []
         }
       };
-      const privateService = service as unknown as {
+      const privateService = fixture.deletionQuery as unknown as {
         resolveResponseCleanupTargets: jest.Mock;
-        assertResponseCleanupCompleted: jest.Mock;
       };
+      const completion = fixture.mutation as unknown as { assertResponseCleanupCompleted: jest.Mock };
       const resolveSpy = jest
         .spyOn(privateService, 'resolveResponseCleanupTargets')
         .mockResolvedValue({
@@ -720,7 +722,7 @@ describe('WorkspaceTestResultsService', () => {
           preview
         });
       const assertSpy = jest
-        .spyOn(privateService, 'assertResponseCleanupCompleted')
+        .spyOn(completion, 'assertResponseCleanupCompleted')
         .mockResolvedValue(undefined);
 
       (dataSource.transaction as jest.Mock).mockImplementation(cb => cb(manager));
@@ -814,7 +816,7 @@ describe('WorkspaceTestResultsService', () => {
           return qb;
         })
       };
-      const privateService = service as unknown as {
+      const privateService = fixture.mutation as unknown as {
         deleteKnownDeleteDependents: (
           managerArg: unknown,
           kind: 'units',
@@ -860,7 +862,7 @@ describe('WorkspaceTestResultsService', () => {
         }));
         return qb;
       });
-      const privateService = service as unknown as {
+      const privateService = fixture.mutation as unknown as {
         assertDeleteCompleted: (
           kind: 'units',
           targetIds: number[],
@@ -2160,7 +2162,7 @@ describe('WorkspaceTestResultsService', () => {
       qb.getManyAndCount.mockResolvedValue([[], 0]);
       (workspaceCoreService.getIgnoredUnits as jest.Mock).mockResolvedValue([]);
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       const anomalySpy = jest.spyOn(
         serviceWithLogAnomalyLookup,
         'findLogAnomaliesForBooklets'
@@ -2178,7 +2180,7 @@ describe('WorkspaceTestResultsService', () => {
       qb.getManyAndCount.mockResolvedValue([[], 0]);
       (workspaceCoreService.getIgnoredUnits as jest.Mock).mockResolvedValue([]);
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       const anomalySpy = jest.spyOn(
         serviceWithLogAnomalyLookup,
         'findLogAnomaliesForBooklets'
@@ -2261,7 +2263,7 @@ describe('WorkspaceTestResultsService', () => {
         });
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       await serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
         bookletIds,
         thresholds
@@ -2309,7 +2311,7 @@ describe('WorkspaceTestResultsService', () => {
         });
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       const resultPromise =
         serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
           bookletIds,
@@ -2349,7 +2351,7 @@ describe('WorkspaceTestResultsService', () => {
         });
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       await expect(
         serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
           bookletIds,
@@ -2375,7 +2377,7 @@ describe('WorkspaceTestResultsService', () => {
         .mockReturnValue(bookletQb);
       bookletQb.getRawMany.mockResolvedValue(bookletRows);
 
-      const batchService = service as unknown as {
+      const batchService = fixture.anomalies as unknown as {
         findLogAnomaliesForBookletBatch: (
           bookletIds: number[],
           logThresholds: typeof thresholds,
@@ -2456,7 +2458,7 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       await serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
         [1],
         thresholds
@@ -2506,7 +2508,7 @@ describe('WorkspaceTestResultsService', () => {
       ]);
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       const anomaliesByBooklet =
         await serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
           [1],
@@ -2566,7 +2568,7 @@ describe('WorkspaceTestResultsService', () => {
       ]);
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       const anomaliesByBooklet =
         await serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
           [1],
@@ -2616,7 +2618,7 @@ describe('WorkspaceTestResultsService', () => {
       ]);
 
       const serviceWithLogAnomalyLookup =
-        service as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
+        fixture.anomalies as unknown as WorkspaceTestResultsServiceWithLogAnomalyLookup;
       const anomaliesByBooklet =
         await serviceWithLogAnomalyLookup.findLogAnomaliesForBooklets(
           [1],
@@ -2634,7 +2636,7 @@ describe('WorkspaceTestResultsService', () => {
 
     it('should apply unit exclusions to SQL log anomaly filters', () => {
       const qb = mockQueryBuilder();
-      const privateService = service as unknown as {
+      const privateService = fixture.anomalies as unknown as {
         applyLogAnomalyFilters: (
           queryBuilder: ReturnType<typeof mockQueryBuilder>,
           codes: string[],
@@ -3031,7 +3033,7 @@ describe('WorkspaceTestResultsService', () => {
           bookletinfo: { name: 'booklet-a' }
         }
       };
-      const anomalyService = service as unknown as {
+      const anomalyService = fixture.anomalies as unknown as {
         findLogAnomaliesForBooklets: (
           bookletIds: number[],
           thresholds: unknown

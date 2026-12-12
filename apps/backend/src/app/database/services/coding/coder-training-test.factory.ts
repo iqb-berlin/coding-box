@@ -1,7 +1,6 @@
 import {
   Repository
 } from 'typeorm';
-import { createFacadeTestProxy } from '../shared/facade-test.factory';
 import { ChunkEntity } from '../../entities/chunk.entity';
 import { CoderTrainingBundle } from '../../entities/coder-training-bundle.entity';
 import { CoderTrainingCoder } from '../../entities/coder-training-coder.entity';
@@ -39,7 +38,7 @@ import {
   MissingsProfilesService
 } from './missings-profiles.service';
 
-export function createCoderTrainingService(codingJobRepository: Repository<CodingJob>,
+export function createCoderTrainingFixture(codingJobRepository: Repository<CodingJob>,
   codingJobCoderRepository: Repository<CodingJobCoder>,
   codingJobVariableRepository: Repository<CodingJobVariable>,
   codingJobUnitRepository: Repository<CodingJobUnit>,
@@ -57,7 +56,7 @@ export function createCoderTrainingService(codingJobRepository: Repository<Codin
   workspaceFilesService: WorkspaceFileMetadataReader,
   missingsProfilesService: MissingsProfilesService,
   workspaceExclusionService: WorkspaceExclusionService,
-  codingStatisticsService: CodingStatisticsService): CoderTrainingService {
+  codingStatisticsService: CodingStatisticsService) {
   const display = new CoderTrainingDisplayService(missingsProfilesService);
   const sampling = new CoderTrainingSamplingService();
   const selection = new CoderTrainingSelectionService(codingJobUnitRepository, responseRepository, variableBundleRepository, chunkRepository, codingJobService, workspaceFilesService, workspaceExclusionService, sampling);
@@ -69,6 +68,7 @@ export function createCoderTrainingService(codingJobRepository: Repository<Codin
   const query = new CoderTrainingQueryService(coderTrainingRepository, workspaceExclusionService);
   const freshness = new CoderTrainingFreshnessService(codingJobRepository, codingJobUnitRepository, coderTrainingRepository, coderTrainingDiscussionResultRepository, workspaceExclusionService);
   const facade = new CoderTrainingService(selection, mutation, comparison, kappa, discussion, query, freshness);
-  const providers = [display, sampling, selection, mutation, comparison, comparisonQuery, kappa, discussion, query, freshness];
-  return createFacadeTestProxy(facade, providers);
+  return {
+    display, sampling, selection, mutation, discussion, comparisonQuery, comparison, kappa, query, freshness, facade
+  };
 }

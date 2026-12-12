@@ -1,6 +1,6 @@
 import { PassThrough, Readable, Writable } from 'stream';
 import { finished } from 'stream/promises';
-import { createCodingExportService } from './coding-export-test.factory';
+import { createCodingExportFixture } from './coding-export-test.factory';
 import { CodingExportService } from './coding-export.service';
 
 jest.mock('./coding-list.service', () => ({
@@ -24,7 +24,7 @@ const createService = () => {
   const workspaceExclusionService = {
     resolveExclusionsForQueries: jest.fn()
   };
-  const service = createCodingExportService(repositories[0] as never,
+  const fixture = createCodingExportFixture(repositories[0] as never,
     repositories[1] as never,
     repositories[2] as never,
     repositories[3] as never,
@@ -35,7 +35,7 @@ const createService = () => {
   );
 
   return {
-    service, codingListService, repositories, workspaceExclusionService
+    ...fixture, codingListService, repositories, workspaceExclusionService
   };
 };
 
@@ -70,35 +70,18 @@ const createResponse = () => {
   return { response, text: () => Buffer.concat(chunks).toString('utf8') };
 };
 
-type ReplayLinkInternals = {
-  getVariablePage: (unitName: string, variableId: string, workspaceId: number) => Promise<string>;
-  generateReplayUrlWithPageLookup: (
-    req: undefined, login: string, code: string, group: string, bookletName: string,
-    unitName: string, variableId: string, workspaceId: number, token: string, baseUrl: string
-  ) => Promise<string>;
-};
-
-type CodingIssueInternals = {
-  normalizeCodingIssueOption: (option: number | null) => number | null;
-  getCodingIssueText: (issue: number) => string;
-  getCodingIssueSuffix: (issue: number) => string;
-  formatCodeWithIssueSuffix: (code: number | null, issue: number | null) => string;
-};
-
 describe('CodingExportService wrappers and replay links', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
   it('formats coding issue labels and suppresses invalid issue options', () => {
-    const { service } = createService();
-    const issues = service as unknown as CodingIssueInternals;
-
-    expect(issues.normalizeCodingIssueOption(null)).toBeNull();
-    expect(issues.normalizeCodingIssueOption(-2)).toBe(2);
-    expect(issues.normalizeCodingIssueOption(99)).toBeNull();
+    const { formatting: issues } = createService();
+    expect(issues.getCodingIssueText(null)).toBe('');
+    expect(issues.getCodingIssueText(-2)).toBe('Neuer Code nötig');
+    expect(issues.getCodingIssueText(99)).toBe('');
     expect(issues.getCodingIssueText(3)).toBe('Ungültig (Spaßantwort)');
-    expect(issues.getCodingIssueSuffix(4)).toBe('technische Probleme');
+    expect(issues.formatCodeWithIssueSuffix(7, 4)).toBe('7 (technische Probleme)');
     expect(issues.formatCodeWithIssueSuffix(7, 1)).toBe('7 (unsicher)');
     expect(issues.formatCodeWithIssueSuffix(null, 1)).toBe('');
   });
@@ -163,9 +146,6 @@ describe('CodingExportService wrappers and replay links', () => {
     const { response } = createResponse();
     response.headersSent = headersSent;
     const endSpy = jest.spyOn(response, 'end');
-    jest.spyOn(
-      (service as unknown as { logger: { error: (message: string) => void } }).logger, 'error'
-    ).mockImplementation(() => undefined);
 
     try {
       await service.exportCodingListAsJson(7, '', '', response as never);
@@ -288,7 +268,7 @@ describe('CodingExportService wrappers and replay links', () => {
   it.each<[string, (service: CodingExportService, cancel: () => Promise<void>) => Promise<Buffer>]>([
     ['by coder', (service, cancel) => service.exportCodingResultsByCoder(7, false, false, false, false, '', undefined, false, cancel)],
     ['by variable', (service, cancel) => service.exportCodingResultsByVariable(7, false, false, false, false, false, false, false, '', undefined, false, cancel)],
-    ['detailed', (service, cancel) => service.exportCodingResultsDetailed(7, false, false, false, false, '', undefined, false, cancel)],
+    ['detailed', (service, cancel) => service.exportCodingResultsDetailed({ workspaceId: 7, checkCancellation: cancel })],
     ['coding times', (service, cancel) => service.exportCodingTimesReport(7, false, false, false, cancel)]
   ])('rejects a cancelled %s export before querying its repositories', async (_variant, exportResult) => {
     const { service, repositories, workspaceExclusionService } = createService();
@@ -302,8 +282,10 @@ describe('CodingExportService wrappers and replay links', () => {
   });
 
   it('uses the cached page in replay URLs and reloads it when the workspace changes', async () => {
-    const { service, codingListService } = createService();
-    const replay = service as unknown as ReplayLinkInternals;
+    const { replay, codingListService } = createService();
+    const url = (variable: string, workspaceId: number) => replay.generateReplayUrlWithPageLookup(
+      undefined, 'login', 'code', 'group', 'BOOKLET', 'UNIT', variable, workspaceId, 'token', 'http://server'
+    );
     codingListService.getVariablePageMap
       .mockResolvedValueOnce(new Map([['VAR', '2']]))
       .mockResolvedValueOnce(new Map([['VAR', '8']]));
@@ -311,10 +293,10 @@ describe('CodingExportService wrappers and replay links', () => {
     await expect(replay.generateReplayUrlWithPageLookup(
       undefined, 'login', 'code', 'group', 'BOOKLET', 'UNIT', 'VAR', 7, 'token', 'http://server'
     )).resolves.toBe('http://server/#/replay/login@code@group@BOOKLET/UNIT/2/VAR?auth=token');
-    await expect(replay.getVariablePage('UNIT', 'VAR', 7)).resolves.toBe('2');
-    await expect(replay.getVariablePage('UNIT', 'missing', 7)).resolves.toBe('0');
+    await expect(url('VAR', 7)).resolves.toContain('/UNIT/2/VAR?');
+    await expect(url('missing', 7)).resolves.toContain('/UNIT/0/missing?');
     expect(codingListService.getVariablePageMap).toHaveBeenCalledTimes(1);
-    await expect(replay.getVariablePage('UNIT', 'VAR', 8)).resolves.toBe('8');
+    await expect(url('VAR', 8)).resolves.toContain('/UNIT/8/VAR?');
     expect(codingListService.getVariablePageMap).toHaveBeenNthCalledWith(2, 'UNIT', 8);
   });
 });

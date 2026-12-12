@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
-import { createCodingJobService } from './coding-job-test.factory';
+import { createCodingJobFixture } from './coding-job-test.factory';
 import { CodingJobService, ResponseMatchingFlag } from './coding-job.service';
+import type { SlimResponse } from './coding-job.types';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { JobDefinition } from '../../entities/job-definition.entity';
 import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
@@ -21,21 +22,6 @@ jest.mock('../shared/coding-ownership.policy', () => ({
 jest.mock('../workspace/workspace-files.service', () => ({
   WorkspaceFilesService: class {}
 }));
-
-type SlimResponseForTest = {
-  id: number;
-  variableid: string;
-  value: string | null;
-  statusV1?: number | null;
-  statusV2?: number | null;
-  unitName: string;
-  unitAlias: string | null;
-  bookletName: string;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  variableBundleId?: number;
-};
 
 type DistributionPlanForTest = {
   distributionByCoderId: Record<string, Record<string, number>>;
@@ -82,7 +68,7 @@ const makeResponse = (
   unitName: string,
   variableid: string,
   value = `value-${id}`
-): SlimResponseForTest => ({
+): SlimResponse => ({
   id,
   variableid,
   value,
@@ -100,7 +86,7 @@ const makeSameCaseResponse = (
   variableid: string,
   caseId: number,
   value = `value-${id}`
-): SlimResponseForTest => ({
+): SlimResponse => ({
   ...makeResponse(id, unitName, variableid, value),
   personLogin: `P${caseId.toString().padStart(3, '0')}`,
   personCode: `C${caseId.toString().padStart(3, '0')}`,
@@ -109,6 +95,7 @@ const makeSameCaseResponse = (
 });
 
 describe('CodingJobService distribution from job definitions', () => {
+  let fixture: ReturnType<typeof createCodingJobFixture>;
   let service: CodingJobService;
   let workspaceFilesService: { getDerivedVariableMap: jest.Mock };
   let codingJobRepository: ReturnType<typeof createRepo>;
@@ -161,7 +148,7 @@ describe('CodingJobService distribution from job definitions', () => {
       assertUsersCanCodeInWorkspace: jest.fn().mockResolvedValue(undefined)
     };
 
-    service = createCodingJobService(
+    fixture = createCodingJobFixture(
       codingJobRepository as never,
       codingJobCoderRepository as never,
       codingJobVariableRepository as never,
@@ -178,51 +165,36 @@ describe('CodingJobService distribution from job definitions', () => {
       usersService as never,
       new CodingAggregationPeerService(responseRepository as never)
     );
-
-    jest.spyOn(
-      (service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger,
-      'log'
-    ).mockImplementation(jest.fn());
-    jest.spyOn(
-      (service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger,
-      'warn'
-    ).mockImplementation(jest.fn());
-    jest.spyOn(
-      (service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger,
-      'error'
-    ).mockImplementation(jest.fn());
+    service = fixture.facade;
   });
 
-  function mockResponses(responses: SlimResponseForTest[]): void {
+  function mockResponses(responses: SlimResponse[]): void {
     const responsesForVariables = (
       variables: Array<{ unitName: string; variableId: string }>
     ) => responses.filter(response => variables.some(variable => (
       variable.unitName.toUpperCase() === response.unitName.toUpperCase() &&
       variable.variableId === response.variableid
     )));
-    jest.spyOn(service, 'getSlimResponsesForVariables')
+    jest.spyOn(fixture.responses, 'getSlimResponsesForVariables')
       .mockImplementation(async (_workspaceId, variables) => (
         responsesForVariables(variables)
       ));
-    jest.spyOn(service, 'getSlimResponsesForVariableCoverage')
+    jest.spyOn(fixture.responses, 'getSlimResponsesForVariableCoverage')
       .mockImplementation(async (_workspaceId, variables) => (
         responsesForVariables(variables)
       ));
     jest.spyOn(
-      service as unknown as { getVariableCasesInJobs: () => Promise<Map<string, number>> },
+      fixture.query as unknown as { getVariableCasesInJobs: () => Promise<Map<string, number>> },
       'getVariableCasesInJobs'
     ).mockResolvedValue(new Map());
-    jest.spyOn(
-      service as unknown as { getAssignedResponseIdsForVariables: () => Promise<Set<number>> },
-      'getAssignedResponseIdsForVariables'
-    ).mockResolvedValue(new Set());
+    jest.spyOn(fixture.responses, 'getAssignedResponseIdsForVariables').mockResolvedValue(new Set());
   }
 
   function buildDistributionPlanForTest(
     request: unknown
   ): Promise<DistributionPlanForTest> {
     return (
-      service as unknown as {
+      fixture.distribution as unknown as {
         buildDistributionPlan: (
           workspaceId: number,
           planRequest: unknown
@@ -283,29 +255,14 @@ describe('CodingJobService distribution from job definitions', () => {
         variableBundleIds?: number[];
         variables?: { unitName: string; variableId: string }[];
       };
-      subset: SlimResponseForTest[];
+      subset: SlimResponse[];
     }> = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: {
-            assignedCoders?: number[];
-            caseOrderingMode?: 'continuous' | 'alternating';
-            jobDefinitionId?: number;
-            variableBundleIds?: number[];
-            variables?: { unitName: string; variableId: string }[];
-          },
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, dto, subset) => {
-      createdJobCalls.push({ dto, subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, dto, subset) => {
+      createdJobCalls.push({ dto, subset });
       return { id: 100 + createdJobCalls.length } as CodingJob;
     });
 
@@ -367,23 +324,14 @@ describe('CodingJobService distribution from job definitions', () => {
       makeResponse(3, 'UNIT A', 'Var 1'),
       makeResponse(4, 'UNIT A', 'Var 1')
     ];
-    const createdSubsets: SlimResponseForTest[][] = [];
+    const createdSubsets: SlimResponse[][] = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdSubsets.push(subset as SlimResponseForTest[]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdSubsets.push(subset);
       return { id: 900 + createdSubsets.length } as CodingJob;
     });
 
@@ -417,8 +365,8 @@ describe('CodingJobService distribution from job definitions', () => {
       statusV2: null
     };
     mockResponses([completedResponse, activeResponse]);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
 
     const request = {
       selectedVariables: [{ unitName: 'Unit A', variableId: 'Var 1' }],
@@ -442,25 +390,14 @@ describe('CodingJobService distribution from job definitions', () => {
 
   it('skips cases already assigned by an earlier definition when creating later jobs', async () => {
     const responses = Array.from({ length: 10 }, (_, index) => makeResponse(index + 1, 'Unit 1', 'Var 1'));
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock<Promise<Set<number>>, []> }
-    ).getAssignedResponseIdsForVariables.mockResolvedValue(new Set([1, 2, 3, 4, 5]));
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.mocked(fixture.responses.getAssignedResponseIdsForVariables).mockResolvedValue(new Set([1, 2, 3, 4, 5]));
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 200 + createdJobCalls.length } as CodingJob;
     });
 
@@ -490,10 +427,10 @@ describe('CodingJobService distribution from job definitions', () => {
     const variable = { unitName: 'Unit 1', variableId: 'Var 1' };
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
     jest.spyOn(
-      service as unknown as {
+      fixture.distribution as unknown as {
         getJobDefinitionExistingTaskRows: (
           workspaceId: number,
           jobDefinitionId: number
@@ -514,7 +451,7 @@ describe('CodingJobService distribution from job definitions', () => {
       }))
     );
     jest.spyOn(
-      service as unknown as {
+      fixture.distribution as unknown as {
         getJobDefinitionJobCounts: (
           workspaceId: number,
           jobDefinitionId: number
@@ -523,7 +460,7 @@ describe('CodingJobService distribution from job definitions', () => {
       'getJobDefinitionJobCounts'
     ).mockResolvedValue({ existingJobsCount: 1, staleJobsCount: 1 });
     jest.spyOn(
-      service as unknown as {
+      fixture.distribution as unknown as {
         jobDefinitionHasAnyCodingWork: (
           workspaceId: number,
           jobDefinitionId: number
@@ -560,30 +497,19 @@ describe('CodingJobService distribution from job definitions', () => {
       canApply: true
     });
     expect(
-      (
-        service as unknown as { getAssignedResponseIdsForVariables: jest.Mock }
-      ).getAssignedResponseIdsForVariables
+      jest.mocked(fixture.responses.getAssignedResponseIdsForVariables)
     ).toHaveBeenCalledWith(5, [variable], 80, undefined);
   });
 
   it('assigns double-coded cases to exactly two coders when more coders are selected', async () => {
     const responses = Array.from({ length: 6 }, (_, index) => makeResponse(index + 1, 'Unit 1', 'Var 1'));
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 500 + createdJobCalls.length } as CodingJob;
     });
 
@@ -623,8 +549,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const preview = await service.calculateDistribution(5, {
       selectedVariables: [
@@ -666,8 +592,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const preview = await service.calculateDistribution(5, {
       selectedVariables: [
@@ -709,8 +635,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ));
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const plan = await buildDistributionPlanForTest({
       selectedVariables: variables,
@@ -761,8 +687,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ));
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const plan = await buildDistributionPlanForTest({
       selectedVariables: variables,
@@ -832,8 +758,8 @@ describe('CodingJobService distribution from job definitions', () => {
     );
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const plan = await buildDistributionPlanForTest({
       selectedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
@@ -867,8 +793,8 @@ describe('CodingJobService distribution from job definitions', () => {
     );
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const plan = await buildDistributionPlanForTest({
       selectedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
@@ -897,22 +823,13 @@ describe('CodingJobService distribution from job definitions', () => {
 
   it('ignores unsupported requests for more than two coders per double-coded case', async () => {
     const responses = Array.from({ length: 4 }, (_, index) => makeResponse(index + 1, 'Unit 1', 'Var 1'));
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 600 + createdJobCalls.length } as CodingJob;
     });
 
@@ -949,8 +866,8 @@ describe('CodingJobService distribution from job definitions', () => {
     const responses = [makeResponse(1, 'Unit 1', 'Var 1')];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const preview = await service.calculateDistribution(5, {
       selectedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
@@ -980,8 +897,8 @@ describe('CodingJobService distribution from job definitions', () => {
     const responses = Array.from({ length: 8 }, (_, index) => makeResponse(index + 1, 'Unit 1', 'Var 1'));
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const preview = await service.calculateDistribution(5, {
       selectedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
@@ -1008,8 +925,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const preview = await service.calculateDistribution(5, {
       selectedVariables: [
@@ -1089,7 +1006,7 @@ describe('CodingJobService distribution from job definitions', () => {
 
   it('skips an entire aggregation group when one representative is already assigned', async () => {
     const responses = [1, 2, 3].map(id => makeResponse(id, 'Unit 1', 'Var 1', 'same-value'));
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
     const request = {
       selectedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
       selectedCoders: [{ id: 1, name: 'Ada', username: 'ada' }],
@@ -1097,22 +1014,11 @@ describe('CodingJobService distribution from job definitions', () => {
     };
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
-    (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock<Promise<Set<number>>, []> }
-    ).getAssignedResponseIdsForVariables.mockResolvedValue(new Set([1]));
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.mocked(fixture.responses.getAssignedResponseIdsForVariables).mockResolvedValue(new Set([1]));
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 300 + createdJobCalls.length } as CodingJob;
     });
 
@@ -1148,7 +1054,7 @@ describe('CodingJobService distribution from job definitions', () => {
       makeResponse(3, 'Unit 2', 'Var 2', 'same-value'),
       makeResponse(4, 'Unit 2', 'Var 2', 'same-value')
     ];
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
     const request = {
       selectedVariables: [],
       selectedVariableBundles: [{
@@ -1164,19 +1070,10 @@ describe('CodingJobService distribution from job definitions', () => {
     };
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 400 + createdJobCalls.length } as CodingJob;
     });
 
@@ -1204,7 +1101,7 @@ describe('CodingJobService distribution from job definitions', () => {
       makeSameCaseResponse(3, 'Unit 1', 'Var 1', 2),
       makeSameCaseResponse(4, 'Unit 2', 'Var 2', 2)
     ];
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
     const request = {
       selectedVariables: [],
       selectedVariableBundles: [{
@@ -1226,19 +1123,10 @@ describe('CodingJobService distribution from job definitions', () => {
     };
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 450 + createdJobCalls.length } as CodingJob;
     });
 
@@ -1278,22 +1166,13 @@ describe('CodingJobService distribution from job definitions', () => {
       makeSameCaseResponse(5, 'Unit 1', 'Var 1', 3),
       makeSameCaseResponse(6, 'Unit 2', 'Var 2', 3)
     ];
-    const createdJobCalls: Array<{ subset: SlimResponseForTest[] }> = [];
+    const createdJobCalls: Array<{ subset: SlimResponse[] }> = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, _dto, subset) => {
-      createdJobCalls.push({ subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, _dto, subset) => {
+      createdJobCalls.push({ subset });
       return { id: 470 + createdJobCalls.length } as CodingJob;
     });
 
@@ -1323,7 +1202,7 @@ describe('CodingJobService distribution from job definitions', () => {
     const assignmentCountsByResponseId = new Map<number, number>();
 
     createdJobCalls.forEach(call => {
-      const responsesByLogin = new Map<string, SlimResponseForTest[]>();
+      const responsesByLogin = new Map<string, SlimResponse[]>();
       call.subset.forEach(response => {
         responsesByLogin.set(
           response.personLogin,
@@ -1375,23 +1254,14 @@ describe('CodingJobService distribution from job definitions', () => {
       dto: {
         variableBundleIds?: number[];
       };
-      subset: SlimResponseForTest[];
+      subset: SlimResponse[];
     }> = [];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: { variableBundleIds?: number[] },
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockImplementation(async (_workspaceId, dto, subset) => {
-      createdJobCalls.push({ dto, subset: subset as SlimResponseForTest[] });
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockImplementation(async (_workspaceId, dto, subset) => {
+      createdJobCalls.push({ dto, subset });
       return { id: 700 + createdJobCalls.length } as CodingJob;
     });
 
@@ -1437,8 +1307,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const usage = await service.calculateDistributionVariableUsage(5, {
       selectedVariables: [],
@@ -1467,13 +1337,11 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    const matchingSpy = jest.spyOn(service, 'getResponseMatchingMode')
+    const matchingSpy = jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    const thresholdSpy = jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    const slimResponsesSpy = service.getSlimResponsesForVariableCoverage as jest.Mock;
-    const assignedResponseIdsSpy = (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock }
-    ).getAssignedResponseIdsForVariables;
+    const thresholdSpy = jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    const slimResponsesSpy = jest.mocked(fixture.responses.getSlimResponsesForVariableCoverage);
+    const assignedResponseIdsSpy = jest.mocked(fixture.responses.getAssignedResponseIdsForVariables);
 
     const usageByKey = await service.calculateDistributionVariableUsageBatch(5, [
       {
@@ -1524,9 +1392,9 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const usageByKey = await service.calculateDistributionVariableUsageByStatusBatch(5, [
       {
@@ -1559,9 +1427,9 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const usageByKey = await service.calculateDistributionVariableUsageByStatusBatch(5, [
       {
@@ -1594,9 +1462,9 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
 
     const usageByKey = await service.calculateDistributionVariableUsageByStatusBatch(5, [
       {
@@ -1620,12 +1488,10 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock }
-    ).getAssignedResponseIdsForVariables.mockResolvedValue(new Set([2]));
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.mocked(fixture.responses.getAssignedResponseIdsForVariables).mockResolvedValue(new Set([2]));
 
     const usageByKey = await service.calculateDistributionVariableUsageByStatusBatch(5, [
       {
@@ -1650,11 +1516,9 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
-    (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock }
-    ).getAssignedResponseIdsForVariables.mockResolvedValue(new Set([2]));
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.mocked(fixture.responses.getAssignedResponseIdsForVariables).mockResolvedValue(new Set([2]));
 
     const usageByKey = await service.calculateDistributionVariableUsageByStatusBatch(5, [
       {
@@ -1680,8 +1544,8 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
 
     const usageByKey = await service.calculateDistributionVariableUsageByStatusBatch(5, [
       {
@@ -1706,12 +1570,10 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    const assignedResponseIdsSpy = (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock }
-    ).getAssignedResponseIdsForVariables;
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    const assignedResponseIdsSpy = jest.mocked(fixture.responses.getAssignedResponseIdsForVariables);
     assignedResponseIdsSpy.mockImplementation(
       async (_workspaceId, _variables, excludeJobDefinitionId?: number) => (
         excludeJobDefinitionId === 12 ?
@@ -1755,12 +1617,10 @@ describe('CodingJobService distribution from job definitions', () => {
     ];
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode')
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode')
       .mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
-    const assignedResponseIdsSpy = (
-      service as unknown as { getAssignedResponseIdsForVariables: jest.Mock }
-    ).getAssignedResponseIdsForVariables;
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
+    const assignedResponseIdsSpy = jest.mocked(fixture.responses.getAssignedResponseIdsForVariables);
 
     const usageByKey = await service.calculateDistributionVariableUsageBatch(5, [
       {
@@ -1796,8 +1656,8 @@ describe('CodingJobService distribution from job definitions', () => {
     mockResponses(
       Array.from({ length: 4 }, (_, index) => makeResponse(index + 1, 'Derived Unit', 'Derived Var', null))
     );
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
     workspaceFilesService.getDerivedVariableMap.mockResolvedValue(new Map([
       ['Derived Unit', new Set(['Derived Var'])]
     ]));
@@ -1830,8 +1690,8 @@ describe('CodingJobService distribution from job definitions', () => {
       makeResponse(3, 'Unit 1', 'Var 1', null),
       makeResponse(4, 'Unit 1', 'Var 1', '[]')
     ]);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
 
     const preview = await service.calculateDistribution(5, request);
 
@@ -1847,20 +1707,11 @@ describe('CodingJobService distribution from job definitions', () => {
 
   it('blocks creating jobs from a definition when jobs already exist for it', async () => {
     const responses = Array.from({ length: 3 }, (_, index) => makeResponse(index + 1, 'Unit 1', 'Var 1'));
-    const createCodingJobSpy = jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockResolvedValue({ id: 900 } as CodingJob);
+    const createCodingJobSpy = jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockResolvedValue({ id: 900 } as CodingJob);
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
     codingJobRepository.count.mockResolvedValue(1);
 
     const result = await service.createDistributedCodingJobs(5, {
@@ -1884,20 +1735,11 @@ describe('CodingJobService distribution from job definitions', () => {
 
   it('blocks creating jobs from a definition that is not approved', async () => {
     const responses = Array.from({ length: 3 }, (_, index) => makeResponse(index + 1, 'Unit 1', 'Var 1'));
-    const createCodingJobSpy = jest.spyOn(
-      service as unknown as {
-        createCodingJobWithUnitSubsetInManager: (
-          workspaceId: number,
-          dto: unknown,
-          subset: SlimResponseForTest[]
-        ) => Promise<CodingJob>
-      },
-      'createCodingJobWithUnitSubsetInManager'
-    ).mockResolvedValue({ id: 901 } as CodingJob);
+    const createCodingJobSpy = jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager').mockResolvedValue({ id: 901 } as CodingJob);
 
     mockResponses(responses);
-    jest.spyOn(service, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
-    jest.spyOn(service, 'getAggregationThreshold').mockResolvedValue(null);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.NO_AGGREGATION]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(null);
     jobDefinitionRepository.createQueryBuilder.mockReturnValue(
       createJobDefinitionLockQueryBuilder({ id: 82, workspace_id: 5, status: 'draft' })
     );

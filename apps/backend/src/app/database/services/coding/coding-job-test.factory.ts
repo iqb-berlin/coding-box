@@ -1,5 +1,4 @@
 import { Repository, DataSource } from 'typeorm';
-import { createFacadeTestProxy } from '../shared/facade-test.factory';
 import { CodingJobService } from './coding-job.service';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
@@ -32,7 +31,7 @@ import { CodingJobSchemeService } from './coding-job-scheme.service';
 import { CodingJobReplayService } from './coding-job-replay.service';
 import { CodingJobAggregationService } from './coding-job-aggregation.service';
 
-export function createCodingJobService(codingJobRepository: Repository<CodingJob>,
+export function createCodingJobFixture(codingJobRepository: Repository<CodingJob>,
   codingJobCoderRepository: Repository<CodingJobCoder>,
   codingJobVariableRepository: Repository<CodingJobVariable>,
   codingJobVariableBundleRepository: Repository<CodingJobVariableBundle>,
@@ -52,7 +51,7 @@ export function createCodingJobService(codingJobRepository: Repository<CodingJob
   missingsProfilesService?: MissingsProfilesService,
   coderTrainingDiscussionResultRepository?: Repository<CoderTrainingDiscussionResult>,
   replayAnchorService?: CodingReplayAnchorService,
-  runtimeConfig?: RuntimeConfigService): CodingJobService {
+  runtimeConfig?: RuntimeConfigService) {
   const derivedVariableReader = workspaceFilesService;
   const query = new CodingJobQueryService(codingJobRepository, codingJobCoderRepository, codingJobVariableRepository, codingJobVariableBundleRepository, codingJobUnitRepository, variableBundleRepository, workspaceExclusionService, codingFreshnessService);
   const aggregation = new CodingJobAggregationService(settingRepository, derivedVariableReader);
@@ -65,8 +64,7 @@ export function createCodingJobService(codingJobRepository: Repository<CodingJob
   const replay = new CodingJobReplayService(codingJobRepository, codingJobVariableBundleRepository, codingJobUnitRepository, variableBundleRepository, responseRepository, workspaceExclusionService, query, scheme);
   const status = new CodingJobStatusService(access, mutation, query, connection);
   const facade = new CodingJobService(access, aggregation, distribution, mutation, progress, query, replay, responses, scheme, status);
-  const providers = {
-    mutation, responses, access, query, distribution, status, progress, scheme, replay, aggregation
+  return {
+    query, aggregation, access, responses, mutation, distribution, scheme, progress, replay, status, facade
   };
-  return createFacadeTestProxy(facade, Object.values(providers));
 }

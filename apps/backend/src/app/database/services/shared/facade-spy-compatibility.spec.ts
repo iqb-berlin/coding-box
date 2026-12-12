@@ -1,39 +1,19 @@
-import { createFacadeTestProxy } from './facade-test.factory';
+import { createMock } from '@golevelup/ts-jest';
+import { createCodingExportFixture } from '../coding/coding-export-test.factory';
 
-class Provider {
-  calls: number[] = [];
-
-  perform(value: number): number {
-    this.calls.push(value);
-    return value + 1;
-  }
-
-  execute(value: number): number {
-    return this.perform(value);
-  }
-}
-
-describe('decomposed service test spies', () => {
-  it('routes a descriptor replacement and its restoration to the provider used by callers', () => {
-    const provider = new Provider();
-    const proxy = createFacadeTestProxy({ execute: (value: number) => provider.execute(value) }, [provider]);
-    const original = Object.getOwnPropertyDescriptor(proxy, 'perform')!;
-    const replacement = jest.fn().mockReturnValue(42);
-    Object.defineProperty(proxy, 'perform', { ...original, value: replacement });
-    expect(proxy.execute(3)).toBe(42);
-    expect(replacement).toHaveBeenCalledWith(3);
-    Object.defineProperty(proxy, 'perform', original);
-    expect(proxy.execute(3)).toBe(4);
-    expect(provider.calls).toEqual([3]);
-  });
-
-  it('preserves assignment-based spies and restores their actual provider', () => {
-    const provider = new Provider();
-    const proxy = createFacadeTestProxy(provider, [provider]);
-    const spy = jest.spyOn(proxy, 'perform').mockReturnValue(9);
-    expect(proxy.execute(2)).toBe(9);
-    expect(spy).toHaveBeenCalledWith(2);
-    spy.mockRestore();
-    expect(proxy.execute(2)).toBe(3);
+describe('export estimates through the real facade', () => {
+  it.each(['by-variable', 'by-variable-compact'] as const)('uses the selected manual variables for %s', async format => {
+    const { service, query } = createCodingExportFixture(
+      createMock(), createMock(), createMock(), createMock(), createMock(), createMock(), createMock(), createMock()
+    );
+    const combinations = jest.spyOn(query, 'getByVariableCombinations').mockResolvedValue([
+      { unitName: 'UNIT', variableId: 'A' },
+      { unitName: 'UNIT', variableId: 'B' }
+    ]);
+    const result = await service.estimateCodingResultsByVariableExport(7, format, true, [5, 5], [], [3]);
+    expect(combinations).toHaveBeenCalledWith(7, true, [5], [], [3]);
+    expect(result).toMatchObject({ exportType: format, unitVariableCount: 2 });
+    if (format === 'by-variable-compact') expect(result.worksheetLimit).toBeNull();
+    else expect(result.worksheetLimit).toBeGreaterThan(0);
   });
 });

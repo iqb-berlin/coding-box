@@ -2,6 +2,7 @@ import * as childProcess from 'child_process';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { Job } from 'bullmq';
+import { VariableAnalysisService } from '../../database/services/test-results/variable-analysis.service';
 import type { VariableFrequencyDto } from '../../../../../../api-dto/coding/variable-analysis-result.dto';
 import { CacheService } from '../../cache/cache.service';
 import { WorkspaceExclusionService } from '../../database/services/workspace';
@@ -283,6 +284,49 @@ describe('VariableAnalysisProcessor', () => {
       expect(responseRepository.query.mock.calls[1][0]).toContain('AS "nullCount"');
     }
   );
+
+  it('reads the stored result across pages and deletes both kinds of chunks with their manifest', async () => {
+    const { processor, cacheService } = createProcessor({
+      unitVariableDetails: [{
+        unitName: 'UNIT',
+        unitId: 'UNIT',
+        variables: [{
+          id: 'VAR', alias: 'VAR', type: 'string', hasCodingScheme: true, coding: { id: 'VAR', sourceType: 'BASE', codes: [] }
+        }]
+      }],
+      queryResults: [
+        [{
+          unitName: 'UNIT', variableId: 'VAR', totalCount: 3, validCount: 3, emptyCount: 0, distinctValueCount: 2
+        }],
+        ['A', 'B'].map((value, i) => ({
+          unitName: 'UNIT', variableId: 'VAR', value, valueLength: 1, count: 2 - i, validCount: 2 - i
+        })),
+        [], []
+      ]
+    });
+    const data = new Map<string, unknown>();
+    cacheService.set.mockImplementation(async (key, value) => { data.set(key, value); return true; });
+    cacheService.delete.mockImplementation(async key => data.delete(key));
+    const job = createJob();
+    const returnvalue = await processor.processWorkspaceJob(job);
+    const queue = {
+      getVariableAnalysisJob: async () => ({ ...job, returnvalue, getState: async () => 'completed' }),
+      deleteVariableAnalysisJob: async () => true
+    };
+    const cache = { ...cacheService, get: async (key: string) => data.get(key) };
+    const service = new VariableAnalysisService(queue as never, cache as never);
+    const key = 'variable-analysis:1:job-1';
+    expect(new Set(data.keys())).toEqual(new Set([key, `${key}:variable-combos:0`, `${key}:frequencies:0`]));
+    const values: string[] = [];
+    for (const page of [1, 2]) {
+      const result = await service.getAnalysisResultsPage('job-1', 1, { page, pageSize: 1 });
+      expect(result.rows).toHaveLength(1);
+      values.push(String(result.rows![0].value));
+    }
+    expect(values.sort()).toEqual(['A', 'B']);
+    await service.deleteJob(1, 'job-1');
+    expect(data.size).toBe(0);
+  });
 
   it('applies range coding to unit metadata answers outside the top twenty', async () => {
     const { processor, cacheService } = createProcessor({

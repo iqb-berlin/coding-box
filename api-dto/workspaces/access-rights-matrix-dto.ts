@@ -4,14 +4,14 @@ import { FeatureCategoryDto } from './feature-category-dto';
 
 export class AccessRightsMatrixDto {
   @ApiProperty()
-    levels!: AccessLevelDto[];
+  levels!: AccessLevelDto[];
 
   @ApiProperty()
-    categories!: FeatureCategoryDto[];
+  categories!: FeatureCategoryDto[];
 
   @ApiProperty()
-    guestNote?: string;
+  guestNote?: string;
 
   @ApiProperty()
-    adminNote?: string;
+  adminNote?: string;
 }

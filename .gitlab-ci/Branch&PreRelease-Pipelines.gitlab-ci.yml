@@ -782,6 +782,8 @@ lint-app:
     - !reference [ .quality_gate_rules, rules ]
   script:
     - npx nx run-many --target=lint --parallel=2
+    - npx nx run api-dto:typecheck
+    - npx nx test api-dto --runInBand
 
 audit-app:
   stage: audit

@@ -243,14 +243,12 @@ export class ExportRequestValidationError extends Error {
 const exportVersions: readonly ExportVersion[] = ['v1', 'v2', 'v3'];
 const tabularFormats: readonly ExportFormat[] = ['csv', 'excel'];
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const isOneOf = <T extends string>(
   value: unknown,
   allowedValues: readonly T[]
-): value is T =>
-  typeof value === 'string' && allowedValues.includes(value as T);
+): value is T => typeof value === 'string' && allowedValues.includes(value as T);
 
 const assertOptionalVersion = (
   request: Record<string, unknown>,
@@ -306,6 +304,122 @@ const assertPsychometricDomain = (domain: unknown): void => {
   }
 };
 
+function assertVersionedResults(value: Record<string, unknown>): void {
+  assertOptionalTabularFormat(value, 'results-by-version');
+  assertOptionalVersion(value, 'results-by-version');
+  if (
+    (!Number.isSafeInteger(value.missingsProfileId) ||
+      Number(value.missingsProfileId) <= 0)
+  ) {
+    throw new ExportRequestValidationError(
+      'results-by-version exports require missingsProfileId to be a positive integer'
+    );
+  }
+  if (value.includeGeoGebraFiles && value.format !== 'excel') {
+    throw new ExportRequestValidationError(
+      'GeoGebra file packages are supported only for results-by-version Excel exports'
+    );
+  }
+  if (value.includeGeoGebraFiles && value.includeResponseValues === false) {
+    throw new ExportRequestValidationError(
+      'GeoGebra file packages require response values because links are written to the value column'
+    );
+  }
+}
+
+function assertItemMatrix(value: Record<string, unknown>): void {
+  assertOptionalTabularFormat(value, 'item-matrix');
+  assertOptionalVersion(value, 'item-matrix');
+  if (
+    value.matrixValue !== undefined &&
+    !isOneOf(value.matrixValue, ['code', 'score'])
+  ) {
+    throw new ExportRequestValidationError(
+      'item-matrix exports support only "code" or "score" matrix values'
+    );
+  }
+  if (
+    !Number.isSafeInteger(value.missingsProfileId) ||
+    Number(value.missingsProfileId) <= 0
+  ) {
+    throw new ExportRequestValidationError(
+      'item-matrix missingsProfileId must be a positive integer'
+    );
+  }
+  if (
+    value.notReachedScope !== undefined &&
+    !isOneOf(value.notReachedScope, ['unit', 'testlet', 'booklet'])
+  ) {
+    throw new ExportRequestValidationError(
+      'item-matrix notReachedScope must be "unit", "testlet" or "booklet"'
+    );
+  }
+  if (
+    value.recodeTrailingOmissions !== undefined &&
+    typeof value.recodeTrailingOmissions !== 'boolean'
+  ) {
+    throw new ExportRequestValidationError(
+      'item-matrix recodeTrailingOmissions must be a boolean'
+    );
+  }
+  if (
+    value.recodeTrailingOmissions === true &&
+    (value.notReachedScope === undefined || value.notReachedScope === 'unit')
+  ) {
+    throw new ExportRequestValidationError(
+      'item-matrix recodeTrailingOmissions is supported only for testlet or booklet scope'
+    );
+  }
+  if (
+    value.items !== undefined &&
+    (!Array.isArray(value.items) ||
+      value.items.some(item => (
+        !isRecord(item) ||
+        typeof item.unitId !== 'string' ||
+        item.unitId.trim() === '' ||
+        typeof item.itemId !== 'string' ||
+        item.itemId.trim() === ''
+      )))
+  ) {
+    throw new ExportRequestValidationError(
+      'item-matrix items must contain valid unitId/itemId pairs'
+    );
+  }
+}
+
+function assertPsychometrics(value: Record<string, unknown>): void {
+  assertOptionalTabularFormat(value, 'psychometrics');
+  assertOptionalVersion(value, 'psychometrics');
+  if (
+    value.partWholeCorrection !== undefined &&
+    typeof value.partWholeCorrection !== 'boolean'
+  ) {
+    throw new ExportRequestValidationError(
+      'psychometrics partWholeCorrection must be a boolean'
+    );
+  }
+  if (
+    value.maxCategoryCount !== undefined &&
+    (!Number.isSafeInteger(value.maxCategoryCount) ||
+      Number(value.maxCategoryCount) < 1 ||
+      Number(value.maxCategoryCount) > 100)
+  ) {
+    throw new ExportRequestValidationError(
+      'psychometrics maxCategoryCount must be an integer between 1 and 100'
+    );
+  }
+  if (
+    value.missingsProfileId !== undefined &&
+    (!Number.isSafeInteger(value.missingsProfileId) ||
+      Number(value.missingsProfileId) <= 0)
+  ) {
+    throw new ExportRequestValidationError(
+      'psychometrics missingsProfileId must be a positive integer'
+    );
+  }
+  assertPsychometricDomain(value.domain);
+}
+
 export const parseExportRequest = (value: unknown): BackgroundExportRequest => {
   if (!isRecord(value) || !isOneOf(value.exportType, BACKGROUND_EXPORT_TYPES)) {
     const exportType = isRecord(value) ? String(value.exportType) : 'undefined';
@@ -316,117 +430,13 @@ export const parseExportRequest = (value: unknown): BackgroundExportRequest => {
 
   switch (value.exportType) {
     case 'results-by-version':
-      assertOptionalTabularFormat(value, value.exportType);
-      assertOptionalVersion(value, value.exportType);
-      if (
-        (!Number.isSafeInteger(value.missingsProfileId) ||
-          Number(value.missingsProfileId) <= 0)
-      ) {
-        throw new ExportRequestValidationError(
-          'results-by-version exports require missingsProfileId to be a positive integer'
-        );
-      }
-      if (value.includeGeoGebraFiles && value.format !== 'excel') {
-        throw new ExportRequestValidationError(
-          'GeoGebra file packages are supported only for results-by-version Excel exports'
-        );
-      }
-      if (value.includeGeoGebraFiles && value.includeResponseValues === false) {
-        throw new ExportRequestValidationError(
-          'GeoGebra file packages require response values because links are written to the value column'
-        );
-      }
+      assertVersionedResults(value);
       break;
     case 'item-matrix':
-      assertOptionalTabularFormat(value, value.exportType);
-      assertOptionalVersion(value, value.exportType);
-      if (
-        value.matrixValue !== undefined &&
-        !isOneOf(value.matrixValue, ['code', 'score'])
-      ) {
-        throw new ExportRequestValidationError(
-          'item-matrix exports support only "code" or "score" matrix values'
-        );
-      }
-      if (
-        !Number.isSafeInteger(value.missingsProfileId) ||
-        Number(value.missingsProfileId) <= 0
-      ) {
-        throw new ExportRequestValidationError(
-          'item-matrix missingsProfileId must be a positive integer'
-        );
-      }
-      if (
-        value.notReachedScope !== undefined &&
-        !isOneOf(value.notReachedScope, ['unit', 'testlet', 'booklet'])
-      ) {
-        throw new ExportRequestValidationError(
-          'item-matrix notReachedScope must be "unit", "testlet" or "booklet"'
-        );
-      }
-      if (
-        value.recodeTrailingOmissions !== undefined &&
-        typeof value.recodeTrailingOmissions !== 'boolean'
-      ) {
-        throw new ExportRequestValidationError(
-          'item-matrix recodeTrailingOmissions must be a boolean'
-        );
-      }
-      if (
-        value.recodeTrailingOmissions === true &&
-        (value.notReachedScope === undefined || value.notReachedScope === 'unit')
-      ) {
-        throw new ExportRequestValidationError(
-          'item-matrix recodeTrailingOmissions is supported only for testlet or booklet scope'
-        );
-      }
-      if (
-        value.items !== undefined &&
-        (!Array.isArray(value.items) ||
-          value.items.some(item => (
-            !isRecord(item) ||
-            typeof item.unitId !== 'string' ||
-            item.unitId.trim() === '' ||
-            typeof item.itemId !== 'string' ||
-            item.itemId.trim() === ''
-          )))
-      ) {
-        throw new ExportRequestValidationError(
-          'item-matrix items must contain valid unitId/itemId pairs'
-        );
-      }
+      assertItemMatrix(value);
       break;
     case 'psychometrics':
-      assertOptionalTabularFormat(value, value.exportType);
-      assertOptionalVersion(value, value.exportType);
-      if (
-        value.partWholeCorrection !== undefined &&
-        typeof value.partWholeCorrection !== 'boolean'
-      ) {
-        throw new ExportRequestValidationError(
-          'psychometrics partWholeCorrection must be a boolean'
-        );
-      }
-      if (
-        value.maxCategoryCount !== undefined &&
-        (!Number.isSafeInteger(value.maxCategoryCount) ||
-          Number(value.maxCategoryCount) < 1 ||
-          Number(value.maxCategoryCount) > 100)
-      ) {
-        throw new ExportRequestValidationError(
-          'psychometrics maxCategoryCount must be an integer between 1 and 100'
-        );
-      }
-      if (
-        value.missingsProfileId !== undefined &&
-        (!Number.isSafeInteger(value.missingsProfileId) ||
-          Number(value.missingsProfileId) <= 0)
-      ) {
-        throw new ExportRequestValidationError(
-          'psychometrics missingsProfileId must be a positive integer'
-        );
-      }
-      assertPsychometricDomain(value.domain);
+      assertPsychometrics(value);
       break;
     default:
       break;

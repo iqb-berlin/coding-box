@@ -16,6 +16,9 @@ export interface CoderExportOptions extends ScopedCodingExportOptions, Pick<Othe
   req?: Request;
 }
 
+export type DetailedCodingResultsExportOptions = Omit<CoderExportOptions, 'outputFilePath'> &
+  Pick<OtherBackgroundExportRequest, 'includeResponseValues'>;
+
 export type VariableExportOptions = CoderExportOptions & Pick<OtherBackgroundExportRequest,
   'includeModalValue' | 'includeDoubleCoded' | 'includeComments'>;
 

@@ -328,6 +328,9 @@ jobs:
       - uses: ./.github/actions/restore-dependencies
       - run: npx --no-install nx lint frontend
       - run: npx --no-install nx lint backend
+      - run: npx --no-install nx lint api-dto
+      - run: npx --no-install nx run api-dto:typecheck
+      - run: npx --no-install nx test api-dto --runInBand
 
   audit:
     needs: install

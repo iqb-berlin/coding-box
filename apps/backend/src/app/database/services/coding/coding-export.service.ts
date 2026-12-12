@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { Readable } from 'stream';
 import { Request, Response } from 'express';
 import {
-  AggregatedExportOptions, ByVariableExportEstimate, CoderExportOptions, VariableExportOptions, ScopedCodingExportOptions
+  AggregatedExportOptions, ByVariableExportEstimate, CoderExportOptions, DetailedCodingResultsExportOptions, VariableExportOptions, ScopedCodingExportOptions
 } from './coding-export.types';
 import { CodingExportDownloadService } from './coding-export-download.service';
 import { CodingVariableExportService } from './coding-variable-export.service';
@@ -270,44 +270,12 @@ export class CodingExportService {
     });
   }
 
-  async exportCodingResultsDetailed(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false,
-    outputFilePath?: string
-  ): Promise<Buffer> {
-    return this.detailed.exportCodingResultsDetailed(workspaceId, outputCommentsInsteadOfCodes, includeReplayUrl, anonymizeCoders, usePseudoCoders, authToken, req, excludeAutoCoded, checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, includeResponseValues, outputFilePath);
+  exportCodingResultsDetailed(options: DetailedCodingResultsExportOptions): Promise<Buffer> {
+    return this.detailed.exportCodingResultsDetailed(options);
   }
 
-  async exportCodingResultsDetailedToFile(
-    filePath: string,
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    includeResponseValues = false
-  ): Promise<void> {
-    return this.detailed.exportCodingResultsDetailedToFile(filePath, workspaceId, outputCommentsInsteadOfCodes, includeReplayUrl, anonymizeCoders, usePseudoCoders, authToken, req, excludeAutoCoded, checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, includeResponseValues);
+  async exportCodingResultsDetailedToFile(filePath: string, options: DetailedCodingResultsExportOptions): Promise<void> {
+    await this.detailed.exportCodingResultsDetailed(options, filePath);
   }
 
   async exportCodingTimesReport(

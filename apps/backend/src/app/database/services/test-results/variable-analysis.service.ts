@@ -7,6 +7,7 @@ import {
 import { randomUUID } from 'crypto';
 import ExcelJS from 'exceljs';
 import * as fastCsv from 'fast-csv';
+import { getVariableComboChunkKey, getFrequencyChunkKey } from '../../../job-queue/variable-analysis-cache-keys';
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import type { VariableFrequencyDto } from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
 import {
@@ -555,7 +556,7 @@ export class VariableAnalysisService {
 
     for (let index = 0; index < manifest.variableComboChunks; index += 1) {
       const chunk = await this.cacheService.get<VariableCombo[]>(
-        this.getVariableComboChunkKey(cacheKey, index)
+        getVariableComboChunkKey(cacheKey, index)
       );
       if (!chunk) {
         return null;
@@ -600,7 +601,7 @@ export class VariableAnalysisService {
 
     for (let index = 0; index < manifest.variableComboChunks; index += 1) {
       const chunk = await this.cacheService.get<VariableCombo[]>(
-        this.getVariableComboChunkKey(cacheKey, index)
+        getVariableComboChunkKey(cacheKey, index)
       );
       if (!chunk) {
         return null;
@@ -636,7 +637,7 @@ export class VariableAnalysisService {
     for (let index = 0; index < manifest.frequencyChunks; index += 1) {
       const chunk = await this.cacheService.get<
         Array<[string, VariableFrequencyDto[]]>
-      >(this.getFrequencyChunkKey(cacheKey, index));
+      >(getFrequencyChunkKey(cacheKey, index));
       if (!chunk) {
         return null;
       }
@@ -803,7 +804,7 @@ export class VariableAnalysisService {
     for (let index = 0; index < manifest.frequencyChunks; index += 1) {
       const chunk = await this.cacheService.get<
         Array<[string, VariableFrequencyDto[]]>
-      >(this.getFrequencyChunkKey(cacheKey, index));
+      >(getFrequencyChunkKey(cacheKey, index));
       if (!chunk) {
         return null;
       }
@@ -1111,18 +1112,10 @@ export class VariableAnalysisService {
     }
 
     await Promise.all([
-      ...Array.from({ length: cachedValue.variableComboChunks }, (_, index) => this.cacheService.delete(this.getVariableComboChunkKey(cacheKey, index))
+      ...Array.from({ length: cachedValue.variableComboChunks }, (_, index) => this.cacheService.delete(getVariableComboChunkKey(cacheKey, index))
       ),
-      ...Array.from({ length: cachedValue.frequencyChunks }, (_, index) => this.cacheService.delete(this.getFrequencyChunkKey(cacheKey, index))
+      ...Array.from({ length: cachedValue.frequencyChunks }, (_, index) => this.cacheService.delete(getFrequencyChunkKey(cacheKey, index))
       )
     ]);
-  }
-
-  private getVariableComboChunkKey(cacheKey: string, index: number): string {
-    return `${cacheKey}:variable-combos:${index}`;
-  }
-
-  private getFrequencyChunkKey(cacheKey: string, index: number): string {
-    return `${cacheKey}:frequencies:${index}`;
   }
 }
