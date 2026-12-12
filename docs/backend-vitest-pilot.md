@@ -107,8 +107,11 @@ Quellen auf der Platte bleiben in ihrer bisherigen Modulform:
   Modulgraphen vor der Assertion. Das Dateisystem bestimmt weiterhin die zu
   prüfenden Dateien. Ladefehler bleiben Suite-Fehler; Timeouts werden nicht erhöht.
 
-Vier gemeinsam genutzte Test-Factories verwenden zusätzlich denselben
-Descriptor-fähigen Fassade-Proxy. Eine Typannotation vermeidet `never` in einer
+Die vier Test-Factories für Exporte, Kodieraufträge, Schulungen und Testergebnisse
+stellen die Fassade und ihre Dienste getrennt bereit. Tests ersetzen Methoden
+direkt am zuständigen Dienst. Der Test `facade-spy-compatibility` prüft das am
+Beispiel der Exportgrößenschätzung über die Fassade.
+Eine Typannotation vermeidet `never` in einer
 DOCX-Testliste. Zwei vorhandene Prüfungen sind portabel formuliert: Controller
 werden an Nest-Metadaten erkannt, und ein als Promise-Ergebnis gelieferter Fehler
 wird über Fehlerklasse und enthaltenen Nachrichtentext geprüft. Die fachlichen

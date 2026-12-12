@@ -4,7 +4,7 @@ import {
   NotFoundException
 } from '@nestjs/common';
 import { Brackets, EntityManager } from 'typeorm';
-import { createCodingJobService } from './coding-job-test.factory';
+import { createCodingJobFixture } from './coding-job-test.factory';
 import { CodingJobService, ResponseMatchingFlag } from './coding-job.service';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
@@ -111,6 +111,7 @@ const expectCompletedV2Filter = (
 };
 
 describe('CodingJobService', () => {
+  let fixture: ReturnType<typeof createCodingJobFixture>;
   let service: CodingJobService;
   let codingJobRepository: ReturnType<typeof createRepo>;
   let codingJobCoderRepository: ReturnType<typeof createRepo>;
@@ -271,7 +272,7 @@ describe('CodingJobService', () => {
     };
     coderTrainingDiscussionResultRepository.count.mockResolvedValue(0);
 
-    service = createCodingJobService(
+    fixture = createCodingJobFixture(
       codingJobRepository as never,
       codingJobCoderRepository as never,
       codingJobVariableRepository as never,
@@ -292,20 +293,7 @@ describe('CodingJobService', () => {
       missingsProfilesService as never,
       coderTrainingDiscussionResultRepository as never
     );
-    jest
-      .spyOn(
-        (service as unknown as { logger: { log: jest.Mock; warn: jest.Mock } })
-          .logger,
-        'log'
-      )
-      .mockImplementation(jest.fn());
-    jest
-      .spyOn(
-        (service as unknown as { logger: { log: jest.Mock; warn: jest.Mock } })
-          .logger,
-        'warn'
-      )
-      .mockImplementation(jest.fn());
+    service = fixture.facade;
   });
 
   it('allows assigned coder access only when coding capability is active', async () => {
@@ -327,7 +315,7 @@ describe('CodingJobService', () => {
 
   it('does not materialize open job assignments as v2 coding results', async () => {
     await (
-      service as unknown as {
+      fixture.mutation as unknown as {
         saveCodingJobUnitsSubset: (
           codingJobId: number,
           workspaceId: number,
@@ -414,7 +402,7 @@ describe('CodingJobService', () => {
     settingRepository.findOne.mockResolvedValue(null);
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           createDistributionVariableUsageContext: () => Promise<unknown>;
         },
         'createDistributionVariableUsageContext'
@@ -504,7 +492,7 @@ describe('CodingJobService', () => {
     codingJobRepository.save.mockImplementation(value => Promise.resolve({ ...value, id: 44 })
     );
     jest
-      .spyOn(service, 'getCurrentAggregationSettingsSnapshot')
+      .spyOn(fixture.aggregation, 'getCurrentAggregationSettingsSnapshot')
       .mockResolvedValue({
         aggregationEnabled: false,
         aggregationThreshold: null,
@@ -520,7 +508,7 @@ describe('CodingJobService', () => {
     ]);
 
     await (
-      service as unknown as {
+      fixture.mutation as unknown as {
         createCodingJobWithUnitSubsetInManager: (
           workspaceId: number,
           createCodingJobDto: {
@@ -600,7 +588,7 @@ describe('CodingJobService', () => {
     codingJobRepository.save.mockImplementation(value => Promise.resolve({ ...value, id: 45 })
     );
     jest
-      .spyOn(service, 'getCurrentAggregationSettingsSnapshot')
+      .spyOn(fixture.aggregation, 'getCurrentAggregationSettingsSnapshot')
       .mockResolvedValue({
         aggregationEnabled: false,
         aggregationThreshold: null,
@@ -610,7 +598,7 @@ describe('CodingJobService', () => {
       });
 
     await (
-      service as unknown as {
+      fixture.distribution as unknown as {
         createDistributedCodingJobsFromPlanInManager: (
           workspaceId: number,
           request: {
@@ -788,7 +776,7 @@ describe('CodingJobService', () => {
 
   it('marks a coding job open when every unit is coded or flagged open', async () => {
     (
-      service as unknown as { getCodingJobProgress: jest.Mock }
+      fixture.query as unknown as { getCodingJobProgress: jest.Mock }
     ).getCodingJobProgress = jest.fn().mockResolvedValue({
       progress: 50,
       coded: 5,
@@ -797,7 +785,7 @@ describe('CodingJobService', () => {
     });
 
     await (
-      service as unknown as {
+      fixture.progress as unknown as {
         checkAndUpdateCodingJobCompletion: (
           codingJobId: number
         ) => Promise<void>;
@@ -900,7 +888,7 @@ describe('CodingJobService', () => {
       )
       .mockReturnValueOnce(createQueryBuilder(9));
     const getCodingProgressSpy = jest
-      .spyOn(service, 'getCodingProgress')
+      .spyOn(fixture.replay, 'getCodingProgress')
       .mockRejectedValue(new Error('getCodingProgress must stay batched'));
 
     let result!: Awaited<ReturnType<CodingJobService['getCodingJobs']>>;
@@ -1050,12 +1038,12 @@ describe('CodingJobService', () => {
       reviewOpenUnit
     ]);
     const getCodingProgressSpy = jest
-      .spyOn(service, 'getCodingProgress')
+      .spyOn(fixture.replay, 'getCodingProgress')
       .mockRejectedValue(new Error('getCodingProgress must stay batched'));
 
     try {
       const summaries = await (
-        service as unknown as {
+        fixture.query as unknown as {
           getCodingJobIssueSummariesByJobIds: (
             jobIds: number[],
             workspaceId: number
@@ -1212,7 +1200,7 @@ describe('CodingJobService', () => {
   it('counts task deltas for retained cases in job definition refresh previews', async () => {
     jest
       .spyOn(
-        service as unknown as { buildDistributionPlan: jest.Mock },
+        fixture.distribution as unknown as { buildDistributionPlan: jest.Mock },
         'buildDistributionPlan'
       )
       .mockResolvedValue({
@@ -1311,7 +1299,7 @@ describe('CodingJobService', () => {
       "CASE WHEN cju.variable_bundle_id IS NOT NULL THEN CONCAT('bundle:', cju.variable_bundle_id) ELSE CONCAT(cju.unit_name, '::', cju.variable_id) END";
     jest
       .spyOn(
-        service as unknown as {
+        fixture.query as unknown as {
           applyCodingJobUnitExclusions: (...args: unknown[]) => Promise<void>;
         },
         'applyCodingJobUnitExclusions'
@@ -1323,7 +1311,7 @@ describe('CodingJobService', () => {
 
     await expect(
       (
-        service as unknown as {
+        fixture.distribution as unknown as {
           getJobDefinitionExistingTaskRows: (
             workspaceId: number,
             jobDefinitionId: number
@@ -1349,7 +1337,7 @@ describe('CodingJobService', () => {
 
   it('rejects DERIVE_ERROR opt-ins in job definition refresh previews when the setting is disabled', async () => {
     const buildDistributionPlanSpy = jest.spyOn(
-      service as unknown as { buildDistributionPlan: jest.Mock },
+      fixture.distribution as unknown as { buildDistributionPlan: jest.Mock },
       'buildDistributionPlan'
     );
     settingRepository.findOne.mockResolvedValue(null);
@@ -1370,7 +1358,7 @@ describe('CodingJobService', () => {
   it('counts task deltas when retained cases are reassigned to another coder', async () => {
     jest
       .spyOn(
-        service as unknown as { buildDistributionPlan: jest.Mock },
+        fixture.distribution as unknown as { buildDistributionPlan: jest.Mock },
         'buildDistributionPlan'
       )
       .mockResolvedValue({
@@ -1445,7 +1433,7 @@ describe('CodingJobService', () => {
   it('blocks job definition refresh when any coding work exists, including excluded units', async () => {
     jest
       .spyOn(
-        service as unknown as { buildDistributionPlan: jest.Mock },
+        fixture.distribution as unknown as { buildDistributionPlan: jest.Mock },
         'buildDistributionPlan'
       )
       .mockResolvedValue({
@@ -1468,7 +1456,7 @@ describe('CodingJobService', () => {
         coderWeights: {}
       });
     const applyExclusionsSpy = jest.spyOn(
-      service as unknown as {
+      fixture.query as unknown as {
         applyCodingJobUnitExclusions: (...args: unknown[]) => Promise<void>;
       },
       'applyCodingJobUnitExclusions'
@@ -1537,7 +1525,7 @@ describe('CodingJobService', () => {
     );
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           assertApprovedJobDefinitionCanBeUsed: (
             ...args: unknown[]
           ) => Promise<number>;
@@ -1550,7 +1538,7 @@ describe('CodingJobService', () => {
       });
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           lockCodingJobUnitsForDefinition: (
             ...args: unknown[]
           ) => Promise<void>;
@@ -1562,7 +1550,7 @@ describe('CodingJobService', () => {
       });
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           getJobDefinitionExistingTaskRows: (...args: unknown[]) => Promise<[]>;
         },
         'getJobDefinitionExistingTaskRows'
@@ -1574,7 +1562,7 @@ describe('CodingJobService', () => {
       });
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           getJobDefinitionJobCounts: (
             ...args: unknown[]
           ) => Promise<{ existingJobsCount: number; staleJobsCount: number }>;
@@ -1588,7 +1576,7 @@ describe('CodingJobService', () => {
       });
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           jobDefinitionHasAnyCodingWork: (
             ...args: unknown[]
           ) => Promise<boolean>;
@@ -1602,7 +1590,7 @@ describe('CodingJobService', () => {
       });
     const buildPlanSpy = jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           buildDistributionPlan: (...args: unknown[]) => Promise<typeof plan>;
         },
         'buildDistributionPlan'
@@ -1614,7 +1602,7 @@ describe('CodingJobService', () => {
       });
     const deleteSpy = jest
       .spyOn(
-        service as unknown as {
+        fixture.mutation as unknown as {
           deleteCodingJobsByDefinitionInManager: (
             ...args: unknown[]
           ) => Promise<number>;
@@ -1628,7 +1616,7 @@ describe('CodingJobService', () => {
       });
     const createSpy = jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           createDistributedCodingJobsFromPlanInManager: (
             ...args: unknown[]
           ) => Promise<[]>;
@@ -1699,7 +1687,7 @@ describe('CodingJobService', () => {
     );
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           assertApprovedJobDefinitionCanBeUsed: (
             ...args: unknown[]
           ) => Promise<number>;
@@ -1709,7 +1697,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue(9);
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           lockCodingJobUnitsForDefinition: (
             ...args: unknown[]
           ) => Promise<void>;
@@ -1719,7 +1707,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue();
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           getJobDefinitionExistingTaskRows: (...args: unknown[]) => Promise<[]>;
         },
         'getJobDefinitionExistingTaskRows'
@@ -1727,7 +1715,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue([]);
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           getJobDefinitionJobCounts: (
             ...args: unknown[]
           ) => Promise<{ existingJobsCount: number; staleJobsCount: number }>;
@@ -1737,7 +1725,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue({ existingJobsCount: 1, staleJobsCount: 1 });
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           jobDefinitionHasAnyCodingWork: (
             ...args: unknown[]
           ) => Promise<boolean>;
@@ -1747,7 +1735,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue(true);
     jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           buildDistributionPlan: (...args: unknown[]) => Promise<typeof plan>;
         },
         'buildDistributionPlan'
@@ -1755,7 +1743,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue(plan);
     const deleteSpy = jest
       .spyOn(
-        service as unknown as {
+        fixture.mutation as unknown as {
           deleteCodingJobsByDefinitionInManager: (
             ...args: unknown[]
           ) => Promise<number>;
@@ -1765,7 +1753,7 @@ describe('CodingJobService', () => {
       .mockResolvedValue(1);
     const createSpy = jest
       .spyOn(
-        service as unknown as {
+        fixture.distribution as unknown as {
           createDistributedCodingJobsFromPlanInManager: (
             ...args: unknown[]
           ) => Promise<[]>;
@@ -2173,7 +2161,7 @@ describe('CodingJobService', () => {
 
   it.each(['review', 'results_applied'])('does not restart a protected %s job', async status => {
     codingJobRepository.findOne.mockResolvedValue({ id: 1, workspace_id: 3, status });
-    const progress = jest.spyOn(service, 'getCodingJobProgress');
+    const progress = jest.spyOn(fixture.query, 'getCodingJobProgress');
     await expect(service.restartCodingJobWithOpenUnits(1, 3)).rejects.toBeInstanceOf(BadRequestException);
     expect(progress).not.toHaveBeenCalled();
     expect(codingJobRepository.save).not.toHaveBeenCalled();
@@ -2184,14 +2172,14 @@ describe('CodingJobService', () => {
 
   it('does not restart a job without open units', async () => {
     codingJobRepository.findOne.mockResolvedValue({ id: 1, workspace_id: 3, status: 'active' });
-    jest.spyOn(service, 'getCodingJobProgress').mockResolvedValue({ total: 1, coded: 1, open: 0 } as never);
+    jest.spyOn(fixture.query, 'getCodingJobProgress').mockResolvedValue({ total: 1, coded: 1, open: 0 } as never);
     await expect(service.restartCodingJobWithOpenUnits(1, 3)).rejects.toThrow('without open units');
     expect(codingJobRepository.save).not.toHaveBeenCalled();
   });
 
   it('restarts an active job with open units using the same transaction', async () => {
     codingJobRepository.findOne.mockResolvedValue({ id: 1, workspace_id: 3, status: 'active' });
-    const progress = jest.spyOn(service, 'getCodingJobProgress')
+    const progress = jest.spyOn(fixture.query, 'getCodingJobProgress')
       .mockResolvedValue({ total: 1, coded: 0, open: 1 } as never);
     await expect(service.restartCodingJobWithOpenUnits(1, 3)).resolves.toMatchObject({ status: 'open' });
     expect(progress).toHaveBeenCalledWith(1, expect.any(Object));
@@ -2544,7 +2532,7 @@ describe('CodingJobService', () => {
     codingJobUnitRepository.createQueryBuilder.mockReturnValue(qb);
 
     const result = await (
-      service as unknown as {
+      fixture.responses as unknown as {
         getAssignedResponseIdsForVariables: (
           workspaceId: number,
           variables: Array<{ unitName: string; variableId: string }>
@@ -2811,7 +2799,7 @@ describe('CodingJobService', () => {
 
   it('counts DERIVE_ERROR distribution cases only for variables with job-definition opt-in', () => {
     const calculateFromContext = (
-      service as unknown as {
+      fixture.distribution as unknown as {
         calculateDistributionVariableUsageByStatusFromContext: (
           workspaceId: number,
           request: {
@@ -2825,7 +2813,7 @@ describe('CodingJobService', () => {
           context: unknown
         ) => Map<string, { regular: number; deriveError: number; total: number }>;
       }
-    ).calculateDistributionVariableUsageByStatusFromContext.bind(service);
+    ).calculateDistributionVariableUsageByStatusFromContext.bind(fixture.distribution);
     const context = {
       matchingFlags: [ResponseMatchingFlag.NO_AGGREGATION],
       aggregationThreshold: null,
@@ -2910,7 +2898,7 @@ describe('CodingJobService', () => {
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     mockCodingScheme();
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3396,7 +3384,7 @@ describe('CodingJobService', () => {
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     mockCodingScheme();
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3435,7 +3423,7 @@ describe('CodingJobService', () => {
     codingJobRepository.findOne.mockResolvedValue(job);
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3601,7 +3589,7 @@ describe('CodingJobService', () => {
     codingJobRepository.findOne.mockResolvedValue(job);
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3813,7 +3801,7 @@ describe('CodingJobService', () => {
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     mockCodingScheme({ codeId: 7, score: 2, manualInstruction });
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3858,7 +3846,7 @@ describe('CodingJobService', () => {
       score: 3
     });
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3905,7 +3893,7 @@ describe('CodingJobService', () => {
       score: 5
     });
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -3985,7 +3973,7 @@ describe('CodingJobService', () => {
         }
       ]);
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -4025,7 +4013,7 @@ describe('CodingJobService', () => {
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     mockCodingScheme();
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -4211,7 +4199,7 @@ describe('CodingJobService', () => {
     codingJobUnitRepository.findOne.mockResolvedValue(unit);
     mockCodingScheme();
     (
-      service as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
+      fixture.progress as unknown as { checkAndUpdateCodingJobCompletion: jest.Mock }
     ).checkAndUpdateCodingJobCompletion = jest.fn();
 
     await service.saveCodingProgress(1, {
@@ -5082,7 +5070,7 @@ describe('CodingJobService', () => {
       { id: 2, workspace_id: 3 }
     ]);
     const bulkProgressSpy = jest
-      .spyOn(service, 'getCodingProgress')
+      .spyOn(fixture.replay, 'getCodingProgress')
       .mockResolvedValueOnce({ a: { id: 1 } } as never)
       .mockResolvedValueOnce({ b: { id: 2 } } as never);
 
@@ -5143,7 +5131,7 @@ describe('CodingJobService', () => {
     );
     mockCodingScheme();
     const extractCodingSchemeRefSpy = jest.spyOn(
-      service as unknown as {
+      fixture.scheme as unknown as {
         extractCodingSchemeRef: (
           unitFile: { file_id: string; data: unknown }
         ) => string | null;
@@ -5297,7 +5285,7 @@ describe('CodingJobService', () => {
 
   it('prefers a prepared response result over an open bundle job unit', () => {
     const resolveStatus = (
-      service as unknown as {
+      fixture.replay as unknown as {
         getCodingJobBundleVariableStatus: (
           response: ResponseEntity,
           manualUnit: CodingJobUnit
@@ -5308,7 +5296,7 @@ describe('CodingJobService', () => {
           source: string;
         };
       }
-    ).getCodingJobBundleVariableStatus.bind(service);
+    ).getCodingJobBundleVariableStatus.bind(fixture.replay);
     const response = {
       code_v1: null,
       score_v1: null,
@@ -5333,7 +5321,7 @@ describe('CodingJobService', () => {
 
   it('keeps a manual bundle decision authoritative over a response result', () => {
     const resolveStatus = (
-      service as unknown as {
+      fixture.replay as unknown as {
         getCodingJobBundleVariableStatus: (
           response: ResponseEntity,
           manualUnit: CodingJobUnit
@@ -5344,7 +5332,7 @@ describe('CodingJobService', () => {
           source: string;
         };
       }
-    ).getCodingJobBundleVariableStatus.bind(service);
+    ).getCodingJobBundleVariableStatus.bind(fixture.replay);
     const response = {
       code_v1: null,
       score_v1: null,
@@ -5369,7 +5357,7 @@ describe('CodingJobService', () => {
 
   it('builds response targets only from the bundle assigned to each case', () => {
     const buildTargets = (
-      service as unknown as {
+      fixture.replay as unknown as {
         getCodingJobBundleTargets: (
           units: CodingJobUnit[],
           variableBundles: Map<number, VariableBundle>
@@ -5382,7 +5370,7 @@ describe('CodingJobService', () => {
           variable_id: string;
         }>;
       }
-    ).getCodingJobBundleTargets.bind(service);
+    ).getCodingJobBundleTargets.bind(fixture.replay);
     const firstCase = {
       person_login: 'login-a',
       person_code: 'code-a',

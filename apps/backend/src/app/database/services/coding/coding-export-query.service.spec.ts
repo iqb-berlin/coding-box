@@ -1,9 +1,7 @@
 import { Repository } from 'typeorm';
-import { createCodingExportFixture } from './coding-export-test.factory';
+import { createMock } from '@golevelup/ts-jest';
+import { CodingExportQueryService } from './coding-export-query.service';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
-import { ResponseEntity } from '../../entities/response.entity';
-import { CodingJob } from '../../entities/coding-job.entity';
-import { CodingJobVariable } from '../../entities/coding-job-variable.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { CoderTrainingDiscussionResult } from '../../entities/coder-training-discussion-result.entity';
 import User from '../../entities/user.entity';
@@ -17,10 +15,22 @@ jest.mock('../workspace/workspace-core.service', () => ({
   WorkspaceCoreService: function MockWorkspaceCoreService() {}
 }));
 
-function createQueryService() {
-  return createCodingExportFixture(
-    {} as Repository<ResponseEntity>, {} as Repository<CodingJob>, {} as Repository<CodingJobVariable>, {} as Repository<CodingJobUnit>, {} as Repository<CoderTrainingDiscussionResult>, {} as Repository<User>, {} as CodingListService, {} as WorkspaceExclusionService
-  ).query;
+function createQueryService(deps: {
+  codingJobUnitRepository?: Pick<Repository<CodingJobUnit>, 'createQueryBuilder'>;
+  discussionResultRepository?: Pick<Repository<CoderTrainingDiscussionResult>, 'find'>;
+  userRepository?: Pick<Repository<User>, 'findBy'>;
+  codingListService?: Pick<CodingListService, 'getCodingListVariables'>;
+  workspaceExclusionService?: Pick<WorkspaceExclusionService, 'resolveExclusionsForQueries'>;
+} = {}) {
+  return new CodingExportQueryService(
+    createMock(),
+    createMock<Repository<CodingJobUnit>>(deps.codingJobUnitRepository),
+    createMock<Repository<CoderTrainingDiscussionResult>>(deps.discussionResultRepository),
+    createMock<Repository<User>>(deps.userRepository),
+    createMock<CodingListService>(deps.codingListService),
+    createMock<WorkspaceExclusionService>(deps.workspaceExclusionService),
+    createMock()
+  );
 }
 
 describe('CodingExportQueryService', () => {
@@ -47,15 +57,7 @@ describe('CodingExportQueryService', () => {
         testletIgnoredUnits: []
       })
     };
-    const { query } = createCodingExportFixture({} as Repository<ResponseEntity>,
-      {} as Repository<CodingJob>,
-      {} as Repository<CodingJobVariable>,
-      codingJobUnitRepository as unknown as Repository<CodingJobUnit>,
-      {} as Repository<CoderTrainingDiscussionResult>,
-      {} as Repository<User>,
-      codingListService as unknown as CodingListService,
-      workspaceExclusionService as unknown as WorkspaceExclusionService
-    );
+    const query = createQueryService({ codingJobUnitRepository, codingListService, workspaceExclusionService });
 
     const references = await query.getManualCodingVariableSet(13);
 
@@ -96,15 +98,7 @@ describe('CodingExportQueryService', () => {
         testletIgnoredUnits: []
       })
     };
-    const { query } = createCodingExportFixture({} as Repository<ResponseEntity>,
-      {} as Repository<CodingJob>,
-      {} as Repository<CodingJobVariable>,
-      codingJobUnitRepository as unknown as Repository<CodingJobUnit>,
-      {} as Repository<CoderTrainingDiscussionResult>,
-      {} as Repository<User>,
-      codingListService as unknown as CodingListService,
-      workspaceExclusionService as unknown as WorkspaceExclusionService
-    );
+    const query = createQueryService({ codingJobUnitRepository, codingListService, workspaceExclusionService });
 
     const references = await query.getManualCodingVariableSet(13, undefined, [21]);
 
@@ -259,15 +253,7 @@ describe('CodingExportQueryService', () => {
       findBy: jest.fn().mockResolvedValue([])
     };
 
-    const { query } = createCodingExportFixture({} as Repository<ResponseEntity>,
-      {} as Repository<CodingJob>,
-      {} as Repository<CodingJobVariable>,
-      {} as Repository<CodingJobUnit>,
-      discussionResultRepository as unknown as Repository<CoderTrainingDiscussionResult>,
-      userRepository as unknown as Repository<User>,
-      {} as CodingListService,
-      {} as WorkspaceExclusionService
-    );
+    const query = createQueryService({ discussionResultRepository, userRepository });
 
     const discussionResults = await query.getTrainingDiscussionResultsMap(7, [5], [100]);
 
