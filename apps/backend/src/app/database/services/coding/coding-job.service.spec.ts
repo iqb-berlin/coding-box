@@ -245,6 +245,9 @@ describe('CodingJobService', () => {
       })
     });
     const workspaceExclusionService = {
+      resolveForWorkspaces: jest.fn(async (ids: number[]) => new Map(ids.map(id => [id, {
+        globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: []
+      }]))),
       resolveExclusionsForQueries: jest.fn().mockResolvedValue({
         globalIgnoredUnits: [],
         ignoredBooklets: [],
@@ -1069,19 +1072,21 @@ describe('CodingJobService', () => {
   });
 
   it('paginates personal jobs in workspace order with totals across pages and no review units', async () => {
+    const transaction = jest.fn((_isolation, callback) => connection.transaction(callback));
+    Object.assign(codingJobRepository, { manager: { transaction } });
     const active = { id: 11, workspace_id: 3, status: 'pending' };
     const review = { id: 12, workspace_id: 4, status: 'review' };
     const complete = { id: 13, workspace_id: 3, status: 'completed' };
-    codingJobRepository.find.mockResolvedValueOnce([{ workspace_id: 3 }])
+    codingJobRepository.find.mockResolvedValueOnce([{ workspace_id: 3 }, { workspace_id: 4 }, { workspace_id: 3 }])
       .mockResolvedValueOnce([active, complete, review]).mockResolvedValueOnce([active]);
     codingJobCoderRepository.find.mockResolvedValueOnce([{ coding_job_id: 11, user_id: 5 }]);
     codingJobVariableRepository.find.mockResolvedValueOnce([]);
     codingJobVariableBundleRepository.find.mockResolvedValueOnce([]);
     codingJobUnitRepository.createQueryBuilder
       .mockReturnValueOnce(createQueryBuilder([
-        { jobId: 11, total: 4, coded: 1 }, { jobId: 13, total: 2, coded: 2 }
-      ]))
-      .mockReturnValueOnce(createQueryBuilder([{ jobId: 12, total: 7, coded: 7 }]));
+        { jobId: 11, total: 4, coded: 1 }, { jobId: 13, total: 2, coded: 2 },
+        { jobId: 12, total: 7, coded: 7 }
+      ]));
 
     const result = await service.getPersonalCodingJobs([4, 3, 5], 5, 2, 1, { jobName: ' Sample ' });
 
@@ -1094,8 +1099,10 @@ describe('CodingJobService', () => {
         codedUnits: 3, totalUnits: 6, completedJobs: 2, incompleteJobs: 1
       }
     });
-    expect(codingFreshnessService.reconcileAppliedManualCodingJobs).toHaveBeenCalledWith(3, 'RESET', 'current');
-    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(2);
+    expect(transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
+    expect(codingFreshnessService.reconcileAppliedManualCodingJobs).toHaveBeenCalledTimes(1);
+    expect(codingFreshnessService.reconcileAppliedManualCodingJobs).toHaveBeenCalledWith([3, 4], 'RESET', 'current');
+    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(1);
     expect(codingJobRepository.find.mock.calls[2][0].where[0]).toMatchObject({
       codingJobCoders: { user_id: 5 },
       name: { value: '%Sample%' },

@@ -183,7 +183,10 @@ export class CodingJobReplayService {
     }
     return Array.from(groups, ([id, units]) => {
       const mode = id === null ? globalMode : modes.get(id) || globalMode;
-      return { units, compare: mode === 'alternating' ? sortUnitsAlternating : sortUnitsContinuous };
+      const compareCases = mode === 'alternating' ? sortUnitsAlternating : sortUnitsContinuous;
+      // Start and navigation read the same cases in potentially different database orders.
+      const compare = (a: CodingJobUnit, b: CodingJobUnit) => compareCases(a, b) || a.id - b.id;
+      return { units, compare };
     });
   }
 
@@ -197,6 +200,7 @@ export class CodingJobReplayService {
       this.codingJobUnitRepository.find({
         where: { coding_job_id: job.id, ...(onlyOpen ? { is_open: true } : {}) },
         select: {
+          id: true,
           response_id: true,
           unit_name: true,
           unit_alias: true,
@@ -256,6 +260,7 @@ export class CodingJobReplayService {
     const codingJobUnits = await this.codingJobUnitRepository.find({
       where: { coding_job_id: codingJobId },
       select: {
+        id: true,
         response_id: true,
         unit_name: true,
         unit_alias: true,

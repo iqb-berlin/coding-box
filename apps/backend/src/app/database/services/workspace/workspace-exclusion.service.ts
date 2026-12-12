@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import * as cheerio from 'cheerio';
 import { AdminWorkspaceNotFoundException } from '../../../exceptions/admin-workspace-not-found.exception';
 import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/workspace-settings-dto';
@@ -109,6 +109,56 @@ export class WorkspaceExclusionService {
 
     const exclusions = await this.getExclusions(workspaceId, manager);
 
+    let bookletFiles: FileUpload[] = [];
+    if (exclusions.ignoredTestlets?.length) {
+      const repository = manager?.getRepository(FileUpload) ||
+        this.fileUploadRepository;
+      bookletFiles = await repository.find({
+        where: {
+          workspace_id: workspaceId,
+          file_type: 'Booklet'
+        }
+      });
+    }
+    const result = this.resolveSettings(workspaceId, exclusions, bookletFiles);
+    if (!manager) {
+      await this.cacheService.set(cacheKey, result, 3600); // Cache for 1 hour
+    }
+    return result;
+  }
+
+  /** Read the settings and relevant booklet XML from the same snapshot as the job list. */
+  async resolveForWorkspaces(workspaceIds: number[], manager: EntityManager): Promise<Map<number, ResolvedWorkspaceExclusions>> {
+    if (!workspaceIds.length) return new Map();
+    const workspaces = await manager.getRepository(Workspace).find({
+      select: { id: true, settings: true },
+      where: { id: In(workspaceIds) }
+    });
+    const settings = new Map(workspaces.map(ws => [ws.id, (ws.settings ?? {}) as WorkspaceSettingsDto]));
+    const targets = Array.from(settings, ([id, value]) => ({
+      id, booklets: (value.ignoredTestlets ?? []).map(t => normalizeExclusionBookletId(t.bookletId))
+    })).filter(target => target.booklets.length);
+    const files = new Map<number, FileUpload[]>();
+    if (targets.length) {
+      const booklets = await manager.getRepository(FileUpload).createQueryBuilder('file')
+        .select(['file.workspace_id', 'file.file_id', 'file.data'])
+        .where('file.file_type = :type', { type: 'Booklet' })
+        .andWhere('file.workspace_id = ANY(:workspaces)', { workspaces: targets.map(t => t.id) })
+        .andWhere('UPPER(TRIM(file.file_id)) = ANY(:booklets)', { booklets: targets.flatMap(t => t.booklets) })
+        .getMany();
+      for (const file of booklets) {
+        if (!files.has(file.workspace_id)) files.set(file.workspace_id, []);
+        files.get(file.workspace_id)!.push(file);
+      }
+    }
+    return new Map(workspaceIds.map(id => [id, this.resolveSettings(id, settings.get(id) ?? {}, files.get(id) ?? [])]));
+  }
+
+  private resolveSettings(
+    workspaceId: number,
+    exclusions: WorkspaceSettingsDto,
+    bookletFiles: FileUpload[]
+  ): ResolvedWorkspaceExclusions {
     const globalIgnoredUnits = (exclusions.ignoredUnits || []).map(normalizeExclusionUnitId);
     const ignoredBooklets = (exclusions.ignoredBooklets || []).map(normalizeExclusionBookletId);
     const testletIgnoredUnits: { bookletId: string; unitId: string }[] = [];
@@ -117,15 +167,6 @@ export class WorkspaceExclusionService {
     if (exclusions.ignoredTestlets && exclusions.ignoredTestlets.length > 0) {
       // Find the unique booklets we need to parse.
       const bookletsToParse = Array.from(new Set(exclusions.ignoredTestlets.map(t => normalizeExclusionBookletId(t.bookletId))));
-
-      const repository = manager?.getRepository(FileUpload) ||
-        this.fileUploadRepository;
-      const bookletFiles = await repository.find({
-        where: {
-          workspace_id: workspaceId,
-          file_type: 'Booklet'
-        }
-      });
 
       for (const bookletFile of bookletFiles) {
         const fileId = normalizeExclusionBookletId(bookletFile.file_id);
@@ -162,10 +203,6 @@ export class WorkspaceExclusionService {
       }
     }
 
-    const result = { globalIgnoredUnits, ignoredBooklets, testletIgnoredUnits };
-    if (!manager) {
-      await this.cacheService.set(cacheKey, result, 3600); // Cache for 1 hour
-    }
-    return result;
+    return { globalIgnoredUnits, ignoredBooklets, testletIgnoredUnits };
   }
 }

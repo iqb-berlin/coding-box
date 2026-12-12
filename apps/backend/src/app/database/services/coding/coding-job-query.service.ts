@@ -9,6 +9,7 @@ import {
 import {
   JobProgress, mapJobDetails, normalizeJobNameFilter, personalJobSummary
 } from './coding-job-list.util';
+import { loadJobProgress } from './coding-job-list-progress';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
 import { CodingJobVariable } from '../../entities/coding-job-variable.entity';
@@ -418,55 +419,10 @@ export class CodingJobQueryService {
     jobIds: number[],
     workspaceId: number
   ): Promise<Map<number, JobProgress>> {
-    const progressByJobId = new Map<number, JobProgress>();
-    jobIds.forEach(jobId => progressByJobId.set(jobId, {
-      progress: 0,
-      coded: 0,
-      total: 0,
-      open: 0
-    })
-    );
-
-    if (jobIds.length === 0) {
-      return progressByJobId;
-    }
-
-    const progressQuery = this.codingJobUnitRepository
-      .createQueryBuilder('cju')
-      .select('cju.coding_job_id', 'jobId')
-      .addSelect('COUNT(*)', 'total')
-      .addSelect('COUNT(*) FILTER (WHERE cju.code IS NOT NULL)', 'coded')
-      .addSelect('COUNT(*) FILTER (WHERE cju.is_open = true)', 'open')
-      .where('cju.coding_job_id IN (:...jobIds)', { jobIds })
-      .groupBy('cju.coding_job_id');
-    await this.applyCodingJobUnitExclusions(
-      progressQuery,
-      workspaceId,
-      'codingJobsProgress'
-    );
-
-    const progressRows = await progressQuery.getRawMany<{
-      jobId: string | number;
-      total: string | number;
-      coded: string | number;
-      open: string | number;
-    }>();
-
-    progressRows.forEach(row => {
-      const jobId = Number(row.jobId);
-      const total = Number(row.total || 0);
-      const coded = Number(row.coded || 0);
-      const open = Number(row.open || 0);
-      progressByJobId.set(jobId, {
-        progress:
-          total > 0 ? Math.round((Math.min(total, coded) / total) * 100) : 0,
-        coded,
-        total,
-        open
-      });
-    });
-
-    return progressByJobId;
+    if (!jobIds.length) return new Map();
+    const query = this.codingJobUnitRepository.createQueryBuilder('cju');
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    return loadJobProgress(query, [{ jobIds, exclusions }]);
   }
 
   private async getAssignedCodingJobIds(
@@ -983,7 +939,8 @@ export class CodingJobQueryService {
   private async loadJobDetails(
     jobs: CodingJob[],
     progress: Map<number, JobProgress> | Promise<Map<number, JobProgress>>,
-    issueWorkspaceId?: number
+    issueWorkspaceId?: number,
+    manager?: EntityManager
   ) {
     const jobIds = jobs.map(job => job.id);
 
@@ -995,13 +952,13 @@ export class CodingJobQueryService {
       progressByJobId,
       issueSummaryByJobId
     ] = await Promise.all([
-      this.codingJobCoderRepository.find({
+      (manager?.getRepository(CodingJobCoder) ?? this.codingJobCoderRepository).find({
         where: { coding_job_id: In(jobIds) }
       }),
-      this.codingJobVariableRepository.find({
+      (manager?.getRepository(CodingJobVariable) ?? this.codingJobVariableRepository).find({
         where: { coding_job_id: In(jobIds) }
       }),
-      this.codingJobVariableBundleRepository.find({
+      (manager?.getRepository(CodingJobVariableBundle) ?? this.codingJobVariableBundleRepository).find({
         where: { coding_job_id: In(jobIds) },
         relations: { variable_bundle: true }
       }),
@@ -1030,9 +987,9 @@ export class CodingJobQueryService {
       select: { workspace_id: true, id: true },
       where: withoutCodingIssueReviewJobWhere({ ...where, status: 'results_applied', training_id: IsNull() })
     });
-    const appliedWorkspaces = new Set(applied.map(job => job.workspace_id));
-    for (const id of appliedWorkspaces) {
-      await this.codingFreshnessService?.reconcileAppliedManualCodingJobs(id, 'RESET', 'current');
+    const appliedWorkspaces = [...new Set(applied.map(job => job.workspace_id))];
+    if (appliedWorkspaces.length) {
+      await this.codingFreshnessService?.reconcileAppliedManualCodingJobs(appliedWorkspaces, 'RESET', 'current');
     }
 
     const name = normalizeJobNameFilter(filters.jobName);
@@ -1041,48 +998,47 @@ export class CodingJobQueryService {
       ...(filters.status ? { status: filters.status } : {}),
       ...(name ? { name: ILike(`%${name}%`) } : {})
     });
-    const index = await this.codingJobRepository.find({
-      select: { workspace_id: true, id: true, status: true },
-      where: filtered,
-      order: { created_at: 'DESC', id: 'DESC' }
-    });
-    const grouped = new Map<number, CodingJob[]>();
-    for (const job of index) {
-      if (!grouped.has(job.workspace_id)) grouped.set(job.workspace_id, []);
-      grouped.get(job.workspace_id)!.push(job);
-    }
 
-    const ordered = workspaceIds.flatMap(id => grouped.get(id) ?? []);
-    const offset = (page - 1) * limit;
-    const ids = ordered.slice(offset, offset + limit).map(job => job.id);
-    const progress = await this.getPersonalJobProgress(grouped);
-    const pageJobs = ids.length ? await this.codingJobRepository.find({
-      where: filtered.map(condition => ({ ...condition, id: In(ids) })),
-      relations: { training: true }
-    }) : [];
-    const byId = new Map(pageJobs.map(job => [job.id, job]));
-    const jobs = ids.flatMap(id => byId.get(id) ?? []);
-    return {
-      data: await this.loadJobDetails(jobs, progress),
-      total: ordered.length,
-      page,
-      limit,
-      summary: personalJobSummary(ordered, progress)
-    };
+    // Finish reconciliation before taking the snapshot. All subsequent reads use this manager.
+    return this.codingJobRepository.manager.transaction('REPEATABLE READ', async manager => {
+      const repository = manager.getRepository(CodingJob);
+      const index = await repository.find({
+        select: { workspace_id: true, id: true, status: true },
+        where: filtered,
+        order: { created_at: 'DESC', id: 'DESC' }
+      });
+      const grouped = new Map<number, CodingJob[]>();
+      for (const job of index) {
+        if (!grouped.has(job.workspace_id)) grouped.set(job.workspace_id, []);
+        grouped.get(job.workspace_id)!.push(job);
+      }
+
+      const ordered = workspaceIds.flatMap(id => grouped.get(id) ?? []);
+      const offset = (page - 1) * limit;
+      const ids = ordered.slice(offset, offset + limit).map(job => job.id);
+      const progress = await this.getPersonalJobProgress(grouped, manager);
+      const pageJobs = ids.length ? await repository.find({
+        where: filtered.map(condition => ({ ...condition, id: In(ids) })),
+        relations: { training: true }
+      }) : [];
+      const byId = new Map(pageJobs.map(job => [job.id, job]));
+      const jobs = ids.flatMap(id => byId.get(id) ?? []);
+      return {
+        data: await this.loadJobDetails(jobs, progress, undefined, manager),
+        total: ordered.length,
+        page,
+        limit,
+        summary: personalJobSummary(ordered, progress)
+      };
+    });
   }
 
-  private async getPersonalJobProgress(grouped: Map<number, CodingJob[]>) {
-    const progress = new Map<number, JobProgress>();
-    // Exclusions belong to one workspace. Skip empty workspaces and bound
-    // concurrent aggregates independently of the size of the selection.
-    const groups = Array.from(grouped);
-    for (let i = 0; i < groups.length; i += 4) {
-      await Promise.all(groups.slice(i, i + 4).map(async ([id, jobs]) => {
-        const counts = await this.getCodingJobProgressByJobIds(jobs.map(job => job.id), id);
-        counts.forEach((value, key) => progress.set(key, value));
-      }));
-    }
-    return progress;
+  private async getPersonalJobProgress(grouped: Map<number, CodingJob[]>, manager: EntityManager) {
+    const exclusions = await this.workspaceExclusionService.resolveForWorkspaces([...grouped.keys()], manager);
+    const scopes = Array.from(grouped, ([id, jobs]) => ({
+      jobIds: jobs.map(job => job.id), exclusions: exclusions.get(id)!
+    }));
+    return loadJobProgress(manager.getRepository(CodingJobUnit).createQueryBuilder('cju'), scopes);
   }
 
   async getCodingJob(
