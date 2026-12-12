@@ -5,9 +5,9 @@ import {
   EntityManager,
   IsNull,
   QueryRunner,
-  Repository,
-  SelectQueryBuilder
+  Repository
 } from 'typeorm';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { JournalService } from '../shared/journal.service';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -33,10 +33,18 @@ import { CodingValidationService } from './coding-validation.service';
 import { MissingsProfilesService } from './missings-profiles.service';
 import { getNonCodingIssueReviewJobSqlCondition } from './coding-job-type.util';
 import { EmptyResponseSelectionService } from './empty-response-selection.service';
-import {
-  applyResolvedExclusionsToQuery,
-  WorkspaceExclusionService
-} from '../workspace/workspace-exclusion.service';
+import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
+import { loadAggregationCandidates, loadAggregationSources } from './coding-result-aggregation';
+import type { CodingJob } from '../../entities/coding-job.entity';
+import type { SaveCodingProgressDto } from '../../../admin/coding-job/dto/save-coding-progress.dto';
+
+interface CodingResultPlan {
+  directResponseIds: number[];
+  responsesToUpdate: PendingResponseUpdate[];
+  skippedReviewCount: number;
+  skippedAlreadyCodedCount: number;
+  overwrittenExistingCount: number;
+}
 
 export interface ApplyCodingResultsOptions {
   overwriteExisting?: boolean;
@@ -67,38 +75,11 @@ interface PendingResponseUpdate {
   protectExistingV2?: boolean;
 }
 
-export const buildAggregationUnitNameQuery = (
-  responseRepository: Repository<ResponseEntity>,
-  workspaceId: number,
-  codedVariableIds: string[]
-): SelectQueryBuilder<ResponseEntity> => responseRepository
-  .createQueryBuilder('response')
-  .distinct(true)
-  .select('unit.name', 'unitName')
-  .addSelect('response.variableid', 'variableId')
-  .leftJoin('response.unit', 'unit')
-  .leftJoin('unit.booklet', 'booklet')
-  .leftJoin('booklet.bookletinfo', 'bookletinfo')
-  .leftJoin('booklet.person', 'person')
-  .where('person.workspace_id = :workspaceId', { workspaceId })
-  .andWhere('person.consider = :consider', { consider: true })
-  .andWhere('response.status_v1 IN (:...statuses)', {
-    statuses: [
-      statusStringToNumber('CODING_INCOMPLETE'),
-      statusStringToNumber('INTENDED_INCOMPLETE')
-    ]
-  })
-  .andWhere('response.variableid IN (:...codedVariableIds)', {
-    codedVariableIds
-  });
+export { buildAggregationUnitNameQuery } from './coding-result-aggregation';
 
 @Injectable()
 export class CodingResultsService {
   private readonly logger = new Logger(CodingResultsService.name);
-  private readonly manualMissingIdsByIssueOptionId = new Map<number, string>([
-    [-3, 'mir'],
-    [-4, 'mci']
-  ]);
 
   constructor(
     @InjectRepository(ResponseEntity)
@@ -163,384 +144,290 @@ export class CodingResultsService {
       };
     }
 
-    const responsesToUpdate: PendingResponseUpdate[] = [];
-
     try {
-      const codingJobUnits = await this.codingJobService.getCodingJobUnits(codingJobId);
-      const codingProgress = await this.codingJobService.getCodingProgress(codingJobId);
-      const directResponseIds = Array.from(new Set(codingJobUnits.map(unit => unit.responseId)));
-      const existingV2StateByResponseId = await this.getExistingV2StateByResponseId(directResponseIds);
-      const resolvedIssueReviewResponseIds = new Set(
-        await this.codingJobService.getResolvedCodingIssueReviewResponseIds(codingJobId)
-      );
-      const openIssueReviewResponseIds = new Set(
-        await this.codingJobService.getOpenCodingIssueReviewResponseIds(codingJobId)
-      );
-      const getProgressKeyForUnit = (unit: typeof codingJobUnits[number]) => {
-        const testPerson = formatCodingTestPerson({
-          login: unit.personLogin,
-          code: unit.personCode,
-          group: unit.personGroup || undefined,
-          booklet: unit.bookletName
-        });
+      const plan = await this.prepareCodingResults(workspaceId, codingJobId, codingJob, overwriteExisting, completedStatus);
+      if ('success' in plan) return plan;
+      return await this.saveCodingResults(workspaceId, codingJobId, options, plan);
+    } catch (error) {
+      this.logger.error(`Error applying coding results: ${getErrorMessage(error)}`, getErrorStack(error));
+      throw new Error(`Fehler beim Anwenden der Kodierungsergebnisse: ${getErrorMessage(error)}`);
+    }
+  }
 
-        return generateCodingProgressKey(testPerson, unit.unitName, unit.variableId);
+  private async prepareCodingResults(
+    workspaceId: number, codingJobId: number, codingJob: CodingJob, overwriteExisting: boolean, completedStatus: number
+  ): Promise<CodingResultPlan | ApplyCodingResultsResult> {
+    const codingJobUnits = await this.codingJobService.getCodingJobUnits(codingJobId);
+    const codingProgress = await this.codingJobService.getCodingProgress(codingJobId);
+    const directResponseIds = Array.from(new Set(codingJobUnits.map(unit => unit.responseId)));
+    const existingV2StateByResponseId = await this.getExistingV2StateByResponseId(directResponseIds);
+    const resolvedIssueReviewResponseIds = new Set(
+      await this.codingJobService.getResolvedCodingIssueReviewResponseIds(codingJobId)
+    );
+    const openIssueReviewResponseIds = new Set(
+      await this.codingJobService.getOpenCodingIssueReviewResponseIds(codingJobId)
+    );
+    const getProgressKeyForUnit = (unit: typeof codingJobUnits[number]) => {
+      const testPerson = formatCodingTestPerson({
+        login: unit.personLogin,
+        code: unit.personCode,
+        group: unit.personGroup || undefined,
+        booklet: unit.bookletName
+      });
+
+      return generateCodingProgressKey(testPerson, unit.unitName, unit.variableId);
+    };
+    const unitRequiresIssueReview = (unit: typeof codingJobUnits[number]) => (
+      openIssueReviewResponseIds.has(unit.responseId) ||
+      this.requiresCodingIssueReview(codingProgress[getProgressKeyForUnit(unit)])
+    );
+    const reviewResponseIds = new Set(codingJobUnits
+      .filter(unitRequiresIssueReview)
+      .map(unit => unit.responseId));
+    const conflictCheckResponseIds = directResponseIds.filter(responseId => (
+      !reviewResponseIds.has(responseId) &&
+      !resolvedIssueReviewResponseIds.has(responseId)
+    ));
+
+    const doubleCodingConflicts = await this.getDoubleCodingConflicts(
+      workspaceId,
+      codingJob,
+      conflictCheckResponseIds
+    );
+    const blockingDoubleCodingConflicts = doubleCodingConflicts.filter(conflict => (
+      conflict.statusV2 !== completedStatus || overwriteExisting
+    ));
+
+    if (blockingDoubleCodingConflicts.length > 0) {
+      return {
+        success: false,
+        updatedResponsesCount: 0,
+        skippedReviewCount: 0,
+        skippedAlreadyCodedCount: 0,
+        overwrittenExistingCount: 0,
+        messageKey: 'coding-results.apply.error.double-coding-conflicts-present',
+        messageParams: { count: blockingDoubleCodingConflicts.length }
       };
-      const unitRequiresIssueReview = (unit: typeof codingJobUnits[number]) => (
-        openIssueReviewResponseIds.has(unit.responseId) ||
-        this.requiresCodingIssueReview(codingProgress[getProgressKeyForUnit(unit)])
-      );
-      const reviewResponseIds = new Set(codingJobUnits
-        .filter(unitRequiresIssueReview)
-        .map(unit => unit.responseId));
-      const conflictCheckResponseIds = directResponseIds.filter(responseId => (
-        !reviewResponseIds.has(responseId) &&
-        !resolvedIssueReviewResponseIds.has(responseId)
-      ));
+    }
 
-      const doubleCodingConflicts = await this.getDoubleCodingConflicts(
-        workspaceId,
-        codingJob,
-        conflictCheckResponseIds
-      );
-      const blockingDoubleCodingConflicts = doubleCodingConflicts.filter(conflict => (
-        conflict.statusV2 !== completedStatus || overwriteExisting
-      ));
+    const plan: CodingResultPlan = {
+      directResponseIds, responsesToUpdate: [], skippedReviewCount: 0, skippedAlreadyCodedCount: 0, overwrittenExistingCount: 0
+    };
+    for (const unit of codingJobUnits) {
+      const progressKey = getProgressKeyForUnit(unit);
+      const progress = codingProgress[progressKey];
 
-      if (blockingDoubleCodingConflicts.length > 0) {
-        return {
-          success: false,
-          updatedResponsesCount: 0,
-          skippedReviewCount: 0,
-          skippedAlreadyCodedCount: 0,
-          overwrittenExistingCount: 0,
-          messageKey: 'coding-results.apply.error.double-coding-conflicts-present',
-          messageParams: { count: blockingDoubleCodingConflicts.length }
-        };
+      if (unitRequiresIssueReview(unit)) {
+        plan.skippedReviewCount += 1;
+        continue;
       }
 
-      let skippedReviewCount = 0;
-      let skippedAlreadyCodedCount = 0;
-      let overwrittenExistingCount = 0;
-
-      for (const unit of codingJobUnits) {
-        const progressKey = getProgressKeyForUnit(unit);
-        const progress = codingProgress[progressKey];
-
-        if (unitRequiresIssueReview(unit)) {
-          skippedReviewCount += 1;
+      const existingV2State = existingV2StateByResponseId.get(unit.responseId);
+      if (this.hasExistingV2Value(existingV2State)) {
+        if (!overwriteExisting) {
+          plan.skippedAlreadyCodedCount += 1;
           continue;
         }
+        plan.overwrittenExistingCount += 1;
+      }
 
-        const existingV2State = existingV2StateByResponseId.get(unit.responseId);
-        if (this.hasExistingV2Value(existingV2State)) {
+      plan.responsesToUpdate.push(await this.prepareResponseUpdate(workspaceId, codingJob, unit.responseId, progress));
+    }
+    await this.addAggregatedResponses(workspaceId, codingJob, plan, reviewResponseIds, overwriteExisting);
+    return plan;
+  }
+
+  private async prepareResponseUpdate(
+    workspaceId: number, codingJob: CodingJob, responseId: number, progress?: SaveCodingProgressDto['selectedCode']
+  ): Promise<PendingResponseUpdate> {
+    const complete = statusStringToNumber('CODING_COMPLETE');
+    const incomplete = statusStringToNumber('CODING_INCOMPLETE');
+    if (!progress || (progress.id === undefined && progress.score === undefined)) {
+      return {
+        responseId, code_v2: null, score_v2: null, status_v2: incomplete
+      };
+    }
+    if (typeof progress.id !== 'number') {
+      return {
+        responseId, code_v2: null, score_v2: progress.score ?? null, status_v2: complete
+      };
+    }
+
+    let code: number | null = progress.id >= 0 ? progress.id : null;
+    let score = progress.score ?? null;
+    const missingId = manualMissingIdsByIssueOptionId.get(progress.id);
+    if (missingId || progress.id < 0) {
+      const missing = missingId ?
+        await this.missingsProfilesService.getMissingByIdForProfileOrDefault(workspaceId, codingJob.missings_profile_id, missingId) :
+        await this.missingsProfilesService.getMissingByCodeForProfileOrDefault(workspaceId, codingJob.missings_profile_id, progress.id);
+      code = missing.code;
+      score = missing.score;
+    }
+    return {
+      responseId, code_v2: code, score_v2: score, status_v2: code === null || code === undefined ? incomplete : complete
+    };
+  }
+
+  private async addAggregatedResponses(
+    workspaceId: number, codingJob: CodingJob, plan: CodingResultPlan, reviewResponseIds: Set<number>, overwriteExisting: boolean
+  ): Promise<void> {
+    const { responsesToUpdate } = plan;
+    const { aggregationEnabled, aggregationThreshold, responseMatchingFlags: matchingFlags } =
+      await this.codingJobService.getAggregationSettingsForCodingJob(codingJob);
+    if (!aggregationEnabled || aggregationThreshold === null || matchingFlags.includes(ResponseMatchingFlag.NO_AGGREGATION)) return;
+    const derivedVariableMap = await this.codingJobService.getDerivedVariableMapForAggregation(workspaceId);
+    // Collect the response IDs that are already being updated (avoid double-adding)
+    const alreadyUpdatedIds = new Set([
+      ...responsesToUpdate.map(r => r.responseId),
+      ...reviewResponseIds
+    ]);
+
+    // Only propagate results for CODING_COMPLETE responses with a real code
+    const completedUpdates = responsesToUpdate.filter(
+      r => r.status_v2 === statusStringToNumber('CODING_COMPLETE') && r.code_v2 !== null
+    );
+    const codedResponseIds = completedUpdates.map(r => r.responseId);
+    if (!codedResponseIds.length) return;
+    const { codedResponses, unitNamesByVariable, exclusions } = await loadAggregationSources(
+      this.responseRepository, this.workspaceExclusionService, workspaceId, codedResponseIds
+    );
+    for (const codedResponse of codedResponses) {
+      const update = completedUpdates.find(u => u.responseId === codedResponse.id);
+      if (!update) continue;
+
+      const unitName = codedResponse.unit?.name;
+      const variableId = codedResponse.variableid;
+
+      if (!unitName || !variableId) continue;
+
+      const unitNames = Array.from(
+        unitNamesByVariable.get(getAggregationVariableKey(
+          unitName,
+          variableId
+        )) || [unitName]
+      );
+
+      const candidates = await loadAggregationCandidates(this.responseRepository, workspaceId, unitNames, variableId, exclusions);
+      const groups = buildAggregationGroups(
+        candidates.map(candidate => ({
+          responseId: candidate.id,
+          unitName: candidate.unit?.name || unitName,
+          variableId: candidate.variableid,
+          value: candidate.value,
+          statusV2: candidate.status_v2,
+          codeV2: candidate.code_v2,
+          scoreV2: candidate.score_v2
+        })),
+        matchingFlags,
+        aggregationThreshold,
+        derivedVariableMap
+      );
+      const aggregationGroup = groups.find(group => (
+        group.responses.some(candidate => candidate.responseId === codedResponse.id)
+      ));
+
+      if (!aggregationGroup || aggregationGroup.responses.length < aggregationThreshold) {
+        continue;
+      }
+
+      for (const candidate of aggregationGroup.responses) {
+        if (alreadyUpdatedIds.has(candidate.responseId)) continue;
+
+        if (this.hasExistingV2Value({
+          status: candidate.statusV2 ?? null,
+          code: candidate.codeV2 ?? null,
+          score: candidate.scoreV2 ?? null
+        })) {
           if (!overwriteExisting) {
-            skippedAlreadyCodedCount += 1;
+            plan.skippedAlreadyCodedCount += 1;
+            alreadyUpdatedIds.add(candidate.responseId);
             continue;
           }
-          overwrittenExistingCount += 1;
+          plan.overwrittenExistingCount += 1;
         }
 
-        if (!progress || (progress.id === undefined && progress.score === undefined)) {
-          responsesToUpdate.push({
-            responseId: unit.responseId,
-            code_v2: null,
-            score_v2: null,
-            status_v2: statusStringToNumber('CODING_INCOMPLETE')
-          });
-        } else if (typeof progress.id === 'number') {
-          let status = statusStringToNumber('CODING_COMPLETE');
-          let code = null;
-          let score = progress.score !== undefined ? progress.score : null;
-
-          if (this.manualMissingIdsByIssueOptionId.has(progress.id)) {
-            const missingId = this.manualMissingIdsByIssueOptionId.get(progress.id) as string;
-            const missing = await this.missingsProfilesService.getMissingByIdForProfileOrDefault(
-              workspaceId,
-              codingJob.missings_profile_id,
-              missingId
-            );
-            code = missing.code;
-            score = missing.score;
-          } else if (progress.id < 0) {
-            const missing = await this.missingsProfilesService.getMissingByCodeForProfileOrDefault(
-              workspaceId,
-              codingJob.missings_profile_id,
-              progress.id
-            );
-            code = missing.code;
-            score = missing.score;
-          } else if (progress.id >= 0) {
-            code = progress.id;
-          }
-
-          if (status === statusStringToNumber('CODING_COMPLETE') && (code === null || code === undefined)) {
-            status = statusStringToNumber('CODING_INCOMPLETE');
-          }
-
-          responsesToUpdate.push({
-            responseId: unit.responseId,
-            code_v2: code,
-            score_v2: score,
-            status_v2: status
-          });
-        } else {
-          responsesToUpdate.push({
-            responseId: unit.responseId,
-            code_v2: null,
-            score_v2: progress.score !== undefined ? progress.score : null,
-            status_v2: statusStringToNumber('CODING_COMPLETE')
-          });
-        }
+        responsesToUpdate.push({
+          responseId: candidate.responseId,
+          code_v2: update.code_v2,
+          score_v2: update.score_v2,
+          status_v2: update.status_v2,
+          protectExistingV2: !overwriteExisting
+        });
+        alreadyUpdatedIds.add(candidate.responseId);
       }
+    }
+  }
 
-      this.logger.log(`Prepared ${responsesToUpdate.length} responses for update, skipped ${skippedReviewCount} requiring review`);
-      // If aggregation is active, find all uncoded responses that share the same normalized value
-      // as a successfully coded response in this job, and apply the same result to them.
-      const aggregationSettings = await this.codingJobService.getAggregationSettingsForCodingJob(codingJob);
-      const aggregationThreshold = aggregationSettings.aggregationThreshold;
-      if (aggregationSettings.aggregationEnabled && aggregationThreshold !== null) {
-        const matchingFlags = aggregationSettings.responseMatchingFlags;
-        if (matchingFlags.includes(ResponseMatchingFlag.NO_AGGREGATION)) {
-          this.logger.log('Skipping group sibling propagation because response aggregation is disabled.');
-        } else {
-          const derivedVariableMap = await this.codingJobService.getDerivedVariableMapForAggregation(workspaceId);
-          // Collect the response IDs that are already being updated (avoid double-adding)
-          const alreadyUpdatedIds = new Set([
-            ...responsesToUpdate.map(r => r.responseId),
-            ...reviewResponseIds
-          ]);
+  private async writeResponseBatches(manager: EntityManager, responsesToUpdate: PendingResponseUpdate[]) {
+    let skippedAlreadyCodedCount = 0;
+    const batchSize = 500;
+    let totalUpdated = 0;
+    const updatedResponseIds: number[] = [];
 
-          // Only propagate results for CODING_COMPLETE responses with a real code
-          const completedUpdates = responsesToUpdate.filter(
-            r => r.status_v2 === statusStringToNumber('CODING_COMPLETE') && r.code_v2 !== null
-          );
-          const codedResponseIds = completedUpdates.map(r => r.responseId);
-          if (codedResponseIds.length > 0) {
-            const codedResponses = await this.responseRepository
-              .createQueryBuilder('response')
-              .leftJoinAndSelect('response.unit', 'unit')
-              .leftJoin('unit.booklet', 'booklet')
-              .leftJoin('booklet.person', 'person')
-              .select([
-                'response.id',
-                'response.value',
-                'response.variableid',
-                'response.status_v2',
-                'unit.id',
-                'unit.name'
-              ])
-              .where('response.id IN (:...ids)', { ids: codedResponseIds })
-              .getMany();
+    for (let i = 0; i < responsesToUpdate.length; i += batchSize) {
+      const batch = responsesToUpdate.slice(i, i + batchSize);
 
-            const codedVariableIds = Array.from(new Set(
-              codedResponses
-                .map(response => response.variableid)
-                .filter((variableId): variableId is string => Boolean(variableId))
-            ));
-            const unitNamesByVariable = new Map<string, Set<string>>();
-            codedResponses.forEach(response => {
-              if (!response.unit?.name || !response.variableid) {
-                return;
-              }
-              const variableKey = getAggregationVariableKey(
-                response.unit.name,
-                response.variableid
-              );
-              const unitNames = unitNamesByVariable.get(variableKey) || new Set<string>();
-              unitNames.add(response.unit.name);
-              unitNamesByVariable.set(variableKey, unitNames);
-            });
-
-            const exclusions = await this.workspaceExclusionService
-              .resolveExclusionsForQueries(workspaceId);
-            if (codedVariableIds.length > 0) {
-              const unitNameQuery = buildAggregationUnitNameQuery(
-                this.responseRepository,
-                workspaceId,
-                codedVariableIds
-              );
-              applyResolvedExclusionsToQuery(unitNameQuery, exclusions, {
-                parameterPrefix: 'aggregationSiblingUnits'
-              });
-              const unitNameRows: Array<{
-                unitName: string;
-                variableId: string;
-              }> = await unitNameQuery.getRawMany();
-              unitNameRows.forEach(row => {
-                const variableKey = getAggregationVariableKey(
-                  row.unitName,
-                  row.variableId
-                );
-                if (!unitNamesByVariable.has(variableKey)) {
-                  return;
-                }
-                unitNamesByVariable.get(variableKey)?.add(row.unitName);
-              });
-            }
-
-            for (const codedResponse of codedResponses) {
-              const update = completedUpdates.find(u => u.responseId === codedResponse.id);
-              if (!update) continue;
-
-              const unitName = codedResponse.unit?.name;
-              const variableId = codedResponse.variableid;
-
-              if (!unitName || !variableId) continue;
-
-              const unitNames = Array.from(
-                unitNamesByVariable.get(getAggregationVariableKey(
-                  unitName,
-                  variableId
-                )) || [unitName]
-              );
-
-              // Find all sibling responses for the same workspace + unit + variable.
-              // Existing v2 codings are either reported as skipped or overwritten only when explicitly requested.
-              const candidateQuery = this.responseRepository
-                .createQueryBuilder('response')
-                .leftJoinAndSelect('response.unit', 'unit')
-                .leftJoin('unit.booklet', 'booklet')
-                .leftJoin('booklet.bookletinfo', 'bookletinfo')
-                .leftJoin('booklet.person', 'person')
-                .select([
-                  'response.id',
-                  'response.value',
-                  'response.variableid',
-                  'response.status_v2',
-                  'response.code_v2',
-                  'response.score_v2',
-                  'unit.id',
-                  'unit.name'
-                ])
-                .where('person.workspace_id = :workspaceId', { workspaceId })
-                .andWhere('person.consider = :consider', { consider: true })
-                .andWhere('response.status_v1 IN (:...statuses)', {
-                  statuses: [
-                    statusStringToNumber('CODING_INCOMPLETE'),
-                    statusStringToNumber('INTENDED_INCOMPLETE')
-                  ]
-                })
-                .andWhere('unit.name IN (:...unitNames)', { unitNames })
-                .andWhere('response.variableid = :variableId', { variableId });
-              applyResolvedExclusionsToQuery(candidateQuery, exclusions, {
-                parameterPrefix: 'aggregationSiblingCandidates'
-              });
-              const candidates = await candidateQuery.getMany();
-
-              const groups = buildAggregationGroups(
-                candidates.map(candidate => ({
-                  responseId: candidate.id,
-                  unitName: candidate.unit?.name || unitName,
-                  variableId: candidate.variableid,
-                  value: candidate.value,
-                  statusV2: candidate.status_v2,
-                  codeV2: candidate.code_v2,
-                  scoreV2: candidate.score_v2
-                })),
-                matchingFlags,
-                aggregationThreshold,
-                derivedVariableMap
-              );
-              const aggregationGroup = groups.find(group => (
-                group.responses.some(candidate => candidate.responseId === codedResponse.id)
-              ));
-
-              if (!aggregationGroup || aggregationGroup.responses.length < aggregationThreshold) {
-                continue;
-              }
-
-              for (const candidate of aggregationGroup.responses) {
-                if (candidate.responseId === codedResponse.id || alreadyUpdatedIds.has(candidate.responseId)) continue;
-
-                if (this.hasExistingV2Value({
-                  status: candidate.statusV2 ?? null,
-                  code: candidate.codeV2 ?? null,
-                  score: candidate.scoreV2 ?? null
-                })) {
-                  if (!overwriteExisting) {
-                    skippedAlreadyCodedCount += 1;
-                    alreadyUpdatedIds.add(candidate.responseId);
-                    continue;
-                  }
-                  overwrittenExistingCount += 1;
-                }
-
-                responsesToUpdate.push({
-                  responseId: candidate.responseId,
-                  code_v2: update.code_v2,
-                  score_v2: update.score_v2,
-                  status_v2: update.status_v2,
-                  protectExistingV2: !overwriteExisting
-                });
-                alreadyUpdatedIds.add(candidate.responseId);
-              }
-            }
-
-            this.logger.log(`Group sibling propagation complete. Total responses to update: ${responsesToUpdate.length}`);
+      const updateResults = await Promise.all(batch.map(async responseUpdate => ({
+        responseUpdate,
+        result: await manager.update(
+          ResponseEntity,
+          responseUpdate.protectExistingV2 ?
+            {
+              id: responseUpdate.responseId,
+              status_v2: IsNull(),
+              code_v2: IsNull(),
+              score_v2: IsNull()
+            } :
+            responseUpdate.responseId,
+          {
+            code_v2: responseUpdate.code_v2,
+            score_v2: responseUpdate.score_v2,
+            status_v2: responseUpdate.status_v2,
+            autocoder_invalidated_version: null
           }
-        }
-      }
+        )
+      })));
 
-      if (responsesToUpdate.length === 0) {
-        if (skippedReviewCount === 0) {
-          const queryRunner = this.responseRepository.manager.dataSource.createQueryRunner();
-          await queryRunner.connect();
-          await queryRunner.startTransaction('READ COMMITTED');
+      const protectedUpdatesSkipped = updateResults.filter(({ responseUpdate, result }) => (
+        responseUpdate.protectExistingV2 && result.affected === 0
+      )).length;
+      skippedAlreadyCodedCount += protectedUpdatesSkipped;
 
-          try {
-            const freshnessBlocker = await this.getFreshnessApplyBlockerInTransaction(
-              workspaceId,
-              codingJobId,
-              queryRunner.manager
-            );
-            if (freshnessBlocker) {
-              await queryRunner.rollbackTransaction();
-              return freshnessBlocker;
-            }
+      const updatedBatch = updateResults.filter(({ responseUpdate, result }) => (
+        !responseUpdate.protectExistingV2 || result.affected !== 0
+      ));
+      updatedResponseIds.push(...updatedBatch.map(({ responseUpdate }) => (
+        responseUpdate.responseId
+      )));
+      totalUpdated += updatedBatch.length;
 
-            await this.markManualFreshnessCurrent(
-              workspaceId,
-              directResponseIds,
-              codingJobId,
-              queryRunner.manager
-            );
-            await this.codingJobService.markCodingJobResultsApplied(
-              codingJobId,
-              workspaceId,
-              queryRunner.manager
-            );
-            await this.recordAppliedResults(queryRunner.manager, workspaceId, codingJobId, options, {
-              updatedResponsesCount: 0, skippedReviewCount, skippedAlreadyCodedCount, overwrittenExistingCount
-            });
-            await queryRunner.commitTransaction();
-          } catch (error) {
-            await queryRunner.rollbackTransaction();
-            this.logger.error(`Error finalizing coding results: ${getErrorMessage(error)}`, getErrorStack(error));
-            throw new Error(`Fehler beim Anwenden der Kodierungsergebnisse: ${getErrorMessage(error)}`);
-          } finally {
-            await queryRunner.release();
-          }
+      this.logger.log(`Updated batch of ${updatedBatch.length} responses (${totalUpdated}/${responsesToUpdate.length})`);
+    }
+    return { totalUpdated, updatedResponseIds, skippedAlreadyCodedCount };
+  }
 
-          await this.invalidateIncompleteVariablesCache(workspaceId);
-          await this.codingStatisticsService.invalidateCache(workspaceId);
-          await this.codingAnalysisService.invalidateCache(workspaceId);
-        }
+  private async saveCodingResults(
+    workspaceId: number, codingJobId: number, options: ApplyCodingResultsOptions, plan: CodingResultPlan
+  ): Promise<ApplyCodingResultsResult> {
+    const {
+      responsesToUpdate, directResponseIds, skippedReviewCount, overwrittenExistingCount
+    } = plan;
+    let { skippedAlreadyCodedCount } = plan;
+    const emptyResult: ApplyCodingResultsResult = {
+      success: true,
+      updatedResponsesCount: 0,
+      skippedReviewCount,
+      skippedAlreadyCodedCount,
+      overwrittenExistingCount,
+      messageKey: 'coding-results.apply.success.no-responses'
+    };
+    if (!responsesToUpdate.length && skippedReviewCount) return emptyResult;
 
-        return {
-          success: true,
-          updatedResponsesCount: 0,
-          skippedReviewCount,
-          skippedAlreadyCodedCount,
-          overwrittenExistingCount,
-          messageKey: 'coding-results.apply.success.no-responses'
-        };
-      }
-
-      const queryRunner = this.responseRepository.manager.dataSource.createQueryRunner();
-      await queryRunner.connect();
+    const queryRunner = this.responseRepository.manager.dataSource.createQueryRunner();
+    await queryRunner.connect();
+    let result: ApplyCodingResultsResult;
+    try {
       await queryRunner.startTransaction('READ COMMITTED');
-
       try {
         const freshnessBlocker = await this.getFreshnessApplyBlockerInTransaction(
           workspaceId,
@@ -552,50 +439,9 @@ export class CodingResultsService {
           return freshnessBlocker;
         }
 
-        const batchSize = 500;
-        let totalUpdated = 0;
-        const updatedResponseIds: number[] = [];
-
-        for (let i = 0; i < responsesToUpdate.length; i += batchSize) {
-          const batch = responsesToUpdate.slice(i, i + batchSize);
-
-          const updateResults = await Promise.all(batch.map(async responseUpdate => ({
-            responseUpdate,
-            result: await queryRunner.manager.update(
-              ResponseEntity,
-              responseUpdate.protectExistingV2 ?
-                {
-                  id: responseUpdate.responseId,
-                  status_v2: IsNull(),
-                  code_v2: IsNull(),
-                  score_v2: IsNull()
-                } :
-                responseUpdate.responseId,
-              {
-                code_v2: responseUpdate.code_v2,
-                score_v2: responseUpdate.score_v2,
-                status_v2: responseUpdate.status_v2,
-                autocoder_invalidated_version: null
-              }
-            )
-          })));
-
-          const protectedUpdatesSkipped = updateResults.filter(({ responseUpdate, result }) => (
-            responseUpdate.protectExistingV2 && result.affected === 0
-          )).length;
-          skippedAlreadyCodedCount += protectedUpdatesSkipped;
-
-          const updatedBatch = updateResults.filter(({ responseUpdate, result }) => (
-            !responseUpdate.protectExistingV2 || result.affected !== 0
-          ));
-          updatedResponseIds.push(...updatedBatch.map(({ responseUpdate }) => (
-            responseUpdate.responseId
-          )));
-          totalUpdated += updatedBatch.length;
-
-          this.logger.log(`Updated batch of ${updatedBatch.length} responses (${totalUpdated}/${responsesToUpdate.length})`);
-        }
-
+        const batch = await this.writeResponseBatches(queryRunner.manager, responsesToUpdate);
+        const { totalUpdated, updatedResponseIds } = batch;
+        skippedAlreadyCodedCount += batch.skippedAlreadyCodedCount;
         const freshnessResponseIds = skippedReviewCount === 0 ?
           Array.from(new Set([
             ...directResponseIds,
@@ -623,11 +469,7 @@ export class CodingResultsService {
         });
         await queryRunner.commitTransaction();
 
-        await this.invalidateIncompleteVariablesCache(workspaceId);
-        await this.codingStatisticsService.invalidateCache(workspaceId);
-        await this.codingAnalysisService.invalidateCache(workspaceId);
-
-        return {
+        result = responsesToUpdate.length ? {
           success: true,
           updatedResponsesCount: totalUpdated,
           skippedReviewCount,
@@ -640,18 +482,20 @@ export class CodingResultsService {
             skippedAlreadyCoded: skippedAlreadyCodedCount,
             overwrittenExisting: overwrittenExistingCount
           }
-        };
+        } : emptyResult;
       } catch (error) {
         await queryRunner.rollbackTransaction();
-        this.logger.error(`Error updating responses: ${getErrorMessage(error)}`, getErrorStack(error));
-        throw new Error(`Fehler beim Anwenden der Kodierungsergebnisse: ${getErrorMessage(error)}`);
-      } finally {
-        await queryRunner.release();
+        throw error;
       }
-    } catch (error) {
-      this.logger.error(`Error applying coding results: ${getErrorMessage(error)}`, getErrorStack(error));
-      throw new Error(`Fehler beim Anwenden der Kodierungsergebnisse: ${getErrorMessage(error)}`);
+    } finally {
+      await queryRunner.release();
     }
+
+    // Cache operations run only after a successful commit and outside rollback handling.
+    await this.invalidateIncompleteVariablesCache(workspaceId);
+    await this.codingStatisticsService.invalidateCache(workspaceId);
+    await this.codingAnalysisService.invalidateCache(workspaceId);
+    return result;
   }
 
   private recordAppliedResults(manager: EntityManager, workspaceId: number, codingJobId: number,

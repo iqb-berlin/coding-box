@@ -17,7 +17,7 @@ import { MatIcon } from '@angular/material/icon';
 import {
   exhaustMap, firstValueFrom, interval, startWith, Subscription, switchMap
 } from 'rxjs';
-import { mergeTestCenterImportResults, testCenterImportErrorMessage } from './test-center-import-results';
+import { mergeOverwrittenTestFiles, mergeTestCenterImportResults, testCenterImportErrorMessage } from './test-center-import-results';
 import { TestCenterLoginState } from './test-center-login.state';
 import { testcenterChoices } from './test-center-instance-selection';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -38,7 +38,6 @@ import {
   TestFilesUploadConflictsDialogComponent,
   TestFilesUploadConflictsDialogResult
 } from '../test-files/test-files-upload-conflicts-dialog.component';
-import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import {
   ImportWorkspaceFilesProgressDto,
   ImportWorkspaceOptionKey
@@ -638,104 +637,7 @@ export class TestCenterImportComponent implements OnInit, OnDestroy {
           }
 
           if (this.data.importType === 'testFiles') {
-            const initialResult = data.testFilesUploadResult;
-            const initialConflicts = initialResult?.conflicts || [];
-
-            if (!overwriteFileIds && initialConflicts.length > 0) {
-              // Persist the first result before triggering the second (overwrite-only) import.
-              this.firstTestFilesImportData = data;
-
-              const ref = this.dialog.open<
-                TestFilesUploadConflictsDialogComponent,
-                { conflicts: typeof initialConflicts },
-                TestFilesUploadConflictsDialogResult
-              >(TestFilesUploadConflictsDialogComponent, {
-                width: '800px',
-                maxWidth: '95vw',
-                data: { conflicts: initialConflicts }
-              });
-
-              ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef))
-                .subscribe((choice: TestFilesUploadConflictsDialogResult | undefined) => {
-                  if (
-                    choice?.overwrite === true &&
-                    (choice.overwriteFileIds || []).length > 0
-                  ) {
-                    this.isUploadingTestFiles.set(true);
-                    this.performImport(
-                      formValues,
-                      selectedGroupNames,
-                      overwriteExistingLogs,
-                      choice.overwriteFileIds
-                    );
-                  } else {
-                    // User chose not to overwrite (or selected none): close with initial result.
-                    this.dialogRef.close({
-                      didImport: true,
-                      importType: 'testFiles',
-                      result: data
-                    });
-                  }
-                });
-              return;
-            }
-
-            // Second call: overwrite-only import. Merge with previous (stored in uploadData).
-            if (overwriteFileIds && this.firstTestFilesImportData) {
-              const firstResult = this.firstTestFilesImportData.testFilesUploadResult;
-              const secondResult = data.testFilesUploadResult;
-
-              const mergedUploadedFiles = [
-                ...(firstResult?.uploadedFiles || []),
-                ...(secondResult?.uploadedFiles || [])
-              ];
-
-              const mergedFailedFiles = [
-                ...(firstResult?.failedFiles || []),
-                ...(secondResult?.failedFiles || [])
-              ];
-
-              const remainingConflicts = (firstResult?.conflicts || []).filter(
-                c => !(overwriteFileIds || []).includes(c.fileId)
-              );
-
-              const mergedIssues = [
-                ...(firstResult?.issues || []),
-                ...(secondResult?.issues || [])
-              ];
-
-              const mergedResult: TestFilesUploadResultDto = {
-                total: Number(
-                  firstResult?.total ??
-                  mergedUploadedFiles.length + mergedFailedFiles.length
-                ),
-                uploaded: mergedUploadedFiles.length,
-                failed: mergedFailedFiles.length,
-                uploadedFiles: mergedUploadedFiles,
-                failedFiles: mergedFailedFiles,
-                conflicts: remainingConflicts,
-                issues: mergedIssues.length > 0 ? mergedIssues : undefined
-              };
-
-              const mergedData = {
-                ...(data as unknown as Record<string, unknown>),
-                testFilesUploadResult: mergedResult
-              };
-
-              this.dialogRef.close({
-                didImport: true,
-                importType: 'testFiles',
-                overwriteSelectedCount: overwriteFileIds.length,
-                result: mergedData
-              });
-              return;
-            }
-
-            this.dialogRef.close({
-              didImport: true,
-              importType: 'testFiles',
-              result: data
-            });
+            this.finishTestFilesImport(data, formValues, selectedGroupNames, overwriteExistingLogs, overwriteFileIds);
             return;
           }
 
@@ -752,6 +654,68 @@ export class TestCenterImportComponent implements OnInit, OnDestroy {
           this.resetUploadProgress();
         }
       });
+  }
+
+  private finishTestFilesImport(
+    data: Result, formValues: ImportFormValues, selectedGroupNames: string[],
+    overwriteExistingLogs: boolean, overwriteFileIds?: string[]
+  ): void {
+    const initialResult = data.testFilesUploadResult;
+    const initialConflicts = initialResult?.conflicts || [];
+
+    if (!overwriteFileIds && initialConflicts.length > 0) {
+      // Persist the first result before triggering the second (overwrite-only) import.
+      this.firstTestFilesImportData = data;
+
+      const ref = this.dialog.open<
+        TestFilesUploadConflictsDialogComponent,
+        { conflicts: typeof initialConflicts },
+        TestFilesUploadConflictsDialogResult
+      >(TestFilesUploadConflictsDialogComponent, {
+        width: '800px',
+        maxWidth: '95vw',
+        data: { conflicts: initialConflicts }
+      });
+
+      ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef))
+        .subscribe((choice: TestFilesUploadConflictsDialogResult | undefined) => {
+          if (
+            choice?.overwrite === true &&
+            (choice.overwriteFileIds || []).length > 0
+          ) {
+            this.isUploadingTestFiles.set(true);
+            this.performImport(
+              formValues,
+              selectedGroupNames,
+              overwriteExistingLogs,
+              choice.overwriteFileIds
+            );
+          } else {
+            // User chose not to overwrite (or selected none): close with initial result.
+            this.dialogRef.close({
+              didImport: true,
+              importType: 'testFiles',
+              result: data
+            });
+          }
+        });
+      return;
+    }
+
+    if (overwriteFileIds && this.firstTestFilesImportData) {
+      this.dialogRef.close({
+        didImport: true,
+        importType: 'testFiles',
+        overwriteSelectedCount: overwriteFileIds.length,
+        result: mergeOverwrittenTestFiles(this.firstTestFilesImportData, data, overwriteFileIds)
+      });
+      return;
+    }
+    this.dialogRef.close({
+      didImport: true,
+      importType: 'testFiles',
+      result: data
+    });
   }
 
   private mergeImportResults(base: Result | null, current: Result): Result { return mergeTestCenterImportResults(base, current); }

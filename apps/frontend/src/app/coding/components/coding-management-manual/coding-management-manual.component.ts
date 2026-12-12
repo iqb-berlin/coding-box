@@ -92,18 +92,11 @@ import {
 import { CodingFreshnessSummaryItemDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { MissingDto, MissingsProfilesDto } from '../../../../../../../api-dto/coding/missings-profiles.dto';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
+import { manualCodingFreshnessPanel } from './manual-coding-freshness-panel';
 import {
-  CODING_FRESHNESS_TASK_RESULT_HELP_KEY,
-  formatCodingFreshnessResponseCount,
-  formatCodingFreshnessTaskResultCount,
-  getCodingFreshnessAffectedResponseCount,
-  getCodingFreshnessAffectedTaskResultCount,
-  getCodingFreshnessAttentionTitle,
   getCodingFreshnessAutoCodingWarnings,
   getCodingFreshnessChipLabel,
-  getCodingFreshnessManualReviewGuidanceText,
   getCodingFreshnessManualReviewWarnings,
-  getCodingFreshnessSummaryText,
   isCodingFreshnessOpenWarning
 } from '../../../shared/utils/coding-freshness-text.util';
 import { CohensKappaStatisticsComponent } from '../cohens-kappa-statistics/cohens-kappa-statistics.component';
@@ -1045,64 +1038,16 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     return getCodingFreshnessManualReviewWarnings(this.codingFreshnessWarnings);
   }
 
-  get manualCodingFreshnessPanelTitle(): string {
-    if (this.hasOnlySecondAutocodingWarnings) {
-      return this.translateService.instant(
-        'coding-management-manual.freshness.second-autocoding-ready-title'
-      );
-    }
+  private readonly freshnessPanel = computed(() => manualCodingFreshnessPanel(this.codingFreshnessWarnings, this.uiTranslate));
 
-    return getCodingFreshnessAttentionTitle(this.uiTranslate, this.codingFreshnessWarnings);
-  }
+  get manualCodingFreshnessPanelTitle(): string { return this.freshnessPanel().title; }
 
-  get manualCodingFreshnessSummaryText(): string {
-    if (this.hasOnlySecondAutocodingWarnings) {
-      const taskResults = formatCodingFreshnessTaskResultCount(this.uiTranslate,
-        getCodingFreshnessAffectedTaskResultCount(this.codingFreshnessWarnings)
-      );
-      const responses = formatCodingFreshnessResponseCount(this.uiTranslate,
-        getCodingFreshnessAffectedResponseCount(this.codingFreshnessWarnings)
-      );
+  get manualCodingFreshnessSummaryText(): string { return this.freshnessPanel().summary; }
 
-      return this.translateService.instant(
-        'coding-management-manual.freshness.second-autocoding-ready-summary',
-        {
-          taskResults,
-          responses
-        }
-      );
-    }
-
-    return getCodingFreshnessSummaryText(this.uiTranslate, this.codingFreshnessWarnings);
-  }
-
-  get manualCodingFreshnessExplanationText(): string {
-    if (this.hasOnlySecondAutocodingWarnings) {
-      return this.translateService.instant(
-        'coding-management-manual.freshness.second-autocoding-ready-help',
-        {
-          taskResultHelp: this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY)
-        }
-      );
-    }
-
-    const guidanceText = getCodingFreshnessManualReviewGuidanceText(this.uiTranslate,
-      this.codingFreshnessWarnings
-    );
-    if (guidanceText) {
-      return `${guidanceText} ${this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY)}`;
-    }
-
-    return this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY);
-  }
+  get manualCodingFreshnessExplanationText(): string { return this.freshnessPanel().explanation; }
 
   getManualFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string {
     return getCodingFreshnessChipLabel(this.uiTranslate, item);
-  }
-
-  private get hasOnlySecondAutocodingWarnings(): boolean {
-    return this.codingFreshnessWarnings.length > 0 &&
-      this.codingFreshnessWarnings.every(item => item.version === 'v3');
   }
 
   private refreshAggregationDependentViews(includeResponseAnalysis = true): void {

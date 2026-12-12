@@ -1,7 +1,15 @@
 import { ConflictException } from '@nestjs/common';
 import { Job, JobsOptions, Queue } from 'bullmq';
-import type { VariableAnalysisJobData } from './job-queue.service';
-import { withQueueJobId } from './job-queue.util';
+import { VariableAnalysisOptions } from '../../../../../api-dto/coding/variable-analysis-options';
+import { jobMatchesWorkspace, withQueueJobId } from './job-queue.util';
+
+export interface VariableAnalysisJobData extends VariableAnalysisOptions {
+  skipRetries?: boolean;
+  workspaceId: number;
+  unitId?: number;
+  variableId?: string;
+  cacheKey?: string;
+}
 
 export async function enqueueVariableAnalysis(
   queue: Queue<VariableAnalysisJobData>, data: VariableAnalysisJobData, options?: JobsOptions
@@ -21,4 +29,20 @@ export async function enqueueVariableAnalysis(
   // BullMQ returns the winner's ID if a concurrent add is deduplicated.
   if (job.id !== opts.jobId) throw conflict();
   return job;
+}
+
+export async function listVariableAnalysisJobs(queue: Queue<VariableAnalysisJobData>, workspaceId: number) {
+  const jobs = await queue.getJobs(['completed', 'failed', 'active', 'waiting', 'prioritized', 'delayed']);
+  return jobs.filter(job => jobMatchesWorkspace(job, workspaceId));
+}
+
+// A locked active job may finish, but a later failure must not retry it.
+export async function stopVariableAnalysis(job: Job<VariableAnalysisJobData>, remove: boolean): Promise<void> {
+  const state = await job.getState();
+  if (state === 'active') {
+    await job.updateData({ ...job.data, skipRetries: true });
+    if (remove) await job.remove().catch(() => undefined);
+  } else if (remove || state === 'waiting' || state === 'prioritized' || state === 'delayed') {
+    await job.remove();
+  }
 }

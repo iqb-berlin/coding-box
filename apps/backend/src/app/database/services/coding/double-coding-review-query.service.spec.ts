@@ -1144,10 +1144,10 @@ describe('DoubleCodingReviewQueryService', () => {
     ]);
   });
 
-  it('applies coder filters only through single-distinct-coder jobs', async () => {
-    await service.getDoubleCodedVariablesForReview(
+  it.each([false, true])('applies the coder filter through single-coder jobs with scope=%s', async scoped => {
+    const result = await service.getDoubleCodedVariablesForReview(
       workspaceId,
-      { coderId: 1 }
+      { coderId: 1, ...(scoped && { jobDefinitionIds: [11], coderTrainingIds: [21] }) }
     );
 
     const coderFilterFactory = queryBuilder.andWhere.mock.calls
@@ -1173,6 +1173,15 @@ describe('DoubleCodingReviewQueryService', () => {
 
     const condition = coderFilterFactory(coderFilterSubQuery);
 
+    if (scoped) {
+      expect(coderFilterSubQuery.andWhere).toHaveBeenCalledWith(
+        '(cj2.job_definition_id IN (:...coderFilterJobDefinitionIds) OR cj2.training_id IN (:...coderFilterTrainingIds))',
+        { coderFilterJobDefinitionIds: [11], coderFilterTrainingIds: [21] }
+      );
+      expect(result.total).toBe(1);
+      expect(result.data.map(group => group.responseId)).toEqual([10]);
+      expect(result.data[0].coderResults.map(row => row.coderId)).toEqual([1, 2]);
+    }
     expect(condition).toBe('cju.response_id IN (coder filter query)');
     expect(coderFilterSubQuery.innerJoin).toHaveBeenCalledWith(
       CodingJobCoder,

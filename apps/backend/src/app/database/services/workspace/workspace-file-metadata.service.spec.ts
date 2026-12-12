@@ -350,6 +350,8 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
     const service = makeService();
 
     const [unit] = await service.getUnitVariableDetails(1);
+    const cachedAliases = (await service.getUnitVariableMap(1)).get('UnitA');
+    expect(cachedAliases).toEqual(new Set(unit.variables.map(variable => variable.alias)));
     const visibleVariable02 = unit.variables.find(variable => variable.alias === '02');
     const visibleVariable04 = unit.variables.find(variable => variable.alias === '04');
 
@@ -425,6 +427,14 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
     expect(cacheStore.get(
       'workspace_files:v2:derived_variable_metadata_complete:1'
     )).toBe(true);
+  });
+
+  it('does not publish complete metadata when a base variable has no attributes', async () => {
+    mockFileUploadRepository.find.mockResolvedValueOnce([{
+      ...unitFiles[0],
+      data: Buffer.from(unitXml.replace('<BaseVariables>', '<BaseVariables><Variable/>'))
+    }]);
+    expect((await makeService().getDerivedVariableMetadata(1)).metadataAvailable).toBe(false);
   });
 
   it('should mark derived metadata unavailable after a parsing error', async () => {
