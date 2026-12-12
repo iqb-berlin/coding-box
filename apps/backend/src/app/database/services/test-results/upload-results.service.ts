@@ -10,9 +10,7 @@ import { Job } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { requireJobId } from '../../../job-queue/job-queue.util';
 import { getErrorMessage, toError } from '../../../utils/error.util';
-import {
-  statusStringToNumber
-} from '../../utils/response-status-converter';
+import { UploadSummary } from './upload-summary';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 import { Log, Person, Response } from '../shared';
 import { PersonService } from './person.service';
@@ -20,7 +18,6 @@ import { UploadProgress } from './upload-progress';
 import {
   TestResultsUploadIssueDto,
   TestResultsUploadResultDto,
-  TestResultsUploadSummaryDto,
   TestResultsUploadStatsDto
 } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { TestResultsUploadJobDto } from '../../../../../../../api-dto/files/test-results-upload-job.dto';
@@ -32,27 +29,6 @@ import { withWorkspaceTestResultsMutationLock } from '../shared/workspace-test-r
 import { JournalService } from '../shared/journal.service';
 
 type PersonWithoutBooklets = Omit<Person, 'booklets'>;
-
-type UploadSummaryAccumulator = {
-  totalRows: number;
-  responseRows: number;
-  logRows: number;
-  bookletLogRows: number;
-  unitLogRows: number;
-  savedResponses: number;
-  deletedResponses: number;
-  skippedExistingUnitIds: Set<number>;
-  skippedExistingResponses: number;
-  addedUnitIds: Set<number>;
-  changedUnitIds: Set<number>;
-  savedLogs: number;
-  skippedRows: number;
-  skippedLogs: number;
-};
-
-type LogRowWarningStats = {
-  zeroTimestampRows: number;
-};
 
 @Injectable()
 export class UploadResultsService {
@@ -166,25 +142,6 @@ export class UploadResultsService {
       (mutationSummary.savedResponseCount || 0) > 0;
   }
 
-  private createUploadSummaryAccumulator(): UploadSummaryAccumulator {
-    return {
-      totalRows: 0,
-      responseRows: 0,
-      logRows: 0,
-      bookletLogRows: 0,
-      unitLogRows: 0,
-      savedResponses: 0,
-      deletedResponses: 0,
-      skippedExistingUnitIds: new Set<number>(),
-      skippedExistingResponses: 0,
-      addedUnitIds: new Set<number>(),
-      changedUnitIds: new Set<number>(),
-      savedLogs: 0,
-      skippedRows: 0,
-      skippedLogs: 0
-    };
-  }
-
   private normalizeCsvHeader(header: string): string {
     return String(header || '').replace(/^\uFEFF/, '').trim();
   }
@@ -217,175 +174,6 @@ export class UploadResultsService {
     });
 
     return false;
-  }
-
-  private getLogPersonBookletKey(row: Log): string {
-    return [
-      row.groupname || '',
-      row.loginname || '',
-      row.code || '',
-      row.bookletname || ''
-    ].join('@@');
-  }
-
-  private addLogRowWarnings(
-    row: Log,
-    rowIndex: number,
-    fileName: string,
-    issues: TestResultsUploadIssueDto[],
-    bookletLogKeys: Set<string>,
-    missingBookletLogWarnings: Set<string>,
-    warningStats: LogRowWarningStats
-  ): boolean {
-    let rowCannotBeImported = false;
-    const missingIdentityFields = [
-      !row.groupname ? 'groupname' : '',
-      !row.loginname ? 'loginname' : ''
-    ].filter(Boolean);
-
-    if (missingIdentityFields.length > 0) {
-      issues.push({
-        level: 'warning',
-        category: 'missing_identity',
-        message: `Missing ${missingIdentityFields.join(', ')} in log row; person assignment may be incomplete.`,
-        fileName,
-        rowIndex
-      });
-    }
-
-    if (!row.bookletname) {
-      rowCannotBeImported = true;
-      issues.push({
-        level: 'warning',
-        category: 'missing_booklet',
-        message: 'Missing bookletname in log row; the row cannot be assigned to a booklet.',
-        fileName,
-        rowIndex
-      });
-    }
-
-    if (!row.logentry) {
-      rowCannotBeImported = true;
-      issues.push({
-        level: 'warning',
-        category: 'log_format',
-        message: 'Missing logentry in log row; the row cannot be imported as a log entry.',
-        fileName,
-        rowIndex
-      });
-    }
-
-    const timestamp = String(row.timestamp ?? '').trim();
-    if (!timestamp) {
-      issues.push({
-        level: 'warning',
-        category: 'timestamp',
-        message: 'Missing timestamp in log row.',
-        fileName,
-        rowIndex
-      });
-    } else if (Number(timestamp) === 0) {
-      warningStats.zeroTimestampRows += 1;
-    }
-
-    if (row.unitname && row.bookletname) {
-      const personBookletKey = this.getLogPersonBookletKey(row);
-      if (!bookletLogKeys.has(personBookletKey) && !missingBookletLogWarnings.has(personBookletKey)) {
-        missingBookletLogWarnings.add(personBookletKey);
-        issues.push({
-          level: 'warning',
-          category: 'missing_booklet_log',
-          message: `Unit logs for booklet "${row.bookletname}" have no matching booklet-level log row in this import; they will be imported as unit logs only.`,
-          fileName,
-          rowIndex
-        });
-      }
-    }
-
-    return rowCannotBeImported;
-  }
-
-  private addAggregatedLogRowWarnings(
-    fileName: string,
-    issues: TestResultsUploadIssueDto[],
-    warningStats: LogRowWarningStats
-  ): void {
-    if (warningStats.zeroTimestampRows > 0) {
-      const plural = warningStats.zeroTimestampRows === 1 ? 'entry has' : 'entries have';
-      issues.push({
-        level: 'warning',
-        category: 'timestamp',
-        message: `${warningStats.zeroTimestampRows} log ${plural} timestamp 0; chronological replay views may place these entries at the Unix epoch.`,
-        fileName
-      });
-    }
-  }
-
-  private countIssues(issues: TestResultsUploadIssueDto[]): TestResultsUploadSummaryDto['issueCounts'] | undefined {
-    if (issues.length === 0) {
-      return undefined;
-    }
-
-    return issues.reduce<NonNullable<TestResultsUploadSummaryDto['issueCounts']>>((acc, issue) => {
-      const category = issue.category || 'uncategorized';
-      acc[category] = (acc[category] || 0) + 1;
-      return acc;
-    }, {});
-  }
-
-  private buildImportSummary(
-    resultType: 'logs' | 'responses',
-    summary: UploadSummaryAccumulator,
-    issues: TestResultsUploadIssueDto[],
-    overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
-    scope: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response' = 'person'
-  ): TestResultsUploadSummaryDto | undefined {
-    const issueCounts = this.countIssues(issues);
-    const hasResponseSummary = resultType === 'responses' && (
-      summary.responseRows > 0 ||
-      summary.savedResponses > 0 ||
-      summary.deletedResponses > 0 ||
-      summary.skippedExistingUnitIds.size > 0 ||
-      summary.skippedExistingResponses > 0 ||
-      summary.addedUnitIds.size > 0 ||
-      summary.changedUnitIds.size > 0
-    );
-
-    if (summary.totalRows === 0 && !issueCounts && !hasResponseSummary) {
-      return undefined;
-    }
-
-    const baseSummary: TestResultsUploadSummaryDto = {
-      totalRows: summary.totalRows,
-      skippedRows: summary.skippedRows || undefined,
-      issueCounts
-    };
-
-    if (resultType === 'logs') {
-      return {
-        ...baseSummary,
-        logRows: summary.logRows,
-        bookletLogRows: summary.bookletLogRows,
-        unitLogRows: summary.unitLogRows,
-        savedLogs: summary.savedLogs || undefined,
-        skippedLogs: summary.skippedLogs || undefined
-      };
-    }
-
-    return {
-      ...baseSummary,
-      overwriteMode,
-      scope,
-      responseRows: summary.responseRows,
-      savedResponses: summary.savedResponses,
-      deletedResponses: summary.deletedResponses || undefined,
-      skippedExistingUnits: overwriteMode === 'skip' ?
-        summary.skippedExistingUnitIds.size :
-        undefined,
-      skippedExistingResponses: summary.skippedExistingResponses || undefined,
-      addedUnits: summary.addedUnitIds.size || undefined,
-      changedUnits: summary.changedUnitIds.size || undefined
-    };
   }
 
   private filterImportedPersons(
@@ -478,41 +266,14 @@ export class UploadResultsService {
   async processUpload(
     job: Job<TestResultsUploadJobData>
   ): Promise<TestResultsUploadResultDto> {
-    const {
-      workspaceId,
-      file,
-      resultType,
-      overwriteExisting,
-      personMatchMode,
-      overwriteMode,
-      scope,
-      scopeFilters
-    } = job.data;
-
+    const { workspaceId, file } = job.data;
+    const summary = new UploadSummary(job.data);
+    const { issues } = summary;
     this.logger.log(`Processing upload job ${job.id} for workspace ${workspaceId}, file: ${file.originalname}`);
 
-    const issues: TestResultsUploadIssueDto[] = [];
     const beforeStats = await this.readWorkspaceUploadStats(workspaceId, 'before', issues);
     const before = beforeStats.stats;
     let overviewPending = beforeStats.failed;
-    const importSummaryAgg = this.createUploadSummaryAccumulator();
-    // Initialize aggregation structures locally for this job
-    const expectedAgg = {
-      persons: new Set<string>(),
-      groups: new Set<string>(),
-      booklets: new Set<string>(),
-      units: new Set<string>(),
-      responses: new Set<string>()
-    };
-    const logMetricsAgg = {
-      allBooklets: new Set<string>(),
-      bookletsWithLogs: new Set<string>(),
-      allUnits: new Set<string>(),
-      unitsWithLogs: new Set<string>()
-    };
-
-    const statusCounts: Record<string, number> = {};
-
     const progress = new UploadProgress(async update => {
       try {
         await job.updateProgress(update);
@@ -521,284 +282,7 @@ export class UploadResultsService {
       }
     });
     try {
-      const validMimeTypes = [
-        'text/csv',
-        'application/csv',
-        'application/vnd.ms-excel',
-        'text/plain',
-        'text/x-csv',
-        'application/x-csv',
-        'text/comma-separated-values',
-        'text/x-comma-separated-values'
-      ];
-
-      if (validMimeTypes.includes(file.mimetype)) {
-        let fileStream: Readable;
-        if (file.path) {
-          this.logger.log(`Reading from file: ${file.path}`);
-          await progress.setPhase('reading');
-          fileStream = fs.createReadStream(file.path);
-          progress.track(fileStream, file.size);
-        } else {
-          throw new Error('File path missing in job data');
-        }
-
-        if (resultType === 'logs') {
-          // Source19 quotes every header and cell; legacy local exports use
-          // unquoted headers and allow raw quote characters inside log data.
-          // Inspect only a bounded prefix, retaining streaming for large files.
-          fileStream.pause();
-          const handle = await open(file.path, 'r');
-          let quotedLogCsv: boolean;
-          try {
-            const prefix = Buffer.alloc(256);
-            const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
-            quotedLogCsv = prefix.subarray(0, bytesRead).toString('utf8').replace(/^\uFEFF/, '').trimStart()
-              .startsWith('"');
-          } finally {
-            await handle.close();
-          }
-          await this.handleCsvStream<Log>(fileStream, resultType, issues, file.originalname, progress, async rowData => {
-            const bookletLogKeys = new Set(
-              rowData
-                .filter(row => row.unitname === '' && row.bookletname)
-                .map(row => this.getLogPersonBookletKey(row))
-            );
-            const missingBookletLogWarnings = new Set<string>();
-            const warningStats: LogRowWarningStats = {
-              zeroTimestampRows: 0
-            };
-
-            rowData.forEach((row, rowIndex) => {
-              const groupname = row.groupname || '';
-              const loginname = row.loginname || '';
-              const code = row.code || '';
-              const personKey = personMatchMode === 'loose' ? `${loginname}@@${code}` : `${groupname}@@${loginname}@@${code}`;
-              const isBookletLog = row.unitname === '';
-              importSummaryAgg.totalRows += 1;
-              importSummaryAgg.logRows += 1;
-              if (isBookletLog) {
-                importSummaryAgg.bookletLogRows += 1;
-              } else {
-                importSummaryAgg.unitLogRows += 1;
-              }
-
-              if (this.addLogRowWarnings(
-                row,
-                rowIndex,
-                file.originalname,
-                issues,
-                bookletLogKeys,
-                missingBookletLogWarnings,
-                warningStats
-              )) {
-                importSummaryAgg.skippedRows += 1;
-              }
-
-              expectedAgg.persons.add(personKey);
-              expectedAgg.groups.add(groupname);
-              if (row.bookletname) {
-                expectedAgg.booklets.add(row.bookletname);
-                logMetricsAgg.allBooklets.add(row.bookletname);
-              }
-              const unitKey = row.unitname || '';
-              if (unitKey) {
-                expectedAgg.units.add(unitKey);
-              }
-
-              if (row.bookletname && row.unitname === '') {
-                logMetricsAgg.bookletsWithLogs.add(row.bookletname);
-              } else if (row.bookletname && row.unitname) {
-                const uKey = `${row.bookletname}@@@${unitKey}`;
-                logMetricsAgg.allUnits.add(uKey);
-                logMetricsAgg.unitsWithLogs.add(uKey);
-              }
-            });
-            this.addAggregatedLogRowWarnings(file.originalname, issues, warningStats);
-
-            const { bookletLogs, unitLogs } = rowData.reduce(
-              (acc, row) => {
-                row.unitname === '' ? acc.bookletLogs.push(row) : acc.unitLogs.push(row);
-                return acc;
-              },
-              { bookletLogs: [] as Log[], unitLogs: [] as Log[] }
-            );
-            const personList = (await this.personService.createPersonList(rowData, workspaceId)).map(p => {
-              const pWithBooklets = this.personService.assignBookletLogsToPerson(p, bookletLogs, issues, file.originalname);
-              const personUnitLogs = this.personService.filterLogRowsForPerson(unitLogs, p);
-              this.personService.ensureBookletsForUnitLogs(pWithBooklets, personUnitLogs);
-              pWithBooklets.booklets = pWithBooklets.booklets.map(b => this.personService.assignUnitLogsToBooklet(b, personUnitLogs, issues, file.originalname)
-              );
-              return pWithBooklets;
-            });
-            const result = await this.personService.processPersonLogs(personList, unitLogs, bookletLogs, overwriteExisting, {
-              workspaceId, actorUserId: job.data.requestedByUserId, actorType: 'job', jobId: job.id, source: 'upload'
-            });
-            importSummaryAgg.savedLogs += result.totalLogsSaved || 0;
-            importSummaryAgg.skippedLogs += result.totalLogsSkipped || 0;
-            if (result.issues) {
-              issues.push(...result.issues);
-            }
-          }, quotedLogCsv);
-        } else if (resultType === 'responses') {
-          let responsesImportMutatedData = false;
-          try {
-            await this.handleCsvStream<Response>(fileStream, resultType, issues, file.originalname, progress, async rowData => {
-              // ... (Same logic as uploadFile for responses)
-              rowData.forEach((row, rowIndex) => {
-                importSummaryAgg.totalRows += 1;
-                importSummaryAgg.responseRows += 1;
-
-                const groupname = row.groupname || '';
-                const loginname = row.loginname || '';
-                const code = row.code || '';
-                const bookletname = row.bookletname || '';
-                const unitKey = row.unitname || '';
-
-                const personKey = personMatchMode === 'loose' ? `${loginname}@@${code}` : `${groupname}@@${loginname}@@${code}`;
-                expectedAgg.persons.add(personKey);
-                expectedAgg.groups.add(groupname);
-                if (bookletname) {
-                  expectedAgg.booklets.add(bookletname);
-                }
-                if (unitKey) {
-                  expectedAgg.units.add(unitKey);
-                }
-
-                try {
-                  const chunks = typeof row.responses === 'string' ? JSON.parse(row.responses) : row.responses;
-                  if (Array.isArray(chunks)) {
-                    chunks.forEach(chunk => {
-                      if (!chunk || typeof chunk !== 'object') return;
-                      const subForm = (chunk as { subForm?: string }).subForm || '';
-                      const content = (chunk as { content?: string }).content;
-                      if (!content || typeof content !== 'string') return;
-                      try {
-                        const chunkResponses = JSON.parse(content) as Array<{ id?: string; status?: string }>;
-                        if (!Array.isArray(chunkResponses)) return;
-                        chunkResponses.forEach(r => {
-                          const responseId = r?.id || '';
-                          if (!responseId) return;
-                          const uniqueKey = `${personKey}@@${bookletname}@@${unitKey}@@${subForm}@@${responseId}`;
-                          expectedAgg.responses.add(uniqueKey);
-
-                          let status = r?.status;
-                          if (!status) {
-                            status = 'INVALID';
-                            issues.push({
-                              level: 'warning',
-                              message: `Missing status (defaulting to INVALID) in response for ${uniqueKey}`,
-                              fileName: file.originalname,
-                              rowIndex,
-                              category: 'missing_status'
-                            });
-                          } else if (statusStringToNumber(status) === null) {
-                            issues.push({
-                              level: 'warning',
-                              message: `Invalid status '${status}' (defaulting to INVALID) in response for ${uniqueKey}`,
-                              fileName: file.originalname,
-                              rowIndex,
-                              category: 'invalid_status'
-                            });
-                            status = 'INVALID';
-                          }
-
-                          statusCounts[status] = (statusCounts[status] || 0) + 1;
-                        });
-                      } catch {
-                        issues.push({
-                          level: 'warning',
-                          message: 'Malformed chunk content JSON',
-                          fileName: file.originalname,
-                          rowIndex
-                        });
-                      }
-                    });
-                  }
-                } catch {
-                  importSummaryAgg.skippedRows += 1;
-                  issues.push({
-                    level: 'warning',
-                    message: 'Malformed responses JSON',
-                    fileName: file.originalname,
-                    rowIndex
-                  });
-                }
-              });
-
-              const basePersons = await this.personService.createPersonList(rowData, workspaceId);
-              const personsWithUnits = await Promise.all(
-                basePersons.map(async person => {
-                  const personWithBooklets = await this.personService.assignBookletsToPerson(person, rowData, issues);
-                  return this.personService.assignUnitsToBookletAndPerson(personWithBooklets, rowData, issues);
-                })
-              );
-
-              const filteredPersons = this.filterImportedPersons(personsWithUnits, scope ?? 'workspace', scopeFilters);
-              await withWorkspaceTestResultsMutationLock(this.connection, workspaceId, async () => {
-                const mutationSummary = await this.personService.processPersonBooklets(
-                  filteredPersons,
-                  workspaceId,
-                  overwriteMode,
-                  scope === 'workspace' ? 'workspace' : 'person',
-                  issues,
-                  {
-                    workspaceId, actorUserId: job.data.requestedByUserId, actorType: 'job', jobId: job.id, source: 'upload'
-                  }
-                ) || {
-                  addedUnitIds: [],
-                  changedUnitIds: [],
-                  addedResponseIds: [],
-                  addedResponseCount: 0,
-                  changedResponseCount: 0
-                };
-                responsesImportMutatedData = responsesImportMutatedData ||
-                  this.responseImportMutatedTestResults(mutationSummary);
-                importSummaryAgg.savedResponses += mutationSummary.savedResponseCount || 0;
-                importSummaryAgg.deletedResponses += mutationSummary.deletedResponseCount || 0;
-                importSummaryAgg.skippedExistingResponses += mutationSummary.skippedExistingResponseCount || 0;
-                (mutationSummary.skippedExistingUnitIds || [])
-                  .forEach(unitId => importSummaryAgg.skippedExistingUnitIds.add(unitId));
-                (mutationSummary.addedUnitIds || [])
-                  .forEach(unitId => importSummaryAgg.addedUnitIds.add(unitId));
-                (mutationSummary.changedUnitIds || [])
-                  .forEach(unitId => importSummaryAgg.changedUnitIds.add(unitId));
-                await this.codingFreshnessService?.markUnitsPendingAfterImport(
-                  workspaceId,
-                  mutationSummary.addedUnitIds,
-                  mutationSummary.addedResponseCount
-                );
-                if ((mutationSummary.addedResponseIds?.length || 0) > 0) {
-                  await this.codingFreshnessService?.markResponsesPendingAfterImport?.(
-                    workspaceId,
-                    mutationSummary.addedResponseIds || []
-                  );
-                }
-                await this.codingFreshnessService?.markUnitsStaleAfterResultChange(
-                  workspaceId,
-                  mutationSummary.changedUnitIds,
-                  'RESULT_UPDATED'
-                );
-              });
-            });
-          } finally {
-            if (responsesImportMutatedData) {
-              await this.invalidateCodingCachesAfterResponsesImport(workspaceId, issues);
-            }
-          }
-        }
-        // Cleanup temp file
-        // Cleanup temp file
-        try {
-          if (fs.existsSync(file.path)) {
-            await unlink(file.path);
-          }
-        } catch (e) {
-          this.logger.warn(`Failed to delete temp file ${file.path}: ${getErrorMessage(e)}`);
-        }
-      } else {
-        issues.push({ level: 'error', message: `Invalid mime type: ${file.mimetype}`, fileName: file.originalname });
-      }
+      await this.importCsv(job, summary, progress);
     } catch (e) {
       this.logger.error(`Error processing file ${file.originalname}: ${getErrorMessage(e)}`);
       issues.push({ level: 'error', message: `Processing error: ${getErrorMessage(e)}`, fileName: file.originalname });
@@ -806,6 +290,184 @@ export class UploadResultsService {
 
     await progress.setPhase('processing');
 
+    await this.recordUpload(job, summary);
+    overviewPending = overviewPending ||
+      await this.invalidateWorkspaceOverviewCache(workspaceId, issues);
+
+    const afterStats = await this.readWorkspaceUploadStats(workspaceId, 'after', issues);
+    const after = afterStats.stats;
+    overviewPending = overviewPending || afterStats.failed;
+    return summary.result(before, after, overviewPending);
+  }
+
+  private async importCsv(job: Job<TestResultsUploadJobData>, summary: UploadSummary, progress: UploadProgress): Promise<void> {
+    const { file, resultType } = job.data;
+    const validMimeTypes = [
+      'text/csv',
+      'application/csv',
+      'application/vnd.ms-excel',
+      'text/plain',
+      'text/x-csv',
+      'application/x-csv',
+      'text/comma-separated-values',
+      'text/x-comma-separated-values'
+    ];
+
+    if (!validMimeTypes.includes(file.mimetype)) {
+      summary.issues.push({ level: 'error', message: `Invalid mime type: ${file.mimetype}`, fileName: file.originalname });
+      return;
+    }
+    if (!file.path) throw new Error('File path missing in job data');
+    this.logger.log(`Reading from file: ${file.path}`);
+    await progress.setPhase('reading');
+    const quotedLogCsv = resultType === 'logs' && await this.hasQuotedLogHeader(file.path);
+    const fileStream = fs.createReadStream(file.path);
+    progress.track(fileStream, file.size);
+    if (resultType === 'logs') {
+      await this.handleCsvStream<Log>(
+        fileStream, resultType, summary.issues, file.originalname, progress, rows => this.importLogs(job, summary, rows), quotedLogCsv
+      );
+    } else {
+      await this.importResponses(job, summary, fileStream, progress);
+    }
+    try {
+      if (fs.existsSync(file.path)) {
+        await unlink(file.path);
+      }
+    } catch (e) {
+      this.logger.warn(`Failed to delete temp file ${file.path}: ${getErrorMessage(e)}`);
+    }
+  }
+
+  private async hasQuotedLogHeader(filePath: string): Promise<boolean> {
+    // Source19 quotes every header and cell; legacy local exports use
+    // unquoted headers and allow raw quote characters inside log data.
+    // Inspect only a bounded prefix, retaining streaming for large files.
+    const handle = await open(filePath, 'r');
+    try {
+      const prefix = Buffer.alloc(256);
+      const { bytesRead } = await handle.read(prefix, 0, prefix.length, 0);
+      return prefix.subarray(0, bytesRead).toString('utf8').replace(/^\uFEFF/, '').trimStart()
+        .startsWith('"');
+    } finally {
+      await handle.close();
+    }
+  }
+
+  private async importLogs(job: Job<TestResultsUploadJobData>, summary: UploadSummary, rowData: Log[]): Promise<void> {
+    const { workspaceId, file, overwriteExisting } = job.data;
+    const { issues, counts } = summary;
+    summary.recordLogs(rowData);
+    const { bookletLogs, unitLogs } = rowData.reduce(
+      (acc, row) => {
+        row.unitname === '' ? acc.bookletLogs.push(row) : acc.unitLogs.push(row);
+        return acc;
+      },
+      { bookletLogs: [] as Log[], unitLogs: [] as Log[] }
+    );
+    const personList = (await this.personService.createPersonList(rowData, workspaceId)).map(p => {
+      const pWithBooklets = this.personService.assignBookletLogsToPerson(p, bookletLogs, issues, file.originalname);
+      const personUnitLogs = this.personService.filterLogRowsForPerson(unitLogs, p);
+      this.personService.ensureBookletsForUnitLogs(pWithBooklets, personUnitLogs);
+      pWithBooklets.booklets = pWithBooklets.booklets.map(b => this.personService.assignUnitLogsToBooklet(b, personUnitLogs, issues, file.originalname)
+      );
+      return pWithBooklets;
+    });
+    const result = await this.personService.processPersonLogs(personList, unitLogs, bookletLogs, overwriteExisting, {
+      workspaceId, actorUserId: job.data.requestedByUserId, actorType: 'job', jobId: job.id, source: 'upload'
+    });
+    counts.savedLogs += result.totalLogsSaved || 0;
+    counts.skippedLogs += result.totalLogsSkipped || 0;
+    if (result.issues) {
+      issues.push(...result.issues);
+    }
+  }
+
+  private async importResponses(
+    job: Job<TestResultsUploadJobData>, summary: UploadSummary, fileStream: Readable, progress: UploadProgress
+  ): Promise<void> {
+    const { workspaceId, file } = job.data;
+    const { issues } = summary;
+    // Keep this flag across batches, including failures after a successful database write.
+    const mutation = { changed: false };
+    try {
+      await this.handleCsvStream<Response>(
+        fileStream, 'responses', issues, file.originalname, progress, rows => this.importResponseBatch(job, summary, rows, mutation)
+      );
+    } finally {
+      if (mutation.changed) await this.invalidateCodingCachesAfterResponsesImport(workspaceId, issues);
+    }
+  }
+
+  private async importResponseBatch(
+    job: Job<TestResultsUploadJobData>, summary: UploadSummary, rowData: Response[], mutation: { changed: boolean }
+  ): Promise<void> {
+    const {
+      workspaceId, scope, scopeFilters, overwriteMode
+    } = job.data;
+    const { issues, counts } = summary;
+    summary.recordResponses(rowData);
+    const basePersons = await this.personService.createPersonList(rowData, workspaceId);
+    const personsWithUnits = await Promise.all(
+      basePersons.map(async person => {
+        const personWithBooklets = await this.personService.assignBookletsToPerson(person, rowData, issues);
+        return this.personService.assignUnitsToBookletAndPerson(personWithBooklets, rowData, issues);
+      })
+    );
+
+    const filteredPersons = this.filterImportedPersons(personsWithUnits, scope ?? 'workspace', scopeFilters);
+    await withWorkspaceTestResultsMutationLock(this.connection, workspaceId, async () => {
+      const mutationSummary = await this.personService.processPersonBooklets(
+        filteredPersons,
+        workspaceId,
+        overwriteMode,
+        scope === 'workspace' ? 'workspace' : 'person',
+        issues,
+        {
+          workspaceId, actorUserId: job.data.requestedByUserId, actorType: 'job', jobId: job.id, source: 'upload'
+        }
+      ) || {
+        addedUnitIds: [],
+        changedUnitIds: [],
+        addedResponseIds: [],
+        addedResponseCount: 0,
+        changedResponseCount: 0
+      };
+      mutation.changed = mutation.changed ||
+        this.responseImportMutatedTestResults(mutationSummary);
+      counts.savedResponses += mutationSummary.savedResponseCount || 0;
+      counts.deletedResponses += mutationSummary.deletedResponseCount || 0;
+      counts.skippedExistingResponses += mutationSummary.skippedExistingResponseCount || 0;
+      (mutationSummary.skippedExistingUnitIds || [])
+        .forEach(unitId => counts.skippedExistingUnitIds.add(unitId));
+      (mutationSummary.addedUnitIds || [])
+        .forEach(unitId => counts.addedUnitIds.add(unitId));
+      (mutationSummary.changedUnitIds || [])
+        .forEach(unitId => counts.changedUnitIds.add(unitId));
+      await this.codingFreshnessService?.markUnitsPendingAfterImport(
+        workspaceId,
+        mutationSummary.addedUnitIds,
+        mutationSummary.addedResponseCount
+      );
+      if ((mutationSummary.addedResponseIds?.length || 0) > 0) {
+        await this.codingFreshnessService?.markResponsesPendingAfterImport?.(
+          workspaceId,
+          mutationSummary.addedResponseIds || []
+        );
+      }
+      await this.codingFreshnessService?.markUnitsStaleAfterResultChange(
+        workspaceId,
+        mutationSummary.changedUnitIds,
+        'RESULT_UPDATED'
+      );
+    });
+  }
+
+  private async recordUpload(job: Job<TestResultsUploadJobData>, summary: UploadSummary): Promise<void> {
+    const {
+      workspaceId, resultType, overwriteMode, scope
+    } = job.data;
+    const { issues, counts } = summary;
     try {
       await this.connection.transaction(manager => JournalService.recordEventInTransaction(manager, {
         workspaceId,
@@ -823,11 +485,11 @@ export class UploadResultsService {
           resultType,
           overwriteMode,
           scope,
-          totalRows: importSummaryAgg.totalRows,
-          savedResponses: importSummaryAgg.savedResponses,
-          deletedResponses: importSummaryAgg.deletedResponses,
-          savedLogs: importSummaryAgg.savedLogs,
-          skippedRows: importSummaryAgg.skippedRows
+          totalRows: counts.totalRows,
+          savedResponses: counts.savedResponses,
+          deletedResponses: counts.deletedResponses,
+          savedLogs: counts.savedLogs,
+          skippedRows: counts.skippedRows
         }
       }));
     } catch (error) {
@@ -838,78 +500,6 @@ export class UploadResultsService {
         message: 'Das abschließende Importereignis konnte nicht gespeichert werden. Die verarbeiteten Datenstapel sind separat protokolliert. Starten Sie diesen Lauf nicht erneut.'
       });
     }
-
-    overviewPending = overviewPending ||
-      await this.invalidateWorkspaceOverviewCache(workspaceId, issues);
-
-    const afterStats = await this.readWorkspaceUploadStats(workspaceId, 'after', issues);
-    const after = afterStats.stats;
-    overviewPending = overviewPending || afterStats.failed;
-    const expected: TestResultsUploadStatsDto = {
-      testPersons: expectedAgg.persons.size,
-      testGroups: expectedAgg.groups.size,
-      uniqueBooklets: expectedAgg.booklets.size,
-      uniqueUnits: expectedAgg.units.size,
-      uniqueResponses: expectedAgg.responses.size
-    };
-
-    const delta: TestResultsUploadStatsDto = {
-      testPersons: after.testPersons - before.testPersons,
-      testGroups: after.testGroups - before.testGroups,
-      uniqueBooklets: after.uniqueBooklets - before.uniqueBooklets,
-      uniqueUnits: after.uniqueUnits - before.uniqueUnits,
-      uniqueResponses: after.uniqueResponses - before.uniqueResponses
-    };
-
-    const logMetrics = resultType === 'logs' ? {
-      bookletsWithLogs: logMetricsAgg.bookletsWithLogs.size,
-      totalBooklets: logMetricsAgg.allBooklets.size,
-      unitsWithLogs: logMetricsAgg.unitsWithLogs.size,
-      totalUnits: logMetricsAgg.allUnits.size,
-      bookletDetails: Array.from(logMetricsAgg.allBooklets).map(name => ({
-        name,
-        hasLog: logMetricsAgg.bookletsWithLogs.has(name)
-      })),
-      unitDetails: Array.from(logMetricsAgg.allUnits).map(key => {
-        const [bookletName, unitKey] = key.split('@@@');
-        return {
-          bookletName,
-          unitKey,
-          hasLog: logMetricsAgg.unitsWithLogs.has(key)
-        };
-      })
-    } : undefined;
-
-    if (
-      resultType === 'logs' &&
-      importSummaryAgg.logRows > 0 &&
-      importSummaryAgg.savedLogs === 0
-    ) {
-      issues.push({
-        level: 'warning',
-        category: 'no_logs_saved',
-        fileName: file.originalname,
-        message:
-          'Es wurden Log-Zeilen gelesen, aber keine Logs gespeichert. Prüfen Sie, ob die zugehörigen Testergebnisse bereits importiert sind.'
-      });
-    }
-
-    return {
-      expected,
-      before,
-      after,
-      delta,
-      responseStatusCounts: Object.keys(statusCounts).length ? statusCounts : undefined,
-      issues: issues.length ? issues : undefined,
-      importSummary: this.buildImportSummary(resultType, importSummaryAgg, issues, overwriteMode, scope),
-      logMetrics,
-      importedLogs: resultType === 'logs',
-      importedResponses: resultType === 'responses',
-      overviewPending: overviewPending || undefined,
-      overviewMessage: overviewPending ?
-        'Die Daten wurden verarbeitet, aber die aggregierten Datenbankzahlen konnten noch nicht zuverlässig gelesen werden.' :
-        undefined
-    };
   }
 
   async uploadTestResults(

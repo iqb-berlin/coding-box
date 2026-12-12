@@ -886,22 +886,10 @@
       }
     },
     "apps/backend/src/app/database/services/test-results/upload-results.service.ts": {
-      "file": {
-        "max-lines": 964
-      },
+      "file": {},
       "functions": {
-        "class UploadResultsService#1/method buildImportSummary#1": {
-          "complexity": 22
-        },
         "class UploadResultsService#1/method filterImportedPersons#1": {
           "complexity": 25
-        },
-        "class UploadResultsService#1/method processUpload#1": {
-          "max-depth": 5,
-          "max-lines-per-function": 403
-        },
-        "class UploadResultsService#1/method processUpload#1/anonymous:17c848eb0f2cddb2#1": {
-          "max-lines-per-function": 130
         }
       }
     },
@@ -919,7 +907,7 @@
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
-        "max-lines": 990
+        "max-lines": 985
       },
       "functions": {}
     },
@@ -929,15 +917,6 @@
         "class ExportValidationResultsService#1/method exportValidationResultsAsExcel#1": {
           "complexity": 25,
           "max-lines-per-function": 129
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/validation/validation-task.service.ts": {
-      "file": {},
-      "functions": {
-        "class ValidationTaskService#1/method processValidationTask#1": {
-          "complexity": 53,
-          "max-lines-per-function": 217
         }
       }
     },
@@ -1025,7 +1004,7 @@
     },
     "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
       "file": {
-        "max-lines": 1065
+        "max-lines": 1060
       },
       "functions": {
         "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
