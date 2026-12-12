@@ -47,7 +47,7 @@ export function createCodingExportFixture(responseRepository: Repository<Respons
   const times = new CodingTimingReportExportService(codingJobUnitRepository, workspaceExclusionService, query);
   const facade = new CodingExportService(downloads, byVariable, aggregated, byCoder, compact, detailed, times);
   return {
-    service: facade, query, formatting, replay
+    service: facade, query, formatting, replay, rows
   };
 }
 

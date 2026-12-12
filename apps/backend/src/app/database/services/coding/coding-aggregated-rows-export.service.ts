@@ -36,7 +36,7 @@ export class CodingAggregatedRowsExportService {
     this.logger.log(`Exporting aggregated results with new-row-per-variable method for workspace ${workspaceId}`);
     if (checkCancellation) await checkCancellation();
 
-    const reader = this.query.aggregated(options);
+    const reader = this.query.aggregated({ ...options, doubleCodingMethod: 'new-row-per-variable' });
     const { sortedVariables, variableUnitNames } = await reader.variables();
     const { allCoderNames, coderMapping } = await this.query.getAggregatedExportCoders(options);
 
