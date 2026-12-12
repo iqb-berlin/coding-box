@@ -422,7 +422,7 @@ export class CodingJobQueryService {
     if (!jobIds.length) return new Map();
     const query = this.codingJobUnitRepository.createQueryBuilder('cju');
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    return loadJobProgress(query, [{ jobIds, exclusions }]);
+    return loadJobProgress(query, [{ workspaceId, jobIds, exclusions }]);
   }
 
   private async getAssignedCodingJobIds(
@@ -1036,7 +1036,7 @@ export class CodingJobQueryService {
   private async getPersonalJobProgress(grouped: Map<number, CodingJob[]>, manager: EntityManager) {
     const exclusions = await this.workspaceExclusionService.resolveForWorkspaces([...grouped.keys()], manager);
     const scopes = Array.from(grouped, ([id, jobs]) => ({
-      jobIds: jobs.map(job => job.id), exclusions: exclusions.get(id)!
+      workspaceId: id, jobIds: jobs.map(job => job.id), exclusions: exclusions.get(id)!
     }));
     return loadJobProgress(manager.getRepository(CodingJobUnit).createQueryBuilder('cju'), scopes);
   }

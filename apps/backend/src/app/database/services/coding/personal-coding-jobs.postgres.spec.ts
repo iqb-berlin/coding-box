@@ -71,14 +71,18 @@ describePostgres('Personal coding jobs across workspaces', () => {
       username: name, identity: name, issuer: 'test', isAdmin: false
     })).id;
     infoId = (await db.manager.save(BookletInfo, { name })).id;
-    await seedWorkspace({ ignoredUnits: ['u1.xml'] });
+    await seedWorkspace({
+      ignoredUnits: ['u1.xml'],
+      ignoredTestlets: [{ bookletId: ' other ', testletId: 't' }, { bookletId: 'OTHER', testletId: 's' }]
+    });
     await seedWorkspace({ ignoredBooklets: ['book'] });
     await seedWorkspace({ ignoredTestlets: [{ bookletId: 'BOOK', testletId: 't' }] });
     await seedWorkspace({});
     await db.query(`
       INSERT INTO file_upload(workspace_id,file_type,file_id,filename,file_size,data)
-      VALUES ($1,'Booklet','Book','Book.xml',64,'<Booklet><Testlet id="T"><Unit id="U2"/></Testlet></Booklet>')
-    `, [workspaces[2]]);
+      SELECT ws,'Booklet',book,book || '.xml',64,'<Booklet><Testlet id="T"><Unit id="U2"/></Testlet></Booklet>'
+      FROM unnest($1::int[]) AS ws CROSS JOIN unnest(ARRAY['Book','Other']) AS book
+    `, [[workspaces[0], workspaces[2]]]);
     exclusions = new WorkspaceExclusionService(db.getRepository(Workspace), db.getRepository(FileUpload), {} as never);
     const freshness = db.getRepository(CodingUnitFreshness);
     const responses = db.getRepository(ResponseEntity);
@@ -127,6 +131,47 @@ describePostgres('Personal coding jobs across workspaces', () => {
     });
     expect(sql.mock.calls.filter(([query]) => query.includes('FROM "coding_job_unit"'))).toHaveLength(1);
   });
+
+  it('loads only the requested workspace and booklet pairs when catalogues overlap', async () => {
+    await db.transaction(async manager => {
+      const repository = manager.getRepository(FileUpload);
+      const query = repository.createQueryBuilder('file');
+      const read = jest.spyOn(query, 'getMany');
+      jest.spyOn(repository, 'createQueryBuilder').mockReturnValueOnce(query);
+
+      const rules = await exclusions.resolveForWorkspaces(workspaces, manager);
+      expect(read).toHaveBeenCalledTimes(1);
+      const files: FileUpload[] = await read.mock.results[0].value;
+      expect(files.map(file => [file.workspace_id, file.file_id])).toEqual(expect.arrayContaining([
+        [workspaces[0], 'Other'], [workspaces[2], 'Book']
+      ]));
+      expect(files).toHaveLength(2);
+      expect(rules.get(workspaces[0])?.testletIgnoredUnits).toEqual([{ bookletId: 'OTHER', unitId: 'U2' }]);
+    });
+  });
+
+  it('keeps 33,000 booklet and unit exclusions in one bounded progress query across pages', async () => {
+    const filler = Array.from({ length: 16498 }, (_, i) => ({ bookletId: 'B', unitId: `U${i}` }));
+    const rules = new Map(workspaces.slice(0, 2).map((id, i) => [id, {
+      globalIgnoredUnits: [],
+      ignoredBooklets: [],
+      testletIgnoredUnits: [
+        ...filler,
+        { bookletId: 'BOOK', unitId: i ? 'U2' : 'U1' },
+        { bookletId: 'OTHER', unitId: i ? 'U1' : 'U2' }
+      ]
+    }]));
+    jest.spyOn(exclusions, 'resolveForWorkspaces').mockResolvedValue(rules);
+    const sql = jest.spyOn(db.logger, 'logQuery');
+    const page = await service.getPersonalCodingJobs(workspaces.slice(0, 2), userId, 1, 1, {});
+
+    expect(page.total).toBe(2);
+    expect(page.data[0]).toMatchObject({ codedUnits: 0, totalUnits: 1 });
+    expect(page.summary).toMatchObject({ codedUnits: 1, totalUnits: 2 });
+    const progress = sql.mock.calls.filter(([query]) => query.includes('FROM "coding_job_unit"'));
+    expect(progress).toHaveLength(1);
+    expect(progress[0][1]!.length).toBeLessThan(10);
+  }, 30000);
 
   it('reconciles applied jobs in the selected workspaces before filtering', async () => {
     await db.manager.update(CodingJob, jobs, { status: 'results_applied' });

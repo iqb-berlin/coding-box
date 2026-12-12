@@ -22,7 +22,7 @@ export const normalizeExclusionBookletId = (
   value: string | null | undefined
 ): string => String(value || '').trim().toUpperCase();
 
-const normalizedUnitSql = (expression: string): string => (
+export const normalizedUnitSql = (expression: string): string => (
   `REGEXP_REPLACE(UPPER(${expression}), '\\.XML$', '', 'i')`
 );
 

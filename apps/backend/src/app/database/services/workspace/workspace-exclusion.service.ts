@@ -135,16 +135,21 @@ export class WorkspaceExclusionService {
       where: { id: In(workspaceIds) }
     });
     const settings = new Map(workspaces.map(ws => [ws.id, (ws.settings ?? {}) as WorkspaceSettingsDto]));
-    const targets = Array.from(settings, ([id, value]) => ({
-      id, booklets: (value.ignoredTestlets ?? []).map(t => normalizeExclusionBookletId(t.bookletId))
-    })).filter(target => target.booklets.length);
+    const targets = Array.from(settings).flatMap(([workspaceId, value]) => {
+      const ids = new Set((value.ignoredTestlets ?? []).map(t => normalizeExclusionBookletId(t.bookletId)));
+      return Array.from(ids, bookletId => ({ workspaceId, bookletId }));
+    });
     const files = new Map<number, FileUpload[]>();
     if (targets.length) {
       const booklets = await manager.getRepository(FileUpload).createQueryBuilder('file')
         .select(['file.workspace_id', 'file.file_id', 'file.data'])
         .where('file.file_type = :type', { type: 'Booklet' })
-        .andWhere('file.workspace_id = ANY(:workspaces)', { workspaces: targets.map(t => t.id) })
-        .andWhere('UPPER(TRIM(file.file_id)) = ANY(:booklets)', { booklets: targets.flatMap(t => t.booklets) })
+        .andWhere(`(file.workspace_id, UPPER(TRIM(file.file_id))) IN (
+          SELECT * FROM unnest(CAST(:workspaceIds AS int[]), CAST(:bookletIds AS text[]))
+        )`, {
+          workspaceIds: targets.map(t => t.workspaceId),
+          bookletIds: targets.map(t => t.bookletId)
+        })
         .getMany();
       for (const file of booklets) {
         if (!files.has(file.workspace_id)) files.set(file.workspace_id, []);
