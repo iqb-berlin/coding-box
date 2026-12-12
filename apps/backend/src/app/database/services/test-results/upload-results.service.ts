@@ -10,6 +10,7 @@ import { Job } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { requireJobId } from '../../../job-queue/job-queue.util';
 import { getErrorMessage, toError } from '../../../utils/error.util';
+import { filterImportedPersons } from './upload-scope';
 import { UploadSummary } from './upload-summary';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 import { Log, Person, Response } from '../shared';
@@ -176,93 +177,6 @@ export class UploadResultsService {
     return false;
   }
 
-  private filterImportedPersons(
-    persons: Person[],
-    scope: 'person' | 'workspace' | 'group' | 'booklet' | 'unit' | 'response',
-    filters?: { groupName?: string; bookletName?: string; unitNameOrAlias?: string; variableId?: string; subform?: string }
-  ): Person[] {
-    if (!Array.isArray(persons) || persons.length === 0) {
-      return [];
-    }
-
-    const groupName = (filters?.groupName || '').trim();
-    const bookletName = (filters?.bookletName || '').trim();
-    const unitNameOrAlias = (filters?.unitNameOrAlias || '').trim();
-    const variableId = (filters?.variableId || '').trim();
-    const subform = (filters?.subform || '').trim();
-
-    let filtered = persons;
-
-    if (scope === 'group') {
-      if (!groupName) {
-        return [];
-      }
-      filtered = filtered.filter(p => (p.group || '') === groupName);
-    }
-
-    if (scope === 'booklet' || scope === 'unit' || scope === 'response') {
-      if (scope === 'booklet' && !bookletName) return [];
-      if (scope === 'unit' && !unitNameOrAlias) return [];
-      if (scope === 'response' && (!variableId || subform === undefined)) return [];
-
-      filtered = filtered.map(p => ({
-        ...p,
-        booklets: (p.booklets || [])
-          .filter(b => {
-            if (scope === 'booklet') {
-              return (b.id || '') === bookletName;
-            }
-            return true;
-          })
-          .map(b => ({
-            ...b,
-            units: (b.units || [])
-              .filter(u => {
-                if (scope === 'unit') {
-                  return (u.id || '') === unitNameOrAlias || (u.alias || '') === unitNameOrAlias;
-                }
-                return true;
-              })
-              .map(u => {
-                if (scope !== 'response') {
-                  return u;
-                }
-                return {
-                  ...u,
-                  subforms: (u.subforms || []).map(sf => {
-                    if ((sf.id || '') !== subform) {
-                      return { ...sf, responses: [] };
-                    }
-                    return {
-                      ...sf,
-                      responses: (sf.responses || []).filter(r => (r.id || '') === variableId)
-                    };
-                  })
-                };
-              })
-          }))
-      }));
-
-      // Clean empty structures
-      filtered = filtered
-        .map(p => ({
-          ...p,
-          booklets: (p.booklets || [])
-            .map(b => ({
-              ...b,
-              units: (b.units || []).filter(u => {
-                if (scope !== 'response') return true;
-                return (u.subforms || []).some(sf => (sf.responses || []).length > 0);
-              })
-            }))
-            .filter(b => (b.units || []).length > 0)
-        }))
-        .filter(p => (p.booklets || []).length > 0);
-    }
-
-    return filtered;
-  }
-
   async processUpload(
     job: Job<TestResultsUploadJobData>
   ): Promise<TestResultsUploadResultDto> {
@@ -272,8 +186,6 @@ export class UploadResultsService {
     this.logger.log(`Processing upload job ${job.id} for workspace ${workspaceId}, file: ${file.originalname}`);
 
     const beforeStats = await this.readWorkspaceUploadStats(workspaceId, 'before', issues);
-    const before = beforeStats.stats;
-    let overviewPending = beforeStats.failed;
     const progress = new UploadProgress(async update => {
       try {
         await job.updateProgress(update);
@@ -291,13 +203,10 @@ export class UploadResultsService {
     await progress.setPhase('processing');
 
     await this.recordUpload(job, summary);
-    overviewPending = overviewPending ||
-      await this.invalidateWorkspaceOverviewCache(workspaceId, issues);
-
+    const invalidationFailed = await this.invalidateWorkspaceOverviewCache(workspaceId, issues);
     const afterStats = await this.readWorkspaceUploadStats(workspaceId, 'after', issues);
-    const after = afterStats.stats;
-    overviewPending = overviewPending || afterStats.failed;
-    return summary.result(before, after, overviewPending);
+    const overviewPending = beforeStats.failed || invalidationFailed || afterStats.failed;
+    return summary.result(beforeStats.stats, afterStats.stats, overviewPending);
   }
 
   private async importCsv(job: Job<TestResultsUploadJobData>, summary: UploadSummary, progress: UploadProgress): Promise<void> {
@@ -415,7 +324,7 @@ export class UploadResultsService {
       })
     );
 
-    const filteredPersons = this.filterImportedPersons(personsWithUnits, scope ?? 'workspace', scopeFilters);
+    const filteredPersons = filterImportedPersons(personsWithUnits, scope ?? 'workspace', scopeFilters);
     await withWorkspaceTestResultsMutationLock(this.connection, workspaceId, async () => {
       const mutationSummary = await this.personService.processPersonBooklets(
         filteredPersons,

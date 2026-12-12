@@ -765,7 +765,7 @@ test-group;test-user;code;booklet1;unit1;"[{""content"":""[{\\""id\\"":\\""var1\
       expect(result.issues?.some(i => i.category === 'invalid_status')).toBe(true);
     });
 
-    it('should mark the overview as pending when upload stats cannot be read', async () => {
+    it('invalidates the overview and marks it pending even when the initial statistics are unavailable', async () => {
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 test-group;test-user;code;booklet1;unit1;[];""`;
 
@@ -793,6 +793,7 @@ test-group;test-user;code;booklet1;unit1;[];""`;
         }
       }));
 
+      expect(workspaceTestResultsService.invalidateWorkspaceStatsCache).toHaveBeenCalledWith(1);
       expect(result.overviewPending).toBe(true);
       expect(result.overviewMessage).toContain('aggregierten Datenbankzahlen');
       expect(result.issues?.some(issue => issue.category === 'other')).toBe(true);

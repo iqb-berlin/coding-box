@@ -325,15 +325,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-compact-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingCompactExportService#1/method generateCodingResultsByVariableCompactCsv#1": {
-          "complexity": 35,
-          "max-lines-per-function": 185
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-freshness-query.service.ts": {
       "file": {},
       "functions": {
@@ -882,14 +873,6 @@
         },
         "class TestcenterService#1/method importResponses#1": {
           "max-lines-per-function": 101
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/test-results/upload-results.service.ts": {
-      "file": {},
-      "functions": {
-        "class UploadResultsService#1/method filterImportedPersons#1": {
-          "complexity": 25
         }
       }
     },

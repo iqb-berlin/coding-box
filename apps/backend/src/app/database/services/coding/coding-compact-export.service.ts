@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Readable } from 'stream';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Request } from 'express';
 import {
   calculateModalValue, formatModalCandidates, getCurrentManualCoding, getModalTieLabel, buildCoderNameMapping, mapCodeForExport
 } from '../../../utils/coding-utils';
@@ -17,6 +16,9 @@ import { isLaterCoding } from './coding-export.util';
 import { CodingExportQueryService } from './coding-export-query.service';
 import { CodingExportFormattingService } from './coding-export-formatting.service';
 import { CodingExportReplayService } from './coding-export-replay.service';
+
+type Filters = ReturnType<CodingExportQueryService['normalizeJobFilters']>;
+type Exclusions = Awaited<ReturnType<WorkspaceExclusionService['resolveExclusionsForQueries']>>;
 
 @Injectable()
 export class CodingCompactExportService {
@@ -50,136 +52,54 @@ export class CodingCompactExportService {
     });
   }
 
-  private async* generateCodingResultsByVariableCompactCsv({
-    workspaceId, includeModalValue = false, includeDoubleCoded = false, includeComments = false,
-    outputCommentsInsteadOfCodes = false, includeReplayUrl = false, anonymizeCoders = false,
-    usePseudoCoders = false, authToken = '', req, excludeAutoCoded = false, checkCancellation,
-    jobDefinitionIds, coderTrainingIds, coderIds, serverUrl
-  }: VariableExportOptions): AsyncGenerator<string> {
-    this.logger.log(`Exporting compact coding results by variable for workspace ${workspaceId}${excludeAutoCoded ? ' (manual coding only)' : ''}${includeModalValue ? ' with modal value' : ''}${includeDoubleCoded ? ' with double coding indicator' : ''}${includeComments ? ' with comments' : ''}${outputCommentsInsteadOfCodes ? ' with comments instead of codes' : ''}${includeReplayUrl ? ' with replay URLs' : ''}${anonymizeCoders ? ' with anonymized coders' : ''}${usePseudoCoders ? ' using pseudo coders' : ''}`);
-
-    this.replay.clearPageMapsCache();
+  private async* generateCodingResultsByVariableCompactCsv(options: VariableExportOptions): AsyncGenerator<string> {
     const {
-      jobDefinitionIds: normalizedJobDefinitionIds,
-      coderTrainingIds: normalizedCoderTrainingIds,
-      coderIds: normalizedCoderIds
-    } = this.query.normalizeJobFilters(
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds
-    );
-    const hasScopedJobFilters = this.query.hasScopedJobFilters(
-      normalizedJobDefinitionIds,
-      normalizedCoderTrainingIds,
-      normalizedCoderIds
-    );
-    const BATCH_SIZE = 1000;
-
-    if (checkCancellation) await checkCancellation();
-
-    const manualCodingVariableSet = excludeAutoCoded ?
-      await this.query.getManualCodingVariableSet(
-        workspaceId,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds
-      ) :
-      null;
+      workspaceId, jobDefinitionIds, coderTrainingIds, coderIds, excludeAutoCoded
+    } = options;
+    this.logger.log(`Exporting compact coding results by variable for workspace ${workspaceId}`);
+    this.replay.clearPageMapsCache();
+    const filters = this.query.normalizeJobFilters(jobDefinitionIds, coderTrainingIds, coderIds);
+    await options.checkCancellation?.();
+    const manual = excludeAutoCoded ?
+      await this.query.getManualCodingVariableSet(workspaceId, filters.jobDefinitionIds, filters.coderTrainingIds, filters.coderIds) : null;
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    const globalCoderMapping = await this.getCompactByVariableCoderMapping(
-      workspaceId,
-      anonymizeCoders,
-      usePseudoCoders,
-      normalizedJobDefinitionIds,
-      normalizedCoderTrainingIds,
-      normalizedCoderIds
-    );
-
-    yield this.buildCompactByVariableHeader(
-      includeComments,
-      includeModalValue,
-      includeDoubleCoded,
-      includeReplayUrl
-    );
+    const coderMapping = await this.getCompactByVariableCoderMapping(options, filters);
+    yield this.buildCompactByVariableHeader(options);
 
     let exportedRowCount = 0;
+    for await (const group of this.groups(options, filters, exclusions, manual)) {
+      const rendered = await this.renderCompactByVariableGroup(group, options, coderMapping);
+      exportedRowCount += rendered.rowCount;
+      if (rendered.csv) yield rendered.csv;
+    }
+    if (!exportedRowCount) {
+      const scoped = this.query.hasScopedJobFilters(filters.jobDefinitionIds, filters.coderTrainingIds, filters.coderIds);
+      throw new Error(this.query.getNoCodingResultsMessage(scoped));
+    }
+
+    this.logger.log(`Exported compact by-variable results for workspace ${workspaceId}`);
+  }
+
+  private async* groups(
+    options: VariableExportOptions, filters: Filters, exclusions: Exclusions, manualCodingVariableSet: Set<string> | null
+  ): AsyncGenerator<CompactByVariableGroup> {
+    const { workspaceId, checkCancellation } = options;
+    const { coderTrainingIds } = filters;
     let currentGroup: CompactByVariableGroup | null = null;
     let offset = 0;
 
     while (true) {
       if (checkCancellation) await checkCancellation();
 
-      const dataQueryBuilder = this.codingJobUnitRepository.createQueryBuilder('cju')
-        .innerJoin('cju.coding_job', 'cj')
-        .innerJoin('cju.response', 'resp')
-        .innerJoin('resp.unit', 'unit')
-        .innerJoin('unit.booklet', 'booklet')
-        .innerJoin('booklet.person', 'person')
-        .leftJoin('booklet.bookletinfo', 'bookletinfo')
-        .leftJoin('cj.codingJobCoders', 'cjc')
-        .leftJoin('cjc.user', 'user')
-        .select('cju.id', 'cjuId')
-        .addSelect('unit.name', 'unitName')
-        .addSelect('resp.variableid', 'variableId')
-        .addSelect('person.login', 'login')
-        .addSelect('person.code', 'personCode')
-        .addSelect('person.group', 'personGroup')
-        .addSelect('bookletinfo.name', 'bookletName')
-        .addSelect('cju.code', 'cju_code')
-        .addSelect('cju.coding_issue_option', 'coding_issue_option')
-        .addSelect('cju.updated_at', 'updatedAt')
-        .addSelect('resp.code_v1', 'code_v1')
-        .addSelect('resp.code_v2', 'code_v2')
-        .addSelect('resp.code_v3', 'code_v3')
-        .addSelect('resp.autocoder_invalidated_version', 'autocoder_invalidated_version')
-        .addSelect('resp.status_v1', 'status_v1')
-        .addSelect('user.username', 'username')
-        .addSelect('cju.notes', 'notes')
-        .addSelect('person.id', 'pId')
-        .addSelect('cj.training_id', 'trainingId')
-        .addSelect('cj.missings_profile_id', 'missingsProfileId')
-        .addSelect('cju.response_id', 'responseId')
-        .where('person.workspace_id = :workspaceId', { workspaceId })
-        .andWhere('person.consider = :consider', { consider: true })
-        .andWhere('cj.workspace_id = :workspaceId', { workspaceId });
-
-      applyResolvedExclusionsToQuery(dataQueryBuilder, exclusions, {
-        unitAlias: 'unit',
-        bookletInfoAlias: 'bookletinfo',
-        parameterPrefix: 'variableCompactRows'
-      });
-
-      this.query.applyJobFilters(
-        dataQueryBuilder,
-        normalizedJobDefinitionIds,
-        normalizedCoderTrainingIds,
-        normalizedCoderIds,
-        'cju'
-      );
-      if (normalizedCoderTrainingIds.length === 0) {
-        dataQueryBuilder.andWhere('cj.training_id IS NULL');
-      }
-      this.query.applySelectedCoderJoinFilter(dataQueryBuilder, normalizedCoderIds);
-
-      const rows = await dataQueryBuilder
-        .orderBy('unit.name', 'ASC')
-        .addOrderBy('resp.variableid', 'ASC')
-        .addOrderBy('person.id', 'ASC')
-        .addOrderBy('user.username', 'ASC')
-        .addOrderBy('cju.updated_at', 'ASC')
-        .addOrderBy('cju.id', 'ASC')
-        .offset(offset)
-        .limit(BATCH_SIZE)
-        .getRawMany<CompactByVariableRawRow>();
-
+      const rows = await this.fetchPage(workspaceId, filters, exclusions, offset);
       if (rows.length === 0) {
         break;
       }
 
-      const discussionResultMap = normalizedCoderTrainingIds.length > 0 ?
+      const discussionResultMap = coderTrainingIds.length > 0 ?
         await this.query.getTrainingDiscussionResultsMap(
           workspaceId,
-          normalizedCoderTrainingIds,
+          coderTrainingIds,
           Array.from(new Set(
             rows
               .map(row => this.formatting.toIntegerOrNull(row.responseId))
@@ -197,23 +117,7 @@ export class CodingCompactExportService {
         }
         const groupKey = this.getCompactByVariableGroupKey(row);
         if (currentGroup && currentGroup.key !== groupKey) {
-          const renderedGroup = await this.renderCompactByVariableGroup(
-            currentGroup,
-            includeModalValue,
-            includeDoubleCoded,
-            includeComments,
-            outputCommentsInsteadOfCodes,
-            includeReplayUrl,
-            anonymizeCoders,
-            usePseudoCoders,
-            globalCoderMapping,
-            authToken,
-            req,
-            serverUrl,
-            workspaceId
-          );
-          exportedRowCount += renderedGroup.rowCount;
-          if (renderedGroup.csv) yield renderedGroup.csv;
+          yield currentGroup;
           currentGroup = null;
         }
 
@@ -228,39 +132,80 @@ export class CodingCompactExportService {
       offset += rows.length;
     }
 
-    if (currentGroup) {
-      const renderedGroup = await this.renderCompactByVariableGroup(
-        currentGroup,
-        includeModalValue,
-        includeDoubleCoded,
-        includeComments,
-        outputCommentsInsteadOfCodes,
-        includeReplayUrl,
-        anonymizeCoders,
-        usePseudoCoders,
-        globalCoderMapping,
-        authToken,
-        req,
-        serverUrl,
-        workspaceId
-      );
-      exportedRowCount += renderedGroup.rowCount;
-      if (renderedGroup.csv) yield renderedGroup.csv;
-    }
-
-    if (exportedRowCount === 0) {
-      throw new Error(this.query.getNoCodingResultsMessage(hasScopedJobFilters));
-    }
-
-    this.logger.log(`Exported compact by-variable results for workspace ${workspaceId}`);
+    if (currentGroup) yield currentGroup;
   }
 
-  private buildCompactByVariableHeader(
-    includeComments: boolean,
-    includeModalValue: boolean,
-    includeDoubleCoded: boolean,
-    includeReplayUrl: boolean
-  ): string {
+  private fetchPage(workspaceId: number, filters: Filters, exclusions: Exclusions, offset: number) {
+    const { jobDefinitionIds, coderTrainingIds, coderIds } = filters;
+    const BATCH_SIZE = 1000;
+    const dataQueryBuilder = this.codingJobUnitRepository.createQueryBuilder('cju')
+      .innerJoin('cju.coding_job', 'cj')
+      .innerJoin('cju.response', 'resp')
+      .innerJoin('resp.unit', 'unit')
+      .innerJoin('unit.booklet', 'booklet')
+      .innerJoin('booklet.person', 'person')
+      .leftJoin('booklet.bookletinfo', 'bookletinfo')
+      .leftJoin('cj.codingJobCoders', 'cjc')
+      .leftJoin('cjc.user', 'user')
+      .select('cju.id', 'cjuId')
+      .addSelect('unit.name', 'unitName')
+      .addSelect('resp.variableid', 'variableId')
+      .addSelect('person.login', 'login')
+      .addSelect('person.code', 'personCode')
+      .addSelect('person.group', 'personGroup')
+      .addSelect('bookletinfo.name', 'bookletName')
+      .addSelect('cju.code', 'cju_code')
+      .addSelect('cju.coding_issue_option', 'coding_issue_option')
+      .addSelect('cju.updated_at', 'updatedAt')
+      .addSelect('resp.code_v1', 'code_v1')
+      .addSelect('resp.code_v2', 'code_v2')
+      .addSelect('resp.code_v3', 'code_v3')
+      .addSelect('resp.autocoder_invalidated_version', 'autocoder_invalidated_version')
+      .addSelect('resp.status_v1', 'status_v1')
+      .addSelect('user.username', 'username')
+      .addSelect('cju.notes', 'notes')
+      .addSelect('person.id', 'pId')
+      .addSelect('cj.training_id', 'trainingId')
+      .addSelect('cj.missings_profile_id', 'missingsProfileId')
+      .addSelect('cju.response_id', 'responseId')
+      .where('person.workspace_id = :workspaceId', { workspaceId })
+      .andWhere('person.consider = :consider', { consider: true })
+      .andWhere('cj.workspace_id = :workspaceId', { workspaceId });
+
+    applyResolvedExclusionsToQuery(dataQueryBuilder, exclusions, {
+      unitAlias: 'unit',
+      bookletInfoAlias: 'bookletinfo',
+      parameterPrefix: 'variableCompactRows'
+    });
+
+    this.query.applyJobFilters(
+      dataQueryBuilder,
+      jobDefinitionIds,
+      coderTrainingIds,
+      coderIds,
+      'cju'
+    );
+    if (coderTrainingIds.length === 0) {
+      dataQueryBuilder.andWhere('cj.training_id IS NULL');
+    }
+    this.query.applySelectedCoderJoinFilter(dataQueryBuilder, coderIds);
+
+    return dataQueryBuilder
+      .orderBy('unit.name', 'ASC')
+      .addOrderBy('resp.variableid', 'ASC')
+      .addOrderBy('person.id', 'ASC')
+      .addOrderBy('user.username', 'ASC')
+      .addOrderBy('cju.updated_at', 'ASC')
+      .addOrderBy('cju.id', 'ASC')
+      .offset(offset)
+      .limit(BATCH_SIZE)
+      .getRawMany<CompactByVariableRawRow>();
+  }
+
+  private buildCompactByVariableHeader(options: VariableExportOptions): string {
+    const {
+      includeComments, includeModalValue, includeDoubleCoded, includeReplayUrl
+    } = options;
     const headerColumns = [
       'Unit',
       'Variable',
@@ -287,13 +232,10 @@ export class CodingCompactExportService {
   }
 
   private async getCompactByVariableCoderMapping(
-    workspaceId: number,
-    anonymizeCoders: boolean,
-    usePseudoCoders: boolean,
-    jobDefinitionIds: number[],
-    coderTrainingIds: number[],
-    coderIds: number[]
+    options: VariableExportOptions, filters: Filters
   ): Promise<Map<string, string> | null> {
+    const { workspaceId, anonymizeCoders, usePseudoCoders } = options;
+    const { jobDefinitionIds, coderTrainingIds, coderIds } = filters;
     if (!anonymizeCoders || usePseudoCoders) {
       return null;
     }
@@ -403,19 +345,13 @@ export class CodingCompactExportService {
 
   private async renderCompactByVariableGroup(
     group: CompactByVariableGroup,
-    includeModalValue: boolean,
-    includeDoubleCoded: boolean,
-    includeComments: boolean,
-    outputCommentsInsteadOfCodes: boolean,
-    includeReplayUrl: boolean,
-    anonymizeCoders: boolean,
-    usePseudoCoders: boolean,
-    globalCoderMapping: Map<string, string> | null,
-    authToken: string,
-    req: Request | undefined,
-    serverUrl: string | undefined,
-    workspaceId: number
+    options: VariableExportOptions,
+    globalCoderMapping: Map<string, string> | null
   ): Promise<{ csv: string; rowCount: number }> {
+    const {
+      workspaceId, includeComments, includeModalValue, includeDoubleCoded, outputCommentsInsteadOfCodes,
+      includeReplayUrl, anonymizeCoders, usePseudoCoders, req, authToken = '', serverUrl
+    } = options;
     const codingEntries = Array.from(group.codings.entries())
       .sort(([a], [b]) => a.localeCompare(b));
     if (codingEntries.length === 0) {

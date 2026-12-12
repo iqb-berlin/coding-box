@@ -14,6 +14,8 @@ import {
   ItemMatrixExportDiagnosticsDto
 } from '../../../../../../../api-dto/coding/export-request.dto';
 
+export type { DetailedCodingResultsExportOptions } from './coding-export.types';
+
 type CodingVersion = 'v1' | 'v2' | 'v3';
 
 export interface ExportProgressDetails {
