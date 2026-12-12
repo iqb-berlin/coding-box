@@ -471,7 +471,6 @@ get_modified_file() {
   declare target_file="${REPO_URL}/${TARGET_VERSION}/${2}"
   declare file_type="${3}"
   declare current_env_file=.env.${APP_NAME}
-  declare current_config_file="config/frontend/default.conf.template"
 
   if [ ! -f "${APP_DIR}/${source_file}" ] ||
     ! (curl --stderr /dev/null "${target_file}" | diff -q - "${APP_DIR}/${source_file}" &>/dev/null); then
@@ -489,8 +488,7 @@ get_modified_file() {
       if [ "${file_type}" == "conf-file" ]; then
         printf -- "- Configuration template file '%s' does not exist (anymore).\n" "${source_file}"
         printf "  A version %s configuration template file will be downloaded now ...\n" "${TARGET_VERSION}"
-        printf "  Please compare your current '%s' file with the new template file and " "${current_config_file}"
-        printf "update it, if necessary!\n"
+        printf "  Please check the new configuration file before restarting.\n"
       fi
 
     # source file and target file differ
@@ -505,12 +503,11 @@ get_modified_file() {
 
       if [ "${file_type}" == "conf-file" ]; then
         mv "${APP_DIR}/${source_file}" "${APP_DIR}/${source_file}.old" 2>/dev/null
-        cp "${APP_DIR}/${current_config_file}" "${APP_DIR}/${current_config_file}.old"
         printf -- "- The current configuration template file '%s' is outdated.\n" "${source_file}"
         printf "  A version %s configuration template file will be downloaded now ...\n" "${TARGET_VERSION}"
         printf "  Please compare your current configuration file with the new template file and update it, "
         printf "if necessary!\n"
-        printf "  For comparison use e.g. 'diff %s %s'.\n" "${current_config_file}" "${source_file}"
+        printf "  For comparison use e.g. 'diff %s.old %s'.\n" "${source_file}" "${source_file}"
       fi
 
     fi
@@ -553,10 +550,80 @@ check_environment_file_modifications() {
   printf "Environment template file modification check done.\n\n"
 }
 
+apply_nginx_template() {
+  declare stage="$1"
+  declare template="config/frontend/default.conf.http-template"
+  declare active="config/frontend/default.conf.template"
+  declare target="${APP_DIR}/${template}"
+  declare current="${APP_DIR}/${active}"
+  declare template_changed=true
+
+  curl --silent --fail --output "${stage}/new" "${REPO_URL}/${TARGET_VERSION}/${template}" || return 1
+  [[ -s "${stage}/new" ]] || return 1
+  if [[ -f "${target}" ]] && cmp -s "${target}" "${stage}/new"; then
+    template_changed=false
+  fi
+
+  # A link may point at the other file. Leave both paths under operator control.
+  if [[ -L "${current}" || -L "${target}" ]]; then
+    if ${template_changed} || [[ ! -f "${current}" ]]; then
+      printf -- "- Keeping linked Nginx configuration. Compare it with %s/%s/%s before restarting.\n" \
+        "${REPO_URL}" "${TARGET_VERSION}" "${template}"
+      HAS_CONFIG_FILE_UPDATE=true
+    fi
+    return 0
+  fi
+
+  [[ ! -e "${target}" || -f "${target}" ]] || return 1
+  [[ ! -e "${current}" || -f "${current}" ]] || return 1
+
+  # Compare with the published source release. Both local files may have been edited.
+  if [[ -f "${current}" ]] && cmp -s "${current}" "${stage}/new"; then
+    printf -- "- Active Nginx configuration is up to date.\n"
+  elif [[ -f "${current}" ]] &&
+    curl --silent --fail --output "${stage}/original" "${REPO_URL}/${SOURCE_VERSION}/${template}" &&
+    [[ -s "${stage}/original" ]] && cmp -s "${current}" "${stage}/original"; then
+    [[ ! -d "${current}.old" ]] || return 1
+    cp -p "${current}" "${stage}/backup" || return 1
+    cp -p "${current}" "${stage}/candidate" || return 1
+    cat "${stage}/new" >"${stage}/candidate" || return 1
+    # Recheck just before replacing the bind-mounted file, including on a resumed update.
+    [[ ! -L "${current}" ]] || return 1
+    cmp -s "${current}" "${stage}/original" || return 1
+    mv "${stage}/backup" "${current}.old" || return 1
+    mv "${stage}/candidate" "${current}" || return 1
+    printf -- "- Updated the standard Nginx configuration. Backup saved as '%s.old'.\n" "${active}"
+  elif ${template_changed} || [[ ! -f "${current}" ]]; then
+    printf -- "- Keeping the active Nginx configuration. Compare '%s' with '%s' before restarting.\n" \
+      "${active}" "${template}"
+    HAS_CONFIG_FILE_UPDATE=true
+  fi
+
+  if ${template_changed}; then
+    if [[ -f "${target}" ]]; then
+      cp -p "${target}" "${stage}/backup" || return 1
+      mv "${stage}/backup" "${target}.old" || return 1
+    fi
+    mv "${stage}/new" "${target}" || return 1
+  fi
+}
+
+check_nginx_config() {
+  declare stage failed=false
+  stage=$(mktemp -d "${APP_DIR}/config/frontend/.update.XXXXXXXX") || exit 1
+  apply_nginx_template "${stage}" || failed=true
+  rm -f "${stage}/new" "${stage}/original" "${stage}/backup" "${stage}/candidate"
+  rmdir "${stage}"
+  if ${failed}; then
+    printf >&2 "Nginx configuration update failed. Check config/frontend before retrying.\n"
+    exit 1
+  fi
+}
+
 check_config_files_modifications() {
   printf "8. Configuration template files modification check\n"
 
-  get_modified_file "config/frontend/default.conf.http-template" "config/frontend/default.conf.http-template" "conf-file"
+  check_nginx_config
   get_modified_file "config/keycloak/${APP_NAME}-realm.json" "config/keycloak/realm/${APP_NAME}-realm.json" "conf-file"
   get_modified_file "config/keycloak/${APP_NAME}-realm.config.template" "config/keycloak/realm/${APP_NAME}-realm.config.template" "conf-file"
 
