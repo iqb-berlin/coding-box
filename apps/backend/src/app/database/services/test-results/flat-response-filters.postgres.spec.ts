@@ -6,6 +6,7 @@ import { UnitTagService } from '../workspace/unit-tag.service';
 import { CacheService } from '../../../cache/cache.service';
 import { TestResultsResponsesService } from './test-results-responses.service';
 import { TestResultsSearchService } from './test-results-search.service';
+import { TestResultsFrequenciesService } from './test-results-frequencies.service';
 import { TestResultsFilterOptionsService } from './test-results-filter-options.service';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import { FlatResponseOptions } from './workspace-test-results.types';
@@ -36,6 +37,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
   const testletIgnoredUnits: { bookletId: string; unitId: string; unitAlias?: string }[] = [];
   let importStatistics: PersonQueryService;
   let personResults: TestResultsQueryService;
+  let frequencies: TestResultsFrequenciesService;
   let optionsService: TestResultsFilterOptionsService;
   let searchService: TestResultsSearchService;
 
@@ -124,6 +126,9 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     personResults = new TestResultsQueryService(
       db.getRepository(Persons), db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(ResponseEntity), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), createMock<UnitTagService>({ findAllByUnitIds: async () => [] }), createMock<CacheService>(), exclusions
     );
+    frequencies = new TestResultsFrequenciesService(db.getRepository(ResponseEntity), createMock<CacheService>({
+      get: async () => null, set: async () => undefined
+    }), exclusions);
     optionsService = new TestResultsFilterOptionsService(db.getRepository(ResponseEntity), db, exclusions);
     searchService = new TestResultsSearchService(
       db.getRepository(ResponseEntity),
@@ -220,6 +225,75 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await expectResponses({ unit: 'UNIT_E', processingDurations: 'Unbekannt' }, [8]);
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 96');
+    }
+  });
+
+  it('respects a zero short-run threshold for results and duration choices', async () => {
+    const filters = { unit: 'UNIT_B', shortProcessing: 'true' };
+    await expectResponses(filters, [5]); // 59 seconds at the default threshold of 60 seconds
+    for (const threshold of [0, '0']) {
+      await expectResponses({ ...filters, shortProcessingThresholdMs: threshold }, []);
+      const categories = { unit: 'UNIT_B', processingDurationThresholdMs: threshold };
+      await expectResponses({ ...categories, processingDurations: 'Lang' }, [5]);
+      expect((await optionsService.findFlatResponseFilterOptions(42, categories)).processingDurations).toEqual(['Lang']);
+    }
+  });
+
+  it('uses the same visible occurrences for table rows, frequencies and quick search', async () => {
+    await db.query(`INSERT INTO unit VALUES (91,5,'LEFT','ORIGINAL'), (92,5,'RIGHT','ORIGINAL');
+      INSERT INTO response (id,unitid,variableid,status,value) VALUES (91,91,'measure',3,'1'), (92,92,'measure',3,'0')`);
+    testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL', unitAlias: 'LEFT' });
+    const combos = [{ unitKey: 'ORIGINAL', variableId: 'measure', values: ['0', '1'] }];
+    try {
+      await expectResponses({ response: 'measure' }, [92]);
+      expect((await frequencies.findFlatResponseFrequencies(42, combos))['ORIGINAL:measure']).toEqual({
+        total: 1, values: [{ value: '0', count: 1, p: 1 }, { value: '1', count: 0, p: 0 }]
+      });
+      const units = await personResults.quickSearchTestResults(42, 'ORIGINAL', 8, 'unit');
+      expect(units.totals.unit).toBe(1);
+      expect(units.units.map(row => row.unitName)).toEqual(['RIGHT']);
+      const responses = await personResults.quickSearchTestResults(42, 'measure', 8, 'response');
+      expect(responses.totals.response).toBe(1);
+      expect(responses.responses.map(row => row.responseId)).toEqual([92]);
+
+      globalIgnoredUnits.push('ORIGINAL');
+      await expectResponses({ response: 'measure' }, []);
+      expect((await frequencies.findFlatResponseFrequencies(42, combos))['ORIGINAL:measure'].total).toBe(0);
+      expect((await personResults.quickSearchTestResults(42, 'ORIGINAL', 8, 'unit')).units).toEqual([]);
+      expect((await personResults.quickSearchTestResults(42, 'measure', 8, 'response')).responses).toEqual([]);
+    } finally {
+      globalIgnoredUnits.splice(1);
+      testletIgnoredUnits.length = 0;
+      await db.query('DELETE FROM response WHERE id IN (91,92); DELETE FROM unit WHERE id IN (91,92)');
+    }
+  });
+
+  it('measures the span across positive timestamps from visible unit, booklet and session logs', async () => {
+    const filters = { unit: 'UNIT_E', includeLogAnomalies: 'true', sessionSpanThresholdMs: 86400000 };
+    const filtered = { ...filters, logAnomalies: 'session_span_long' };
+    const check = async (matches: boolean) => {
+      const [row] = await expectResponses(filters, [8]);
+      expect(row.logAnomalies.some(anomaly => anomaly.code === 'session_span_long')).toBe(matches);
+      await expectResponses(filtered, matches ? [8] : []);
+    };
+    try {
+      await db.query(`INSERT INTO unit VALUES (91,5,'HIDDEN','ORIGINAL');
+        INSERT INTO unitlog VALUES (91,5,'PLAYER','RUNNING',1000), (92,5,'PLAYER','RUNNING',172801000),
+          (93,91,'PLAYER','RUNNING',345601000), (94,5,'PLAYER','RUNNING',0)`);
+      testletIgnoredUnits.push({ bookletId: 'BOOKLET_E', unitId: 'ORIGINAL', unitAlias: 'HIDDEN' });
+      await check(true); // the two dated, visible unit events span 48 hours
+      await db.query('UPDATE unitlog SET ts = NULL WHERE id = 91');
+      await check(false);
+      await db.query('UPDATE session SET ts = 86401000 WHERE id = 501');
+      await check(true); // exactly 24 hours between session and unit
+      await db.query('UPDATE session SET ts = NULL WHERE id = 501');
+      await db.query("INSERT INTO bookletlog VALUES (91,5,'CURRENT_UNIT_ID','UNIT_E',86401000)");
+      await check(true);
+    } finally {
+      testletIgnoredUnits.length = 0;
+      await db.query(`UPDATE session SET ts = NULL WHERE id = 501;
+        DELETE FROM bookletlog WHERE id = 91; DELETE FROM unitlog WHERE id BETWEEN 91 AND 94;
+        DELETE FROM unit WHERE id = 91`);
     }
   });
 

@@ -16,7 +16,7 @@ const isEnabled = (raw: string | undefined): boolean => ['true', '1', 'yes']
   .includes(String(raw || '').trim().toLowerCase());
 
 const finiteThreshold = (raw: number | string | undefined, fallback: number): number => {
-  const parsed = Number(String(raw || '').trim() || fallback);
+  const parsed = Number(String(raw ?? '').trim() || fallback);
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 

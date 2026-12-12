@@ -5,7 +5,8 @@ import { CacheService } from '../../../cache/cache.service';
 import { ResponseEntity } from '../../entities/response.entity';
 import { FLAT_FREQUENCIES_CACHE_PREFIX } from '../workspace/workspace-constants';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { applyExclusionsToQuery, excludeAutocoderGeneratedResponses } from './test-results.util';
+import { applyLogUnitExclusions } from './booklet-visit-status';
+import { excludeAutocoderGeneratedResponses } from './test-results.util';
 import { FlatFrequenciesResult } from './workspace-test-results.types';
 
 @Injectable()
@@ -53,7 +54,7 @@ export class TestResultsFrequenciesService {
       return keyA.localeCompare(keyB);
     });
 
-    const cacheKey = `${FLAT_FREQUENCIES_CACHE_PREFIX}${workspaceId}-${JSON.stringify(sortedCombos)}`;
+    const cacheKey = `${FLAT_FREQUENCIES_CACHE_PREFIX}${workspaceId}-v2-${JSON.stringify(sortedCombos)}`;
     const cached = await this.cacheService.get<FlatFrequenciesResult>(cacheKey);
     if (cached) {
       return cached;
@@ -91,9 +92,7 @@ export class TestResultsFrequenciesService {
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    applyExclusionsToQuery(qb, exclusions, {
-      bookletInfoAlias: 'bookletinfo'
-    });
+    applyLogUnitExclusions(qb, exclusions);
     excludeAutocoderGeneratedResponses(qb);
 
     const params: Record<string, unknown> = {};

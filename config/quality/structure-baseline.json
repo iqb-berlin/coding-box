@@ -888,17 +888,17 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
       "file": {
-        "max-lines": 992
+        "max-lines": 980
       },
       "functions": {
         "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
-          "max-lines-per-function": 233
+          "max-lines-per-function": 227
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalyDetails#1": {
           "max-lines-per-function": 103
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalySql#1": {
-          "max-lines-per-function": 117
+          "max-lines-per-function": 114
         }
       }
     },
@@ -936,7 +936,7 @@
       "file": {},
       "functions": {
         "class TestResultsFrequenciesService#1/method findFlatResponseFrequencies#1": {
-          "max-lines-per-function": 169
+          "max-lines-per-function": 167
         }
       }
     },

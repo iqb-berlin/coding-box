@@ -10,6 +10,7 @@ import {
 } from 'typeorm';
 import { controllerEndAnomaly, controllerEndStatusSql, controllerErrorEvidence } from './controller-log-context';
 import { longestFocusInterval, focusIntervalSql } from './focus-log-interval';
+import { observedLogSpan, observedLogSpanSql } from './observed-log-span';
 import { allLastValuesMatchSql, lastIncompleteProgressSql, possibleLastValues } from './last-log-values';
 import {
   hasBookletLogsSql, missingNavigationSql, visibleLogUnitSql, visitExclusionParameters
@@ -251,10 +252,7 @@ export class TestResultsAnomaliesService {
             AND COALESCE(bl.parameter, '') ILIKE '%debug%'
         )`;
       case 'session_span_long':
-        return `(SELECT MAX(ts) - MIN(ts) FROM (
-          SELECT ts FROM bookletlog WHERE bookletid = "bookletEntity"."id" AND ts > 0
-          UNION ALL SELECT ts FROM session WHERE bookletid = "bookletEntity"."id" AND ts > 0
-        ) observed) >= ${sessionSpanThreshold}`;
+        return `${observedLogSpanSql('"bookletEntity"."id"', visibleUnit)} >= ${sessionSpanThreshold}`;
       case 'orphan_logs':
         return `EXISTS (
           SELECT 1 FROM bookletlog bl
@@ -387,11 +385,6 @@ export class TestResultsAnomaliesService {
     return new Map(
       rows.map(row => [Number(row.id), String(row.name || '')])
     );
-  }
-
-  private toLogTimestamp(value: number | string | null | undefined): number | null {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }
 
   private formatDurationForEvidence(ms: number): string {
@@ -702,11 +695,6 @@ export class TestResultsAnomaliesService {
       recordLogCoverage?.(bookletId);
       const controllerLogs = logs.filter(log => log.key === 'CONTROLLER');
       const startedLogs = controllerLogs.filter(log => ['LOADING', 'RUNNING'].includes(String(log.parameter || '')));
-      const allTimestamps = [
-        ...logs.map(log => this.toLogTimestamp(log.ts)),
-        ...bookletSessions.map(session => this.toLogTimestamp(session.ts))
-      ].filter((ts): ts is number => ts !== null);
-
       this.addControllerError(result, bookletId, logs, controllerLogs);
 
       const endAnomaly = controllerEndAnomaly(controllerLogs);
@@ -773,17 +761,15 @@ export class TestResultsAnomaliesService {
         });
       }
 
-      if (allTimestamps.length > 1) {
-        const span = Math.max(...allTimestamps) - Math.min(...allTimestamps);
-        if (span >= thresholds.sessionSpanThresholdMs) {
-          this.addLogAnomaly(result, bookletId, {
-            code: 'session_span_long',
-            severity: 'info',
-            label: 'Lange Zeitspanne',
-            evidence: `Logs verteilen sich über ${this.formatDurationForEvidence(span)}`,
-            count: 1
-          });
-        }
+      const span = observedLogSpan([logs, bookletSessions, ...bookletUnits.map(unit => unitLogsByUnit.get(unit.id) || [])]);
+      if (span >= thresholds.sessionSpanThresholdMs) {
+        this.addLogAnomaly(result, bookletId, {
+          code: 'session_span_long',
+          severity: 'info',
+          label: 'Lange Zeitspanne',
+          evidence: `Logs verteilen sich über ${this.formatDurationForEvidence(span)}`,
+          count: 1
+        });
       }
 
       if (logs.length > 0 && startedLogs.length === 0) {

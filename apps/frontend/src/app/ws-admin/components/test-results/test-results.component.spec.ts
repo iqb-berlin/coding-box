@@ -1143,9 +1143,19 @@ describe('TestResultsComponent', () => {
       report: { deletedUnit: number; warnings: string[] };
     }>();
     const unit = { id: 7, alias: 'Unit 7', name: 'Unit 7' };
-    const booklet = { id: 1, name: 'Booklet 1', units: [unit, { id: 8, alias: 'Unit 8', name: 'Unit 8' }] };
+    const booklet = {
+      id: 1, name: 'Booklet 1', navigationStatus: 'incomplete', units: [unit, { id: 8, alias: 'Unit 8', name: 'Unit 8' }]
+    };
     const otherBooklet = { id: 2, name: 'Booklet 2', units: [{ id: 9, alias: 'Unit 9', name: 'Unit 9' }] };
+    TestBed.inject(TestResultService).getPersonTestResults = jest.fn().mockReturnValue(of([
+      { ...booklet, navigationStatus: 'complete', units: [booklet.units[1]] }, otherBooklet
+    ]));
+    component.testPerson.set({
+      id: 1, code: 'P1', group: 'G', login: 'L', uploaded_at: new Date()
+    });
     component.booklets.set([booklet, otherBooklet] as never);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.incomplete-warning')).toBeTruthy();
     const originalBooklets = component.booklets();
     const unitIds = computed(() => component.booklets().map(
       current => current.units.map(currentUnit => currentUnit.id)
@@ -1162,6 +1172,7 @@ describe('TestResultsComponent', () => {
     deleteResponse.complete();
     await fixture.whenStable();
 
+    expect(fixture.nativeElement.querySelector('.incomplete-warning')).toBeNull();
     expect(unitIds()).toEqual([[8], [9]]);
     expect(originalBooklets[0].units.map(current => current.id)).toEqual([7, 8]);
     expect(component.booklets()[0]).not.toBe(originalBooklets[0]);

@@ -6,7 +6,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository
 } from 'typeorm';
-import { bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
+import { applyLogUnitExclusions, bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
 import { controllerRunDurations } from './controller-run-duration';
 import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { CacheService } from '../../../cache/cache.service';
@@ -540,7 +540,7 @@ export class TestResultsQueryService {
       .andWhere('(unit.name ILIKE :query OR unit.alias ILIKE :query)', {
         query: likeQuery
       });
-    applyExclusionsToQuery(unitQb, exclusions);
+    applyLogUnitExclusions(unitQb, exclusions);
 
     const responseQb = this.responseRepository
       .createQueryBuilder('response')
@@ -554,7 +554,7 @@ export class TestResultsQueryService {
         '(response.variableid ILIKE :query OR response.value ILIKE :query)',
         { query: likeQuery }
       );
-    applyExclusionsToQuery(responseQb, exclusions);
+    applyLogUnitExclusions(responseQb, exclusions);
     excludeAutocoderGeneratedResponses(responseQb);
 
     const run = <T>(

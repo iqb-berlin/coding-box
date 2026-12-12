@@ -4,6 +4,7 @@ import {
   catchError, Observable, of, Subject, tap
 } from 'rxjs';
 import { TestResultPreferences } from './test-result-preferences';
+import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { SERVER_URL } from '../../../injection-tokens';
 import { TestResultCacheService } from './test-result-cache.service';
 import { ValidationTaskStateService } from '../validation/validation-task-state.service';
@@ -36,9 +37,7 @@ export interface TestResultItem {
   [key: string]: unknown;
 }
 
-export interface PersonTestResult {
-  [key: string]: unknown;
-}
+export type { PersonTestResult };
 
 export interface FlatResponseFilterRequest {
   workspaceId: number;
