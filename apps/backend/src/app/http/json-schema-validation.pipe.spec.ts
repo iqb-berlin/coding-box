@@ -12,6 +12,7 @@ describe('JSON request contracts', () => {
   });
 
   it.each([
+    ['WorkspaceTestResultsExportController_startExportTestResultsJob', { logThresholds: { focusLostThresholdMs: 12000.5 } }],
     ['StartAutocoding', { autoCoderRun: 1, selection: { groupNames: ['12'], personIds: [12] } }],
     ['StartAutocoding', { autoCoderRun: 2, selection: { groupNames: [] } }],
     ['StartAutocoding', { autoCoderRun: 1, selection: { personIds: ['12'] } }],
@@ -53,6 +54,7 @@ describe('JSON request contracts', () => {
         mode: 'vomd-field', scope: 'wrong', profileId: 'p', entryId: 'e'
       }
     },
+    { exportType: 'test-results', testResultFilters: { logThresholds: { longLoadingThresholdMs: 100.5 } } },
     { exportType: 'test-results', testResultFilters: { personIds: ['12'] } },
     { exportType: 'by-coder', anonymizeCoders: 'false' }
   ])('validates discriminated export payloads: %j', payload => {

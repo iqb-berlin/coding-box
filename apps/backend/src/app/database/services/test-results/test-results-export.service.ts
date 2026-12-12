@@ -28,6 +28,7 @@ import { Chunk, TcMergeResponse } from '../shared';
 import {
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
+import { applyLogUnitExclusions } from './booklet-visit-status';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import {
   applyExclusionsToQuery, applyIgnoredBookletsToQuery, createGeoGebraValueCondition, nonAutocoderGeneratedResponseCondition, parseStoredResponseValue
@@ -71,16 +72,16 @@ export class TestResultsExportService {
   }
 
   private getLogAnomalyExportColumns(
-    anomalies: LogAnomalySummary[]
+    anomalies?: LogAnomalySummary[]
   ): Record<string, string | number> {
     return {
-      log_anomaly_count: anomalies.reduce(
-        (sum, anomaly) => sum + anomaly.count,
-        0
-      ),
-      log_anomaly_max_severity: anomalies[0]?.severity || '',
-      log_anomaly_codes: anomalies.map(anomaly => anomaly.code).join('|'),
-      log_anomaly_labels: anomalies.map(anomaly => anomaly.label).join('|')
+      log_anomaly_scope: 'person_booklet',
+      log_availability: anomalies ? 'imported' : 'no_logs',
+      log_rule_count: anomalies?.length ?? '',
+      controller_error_event_count: anomalies ? (anomalies.find(a => a.code === 'controller_error')?.count ?? 0) : '',
+      log_anomaly_max_severity: anomalies?.[0]?.severity || '',
+      log_anomaly_codes: (anomalies || []).map(anomaly => anomaly.code).join('|'),
+      log_anomaly_labels: (anomalies || []).map(anomaly => anomaly.label).join('|')
     };
   }
 
@@ -121,12 +122,7 @@ export class TestResultsExportService {
     ];
 
     if (includeLogAnomalies) {
-      headers.push(
-        'log_anomaly_count',
-        'log_anomaly_max_severity',
-        'log_anomaly_codes',
-        'log_anomaly_labels'
-      );
+      headers.push('log_anomaly_scope', 'log_availability', 'log_rule_count', 'controller_error_event_count', 'log_anomaly_max_severity', 'log_anomaly_codes', 'log_anomaly_labels');
     }
 
     const csvStream = csv.format({
@@ -159,7 +155,7 @@ export class TestResultsExportService {
         ])
         .where('person.workspace_id = :workspaceId', { workspaceId })
         .andWhere('person.consider = :consider', { consider: true });
-      applyExclusionsToQuery(qb, exclusions);
+      applyLogUnitExclusions(qb, exclusions);
 
       if (filters?.groupNames?.length) {
         qb.andWhere('person.group IN (:...groupNames)', {
@@ -245,7 +241,7 @@ export class TestResultsExportService {
       const anomaliesByBookletId = includeLogAnomalies ?
         await this.anomalies.findLogAnomaliesForBooklets(
           Array.from(new Set(units.map(unit => unit.booklet.id))),
-          this.anomalies.buildLogAnomalyThresholds({}),
+          this.anomalies.buildLogAnomalyThresholds(filters?.logThresholds || {}),
           exclusions
         ) :
         new Map<number, LogAnomalySummary[]>();
@@ -363,7 +359,7 @@ export class TestResultsExportService {
           Object.assign(
             row,
             this.getLogAnomalyExportColumns(
-              anomaliesByBookletId.get(unit.booklet.id) || []
+              anomaliesByBookletId.get(unit.booklet.id)
             )
           );
         }
@@ -697,7 +693,7 @@ export class TestResultsExportService {
         .addSelect('bookletinfo.name', 'bookletname')
         .where('person.workspace_id = :workspaceId', { workspaceId })
         .andWhere('person.consider = :consider', { consider: true });
-      applyExclusionsToQuery(qb, exclusions);
+      applyLogUnitExclusions(qb, exclusions);
 
       if (filters?.groupNames?.length) {
         qb.andWhere('person.group IN (:...groupNames)', {
@@ -838,7 +834,7 @@ export class TestResultsExportService {
       .select('DISTINCT unit.name', 'name')
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
-    applyExclusionsToQuery(unitsQuery, exclusions);
+    applyLogUnitExclusions(unitsQuery, exclusions);
     const units = await unitsQuery
       .orderBy('unit.name', 'ASC')
       .getRawMany();

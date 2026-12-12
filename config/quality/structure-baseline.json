@@ -888,21 +888,17 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
       "file": {
-        "max-lines": 1220
+        "max-lines": 992
       },
       "functions": {
         "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
-          "max-lines-per-function": 425
-        },
-        "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1/anonymous:17c488826f714fe7#1": {
-          "complexity": 41,
-          "max-lines-per-function": 281
+          "max-lines-per-function": 233
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalyDetails#1": {
           "max-lines-per-function": 103
         },
         "class TestResultsAnomaliesService#1/method getLogAnomalySql#1": {
-          "max-lines-per-function": 249
+          "max-lines-per-function": 117
         }
       }
     },
@@ -924,7 +920,7 @@
           "max-lines-per-function": 294
         },
         "class TestResultsExportService#1/method exportTestResultsToStream#1": {
-          "max-lines-per-function": 249
+          "max-lines-per-function": 244
         }
       }
     },
@@ -932,7 +928,7 @@
       "file": {},
       "functions": {
         "class TestResultsFilterOptionsService#1/method findFlatResponseFilterOptions#1": {
-          "max-lines-per-function": 132
+          "max-lines-per-function": 129
         }
       }
     },
@@ -959,14 +955,14 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 1040
+        "max-lines": 1003
       },
       "functions": {
         "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
           "max-lines-per-function": 118
         },
         "class TestResultsQueryService#1/method findPersonTestResults#1": {
-          "max-lines-per-function": 216
+          "max-lines-per-function": 176
         },
         "class TestResultsQueryService#1/method findUnitsByName#1": {
           "max-lines-per-function": 127

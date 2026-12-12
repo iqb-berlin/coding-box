@@ -50,9 +50,17 @@ describe('CacheService', () => {
     await expect(service.incr('count')).resolves.toBe(0);
   });
 
+  it('ignores retained filter options from the old navigation and duration rules', async () => {
+    const oldKey = 'flat_response_filter_options:3:v4:thr500';
+    redis.get.mockImplementation(async key => (key === oldKey ? JSON.stringify({ unitProgresses: ['Vollständig'] }) : null));
+    const key = service.generateFlatResponseFilterOptionsCacheKey(3, 4, 500);
+    await expect(service.get(key)).resolves.toBeNull();
+    expect(key.startsWith('flat_response_filter_options:3:')).toBe(true);
+  });
+
   it('generates stable cache keys', () => {
     expect(service.generateFlatResponseFilterOptionsVersionKey(3)).toBe('flat_response_filter_options:version:3');
-    expect(service.generateFlatResponseFilterOptionsCacheKey(3, 4, 500)).toBe('flat_response_filter_options:3:v4:thr500');
+    expect(service.generateFlatResponseFilterOptionsCacheKey(3, 4, 500)).toBe('flat_response_filter_options:3:schema4:v4:thr500');
     expect(service.generateUnitResponseCacheKey(1, 'person', 'unit')).toBe('responses:1:person:unit');
     expect(service.generateValidationCacheKey(2, 'hash')).toBe('validation:v2:2:hash');
   });

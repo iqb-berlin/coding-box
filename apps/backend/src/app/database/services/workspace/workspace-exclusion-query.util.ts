@@ -3,7 +3,7 @@ import { SelectQueryBuilder, ObjectLiteral } from 'typeorm';
 export type ResolvedWorkspaceExclusions = {
   globalIgnoredUnits: string[];
   ignoredBooklets: string[];
-  testletIgnoredUnits: { bookletId: string; unitId: string }[];
+  testletIgnoredUnits: { bookletId: string; unitId: string; unitAlias?: string }[];
 };
 
 export type ExclusionQueryOptions = {
@@ -22,22 +22,27 @@ export const normalizeExclusionBookletId = (
   value: string | null | undefined
 ): string => String(value || '').trim().toUpperCase();
 
-const normalizedUnitSql = (expression: string): string => (
-  `REGEXP_REPLACE(UPPER(${expression}), '\\.XML$', '', 'i')`
+// PostgreSQL's default BTRIM only strips spaces. Use the same characters as String.trim().
+const trimCharacters = String.raw`\0009\000A\000B\000C\000D\0020\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000\FEFF`;
+
+export const normalizedUnitSql = (expression: string): string => (
+  `REGEXP_REPLACE(UPPER(BTRIM(${expression}, U&'${trimCharacters}')), '\\.XML$', '', 'i')`
 );
 
 export function isExcludedByResolvedExclusions(
   exclusions: ResolvedWorkspaceExclusions,
   bookletName: string | null | undefined,
-  unitName: string | null | undefined
+  unit: string | { name: string; alias?: string | null } | null | undefined
 ): boolean {
-  const normalizedUnit = normalizeExclusionUnitId(unitName);
+  const occurrence = typeof unit === 'object' ? unit : null;
+  const normalizedUnit = normalizeExclusionUnitId(typeof unit === 'string' ? unit : occurrence?.name);
+  const globalUnit = normalizeExclusionUnitId(occurrence?.alias) || normalizedUnit;
   const normalizedBooklet = normalizeExclusionBookletId(bookletName);
 
   if (
-    normalizedUnit &&
+    globalUnit &&
     exclusions.globalIgnoredUnits.map(normalizeExclusionUnitId)
-      .includes(normalizedUnit)
+      .includes(globalUnit)
   ) {
     return true;
   }
@@ -53,7 +58,7 @@ export function isExcludedByResolvedExclusions(
   if (normalizedBooklet && normalizedUnit) {
     return exclusions.testletIgnoredUnits.some(t => (
       normalizeExclusionBookletId(t.bookletId) === normalizedBooklet &&
-      normalizeExclusionUnitId(t.unitId) === normalizedUnit
+      normalizeExclusionUnitId((occurrence && t.unitAlias) || t.unitId) === normalizedUnit
     ));
   }
 
