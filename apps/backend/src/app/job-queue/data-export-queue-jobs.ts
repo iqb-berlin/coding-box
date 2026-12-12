@@ -1,7 +1,38 @@
 import type { Job, Queue } from 'bullmq';
-import type { ExportJobData } from './job-queue.service';
+import type { BackgroundExportRequest } from '../../../../../api-dto/coding/export-request.dto';
 import { isTestDataCsvExport, jobMatchesWorkspace } from './job-queue.util';
 import { getErrorMessage } from '../utils/error.util';
+
+export type ExportJobData = BackgroundExportRequest & {
+  workspaceId: number;
+  userId: number;
+  isCancelled?: boolean;
+};
+
+export type ExportJobProgressPhase = 'preparing'
+| 'counting'
+| 'writing'
+| 'finalizing'
+| 'completed';
+
+export interface ExportJobProgress {
+  percentage: number;
+  phase?: ExportJobProgressPhase;
+  processedRows?: number;
+  totalRows?: number;
+  message?: string;
+}
+
+export interface ExportJobResult {
+  fileId: string;
+  fileName: string;
+  filePath: string;
+  fileSize: number;
+  workspaceId: number;
+  userId: number;
+  exportType: string;
+  createdAt: number;
+}
 
 export async function listWorkspaceExportJobs(queue: Queue, workspaceId: number): Promise<Job<ExportJobData>[]> {
   const jobs = await queue.getJobs(['completed', 'failed', 'active', 'waiting', 'prioritized', 'delayed']);

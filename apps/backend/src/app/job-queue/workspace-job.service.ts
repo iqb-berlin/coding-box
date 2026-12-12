@@ -6,6 +6,7 @@ import { EntityManager, In, Repository } from 'typeorm';
 import { ProcessDto } from '../../../../../api-dto/workspaces/process-dto';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
+import { ExportJobCancellation } from './export-job-cancellation';
 import { toJobProcess } from './job-queue-overview';
 import { jobWorkspaceId, requireJobId } from './job-queue.util';
 
@@ -36,7 +37,8 @@ export interface WorkspaceDeletionJob {
 export class WorkspaceJobService {
   constructor(
     @Inject(WORKSPACE_JOB_QUEUES) private readonly queues: ReadonlyMap<string, Queue>,
-    @InjectRepository(ValidationTask) private readonly validationTasks: Repository<ValidationTask>
+    @InjectRepository(ValidationTask) private readonly validationTasks: Repository<ValidationTask>,
+    private readonly exportCancellation: ExportJobCancellation
   ) { }
 
   async getWorkspaceJob<T = Record<string, unknown>, R = Job['returnvalue']>(
@@ -50,6 +52,48 @@ export class WorkspaceJobService {
 
     const tasks = await this.loadValidationTasks(queueName, [job]);
     return this.workspaceIdFor(queueName, job, tasks) === workspaceId ? job as Job<T, R> : null;
+  }
+
+  private async removeOrCancelDatabaseExport(job: Job, workspaceId: number): Promise<boolean> {
+    try {
+      await job.remove();
+    } catch {
+      // A worker may have locked the export since the state check.
+      const active = await this.getWorkspaceJob(workspaceId, 'database-export', requireJobId(job));
+      if (!active || await active.getState() !== 'active') return false;
+      await active.updateData({ ...active.data, isCancelled: true });
+    }
+    return true;
+  }
+
+  async cancelJob(queueName: string, jobId: string, workspaceId: number): Promise<boolean> {
+    const job = await this.getWorkspaceJob(workspaceId, queueName, jobId);
+    if (!job) return false;
+
+    try {
+      const state = await job.getState();
+      const removableStates = ['waiting', 'prioritized', 'delayed', 'paused', 'completed', 'failed', 'cancelled'];
+      if (removableStates.includes(state)) {
+        if (queueName === 'database-export') return await this.removeOrCancelDatabaseExport(job, workspaceId);
+        await job.remove();
+        return true;
+      }
+
+      if (state !== 'active') return false;
+      if (queueName === 'data-export') {
+        await this.exportCancellation.mark(job, requireJobId(job));
+        return true;
+      }
+      if (queueName === 'database-export') {
+        await job.updateData({ ...job.data, isCancelled: true });
+        return true;
+      }
+      if (queueName !== 'test-person-coding') return false;
+      await job.updateData({ ...job.data, isPaused: true });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async findActiveWorkspaceJob(queueName: string, workspaceId: number, manager?: EntityManager): Promise<Job | undefined> {

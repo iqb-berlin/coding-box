@@ -613,6 +613,43 @@ describe('CodingResultsExportService', () => {
     expect(worksheet.getRow(1).getCell(5).value).toBeNull();
   });
 
+  it.each([
+    ['most-frequent', ['UNIT1_VAR1'], [7]],
+    ['new-row-per-variable', ['Variable', 'coder-a'], ['VAR1', '7']],
+    ['new-column-per-coder', ['UNIT1_VAR1_coder-a'], ['7']]
+  ] as const)('uses the same eligible results in the %s layout', async (method, columns, values) => {
+    const { service, responseRepository } = createService({
+      codingJobUnits: [
+        { ...baseUnit, coding_issue_option: null },
+        { ...baseUnit, unit_name: 'hidden.xml', variable_id: 'OMITTED' },
+        { ...baseUnit, variable_id: 'BAD_STATUS', response: { ...baseUnit.response, status_v1: 0 } },
+        {
+          ...baseUnit,
+          variable_id: 'OTHER_PERSON',
+          response: {
+            unit: {
+              booklet: { bookletinfo: { name: 'OTHER' }, person: { login: 'other', code: 'person' } }
+            }
+          }
+        }
+      ],
+      exclusions: { globalIgnoredUnits: ['HIDDEN'], ignoredBooklets: ['OTHER'], testletIgnoredUnits: [] }
+    });
+    const output = await service.exportCodingResultsAggregated(
+      1, false, false, false, false, method, false, false, '', undefined, true
+    );
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(output as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    const sheet = workbook.worksheets[0];
+    const rows = [1, 2].map(row => Array.from({ length: sheet.columnCount }, (_, column) => sheet.getCell(row, column + 1).value));
+    expect(sheet.rowCount).toBe(2);
+    expect(rows).toEqual([
+      ['Test Person Login', 'Test Person Code', 'Test Person Group', ...columns],
+      ['login-1', 'code-1', 'group-1', ...values]
+    ]);
+    expect(responseRepository.createQueryBuilder).not.toHaveBeenCalled();
+  });
+
   it('adds modal tie metadata to most-frequent aggregated export variables', async () => {
     const { service } = createService({
       codingJobUnits: [

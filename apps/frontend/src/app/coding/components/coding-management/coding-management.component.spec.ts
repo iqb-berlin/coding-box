@@ -597,6 +597,25 @@ describe('CodingManagementComponent', () => {
       expect(mockTestPersonCodingService.getAutocodingReadiness).toHaveBeenCalledWith(1, 1, true);
     });
 
+    it('replaces a scheduled automatic update with a manual refresh and still handles later changes', () => {
+      jest.useFakeTimers();
+      try {
+        const fetch = mockCodingManagementService.fetchCodingStatistics as jest.Mock;
+        fetch.mockClear();
+        autoCodingCompletedSubject.next({});
+        component.refreshCodingStatusOverview();
+        expect(fetch).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(250);
+        expect(fetch).toHaveBeenCalledTimes(1);
+
+        autoCodingCompletedSubject.next({});
+        jest.advanceTimersByTime(250);
+        expect(fetch).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('should defer automatic coding status refresh while a guarded background job is running', () => {
       jest.useFakeTimers();
       try {

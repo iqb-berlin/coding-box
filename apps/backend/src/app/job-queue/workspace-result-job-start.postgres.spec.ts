@@ -15,7 +15,7 @@ import { CacheService } from '../cache/cache.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
 import { JobQueueService } from './job-queue.service';
-import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
+import { jobQueueClientProviders } from './job-queue-client.module';
 
 const integration = process.env.POSTGRES_INTEGRATION_TESTS === 'true' && process.env.BULLMQ_TEST_REDIS_PORT ? describe : describe.skip;
 
@@ -51,7 +51,7 @@ integration('Workspace result job starts with two API instances', () => {
           BullModule.registerQueue(...JOB_QUEUE_NAMES.map(name => ({ name })))
         ],
         providers: [
-          JobQueueService, WorkspaceJobService, workspaceJobQueuesProvider,
+          ...jobQueueClientProviders,
           { provide: getDataSourceToken(), useValue: database },
           { provide: getRepositoryToken(ValidationTask), useValue: {} }
         ]

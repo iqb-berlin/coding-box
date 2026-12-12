@@ -1,5 +1,7 @@
+import { Injectable } from '@nestjs/common';
 import type { Job } from 'bullmq';
 
+@Injectable()
 export class ExportJobCancellation {
   private readonly controllers = new Map<string, AbortController>();
 

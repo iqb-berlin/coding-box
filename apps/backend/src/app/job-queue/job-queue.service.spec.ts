@@ -1,4 +1,6 @@
 import { ConflictException } from '@nestjs/common';
+import { ExportJobCancellation } from './export-job-cancellation';
+import { DataExportQueueService } from './data-export-queue.service';
 import { JobQueueService } from './job-queue.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
@@ -46,14 +48,16 @@ describe('JobQueueService and workspace queue access', () => {
       find: jest.fn().mockResolvedValue([{ id: 7, workspace_id: 1 }])
     };
     const providerQueues = [...queues.slice(0, 7), queues[13], ...queues.slice(7, 13)];
+    const exportCancellation = new ExportJobCancellation();
     workspaceJobs = new WorkspaceJobService(
       workspaceJobQueuesProvider.useFactory(...providerQueues as never[]),
-      validationTaskRepository as never
+      validationTaskRepository as never,
+      exportCancellation
     );
     service = new JobQueueService(
       queues[0] as never,
       queues[1] as never,
-      queues[2] as never,
+      new DataExportQueueService(queues[2] as never, workspaceJobs, exportCancellation),
       queues[3] as never,
       queues[4] as never,
       queues[5] as never,
@@ -356,6 +360,17 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.cancelWorkspaceJob(1, 'data-export', 'job-1')).resolves.toBe(true);
     expect(signal.aborted).toBe(true);
     expect(otherSignal.aborted).toBe(false);
+  });
+
+  it.each(['completed', 'failed'])('retains a %s export on dedicated cancellation and removes it on workspace cancellation', async state => {
+    const job = createJob({ workspaceId: 1 }, state);
+    queues[2].getJob.mockResolvedValue(job);
+
+    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
+    expect(job.remove).not.toHaveBeenCalled();
+    await expect(service.cancelWorkspaceJob(1, 'data-export', 'job-1')).resolves.toBe(true);
+    expect(job.remove).toHaveBeenCalledTimes(1);
+    expect(job.updateData).not.toHaveBeenCalled();
   });
 
   it('only cancels workspace jobs that belong to the requested workspace', async () => {
