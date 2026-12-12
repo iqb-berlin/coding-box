@@ -150,10 +150,6 @@ describe('VariableAnalysisDialogComponent', () => {
     input.dispatchEvent(new Event('input'));
   }
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it.each(['provided', 'loaded'])('allows choosing the first code analysis with %s empty jobs', source => {
     fixture.destroy();
     component.data.responses = [];

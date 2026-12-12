@@ -60,10 +60,6 @@ describe('CodingJobBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('submits bulk deletion as one workspace-scoped request', () => {
     service.deleteCodingJobs(5, [1, 2]).subscribe(result => expect(result.success).toBe(true));
     const request = httpMock.expectOne(`${mockServerUrl}wsg-admin/workspace/5/coding-job/bulk-delete`);

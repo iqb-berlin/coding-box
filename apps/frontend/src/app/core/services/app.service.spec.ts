@@ -58,10 +58,6 @@ describe('AppService', () => {
     sessionStorage.clear();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('tracks shared authentication and grouped errors in derived signal state', () => {
     const userId = computed(() => service.authData.userId);
     const status = computed(() => service.authBootstrapStatus);

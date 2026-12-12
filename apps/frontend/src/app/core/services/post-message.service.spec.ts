@@ -11,10 +11,6 @@ describe('PostMessageService', () => {
     service = TestBed.inject(PostMessageService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('removes the global listener and completes its stream on destruction', () => {
     const remove = jest.spyOn(window, 'removeEventListener');
     const received = jest.fn();

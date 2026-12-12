@@ -134,10 +134,6 @@ describe('CodingJobResultDialogComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('replaces the loading spinner after delayed coding results arrive', async () => {
     const units = new Subject<unknown[]>();
     mockCodingJobBackendService.getCodingJobUnits.mockReturnValueOnce(units.asObservable());

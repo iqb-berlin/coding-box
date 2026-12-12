@@ -133,10 +133,6 @@ describe('WsSettingsComponent', () => {
     jest.restoreAllMocks();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('renders a delayed replay URL setting without another UI event', async () => {
     const mode = new Subject<'auth' | 'workspaceId'>();
     mockWorkspaceSettingsService.getReplayUrlExportMode.mockReturnValueOnce(mode.asObservable());

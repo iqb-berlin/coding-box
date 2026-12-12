@@ -45,10 +45,6 @@ describe('JwtOrWorkspaceTokenAuthGuard (Backend)', () => {
     getClass: () => class TestController {}
   } as unknown as ExecutionContext);
 
-  it('should be defined', () => {
-    expect(guard).toBeDefined();
-  });
-
   it('should extend AuthGuard with jwt and workspace token strategies', () => {
     expect(guard).toBeInstanceOf(AuthGuard(['jwt', WORKSPACE_TOKEN_STRATEGY]));
   });

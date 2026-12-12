@@ -52,10 +52,6 @@ describe('ResponseService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('deleteMultipleResponses', () => {
     it('should batch delete and invalidate cache on success', () => {
       const responseIds = [1, 2];

@@ -52,10 +52,6 @@ describe('WorkspaceController', () => {
     usersService = module.get<jest.Mocked<UsersService>>(UsersService);
   });
 
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
-  });
-
   it.each([
     { id: 'identity-5' },
     { id: 5, identity: 'identity-5' }

@@ -204,10 +204,6 @@ describe('ExportCodingBookComponent', () => {
     jest.useRealTimers();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   describe('ngOnInit', () => {
     it('should initialize component and load data', () => {
       fixture.detectChanges();

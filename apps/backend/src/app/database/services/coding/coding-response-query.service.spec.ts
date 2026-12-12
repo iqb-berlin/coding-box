@@ -99,10 +99,6 @@ describe('CodingResponseQueryService', () => {
     ]));
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('getResponsesByStatus', () => {
     it('should retrieve responses by status for v1', async () => {
       const mockResponses = [

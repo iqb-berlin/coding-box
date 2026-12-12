@@ -44,10 +44,6 @@ describe('ValidationBatchRunnerService', () => {
     service = TestBed.inject(ValidationBatchRunnerService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('startBatch', () => {
     it('should run all steps sequentially', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });

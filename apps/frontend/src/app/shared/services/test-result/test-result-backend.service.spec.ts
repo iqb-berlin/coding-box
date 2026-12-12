@@ -35,10 +35,6 @@ describe('TestResultBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getExportOptions', () => {
     it('should fetch options', () => {
       service.getExportOptions(1).subscribe();

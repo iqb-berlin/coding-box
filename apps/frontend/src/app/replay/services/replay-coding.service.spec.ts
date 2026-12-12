@@ -221,10 +221,6 @@ describe('ReplayCodingService', () => {
     expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should reuse consecutively parsed standalone VOCS data', () => {
     const vocsData = JSON.stringify({
       id: 'scheme-1',

@@ -3,7 +3,6 @@ import { MatIconModule } from '@angular/material/icon';
 import { ValidationResultBannerComponent } from './validation-result-banner.component';
 
 describe('ValidationResultBannerComponent', () => {
-  let component: ValidationResultBannerComponent;
   let fixture: ComponentFixture<ValidationResultBannerComponent>;
 
   beforeEach(async () => {
@@ -15,11 +14,6 @@ describe('ValidationResultBannerComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(ValidationResultBannerComponent);
-    component = fixture.componentInstance;
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
   });
 
   it('should display headline and subline', () => {

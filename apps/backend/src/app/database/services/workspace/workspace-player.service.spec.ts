@@ -83,10 +83,6 @@ describe('WorkspacePlayerService', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('parseReplayTestPerson', () => {
     const parseReplayTestPerson = (value: string) => (
       service as unknown as {

@@ -230,10 +230,6 @@ describe('CodingManagementManualComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should keep tracking the response-analysis guard after destroy while analysis is calculating', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };

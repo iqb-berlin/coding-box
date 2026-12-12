@@ -6,7 +6,6 @@ import { GermanTranslationsTestingModule } from '../../../../../../testing/germa
 import { ValidationPanelHeaderComponent } from './validation-panel-header.component';
 
 describe('ValidationPanelHeaderComponent', () => {
-  let component: ValidationPanelHeaderComponent;
   let fixture: ComponentFixture<ValidationPanelHeaderComponent>;
 
   beforeEach(async () => {
@@ -20,11 +19,6 @@ describe('ValidationPanelHeaderComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(ValidationPanelHeaderComponent);
-    component = fixture.componentInstance;
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
   });
 
   it('should display the title', () => {
@@ -42,24 +36,14 @@ describe('ValidationPanelHeaderComponent', () => {
     expect(compiled.querySelector('.validation-badge')?.textContent).toContain('5');
   });
 
-  it('should show check circle icon when status is success', () => {
-    fixture.componentRef.setInput('status', 'success');
+  it.each([
+    ['success', 'check_circle'],
+    ['failed', 'error'],
+    ['running', 'hourglass_empty']
+  ])('shows the %s status icon', (status, icon) => {
+    fixture.componentRef.setInput('status', status);
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('mat-icon')?.textContent).toContain('check_circle');
-  });
-
-  it('should show error icon when status is failed', () => {
-    fixture.componentRef.setInput('status', 'failed');
-    fixture.detectChanges();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('mat-icon')?.textContent).toContain('error');
-  });
-
-  it('should show hourglass icon when status is running', () => {
-    fixture.componentRef.setInput('status', 'running');
-    fixture.detectChanges();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('mat-icon')?.textContent).toContain('hourglass_empty');
+    expect(compiled.querySelector('mat-icon')?.textContent).toContain(icon);
   });
 });

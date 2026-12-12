@@ -54,10 +54,6 @@ describe('CodingManagementUiService', () => {
     service = TestBed.inject(CodingManagementUiService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should extract coding scheme ref from XML', () => {
     const xml = '<root><CodingSchemeRef>test-scheme</CodingSchemeRef></root>';
     const result = service.extractCodingSchemeRefFromXml(xml);

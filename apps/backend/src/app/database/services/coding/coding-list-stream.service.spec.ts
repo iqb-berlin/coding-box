@@ -721,7 +721,7 @@ describe('CodingListStreamService', () => {
   });
 
   describe('Excel streaming', () => {
-    it('should create Excel buffer', async () => {
+    it('should create an Excel buffer and clear the caches', async () => {
       const result = await service.getCodingListAsExcel(
         1,
         'token',
@@ -730,12 +730,6 @@ describe('CodingListStreamService', () => {
 
       expect(result).toBeInstanceOf(Buffer);
       expect(mockFileCacheService.clearCaches).toHaveBeenCalledTimes(2);
-    });
-
-    it('should include correct worksheet columns', async () => {
-      await service.getCodingListAsExcel(1, 'token', 'http://server');
-
-      expect(mockFileCacheService.clearCaches).toHaveBeenCalled();
     });
 
     it('uses the configured batch size for coding-list Excel exports', async () => {
@@ -1348,12 +1342,6 @@ describe('CodingListStreamService', () => {
         1,
         variableAnchorMaps
       );
-    });
-
-    it('should clear caches after export', async () => {
-      await service.getCodingListAsExcel(1, 'token', 'http://server');
-
-      expect(mockFileCacheService.clearCaches).toHaveBeenCalled();
     });
   });
 

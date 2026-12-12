@@ -66,10 +66,6 @@ describe('WorkspaceGroupsComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('derives selection IDs and names from the same snapshot', () => {
     const selection = [{ id: 3, name: 'Selected workspace' }];
     component.workspaceSelectionChanged(selection);

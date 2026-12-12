@@ -60,10 +60,6 @@ describe('TestTakersValidationPanelComponent', () => {
     component = fixture.componentInstance;
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should call validate on service when button is clicked', () => {
     serviceMock.validate.mockReturnValue(of(mockResult));
     component.onValidate();

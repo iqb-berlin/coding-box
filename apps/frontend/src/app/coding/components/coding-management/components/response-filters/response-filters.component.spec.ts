@@ -19,10 +19,6 @@ describe('ResponseFiltersComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should use all responses as the default response source', () => {
     expect(component.draftFilterParams().responseSource).toBe('all');
     expect(component.responseSourceOptions[0].value).toBe('all');

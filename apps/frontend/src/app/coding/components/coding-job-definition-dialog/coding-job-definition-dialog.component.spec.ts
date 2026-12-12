@@ -236,11 +236,6 @@ describe('CodingJobDefinitionDialogComponent', () => {
     TestBed.inject(SessionRecoveryService).clearAllDrafts();
   });
 
-  it('should create', () => {
-    createComponent();
-    expect(component).toBeTruthy();
-  });
-
   it('keeps the latest filter rows and scope when earlier responses arrive last', async () => {
     createComponent();
     const older = new Subject<Variable[]>();

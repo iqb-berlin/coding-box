@@ -57,10 +57,6 @@ describe('TestResultService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getTestResults', () => {
     it('should delegate to cache service', () => {
       const mockResponse = { data: [], total: 0 };

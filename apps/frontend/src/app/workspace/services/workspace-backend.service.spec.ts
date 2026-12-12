@@ -36,10 +36,6 @@ describe('WorkspaceBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getAllWorkspacesList', () => {
     it('should fetch list', () => {
       const mockList = {

@@ -108,10 +108,6 @@ describe('TestFilesComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   describe('ngOnInit', () => {
     it('should load test files on init', () => {
       expect(fileService.getFilesList).toHaveBeenCalledWith(1, 1, 100, '', '', '', false);

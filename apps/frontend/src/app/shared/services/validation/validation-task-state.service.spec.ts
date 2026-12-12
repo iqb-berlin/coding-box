@@ -16,10 +16,6 @@ describe('ValidationTaskStateService', () => {
     service = TestBed.inject(ValidationTaskStateService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('updates derived state without mutating previous workspace snapshots', () => {
     const count = computed(() => Object.keys(service.getAllTaskIds(1)).length);
     const status = computed(() => service.getBatchState(1).status);

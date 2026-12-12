@@ -38,10 +38,6 @@ describe('WorkspaceService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('markTestTakersAsExcluded', () => {
     it('should post excluded logins and return true', () => {
       service.markTestTakersAsExcluded(mockWorkspaceId, ['user1']).subscribe(res => {

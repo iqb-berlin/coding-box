@@ -12,10 +12,6 @@ describe('WorkspaceAdminService', () => {
     service = TestBed.inject(WorkspaceAdminService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('setters and getters', () => {
     it('should store and retrieve auth token', () => {
       service.setLastAuthToken('abc');

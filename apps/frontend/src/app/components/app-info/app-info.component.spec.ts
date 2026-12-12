@@ -6,7 +6,6 @@ import { SystemSettingsService } from '../../core/services/system-settings.servi
 import { AppInfoComponent } from './app-info.component';
 
 describe('AppInfoComponent', () => {
-  let component: AppInfoComponent;
   let fixture: ComponentFixture<AppInfoComponent>;
 
   beforeEach(async () => {
@@ -20,13 +19,11 @@ describe('AppInfoComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(AppInfoComponent);
-    component = fixture.componentInstance;
     fixture.componentRef.setInput('appVersion', '1.0');
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('renders the configured imprint link and the privacy button', () => {
     expect(fixture.nativeElement.querySelector('nav a').href).toBe('https://example.org/impressum');
     expect(fixture.nativeElement.querySelector('nav button')).toBeTruthy();
   });

@@ -122,10 +122,6 @@ describe('TestCenterImportComponent', () => {
     expect(component.authenticationMessage()).toContain('Zugangsdaten abgelehnt');
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   describe('interrupted result imports', () => {
     const result = (group: string, success = true): Result => ({
       success,

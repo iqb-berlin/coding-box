@@ -53,10 +53,6 @@ describe('FileService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('reads metadata through the restricted read-only endpoint', () => {
     const response = { filename: 'UNIT.vomd', base64Data: 'e30=', mimeType: 'application/json' };
     service.readMetadataFile(1, 7).subscribe(result => expect(result).toEqual(response));

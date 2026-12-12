@@ -30,10 +30,6 @@ describe('WorkspaceSettingsService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('setting read lifecycle', () => {
     const cases: [string, (settings: WorkspaceSettingsService) => import('rxjs').Observable<unknown>][] = [
       ['auto-fetch-coding-statistics', settings => settings.getAutoFetchCodingStatistics(1)],

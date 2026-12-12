@@ -44,11 +44,6 @@ describe('EditUserComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component)
-      .toBeTruthy();
-  });
-
   it('keeps an unchecked admin flag valid and includes the disabled username in saved values', () => {
     component.editUserForm.controls.username.disable();
     component.editUserForm.controls.isAdmin.setValue(false);

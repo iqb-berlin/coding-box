@@ -53,10 +53,6 @@ describe('UserWorkspacesComponent', () => {
     return button as HTMLButtonElement;
   }
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('shows a backend rejection separately from a session expiry', () => {
     mockAppService.authDataFailureStatus = 401;
     fixture.componentRef.setInput('authBootstrapStatus', 'auth-data-failed');

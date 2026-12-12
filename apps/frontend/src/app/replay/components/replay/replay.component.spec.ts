@@ -397,10 +397,6 @@ describe('ReplayComponent', () => {
     expect(postMessage).not.toHaveBeenCalled();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should initialise observables and default properties', () => {
     expect(component.isLoaded).toBeDefined();
     expect(component.player()).toBe('player data');

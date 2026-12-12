@@ -36,10 +36,6 @@ describe('ResourcePackageService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getResourcePackages', () => {
     it('should return an empty list when the backend has no resource packages', () => {
       service.getResourcePackages(mockWorkspaceId).subscribe(res => {

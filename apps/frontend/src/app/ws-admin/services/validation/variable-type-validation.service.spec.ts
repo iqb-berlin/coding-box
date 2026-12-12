@@ -75,10 +75,6 @@ describe('VariableTypeValidationService', () => {
     service = TestBed.inject(VariableTypeValidationService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('validate', () => {
     it('should coordinate the validation process', done => {
       validationServiceMock.createValidationTask.mockReturnValue(of(mockTask));

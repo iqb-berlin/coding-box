@@ -96,10 +96,6 @@ describe('WsUsersComponent', () => {
     component.checkedRows = [];
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should load users on init', async () => {
     let requestStarted!: () => void;
     const started = new Promise<void>(resolve => { requestStarted = resolve; });

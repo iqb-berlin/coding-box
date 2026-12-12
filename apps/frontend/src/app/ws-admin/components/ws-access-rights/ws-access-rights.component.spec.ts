@@ -63,10 +63,6 @@ describe('WsAccessRightsComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should load users on creation', () => {
     expect(mockUserBackendService.getUsers).toHaveBeenCalledWith(1);
     expect(component.workspaceUsers().entries.length).toBe(2);

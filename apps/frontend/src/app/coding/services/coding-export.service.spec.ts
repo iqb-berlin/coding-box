@@ -57,10 +57,6 @@ describe('CodingExportService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should get coding list as CSV', () => {
     const blob = new Blob(['binary export']);
     service.getCodingListAsCsv(1).subscribe(res => {

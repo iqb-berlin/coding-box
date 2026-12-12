@@ -59,10 +59,6 @@ describe('WsAdminComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   function renderNavLinks(
     accessLevel: number,
     canCode: boolean,

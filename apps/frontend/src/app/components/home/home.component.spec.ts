@@ -152,12 +152,6 @@ describe('HomeComponent', () => {
     expect(routerNavigate).not.toHaveBeenCalledWith(['/coding']);
   });
 
-  it('should create', () => {
-    createComponent();
-
-    expect(component).toBeTruthy();
-  });
-
   it('shows the empty state when authentication completes outside a template event', async () => {
     authStatusSubject = new BehaviorSubject<AuthBootstrapStatus>('backend-login-running');
     mockAppService.authBootstrapStatus$ = authStatusSubject.asObservable();

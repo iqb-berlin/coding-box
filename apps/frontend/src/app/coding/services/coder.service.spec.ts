@@ -35,10 +35,6 @@ describe('CoderService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getCoders', () => {
     it('should fetch coders', () => {
       const mockResponse = { data: [{ userId: 1, username: 'Coder1' }], total: 1 };

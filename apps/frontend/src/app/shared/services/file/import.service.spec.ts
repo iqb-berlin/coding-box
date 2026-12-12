@@ -36,10 +36,6 @@ describe('ImportService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('bounds the import request without interpreting a timeout as a server failure', async () => {
     jest.useFakeTimers();
     const onError = jest.fn();

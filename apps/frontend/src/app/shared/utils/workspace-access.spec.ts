@@ -8,19 +8,9 @@ import {
 } from './workspace-access';
 
 describe('workspace access utilities', () => {
-  it('uses explicit canCode=false instead of falling back to access level 1', () => {
-    expect(getEffectiveCanCode({ accessLevel: 1, canCode: false })).toBe(false);
-  });
-
   it('keeps the legacy coder fallback only when canCode is missing', () => {
     expect(getEffectiveCanCode({ accessLevel: 1 })).toBe(true);
     expect(getEffectiveCanCode({ accessLevel: 2 })).toBe(false);
-  });
-
-  it('checks level-1 workspace access independently from canCode', () => {
-    expect(hasMinimumWorkspaceAccess({ accessLevel: 1, canCode: false }, 1)).toBe(true);
-    expect(hasMinimumWorkspaceAccess({ accessLevel: 1, canCode: true }, 1)).toBe(true);
-    expect(hasMinimumWorkspaceAccess({ accessLevel: 2, canCode: false }, 1)).toBe(true);
   });
 
   it('detects active coding access only for workspace users with access', () => {

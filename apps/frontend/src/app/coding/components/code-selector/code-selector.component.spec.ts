@@ -231,10 +231,6 @@ describe('CodeSelectorComponent', () => {
     expect(select).not.toHaveBeenCalled();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('reuses derived code lists and only updates the affected list when comment permissions change', () => {
     fixture.componentRef.setInput('codingScheme', mixedCodingScheme);
     fixture.componentRef.setInput('variableId', 'VAR1');

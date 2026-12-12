@@ -114,10 +114,6 @@ describe('CodingJobDefinitionsComponent', () => {
     overlayContainer.ngOnDestroy();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('shows explicit loading and empty states', () => {
     component.isLoading.set(true);
     component.jobDefinitions.set([]);

@@ -618,10 +618,6 @@ describe('TestResultsComponent', () => {
     expect(view.isAllSelected()).toBe(false);
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('renders delayed initial errors and retries through native zoneless notifications', async () => {
     fixture.destroy();
     const service = TestBed.inject(TestResultService);

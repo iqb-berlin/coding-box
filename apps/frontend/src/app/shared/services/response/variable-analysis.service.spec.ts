@@ -61,10 +61,6 @@ describe('VariableAnalysisService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should keep the response-analysis guard until active variable analysis jobs finish', () => {
     jest.useFakeTimers();
     const setJobRunningSpy = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');

@@ -164,10 +164,6 @@ describe('TestCenterService', () => {
     jest.clearAllMocks();
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   it('ends a stalled group request at its deadline and records failed progress', async () => {
     jest.useFakeTimers();
     try {

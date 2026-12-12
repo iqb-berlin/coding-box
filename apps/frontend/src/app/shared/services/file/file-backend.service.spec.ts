@@ -37,10 +37,6 @@ describe('FileBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getVocs', () => {
     it('should fetch vocs list', () => {
       service.getVocs(1, 'type').subscribe();

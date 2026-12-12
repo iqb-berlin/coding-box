@@ -194,10 +194,6 @@ describe('CoderTrainingService', () => {
     coderTrainingDiscussionResultRepository = module.get<Repository<CoderTrainingDiscussionResult>>(getRepositoryToken(CoderTrainingDiscussionResult));
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('createCoderTrainingJobs', () => {
     it('should save configuration to relational tables with sample counts', async () => {
       const workspaceId = 1;

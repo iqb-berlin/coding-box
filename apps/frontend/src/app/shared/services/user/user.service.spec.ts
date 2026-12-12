@@ -35,10 +35,6 @@ describe('UserService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getUsers', () => {
     it('should fetch users for workspace', () => {
       const mockUsers = [{ id: 1, name: 'User 1' }];

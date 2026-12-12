@@ -203,10 +203,6 @@ describe('ValidationDialogComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should close dialog when close is called', () => {
     component.close();
     expect(dialogRefMock.close).toHaveBeenCalled();
