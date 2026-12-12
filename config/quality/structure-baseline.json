@@ -1128,17 +1128,6 @@
         }
       }
     },
-    "apps/frontend/src/app/coding/components/coding-management-manual/manual-coding-planning.ts": {
-      "file": {},
-      "functions": {
-        "class ManualCodingPlanning#1/method getPlanningNextStepDescription#1": {
-          "complexity": 23
-        },
-        "class ManualCodingPlanning#1/method getPlanningStatusDescription#1": {
-          "complexity": 40
-        }
-      }
-    },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
         "max-lines": 1324
@@ -1187,7 +1176,7 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1582
+        "max-lines": 1289
       },
       "functions": {
         "class TestPersonCodingService#1/method importExternalCodingWithProgress#1": {

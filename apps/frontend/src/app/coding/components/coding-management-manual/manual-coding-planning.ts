@@ -53,7 +53,6 @@ export interface ManualCodingPlanningState {
   getUnavailableCasesForNewJobs: number;
 }
 
-
 interface PlanningPresentation {
   status: {
     className: string;
@@ -112,7 +111,7 @@ const presenters: Record<PlanningStatusState, Presenter> = {
       refreshesPlanning: false
     }
   }),
-  'loading': translate => ({
+  loading: translate => ({
     status: {
       className: 'status-ready',
       icon: 'sync',
@@ -164,7 +163,7 @@ const presenters: Record<PlanningStatusState, Presenter> = {
       refreshesPlanning: false
     }
   }),
-  'warning': (translate, state) => ({
+  warning: (translate, state) => ({
     status: {
       className: state.hasVariableCoverageConflicts ? 'status-warning' : 'status-attention',
       icon: 'warning',
@@ -335,7 +334,7 @@ const presenters: Record<PlanningStatusState, Presenter> = {
       refreshesPlanning: true
     }
   }),
-  'complete': (translate, state) => ({
+  complete: (translate, state) => ({
     status: {
       className: 'status-complete',
       icon: 'check_circle',

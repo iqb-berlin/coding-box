@@ -9,7 +9,6 @@ import {
   Observable,
   Subject,
   catchError,
-  map,
   of,
   throwError
 } from 'rxjs';
@@ -35,14 +34,15 @@ import { AutocodingReadinessDto } from '../../../../../../api-dto/coding/autocod
 import { ResponseMatchingFlag } from '../../shared/services/workspace/workspace-settings.service';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
 import type { ManualCodingPlanningSnapshot } from './manual-coding-planning-snapshot.model';
-import { CodingStatusCache, AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-status-cache';
-
-export type { AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-status-cache';
+import { CodingStatusCache } from './coding-status-cache';
+import type { AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-workspace-status';
 
 import { CodingReliabilityService } from './coding-reliability.service';
 import {
   CohensKappaStatisticsResponse, CohensKappaScope, CohensKappaCalculationLevel, WorkspaceCohensKappaSummary
 } from './coding-reliability.models';
+
+export type { AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-workspace-status';
 
 export type {
   CohensKappaCoderPair, CohensKappaVariableSummary, CohensKappaStatisticsResponse, CohensKappaCalculationLevel, CohensKappaScope
