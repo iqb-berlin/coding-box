@@ -45,28 +45,9 @@ import {
   CODING_JOB_TYPE_CODING_ISSUE_REVIEW
 } from './coding-job-type.util';
 
-const getCurrentCodingTuplePresenceCondition = (
-  responseAlias: string
-): string => `(
-  ${responseAlias}.autocoder_invalidated_version IS NOT NULL OR
-  ${responseAlias}.code_v3 IS NOT NULL OR
-  ${responseAlias}.score_v3 IS NOT NULL OR
-  ${responseAlias}.code_v2 IS NOT NULL OR
-  ${responseAlias}.score_v2 IS NOT NULL OR
-  ${responseAlias}.code_v1 IS NOT NULL OR
-  ${responseAlias}.score_v1 IS NOT NULL
-)`;
-
-const getCurrentAutocodingCandidateCondition = (
-  responseAlias: string
-): string => `(
-  ${responseAlias}.autocoder_invalidated_version IS NOT NULL OR
-  NOT EXISTS (
-    SELECT 1
-    FROM coding_job_unit current_autocoding_cju
-    WHERE current_autocoding_cju.response_id = ${responseAlias}.id
-  )
-)`;
+import {
+  loadAggregatedAutoResponses, selectAggregatedJobUnits
+} from './aggregated-export-selection';
 
 @Injectable()
 export class CodingResultsExportService {
@@ -440,6 +421,29 @@ export class CodingResultsExportService {
     return `${variable} Modalwert-Kandidaten`;
   }
 
+  private async loadAggregatedJobUnits(workspaceId: number, excludeAutoCoded: boolean) {
+    const manualCodingVariableSet = excludeAutoCoded ? await this.getManualCodingVariableSet(workspaceId) : null;
+    const codingJobUnits = await this.codingJobUnitRepository.find({
+      where: {
+        coding_job: {
+          workspace_id: workspaceId,
+          training_id: IsNull(),
+          job_type: Not(CODING_JOB_TYPE_CODING_ISSUE_REVIEW)
+        }
+      },
+      relations: {
+        coding_job: { codingJobCoders: { user: true } },
+        response: { unit: { booklet: { bookletinfo: true, person: true } } }
+      }
+    });
+
+    if (codingJobUnits.length === 0 && excludeAutoCoded) {
+      throw new Error('No coding jobs found for this workspace');
+    }
+
+    return { codingJobUnits, manualCodingVariableSet };
+  }
+
   async exportCodingResultsAggregated(
     workspaceId: number,
     outputCommentsInsteadOfCodes = false,
@@ -467,28 +471,7 @@ export class CodingResultsExportService {
 
     if (checkCancellation) await checkCancellation();
 
-    let manualCodingVariableSet: Set<string> | null = null;
-    if (excludeAutoCoded) {
-      manualCodingVariableSet = await this.getManualCodingVariableSet(workspaceId);
-    }
-
-    const codingJobUnits = await this.codingJobUnitRepository.find({
-      where: {
-        coding_job: {
-          workspace_id: workspaceId,
-          training_id: IsNull(),
-          job_type: Not(CODING_JOB_TYPE_CODING_ISSUE_REVIEW)
-        }
-      },
-      relations: {
-        coding_job: { codingJobCoders: { user: true } },
-        response: { unit: { booklet: { bookletinfo: true, person: true } } }
-      }
-    });
-
-    if (codingJobUnits.length === 0 && excludeAutoCoded) {
-      throw new Error('No coding jobs found for this workspace');
-    }
+    const { codingJobUnits, manualCodingVariableSet } = await this.loadAggregatedJobUnits(workspaceId, excludeAutoCoded);
 
     if (checkCancellation) await checkCancellation();
 
@@ -507,31 +490,9 @@ export class CodingResultsExportService {
       const isExcluded = await this.getExclusionChecker(workspaceId);
 
       // 1. Process manual coding units
-      for (const unit of codingJobUnits) {
-        if (unit.unit_name && isExcluded(unit.response?.unit?.booklet?.bookletinfo?.name || '', unit.unit_name)) continue;
-
-        if (unit.response?.status_v1 !== null && EXCLUDED_STATUSES.includes(unit.response.status_v1)) {
-          continue;
-        }
-
-        const person = unit.response?.unit?.booklet?.person;
-        if (!person) continue;
-
-        const testPersonKey = `${person.login}_${person.code}`;
-        const variableId = unit.variable_id;
-        const unitName = unit.unit_name;
-
-        if (!unitName || !variableId) continue;
-
-        if (manualCodingVariableSet) {
-          const variableKey = toManualCodingVariablePairKey(unitName, variableId);
-          if (!manualCodingVariableSet.has(variableKey)) {
-            continue;
-          }
-        }
-
-        const compositeVariableKey = `${unitName}_${variableId}`;
-
+      for (const {
+        unit, person, unitName, testPersonKey, compositeVariableKey, bookletName
+      } of selectAggregatedJobUnits(codingJobUnits, manualCodingVariableSet, isExcluded)) {
         const rawCode = unit.response ?
           getCurrentManualCoding(unit.response, { code: unit.code }).code :
           unit.code ?? null;
@@ -570,7 +531,6 @@ export class CodingResultsExportService {
           personGroups.set(testPersonKey, person.group || '');
         }
         if (!personBooklets.has(testPersonKey)) {
-          const bookletName = unit.response?.unit?.booklet?.bookletinfo?.name || '';
           personBooklets.set(testPersonKey, bookletName);
         }
         if (!variableUnitNames.has(compositeVariableKey)) {
@@ -580,28 +540,11 @@ export class CodingResultsExportService {
 
       // 2. Process auto-only responses if requested
       if (!excludeAutoCoded) {
-        const autoOnlyResponses = await this.responseRepository.createQueryBuilder('response')
-          .innerJoinAndSelect('response.unit', 'unit')
-          .innerJoinAndSelect('unit.booklet', 'booklet')
-          .innerJoinAndSelect('booklet.person', 'person')
-          .leftJoinAndSelect('booklet.bookletinfo', 'bookletinfo')
-          .where('person.workspace_id = :workspaceId', { workspaceId })
-          .andWhere(getCurrentAutocodingCandidateCondition('response'))
-          .andWhere(getCurrentCodingTuplePresenceCondition('response'))
-          .andWhere('response.status_v1 NOT IN (:...excludedStatuses)', { excludedStatuses: EXCLUDED_STATUSES })
-          .getMany();
+        const autoOnlyResponses = await loadAggregatedAutoResponses(this.responseRepository, workspaceId, isExcluded);
 
-        for (const resp of autoOnlyResponses) {
-          if (resp.unit?.name && isExcluded(resp.unit?.booklet?.bookletinfo?.name || '', resp.unit.name)) continue;
-
-          const person = resp.unit?.booklet?.person;
-          if (!person) continue;
-
-          const testPersonKey = `${person.login}_${person.code}`;
-          const variableId = resp.variableid;
-          const unitName = resp.unit.name;
-          const compositeVariableKey = `${unitName}_${variableId}`;
-
+        for (const {
+          resp, person, unitName, testPersonKey, compositeVariableKey, bookletName
+        } of autoOnlyResponses) {
           if (!testPersonVariableCodes.has(testPersonKey)) {
             testPersonVariableCodes.set(testPersonKey, new Map());
             testPersonVariableComments.set(testPersonKey, new Map());
@@ -624,7 +567,6 @@ export class CodingResultsExportService {
             personGroups.set(testPersonKey, person.group || '');
           }
           if (!personBooklets.has(testPersonKey)) {
-            const bookletName = resp.unit?.booklet?.bookletinfo?.name || '';
             personBooklets.set(testPersonKey, bookletName);
           }
           if (!variableUnitNames.has(compositeVariableKey)) {
@@ -767,28 +709,7 @@ export class CodingResultsExportService {
 
     if (checkCancellation) await checkCancellation();
 
-    let manualCodingVariableSet: Set<string> | null = null;
-    if (excludeAutoCoded) {
-      manualCodingVariableSet = await this.getManualCodingVariableSet(workspaceId);
-    }
-
-    const codingJobUnits = await this.codingJobUnitRepository.find({
-      where: {
-        coding_job: {
-          workspace_id: workspaceId,
-          training_id: IsNull(),
-          job_type: Not(CODING_JOB_TYPE_CODING_ISSUE_REVIEW)
-        }
-      },
-      relations: {
-        coding_job: { codingJobCoders: { user: true } },
-        response: { unit: { booklet: { bookletinfo: true, person: true } } }
-      }
-    });
-
-    if (codingJobUnits.length === 0 && excludeAutoCoded) {
-      throw new Error('No coding jobs found for this workspace');
-    }
+    const { codingJobUnits, manualCodingVariableSet } = await this.loadAggregatedJobUnits(workspaceId, excludeAutoCoded);
 
     try {
       const workbook = new ExcelJS.Workbook();
@@ -815,31 +736,9 @@ export class CodingResultsExportService {
       const isExcluded = await this.getExclusionChecker(workspaceId);
 
       // 1. Process manual coding units
-      for (const unit of codingJobUnits) {
-        if (unit.unit_name && isExcluded(unit.response?.unit?.booklet?.bookletinfo?.name || '', unit.unit_name)) continue;
-
-        if (unit.response?.status_v1 !== null && EXCLUDED_STATUSES.includes(unit.response.status_v1)) {
-          continue;
-        }
-
-        const person = unit.response?.unit?.booklet?.person;
-        if (!person) continue;
-
-        const testPersonKey = `${person.login}_${person.code}`;
-        const variableId = unit.variable_id;
-        const unitName = unit.unit_name;
-
-        if (!unitName || !variableId) continue;
-
-        if (manualCodingVariableSet) {
-          const variableKey = toManualCodingVariablePairKey(unitName, variableId);
-          if (!manualCodingVariableSet.has(variableKey)) {
-            continue;
-          }
-        }
-
-        const compositeVariableKey = `${unitName}_${variableId}`;
-
+      for (const {
+        unit, person, unitName, testPersonKey, compositeVariableKey, bookletName
+      } of selectAggregatedJobUnits(codingJobUnits, manualCodingVariableSet, isExcluded)) {
         // Get coder name from the job's assigned coders (take first coder for the job)
         const coder = unit.coding_job?.codingJobCoders?.[0];
         let coderName = coder?.user?.username || `Job ${unit.coding_job_id}`;
@@ -857,7 +756,6 @@ export class CodingResultsExportService {
           personGroups.set(testPersonKey, person.group || '');
         }
         if (!personBooklets.has(testPersonKey)) {
-          const bookletName = unit.response?.unit?.booklet?.bookletinfo?.name || '';
           personBooklets.set(testPersonKey, bookletName);
         }
         if (!variableUnitNames.has(compositeVariableKey)) {
@@ -897,31 +795,14 @@ export class CodingResultsExportService {
 
       // 2. Process auto-only responses if requested
       if (!excludeAutoCoded) {
-        const autoOnlyResponses = await this.responseRepository.createQueryBuilder('response')
-          .innerJoinAndSelect('response.unit', 'unit')
-          .innerJoinAndSelect('unit.booklet', 'booklet')
-          .innerJoinAndSelect('booklet.person', 'person')
-          .leftJoinAndSelect('booklet.bookletinfo', 'bookletinfo')
-          .where('person.workspace_id = :workspaceId', { workspaceId })
-          .andWhere(getCurrentAutocodingCandidateCondition('response'))
-          .andWhere(getCurrentCodingTuplePresenceCondition('response'))
-          .andWhere('response.status_v1 NOT IN (:...excludedStatuses)', { excludedStatuses: EXCLUDED_STATUSES })
-          .getMany();
+        const autoOnlyResponses = await loadAggregatedAutoResponses(this.responseRepository, workspaceId, isExcluded);
 
         const autoCoderName = 'Autocoder';
         allCoders.add(autoCoderName);
 
-        for (const resp of autoOnlyResponses) {
-          if (resp.unit?.name && isExcluded(resp.unit?.booklet?.bookletinfo?.name || '', resp.unit.name)) continue;
-
-          const person = resp.unit?.booklet?.person;
-          if (!person) continue;
-
-          const testPersonKey = `${person.login}_${person.code}`;
-          const variableId = resp.variableid;
-          const unitName = resp.unit.name;
-          const compositeVariableKey = `${unitName}_${variableId}`;
-
+        for (const {
+          resp, person, unitName, testPersonKey, compositeVariableKey, bookletName
+        } of autoOnlyResponses) {
           testPersons.add(testPersonKey);
           variables.add(compositeVariableKey);
 
@@ -929,7 +810,6 @@ export class CodingResultsExportService {
             personGroups.set(testPersonKey, person.group || '');
           }
           if (!personBooklets.has(testPersonKey)) {
-            const bookletName = resp.unit?.booklet?.bookletinfo?.name || '';
             personBooklets.set(testPersonKey, bookletName);
           }
           if (!variableUnitNames.has(compositeVariableKey)) {
@@ -1086,30 +966,7 @@ export class CodingResultsExportService {
 
     if (checkCancellation) await checkCancellation();
 
-    // Get manual coding variables filter if enabled
-    let manualCodingVariableSet: Set<string> | null = null;
-    if (excludeAutoCoded) {
-      manualCodingVariableSet = await this.getManualCodingVariableSet(workspaceId);
-    }
-
-    // Get all coding job units with their coders and responses
-    const codingJobUnits = await this.codingJobUnitRepository.find({
-      where: {
-        coding_job: {
-          workspace_id: workspaceId,
-          training_id: IsNull(),
-          job_type: Not(CODING_JOB_TYPE_CODING_ISSUE_REVIEW)
-        }
-      },
-      relations: {
-        coding_job: { codingJobCoders: { user: true } },
-        response: { unit: { booklet: { bookletinfo: true, person: true } } }
-      }
-    });
-
-    if (codingJobUnits.length === 0 && excludeAutoCoded) {
-      throw new Error('No coding jobs found for this workspace');
-    }
+    const { codingJobUnits, manualCodingVariableSet } = await this.loadAggregatedJobUnits(workspaceId, excludeAutoCoded);
 
     try {
       const workbook = new ExcelJS.Workbook();
@@ -1125,8 +982,6 @@ export class CodingResultsExportService {
       const testPersons = new Set<string>();
       const variableCoderColumns = new Set<string>();
       const personGroups = new Map<string, string>();
-      const personBooklets = new Map<string, string>();
-      const variableMetadata = new Map<string, { unitName: string; variableId: string }>();
       const allCoders = new Set<string>();
 
       // Build coder mapping for anonymization
@@ -1138,31 +993,9 @@ export class CodingResultsExportService {
       const isExcluded = await this.getExclusionChecker(workspaceId);
 
       // 1. Process all coding job units
-      for (const unit of codingJobUnits) {
-        if (unit.unit_name && isExcluded(unit.response?.unit?.booklet?.bookletinfo?.name || '', unit.unit_name)) continue;
-
-        if (unit.response?.status_v1 !== null && EXCLUDED_STATUSES.includes(unit.response.status_v1)) {
-          continue;
-        }
-
-        const person = unit.response?.unit?.booklet?.person;
-        if (!person) continue;
-
-        const testPersonKey = `${person.login}_${person.code}`;
-        const variableId = unit.variable_id;
-        const unitName = unit.unit_name;
-
-        if (!unitName || !variableId) continue;
-
-        if (manualCodingVariableSet) {
-          const variableKey = toManualCodingVariablePairKey(unitName, variableId);
-          if (!manualCodingVariableSet.has(variableKey)) {
-            continue;
-          }
-        }
-
-        const compositeVariableKey = `${unitName}_${variableId}`;
-
+      for (const {
+        unit, person, testPersonKey, compositeVariableKey
+      } of selectAggregatedJobUnits(codingJobUnits, manualCodingVariableSet, isExcluded)) {
         // Get coder name from the job's assigned coders (take first coder for the job)
         const coder = unit.coding_job?.codingJobCoders?.[0];
         let coderName = coder?.user?.username || `Job ${unit.coding_job_id}`;
@@ -1177,17 +1010,9 @@ export class CodingResultsExportService {
         const columnKey = `${compositeVariableKey}_${coderName}`;
         variableCoderColumns.add(columnKey);
 
-        if (!variableMetadata.has(compositeVariableKey)) {
-          variableMetadata.set(compositeVariableKey, { unitName, variableId });
-        }
-
         // Cache metadata
         if (!personGroups.has(testPersonKey)) {
           personGroups.set(testPersonKey, person.group || '');
-        }
-        if (!personBooklets.has(testPersonKey)) {
-          const bookletName = unit.response?.unit?.booklet?.bookletinfo?.name || '';
-          personBooklets.set(testPersonKey, bookletName);
         }
 
         // Store coding data
@@ -1221,46 +1046,21 @@ export class CodingResultsExportService {
 
       // 2. Process auto-only responses if requested
       if (!excludeAutoCoded) {
-        const autoOnlyResponses = await this.responseRepository.createQueryBuilder('response')
-          .innerJoinAndSelect('response.unit', 'unit')
-          .innerJoinAndSelect('unit.booklet', 'booklet')
-          .innerJoinAndSelect('booklet.person', 'person')
-          .leftJoinAndSelect('booklet.bookletinfo', 'bookletinfo')
-          .where('person.workspace_id = :workspaceId', { workspaceId })
-          .andWhere(getCurrentAutocodingCandidateCondition('response'))
-          .andWhere(getCurrentCodingTuplePresenceCondition('response'))
-          .andWhere('response.status_v1 NOT IN (:...excludedStatuses)', { excludedStatuses: EXCLUDED_STATUSES })
-          .getMany();
+        const autoOnlyResponses = await loadAggregatedAutoResponses(this.responseRepository, workspaceId, isExcluded);
 
         const autoCoderName = 'Autocoder';
         allCoders.add(autoCoderName);
 
-        for (const resp of autoOnlyResponses) {
-          if (resp.unit?.name && isExcluded(resp.unit?.booklet?.bookletinfo?.name || '', resp.unit.name)) continue;
-
-          const person = resp.unit?.booklet?.person;
-          if (!person) continue;
-
-          const testPersonKey = `${person.login}_${person.code}`;
-          const variableId = resp.variableid;
-          const unitName = resp.unit.name;
-          const compositeVariableKey = `${unitName}_${variableId}`;
-
+        for (const {
+          resp, person, testPersonKey, compositeVariableKey
+        } of autoOnlyResponses) {
           testPersons.add(testPersonKey);
 
           const columnKey = `${compositeVariableKey}_${autoCoderName}`;
           variableCoderColumns.add(columnKey);
 
-          if (!variableMetadata.has(compositeVariableKey)) {
-            variableMetadata.set(compositeVariableKey, { unitName, variableId });
-          }
-
           if (!personGroups.has(testPersonKey)) {
             personGroups.set(testPersonKey, person.group || '');
-          }
-          if (!personBooklets.has(testPersonKey)) {
-            const bookletName = resp.unit?.booklet?.bookletinfo?.name || '';
-            personBooklets.set(testPersonKey, bookletName);
           }
 
           if (!dataMap.has(testPersonKey)) {

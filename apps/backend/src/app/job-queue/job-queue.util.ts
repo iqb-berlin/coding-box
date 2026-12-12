@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import {
-  Job, JobsOptions, UnrecoverableError, Worker
+  Job, JobsOptions, Queue, UnrecoverableError, Worker
 } from 'bullmq';
 import { getErrorMessage, toError } from '../utils/error.util';
 
@@ -54,4 +54,12 @@ export function jobMatchesWorkspace(
   workspaceId: number
 ): boolean {
   return jobWorkspaceId(job) === Number(workspaceId);
+}
+
+export async function findActiveJob<T>(
+  queue: Queue,
+  matchFn: (data: T) => boolean
+): Promise<Job<T> | undefined> {
+  const jobs = await queue.getJobs(['active', 'waiting', 'prioritized', 'delayed']);
+  return jobs.find(job => job?.data && matchFn(job.data));
 }

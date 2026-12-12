@@ -6,8 +6,7 @@ import { HttpService } from '@nestjs/axios';
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { Queue, QueueEvents } from 'bullmq';
-import { JobQueueService } from './job-queue.service';
-import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
+import { jobQueueClientProviders } from './job-queue-client.module';
 import { createJobQueueOptions, JOB_QUEUE_NAMES } from './job-queue.config';
 import { ContentPoolProcessor } from './processors/content-pool.processor';
 import { ContentPoolIntegrationService } from '../admin/content-pool/content-pool-integration.service';
@@ -42,7 +41,7 @@ integration('Content-Pool jobs with real Redis and separate API/worker contexts'
     const app = await Test.createTestingModule({
       imports: [BullModule.forRoot(options), BullModule.registerQueue(...JOB_QUEUE_NAMES.map(name => ({ name })))],
       providers: [
-        JobQueueService, WorkspaceJobService, workspaceJobQueuesProvider, ContentPoolIntegrationService,
+        ...jobQueueClientProviders, ContentPoolIntegrationService,
         ...(consume ? [ContentPoolProcessor] : []),
         { provide: getDataSourceToken(), useValue: {} },
         ...[ValidationTask, Setting, FileUpload].map(entity => ({ provide: getRepositoryToken(entity), useValue: {} })),

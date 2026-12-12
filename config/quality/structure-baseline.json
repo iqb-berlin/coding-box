@@ -586,22 +586,22 @@
     },
     "apps/backend/src/app/database/services/coding/coding-results-export.service.ts": {
       "file": {
-        "max-lines": 1787
+        "max-lines": 1625
       },
       "functions": {
         "class CodingResultsExportService#1/method exportAggregatedNewColumnPerCoder#1": {
-          "complexity": 98,
-          "max-lines-per-function": 247
+          "complexity": 54,
+          "max-lines-per-function": 183
         },
         "class CodingResultsExportService#1/method exportAggregatedNewRowPerVariable#1": {
-          "complexity": 106,
+          "complexity": 66,
           "max-depth": 5,
-          "max-lines-per-function": 256
+          "max-lines-per-function": 206
         },
         "class CodingResultsExportService#1/method exportCodingResultsAggregated#1": {
-          "complexity": 109,
+          "complexity": 69,
           "max-depth": 5,
-          "max-lines-per-function": 248
+          "max-lines-per-function": 198
         },
         "class CodingResultsExportService#1/method exportCodingResultsByCoder#1": {
           "complexity": 69,
@@ -1172,12 +1172,6 @@
         }
       }
     },
-    "apps/backend/src/app/job-queue/job-queue.service.ts": {
-      "file": {
-        "max-lines": 843
-      },
-      "functions": {}
-    },
     "apps/backend/src/app/job-queue/processors/export-job.processor.ts": {
       "file": {
         "max-lines": 823
@@ -1328,14 +1322,11 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1397
+        "max-lines": 1324
       },
       "functions": {
         "class CodingManagementComponent#1/method fetchResponsesByStatus#1/function next#1/anonymous:9e93dd2ca83edb03#1": {
           "complexity": 28
-        },
-        "class CodingManagementComponent#1/method ngOnInit#1": {
-          "max-lines-per-function": 154
         }
       }
     },

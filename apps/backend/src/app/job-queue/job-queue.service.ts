@@ -14,8 +14,8 @@ import {
 import { VariableAnalysisOptions } from '../../../../../api-dto/coding/variable-analysis-options';
 import { cancelPendingCodingJob } from './cancel-pending-coding-job';
 import { ContentPoolJobData, ContentPoolJobResult, validateContentPoolJobData } from '../admin/content-pool/content-pool-job';
-import { requireJobId, withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
-import { listWorkspaceExportJobs, removeExpiredCsvExportJobs } from './data-export-queue-jobs';
+import { findActiveJob, withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
+import { DataExportQueueService } from './data-export-queue.service';
 import { enqueueVariableAnalysis } from './variable-analysis-queue';
 import { addCodingResetPreviewJob, ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
@@ -23,13 +23,15 @@ import {
   CodebookExportFormat,
   CodebookTrainingRequirementFilter
 } from '../../../../../api-dto/coding/codebook-content-setting';
-import { BackgroundExportRequest } from '../../../../../api-dto/coding/export-request.dto';
+import type { ExportJobData } from './data-export-queue-jobs';
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
 import { readValidationTaskRecovery, validationTaskJobId } from './validation-task-queue-state';
 import { assertWorkspaceJobCanStart } from './workspace-job-dependencies';
-import { ExportJobCancellation } from './export-job-cancellation';
 import { WorkspaceJobService } from './workspace-job.service';
 
+export type {
+  ExportJobData, ExportJobProgress, ExportJobProgressPhase, ExportJobResult
+} from './data-export-queue-jobs';
 export type { QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions } from './workspace-result-job-start';
 export type { ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 
@@ -139,37 +141,6 @@ export interface DatabaseExportJobData {
   isCancelled?: boolean;
 }
 
-export type ExportJobData = BackgroundExportRequest & {
-  workspaceId: number;
-  userId: number;
-  isCancelled?: boolean;
-};
-
-export type ExportJobProgressPhase = 'preparing'
-| 'counting'
-| 'writing'
-| 'finalizing'
-| 'completed';
-
-export interface ExportJobProgress {
-  percentage: number;
-  phase?: ExportJobProgressPhase;
-  processedRows?: number;
-  totalRows?: number;
-  message?: string;
-}
-
-export interface ExportJobResult {
-  fileId: string;
-  fileName: string;
-  filePath: string;
-  fileSize: number;
-  workspaceId: number;
-  userId: number;
-  exportType: string;
-  createdAt: number;
-}
-
 export interface RedisConnectionStatus {
   connected: boolean;
   message: string;
@@ -194,12 +165,10 @@ export interface RedisConnectionStatus {
 export class JobQueueService {
   private readonly logger = new Logger(JobQueueService.name);
 
-  private readonly exportCancellation = new ExportJobCancellation();
-
   constructor(
     @InjectQueue('test-person-coding') private testPersonCodingQueue: Queue,
     @InjectQueue('coding-statistics') private codingStatisticsQueue: Queue,
-    @InjectQueue('data-export') private dataExportQueue: Queue,
+    private readonly dataExports: DataExportQueueService,
     @InjectQueue('flat-response-filter-options')
     private flatResponseFilterOptionsQueue: Queue,
     @InjectQueue('test-results-upload') private testResultsUploadQueue: Queue,
@@ -238,46 +207,8 @@ export class JobQueueService {
     return version || 'v1';
   }
 
-  private async removeOrCancelDatabaseExport(job: Job, workspaceId: number): Promise<boolean> {
-    try {
-      await job.remove();
-    } catch {
-      // A worker may have locked the export since the state check.
-      const active = await this.getWorkspaceJob<DatabaseExportJobData>(workspaceId, 'database-export', requireJobId(job));
-      if (!active || await active.getState() !== 'active') return false;
-      await active.updateData({ ...active.data, isCancelled: true });
-    }
-    return true;
-  }
-
-  async cancelJob(queueName: string, jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, queueName, jobId);
-    if (!job) return false;
-
-    try {
-      const state = await job.getState();
-      const removableStates = ['waiting', 'prioritized', 'delayed', 'paused', 'completed', 'failed', 'cancelled'];
-      if (removableStates.includes(state)) {
-        if (queueName === 'database-export') return await this.removeOrCancelDatabaseExport(job, workspaceId);
-        await job.remove();
-        return true;
-      }
-
-      if (state !== 'active') return false;
-      if (queueName === 'data-export') {
-        await this.exportCancellation.mark(job, requireJobId(job));
-        return true;
-      }
-      if (queueName === 'database-export') {
-        await job.updateData({ ...job.data, isCancelled: true });
-        return true;
-      }
-      if (queueName !== 'test-person-coding') return false;
-      await job.updateData({ ...job.data, isPaused: true });
-      return true;
-    } catch {
-      return false;
-    }
+  cancelJob(queueName: string, jobId: string, workspaceId: number): Promise<boolean> {
+    return this.workspaceJobs.cancelJob(queueName, jobId, workspaceId);
   }
 
   async cancelWorkspaceJob(workspaceId: number, queueName: string, jobId: string): Promise<boolean> {
@@ -301,14 +232,6 @@ export class JobQueueService {
     workspaceId: number, manager?: EntityManager
   ): Promise<void> {
     await assertWorkspaceJobCanStart(targetQueue, workspaceId, this.workspaceJobs, manager);
-  }
-
-  private async findActiveJob<T>(
-    queue: Queue,
-    matchFn: (data: T) => boolean
-  ): Promise<Job<T> | undefined> {
-    const jobs = await queue.getJobs(['active', 'waiting', 'prioritized', 'delayed']);
-    return jobs.find(job => job?.data && matchFn(job.data));
   }
 
   async addTestPersonCodingJob(
@@ -336,7 +259,7 @@ export class JobQueueService {
     options?: JobsOptions
   ): Promise<Job<CodingStatisticsJobData>> {
     const requestedVersion = this.normalizeCodingStatisticsVersion(version);
-    const existing = await this.findActiveJob<CodingStatisticsJobData>(
+    const existing = await findActiveJob<CodingStatisticsJobData>(
       this.codingStatisticsQueue,
       d => Number(d.workspaceId) === Number(workspaceId)
     );
@@ -368,7 +291,7 @@ export class JobQueueService {
     version?: 'v1' | 'v2' | 'v3'
   ): Promise<Job<CodingStatisticsJobData> | undefined> {
     const requestedVersion = this.normalizeCodingStatisticsVersion(version);
-    return this.findActiveJob<CodingStatisticsJobData>(
+    return findActiveJob<CodingStatisticsJobData>(
       this.codingStatisticsQueue,
       d => Number(d.workspaceId) === Number(workspaceId) &&
         this.normalizeCodingStatisticsVersion(d.version) === requestedVersion
@@ -386,7 +309,7 @@ export class JobQueueService {
     processingDurationThresholdMs: number,
     options?: JobsOptions
   ): Promise<Job<FlatResponseFilterOptionsJobData> | null> {
-    const existing = await this.findActiveJob<FlatResponseFilterOptionsJobData>(
+    const existing = await findActiveJob<FlatResponseFilterOptionsJobData>(
       this.flatResponseFilterOptionsQueue,
       d => d.workspaceId === workspaceId
     );
@@ -475,159 +398,54 @@ export class JobQueueService {
     }
   }
 
-  async addExportJob(
+  addExportJob(
     data: ExportJobData,
     options?: JobsOptions
   ): Promise<Job<ExportJobData>> {
-    await this.assertNoDependencyConflicts('data-export', data.workspaceId);
-    const existing = await this.findActiveJob<ExportJobData>(
-      this.dataExportQueue,
-      d => d.workspaceId === data.workspaceId && d.exportType === data.exportType
-    );
-    if (existing) {
-      throw new ConflictException(
-        `An export job of type '${data.exportType}' is already running for workspace ${data.workspaceId} (job ${existing.id})`
-      );
-    }
-    this.logger.log(
-      `Adding export job for workspace ${data.workspaceId}, type: ${data.exportType}`
-    );
-    return this.dataExportQueue.add('data-export', data, withQueueJobId(options));
+    return this.dataExports.addExportJob(data, options);
   }
 
-  async getExportJob(jobId: string): Promise<Job<ExportJobData> | null> {
-    return (await this.dataExportQueue.getJob(jobId)) ?? null;
+  getExportJob(jobId: string): Promise<Job<ExportJobData> | null> {
+    return this.dataExports.getExportJob(jobId);
   }
 
-  async getExportJobs(workspaceId: number): Promise<Job<ExportJobData>[]> {
-    return listWorkspaceExportJobs(this.dataExportQueue, workspaceId);
+  getExportJobs(workspaceId: number): Promise<Job<ExportJobData>[]> {
+    return this.dataExports.getExportJobs(workspaceId);
   }
 
-  async removeExpiredCsvExportJobs(expiresBefore: number): Promise<void> {
-    await removeExpiredCsvExportJobs(this.dataExportQueue, expiresBefore, message => this.logger.warn(message));
+  removeExpiredCsvExportJobs(expiresBefore: number): Promise<void> {
+    return this.dataExports.removeExpiredCsvExportJobs(expiresBefore);
   }
 
   createExportJobCancellationSignal(jobId: string): AbortSignal {
-    return this.exportCancellation.createSignal(jobId);
+    return this.dataExports.createExportJobCancellationSignal(jobId);
   }
 
   clearExportJobCancellationSignal(jobId: string): void {
-    this.exportCancellation.clearSignal(jobId);
+    this.dataExports.clearExportJobCancellationSignal(jobId);
   }
 
-  async cancelExportJob(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, 'data-export', jobId);
-    if (!job) {
-      this.logger.warn(`Export job with ID ${jobId} not found`);
-      return false;
-    }
-
-    try {
-      const state = await job.getState();
-
-      // For waiting/delayed jobs, we can remove them directly
-      if (state === 'waiting' || state === 'prioritized' || state === 'delayed') {
-        await job.remove();
-        this.logger.log(
-          `Export job ${jobId} has been cancelled and removed from queue`
-        );
-        return true;
-      }
-
-      // For active jobs, we can't remove them - the processor will check the isCancelled flag
-      // and handle cancellation. The worker suppresses retries for cancelled jobs.
-      if (state === 'active') {
-        await this.exportCancellation.mark(job, jobId);
-        this.logger.log(
-          `Export job ${jobId} is active, marked for cancellation (will stop at next checkpoint)`
-        );
-        return true;
-      }
-
-      // For completed/failed jobs, just log and return true
-      if (state === 'completed' || state === 'failed') {
-        this.logger.log(
-          `Export job ${jobId} is already ${state}, no action needed`
-        );
-        return true;
-      }
-
-      // Fallback: try to remove
-      await job.remove();
-      this.logger.log(`Export job ${jobId} has been cancelled`);
-      return true;
-    } catch (error) {
-      this.logger.error(
-        `Error cancelling export job: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      return false;
-    }
+  cancelExportJob(jobId: string, workspaceId: number): Promise<boolean> {
+    return this.dataExports.cancelExportJob(jobId, workspaceId);
   }
 
-  async markExportJobCancelled(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, 'data-export', jobId);
-    if (!job) {
-      this.logger.warn(
-        `Export job with ID ${jobId} not found for cancellation marking`
-      );
-      return false;
-    }
-
-    try {
-      await this.exportCancellation.mark(job, jobId);
-      this.logger.log(`Export job ${jobId} has been marked as cancelled`);
-      return true;
-    } catch (error) {
-      this.logger.error(
-        `Error marking export job as cancelled: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      return false;
-    }
+  markExportJobCancelled(jobId: string, workspaceId: number): Promise<boolean> {
+    return this.dataExports.markExportJobCancelled(jobId, workspaceId);
   }
 
-  async isExportJobCancelled(jobId: string): Promise<boolean> {
-    try {
-      const job = await this.dataExportQueue.getJob(jobId);
-      if (!job) {
-        return false;
-      }
-      return job.data?.isCancelled === true;
-    } catch (error) {
-      this.logger.error(
-        `Error checking export job cancellation: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      return false;
-    }
+  isExportJobCancelled(jobId: string): Promise<boolean> {
+    return this.dataExports.isExportJobCancelled(jobId);
   }
 
-  async deleteExportJob(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, 'data-export', jobId);
-    if (!job) {
-      this.logger.warn(`Export job with ID ${jobId} not found`);
-      return false;
-    }
-
-    try {
-      await job.remove();
-      this.logger.log(`Export job ${jobId} has been deleted`);
-      return true;
-    } catch (error) {
-      this.logger.error(
-        `Error deleting export job: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      return false;
-    }
+  deleteExportJob(jobId: string, workspaceId: number): Promise<boolean> {
+    return this.dataExports.deleteExportJob(jobId, workspaceId);
   }
 
   async addCodebookGenerationJob(
     data: CodebookGenerationJobData,
     options?: JobsOptions
   ): Promise<Job<CodebookGenerationJobData>> {
-    const existing = await this.findActiveJob<CodebookGenerationJobData>(
+    const existing = await findActiveJob<CodebookGenerationJobData>(
       this.codebookGenerationQueue,
       d => d.workspaceId === data.workspaceId
     );
@@ -658,7 +476,7 @@ export class JobQueueService {
     data: ResetCodingVersionJobData,
     options?: JobsOptions
   ): Promise<Job<ResetCodingVersionJobData>> {
-    const existing = await this.findActiveJob<ResetCodingVersionJobData>(
+    const existing = await findActiveJob<ResetCodingVersionJobData>(
       this.resetCodingVersionQueue,
       d => d.workspaceId === data.workspaceId
     );
@@ -683,7 +501,7 @@ export class JobQueueService {
     data: ValidationTaskJobData,
     options?: JobsOptions
   ): Promise<Job<ValidationTaskJobData>> {
-    const existing = await this.findActiveJob<ValidationTaskJobData>(
+    const existing = await findActiveJob<ValidationTaskJobData>(
       this.validationTaskQueue,
       d => d.taskId === data.taskId
     );
@@ -727,7 +545,7 @@ export class JobQueueService {
   async getActiveCodingAnalysisJob(
     workspaceId: number, cacheKey: string, runId: string | null
   ): Promise<Job<CodingAnalysisJobData> | null> {
-    const job = await this.findActiveJob<CodingAnalysisJobData>(this.responseAnalysisQueue, data => (
+    const job = await findActiveJob<CodingAnalysisJobData>(this.responseAnalysisQueue, data => (
       Number(data.workspaceId) === workspaceId && data.cacheKey === cacheKey && (data.runId ?? null) === runId
     ));
     return job ?? null;
@@ -923,7 +741,7 @@ export class JobQueueService {
     data: ExternalCodingImportJobData,
     options?: JobsOptions
   ): Promise<Job<ExternalCodingImportJobData>> {
-    const existing = await this.findActiveJob<ExternalCodingImportJobData>(
+    const existing = await findActiveJob<ExternalCodingImportJobData>(
       this.externalCodingImportQueue,
       d => d.workspaceId === data.workspaceId
     );
