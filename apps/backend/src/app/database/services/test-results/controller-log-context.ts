@@ -5,14 +5,14 @@ const starts = ['LOADING', 'RUNNING'];
 const ends = ['TERMINATED', 'TERMINATED_PAUSED'];
 type Event = Pick<BookletLog, 'key' | 'parameter' | 'ts'>;
 
-function controllerEndStatus(events: Event[]): 'missing' | 'unordered' | undefined {
+function controllerEndStatus(events: Event[]): 'missing' | 'earlier' | 'unordered' | undefined {
   const start = events.filter(event => starts.includes(String(event.parameter)));
   if (!start.length) return undefined;
   const end = events.filter(event => ends.includes(String(event.parameter)));
   if (!end.length) return 'missing';
   const latest = (list: Event[]) => list.reduce((max, event) => Math.max(max, Number(event.ts) || 0), 0);
   const dated = (event: Event) => Number(event.ts) > 0;
-  if (end.every(dated) && latest(start) > latest(end)) return 'missing';
+  if (end.every(dated) && latest(start) > latest(end)) return 'earlier';
   if (start.every(dated) && latest(end) > latest(start)) return undefined;
   return 'unordered';
 }
@@ -20,12 +20,21 @@ function controllerEndStatus(events: Event[]): 'missing' | 'unordered' | undefin
 export function controllerEndAnomaly(events: Event[]): LogAnomalySummary | undefined {
   const end = controllerEndStatus(events);
   if (!end) return undefined;
-  const missing = end === 'missing';
+  if (end === 'unordered') {
+    return {
+      code: 'termination_order_unknown',
+      label: 'Endereignis zeitlich nicht zuordenbar',
+      evidence: 'Start und Endereignis vorhanden. Ihre zeitliche Reihenfolge ist offen.',
+      severity: 'info',
+      count: 1
+    };
+  }
   return {
-    code: missing ? 'missing_termination' : 'termination_order_unknown',
-    label: missing ? 'Endereignis fehlt' : 'Endereignis zeitlich nicht zuordenbar',
-    evidence: missing ? 'Kein Endereignis nach dem letzten protokollierten Start nachweisbar.' :
-      'Start und Endereignis vorhanden. Ihre zeitliche Reihenfolge ist offen.',
+    code: 'missing_termination',
+    label: end === 'missing' ? 'Kein Endereignis protokolliert' :
+      'Nach dem letzten Start laut Clientzeit ist kein Ende belegt',
+    evidence: end === 'missing' ? 'Im Heftlog steht weder TERMINATED noch TERMINATED_PAUSED.' :
+      'Das letzte protokollierte Ende liegt laut Gerätezeit vor dem letzten Start. Die Uhren verschiedener Geräte können voneinander abweichen.',
     severity: 'info',
     count: 1
   };

@@ -8,7 +8,7 @@ import {
 } from 'typeorm';
 import { applyLogUnitExclusions, bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
 import { controllerRunDurations } from './controller-run-duration';
-import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
+import type { BookletLogsForUnitResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { CacheService } from '../../../cache/cache.service';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { Booklet } from '../../entities/booklet.entity';
@@ -737,36 +737,7 @@ export class TestResultsQueryService {
   async findBookletLogsByUnitId(
     workspaceId: number,
     unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  ): Promise<BookletLogsForUnitResponse> {
     if (!workspaceId || workspaceId <= 0) {
       throw new Error('Invalid workspaceId provided');
     }
@@ -782,16 +753,17 @@ export class TestResultsQueryService {
       .innerJoin('booklet.person', 'person')
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('unit.id = :unitId', { unitId })
-      .select(['unit.id', 'unit.bookletid']);
-    applyExclusionsToQuery(unitQuery, exclusions);
-    const unitRow = await unitQuery
-      .getOne();
+      .select('booklet.id', 'bookletId')
+      .addSelect(bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet'), 'navigationStatus')
+      .setParameters(visitExclusionParameters(exclusions));
+    applyLogUnitExclusions(unitQuery, exclusions);
+    const unitRow = await unitQuery.getRawOne<Pick<BookletLogsForUnitResponse, 'bookletId' | 'navigationStatus'>>();
 
     if (!unitRow) {
       throw new Error('Unit not found.');
     }
 
-    const bookletId = Number(unitRow.bookletid);
+    const bookletId = Number(unitRow.bookletId);
     const unitsInBookletQuery = this.unitRepository
       .createQueryBuilder('unit')
       .innerJoin('unit.booklet', 'booklet')
@@ -799,7 +771,7 @@ export class TestResultsQueryService {
       .where('unit.bookletid = :bookletId', { bookletId })
       .select(['unit.id', 'unit.bookletid', 'unit.name', 'unit.alias'])
       .orderBy('unit.id', 'ASC');
-    applyExclusionsToQuery(unitsInBookletQuery, exclusions);
+    applyLogUnitExclusions(unitsInBookletQuery, exclusions);
 
     const [bookletLogs, sessions, units] = await Promise.all([
       this.bookletLogRepository
@@ -834,6 +806,7 @@ export class TestResultsQueryService {
 
     return {
       bookletId,
+      navigationStatus: unitRow.navigationStatus,
       logs: (bookletLogs || []).map(l => ({
         id: l.id,
         bookletid: l.bookletid,

@@ -46,32 +46,7 @@ export interface FlatResponseFilterOptions {
   sessionIds: string[];
 }
 
-export interface BookletLogsResponse {
-  bookletId: number;
-  logs: {
-    id: number;
-    bookletid: number;
-    ts: string;
-    key: string;
-    parameter: string;
-  }[];
-  sessions: {
-    id: number;
-    browser: string;
-    os: string;
-    screen: string;
-    ts: string;
-  }[];
-  units: {
-    id: number;
-    bookletid: number;
-    name: string;
-    alias: string | null;
-    logs: unknown[];
-  }[];
-}
-
-export type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
+export type { BookletLogsForUnitResponse as BookletLogsResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 
 export interface BookletSearchResult {
   data: {

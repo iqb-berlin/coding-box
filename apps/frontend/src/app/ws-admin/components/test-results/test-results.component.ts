@@ -713,7 +713,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       data: {
         logs: booklet.logs,
         sessions: booklet.sessions,
-        units: booklet.units
+        navigationStatus: booklet.navigationStatus
       }
     });
   }

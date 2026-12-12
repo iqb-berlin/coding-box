@@ -4,7 +4,7 @@ import {
   catchError, Observable, of, Subject, tap
 } from 'rxjs';
 import { TestResultPreferences } from './test-result-preferences';
-import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
+import type { BookletLogsForUnitResponse, PersonTestResult, UnitLogRow } from '../../../../../../../api-dto/test-results/person-test-result';
 import { SERVER_URL } from '../../../injection-tokens';
 import { TestResultCacheService } from './test-result-cache.service';
 import { ValidationTaskStateService } from '../validation/validation-task-state.service';
@@ -37,7 +37,9 @@ export interface TestResultItem {
   [key: string]: unknown;
 }
 
-export type { PersonTestResult };
+export type {
+  BookletLogRow, BookletLogsForUnitResponse, BookletSessionRow, PersonTestResult, UnitLogRow
+} from '../../../../../../../api-dto/test-results/person-test-result';
 
 export interface FlatResponseFilterRequest {
   workspaceId: number;
@@ -87,43 +89,6 @@ export type FlatResponseFrequenciesResponse = Record<
   string,
   { total: number; values: FlatResponseFrequencyItem[] }
 >;
-
-export interface UnitLogRow {
-  id: number;
-  unitid: number;
-  ts: string;
-  key: string;
-  parameter: string;
-}
-
-export interface BookletLogRow {
-  id: number;
-  bookletid: number;
-  ts: string;
-  key: string;
-  parameter: string;
-}
-
-export interface BookletSessionRow {
-  id: number;
-  browser: string;
-  os: string;
-  screen: string;
-  ts: string;
-}
-
-export interface BookletLogsForUnitResponse {
-  bookletId: number;
-  logs: BookletLogRow[];
-  sessions: BookletSessionRow[];
-  units: {
-    id: number;
-    bookletid: number;
-    name: string;
-    alias: string | null;
-    logs: UnitLogRow[];
-  }[];
-}
 
 export interface TestResultsOverviewResponse {
   testPersons: number;

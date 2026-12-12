@@ -6,7 +6,7 @@ import { Writable } from 'stream';
 import {
   QueryRunner
 } from 'typeorm';
-import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
+import type { BookletLogsForUnitResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import {
   TestResultsDeletePreviewDto,
   TestResultsDeleteRequestDto,
@@ -210,36 +210,7 @@ export class WorkspaceTestResultsService {
   async findBookletLogsByUnitId(
     workspaceId: number,
     unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  ): Promise<BookletLogsForUnitResponse> {
     return this.query.findBookletLogsByUnitId(workspaceId, unitId);
   }
 

@@ -1,15 +1,20 @@
 import { TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
+import type { Booklet } from './test-results/test-results.models';
 import { LogDialogComponent } from './booklet-log-dialog/log-dialog.component';
 import { UnitLogsDialogComponent } from './unit-logs-dialog/unit-logs-dialog.component';
 
 describe('test result log dialogs', () => {
-  function render(logs: { key: string; parameter: string; ts: string }[], unit = false): HTMLElement {
+  function render(
+    logs: { key: string; parameter: string; ts: string }[],
+    unit = false,
+    navigationStatus?: Booklet['navigationStatus']
+  ): HTMLElement {
     TestBed.configureTestingModule({
       imports: [GermanTranslationsTestingModule, LogDialogComponent, UnitLogsDialogComponent],
       providers: [
-        { provide: MAT_DIALOG_DATA, useValue: { logs, sessions: [{ ts: '0' }] } },
+        { provide: MAT_DIALOG_DATA, useValue: { logs, navigationStatus, sessions: [{ ts: '0' }] } },
         { provide: MatDialogRef, useValue: {} }
       ]
     });
@@ -17,6 +22,26 @@ describe('test result log dialogs', () => {
     fixture.detectChanges();
     return fixture.nativeElement;
   }
+
+  it.each([
+    ['complete', 'Navigationsmeldung für alle berücksichtigten Aufgaben'],
+    ['incomplete', 'Navigationsmeldung fehlt'],
+    ['no_logs', 'Keine Logdaten für diese Auswertung'],
+    [null, 'Navigation nicht bestimmbar']
+  ] as const)('shows the server navigation status %s without guessing from the loaded logs', (status, label) => {
+    const view = render([], false, status);
+    expect(view.querySelector('.unit-progress')?.textContent?.trim()).toBe(label);
+  });
+
+  it('explains a span ending before another dated start', () => {
+    const view = render([
+      { key: 'CONTROLLER', parameter: 'LOADING', ts: '70000' },
+      { key: 'CONTROLLER', parameter: 'RUNNING', ts: '1000' },
+      { key: 'CONTROLLER', parameter: 'TERMINATED_PAUSED', ts: '61000' }
+    ]);
+    expect(view.textContent).toContain('01:00');
+    expect(view.textContent).toContain('vor einem weiteren Start');
+  });
 
   it('keeps undated entries and sessions visible without assigning an epoch date', () => {
     const logs = [

@@ -34,3 +34,35 @@ export interface PersonTestResult {
     }[];
   }[];
 }
+
+export interface UnitLogRow {
+  id: number;
+  unitid: number;
+  ts: string;
+  key: string;
+  parameter: string;
+}
+
+export type BookletLogRow = PersonTestResult['logs'][number];
+
+export interface BookletSessionRow {
+  id: number;
+  browser: string;
+  os: string;
+  screen: string;
+  ts: string;
+}
+
+export interface BookletLogsForUnitResponse {
+  navigationStatus: PersonTestResult['navigationStatus'];
+  bookletId: number;
+  logs: BookletLogRow[];
+  sessions: BookletSessionRow[];
+  units: {
+    id: number;
+    bookletid: number;
+    name: string;
+    alias: string | null;
+    logs: UnitLogRow[];
+  }[];
+}

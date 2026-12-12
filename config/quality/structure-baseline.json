@@ -955,12 +955,9 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 1003
+        "max-lines": 976
       },
       "functions": {
-        "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
-          "max-lines-per-function": 118
-        },
         "class TestResultsQueryService#1/method findPersonTestResults#1": {
           "max-lines-per-function": 176
         },

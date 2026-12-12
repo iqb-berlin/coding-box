@@ -15,6 +15,10 @@ Die optionalen Logspalten beschreiben das Person-Testheft. Jede Aufgabenzeile de
 
 Ein Controllerfehler vor der ersten Aufgabe zählt mit, wenn das zugehörige Person-Testheft und der Heftlogeintrag importiert wurden. Fehlt beim Import die Zuordnung zum Person-Testheft, kann die Auswertung den Fehler nicht erfassen. Für ein Heft ohne exportierbare Aufgabenzeile gibt es im Antwortexport keine Zeile. Ein leerer Fehlerzähler bei fehlenden Logs hat deshalb eine andere Bedeutung als die Zahl 0 bei vorhandenen Logs.
 
+Heftdialog und Navigationsfilter berücksichtigen dieselben importierten Aufgaben und Ausschlüsse. Sie vergleichen die Kennung des Vorkommens im Heft mit `CURRENT_UNIT_ID`. Eine Meldung für alle berücksichtigten Aufgaben belegt noch keine vollständige Bearbeitung des geplanten Hefts.
+
+Die Regel `missing_termination` unterscheidet in der Beschriftung zwei Fälle. Entweder fehlt im Heftlog jedes Endereignis oder das letzte datierte Ende liegt laut Clientzeit vor einem weiteren Start. Im zweiten Fall können abweichende Geräteuhren die Reihenfolge verfälschen. Die Regel belegt daher keinen Abbruch. Mehrere Controller-Ladestarts zählen `LOADING`-Meldungen, die auch beim Neuladen entstehen können.
+
 Der Heftdialog zeigt die Zeitspanne vom frühesten datierten `RUNNING` bis zum letzten datierten `TERMINATED` oder `TERMINATED_PAUSED`. Sie enthält auch Pausen und Unterbrechungen zwischen Läufen. Die Dauerfilter werten einzelne Läufe aus. Die Regel `session_span_long` betrachtet die Spanne aller datierten Heft-, Sitzungs- und berücksichtigten Aufgabenereignisse.
 
 Ein Zeitstempel von 0 erscheint als „Zeitpunkt unbekannt“. Ein `LOST` kann auch beim Neuladen oder regulären Beenden entstehen. Ein quittiertes `resume` belegt die Verarbeitung des Befehls. Ob die Aufgabe anschließend geöffnet wurde, lässt sich daraus allein nicht ableiten.

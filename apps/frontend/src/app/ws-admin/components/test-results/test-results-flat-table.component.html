@@ -216,6 +216,10 @@
         </div>
       </div>
 
+      @if (mediaFilters().includes('logCritical')) {
+        <p class="section-description" role="status">{{ 'test-results-table.log-critical-scope' | translate }}</p>
+      }
+
       @if (isLoadingFlat()) {
       <div class="loading-container">
         <mat-spinner class="mat-spinner"></mat-spinner>

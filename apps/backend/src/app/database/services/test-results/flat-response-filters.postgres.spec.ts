@@ -306,6 +306,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
         (91,5,'CURRENT_UNIT_ID','UNIT_E',2000), (92,5,'CONTROLLER','RUNNING',1000),
         (93,5,'CONTROLLER','PAUSED',61000)`);
       expect(await details()).toMatchObject({ navigationStatus: 'complete', shortestRunDurationMs: null });
+      expect(await personResults.findBookletLogsByUnitId(42, 5)).toMatchObject({ navigationStatus: 'complete' });
       await expectResponses({ ...filters, shortProcessing: 'true' }, []);
       await db.query(`INSERT INTO bookletlog VALUES
         (94,5,'CONTROLLER','TERMINATED_PAUSED',121000), (95,5,'CONTROLLER','TERMINATED_PAUSED',121000)`);
@@ -314,6 +315,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await expectResponses({ ...filters, processingDurations: 'Unbekannt' }, []);
       await db.query('DELETE FROM bookletlog WHERE id = 91');
       expect(await details()).toMatchObject({ navigationStatus: 'incomplete' });
+      expect(await personResults.findBookletLogsByUnitId(42, 5)).toMatchObject({ navigationStatus: 'incomplete' });
     } finally {
       await db.query('DELETE FROM bookletlog WHERE id BETWEEN 91 AND 95');
       await db.query('UPDATE unit SET alias = name WHERE id = 5');
@@ -427,6 +429,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       await expectResponses({ ...filters, logAnomalies: 'navigation_not_recorded' }, []);
       const details = (await personResults.findPersonTestResults(1, 42)).find(b => b.id === 5);
       expect(details?.navigationStatus).toBe('no_logs');
+      expect(await personResults.findBookletLogsByUnitId(42, 5)).toMatchObject({ navigationStatus: 'no_logs' });
       expect(details?.units.map(unit => unit.id).sort()).toEqual(scope === 'workspace' ? [5] : [5, 92]);
       const coverage = await importStatistics.getLogCoverageStats(42);
       expect(coverage.bookletDetails).toContainEqual({ name: 'BOOKLET_E', hasLog: false });
