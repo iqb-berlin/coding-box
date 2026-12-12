@@ -519,19 +519,7 @@ export class WorkspaceCoderTrainingController {
   }> {
     return this.coderTrainingService.createCoderTrainingJobs(
       workspace_id,
-      body.selectedCoders,
-      body.variableConfigs,
-      body.trainingLabel,
-      body.missingsProfileId,
-      body.assignedVariables,
-      body.assignedVariableBundles,
-      body.caseOrderingMode,
-      body.caseSelectionMode,
-      body.referenceTrainingIds,
-      body.referenceMode,
-      body.showScore,
-      body.allowComments,
-      body.suppressGeneralInstructions,
+      body,
       ownershipRequest.user?.id
     );
   }
@@ -784,19 +772,7 @@ export class WorkspaceCoderTrainingController {
     return this.coderTrainingService.updateCoderTraining(
       workspace_id,
       trainingId,
-      body.label,
-      body.selectedCoders,
-      body.variableConfigs,
-      body.missingsProfileId,
-      body.assignedVariables,
-      body.assignedVariableBundles,
-      body.caseOrderingMode,
-      body.caseSelectionMode,
-      body.referenceTrainingIds,
-      body.referenceMode,
-      body.showScore,
-      body.allowComments,
-      body.suppressGeneralInstructions,
+      body,
       ownershipRequest.user?.id
     );
   }

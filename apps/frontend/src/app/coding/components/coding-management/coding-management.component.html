@@ -3,7 +3,6 @@
 @let codingListDownloadProgressValue = codingListDownloadProgress();
 @let referenceStatisticsValue = referenceStatistics();
 @let referenceVersionValue = referenceVersion();
-@let currentStatusFilterValue = currentStatusFilter();
 @let activeFreshnessJobIdValue = activeFreshnessJobId();
 @let activeFreshnessJobProgressValue = activeFreshnessJobProgress();
 <div class="coding-main-container">
@@ -229,7 +228,7 @@
         } @else {
         <coding-box-response-table [data]="data" [displayedColumns]="displayedColumns" [totalRecords]="totalRecords()"
           [pageSize]="pageSize()" [pageIndex]="pageIndex()" [pageSizeOptions]="pageSizeOptions" [isLoading]="isLoading()"
-          [currentStatusFilter]="filterParams().codedStatus || currentStatusFilterValue" [selectedVersion]="selectedStatisticsVersion()"
+          [currentStatusFilter]="filterParams().codedStatus || null" [selectedVersion]="selectedStatisticsVersion()"
           [isGeogebraFilterActive]="filterParams().geogebra" [isDerivedFilterActive]="filterParams().responseSource === 'derived'"
           [isReviewLoading]="isLoadingReview()" [sortBy]="sortBy()" [sortDirection]="sortDirection()"
           (pageChange)="onPageChange($event)"

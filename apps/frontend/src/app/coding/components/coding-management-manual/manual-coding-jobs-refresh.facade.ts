@@ -6,8 +6,14 @@ import {
 import { AppService } from '../../../core/services/app.service';
 import type { ManualCodingTab } from './manual-coding-planning';
 
-type ConcreteCodingJobsReloadScope = 'productive' | 'training';
+type JobList = 'productive' | 'training' | 'coderTrainings';
+type JobListView = NonNullable<ReturnType<ManualCodingJobViews[JobList]>>;
 export type CodingJobsReloadScope = 'active' | 'productive' | 'training' | 'rendered';
+
+export interface JobListLoadOptions {
+  reloadCodingJobs?: boolean;
+  codingJobsReloadScope?: CodingJobsReloadScope;
+}
 
 /** Read deferred views at reload time, without importing their component classes. */
 export interface ManualCodingJobViews {
@@ -29,8 +35,8 @@ export class ManualCodingJobsRefreshFacade {
     takeUntilDestroyed(this.destroyRef)
   );
 
-  private readonly pendingScopes = new Set<ConcreteCodingJobsReloadScope>();
-  private pendingReloadTimer?: ReturnType<typeof setTimeout>;
+  // New views load in ngOnInit. Only an existing hidden instance can have stale data.
+  private pendingViews = new WeakSet<JobListView>();
   private views: ManualCodingJobViews = {
     activeTab: () => 'preparation',
     productive: () => undefined,
@@ -39,8 +45,9 @@ export class ManualCodingJobsRefreshFacade {
   };
 
   constructor() {
-    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(() => this.clearPendingReloads());
-    this.destroyRef.onDestroy(() => this.clearPendingReloads());
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.pendingViews = new WeakSet<JobListView>();
+    });
   }
 
   connectViews(views: ManualCodingJobViews): void {
@@ -52,64 +59,53 @@ export class ManualCodingJobsRefreshFacade {
   }
 
   reload(scope: CodingJobsReloadScope = 'active'): void {
-    const scopes = this.concreteScopes(scope);
-    scopes.forEach(target => {
-      const view = target === 'productive' ? this.views.productive() : this.views.training();
-      if (view) {
-        view.loadCodingJobs();
-        this.pendingScopes.delete(target);
-      } else {
-        this.pendingScopes.add(target);
-      }
-    });
-    if (scopes.includes('training')) this.views.coderTrainings()?.loadCoderTrainings();
-  }
-
-  refreshAfterDataChange(scope: CodingJobsReloadScope): void {
-    this.concreteScopes(scope).forEach(target => {
-      if (this.scopesForTab(this.views.activeTab()).includes(target)) {
-        this.reload(target);
-      } else {
-        this.pendingScopes.add(target);
-      }
-    });
-  }
-
-  reloadPendingForTab(tab: ManualCodingTab): void {
-    this.scopesForTab(tab)
-      .filter(scope => this.pendingScopes.has(scope))
-      .forEach(scope => this.reload(scope));
-  }
-
-  schedulePendingForTab(tab: ManualCodingTab): void {
-    if (!this.scopesForTab(tab).some(scope => this.pendingScopes.has(scope))) return;
-
-    if (this.pendingReloadTimer) clearTimeout(this.pendingReloadTimer);
-    this.pendingReloadTimer = setTimeout(() => {
-      this.pendingReloadTimer = undefined;
-      if (tab === this.views.activeTab()) this.reloadPendingForTab(tab);
-    }, 0);
-  }
-
-  private clearPendingReloads(): void {
-    this.pendingScopes.clear();
-    clearTimeout(this.pendingReloadTimer);
-    this.pendingReloadTimer = undefined;
-  }
-
-  private concreteScopes(scope: CodingJobsReloadScope): ConcreteCodingJobsReloadScope[] {
-    switch (scope) {
-      case 'productive': return ['productive'];
-      case 'training': return ['training'];
-      case 'rendered': return ['productive', 'training'];
-      default: return this.scopesForTab(this.views.activeTab());
+    for (const list of this.listsForScope(scope)) {
+      const view = this.views[list]();
+      if (view) this.reloadView(view);
     }
   }
 
-  private scopesForTab(tab: ManualCodingTab): ConcreteCodingJobsReloadScope[] {
+  private reloadView(view: JobListView): void {
+    this.pendingViews.delete(view);
+    if ('loadCodingJobs' in view) view.loadCodingJobs();
+    else view.loadCoderTrainings();
+  }
+
+  refreshAfterDataChange(scope: CodingJobsReloadScope): void {
+    const visible = this.listsForTab(this.views.activeTab());
+    for (const list of this.listsForScope(scope)) {
+      const view = this.views[list]();
+      if (!view) continue;
+      if (visible.includes(list)) this.reloadView(view);
+      else this.pendingViews.add(view);
+    }
+  }
+
+  loadForTab(tab: 'training' | 'execution', options: JobListLoadOptions): void {
+    if (options.reloadCodingJobs) this.reload(options.codingJobsReloadScope);
+    this.reloadPendingForTab(tab);
+  }
+
+  reloadPendingForTab(tab: ManualCodingTab): void {
+    for (const list of this.listsForTab(tab)) {
+      const view = this.views[list]();
+      if (view && this.pendingViews.has(view)) this.reloadView(view);
+    }
+  }
+
+  private listsForScope(scope: CodingJobsReloadScope): JobList[] {
+    switch (scope) {
+      case 'productive': return ['productive'];
+      case 'training': return ['training', 'coderTrainings'];
+      case 'rendered': return ['productive', 'training', 'coderTrainings'];
+      default: return this.listsForTab(this.views.activeTab());
+    }
+  }
+
+  private listsForTab(tab: ManualCodingTab): JobList[] {
     switch (tab) {
       case 'execution': return ['productive'];
-      case 'training': return ['training'];
+      case 'training': return ['training', 'coderTrainings'];
       default: return [];
     }
   }

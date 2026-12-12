@@ -1290,7 +1290,7 @@ describe('CodingManagementManualComponent', () => {
         codedUnits: 5
       }
     ]);
-    jest.spyOn(component, 'codingJobsComponent').mockReturnValue(undefined);
+    jest.spyOn(component, 'productiveCodingJobsComponent').mockReturnValue(undefined);
 
     component.canApplyManualCodingResults.set(false);
     expect(component.canShowCompletedJobApplyActions()).toBe(false);
@@ -2472,7 +2472,6 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
-      reloadCodingJobsList(): void;
     };
     jest
       .spyOn(componentInternals, 'loadCodingProgressOverview')
@@ -2483,15 +2482,15 @@ describe('CodingManagementManualComponent', () => {
     jest
       .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
-    const reloadCodingJobsListSpy = jest
-      .spyOn(componentInternals, 'reloadCodingJobsList')
+    const reloadJobsSpy = jest
+      .spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reload')
       .mockImplementation();
 
     component.onManualTabChanged(3);
 
     expect(component.selectedManualTabIndex()).toBe(3);
     expect(component.renderedManualTabs().execution).toBe(true);
-    expect(reloadCodingJobsListSpy).not.toHaveBeenCalled();
+    expect(reloadJobsSpy).not.toHaveBeenCalled();
   });
 
   it('should reload coding jobs when execution data is manually refreshed', () => {
@@ -2500,7 +2499,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
-      reloadCodingJobsList(reloadScope?: string): void;
       loadJobDefinitionsForExport(): void;
     };
     jest
@@ -2518,14 +2516,14 @@ describe('CodingManagementManualComponent', () => {
     jest
       .spyOn(componentInternals, 'loadJobDefinitionsForExport')
       .mockImplementation();
-    const reloadCodingJobsListSpy = jest
-      .spyOn(componentInternals, 'reloadCodingJobsList')
+    const reloadJobsSpy = jest
+      .spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reload')
       .mockImplementation();
 
     component.refreshManualCodingPlanning();
 
-    expect(reloadCodingJobsListSpy).toHaveBeenCalledTimes(1);
-    expect(reloadCodingJobsListSpy).toHaveBeenCalledWith('active');
+    expect(reloadJobsSpy).toHaveBeenCalledTimes(1);
+    expect(reloadJobsSpy).toHaveBeenCalledWith('active');
   });
 
   it('should still reveal execution data when a background guard suppresses status checks', () => {
@@ -2536,7 +2534,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
-      reloadCodingJobsList(reloadScope?: string): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     TestBed.inject(CodingBackgroundJobsService).setJobRunning(5, 'freshness-coding', true);
@@ -2552,8 +2549,8 @@ describe('CodingManagementManualComponent', () => {
     const loadCodingFreshnessSpy = jest
       .spyOn(componentInternals, 'loadCodingFreshness')
       .mockImplementation();
-    const reloadCodingJobsListSpy = jest
-      .spyOn(componentInternals, 'reloadCodingJobsList')
+    const reloadJobsSpy = jest
+      .spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reload')
       .mockImplementation();
 
     component.refreshManualCodingPlanning();
@@ -2563,7 +2560,7 @@ describe('CodingManagementManualComponent', () => {
     expect(caseCoverageSpy).not.toHaveBeenCalled();
     expect(kappaSummarySpy).not.toHaveBeenCalled();
     expect(loadCodingFreshnessSpy).not.toHaveBeenCalled();
-    expect(reloadCodingJobsListSpy).toHaveBeenCalledWith('active');
+    expect(reloadJobsSpy).toHaveBeenCalledWith('active');
   });
 
   it('should still reveal training data when a background guard suppresses status checks', () => {
@@ -2571,19 +2568,18 @@ describe('CodingManagementManualComponent', () => {
     jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      reloadCodingJobsList(reloadScope?: string): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     TestBed.inject(CodingBackgroundJobsService).setJobRunning(5, 'freshness-coding', true);
-    const reloadCodingJobsListSpy = jest
-      .spyOn(componentInternals, 'reloadCodingJobsList')
+    const reloadJobsSpy = jest
+      .spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reload')
       .mockImplementation();
 
     component.refreshManualCodingPlanning();
 
     expect(component.shouldRenderManualTabData('training')).toBe(true);
     expect(component.shouldShowManualTabLoadHint('training')).toBe(false);
-    expect(reloadCodingJobsListSpy).toHaveBeenCalledWith('active');
+    expect(reloadJobsSpy).toHaveBeenCalledWith('active');
   });
 
   it('keeps the job list open but drops pending refreshes on workspace changes', () => {
@@ -2654,6 +2650,17 @@ describe('CodingManagementManualComponent', () => {
     expect(productiveLoadCodingJobs).not.toHaveBeenCalled();
     expect(trainingLoadCodingJobs).toHaveBeenCalledTimes(1);
     expect(loadCoderTrainings).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps productive jobs idle when the training table has not been created yet', () => {
+    const productive = { loadCodingJobs: jest.fn() };
+    jest.spyOn(component, 'productiveCodingJobsComponent').mockReturnValue(
+      productive as unknown as ReturnType<CodingManagementManualComponent['productiveCodingJobsComponent']>
+    );
+    jest.spyOn(component, 'trainingCodingJobsComponent').mockReturnValue(undefined);
+    component.selectedManualTabIndex.set(2);
+    component.reloadCodingJobsList('training');
+    expect(productive.loadCodingJobs).not.toHaveBeenCalled();
   });
 
   it('should reload only the active coding jobs table by default', () => {
@@ -2751,7 +2758,6 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       loadManualTabData(tab: 'planning', options?: { reloadCodingJobs?: boolean }): void;
       loadCodingFreshness(): void;
-      reloadCodingJobsList(): void;
     };
     const loadManualTabDataSpy = jest
       .spyOn(componentInternals, 'loadManualTabData')
@@ -2759,15 +2765,15 @@ describe('CodingManagementManualComponent', () => {
     const loadCodingFreshnessSpy = jest
       .spyOn(componentInternals, 'loadCodingFreshness')
       .mockImplementation();
-    const reloadCodingJobsListSpy = jest
-      .spyOn(componentInternals, 'reloadCodingJobsList')
+    const reloadJobsSpy = jest
+      .spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reload')
       .mockImplementation();
 
     window.dispatchEvent(new Event('focus'));
 
     expect(loadManualTabDataSpy).not.toHaveBeenCalled();
     expect(loadCodingFreshnessSpy).not.toHaveBeenCalled();
-    expect(reloadCodingJobsListSpy).not.toHaveBeenCalled();
+    expect(reloadJobsSpy).not.toHaveBeenCalled();
   });
 
   it('should not refresh manual workflow tabs on focus when auto-refresh is disabled', () => {
@@ -2796,7 +2802,6 @@ describe('CodingManagementManualComponent', () => {
       loadCodingFreshness(): void;
       loadCodingProgressOverview(): void;
       loadCaseCoverageOverview(): void;
-      reloadCodingJobsList(): void;
     };
     const loadCodingFreshnessSpy = jest
       .spyOn(fixture.debugElement.injector.get(ManualCodingRefreshWorkflowFacade), 'loadCodingFreshness')
@@ -2810,14 +2815,14 @@ describe('CodingManagementManualComponent', () => {
     jest
       .spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary')
       .mockImplementation();
-    const reloadCodingJobsListSpy = jest
-      .spyOn(componentInternals, 'reloadCodingJobsList')
+    const reloadJobsSpy = jest
+      .spyOn(fixture.debugElement.injector.get(ManualCodingJobsRefreshFacade), 'reload')
       .mockImplementation();
 
     window.dispatchEvent(new Event('focus'));
 
     expect(loadCodingFreshnessSpy).toHaveBeenCalled();
-    expect(reloadCodingJobsListSpy).not.toHaveBeenCalled();
+    expect(reloadJobsSpy).not.toHaveBeenCalled();
   });
 
   it('should not refresh preparation on window focus', () => {

@@ -6,14 +6,12 @@ import { AppService } from '../../../core/services/app.service';
 import { CodingBackgroundJobsService } from '../../services/coding-background-jobs.service';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { ManualCodingExportScopeFacade } from './manual-coding-export-scope.facade';
-import { CodingJobsReloadScope, ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
+import { JobListLoadOptions, ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
 import { ManualCodingTab } from './manual-coding-planning';
 import { ManualCodingPlanningFacade } from './manual-coding-planning.facade';
 import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade';
 
-export interface ManualCodingTabLoadOptions {
-  reloadCodingJobs?: boolean;
-  codingJobsReloadScope?: CodingJobsReloadScope;
+export interface ManualCodingTabLoadOptions extends JobListLoadOptions {
   forceRefresh?: boolean;
   deferStatusChecks?: boolean;
 }

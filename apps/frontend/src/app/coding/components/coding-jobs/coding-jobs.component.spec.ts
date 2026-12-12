@@ -8,6 +8,7 @@ import { OverlayContainer } from '@angular/cdk/overlay';
 import { of, Subject, throwError } from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
+import { ManualCodingJobsRefreshFacade } from '../coding-management-manual/manual-coding-jobs-refresh.facade';
 import { CodingJobsComponent } from './coding-jobs.component';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
 import { CodingTrainingBackendService } from '../../services/coding-training-backend.service';
@@ -167,6 +168,7 @@ describe('CodingJobsComponent', () => {
           }
         },
         provideZonelessChangeDetection(),
+        ManualCodingJobsRefreshFacade,
         {
           provide: CodingJobBackendService,
           useValue: codingJobBackendServiceMock
@@ -240,6 +242,45 @@ describe('CodingJobsComponent', () => {
 
   afterEach(() => {
     overlayContainer.ngOnDestroy();
+  });
+
+  it.each([
+    { scope: 'productive', tab: 'execution' },
+    { scope: 'training', tab: 'training' }
+  ] as const)('loads the deferred $scope list only once when it first appears after a change', ({ scope, tab }) => {
+    fixture.destroy();
+    const getJobs = codingJobBackendServiceMock.getCodingJobs as jest.Mock;
+    const pending = new Subject();
+    getJobs.mockClear().mockReturnValue(pending);
+    const refresh = TestBed.inject(ManualCodingJobsRefreshFacade);
+    let activeTab: 'preparation' | 'execution' | 'training' = 'preparation';
+    let jobs: CodingJobsComponent | undefined;
+    refresh.connectViews({
+      activeTab: () => activeTab,
+      productive: () => (scope === 'productive' ? jobs : undefined),
+      training: () => (scope === 'training' ? jobs : undefined),
+      coderTrainings: () => undefined
+    });
+    refresh.refreshAfterDataChange(scope);
+    activeTab = tab;
+    jest.useFakeTimers();
+    try {
+      refresh.loadForTab(tab, {});
+      expect(getJobs).not.toHaveBeenCalled();
+      const mounted = TestBed.createComponent(CodingJobsComponent);
+      mounted.componentRef.setInput('jobScope', scope);
+      jobs = mounted.componentInstance;
+      mounted.detectChanges();
+      expect(pending.observed).toBe(true);
+      jest.advanceTimersByTime(0);
+      refresh.loadForTab(tab, {});
+      expect(getJobs).toHaveBeenCalledTimes(1);
+      expect(pending.observed).toBe(true);
+      mounted.destroy();
+      expect(pending.observed).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   const changeWorkspace = (id: number): void => {

@@ -1,13 +1,14 @@
 import {
   Injectable
 } from '@nestjs/common';
+import type { CreateCoderTrainingRequest, UpdateCoderTrainingRequest } from '../../../../../../../api-dto/request-contracts';
 import { TrainingComparisonFreshnessDto } from '../../../../../../../api-dto/coding/training-comparison-freshness.dto';
 import {
   TrainingCodingComparisonPageDto,
   WithinTrainingCodingComparisonPageDto
 } from '../../../../../../../api-dto/coding/training-comparison.dto';
 import type { CaseSelectionMode, ReferenceMode } from '../../entities/coder-training.entity';
-import { JobDefinitionVariable, JobDefinitionVariableBundle } from '../../entities/job-definition.entity';
+import { JobDefinitionVariableBundle } from '../../entities/job-definition.entity';
 import { CoderTrainingComparisonService } from './coder-training-comparison.service';
 import { CoderTrainingDiscussionService } from './coder-training-discussion.service';
 import { CoderTrainingFreshnessService } from './coder-training-freshness.service';
@@ -69,22 +70,10 @@ export class CoderTrainingService {
 
   async createCoderTrainingJobs(
     workspaceId: number,
-    selectedCoders: { id: number; name: string }[],
-    variableConfigs: TrainingVariableConfig[],
-    trainingLabel: string,
-    missingsProfileId?: number,
-    assignedVariables?: JobDefinitionVariable[],
-    assignedVariableBundles?: JobDefinitionVariableBundle[],
-    caseOrderingMode?: 'continuous' | 'alternating',
-    caseSelectionMode?: CaseSelectionMode,
-    referenceTrainingIds?: number[],
-    referenceMode?: ReferenceMode,
-    showScore?: boolean,
-    allowComments?: boolean,
-    suppressGeneralInstructions?: boolean,
+    request: CreateCoderTrainingRequest,
     actorUserId?: number
   ): Promise<{ success: boolean; jobsCreated: number; message: string; jobs: TrainingJob[]; trainingId?: number }> {
-    return this.mutation.createCoderTrainingJobs(workspaceId, selectedCoders, variableConfigs, trainingLabel, missingsProfileId, assignedVariables, assignedVariableBundles, caseOrderingMode, caseSelectionMode, referenceTrainingIds, referenceMode, showScore, allowComments, suppressGeneralInstructions, actorUserId);
+    return this.mutation.createCoderTrainingJobs(workspaceId, request, actorUserId);
   }
 
   async getCoderTrainings(workspaceId: number): Promise<CoderTrainingWithJobs[]> {
@@ -177,22 +166,10 @@ export class CoderTrainingService {
   async updateCoderTraining(
     workspaceId: number,
     trainingId: number,
-    trainingLabel: string,
-    selectedCoders: { id: number; name: string }[],
-    variableConfigs: TrainingVariableConfig[],
-    missingsProfileId?: number,
-    assignedVariables?: JobDefinitionVariable[],
-    assignedVariableBundles?: JobDefinitionVariableBundle[],
-    caseOrderingMode?: 'continuous' | 'alternating',
-    caseSelectionMode?: CaseSelectionMode,
-    referenceTrainingIds?: number[],
-    referenceMode?: ReferenceMode,
-    showScore?: boolean,
-    allowComments?: boolean,
-    suppressGeneralInstructions?: boolean,
+    request: UpdateCoderTrainingRequest,
     actorUserId?: number
   ): Promise<{ success: boolean; message: string; jobsCreated?: number; jobs?: TrainingJob[] }> {
-    return this.mutation.updateCoderTraining(workspaceId, trainingId, trainingLabel, selectedCoders, variableConfigs, missingsProfileId, assignedVariables, assignedVariableBundles, caseOrderingMode, caseSelectionMode, referenceTrainingIds, referenceMode, showScore, allowComments, suppressGeneralInstructions, actorUserId);
+    return this.mutation.updateCoderTraining(workspaceId, trainingId, request, actorUserId);
   }
 
   async updateCoderTrainingLabel(workspaceId: number, trainingId: number, newLabel: string,

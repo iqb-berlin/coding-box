@@ -109,30 +109,16 @@ describe('CodingFacadeService', () => {
   });
 
   it('forwards coder training display options', () => {
-    service.createCoderTrainingJobs(
-      1,
-      [{ id: 2, name: 'Coder' }],
-      [{ variableId: 'Var', unitId: 'Unit', sampleCount: 3 }],
-      'Training',
-      undefined,
-      { showScore: true, allowComments: false, suppressGeneralInstructions: true }
-    ).subscribe();
+    const request = {
+      selectedCoders: [{ id: 2, name: 'Coder' }],
+      variableConfigs: [{ variableId: 'Var', unitId: 'Unit', sampleCount: 3 }],
+      trainingLabel: 'Training',
+      showScore: true,
+      allowComments: false,
+      suppressGeneralInstructions: true
+    };
+    service.createCoderTrainingJobs(1, request).subscribe();
 
-    expect(dependencies[8].createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [{ id: 2, name: 'Coder' }],
-      [{ variableId: 'Var', unitId: 'Unit', sampleCount: 3 }],
-      'Training',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      true,
-      false,
-      true
-    );
+    expect(dependencies[8].createCoderTrainingJobs).toHaveBeenCalledWith(1, request);
   });
 });

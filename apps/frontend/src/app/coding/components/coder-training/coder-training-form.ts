@@ -2,7 +2,8 @@ import {
   FormArray, FormBuilder, FormControl, FormGroup, ValidatorFn, Validators
 } from '@angular/forms';
 import { CaseSelectionMode, ReferenceMode } from '../../models/coder-training.model';
-import { Variable } from '../../models/coding-job.model';
+import { Variable, VariableBundle } from '../../models/coding-job.model';
+import type { CreateCoderTrainingRequest } from '../../../../../../../api-dto/request-contracts';
 
 export interface CoderTrainingFormValue {
   trainingLabel: string;
@@ -125,4 +126,51 @@ export function updateTrainingVariableSampleLimit(control: TrainingVariableForm,
     sampleCount.setValue(maxAvailable);
   }
   sampleCount.updateValueAndValidity();
+}
+
+type TrainingAssignments = Required<Pick<CreateCoderTrainingRequest, 'variableConfigs' | 'assignedVariables' | 'assignedVariableBundles'>>;
+type SelectedBundle = TrainingAssignments['assignedVariableBundles'][number] & {
+  variables: TrainingAssignments['assignedVariables'];
+};
+
+/** Preserve the first occurrence of each bundle and the form order within it. */
+export function trainingAssignments(
+  form: CoderTrainingForm, availableBundles: Pick<VariableBundle, 'id' | 'caseOrderingMode'>[]
+): TrainingAssignments {
+  const variableConfigs: TrainingAssignments['variableConfigs'] = [];
+  const assignedVariables: TrainingAssignments['assignedVariables'] = [];
+  const bundles = new Map<number, SelectedBundle>();
+  const ordering = new Map(availableBundles.map(bundle => [bundle.id, bundle.caseOrderingMode]));
+  const defaultOrder = form.controls.caseOrderingMode.value || 'continuous';
+
+  for (const row of form.controls.variables.getRawValue()) {
+    const { variableId, unitId, bundleId } = row;
+    const sampleCount = row.sampleCount || 10;
+    const options = row.includeDeriveError ? { includeDeriveError: true } : {};
+    variableConfigs.push({
+      variableId, unitId, sampleCount, ...options
+    });
+    if (!bundleId) {
+      assignedVariables.push({
+        variableId, unitName: unitId, sampleCount: row.sampleCount, ...options
+      });
+      continue;
+    }
+
+    let bundle = bundles.get(bundleId);
+    if (!bundle) {
+      bundle = {
+        id: bundleId,
+        name: row.bundleName,
+        sampleCount,
+        caseOrderingMode: row.bundleCaseOrderingMode || ordering.get(bundleId) || defaultOrder,
+        variables: []
+      };
+      bundles.set(bundleId, bundle);
+    }
+    bundle.variables.push({
+      variableId, unitName: unitId, sampleCount, ...options
+    });
+  }
+  return { variableConfigs, assignedVariables, assignedVariableBundles: Array.from(bundles.values()) };
 }

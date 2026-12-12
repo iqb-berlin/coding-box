@@ -72,7 +72,6 @@ describe('CodingManagementComponent', () => {
       downloadProgress$: new BehaviorSubject<number | null>(null),
       codingListDownloadProgress$: new BehaviorSubject<number | null>(null),
       fetchCodingStatistics: jest.fn(),
-      fetchResponsesByStatus: jest.fn().mockReturnValue(of({ data: [], total: 0 })),
       searchResponses: jest.fn().mockReturnValue(of({ data: [], total: 0 })),
       resetCodingVersion: jest.fn().mockReturnValue(of({ message: 'Success' })),
       downloadCodingResults: jest.fn().mockReturnValue(Promise.resolve()),
@@ -1493,7 +1492,6 @@ describe('CodingManagementComponent', () => {
       expect(component.selectedStatisticsVersion()).toBe('v2');
       expect(component.filterParams().version).toBe('v2');
       expect(component.data).toEqual([]);
-      expect(component.currentStatusFilter()).toBeNull();
       expect(component.totalRecords()).toBe(0);
     });
 
@@ -1576,7 +1574,6 @@ describe('CodingManagementComponent', () => {
 
       component.onStatusClick('200');
 
-      expect(component.currentStatusFilter()).toBeNull();
       expect(component.filterParams()).toEqual(expect.objectContaining({
         codedStatus: '200',
         group: 'ID26010601',
@@ -1738,7 +1735,6 @@ describe('CodingManagementComponent', () => {
 
       expect(component.data).toEqual([]);
       expect(component.totalRecords()).toBe(0);
-      expect(component.currentStatusFilter()).toBeNull();
       expect(mockCodingManagementService.searchResponses).not.toHaveBeenCalled();
     });
 
@@ -1762,7 +1758,6 @@ describe('CodingManagementComponent', () => {
         responseSource: 'derived',
         personLogin: ''
       });
-      expect(component.currentStatusFilter()).toBeNull();
       expect(component.pageIndex()).toBe(0);
       expect(mockCodingManagementService.searchResponses).toHaveBeenCalledWith(
         expect.objectContaining({ ...component.filterParams(), regexSearch: false }),
@@ -1793,22 +1788,36 @@ describe('CodingManagementComponent', () => {
   });
 
   describe('Response Table Integration', () => {
-    it('should handle page change from table component', () => {
-      component.currentStatusFilter.set('200');
-      const event = { pageIndex: 1, pageSize: 200, length: 400 } as PageEvent;
+    it('keeps the status and group across paging, sorting and refresh and ignores a late page', () => {
+      const search = mockCodingManagementService.searchResponses as jest.Mock;
+      const page = (responseId: number) => ({ data: [{ responseId, unitName: 'U', variableId: 'v' }], total: 400 });
+      const latePage = new Subject<ReturnType<typeof page>>();
+      component.onFilterChange({ ...component.filterParams(), group: 'G' });
+      search.mockClear();
+      search.mockReturnValueOnce(of(page(1))).mockReturnValueOnce(latePage)
+        .mockReturnValueOnce(of(page(2))).mockReturnValueOnce(of(page(3)));
 
-      component.onPageChange(event);
-
-      expect(component.pageSize()).toBe(200);
+      component.onStatusClick('200');
+      component.onPageChange({ pageIndex: 1, pageSize: 200, length: 400 } as PageEvent);
       expect(component.pageIndex()).toBe(1);
-      expect(mockCodingManagementService.fetchResponsesByStatus).toHaveBeenCalledWith(
-        '200',
-        'v1',
-        2, // pageIndex + 1
-        200,
-        undefined,
-        undefined
-      );
+      expect(latePage.observed).toBe(true);
+      component.onSortChange({ active: 'score', direction: 'desc' });
+      expect(latePage.observed).toBe(false);
+      latePage.next(page(99));
+      latePage.complete();
+      expect(component.data[0].id).toBe(2);
+      component.refreshCodingStatusOverview();
+
+      const filter = expect.objectContaining({ group: 'G', codedStatus: '200', version: 'v1' });
+      expect(search.mock.calls).toEqual([
+        [filter, 1, 100, undefined, undefined],
+        [filter, 2, 200, undefined, undefined],
+        [filter, 1, 200, 'score', 'desc'],
+        [filter, 1, 200, 'score', 'desc']
+      ]);
+      expect(component.data[0].id).toBe(3);
+      fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.data-section [role="alert"]')).toBeNull();
     });
 
     it('should reset to the first page and reload data when sorting changes', () => {
@@ -2108,20 +2117,6 @@ describe('CodingManagementComponent', () => {
       const statuses = component.getAvailableStatuses();
 
       expect(statuses).toEqual(['4', '200', '300']);
-    });
-
-    it('should use centralized status labels in empty result snackbars', () => {
-      const componentWithPrivate = component as unknown as {
-        fetchResponsesByStatus(status: string): void;
-      };
-
-      componentWithPrivate.fetchResponsesByStatus('4');
-
-      expect(mockSnackBar.open).toHaveBeenCalledWith(
-        'Keine Ergebnisse für DERIVE_ERROR',
-        'Schließen',
-        { duration: 5000 }
-      );
     });
   });
 

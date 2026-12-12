@@ -146,7 +146,10 @@ describe('CoderTrainingService', () => {
         { provide: getRepositoryToken(CodingJobCoder), useValue: mockRepository },
         { provide: getRepositoryToken(CodingJobVariable), useValue: mockRepository },
         { provide: getRepositoryToken(CodingJobUnit), useValue: mockRepository },
-        { provide: getRepositoryToken(CoderTraining), useValue: { ...mockRepository, save: jest.fn().mockResolvedValue({ id: 1 }) } },
+        {
+          provide: getRepositoryToken(CoderTraining),
+          useValue: { ...mockRepository, save: jest.fn(async entity => ({ ...entity, id: 1 })) }
+        },
         { provide: getRepositoryToken(CoderTrainingVariable), useValue: mockRepository },
         { provide: getRepositoryToken(CoderTrainingBundle), useValue: mockRepository },
         { provide: getRepositoryToken(CoderTrainingCoder), useValue: mockRepository },
@@ -235,15 +238,13 @@ describe('CoderTrainingService', () => {
       mockRepository.save.mockResolvedValue({ id: 1 }); // For all saves
 
       const generatePackagesSpy = mockTrainingPackage();
-      const result = await service.createCoderTrainingJobs(
-        workspaceId,
+      const result = await service.createCoderTrainingJobs(workspaceId, {
         selectedCoders,
         variableConfigs,
         trainingLabel,
-        undefined,
         assignedVariables,
         assignedVariableBundles
-      );
+      });
 
       generatePackagesSpy.mockRestore();
       expect(result).toMatchObject({ success: true, jobsCreated: 1 });
@@ -283,22 +284,14 @@ describe('CoderTrainingService', () => {
       (codingJobRepository.save as jest.Mock).mockClear();
       mockRepository.save.mockResolvedValue({ id: 100 });
 
-      await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 1 }],
-        'Training with display option',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true,
-        false,
-        true
-      );
+      await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 1 }],
+        trainingLabel: 'Training with display option',
+        showScore: true,
+        allowComments: false,
+        suppressGeneralInstructions: true
+      });
 
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         show_score: true,
@@ -314,7 +307,7 @@ describe('CoderTrainingService', () => {
       generatePackagesSpy.mockRestore();
     });
 
-    it('should create job metadata and units for mixed manual and bundled training variables', async () => {
+    it('keeps job metadata, bundle assignments and case order consistent on creation and rebuild', async () => {
       const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([{
           coderId: 10,
@@ -347,7 +340,9 @@ describe('CoderTrainingService', () => {
           ]
         }]);
       const assignedVariables = [{ variableId: 'VAR', unitName: 'UNIT', sampleCount: 8 }];
-      const assignedVariableBundles = [{ id: 5, name: 'Bundle', sampleCount: 4 }];
+      const assignedVariableBundles = [{
+        id: 5, name: 'Bundle', sampleCount: 4, caseOrderingMode: 'alternating' as const
+      }];
 
       mockRepository.find.mockReset();
       mockRepository.find.mockResolvedValue([{
@@ -362,20 +357,16 @@ describe('CoderTrainingService', () => {
         }
         return entity;
       });
-      (coderTrainingRepository.save as jest.Mock).mockImplementation(async entity => ({ ...entity, id: 1 }));
-
-      const result = await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [
+      const assignments = {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [
           { variableId: 'VAR', unitId: 'UNIT', sampleCount: 8 },
           { variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }
         ],
-        'Mixed Training',
-        undefined,
         assignedVariables,
         assignedVariableBundles
-      );
+      };
+      const result = await service.createCoderTrainingJobs(1, { ...assignments, trainingLabel: 'Mixed Training' });
 
       expect(result.success).toBe(true);
       expect(result.jobsCreated).toBe(1);
@@ -387,9 +378,10 @@ describe('CoderTrainingService', () => {
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         creatorUserId: 7, workspace_id: 1, label: 'Mixed Training'
       }));
-      expect(mockRepository.save).toHaveBeenCalledWith(expect.objectContaining({
-        creatorUserId: 7, workspace_id: 1, name: 'Mixed Training-Coder 1'
-      }));
+      const expectedJob = expect.objectContaining({
+        creatorUserId: 7, workspace_id: 1, name: 'Mixed Training-Coder 1', description: ''
+      });
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedJob);
       expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         variable_bundle_id: 5,
         sample_count: 4
@@ -408,23 +400,38 @@ describe('CoderTrainingService', () => {
         variable_id: 'VAR2',
         unit_name: 'UNIT2'
       }));
-      expect(mockRepository.save).toHaveBeenCalledWith(expect.arrayContaining([
-        expect.objectContaining({
-          response_id: 101,
-          workspace_id: 1,
-          variable_id: 'VAR',
-          unit_name: 'UNIT',
-          variable_bundle_id: null
-        }),
+      const expectedUnits = [
         expect.objectContaining({
           response_id: 202,
           workspace_id: 1,
           variable_id: 'VAR2',
           unit_name: 'UNIT2',
           variable_bundle_id: 5
+        }),
+        expect.objectContaining({
+          response_id: 101,
+          workspace_id: 1,
+          variable_id: 'VAR',
+          unit_name: 'UNIT',
+          variable_bundle_id: null
         })
-      ]));
-
+      ];
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedUnits);
+      mockRepository.save.mockClear();
+      mockRepository.findOne.mockResolvedValue({
+        id: 1,
+        workspace_id: 1,
+        label: 'Mixed Training',
+        creatorUserId: 7,
+        coders: [{ user_id: 11 }],
+        variables: [],
+        bundles: [],
+        codingJobs: [{ id: 100 }]
+      });
+      const rebuilt = await service.updateCoderTraining(1, 1, { ...assignments, label: 'Mixed Training' });
+      expect(rebuilt).toMatchObject({ success: true, jobsCreated: 1 });
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedJob);
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedUnits);
       generatePackagesSpy.mockRestore();
     });
 
@@ -447,15 +454,13 @@ describe('CoderTrainingService', () => {
         }]
       }];
 
-      await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        'Bundle Training',
-        undefined,
-        [],
+      await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        trainingLabel: 'Bundle Training',
+        assignedVariables: [],
         assignedVariableBundles
-      );
+      });
 
       expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         variable_id: 'VAR2',
@@ -487,15 +492,13 @@ describe('CoderTrainingService', () => {
       mockRepository.find.mockResolvedValue([]);
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        'Invalid Bundle Training',
-        undefined,
-        [],
-        [{ id: 99, name: 'Foreign Bundle', sampleCount: 4 }]
-      );
+      const result = await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        trainingLabel: 'Invalid Bundle Training',
+        assignedVariables: [],
+        assignedVariableBundles: [{ id: 99, name: 'Foreign Bundle', sampleCount: 4 }]
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('Unknown variable bundle IDs for workspace 1: 99');
@@ -511,15 +514,13 @@ describe('CoderTrainingService', () => {
     it('should reject invalid variable bundle ids before creating the training', async () => {
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        'Invalid Bundle Training',
-        undefined,
-        [],
-        [{ id: '99' as unknown as number, name: 'Invalid Bundle', sampleCount: 4 }]
-      );
+      const result = await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        trainingLabel: 'Invalid Bundle Training',
+        assignedVariables: [],
+        assignedVariableBundles: [{ id: '99' as unknown as number, name: 'Invalid Bundle', sampleCount: 4 }]
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('Invalid variable bundle IDs: 99');
@@ -556,16 +557,13 @@ describe('CoderTrainingService', () => {
       }]);
       mockRepository.save.mockResolvedValue({ id: trainingId });
 
-      await service.updateCoderTraining(
-        workspaceId,
-        trainingId,
-        trainingLabel,
+      await service.updateCoderTraining(workspaceId, trainingId, {
+        label: trainingLabel,
         selectedCoders,
         variableConfigs,
-        undefined,
         assignedVariables,
         assignedVariableBundles
-      );
+      });
 
       // Verify deletion of old relations
       expect(coderTrainingCoderRepository.delete).toHaveBeenCalledWith({ coder_training_id: trainingId });
@@ -608,23 +606,16 @@ describe('CoderTrainingService', () => {
       (codingJobRepository.save as jest.Mock).mockClear();
       mockRepository.save.mockResolvedValue({ id: 100 });
 
-      await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true,
-        false,
-        true
-      );
+      await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        showScore: true,
+        allowComments: false,
+        suppressGeneralInstructions: true
+      });
 
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         show_score: true,
@@ -660,16 +651,13 @@ describe('CoderTrainingService', () => {
       mockRepository.findOne.mockResolvedValue(existingTraining);
       mockRepository.count.mockRejectedValue(new Error('Equivalent profiles must not trigger recreation'));
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        undefined,
-        [],
-        []
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        assignedVariables: [],
+        assignedVariableBundles: []
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.count).not.toHaveBeenCalled();
@@ -695,16 +683,14 @@ describe('CoderTrainingService', () => {
       mockRepository.findOne.mockResolvedValue(existingTraining);
       mockRepository.delete.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        1,
-        [],
-        []
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        missingsProfileId: 1,
+        assignedVariables: [],
+        assignedVariableBundles: []
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.delete).toHaveBeenCalledWith({ coding_job_id: 100 });
@@ -743,18 +729,14 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'newest_first'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'newest_first'
+      });
 
       expect(result.success).toBe(true);
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -800,18 +782,14 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'newest_first'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'newest_first'
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('bereits bearbeitet');
@@ -843,18 +821,14 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'newest_first'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'newest_first'
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('bereits bearbeitet');
@@ -891,20 +865,16 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'oldest_first',
-        [44],
-        'same'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'oldest_first',
+        referenceTrainingIds: [44],
+        referenceMode: 'same'
+      });
 
       expect(result.success).toBe(true);
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -955,13 +925,11 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       mockRepository.save.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }]
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }]
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.delete).not.toHaveBeenCalled();
@@ -1039,20 +1007,15 @@ describe('CoderTrainingService', () => {
       mockRepository.save.mockClear();
       mockRepository.delete.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [
           { variableId: 'a', unitId: 'Unit', sampleCount: 4 },
           { variableId: 'b', unitId: 'Unit', sampleCount: 4 }
         ],
-        undefined,
-        undefined,
-        undefined,
-        'alternating'
-      );
+        caseOrderingMode: 'alternating'
+      });
 
       expect(result.success).toBe(true);
       expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
@@ -1170,25 +1133,22 @@ describe('CoderTrainingService', () => {
       mockRepository.save.mockClear();
       mockRepository.delete.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [
           { variableId: 'a', unitId: 'Unit', sampleCount: 4 },
           { variableId: 'b', unitId: 'Unit', sampleCount: 4 }
         ],
-        undefined,
-        [],
-        [{
+        assignedVariables: [],
+        assignedVariableBundles: [{
           id: 5,
           name: 'Bundle',
           sampleCount: 4,
           caseOrderingMode: 'alternating'
         }],
-        'continuous'
-      );
+        caseOrderingMode: 'continuous'
+      });
 
       expect(result.success).toBe(true);
       expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
@@ -1248,21 +1208,18 @@ describe('CoderTrainingService', () => {
       (coderTrainingCoderRepository.delete as jest.Mock).mockClear();
       const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages');
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
-        undefined,
-        [],
-        [{
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
+        assignedVariables: [],
+        assignedVariableBundles: [{
           id: 5,
           name: 'Bundle',
           sampleCount: 4,
           variables: [{ unitName: 'UNIT2', variableId: 'VAR2', sampleCount: 4 }]
         }]
-      );
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.count).not.toHaveBeenCalled();

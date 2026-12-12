@@ -15,11 +15,13 @@ import { CodingExportService } from '../coding/coding-export.service';
 import { VariableAnalysisReplayService } from '../test-results/variable-analysis-replay.service';
 import { WorkspaceTestResultsService } from '../test-results/workspace-test-results.service';
 import { ExportValidationResultsService } from '../validation/export-validation-results.service';
-import { ExternalCodingImportService, ExternalCodingImportBody } from '../coding/external-coding-import.service';
+import { ExternalCodingImportService } from '../coding/external-coding-import.service';
 import { BullJobManagementService } from '../jobs/bull-job-management.service';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingStatistics, CodingStatisticsWithJob } from '../shared';
 import { CodeBookContentSetting } from '../../../admin/code-book/codebook.interfaces';
+import type { ExternalCodingImportDto } from '../../../../../../../api-dto/coding/external-coding-import.dto';
+import type { ExternalCodingImportResultDto } from '../../../../../../../api-dto/coding/external-coding-import-result.dto';
 import { VariableAnalysisItemDto } from '../../../../../../../api-dto/coding/variable-analysis-item.dto';
 import { ExpectedCombinationDto } from '../../../../../../../api-dto/coding/expected-combination.dto';
 import { ValidateCodingCompletenessResponseDto } from '../../../../../../../api-dto/coding/validate-coding-completeness-response.dto';
@@ -304,29 +306,10 @@ export class WorkspaceCodingService {
 
   async importExternalCodingWithProgress(
     workspaceId: number,
-    body: ExternalCodingImportBody,
+    body: ExternalCodingImportDto,
     progressCallback: (progress: number, message: string) => void,
     requestedByUserId?: number
-  ): Promise<{
-    message: string;
-    processedRows: number;
-    updatedRows: number;
-    errors: string[];
-    affectedRows: Array<{
-      unitAlias: string;
-      variableId: string;
-      personCode?: string;
-      personLogin?: string;
-      personGroup?: string;
-      bookletName?: string;
-      originalCodedStatus: string;
-      originalCode: number | null;
-      originalScore: number | null;
-      updatedCodedStatus: string | null;
-      updatedCode: number | null;
-      updatedScore: number | null;
-    }>;
-  }> {
+  ): Promise<ExternalCodingImportResultDto> {
     await this.codingAnalysisService.invalidateCache(workspaceId);
     await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
     return this.externalCodingImportService.importExternalCodingWithProgress(
@@ -339,28 +322,9 @@ export class WorkspaceCodingService {
 
   async importExternalCoding(
     workspaceId: number,
-    body: ExternalCodingImportBody,
+    body: ExternalCodingImportDto,
     requestedByUserId?: number
-  ): Promise<{
-    message: string;
-    processedRows: number;
-    updatedRows: number;
-    errors: string[];
-    affectedRows: Array<{
-      unitAlias: string;
-      variableId: string;
-      personCode?: string;
-      personLogin?: string;
-      personGroup?: string;
-      bookletName?: string;
-      originalCodedStatus: string;
-      originalCode: number | null;
-      originalScore: number | null;
-      updatedCodedStatus: string | null;
-      updatedCode: number | null;
-      updatedScore: number | null;
-    }>;
-  }> {
+  ): Promise<ExternalCodingImportResultDto> {
     await this.codingAnalysisService.invalidateCache(workspaceId);
     await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
     return this.externalCodingImportService.importExternalCoding(

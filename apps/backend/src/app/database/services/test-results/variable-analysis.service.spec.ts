@@ -418,6 +418,23 @@ describe('VariableAnalysisService', () => {
     );
   });
 
+  it.each(['variable-combos', 'frequencies'])('rejects partial pages and exports when a later %s block expires', async kind => {
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
+    cacheService.get.mockImplementation(async (key: string) => {
+      if (key.endsWith(`:${kind}:1`)) return null;
+      if (key.endsWith(':variable-combos:0')) return [{ unitId: 1, unitName: 'U', variableId: 'v' }];
+      if (key.endsWith(':variable-combos:1')) return [];
+      if (key.endsWith(':frequencies:0')) return [['1:v', [{ value: 'A', count: 1 }]]];
+      return {
+        storage: 'chunked', workspaceId: 1, total: 1, variableComboChunks: 2, frequencyChunks: 2
+      };
+    });
+
+    const expired = { response: expect.objectContaining({ code: 'VARIABLE_ANALYSIS_EXPIRED' }) };
+    await expect(service.getAnalysisResultsPage('job-1', 1, {})).rejects.toMatchObject(expired);
+    await expect(service.exportAnalysisResultsAsCsv('job-1', 1)).rejects.toMatchObject(expired);
+  });
+
   it('returns one filtered page from chunked cached results', async () => {
     jobQueueService.getVariableAnalysisJob.mockResolvedValue(
       createJob({
@@ -914,6 +931,38 @@ describe('VariableAnalysisService', () => {
     expect(page.pageableRowTotal).toBe(2);
     expect(page.totalPages).toBe(1);
     expect(page.rows?.map(row => row.value)).toEqual(['high', 'middle']);
+  });
+
+  it.each([true, false])('shows the same filtered counts on screen and in CSV with includeSchemaCodes=%s', async includeSchemaCodes => {
+    const combo = {
+      unitId: 1, unitName: 'TARGET', variableId: 'v', distinctValueCount: 1, totalCount: 4
+    };
+    const counted = {
+      variableId: 'v', value: 'A', count: 4, percentage: 100
+    };
+    const supplemental = {
+      ...counted, value: 'B', count: 0, percentage: 0, isSchemaOnly: true, isSchemaSupplemental: true
+    };
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
+    cacheService.get.mockImplementation(async (key: string) => {
+      if (key.endsWith(':variable-combos:0')) return [{ ...combo, unitId: 2, unitName: 'OTHER' }];
+      if (key.endsWith(':variable-combos:1')) return [combo];
+      if (key.endsWith(':frequencies:0')) return [['2:v', [{ ...counted, value: 'C' }]]];
+      if (key.endsWith(':frequencies:1')) return [['1:v', [counted, supplemental]]];
+      return {
+        storage: 'chunked', workspaceId: 1, total: 2, variableComboChunks: 2, frequencyChunks: 2
+      };
+    });
+
+    const filter = { search: 'TARGET', includeSchemaCodes };
+    const page = await service.getAnalysisResultsPage('job-1', 1, filter);
+    const csv = await service.exportAnalysisResultsAsCsv('job-1', 1, filter);
+    const [headers, ...rows] = csv.trim().split(/\r?\n/).map(line => line.split(';'));
+    const visible = page.rows?.map(row => [row.value, String(row.count)]);
+    expect(visible).toEqual(includeSchemaCodes ? [['A', '4'], ['B', '0']] : [['A', '4']]);
+    expect(rows.map(row => [
+      row[headers.indexOf('Antwortwert/Kategorie oder Code')], row[headers.indexOf('Anzahl Antworten')]
+    ])).toEqual(visible);
   });
 
   it('applies schema code visibility to chunked cached result pages', async () => {

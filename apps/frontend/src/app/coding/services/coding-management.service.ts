@@ -3,7 +3,7 @@ import {
   BehaviorSubject, Observable, of, forkJoin, timer, OperatorFunction, Subscription, EMPTY, lastValueFrom
 } from 'rxjs';
 import {
-  catchError, map, switchMap, takeWhile, finalize, filter
+  catchError, switchMap, takeWhile, finalize, filter
 } from 'rxjs/operators';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -26,7 +26,6 @@ import {
 } from '../../models/coding-interfaces';
 import { AppService } from '../../core/services/app.service';
 import { CodingStatistics } from '../../../../../../api-dto/coding/coding-statistics';
-import { ResponseEntity } from '../../shared/models/response-entity.model';
 import { ExportFormat } from '../components/export-dialog/export-dialog.component';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
 import { ActiveStatisticsFetch, pollCodingStatisticsStatus } from './coding-statistics-job-polling';
@@ -354,35 +353,6 @@ export class CodingManagementService {
       return true;
     }
     return false;
-  }
-
-  fetchResponsesByStatus(
-    status: string,
-    version: StatisticsVersion,
-    page: number,
-    limit: number,
-    sortBy?: CodingResponseSortBy,
-    sortDirection?: CodingResponseSortDirection
-  ): Observable<{ data: ResponseEntity[], total: number }> {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) return of({ data: [], total: 0 });
-
-    return this.statisticsService.getResponsesByStatus(workspaceId, status, version, page, limit, sortBy, sortDirection)
-      .pipe(
-        catchError(() => {
-          this.snackBar.open(this.translateService.instant('coding-management.descriptions.error-responses-status', { status: status }), this.translateService.instant('deferred-view.close'), {
-            duration: 5000,
-            panelClass: ['error-snackbar']
-          });
-          return of({
-            data: [], total: 0, page, limit
-          });
-        }),
-        map(response => ({
-          data: response.data,
-          total: response.total
-        }))
-      );
   }
 
   searchResponses(

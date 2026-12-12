@@ -129,14 +129,13 @@ browser regression separately exercises Enter on the custom toast header.
 ## Grenzen für Komplexität und Größe
 
 Die gemeinsamen ESLint-Regeln in `config/quality/eslint-structure.cjs` gelten für
-produktiven TypeScript-Code in Frontend und Backend. Die lokalen Regeln
+produktiven TypeScript-Code in Frontend, Backend und `api-dto`. Die lokalen Regeln
 `structure/complexity`, `structure/max-depth`, `structure/max-lines-per-function`
 und `structure/max-lines` verwenden die Messung der gleichnamigen ESLint-Regeln:
 Komplexität höchstens 20, Verschachtelung höchstens 4, höchstens 100 Zeilen pro
 Funktion und 800 pro Datei. Leerzeilen und reine Kommentarzeilen zählen bei den
 Zeilengrenzen nicht mit. Tests, Test-Factories, Mocks und Deklarationsdateien sind
-davon ausgenommen. `api-dto` und Skripte liegen außerhalb dieses bestehenden
-Lint-Geltungsbereichs.
+davon ausgenommen. Skripte liegen außerhalb dieses Lint-Geltungsbereichs.
 
 `config/quality/structure-baseline.json` enthält die am 02.11.2026 gemessenen
 Überschreitungen. Funktionsgrenzen gelten ausschließlich für die dort benannte

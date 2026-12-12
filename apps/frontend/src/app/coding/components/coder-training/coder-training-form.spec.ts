@@ -1,11 +1,51 @@
 import { Variable } from '../../models/coding-job.model';
 import {
   createCoderTrainingForm, createTrainingVariableForm, getTrainingAvailableCaseCount, getTrainingVariableSampleLimit,
-  hasCoderTrainingLabel, hasValidTrainingCaseCounts, hasValidTrainingReferenceMode, updateTrainingReferenceModeValidation,
+  hasCoderTrainingLabel, hasValidTrainingCaseCounts, hasValidTrainingReferenceMode, trainingAssignments, updateTrainingReferenceModeValidation,
   updateTrainingVariableSampleLimit
 } from './coder-training-form';
 
 describe('coder training form rules', () => {
+  it('keeps form order and per-variable options when grouping interleaved bundle and single assignments', () => {
+    const form = createCoderTrainingForm();
+    const variable = { unitId: 'U', maxAvailable: 4 };
+    const bundle = { ...variable, bundleId: 5, bundleName: 'B' };
+    form.controls.variables.push(createTrainingVariableForm({ ...bundle, variableId: 'a' }));
+    form.controls.variables.push(createTrainingVariableForm({
+      ...variable, variableId: 'b', sampleCount: 1, includeDeriveError: true
+    }));
+    form.controls.variables.push(createTrainingVariableForm({
+      ...variable, variableId: 'c', bundleId: 2, bundleName: 'C', bundleCaseOrderingMode: 'continuous'
+    }));
+    form.controls.variables.push(createTrainingVariableForm({
+      ...bundle, variableId: 'd', sampleCount: 2, includeDeriveError: true
+    }));
+
+    const result = trainingAssignments(form, [{ id: 2, caseOrderingMode: 'alternating' }, { id: 5, caseOrderingMode: 'alternating' }]);
+    expect(result.variableConfigs.map(config => config.variableId)).toEqual(['a', 'b', 'c', 'd']);
+    expect(result.assignedVariables).toEqual([{
+      unitName: 'U', variableId: 'b', sampleCount: 1, includeDeriveError: true
+    }]);
+    expect(result.assignedVariableBundles).toEqual([{
+      id: 5,
+      name: 'B',
+      sampleCount: 4,
+      caseOrderingMode: 'alternating',
+      variables: [
+        { unitName: 'U', variableId: 'a', sampleCount: 4 },
+        {
+          unitName: 'U', variableId: 'd', sampleCount: 2, includeDeriveError: true
+        }
+      ]
+    }, {
+      id: 2,
+      name: 'C',
+      sampleCount: 4,
+      caseOrderingMode: 'continuous',
+      variables: [{ unitName: 'U', variableId: 'c', sampleCount: 4 }]
+    }]);
+  });
+
   it('requires a reference mode only when reference trainings are selected', () => {
     const form = createCoderTrainingForm();
     form.controls.referenceTrainingIds.setValue([42]);

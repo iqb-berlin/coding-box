@@ -632,28 +632,24 @@ describe('CoderTrainingComponent', () => {
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders()[0]],
-      [
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [
         { variableId: 'VAR', unitId: 'UNIT', sampleCount: 8 },
         { variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }
       ],
-      'Bulk Derived',
-      undefined,
-      [
+      trainingLabel: 'Bulk Derived',
+      assignedVariables: [
         { variableId: 'VAR', unitName: 'UNIT', sampleCount: 8 },
         { variableId: 'VAR2', unitName: 'UNIT2', sampleCount: 4 }
       ],
-      [],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      assignedVariableBundles: [],
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('removes derived-only bundle selections when derived variables are excluded', () => {
@@ -813,7 +809,7 @@ describe('CoderTrainingComponent', () => {
 
     expect(codingTrainingBackendService.updateCoderTraining).toHaveBeenCalled();
     const updateCall = codingTrainingBackendService.updateCoderTraining.mock.calls[0];
-    expect(updateCall[7]).toEqual([
+    expect(updateCall[2].assignedVariableBundles).toEqual([
       {
         id: 5,
         name: 'Bundle',
@@ -825,7 +821,7 @@ describe('CoderTrainingComponent', () => {
         ]
       }
     ]);
-    expect(updateCall[8]).toBe('continuous');
+    expect(updateCall[2].caseOrderingMode).toBe('continuous');
   });
 
   it('preserves saved case selection and reference options when editing a training', () => {
@@ -861,9 +857,9 @@ describe('CoderTrainingComponent', () => {
 
     expect(codingTrainingBackendService.updateCoderTraining).toHaveBeenCalled();
     const updateCall = codingTrainingBackendService.updateCoderTraining.mock.calls[0];
-    expect(updateCall[9]).toBe('random_per_testgroup');
-    expect(updateCall[10]).toEqual([99]);
-    expect(updateCall[11]).toBe('different');
+    expect(updateCall[2].caseSelectionMode).toBe('random_per_testgroup');
+    expect(updateCall[2].referenceTrainingIds).toEqual([99]);
+    expect(updateCall[2].referenceMode).toBe('different');
   });
 
   it('submits an empty reference list when references are cleared while editing', () => {
@@ -896,8 +892,8 @@ describe('CoderTrainingComponent', () => {
 
     expect(codingTrainingBackendService.updateCoderTraining).toHaveBeenCalled();
     const updateCall = codingTrainingBackendService.updateCoderTraining.mock.calls[0];
-    expect(updateCall[10]).toEqual([]);
-    expect(updateCall[11]).toBeUndefined();
+    expect(updateCall[2].referenceTrainingIds).toEqual([]);
+    expect(updateCall[2].referenceMode).toBeUndefined();
   });
 
   it('skips derived variables from bundles when disabled and submits only included variables', () => {
@@ -912,14 +908,12 @@ describe('CoderTrainingComponent', () => {
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders()[0]],
-      [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
-      'No Derived',
-      undefined,
-      [],
-      [
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
+      trainingLabel: 'No Derived',
+      assignedVariables: [],
+      assignedVariableBundles: [
         {
           id: 5,
           name: 'Bundle',
@@ -930,14 +924,12 @@ describe('CoderTrainingComponent', () => {
           ]
         }
       ],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('submits manual variables and variable bundles together for training jobs', () => {
@@ -953,19 +945,17 @@ describe('CoderTrainingComponent', () => {
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders()[0]],
-      [
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [
         { variableId: 'VAR', unitId: 'UNIT', sampleCount: 8 },
         { variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }
       ],
-      'Mixed Selection',
-      undefined,
-      [
+      trainingLabel: 'Mixed Selection',
+      assignedVariables: [
         { variableId: 'VAR', unitName: 'UNIT', sampleCount: 8 }
       ],
-      [
+      assignedVariableBundles: [
         {
           id: 5,
           name: 'Bundle',
@@ -976,14 +966,12 @@ describe('CoderTrainingComponent', () => {
           ]
         }
       ],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('submits DERIVE_ERROR opt-in for selected training variables', () => {
@@ -996,32 +984,28 @@ describe('CoderTrainingComponent', () => {
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders()[0]],
-      [{
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [{
         variableId: 'VAR',
         unitId: 'UNIT',
         sampleCount: 8,
         includeDeriveError: true
       }],
-      'Derive opt-in',
-      undefined,
-      [{
+      trainingLabel: 'Derive opt-in',
+      assignedVariables: [{
         variableId: 'VAR',
         unitName: 'UNIT',
         sampleCount: 8,
         includeDeriveError: true
       }],
-      [],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      assignedVariableBundles: [],
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('preserves bundle ordering overrides when importing a job definition', () => {
