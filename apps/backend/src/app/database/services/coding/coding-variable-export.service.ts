@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Request } from 'express';
 import {
   calculateModalValue, formatModalCandidates, getCurrentManualCoding, getModalTieLabel, buildCoderNameMapping, mapCodeForExport
 } from '../../../utils/coding-utils';
@@ -9,7 +8,7 @@ import { generateUniqueWorksheetName } from '../../../utils/excel-utils';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { ByVariableExportEstimate, TrainingDiscussionExportResult } from './coding-export.types';
+import { VariableExportOptions, ByVariableExportEstimate, TrainingDiscussionExportResult } from './coding-export.types';
 import { createStreamingWorkbookTarget, getStreamingWorkbookBuffer, getByVariableWorksheetLimit } from './coding-export.util';
 import { CodingExportQueryService } from './coding-export-query.service';
 import { CodingExportFormattingService } from './coding-export-formatting.service';
@@ -64,25 +63,12 @@ export class CodingVariableExportService {
     };
   }
 
-  async exportCodingResultsByVariable(
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    outputFilePath?: string
-  ): Promise<Buffer> {
+  async exportCodingResultsByVariable({
+    workspaceId, includeModalValue = false, includeDoubleCoded = false, includeComments = false,
+    outputCommentsInsteadOfCodes = false, includeReplayUrl = false, anonymizeCoders = false,
+    usePseudoCoders = false, authToken = '', req, excludeAutoCoded = false, checkCancellation,
+    jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, outputFilePath
+  }: VariableExportOptions): Promise<Buffer> {
     this.logger.log(`Exporting coding results by variable for workspace ${workspaceId}${excludeAutoCoded ? ' (manual coding only)' : ''}${includeModalValue ? ' with modal value' : ''}${includeDoubleCoded ? ' with double coding indicator' : ''}${includeComments ? ' with comments' : ''}${outputCommentsInsteadOfCodes ? ' with comments instead of codes' : ''}${includeReplayUrl ? ' with replay URLs' : ''}${anonymizeCoders ? ' with anonymized coders' : ''}${usePseudoCoders ? ' using pseudo coders' : ''}`);
 
     this.replay.clearPageMapsCache();
@@ -416,45 +402,5 @@ export class CodingVariableExportService {
 
     await workbook.commit();
     return getStreamingWorkbookBuffer(chunks, outputFilePath);
-  }
-
-  async exportCodingResultsByVariableToFile(
-    filePath: string,
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string
-  ): Promise<void> {
-    await this.exportCodingResultsByVariable(
-      workspaceId,
-      includeModalValue,
-      includeDoubleCoded,
-      includeComments,
-      outputCommentsInsteadOfCodes,
-      includeReplayUrl,
-      anonymizeCoders,
-      usePseudoCoders,
-      authToken,
-      req,
-      excludeAutoCoded,
-      checkCancellation,
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds,
-      serverUrl,
-      filePath
-    );
   }
 }

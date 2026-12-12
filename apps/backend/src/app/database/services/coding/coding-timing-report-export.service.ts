@@ -6,7 +6,7 @@ import { buildCoderNameMapping } from '../../../utils/coding-utils';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
-import { CodingTimesRawRow } from './coding-export.types';
+import { ScopedCodingExportOptions, CodingTimesRawRow } from './coding-export.types';
 import {
   createStreamingWorkbookTarget, getStreamingWorkbookBuffer, yieldToEventLoop, isExportCancellationError, calculateAverageCodingTime
 } from './coding-export.util';
@@ -23,17 +23,10 @@ export class CodingTimingReportExportService {
     private readonly query: CodingExportQueryService
   ) {}
 
-  async exportCodingTimesReport(
-    workspaceId: number,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    outputFilePath?: string
-  ): Promise<Buffer> {
+  async exportCodingTimesReport({
+    workspaceId, anonymizeCoders = false, usePseudoCoders = false, excludeAutoCoded = false,
+    checkCancellation, jobDefinitionIds, coderTrainingIds, coderIds, outputFilePath
+  }: ScopedCodingExportOptions): Promise<Buffer> {
     this.logger.log(`Exporting coding times report for workspace ${workspaceId}${anonymizeCoders ? ' with anonymized coders' : ''}${usePseudoCoders ? ' using pseudo coders' : ''}${excludeAutoCoded ? ' (manual coding only)' : ''}`);
     const {
       jobDefinitionIds: normalizedJobDefinitionIds,
@@ -298,29 +291,5 @@ export class CodingTimingReportExportService {
       this.logger.error(`Error exporting coding times report: ${getErrorMessage(error)}`, getErrorStack(error));
       throw new Error(`Could not export coding times report: ${getErrorMessage(error)}`);
     }
-  }
-
-  async exportCodingTimesReportToFile(
-    filePath: string,
-    workspaceId: number,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[]
-  ): Promise<void> {
-    await this.exportCodingTimesReport(
-      workspaceId,
-      anonymizeCoders,
-      usePseudoCoders,
-      excludeAutoCoded,
-      checkCancellation,
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds,
-      filePath
-    );
   }
 }
