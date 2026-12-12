@@ -241,6 +241,39 @@ describe('VariableAnalysisDialogComponent', () => {
       }));
     });
 
+    it('orders tied positions and missing scores like the server without sorting the source frequencies', () => {
+      const row = {
+        unitId: 1, variableId: 'v', count: 1, percentage: 10, value: 'A2'
+      };
+      const rows = [
+        { ...row, value: 'A10' },
+        { ...row, score: 2, position: 2 },
+        { ...row, value: 'A1', score: 1 },
+        { ...row, score: 2, position: 1 },
+        {
+          ...row, isSchemaOnly: true, count: 0, percentage: 0
+        }
+      ];
+      component.data.analysisResults = {
+        total: 1,
+        variableCombos: [{
+          unitId: 1, unitName: 'U', variableId: 'v', distinctValueCount: 6, totalCount: 10, validCount: 5
+        }],
+        frequencies: { '1:v': rows }
+      };
+      component.analyzeVariables();
+      component.onSortChange({ active: 'score', direction: 'desc' });
+      const result = component.analysisRows();
+      expect(result.map(item => item.value)).toEqual(['A2', 'A2', 'A1', 'A2', 'A10']);
+      expect(result.slice(0, 2).map(item => item.position)).toEqual([1, 2]);
+      expect(result[0]).toMatchObject({ hiddenValueCount: 2, percentageValid: 20 });
+      expect(result[3].isSchemaOnly).toBe(true);
+      expect(rows[0].value).toBe('A10');
+      component.onSortChange({ active: 'unknown', direction: '' });
+      expect(component.sortBy()).toBe('unitName');
+      expect(component.sortDirection()).toBe('asc');
+    });
+
     it('should use analysisResults if provided', () => {
       component.data.analysisResults = {
         variableCombos: [
@@ -269,9 +302,9 @@ describe('VariableAnalysisDialogComponent', () => {
   });
 
   describe('filterVariables', () => {
-    it('should filter variables based on searchText', async () => {
+    it('matches a trimmed local search using the server search rules', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
-      enterSearch('VAR1');
+      enterSearch('  vAr1  ');
       jest.advanceTimersByTime(300);
       jest.useRealTimers();
 

@@ -37,7 +37,10 @@ export async function listVariableAnalysisJobs(queue: Queue<VariableAnalysisJobD
 }
 
 // A locked active job may finish, but a later failure must not retry it.
-export async function stopVariableAnalysis(job: Job<VariableAnalysisJobData>, remove: boolean): Promise<void> {
+export async function stopVariableAnalysis(
+  job: Pick<Job<VariableAnalysisJobData>, 'data' | 'getState' | 'updateData' | 'remove'>,
+  remove: boolean
+): Promise<void> {
   const state = await job.getState();
   if (state === 'active') {
     await job.updateData({ ...job.data, skipRetries: true });

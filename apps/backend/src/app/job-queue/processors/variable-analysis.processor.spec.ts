@@ -2,7 +2,7 @@ import * as childProcess from 'child_process';
 import * as path from 'path';
 import { createHash } from 'crypto';
 import { Job } from 'bullmq';
-import type { VariableFrequencyDto } from '../../admin/variable-analysis/dto/variable-frequency.dto';
+import type { VariableFrequencyDto } from '../../../../../../api-dto/coding/variable-analysis-result.dto';
 import { CacheService } from '../../cache/cache.service';
 import { WorkspaceExclusionService } from '../../database/services/workspace';
 import { WorkspaceFilesService } from '../../database/services/workspace/workspace-files.service';

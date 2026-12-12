@@ -657,6 +657,72 @@ describe('VariableAnalysisService', () => {
     ]);
   });
 
+  it.each(['direct', 'chunked'])('breaks ties consistently across %s pages, including missing scores', async storage => {
+    const combo = {
+      unitId: 1, unitName: 'U', variableId: 'v', distinctValueCount: 6, totalCount: 10, validCount: 5
+    };
+    const variableCombos = [combo];
+    const row = {
+      variableId: 'v', count: 1, percentage: 10, value: 'A2'
+    };
+    const frequencies = {
+      '1:v': [
+        { ...row, value: 'A10', score: null },
+        { ...row, score: 2, position: 2 },
+        { ...row, value: 'A1', score: 1 },
+        { ...row, score: 2, position: 1 },
+        {
+          ...row, isSchemaOnly: true, count: 0, percentage: 0
+        }
+      ]
+    };
+    const manifest = {
+      storage: 'chunked', workspaceId: 1, total: 1, variableComboChunks: 1, frequencyChunks: 1
+    };
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
+    cacheService.get.mockImplementation(async (key: string) => {
+      if (key.endsWith(':variable-combos:0')) return variableCombos;
+      if (key.endsWith(':frequencies:0')) return Object.entries(frequencies);
+      return storage === 'chunked' ? manifest : { variableCombos, frequencies, total: 1 };
+    });
+
+    const options = { sortBy: 'score', sortDirection: 'desc', pageSize: 2 };
+    const first = await service.getAnalysisResultsPage('job-1', 1, options);
+    const second = await service.getAnalysisResultsPage('job-1', 1, { ...options, page: 2 });
+    const last = await service.getAnalysisResultsPage('job-1', 1, { ...options, page: 3 });
+
+    expect(first.rows?.map(item => item.position)).toEqual([1, 2]);
+    expect(first.rows?.[0]).toMatchObject({ hiddenValueCount: 2, percentageValid: 20 });
+    expect(second.rows?.map(item => item.value)).toEqual(['A1', 'A2']);
+    expect(second.rows?.[1].isSchemaOnly).toBe(true);
+    expect(last.rows?.map(item => item.value)).toEqual(['A10']);
+  });
+
+  it('counts hidden variables and schema-only placeholders before filtering a direct result', async () => {
+    const variableCombos = ['observed', 'supplement', 'absent'].map(variableId => ({
+      unitId: 1, unitName: 'U', variableId
+    }));
+    const frequency = {
+      variableId: 'supplement', value: 'A', count: 0, percentage: 0, isSchemaOnly: true, isSchemaSupplemental: true
+    };
+    const frequencies = {
+      '1:observed': [{ value: 'a', count: 1 }, { value: 'b', count: 2 }],
+      '1:supplement': [frequency, { ...frequency, value: 'B' }]
+    };
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
+    cacheService.get.mockResolvedValue({ variableCombos, frequencies, total: 3 });
+
+    const page = await service.getAnalysisResultsPage('job-1', 1, { search: 'observed' });
+    expect(page).toMatchObject({
+      total: 1, rowTotal: 2, unfilteredTotal: 3, unfilteredRowTotal: 4
+    });
+    const withSchema = await service.getAnalysisResultsPage('job-1', 1, {
+      search: 'absent', includeSchemaCodes: true
+    });
+    expect(withSchema.unfilteredRowTotal).toBe(5);
+    expect(withSchema.rows).toEqual([expect.objectContaining({ variableId: 'absent', isSchemaOnly: true })]);
+  });
+
   it('sorts chunked rows before returning a bounded result page', async () => {
     const manifest = {
       storage: 'chunked',

@@ -18,11 +18,22 @@ export interface ManualCodingTabLoadOptions {
   deferStatusChecks?: boolean;
 }
 
-/** The page retains tab loading, policy, navigation and deferred view queries. */
+interface FreshnessRequest {
+  force?: boolean;
+  invalidateCache?: boolean;
+}
+
+interface PendingRefresh {
+  // A refresh follows the active tab. Navigation work belongs only to the tab that requested it.
+  refresh?: 'automatic' | 'forced';
+  statusTab?: ManualCodingTab;
+  freshness?: FreshnessRequest;
+}
+
 export interface ManualCodingRefreshContext {
   activeTab: () => ManualCodingTab;
-  hasLoadedRefreshSetting: () => boolean;
-  autoRefreshEnabled: () => boolean;
+  autoRefreshSetting: () => boolean | null;
+  loadAnalysis: () => void;
   loadTabData: (tab: ManualCodingTab, options: ManualCodingTabLoadOptions) => void;
   jobDefinitions: () => { refresh(): void } | undefined;
 }
@@ -43,17 +54,14 @@ export class ManualCodingRefreshWorkflowFacade {
   private guardSubscription?: Subscription;
   private stopped = false;
   private lastWindowFocusRefreshAt = 0;
-  private pendingManualState = false;
-  private pendingForcedManualState = false;
-  private pendingFreshness = false;
-  private pendingForcedFreshness = false;
+  private pending: PendingRefresh = {};
 
   constructor() {
     let workspaceId = this.appService.selectedWorkspaceId;
     this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(id => {
       if (id !== workspaceId) {
         workspaceId = id;
-        this.clearPending();
+        this.pending = {};
         this.lastWindowFocusRefreshAt = 0;
       }
     });
@@ -78,29 +86,29 @@ export class ManualCodingRefreshWorkflowFacade {
     this.stopped = true;
     this.window?.removeEventListener('focus', this.handleWindowFocus);
     this.guardSubscription?.unsubscribe();
-    this.clearPending();
+    this.pending = {};
   }
 
   private readonly handleWindowFocus = (): void => {
     const context = this.context;
-    if (this.stopped || !context?.hasLoadedRefreshSetting() || !context.autoRefreshEnabled() ||
+    if (this.stopped || context?.autoRefreshSetting() !== true ||
       !['execution', 'completion'].includes(context.activeTab())) return;
 
     const now = Date.now();
     if (now - this.lastWindowFocusRefreshAt < 30000) return;
     if (this.isGuardActive()) {
-      this.pendingManualState = true;
+      this.pending.refresh ??= 'automatic';
       return;
     }
 
     this.lastWindowFocusRefreshAt = now;
-    this.refreshAfterExternalChange();
+    this.applyPending({ refresh: 'automatic' });
   };
 
   refreshAllStatistics(): void {
     if (this.stopped) return;
     if (this.isGuardActive()) {
-      this.pendingManualState = true;
+      this.pending.refresh ??= 'automatic';
       return;
     }
 
@@ -122,12 +130,8 @@ export class ManualCodingRefreshWorkflowFacade {
     if (this.stopped || !context) return;
     const tab = context.activeTab();
     if (this.isGuardActive()) {
-      this.pendingManualState = true;
-      this.pendingForcedManualState = true;
-      if (tab !== 'planning') {
-        this.pendingFreshness = true;
-        this.pendingForcedFreshness = true;
-      }
+      this.pending.refresh = 'forced';
+      if (tab !== 'planning') this.pending.freshness = { force: true };
       if (tab === 'training' || tab === 'execution') {
         context.loadTabData(tab, {
           forceRefresh: true,
@@ -146,12 +150,12 @@ export class ManualCodingRefreshWorkflowFacade {
       codingJobsReloadScope: 'active'
     });
     this.exportScope.loadJobDefinitionsForExport();
-    if (tab !== 'planning') this.loadCodingFreshness({ force: true });
+    if (tab !== 'planning') this.loadCodingFreshness({ force: true, invalidateCache: false });
     if (tab === 'preparation') this.jobsRefresh.reload('active');
     context.jobDefinitions()?.refresh();
   }
 
-  loadCodingFreshness(options: { force?: boolean; invalidateCache?: boolean } = {}): void {
+  loadCodingFreshness(options: FreshnessRequest = {}): void {
     const context = this.context;
     if (this.stopped || !context) return;
     const workspaceId = this.appService.selectedWorkspaceId;
@@ -159,13 +163,15 @@ export class ManualCodingRefreshWorkflowFacade {
       this.statistics.cancelFreshness(true);
       return;
     }
-    if (!options.force && (!context.hasLoadedRefreshSetting() || !context.autoRefreshEnabled())) {
+    if (!options.force && context.autoRefreshSetting() !== true) {
       this.statistics.cancelFreshness();
       return;
     }
     if (this.isGuardActive()) {
-      this.pendingFreshness = true;
-      this.pendingForcedFreshness ||= !!options.force;
+      const previous = this.pending.freshness;
+      if (!previous?.force || (options.force && options.invalidateCache !== false)) {
+        this.pending.freshness = options;
+      }
       this.statistics.cancelFreshness();
       return;
     }
@@ -175,54 +181,49 @@ export class ManualCodingRefreshWorkflowFacade {
     this.statistics.loadCodingFreshness(options.force);
   }
 
-  private refreshAfterExternalChange(
-    options: { forceCodingFreshness?: boolean; forceManualTabData?: boolean } = {}
-  ): void {
+  deferTabStatusChecks(tab: ManualCodingTab): boolean {
+    if (!this.isGuardActive()) return false;
+    this.pending.statusTab = tab;
+    return true;
+  }
+
+  afterAutoCoding(): void {
     const context = this.context;
     if (this.stopped || !context) return;
-    if (this.isGuardActive()) {
-      this.pendingManualState = true;
-      this.pendingForcedManualState ||= !!options.forceManualTabData;
-      if (options.forceCodingFreshness) {
-        this.pendingFreshness = true;
-        this.pendingForcedFreshness = true;
-      }
+    const enabled = context.autoRefreshSetting() === true;
+    if (!enabled || context.activeTab() === 'planning') {
+      this.planning.resetPlanningDataBundleState();
+      if (enabled) this.jobsRefresh.refreshAfterDataChange('rendered');
       return;
     }
 
-    const tab = context.activeTab();
-    const loadOptions: ManualCodingTabLoadOptions = { reloadCodingJobs: false };
-    if (options.forceManualTabData) loadOptions.forceRefresh = true;
-    context.loadTabData(tab, loadOptions);
-    if (tab !== 'planning') {
-      this.loadCodingFreshness(options.forceCodingFreshness ? { force: true } : {});
-    }
-    if (tab === 'preparation') this.jobsRefresh.reload('active');
+    if (this.isGuardActive()) this.planning.resetPlanningDataBundleState();
+    this.refreshAllStatistics();
+    this.loadCodingFreshness();
+    context.loadAnalysis();
+    this.jobsRefresh.refreshAfterDataChange('rendered');
+    this.exportScope.loadJobDefinitionsForExport();
+    context.jobDefinitions()?.refresh();
   }
 
   private resumePending(): void {
-    const refreshManualState = this.pendingManualState;
-    const forceManualTabData = this.pendingForcedManualState;
-    const refreshFreshness = this.pendingFreshness || this.pendingForcedFreshness;
-    const forceFreshness = this.pendingForcedFreshness;
-    const tab = this.context?.activeTab();
-    this.clearPending();
-    if (refreshManualState) {
-      this.refreshAfterExternalChange({
-        forceCodingFreshness: refreshFreshness && forceFreshness,
-        forceManualTabData
-      });
-    }
-    if (refreshFreshness && (!refreshManualState || tab === 'planning')) {
-      this.loadCodingFreshness({ force: forceFreshness });
-    }
+    // Clear before dispatch. Loading the tab can start another background job.
+    const pending = this.pending;
+    this.pending = {};
+    this.applyPending(pending);
   }
 
-  private clearPending(): void {
-    this.pendingManualState = false;
-    this.pendingForcedManualState = false;
-    this.pendingFreshness = false;
-    this.pendingForcedFreshness = false;
+  private applyPending({ refresh, statusTab, freshness }: PendingRefresh): void {
+    const context = this.context;
+    if (this.stopped || !context) return;
+    const tab = context.activeTab();
+    if (refresh || statusTab === tab) {
+      const options: ManualCodingTabLoadOptions = { reloadCodingJobs: false };
+      if (refresh === 'forced') options.forceRefresh = true;
+      context.loadTabData(tab, options);
+    }
+    if (freshness || (refresh && tab !== 'planning')) this.loadCodingFreshness(freshness);
+    if (refresh && tab === 'preparation') this.jobsRefresh.reload('active');
   }
 
   private isGuardActive(): boolean {

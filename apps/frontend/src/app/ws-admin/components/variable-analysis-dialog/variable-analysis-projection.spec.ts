@@ -1,6 +1,6 @@
 import { translateGerman } from '../../../../testing/german-translations';
 import {
-  VariableCombo, VariableFrequency, createVariableAnalysisRows, variableComboSummary, variableStatusSummary, summarizeVariableAnalysisResponses
+  VariableCombo, VariableFrequency, createVariableAnalysisRows, localVariableAnalysis, variableComboSummary, variableStatusSummary, summarizeVariableAnalysisResponses
 } from './variable-analysis-projection';
 
 describe('variable analysis projection', () => {
@@ -8,10 +8,10 @@ describe('variable analysis projection', () => {
     const rows = createVariableAnalysisRows([{ unitId: 1, unitName: 'U', variableId: 'v' }], {
       '1:v': [
         {
-          variableid: 'v', value, count: 2, percentage: 200 / 3
+          variableId: 'v', value, count: 2, percentage: 200 / 3
         },
         {
-          variableid: 'v', value: 'null', count: 1, percentage: 100 / 3
+          variableId: 'v', value: 'null', count: 1, percentage: 100 / 3
         }
       ]
     }, translateGerman);
@@ -20,6 +20,26 @@ describe('variable analysis projection', () => {
     });
     expect(rows[1]).toMatchObject({ validOccurrenceCount: 1, percentageValid: 100 });
   });
+  it('keeps totals and hidden values from the full local analysis before limiting the preview', () => {
+    const { combos, frequencies } = localVariableAnalysis([
+      { variableid: 'v', value: 'A', status: 3 },
+      { variableid: 'v', value: 'A', status: 3 },
+      { variableid: 'v', value: 'B', status: 3 },
+      { variableid: 'v', value: '', status: 3 },
+      { variableid: 'v', value: 'C', status: 7 }
+    ], 1);
+    expect(combos).toHaveLength(1);
+    expect(combos[0]).toMatchObject({
+      totalCount: 5, validCount: 3, invalidCount: 2, emptyCount: 1, emptyPercentage: 20, distinctValueCount: 4
+    });
+    const rows = createVariableAnalysisRows(combos, frequencies, translateGerman);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      value: 'A', count: 2, percentageTotal: 40, hiddenValueCount: 3
+    });
+    expect(rows[0].percentageValid).toBeCloseTo(200 / 3);
+  });
+
   it('uses the shared raw-value rules for Unicode whitespace, literal null and zero', () => {
     const { comboSummaries, validCountsByVariable } = summarizeVariableAnalysisResponses([
       { variableid: 'VAR', value: '\u00a0', status: 'VALUE_CHANGED' },
@@ -37,13 +57,13 @@ describe('variable analysis projection', () => {
   const frequencies: Record<string, VariableFrequency[]> = {
     '1:v': [
       {
-        variableid: 'v', value: 'A', count: 3, percentage: 30
+        variableId: 'v', value: 'A', count: 3, percentage: 30
       },
       {
-        variableid: 'v', value: '', count: 6, percentage: 60
+        variableId: 'v', value: '', count: 6, percentage: 60
       },
       {
-        variableid: 'v', value: 'schema', count: 0, percentage: 0, isSchemaOnly: true
+        variableId: 'v', value: 'schema', count: 0, percentage: 0, isSchemaOnly: true
       }
     ]
   };

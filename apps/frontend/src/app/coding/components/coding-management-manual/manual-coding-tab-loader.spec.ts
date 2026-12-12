@@ -3,6 +3,7 @@ import { ManualCodingTabLoader } from './manual-coding-tab-loader';
 function setup() {
   const actions = {
     markLoaded: jest.fn(),
+    deferStatusChecks: jest.fn(() => false),
     restorePlanning: jest.fn(() => false),
     loadAnalysis: jest.fn(),
     loadPlanning: jest.fn(),
@@ -45,6 +46,17 @@ describe('ManualCodingTabLoader', () => {
     expect(actions.markLoaded).toHaveBeenCalledWith(tab);
     expect(actions.loadAnalysis).not.toHaveBeenCalled();
     expect(actions.loadPlanning).not.toHaveBeenCalled();
+  });
+
+  it.each(['planning', 'execution', 'completion'] as const)('defers %s status checks while leaving job lists accessible', tab => {
+    const { loader, actions } = setup();
+    actions.deferStatusChecks.mockReturnValue(true);
+    loader.load(tab, 4, true);
+    expect(actions.deferStatusChecks).toHaveBeenCalledWith(tab);
+    expect(actions.loadPlanning).not.toHaveBeenCalled();
+    expect(actions.loadExecutionStatistics).not.toHaveBeenCalled();
+    expect(actions.loadCompletionStatistics).not.toHaveBeenCalled();
+    expect(actions.loadJobs).toHaveBeenCalledTimes(tab === 'execution' ? 1 : 0);
   });
 
   it('forces a new plan and defers execution statistics while a guarded job is active', () => {

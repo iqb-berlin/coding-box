@@ -28,8 +28,8 @@ import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from '../workspace/workspace.guard';
 import { WorkspaceId } from '../workspace/workspace.decorator';
 import { VariableAnalysisService } from '../../database/services/test-results';
-import { VariableAnalysisResultDto } from './dto/variable-analysis-result.dto';
-import { VariableAnalysisResultPageDto } from './dto/variable-analysis-result-page.dto';
+import { VARIABLE_ANALYSIS_SORT_FIELDS } from '../../../../../../api-dto/coding/variable-analysis-sort';
+import { VariableAnalysisResultDto, VariableAnalysisResultPageDto } from './dto/variable-analysis-result.dto';
 import { VariableAnalysisJobDto } from './dto/variable-analysis-job.dto';
 
 @ApiTags('Variable Analysis')
@@ -287,10 +287,9 @@ export class VariableAnalysisController {
   })
   @ApiQuery({
     name: 'sortBy',
-    type: String,
+    enum: [...VARIABLE_ANALYSIS_SORT_FIELDS],
     required: false,
-    description:
-      'Sort column for table rows: unitName, variableId, value, label, score, count, validOccurrenceCount, percentage, percentageTotal, percentageValid, totalCount, validCount, emptyCount, emptyPercentage, statusSummary'
+    description: 'Sort column for table rows'
   })
   @ApiQuery({
     name: 'sortDirection',

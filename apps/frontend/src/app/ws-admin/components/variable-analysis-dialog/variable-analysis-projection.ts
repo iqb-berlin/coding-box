@@ -1,58 +1,12 @@
-import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
-import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue, VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
-import { VariableAnalysisTableRowDto } from '../../../shared/services/response/variable-analysis.service';
+import type {
+  VariableAnalysisTableRowDto, VariableCombo, VariableFrequencyDto as VariableFrequency, VariableStatusCount
+} from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+import { variableAnalysisCounts, variableAnalysisRows, variableComboKey } from '../../../../../../../api-dto/coding/variable-analysis-rows';
+import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue } from '../../../../../../../api-dto/coding/variable-analysis-rules';
 import { getResponseStatusLabel, getResponseStatusMetadata } from '../../../shared/utils/response-status-metadata.util';
 import { UiTranslator } from '../../../shared/utils/ui-translator';
 
-export interface VariableFrequency {
-  unitId?: number;
-  unitName?: string;
-  variableid: string;
-  value: string;
-  position?: number;
-  isEmptyValue?: boolean;
-  label?: string;
-  score?: number;
-  code?: number | string;
-  schemaOrder?: number;
-  isFromSchema?: boolean;
-  schemaMatch?: VariableAnalysisSchemaMatch;
-  isSchemaOnly?: boolean;
-  isSchemaSupplemental?: boolean;
-  count: number;
-  validOccurrenceCount?: number;
-  percentage: number;
-  percentageTotal?: number;
-  percentageValid?: number | null;
-  pointBiserial?: number | null;
-  codePbc?: number | null;
-  categoryPbc?: number | null;
-}
-
-export interface VariableStatusCount {
-  status: number | string;
-  count: number;
-  percentage: number;
-}
-
-export interface VariableCombo extends VariableAnalysisOptions {
-  unitId: number;
-  unitName: string;
-  variableId: string;
-  sourceVariableId?: string;
-  variableAlias?: string;
-  selectionSource?: string;
-  sourceType?: string;
-  isDerived?: boolean;
-  hasCodingScheme?: boolean;
-  totalCount?: number;
-  validCount?: number;
-  invalidCount?: number;
-  emptyCount?: number;
-  emptyPercentage?: number;
-  distinctValueCount?: number;
-  statusCounts?: VariableStatusCount[];
-}
+export type { VariableCombo, VariableFrequency, VariableStatusCount };
 
 export interface VariableComboSummary {
   totalCount: number;
@@ -63,10 +17,6 @@ export interface VariableComboSummary {
   statusSummary: string;
 }
 
-export function variableComboKey(combo: { unitId: number; variableId: string }): string {
-  return `${combo.unitId}:${combo.variableId}`;
-}
-
 export function variableStatusSummary(statusCounts: VariableStatusCount[], translate: UiTranslator): string {
   if (!statusCounts.length) {
     return translate('variable-analysis.no-status-data');
@@ -74,7 +24,7 @@ export function variableStatusSummary(statusCounts: VariableStatusCount[], trans
 
   const visibleItems = statusCounts.map(item => {
     const status = getResponseStatusLabel(item.status);
-    return `${status}: ${item.count} (${`${item.percentage.toFixed(1)}%`})`;
+    return `${status}: ${item.count} (${item.percentage.toFixed(1)}%)`;
   });
   return visibleItems.join(', ');
 }
@@ -93,29 +43,10 @@ export function variableComboSummary(combo: VariableCombo, frequenciesByCombo: R
 }
 
 export function withVariableComboSummary(combo: VariableCombo, frequenciesByCombo: Record<string, VariableFrequency[]>): VariableCombo & Omit<VariableComboSummary, 'statusSummary'> {
-  const frequencies = frequenciesByCombo[variableComboKey(combo)] || [];
-  const totalCount =
-    combo.totalCount ??
-      frequencies.reduce((sum, item) => sum + item.count, 0);
-  const emptyCount =
-    combo.emptyCount ??
-      frequencies
-        .filter(item => item.isEmptyValue ?? isEmptyVariableAnalysisValue(item.value))
-        .reduce((sum, item) => sum + item.count, 0);
-  const validCount = combo.validCount ??
-      Math.max(0, totalCount - emptyCount);
-
   return {
     ...combo,
-    totalCount,
-    validCount,
-    invalidCount: combo.invalidCount ?? Math.max(0, totalCount - validCount),
-    emptyCount,
-    emptyPercentage:
-        combo.emptyPercentage ??
-        (totalCount > 0 ? (emptyCount / totalCount) * 100 : 0),
-    distinctValueCount: combo.distinctValueCount ?? frequencies.length,
-    statusCounts: combo.statusCounts || []
+    ...variableAnalysisCounts(combo, frequenciesByCombo[variableComboKey(combo)] ?? []),
+    statusCounts: combo.statusCounts ?? []
   };
 }
 
@@ -124,105 +55,30 @@ export function createVariableAnalysisRows(
   frequenciesByCombo: Record<string, VariableFrequency[]>,
   translate: UiTranslator
 ): VariableAnalysisTableRowDto[] {
-  return combos.flatMap(combo => {
-    const comboKey = variableComboKey(combo);
-    const frequencies = frequenciesByCombo[comboKey] || [];
-    const summary = variableComboSummary(combo, frequenciesByCombo, translate);
-    const distinctValueCount = combo.distinctValueCount ?? frequencies.length;
-    const displayedObservedValueCount = frequencies.filter(
-      item => !item.isSchemaOnly
-    ).length;
-    const hiddenValueCount = Math.max(
-      0,
-      distinctValueCount - displayedObservedValueCount
-    );
-
-    const visibleFrequencies: VariableFrequency[] = frequencies.length > 0 ?
-      frequencies :
-      [{
-        unitId: combo.unitId,
-        unitName: combo.unitName,
-        variableid: combo.variableId,
-        value: '',
-        count: 0,
-        validOccurrenceCount: 0,
-        percentage: 0,
-        percentageTotal: 0,
-        percentageValid: summary.validCount > 0 ? 0 : null,
-        pointBiserial: undefined,
-        codePbc: undefined,
-        categoryPbc: undefined,
-        isSchemaOnly: true
-      }];
-
-    return visibleFrequencies.map(frequency => {
-      const validOccurrenceCount = frequency.validOccurrenceCount ??
-          ((frequency.isEmptyValue ?? isEmptyVariableAnalysisValue(frequency.value)) ? 0 : frequency.count);
-      const percentageTotal = frequency.percentageTotal ??
-          frequency.percentage;
-      const percentageValid = frequency.percentageValid ??
-          (summary.validCount > 0 ?
-            (validOccurrenceCount / summary.validCount) * 100 :
-            null);
-
-      return {
-        unitId: combo.unitId,
-        unitName: combo.unitName,
-        variableId: combo.variableId,
-        sourceVariableId: combo.sourceVariableId,
-        variableAlias: combo.variableAlias,
-        selectionSource: combo.selectionSource,
-        sourceType: combo.sourceType,
-        isDerived: combo.isDerived,
-        hasCodingScheme: combo.hasCodingScheme,
-        analysisMode: combo.analysisMode,
-        codingVersion: combo.codingVersion,
-        value: frequency.value,
-        position: frequency.position,
-        isEmptyValue: frequency.isEmptyValue ?? isEmptyVariableAnalysisValue(frequency.value),
-        label: frequency.label,
-        score: frequency.score,
-        code: frequency.code,
-        schemaOrder: frequency.schemaOrder,
-        isFromSchema: frequency.isFromSchema,
-        schemaMatch: frequency.schemaMatch,
-        isSchemaOnly: frequency.isSchemaOnly,
-        isSchemaSupplemental: frequency.isSchemaSupplemental,
-        count: frequency.count,
-        validOccurrenceCount,
-        percentage: percentageTotal,
-        percentageTotal,
-        percentageValid,
-        pointBiserial: frequency.pointBiserial,
-        codePbc: frequency.codePbc,
-        categoryPbc: frequency.categoryPbc,
-        totalCount: summary.totalCount,
-        validCount: summary.validCount,
-        invalidCount: summary.invalidCount,
-        emptyCount: summary.emptyCount,
-        emptyPercentage: summary.emptyPercentage,
-        distinctValueCount,
-        hiddenValueCount,
-        statusCounts: combo.statusCounts,
-        statusSummary: summary.statusSummary
-      };
-    });
-  });
+  return combos.flatMap(combo => variableAnalysisRows(
+    combo,
+    frequenciesByCombo[variableComboKey(combo)] ?? [],
+    variableStatusSummary(combo.statusCounts ?? [], translate)
+  ));
 }
 
-export function summarizeVariableAnalysisResponses(
-  responses: readonly { variableid: string; value: string; status: string | number }[]
-): {
+interface LocalResponse {
+  variableid: string;
+  value: string;
+  status: string | number;
+}
+
+export function summarizeVariableAnalysisResponses(responses: readonly LocalResponse[]): {
   responsesByVariable: Record<string, Record<string, number>>;
   validCountsByVariable: Map<string, Map<string, number>>;
   comboSummaries: Map<string, VariableCombo>;
 } {
-  const responsesByVariable: Record<string, Record<string, number>> = {};
+  const responsesByVariable: Record<string, Record<string, number>> = Object.create(null);
   const validCountsByVariable = new Map<string, Map<string, number>>();
   const comboSummaries = new Map<string, VariableCombo>();
   responses.forEach(response => {
     if (!responsesByVariable[response.variableid]) {
-      responsesByVariable[response.variableid] = {};
+      responsesByVariable[response.variableid] = Object.create(null);
     }
 
     const value = response.value || '';
@@ -232,7 +88,7 @@ export function summarizeVariableAnalysisResponses(
 
     responsesByVariable[response.variableid][value] += 1;
 
-    const comboKey = `0:${response.variableid}`;
+    const comboKey = variableComboKey({ unitId: 0, variableId: response.variableid });
     const summary = comboSummaries.get(comboKey) || {
       unitId: 0,
       unitName: 'Unknown',
@@ -240,8 +96,6 @@ export function summarizeVariableAnalysisResponses(
       totalCount: 0,
       validCount: 0,
       emptyCount: 0,
-      emptyPercentage: 0,
-      distinctValueCount: 0,
       statusCounts: []
     };
     summary.totalCount = (summary.totalCount || 0) + 1;
@@ -270,4 +124,40 @@ export function summarizeVariableAnalysisResponses(
     comboSummaries.set(comboKey, summary);
   });
   return { responsesByVariable, validCountsByVariable, comboSummaries };
+}
+
+export function localVariableAnalysis(
+  responses: readonly LocalResponse[],
+  maxValues: number
+): { combos: VariableCombo[]; frequencies: Record<string, VariableFrequency[]> } {
+  const { responsesByVariable, validCountsByVariable, comboSummaries } = summarizeVariableAnalysisResponses(responses);
+  const frequencies: Record<string, VariableFrequency[]> = {};
+  const combos: VariableCombo[] = [];
+  for (const [key, combo] of comboSummaries) {
+    const entries = Object.entries(responsesByVariable[combo.variableId]);
+    const validCounts = validCountsByVariable.get(combo.variableId);
+    // Compute denominators from all responses before limiting the local preview.
+    const counts = variableAnalysisCounts({ ...combo, distinctValueCount: entries.length }, []);
+    const { totalCount, validCount } = counts;
+    const statusCounts = (combo.statusCounts ?? [])
+      .map(item => ({ ...item, percentage: (item.count / totalCount) * 100 }))
+      .sort((a, b) => b.count - a.count);
+    combos.push({ ...combo, ...counts, statusCounts });
+    frequencies[key] = entries.sort((a, b) => b[1] - a[1]).slice(0, maxValues)
+      .map(([value, count]) => {
+        const validOccurrenceCount = validCounts?.get(value) ?? 0;
+        const percentage = (count / totalCount) * 100;
+        return {
+          unitName: combo.unitName,
+          variableId: combo.variableId,
+          value,
+          count,
+          validOccurrenceCount,
+          percentage,
+          percentageTotal: percentage,
+          percentageValid: validCount > 0 ? (validOccurrenceCount / validCount) * 100 : null
+        };
+      });
+  }
+  return { combos, frequencies };
 }

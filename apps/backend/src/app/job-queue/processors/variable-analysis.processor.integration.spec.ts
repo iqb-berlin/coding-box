@@ -12,7 +12,7 @@ import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue } from '.
 import { getVariableAnalysisMetadata } from './variable-analysis-metadata.util';
 import { VariableDetailDto } from '../../models/unit-variable-details.dto';
 import { VariableCombo, VARIABLE_ANALYSIS_RESULT_VERSION } from '../../admin/variable-analysis/dto/variable-analysis-result.dto';
-import { VariableFrequencyDto } from '../../admin/variable-analysis/dto/variable-frequency.dto';
+import { VariableFrequencyDto } from '../../../../../../api-dto/coding/variable-analysis-result.dto';
 import { VariableAnalysisService } from '../../database/services/test-results/variable-analysis.service';
 import { statusStringToNumber } from '../../database/utils/response-status-converter';
 import { VariableAnalysisJobData } from '../job-queue.service';

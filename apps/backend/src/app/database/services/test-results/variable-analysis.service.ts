@@ -8,37 +8,35 @@ import { randomUUID } from 'crypto';
 import ExcelJS from 'exceljs';
 import * as fastCsv from 'fast-csv';
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
-import { isEmptyVariableAnalysisValue } from '../../../../../../../api-dto/coding/variable-analysis-rules';
+import type { VariableFrequencyDto } from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+import {
+  matchesVariableCombo, variableAnalysisRows, variableComboKey, variableCombosForRows
+} from '../../../../../../../api-dto/coding/variable-analysis-rows';
+import { compareVariableAnalysisRows, normalizeVariableAnalysisSort, VariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 import { requireJobId, numericJobProgress } from '../../../job-queue/job-queue.util';
 import {
   VariableAnalysisResultDto,
+  VariableAnalysisResultPageDto,
+  VariableAnalysisTableRowDto,
   VARIABLE_ANALYSIS_COMPATIBLE_CODE_RESULT_VERSIONS,
   VARIABLE_ANALYSIS_RESULT_VERSION,
   VariableCombo
 } from '../../../admin/variable-analysis/dto/variable-analysis-result.dto';
-import { VariableAnalysisResultPageDto } from '../../../admin/variable-analysis/dto/variable-analysis-result-page.dto';
-import { VariableAnalysisTableRowDto } from '../../../admin/variable-analysis/dto/variable-analysis-table-row.dto';
 import { statusNumberToString } from '../../utils/response-status-converter';
 import {
   JobQueueService,
   VariableAnalysisJobData,
   VariableAnalysisResultCacheManifest
 } from '../../../job-queue/job-queue.service';
-import { VariableFrequencyDto } from '../../../admin/variable-analysis/dto/variable-frequency.dto';
 import { VariableAnalysisJobDto } from '../../../admin/variable-analysis/dto/variable-analysis-job.dto';
 import { CacheService } from '../../../cache/cache.service';
 import {
   VARIABLE_ANALYSIS_EXPORT_COLUMNS, VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS, VariableAnalysisExportCell, VariableAnalysisExportRow
 } from './variable-analysis-export-columns';
 
-interface NormalizedVariableAnalysisPaging {
+interface NormalizedVariableAnalysisPaging extends NormalizedVariableAnalysisFilter, VariableAnalysisSort {
   page: number;
   pageSize: number;
-  search: string;
-  onlyEmpty: boolean;
-  includeSchemaCodes: boolean;
-  sortBy: VariableAnalysisSortBy;
-  sortDirection: VariableAnalysisSortDirection;
 }
 
 interface VariableAnalysisResultOptions {
@@ -51,25 +49,6 @@ interface NormalizedVariableAnalysisFilter {
   includeSchemaCodes: boolean;
 }
 
-type VariableAnalysisSortDirection = 'asc' | 'desc';
-
-type VariableAnalysisSortBy =
-  | 'unitName'
-  | 'variableId'
-  | 'value'
-  | 'label'
-  | 'score'
-  | 'count'
-  | 'validOccurrenceCount'
-  | 'percentage'
-  | 'percentageTotal'
-  | 'percentageValid'
-  | 'totalCount'
-  | 'validCount'
-  | 'emptyCount'
-  | 'emptyPercentage'
-  | 'statusSummary';
-
 @Injectable()
 export class VariableAnalysisService {
   private readonly logger = new Logger(VariableAnalysisService.name);
@@ -78,27 +57,6 @@ export class VariableAnalysisService {
   private readonly DEFAULT_PAGE_SIZE = 50;
   private readonly MAX_PAGE_SIZE = 200;
   private readonly MAX_SORTED_PAGE_WINDOW_ROWS = 100000;
-  private readonly DEFAULT_SORT_BY: VariableAnalysisSortBy = 'unitName';
-  private readonly DEFAULT_SORT_DIRECTION: VariableAnalysisSortDirection =
-    'asc';
-
-  private readonly SORTABLE_FIELDS = new Set<VariableAnalysisSortBy>([
-    'unitName',
-    'variableId',
-    'value',
-    'label',
-    'score',
-    'count',
-    'validOccurrenceCount',
-    'percentage',
-    'percentageTotal',
-    'percentageValid',
-    'totalCount',
-    'validCount',
-    'emptyCount',
-    'emptyPercentage',
-    'statusSummary'
-  ]);
 
   constructor(
     private jobQueueService: JobQueueService,
@@ -604,14 +562,14 @@ export class VariableAnalysisService {
       }
 
       chunk.forEach(combo => {
-        if (this.matchesFilter(combo, filter)) {
+        if (matchesVariableCombo(combo, filter)) {
           variableCombos.push(combo);
         }
       });
     }
 
     const selectedComboKeys = new Set(
-      variableCombos.map(combo => this.getComboKey(combo))
+      variableCombos.map(combo => variableComboKey(combo))
     );
     const frequencies = await this.getFrequenciesForCombos(
       cacheKey,
@@ -649,8 +607,8 @@ export class VariableAnalysisService {
       }
 
       for (const combo of chunk) {
-        if (this.matchesPagingFilter(combo, paging)) {
-          matchingComboByKey.set(this.getComboKey(combo), combo);
+        if (matchesVariableCombo(combo, paging)) {
+          matchingComboByKey.set(variableComboKey(combo), combo);
         }
       }
     }
@@ -712,12 +670,12 @@ export class VariableAnalysisService {
     const startIndex = (page - 1) * paging.pageSize;
     const pageEndIndex = page * paging.pageSize;
     const pageRows = pageCandidates
-      .sort((a, b) => this.compareRows(a, b, paging))
+      .sort((a, b) => compareVariableAnalysisRows(a, b, paging))
       .slice(startIndex, pageEndIndex);
     const matchingCombos = Array.from(matchingComboByKey.values());
 
     return {
-      variableCombos: this.getCombosForRows(matchingCombos, pageRows),
+      variableCombos: variableCombosForRows(matchingCombos, pageRows),
       frequencies: this.getFrequenciesForRows(pageRows),
       total: matchingComboByKey.size,
       unfilteredTotal: manifest.total,
@@ -754,7 +712,7 @@ export class VariableAnalysisService {
       return;
     }
 
-    if (this.compareRows(row, pageCandidates[0], paging) < 0) {
+    if (compareVariableAnalysisRows(row, pageCandidates[0], paging) < 0) {
       pageCandidates[0] = row;
       this.siftDownWorstRow(pageCandidates, 0, paging);
     }
@@ -824,7 +782,7 @@ export class VariableAnalysisService {
     b: VariableAnalysisTableRowDto,
     paging: NormalizedVariableAnalysisPaging
   ): boolean {
-    return this.compareRows(a, b, paging) > 0;
+    return compareVariableAnalysisRows(a, b, paging) > 0;
   }
 
   private async getFrequenciesForCombos(
@@ -867,61 +825,34 @@ export class VariableAnalysisService {
     result: VariableAnalysisResultDto,
     paging: NormalizedVariableAnalysisPaging
   ): VariableAnalysisResultPageDto {
-    const filteredCombos = result.variableCombos.filter(combo => this.matchesPagingFilter(combo, paging)
-    );
-    const frequencies = this.getVisibleFrequenciesForCombos(
-      result,
-      filteredCombos,
-      paging.includeSchemaCodes
-    );
-
-    return this.getRowPageFromResult(
-      {
-        variableCombos: filteredCombos,
-        frequencies,
-        total: filteredCombos.length
-      },
-      paging,
-      {
-        unfilteredTotal: result.total,
-        unfilteredRowTotal: this.createTableRows(
-          result.variableCombos,
-          this.getVisibleFrequenciesForCombos(
-            result,
-            result.variableCombos,
-            paging.includeSchemaCodes
-          )
-        ).length
+    const rows: VariableAnalysisTableRowDto[] = [];
+    let unfilteredRowTotal = 0;
+    let total = 0;
+    for (const combo of result.variableCombos) {
+      const visible = this.getVisibleFrequencyRows(
+        result.frequencies[variableComboKey(combo)] ?? [],
+        paging.includeSchemaCodes
+      );
+      // A variable with no visible frequencies still contributes a placeholder.
+      unfilteredRowTotal += Math.max(1, visible.length);
+      if (matchesVariableCombo(combo, paging)) {
+        total += 1;
+        this.createTableRowsForCombo(combo, visible).forEach(row => rows.push(row));
       }
-    );
-  }
+    }
 
-  private getRowPageFromResult(
-    result: VariableAnalysisResultDto,
-    paging: NormalizedVariableAnalysisPaging,
-    totals: { unfilteredTotal: number; unfilteredRowTotal?: number }
-  ): VariableAnalysisResultPageDto {
-    const rows = this.sortRows(
-      this.createTableRows(result.variableCombos, result.frequencies),
-      paging
-    );
+    rows.sort((a, b) => compareVariableAnalysisRows(a, b, paging));
     const startIndex = (paging.page - 1) * paging.pageSize;
     const pageRows = rows.slice(startIndex, startIndex + paging.pageSize);
-    const variableCombos = this.getCombosForRows(
-      result.variableCombos,
-      pageRows
-    );
-    const frequencies = this.getFrequenciesForRows(pageRows);
-
     return {
-      variableCombos,
-      frequencies,
-      total: result.variableCombos.length,
-      unfilteredTotal: totals.unfilteredTotal,
+      variableCombos: variableCombosForRows(result.variableCombos, pageRows),
+      frequencies: this.getFrequenciesForRows(pageRows),
+      total,
+      unfilteredTotal: result.total,
       rows: pageRows,
       rowTotal: rows.length,
       pageableRowTotal: rows.length,
-      unfilteredRowTotal: totals.unfilteredRowTotal,
+      unfilteredRowTotal,
       page: paging.page,
       pageSize: paging.pageSize,
       totalPages: Math.ceil(rows.length / paging.pageSize)
@@ -936,7 +867,7 @@ export class VariableAnalysisService {
     const frequencies: Record<string, VariableFrequencyDto[]> = {};
 
     combos.forEach(combo => {
-      const comboKey = this.getComboKey(combo);
+      const comboKey = variableComboKey(combo);
       frequencies[comboKey] = this.getVisibleFrequencyRows(
         result.frequencies[comboKey] || [],
         includeSchemaCodes
@@ -946,212 +877,11 @@ export class VariableAnalysisService {
     return frequencies;
   }
 
-  private createTableRows(
-    combos: VariableCombo[],
-    frequencies: Record<string, VariableFrequencyDto[]>
-  ): VariableAnalysisTableRowDto[] {
-    return combos.flatMap(combo => this.createTableRowsForCombo(
-      combo,
-      frequencies[this.getComboKey(combo)] || []
-    ));
-  }
-
   private createTableRowsForCombo(
     combo: VariableCombo,
     rows: VariableFrequencyDto[]
   ): VariableAnalysisTableRowDto[] {
-    const totalCount = combo.totalCount ?? this.sumCounts(rows);
-    const validCount = combo.validCount ??
-      Math.max(0, totalCount - (combo.emptyCount ?? this.sumCounts(
-        rows.filter(frequency => frequency.isEmptyValue ?? isEmptyVariableAnalysisValue(frequency.value))
-      )));
-    const invalidCount = combo.invalidCount ??
-      Math.max(0, totalCount - validCount);
-    const emptyCount = combo.emptyCount ?? this.sumCounts(
-      rows.filter(frequency => frequency.isEmptyValue ?? isEmptyVariableAnalysisValue(frequency.value))
-    );
-    const emptyPercentage = combo.emptyPercentage ??
-      this.calculatePercentage(emptyCount, totalCount);
-    const distinctValueCount = combo.distinctValueCount ?? rows.length;
-    const displayedObservedValueCount = rows.filter(
-      frequency => !frequency.isSchemaOnly
-    ).length;
-    const hiddenValueCount = Math.max(0, distinctValueCount - displayedObservedValueCount);
-    const statusSummary = this.formatStatusSummary(combo.statusCounts || []);
-
-    const toTableRow = (
-      row: VariableFrequencyDto
-    ): VariableAnalysisTableRowDto => {
-      const validOccurrenceCount = row.validOccurrenceCount ??
-        ((row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value)) ? 0 : row.count);
-      const percentageTotal = row.percentageTotal ??
-        row.percentage ??
-        this.calculatePercentage(row.count, totalCount);
-      const percentageValid = row.percentageValid ??
-        (validCount > 0 ?
-          this.calculatePercentage(validOccurrenceCount, validCount) :
-          null);
-
-      return {
-        ...row,
-        unitId: combo.unitId,
-        unitName: combo.unitName,
-        variableId: combo.variableId,
-        sourceVariableId: combo.sourceVariableId,
-        variableAlias: combo.variableAlias,
-        selectionSource: combo.selectionSource,
-        sourceType: combo.sourceType,
-        isDerived: combo.isDerived,
-        hasCodingScheme: combo.hasCodingScheme,
-        analysisMode: combo.analysisMode,
-        codingVersion: combo.codingVersion,
-        isEmptyValue: row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value),
-        validOccurrenceCount,
-        percentage: percentageTotal,
-        percentageTotal,
-        percentageValid,
-        totalCount,
-        validCount,
-        invalidCount,
-        emptyCount,
-        emptyPercentage,
-        distinctValueCount,
-        hiddenValueCount,
-        statusCounts: combo.statusCounts || [],
-        statusSummary
-      };
-    };
-
-    if (rows.length === 0) {
-      return [toTableRow({
-        unitId: combo.unitId,
-        unitName: combo.unitName,
-        variableId: combo.variableId,
-        value: '',
-        count: 0,
-        validOccurrenceCount: 0,
-        percentage: 0,
-        percentageTotal: 0,
-        percentageValid: validCount > 0 ? 0 : null,
-        isSchemaOnly: true
-      })];
-    }
-
-    return rows.map(toTableRow);
-  }
-
-  private sortRows(
-    rows: VariableAnalysisTableRowDto[],
-    paging: NormalizedVariableAnalysisPaging
-  ): VariableAnalysisTableRowDto[] {
-    return [...rows].sort((a, b) => this.compareRows(a, b, paging));
-  }
-
-  private compareRows(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto,
-    paging: NormalizedVariableAnalysisPaging
-  ): number {
-    return this.compareSortValues(
-      this.getSortValue(a, paging.sortBy),
-      this.getSortValue(b, paging.sortBy),
-      paging.sortDirection
-    ) || this.compareRowsByDefaultOrder(a, b);
-  }
-
-  private getSortValue(
-    row: VariableAnalysisTableRowDto,
-    sortBy: VariableAnalysisSortBy
-  ): string | number | null | undefined {
-    return row[sortBy];
-  }
-
-  private compareSortValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined,
-    direction: VariableAnalysisSortDirection
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-
-    const result = this.compareDefinedRowValues(a, b);
-    return direction === 'desc' ? -result : result;
-  }
-
-  private compareRowValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-    return this.compareDefinedRowValues(a, b);
-  }
-
-  private compareDefinedRowValues(
-    a: string | number,
-    b: string | number
-  ): number {
-    if (typeof a === 'number' && typeof b === 'number') {
-      return a - b;
-    }
-    return String(a).localeCompare(String(b), 'de', {
-      numeric: true,
-      sensitivity: 'base'
-    });
-  }
-
-  private compareRowsByDefaultOrder(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto
-  ): number {
-    return (
-      this.compareRowValues(a.unitName, b.unitName) ||
-      this.compareRowValues(a.unitId, b.unitId) ||
-      this.compareRowValues(a.variableId, b.variableId) ||
-      this.compareRowValues(a.schemaOrder, b.schemaOrder) ||
-      this.compareRowValues(a.value, b.value) ||
-      this.compareRowValues(a.position, b.position) ||
-      this.compareRowValues(a.label, b.label)
-    );
-  }
-
-  private getCombosForRows(
-    combos: VariableCombo[],
-    rows: VariableAnalysisTableRowDto[]
-  ): VariableCombo[] {
-    const comboByKey = new Map(
-      combos.map(combo => [this.getComboKey(combo), combo])
-    );
-    const seenKeys = new Set<string>();
-    const selectedCombos: VariableCombo[] = [];
-
-    rows.forEach(row => {
-      const comboKey = this.getComboKey(row);
-      if (seenKeys.has(comboKey)) {
-        return;
-      }
-      const combo = comboByKey.get(comboKey);
-      if (combo) {
-        selectedCombos.push(combo);
-        seenKeys.add(comboKey);
-      }
-    });
-
-    return selectedCombos;
+    return variableAnalysisRows(combo, rows, this.formatStatusSummary(combo.statusCounts ?? []));
   }
 
   private getFrequenciesForRows(
@@ -1160,9 +890,9 @@ export class VariableAnalysisService {
     const frequencies: Record<string, VariableFrequencyDto[]> = {};
 
     rows.forEach(row => {
-      const comboKey = this.getComboKey(row);
-      frequencies[comboKey] = frequencies[comboKey] || [];
-      frequencies[comboKey].push({
+      const comboKey = variableComboKey(row);
+      // Explicitly copy only frequency fields. A new optional field must also be handled here.
+      const frequency = {
         unitId: row.unitId,
         unitName: row.unitName,
         variableId: row.variableId,
@@ -1185,7 +915,8 @@ export class VariableAnalysisService {
         pointBiserial: row.pointBiserial,
         codePbc: row.codePbc,
         categoryPbc: row.categoryPbc
-      });
+      } satisfies Record<keyof VariableFrequencyDto, unknown>;
+      (frequencies[comboKey] ??= []).push(frequency);
     });
 
     return frequencies;
@@ -1195,23 +926,10 @@ export class VariableAnalysisService {
     result: VariableAnalysisResultDto,
     filter: NormalizedVariableAnalysisFilter
   ): VariableAnalysisResultDto {
-    const variableCombos = result.variableCombos.filter(combo => this.matchesFilter(combo, filter)
-    );
-    const selectedComboKeys = new Set(
-      variableCombos.map(combo => this.getComboKey(combo))
-    );
-    const frequencies: Record<string, VariableFrequencyDto[]> = {};
-
-    selectedComboKeys.forEach(comboKey => {
-      frequencies[comboKey] = this.getVisibleFrequencyRows(
-        result.frequencies[comboKey] || [],
-        filter.includeSchemaCodes
-      );
-    });
-
+    const variableCombos = result.variableCombos.filter(combo => matchesVariableCombo(combo, filter));
     return {
       variableCombos,
-      frequencies,
+      frequencies: this.getVisibleFrequenciesForCombos(result, variableCombos, filter.includeSchemaCodes),
       total: variableCombos.length
     };
   }
@@ -1220,7 +938,7 @@ export class VariableAnalysisService {
     result: VariableAnalysisResultDto
   ): VariableAnalysisExportRow[] {
     return result.variableCombos.flatMap(combo => {
-      const frequencies = result.frequencies[this.getComboKey(combo)] || [];
+      const frequencies = result.frequencies[variableComboKey(combo)] || [];
       return this.createTableRowsForCombo(combo, frequencies).map(row => ({
         unitId: row.unitId,
         unitName: row.unitName,
@@ -1271,14 +989,6 @@ export class VariableAnalysisService {
     return /^\s*[=+\-@]/.test(normalized) ? `'${normalized}` : normalized;
   }
 
-  private sumCounts(frequencies: VariableFrequencyDto[]): number {
-    return frequencies.reduce((sum, frequency) => sum + frequency.count, 0);
-  }
-
-  private calculatePercentage(count: number, total: number): number {
-    return total > 0 ? (count / total) * 100 : 0;
-  }
-
   private roundPercentage(value: number): number {
     return Math.round(value * 10) / 10;
   }
@@ -1313,37 +1023,12 @@ export class VariableAnalysisService {
       1,
       Math.min(requestedPageSize, this.MAX_PAGE_SIZE)
     );
-    const search = (options.search || '').trim().toLowerCase();
-    const onlyEmpty = this.normalizeBooleanOption(options.onlyEmpty);
-    const includeSchemaCodes = this.normalizeBooleanOption(
-      options.includeSchemaCodes
-    );
-    const sortBy = this.normalizeSortBy(options.sortBy);
-    const sortDirection = this.normalizeSortDirection(options.sortDirection);
-
     return {
       page,
       pageSize,
-      search,
-      onlyEmpty,
-      includeSchemaCodes,
-      sortBy,
-      sortDirection
+      ...this.normalizeFilterOptions(options),
+      ...normalizeVariableAnalysisSort(options.sortBy, options.sortDirection)
     };
-  }
-
-  private normalizeSortBy(sortBy?: string): VariableAnalysisSortBy {
-    return this.SORTABLE_FIELDS.has(sortBy as VariableAnalysisSortBy) ?
-      sortBy as VariableAnalysisSortBy :
-      this.DEFAULT_SORT_BY;
-  }
-
-  private normalizeSortDirection(
-    sortDirection?: string
-  ): VariableAnalysisSortDirection {
-    return sortDirection === 'desc' || sortDirection === 'asc' ?
-      sortDirection :
-      this.DEFAULT_SORT_DIRECTION;
   }
 
   private normalizeFilterOptions(options: {
@@ -1362,39 +1047,6 @@ export class VariableAnalysisService {
 
   private normalizeBooleanOption(value?: boolean | string): boolean {
     return value === true || value === 'true';
-  }
-
-  private matchesPagingFilter(
-    combo: VariableCombo,
-    paging: NormalizedVariableAnalysisPaging
-  ): boolean {
-    return this.matchesFilter(combo, paging);
-  }
-
-  private matchesFilter(
-    combo: VariableCombo,
-    filter: NormalizedVariableAnalysisFilter
-  ): boolean {
-    if (filter.search) {
-      const unitName = combo.unitName.toLowerCase();
-      const variableId = combo.variableId.toLowerCase();
-      if (
-        !unitName.includes(filter.search) &&
-        !variableId.includes(filter.search)
-      ) {
-        return false;
-      }
-    }
-
-    if (filter.onlyEmpty && (combo.emptyCount || 0) <= 0) {
-      return false;
-    }
-
-    return true;
-  }
-
-  private getComboKey(combo: { unitId: number; variableId: string }): string {
-    return `${combo.unitId}:${combo.variableId}`;
   }
 
   private withSchemaCodeVisibility(
