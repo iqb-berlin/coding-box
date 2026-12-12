@@ -1,6 +1,10 @@
+import type { CodingJobIssueSummary } from '../../../../../../api-dto/coding/coding-job-response';
 import { MissingsProfilesDto } from '../../../../../../api-dto/coding/missings-profiles.dto';
 import { CodingJobFreshnessStatus } from '../../../../../../api-dto/coding/job-refresh.dto';
 import { CoderTraining } from './coder-training.model';
+
+// Job responses can contain bundle summaries without the full administration metadata.
+export type CodingJobBundle = Pick<VariableBundle, 'name' | 'variables'> & Partial<VariableBundle>;
 
 export interface CodingJob {
   creatorUserId?: number | null;
@@ -10,17 +14,17 @@ export interface CodingJob {
   description?: string;
   comment?: string;
   status: string;
-  created_at: Date;
-  updated_at: Date;
+  created_at: Date | string;
+  updated_at: Date | string;
   assignedCoders: number[];
   assignedCoderConfigs?: JobDefinitionCoderConfig[];
   distributionSeed?: string;
   plannedVariableUsage?: Record<string, number>;
   plannedVariableUsageByStatus?: Record<string, DistributionVariableUsageByStatus>;
   assignedVariables?: Variable[];
-  assignedVariableBundles?: VariableBundle[];
+  assignedVariableBundles?: CodingJobBundle[];
   variables?: Variable[];
-  variableBundles?: VariableBundle[];
+  variableBundles?: CodingJobBundle[];
   variableBundleIds?: number[];
   progress?: number;
   codedUnits?: number;
@@ -59,12 +63,7 @@ export interface DistributionVariableUsageByStatus {
   total: number;
 }
 
-export interface CodingJobIssueSummary {
-  total: number;
-  open: number;
-  codeAssignmentUncertain: number;
-  newCodeNeeded: number;
-}
+export type { CodingJobIssueSummary } from '../../../../../../api-dto/coding/coding-job-response';
 
 export interface JobDefinitionCoderConfig {
   coderId: number;

@@ -59,12 +59,16 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.intercept('POST', '**/replay-statistics', { body: {} });
     cy.intercept('POST', '**/coding-job/*/pause', { body: {} });
     cy.intercept('GET', '**/replay-assets/*', request => {
+      expect(new URL(request.url).searchParams.get('replayPart')).to.equal('material');
       assetsRequests += 1;
       request.reply({ delay: 150, body: {
-        unitDef: [{ data: '{}' }], player: [{ data: replayPlayer }],
+        unitDef: [{ data: '{}' }], playerName: 'TEST-PLAYER-1.0.0',
         vocs: [{ data: JSON.stringify(scheme) }]
       } });
     }).as('assets');
+    cy.intercept('GET', '**/player/TEST-PLAYER-1.0.0?replayPart=player', request => {
+      request.reply({ body: [{ data: replayPlayer }] });
+    });
     cy.intercept('GET', '**/replay-response/**', request => {
       responseRequests += 1;
       const person = decodeURIComponent(new URL(request.url).pathname).includes('personB@') ? 'B' : 'A';

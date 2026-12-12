@@ -36,3 +36,25 @@ export function testCenterImportErrorMessage(error: unknown, fallback: string): 
 
   return detail ? `${fallback} (${detail})` : fallback;
 }
+
+/** The retry only reports the selected conflicts, so retain the first attempt's totals. */
+export function mergeOverwrittenTestFiles(initial: Result, retry: Result, selectedIds: string[]): Result {
+  const first = initial.testFilesUploadResult;
+  const second = retry.testFilesUploadResult;
+  const uploadedFiles = [...(first?.uploadedFiles ?? []), ...(second?.uploadedFiles ?? [])];
+  const failedFiles = [...(first?.failedFiles ?? []), ...(second?.failedFiles ?? [])];
+  const issues = [...(first?.issues ?? []), ...(second?.issues ?? [])];
+  const selected = new Set(selectedIds);
+  return {
+    ...retry,
+    testFilesUploadResult: {
+      total: Number(first?.total ?? uploadedFiles.length + failedFiles.length),
+      uploaded: uploadedFiles.length,
+      failed: failedFiles.length,
+      uploadedFiles,
+      failedFiles,
+      conflicts: (first?.conflicts ?? []).filter(conflict => !selected.has(conflict.fileId)),
+      issues: issues.length ? issues : undefined
+    }
+  };
+}

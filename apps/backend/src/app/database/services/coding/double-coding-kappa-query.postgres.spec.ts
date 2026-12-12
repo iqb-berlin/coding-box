@@ -123,6 +123,39 @@ describePostgres('Kappa SQL filters against PostgreSQL and the complete Liquibas
 
   afterAll(async () => fixture.close());
 
+  it('counts only responses where the selected coder participates within the requested review scope', async () => {
+    const area = await fixture.workspace('Combined review filters');
+    const training = await fixture.insert('coder_training', { workspace_id: area.workspaceId, label: 'Selected' });
+    const definition = await fixture.insert('job_definitions', {
+      workspace_id: area.workspaceId,
+      missings_profile_id: area.profileId,
+      name: 'Selected definition',
+      distribution_seed: 'combined-test'
+    });
+    const third = await fixture.insert('user', { username: 'Reviewer', identity: 'reviewer', issuer: 'test' });
+    const trainingJob = await fixture.job(area.workspaceId, area.profileId, firstCoder, { training_id: training });
+    const otherJob = await fixture.job(area.workspaceId, area.profileId, firstCoder);
+    const second = await fixture.job(area.workspaceId, area.profileId, secondCoder, { job_definition_id: definition });
+    const additional = await fixture.job(area.workspaceId, area.profileId, third, { job_definition_id: definition });
+    const selected = await fixture.response(area.workspaceId, 'UNIT', 'V', 'selected');
+    const excluded = await fixture.response(area.workspaceId, 'UNIT', 'V', 'excluded');
+    await fixture.result(trainingJob, selected, 'UNIT', 'V');
+    await fixture.result(second, selected, 'UNIT', 'V', { code: 1 });
+    // Two in-scope coders, but the selected coder only participates outside the scope.
+    await fixture.result(otherJob, excluded, 'UNIT', 'V');
+    await fixture.result(second, excluded, 'UNIT', 'V', { code: 1 });
+    await fixture.result(additional, excluded, 'UNIT', 'V', { code: 2 });
+    // Let PostgreSQL account for the 6,001 duplicate rows in the other workspace before planning the coder filter.
+    await fixture.db.query('ANALYZE coding_job_unit, coding_job, coding_job_coder');
+    const filters = { jobDefinitionIds: [definition], coderTrainingIds: [training] };
+    const unfiltered = await fixture.query.getDoubleCodedVariablesForReview(area.workspaceId, filters, third);
+    expect(unfiltered.total).toBe(2);
+    const result = await fixture.query.getDoubleCodedVariablesForReview(area.workspaceId, { ...filters, coderId: firstCoder }, third);
+    expect(result.total).toBe(1);
+    expect(result.data.map(group => group.responseId)).toEqual([selected]);
+    expect(new Set(result.data[0].coderResults.map(row => row.coderId))).toEqual(new Set([firstCoder, secondCoder]));
+  });
+
   it.each([
     {}, { unitName: '' }, { variableId: '' }, { unitName: 'UNIT' }, { variableId: 'VAR' },
     { unitName: 'UNIT', variableId: 'VAR' }, { unitName: 'unit' }, { unitName: ' UNIT ' },

@@ -6,6 +6,7 @@ import {
 import {
   map, switchMap, tap
 } from 'rxjs/operators';
+import { CodingJobApi, mapCodingJob } from './coding-job-response';
 import { prepareBrowserDownload } from '../../shared/utils/browser-download';
 import { SERVER_URL } from '../../injection-tokens';
 import { ValidationTaskStateService } from '../../shared/services/validation/validation-task-state.service';
@@ -369,91 +370,6 @@ export class CodingJobBackendService {
     );
   }
 
-  private mapApiCodingJob(job: unknown): CodingJob {
-    if (!job) {
-      return job as CodingJob;
-    }
-
-    const apiJob = job as Record<string, unknown>;
-    const distributionSeed =
-      apiJob.distributionSeed ?? apiJob.distribution_seed;
-
-    const mapped: Partial<CodingJob> = {
-      ...apiJob,
-      assignedCoders: (apiJob.assignedCoders ??
-        apiJob.assigned_coders ??
-        []) as number[],
-      assignedCoderConfigs: (apiJob.assignedCoderConfigs ??
-        apiJob.assigned_coder_configs ??
-        []) as JobDefinitionCoderConfig[],
-      distributionSeed:
-        typeof distributionSeed === 'string' ? distributionSeed : undefined,
-      assignedVariables: (apiJob.assignedVariables ??
-        apiJob.assigned_variables ??
-        apiJob.variables ??
-        []) as Variable[],
-      variables: (apiJob.variables ??
-        apiJob.assigned_variables ??
-        apiJob.assignedVariables ??
-        []) as Variable[],
-      assignedVariableBundles: (apiJob.assignedVariableBundles ??
-        apiJob.assigned_variable_bundles ??
-        apiJob.variableBundles ??
-        apiJob.variable_bundles ??
-        []) as VariableBundle[],
-      variableBundles: (apiJob.variableBundles ??
-        apiJob.variable_bundles ??
-        apiJob.assigned_variable_bundles ??
-        apiJob.assignedVariableBundles ??
-        []) as VariableBundle[],
-      progress: (apiJob.progress ?? 0) as number,
-      codedUnits: (apiJob.codedUnits ??
-        apiJob.coded_units ??
-        apiJob.coded ??
-        0) as number,
-      totalUnits: (apiJob.totalUnits ??
-        apiJob.total_units ??
-        apiJob.total ??
-        0) as number,
-      openUnits: (apiJob.openUnits ??
-        apiJob.open_units ??
-        apiJob.open ??
-        0) as number,
-      aggregationEnabled: (apiJob.aggregationEnabled ??
-        apiJob.aggregation_enabled) as boolean | undefined,
-      aggregationThreshold: (apiJob.aggregationThreshold ??
-        apiJob.aggregation_threshold) as number | null | undefined,
-      responseMatchingFlags: (apiJob.responseMatchingFlags ??
-        apiJob.response_matching_flags) as string[] | null | undefined,
-      aggregationSettingsVersion: (apiJob.aggregationSettingsVersion ??
-        apiJob.aggregation_settings_version) as number | null | undefined,
-      freshnessStatus: (apiJob.freshnessStatus ??
-        apiJob.freshness_status) as CodingJob['freshnessStatus'],
-      freshnessReason: (apiJob.freshnessReason ?? apiJob.freshness_reason) as
-        string | null | undefined,
-      freshnessUpdatedAt: (apiJob.freshnessUpdatedAt ??
-        apiJob.freshness_updated_at) as string | Date | null | undefined,
-      freshnessAffectedUnits: (apiJob.freshnessAffectedUnits ??
-        apiJob.freshness_affected_units) as number | undefined,
-      freshnessAffectedResponses: (apiJob.freshnessAffectedResponses ??
-        apiJob.freshness_affected_responses) as number | undefined,
-      hasIssues: apiJob.hasIssues as boolean | undefined,
-      issueSummary: apiJob.issueSummary as CodingJob['issueSummary'],
-      showScore: (apiJob.showScore ?? apiJob.show_score) as boolean | undefined,
-      allowComments: (apiJob.allowComments ?? apiJob.allow_comments) as
-        boolean | undefined,
-      suppressGeneralInstructions: (apiJob.suppressGeneralInstructions ??
-        apiJob.suppress_general_instructions) as boolean | undefined,
-      jobDefinitionId: (apiJob.jobDefinitionId ?? apiJob.job_definition_id) as
-        number | undefined,
-      created_at: (apiJob.created_at ?? apiJob.createdAt) as Date,
-      updated_at: (apiJob.updated_at ?? apiJob.updatedAt) as Date,
-      workspace_id: (apiJob.workspace_id ?? apiJob.workspaceId) as number
-    };
-
-    return mapped as CodingJob;
-  }
-
   getCodingJobs(
     workspaceId: number,
     page?: number,
@@ -506,15 +422,14 @@ export class CodingJobBackendService {
     }
 
     return this.http
-      .get<PaginatedResponse<unknown>>(url, {
+      .get<PaginatedResponse<CodingJobApi>>(url, {
         params,
         headers: this.authHeader
       })
       .pipe(
         map(response => ({
           ...response,
-          data: (response.data || []).map((j: unknown) => this.mapApiCodingJob(j)
-          )
+          data: (response.data || []).map(mapCodingJob)
         }))
       );
   }
@@ -526,8 +441,8 @@ export class CodingJobBackendService {
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}`;
     return this.http
-      .get<unknown>(url, { headers: this.getAuthHeader(authToken) })
-      .pipe(map(job => this.mapApiCodingJob(job)));
+      .get<CodingJobApi>(url, { headers: this.getAuthHeader(authToken) })
+      .pipe(map(mapCodingJob));
   }
 
   createCodingJob(
@@ -536,10 +451,10 @@ export class CodingJobBackendService {
     creationRequestId?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job`;
-    return this.http.post<CodingJob>(url, creationRequestId ? { ...codingJob, creationRequestId } : codingJob, {
+    return this.http.post<CodingJobApi>(url, creationRequestId ? { ...codingJob, creationRequestId } : codingJob, {
       headers: this.authHeader,
       ...(creationRequestId ? { context: suppressGlobalHttpErrorContext() } : {})
-    });
+    }).pipe(map(mapCodingJob));
   }
 
   updateCodingJob(
@@ -549,9 +464,9 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}`;
-    return this.http.put<CodingJob>(url, codingJob, {
+    return this.http.put<CodingJobApi>(url, codingJob, {
       headers: this.getAuthHeader(authToken)
-    });
+    }).pipe(map(mapCodingJob));
   }
 
   updateCodingJobStatus(
@@ -561,7 +476,7 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/status`;
-    return this.http.put<CodingJob>(url, { status }, { headers: this.getAuthHeader(authToken) });
+    return this.http.put<CodingJobApi>(url, { status }, { headers: this.getAuthHeader(authToken) }).pipe(map(mapCodingJob));
   }
 
   updateCodingJobComment(
@@ -571,7 +486,7 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/comment`;
-    return this.http.put<CodingJob>(url, { comment }, { headers: this.getAuthHeader(authToken) });
+    return this.http.put<CodingJobApi>(url, { comment }, { headers: this.getAuthHeader(authToken) }).pipe(map(mapCodingJob));
   }
 
   deleteCodingJobs(workspaceId: number, ids: number[]): Observable<{ success: boolean }> {
@@ -619,13 +534,13 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/pause`;
-    return this.http.post<CodingJob>(
+    return this.http.post<CodingJobApi>(
       url,
       {},
       {
         headers: this.getAuthHeader(authToken)
       }
-    );
+    ).pipe(map(mapCodingJob));
   }
 
   resumeCodingJob(
@@ -634,13 +549,13 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/resume`;
-    return this.http.post<CodingJob>(
+    return this.http.post<CodingJobApi>(
       url,
       {},
       {
         headers: this.getAuthHeader(authToken)
       }
-    );
+    ).pipe(map(mapCodingJob));
   }
 
   submitCodingJob(
@@ -649,13 +564,13 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/submit`;
-    return this.http.post<CodingJob>(
+    return this.http.post<CodingJobApi>(
       url,
       {},
       {
         headers: this.getAuthHeader(authToken)
       }
-    );
+    ).pipe(map(mapCodingJob));
   }
 
   prepareCodingJobReview(
@@ -674,8 +589,8 @@ export class CodingJobBackendService {
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/submit-review`;
     return this.http
-      .post<unknown>(url, {}, { headers: this.authHeader })
-      .pipe(map(job => this.mapApiCodingJob(job)));
+      .post<CodingJobApi>(url, {}, { headers: this.authHeader })
+      .pipe(map(mapCodingJob));
   }
 
   getCodingIncompleteVariables(
@@ -820,9 +735,9 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/progress`;
-    return this.http.post<CodingJob>(url, progressData, {
+    return this.http.post<CodingJobApi>(url, progressData, {
       headers: this.getAuthHeader(authToken)
-    });
+    }).pipe(map(mapCodingJob));
   }
 
   updateCodingJobKeepalive(
@@ -869,9 +784,9 @@ export class CodingJobBackendService {
     authToken?: string
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/notes`;
-    return this.http.post<CodingJob>(url, notesData, {
+    return this.http.post<CodingJobApi>(url, notesData, {
       headers: this.getAuthHeader(authToken)
-    });
+    }).pipe(map(mapCodingJob));
   }
 
   restartCodingJobWithOpenUnits(
@@ -879,7 +794,7 @@ export class CodingJobBackendService {
     codingJobId: number
   ): Observable<CodingJob> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job/${codingJobId}/restart-open-units`;
-    return this.http.post<CodingJob>(url, {}, { headers: this.authHeader });
+    return this.http.post<CodingJobApi>(url, {}, { headers: this.authHeader }).pipe(map(mapCodingJob));
   }
 
   getCodingProgress(

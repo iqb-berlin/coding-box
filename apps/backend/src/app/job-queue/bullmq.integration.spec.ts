@@ -11,7 +11,8 @@ import {
 } from 'bullmq';
 import Redis from 'ioredis';
 import { JobQueueService, TestPersonCodingJobData } from './job-queue.service';
-import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
+import { jobQueueClientProviders } from './job-queue-client.module';
+import { WorkspaceJobService } from './workspace-job.service';
 import { AutocoderRunService } from './autocoder-run.service';
 import { TestPersonCodingProcessor } from './processors/test-person-coding.processor';
 import { CodingResetPreviewProcessor } from './processors/coding-reset-preview.processor';
@@ -53,7 +54,7 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
         BullModule.registerQueue(...JOB_QUEUE_NAMES.map(name => ({ name })))
       ],
       providers: [
-        JobQueueService, WorkspaceJobService, workspaceJobQueuesProvider, TestPersonCodingProcessor, CodingResetPreviewProcessor,
+        ...jobQueueClientProviders, TestPersonCodingProcessor, CodingResetPreviewProcessor,
         { provide: CodingResetPreviewService, useValue: { preview: previewRun } },
         { provide: getDataSourceToken(), useValue: { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } },
         { provide: AutocoderRunService, useValue: { run } },

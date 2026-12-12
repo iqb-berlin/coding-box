@@ -38,6 +38,7 @@ import { ManualCodingCompletionViewComponent } from './manual-coding-completion-
 import { ManualCodingViewState } from './manual-coding-view-state.service';
 import { ManualCodingCompletionFacade } from './manual-coding-completion.facade';
 import { CodingJobsReloadScope, ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
+import { ManualCodingTabLoader } from './manual-coding-tab-loader';
 import { ManualCodingRefreshWorkflowFacade, ManualCodingTabLoadOptions } from './manual-coding-refresh-workflow.facade';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { CoderTraining } from '../../models/coder-training.model';
@@ -91,18 +92,11 @@ import {
 import { CodingFreshnessSummaryItemDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { MissingDto, MissingsProfilesDto } from '../../../../../../../api-dto/coding/missings-profiles.dto';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
+import { manualCodingFreshnessPanel } from './manual-coding-freshness-panel';
 import {
-  CODING_FRESHNESS_TASK_RESULT_HELP_KEY,
-  formatCodingFreshnessResponseCount,
-  formatCodingFreshnessTaskResultCount,
-  getCodingFreshnessAffectedResponseCount,
-  getCodingFreshnessAffectedTaskResultCount,
-  getCodingFreshnessAttentionTitle,
   getCodingFreshnessAutoCodingWarnings,
   getCodingFreshnessChipLabel,
-  getCodingFreshnessManualReviewGuidanceText,
   getCodingFreshnessManualReviewWarnings,
-  getCodingFreshnessSummaryText,
   isCodingFreshnessOpenWarning
 } from '../../../shared/utils/coding-freshness-text.util';
 import { CohensKappaStatisticsComponent } from '../cohens-kappa-statistics/cohens-kappa-statistics.component';
@@ -231,7 +225,22 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private get hasLoadedPlanningDataBundle(): boolean { return this.planningData.hasLoadedPlanningDataBundle; }
 
-  private pendingAutomaticManualTabLoad: ManualCodingTab | null = null;
+  private readonly tabLoader = new ManualCodingTabLoader({
+    markLoaded: tab => { this.loadedManualTabData[tab] = true; },
+    restorePlanning: () => this.planningData.restorePlanningDataBundleSnapshot(),
+    loadAnalysis: () => this.loadResponseAnalysis(),
+    loadPlanning: force => this.planningData.loadPlanningDataBundle(force),
+    loadExecutionStatistics: () => {
+      this.loadCodingProgressOverview();
+      this.loadCaseCoverageOverview();
+      this.statistics.loadWorkspaceKappaSummary();
+    },
+    loadCompletionStatistics: () => {
+      this.loadCodingIncompleteVariables();
+      this.statistics.loadCompletedJobsReadyForApply();
+    },
+    loadJobs: (tab, options) => this.loadManualTabJobs(tab, options)
+  });
 
   private readonly manualCodingTabsWithoutCompletion: ManualCodingTab[] = [
     'preparation',
@@ -1029,64 +1038,16 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     return getCodingFreshnessManualReviewWarnings(this.codingFreshnessWarnings);
   }
 
-  get manualCodingFreshnessPanelTitle(): string {
-    if (this.hasOnlySecondAutocodingWarnings) {
-      return this.translateService.instant(
-        'coding-management-manual.freshness.second-autocoding-ready-title'
-      );
-    }
+  private readonly freshnessPanel = computed(() => manualCodingFreshnessPanel(this.codingFreshnessWarnings, this.uiTranslate));
 
-    return getCodingFreshnessAttentionTitle(this.uiTranslate, this.codingFreshnessWarnings);
-  }
+  get manualCodingFreshnessPanelTitle(): string { return this.freshnessPanel().title; }
 
-  get manualCodingFreshnessSummaryText(): string {
-    if (this.hasOnlySecondAutocodingWarnings) {
-      const taskResults = formatCodingFreshnessTaskResultCount(this.uiTranslate,
-        getCodingFreshnessAffectedTaskResultCount(this.codingFreshnessWarnings)
-      );
-      const responses = formatCodingFreshnessResponseCount(this.uiTranslate,
-        getCodingFreshnessAffectedResponseCount(this.codingFreshnessWarnings)
-      );
+  get manualCodingFreshnessSummaryText(): string { return this.freshnessPanel().summary; }
 
-      return this.translateService.instant(
-        'coding-management-manual.freshness.second-autocoding-ready-summary',
-        {
-          taskResults,
-          responses
-        }
-      );
-    }
-
-    return getCodingFreshnessSummaryText(this.uiTranslate, this.codingFreshnessWarnings);
-  }
-
-  get manualCodingFreshnessExplanationText(): string {
-    if (this.hasOnlySecondAutocodingWarnings) {
-      return this.translateService.instant(
-        'coding-management-manual.freshness.second-autocoding-ready-help',
-        {
-          taskResultHelp: this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY)
-        }
-      );
-    }
-
-    const guidanceText = getCodingFreshnessManualReviewGuidanceText(this.uiTranslate,
-      this.codingFreshnessWarnings
-    );
-    if (guidanceText) {
-      return `${guidanceText} ${this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY)}`;
-    }
-
-    return this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY);
-  }
+  get manualCodingFreshnessExplanationText(): string { return this.freshnessPanel().explanation; }
 
   getManualFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string {
     return getCodingFreshnessChipLabel(this.uiTranslate, item);
-  }
-
-  private get hasOnlySecondAutocodingWarnings(): boolean {
-    return this.codingFreshnessWarnings.length > 0 &&
-      this.codingFreshnessWarnings.every(item => item.version === 'v3');
   }
 
   private refreshAggregationDependentViews(includeResponseAnalysis = true): void {
@@ -1119,45 +1080,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     if (!this.isManualTabAvailable(tab)) return;
 
     this.renderedManualTabs.update(value => ({ ...value, [tab]: true }));
-    const { forceRefresh = false, deferStatusChecks = false } = options;
-    const hasPlanningSnapshot = !forceRefresh && this.planningData.restorePlanningDataBundleSnapshot();
-    if (!this.canLoadManualTabData(tab, forceRefresh, hasPlanningSnapshot)) return;
-
-    this.loadedManualTabData[tab] = true;
-    switch (tab) {
-      case 'preparation':
-        if (!hasPlanningSnapshot) this.loadResponseAnalysis();
-        break;
-      case 'planning':
-        if (!hasPlanningSnapshot && !deferStatusChecks && (forceRefresh || this.settings.autoRefreshSetting() === true)) {
-          this.planningData.loadPlanningDataBundle(forceRefresh);
-        }
-        break;
-      case 'training':
-        this.loadManualTabJobs(tab, options);
-        break;
-      case 'execution':
-        if (!deferStatusChecks) {
-          this.loadCodingProgressOverview();
-          this.loadCaseCoverageOverview();
-          this.statistics.loadWorkspaceKappaSummary();
-        }
-        this.loadManualTabJobs(tab, options);
-        break;
-      case 'completion':
-        this.loadCodingIncompleteVariables();
-        this.statistics.loadCompletedJobsReadyForApply();
-        break;
-      default:
-        break;
-    }
-  }
-
-  private canLoadManualTabData(tab: ManualCodingTab, forceRefresh: boolean, hasPlanningSnapshot: boolean): boolean {
-    if (forceRefresh || !this.appService.selectedWorkspaceId) return true;
-    if (this.settings.autoRefreshSetting() === null) this.pendingAutomaticManualTabLoad = tab;
-    return this.settings.autoRefreshSetting() === true ||
-      (hasPlanningSnapshot && (tab === 'preparation' || tab === 'planning'));
+    this.tabLoader.load(tab, this.appService.selectedWorkspaceId, this.settings.autoRefreshSetting(), options);
   }
 
   private loadManualTabJobs(tab: 'training' | 'execution', options: ManualCodingTabLoadOptions): void {
@@ -1175,18 +1098,16 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private loadManualCodingJobRefreshSetting(): void {
     this.appService.selectedWorkspaceId$.pipe(
-      tap(() => { this.pendingAutomaticManualTabLoad = null; }),
+      tap(() => this.tabLoader.resetWorkspace()),
       startWith(this.appService.selectedWorkspaceId),
       switchMap((id, index) => this.settings.loadAutoRefreshSetting(id, index > 0).pipe(
         map(enabled => ({ enabled, initial: index === 0 }))
       )),
       takeUntil(this.destroy$)
     ).subscribe(({ enabled, initial }) => {
-      const pendingTab = this.pendingAutomaticManualTabLoad;
-      this.pendingAutomaticManualTabLoad = null;
-      if (!enabled) return;
-      if (!initial || pendingTab) this.loadManualTabData(pendingTab ?? this.activeManualTab);
-      if (this.activeManualTab !== 'planning') this.loadCodingFreshness();
+      const tab = this.tabLoader.tabToLoadAfterSettings(enabled, initial, this.activeManualTab);
+      if (tab) this.loadManualTabData(tab);
+      if (enabled && this.activeManualTab !== 'planning') this.loadCodingFreshness();
     });
   }
 

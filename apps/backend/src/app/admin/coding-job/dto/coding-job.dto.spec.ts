@@ -33,7 +33,13 @@ describe('CodingJobDto', () => {
       aggregation_threshold: 4,
       response_matching_flags: [],
       aggregation_settings_version: 1
-    } as CodingJob);
+    } as CodingJob, [7], [{ unitName: 'U', variableId: 'V' }]);
+
+    expect(dto.workspaceId).toBe(dto.workspace_id);
+    expect(dto.assigned_coders).toEqual([7]);
+    expect(dto.assignedCoders).toEqual(dto.assigned_coders);
+    expect(dto.assignedVariables).toEqual(dto.assigned_variables);
+    expect(dto.createdAt).toEqual(dto.created_at);
 
     expect(dto.job_definition_id).toBe(99);
     expect(dto.jobDefinitionId).toBe(99);

@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   EntityManager, In, IsNull, Not, Repository
 } from 'typeorm';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { assertCodingReviewMutation } from '../shared/coding-ownership.policy';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -86,10 +87,6 @@ type AggregationReconciliationResult = {
 export class DoubleCodingReviewDecisionService {
   private readonly logger = new Logger(DoubleCodingReviewDecisionService.name);
   private readonly allowedCodingIssueCodes = new Set([-3, -4]);
-  private readonly manualMissingIdsByIssueOptionId = new Map<number, string>([
-    [-3, 'mir'],
-    [-4, 'mci']
-  ]);
 
   constructor(
     @InjectRepository(ResponseEntity)
@@ -1198,7 +1195,7 @@ export class DoubleCodingReviewDecisionService {
       if (!this.allowedCodingIssueCodes.has(code)) {
         return undefined;
       }
-      const missingId = this.manualMissingIdsByIssueOptionId.get(code);
+      const missingId = manualMissingIdsByIssueOptionId.get(code);
       if (!missingId) {
         return undefined;
       }

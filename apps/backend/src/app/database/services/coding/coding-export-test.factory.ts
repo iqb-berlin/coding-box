@@ -49,5 +49,6 @@ export function createCodingExportService(responseRepository: Repository<Respons
   const facade = new CodingExportService(downloads, byVariable, aggregated, byCoder, compact, detailed, times);
   const providers = [query, formatting, replay, downloads, aggregated, rows, columns, byCoder, byVariable, compact, detailed, times];
   // Legacy fixtures probe/stub private methods; production uses explicit DI.
-  return createFacadeTestProxy(facade, providers);
+  // Prefer the public facade when a provider implements a method with the same name.
+  return createFacadeTestProxy(facade, [...providers, facade]);
 }

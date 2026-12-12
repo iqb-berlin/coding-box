@@ -1,5 +1,5 @@
 import {
-  CodingJob, JobDefinitionCoderConfig, Variable, VariableBundle
+  CodingJob, CodingJobBundle, JobDefinitionCoderConfig, Variable
 } from '../../models/coding-job.model';
 import { CodingJobFormValue } from './coding-job-definition-form';
 import { JobDefinition } from './coding-job-definition.models';
@@ -71,8 +71,8 @@ export class CodingJobDefinitionRules {
         .localeCompare(`${right.unitName}::${right.variableId}`));
   }
 
-  private normalizeBundlesForComparison(bundles?: VariableBundle[]): Array<{
-    id: number;
+  private normalizeBundlesForComparison(bundles?: CodingJobBundle[]): Array<{
+    id: number | null;
     caseOrderingMode?: 'continuous' | 'alternating';
     variables: Array<{
       unitName: string;
@@ -82,13 +82,14 @@ export class CodingJobDefinitionRules {
   }> {
     return (bundles || [])
       .map(bundle => ({
-        id: Number(bundle.id),
+        // A job summary can omit the definition ID. Do not equate it with a saved bundle.
+        id: bundle.id === undefined ? null : Number(bundle.id),
         caseOrderingMode: bundle.caseOrderingMode,
         variables: this.normalizeVariablesForComparison(
           (bundle.variables || []).filter(variable => variable.includeDeriveError === true)
         )
       }))
-      .sort((left, right) => left.id - right.id);
+      .sort((left, right) => (left.id ?? 0) - (right.id ?? 0));
   }
 
   private normalizeCoderIdsForComparison(coderIds?: number[]): number[] {

@@ -4337,18 +4337,12 @@ describe('CodingManagementManualComponent', () => {
   });
 
   it('renders a delayed coding-progress response in the execution tab', async () => {
-    const internals = component as unknown as {
-      appService: { selectedWorkspaceId: number };
-      testPersonCodingService: { getCodingProgressOverview: (id: number) => Observable<CodingProgressOverview | null> };
-      loadCodingProgressOverview: () => void;
-    };
     const response = new Subject<CodingProgressOverview | null>();
-    jest.spyOn(internals.testPersonCodingService, 'getCodingProgressOverview').mockReturnValue(response);
+    jest.spyOn(TestBed.inject(TestPersonCodingService), 'getCodingProgressOverview').mockReturnValue(response);
     setCompletePlanningState();
     setCodingProgress(10, 1);
-    component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf('execution'));
-    internals.appService.selectedWorkspaceId = 5;
-    internals.loadCodingProgressOverview();
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
+    component.goToManualTab('execution');
     fixture.changeDetectorRef.markForCheck();
     fixture.autoDetectChanges();
     await fixture.whenStable();
@@ -4364,22 +4358,16 @@ describe('CodingManagementManualComponent', () => {
   });
   it.each(['older-first', 'newer-first', 'old-error-last'] as const)(
     'keeps the latest coding progress with response order %s', async order => {
-      const internals = component as unknown as {
-        appService: { selectedWorkspaceId: number };
-        testPersonCodingService: { getCodingProgressOverview: (id: number) => Observable<CodingProgressOverview | null> };
-        loadCodingProgressOverview: () => void;
-      };
       const older = new Subject<CodingProgressOverview | null>();
       const newer = new Subject<CodingProgressOverview | null>();
-      jest.spyOn(internals.testPersonCodingService, 'getCodingProgressOverview')
+      jest.spyOn(TestBed.inject(TestPersonCodingService), 'getCodingProgressOverview')
         .mockReturnValueOnce(older).mockReturnValueOnce(newer);
       setCompletePlanningState();
       setCodingProgress(10, 1);
       const initial = component.codingProgressOverview()!;
-      component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf('execution'));
-      internals.appService.selectedWorkspaceId = 5;
-      internals.loadCodingProgressOverview();
-      internals.loadCodingProgressOverview();
+      jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
+      component.goToManualTab('execution');
+      component.refreshManualCodingPlanning();
       fixture.changeDetectorRef.markForCheck();
       fixture.autoDetectChanges();
       await fixture.whenStable();
@@ -4403,21 +4391,15 @@ describe('CodingManagementManualComponent', () => {
     });
 
   it.each(['empty', 'error'] as const)('clears delayed %s progress and renders a retry', async outcome => {
-    const internals = component as unknown as {
-      appService: { selectedWorkspaceId: number };
-      testPersonCodingService: { getCodingProgressOverview: (id: number) => Observable<CodingProgressOverview | null> };
-      loadCodingProgressOverview: () => void;
-    };
     const first = new Subject<CodingProgressOverview | null>();
     const retry = new Subject<CodingProgressOverview | null>();
-    jest.spyOn(internals.testPersonCodingService, 'getCodingProgressOverview')
+    jest.spyOn(TestBed.inject(TestPersonCodingService), 'getCodingProgressOverview')
       .mockReturnValueOnce(first).mockReturnValueOnce(retry);
     setCompletePlanningState();
     setCodingProgress(10, 1);
     const initial = component.codingProgressOverview()!;
-    component.selectedManualTabIndex.set(component.manualCodingTabs.indexOf('execution'));
-    internals.appService.selectedWorkspaceId = 5;
-    internals.loadCodingProgressOverview();
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
+    component.goToManualTab('execution');
     fixture.changeDetectorRef.markForCheck();
     fixture.autoDetectChanges();
     await fixture.whenStable();
@@ -4426,7 +4408,7 @@ describe('CodingManagementManualComponent', () => {
     await fixture.whenStable();
     expect(fixture.nativeElement.querySelector('.coding-progress-section')).toBeNull();
     expect(component.isLoadingCodingProgress()).toBe(false);
-    internals.loadCodingProgressOverview();
+    component.refreshManualCodingPlanning();
     retry.next({ ...initial, completedCases: 7, completionPercentage: 70 });
     retry.complete();
     await fixture.whenStable();
@@ -4434,21 +4416,15 @@ describe('CodingManagementManualComponent', () => {
   });
 
   it.each(['workspace', 'destroy'] as const)('ignores progress after %s changes', async change => {
-    const internals = component as unknown as {
-      appService: { selectedWorkspaceId: number };
-      testPersonCodingService: { getCodingProgressOverview: (id: number) => Observable<CodingProgressOverview | null> };
-      loadCodingProgressOverview: () => void;
-      focusManualFreshnessTargetIfReady: () => void;
-    };
+    const focus = jest.spyOn(component as unknown as { focusManualFreshnessTargetIfReady(): void }, 'focusManualFreshnessTargetIfReady');
     const response = new Subject<CodingProgressOverview | null>();
-    jest.spyOn(internals.testPersonCodingService, 'getCodingProgressOverview').mockReturnValue(response);
-    const focus = jest.spyOn(internals, 'focusManualFreshnessTargetIfReady');
+    jest.spyOn(TestBed.inject(TestPersonCodingService), 'getCodingProgressOverview').mockReturnValue(response);
     setCompletePlanningState();
     setCodingProgress(10, 1);
     const initial = component.codingProgressOverview()!;
-    internals.appService.selectedWorkspaceId = 5;
-    internals.loadCodingProgressOverview();
-    if (change === 'workspace') internals.appService.selectedWorkspaceId = 6;
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
+    component.goToManualTab('execution');
+    if (change === 'workspace') TestBed.inject(AppService).selectedWorkspaceId = 6;
     else fixture.destroy();
     focus.mockClear();
     response.next({ ...initial, completedCases: 7, completionPercentage: 70 });

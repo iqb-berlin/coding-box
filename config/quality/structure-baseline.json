@@ -363,7 +363,7 @@
         "class CodingCoderExportService#1/method exportCodingResultsByCoder#1": {
           "complexity": 75,
           "max-depth": 6,
-          "max-lines-per-function": 348
+          "max-lines-per-function": 337
         }
       }
     },
@@ -372,7 +372,7 @@
       "functions": {
         "class CodingCompactExportService#1/method generateCodingResultsByVariableCompactCsv#1": {
           "complexity": 35,
-          "max-lines-per-function": 197
+          "max-lines-per-function": 185
         }
       }
     },
@@ -584,52 +584,9 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-results-export.service.ts": {
-      "file": {
-        "max-lines": 1787
-      },
-      "functions": {
-        "class CodingResultsExportService#1/method exportAggregatedNewColumnPerCoder#1": {
-          "complexity": 98,
-          "max-lines-per-function": 247
-        },
-        "class CodingResultsExportService#1/method exportAggregatedNewRowPerVariable#1": {
-          "complexity": 106,
-          "max-depth": 5,
-          "max-lines-per-function": 256
-        },
-        "class CodingResultsExportService#1/method exportCodingResultsAggregated#1": {
-          "complexity": 109,
-          "max-depth": 5,
-          "max-lines-per-function": 248
-        },
-        "class CodingResultsExportService#1/method exportCodingResultsByCoder#1": {
-          "complexity": 69,
-          "max-depth": 7,
-          "max-lines-per-function": 199
-        },
-        "class CodingResultsExportService#1/method exportCodingResultsByVariable#1": {
-          "complexity": 102,
-          "max-depth": 7,
-          "max-lines-per-function": 259
-        },
-        "class CodingResultsExportService#1/method exportCodingResultsDetailed#1": {
-          "complexity": 77,
-          "max-depth": 6,
-          "max-lines-per-function": 174
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-results.service.ts": {
-      "file": {
-        "max-lines": 899
-      },
+      "file": {},
       "functions": {
-        "class CodingResultsService#1/method applyCodingResultsInPool#1": {
-          "complexity": 53,
-          "max-depth": 8,
-          "max-lines-per-function": 473
-        },
         "class CodingResultsService#1/method applyEmptyResponseCodingLocked#1": {
           "max-lines-per-function": 118
         }
@@ -659,7 +616,7 @@
         "class CodingTimingReportExportService#1/method exportCodingTimesReport#1": {
           "complexity": 56,
           "max-depth": 5,
-          "max-lines-per-function": 233
+          "max-lines-per-function": 226
         }
       }
     },
@@ -689,7 +646,7 @@
         "class CodingVariableExportService#1/method exportCodingResultsByVariable#1": {
           "complexity": 82,
           "max-depth": 6,
-          "max-lines-per-function": 319
+          "max-lines-per-function": 306
         }
       }
     },
@@ -712,7 +669,7 @@
     },
     "apps/backend/src/app/database/services/coding/double-coding-review-decision.service.ts": {
       "file": {
-        "max-lines": 1231
+        "max-lines": 1228
       },
       "functions": {
         "class DoubleCodingReviewDecisionService#1/method applyDoubleCodedResolutions#1": {
@@ -728,16 +685,12 @@
     },
     "apps/backend/src/app/database/services/coding/double-coding-review-query.service.ts": {
       "file": {
-        "max-lines": 1502
+        "max-lines": 1432
       },
       "functions": {
         "class DoubleCodingReviewQueryService#1/method getCodedVariablesForKappa#1": {
           "complexity": 31,
           "max-lines-per-function": 233
-        },
-        "class DoubleCodingReviewQueryService#1/method getDoubleCodedReviewData#1": {
-          "complexity": 102,
-          "max-lines-per-function": 433
         },
         "class DoubleCodingReviewQueryService#1/method getWorkspaceCohensKappaSummary#1": {
           "complexity": 39,
@@ -772,7 +725,7 @@
           "max-lines-per-function": 110
         },
         "class ItemDatasetCellResolver#1/method resolveInitialCell#1": {
-          "complexity": 26
+          "complexity": 25
         }
       }
     },
@@ -1131,23 +1084,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/workspace/workspace-file-metadata.service.ts": {
-      "file": {
-        "max-lines": 1266
-      },
-      "functions": {
-        "class WorkspaceFileMetadataService#1/method getUnitVariableDetails#1": {
-          "complexity": 96,
-          "max-depth": 8,
-          "max-lines-per-function": 397
-        },
-        "class WorkspaceFileMetadataService#1/method refreshUnitVariableCacheInternal#1": {
-          "complexity": 94,
-          "max-depth": 9,
-          "max-lines-per-function": 407
-        }
-      }
-    },
     "apps/backend/src/app/http/request-validation.ts": {
       "file": {},
       "functions": {
@@ -1162,23 +1098,6 @@
         "class AutocoderRunService#1/method run#1": {
           "complexity": 23,
           "max-lines-per-function": 167
-        }
-      }
-    },
-    "apps/backend/src/app/job-queue/job-queue.service.ts": {
-      "file": {
-        "max-lines": 843
-      },
-      "functions": {}
-    },
-    "apps/backend/src/app/job-queue/processors/export-job.processor.ts": {
-      "file": {
-        "max-lines": 823
-      },
-      "functions": {
-        "class ExportJobProcessor#1/method processWorkspaceJob#1": {
-          "complexity": 102,
-          "max-lines-per-function": 492
         }
       }
     },
@@ -1273,7 +1192,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-jobs/coding-job-result-dialog/coding-job-result-dialog.component.ts": {
       "file": {
-        "max-lines": 827
+        "max-lines": 824
       },
       "functions": {}
     },
@@ -1296,7 +1215,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management-manual/coding-management-manual.component.ts": {
       "file": {
-        "max-lines": 1238
+        "max-lines": 1166
       },
       "functions": {}
     },
@@ -1321,14 +1240,11 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1397
+        "max-lines": 1324
       },
       "functions": {
         "class CodingManagementComponent#1/method fetchResponsesByStatus#1/function next#1/anonymous:9e93dd2ca83edb03#1": {
           "complexity": 28
-        },
-        "class CodingManagementComponent#1/method ngOnInit#1": {
-          "max-lines-per-function": 154
         }
       }
     },
@@ -1346,13 +1262,9 @@
     },
     "apps/frontend/src/app/coding/services/coding-job-backend.service.ts": {
       "file": {
-        "max-lines": 1242
+        "max-lines": 1161
       },
-      "functions": {
-        "class CodingJobBackendService#1/method mapApiCodingJob#1": {
-          "complexity": 48
-        }
-      }
+      "functions": {}
     },
     "apps/frontend/src/app/coding/services/coding-management.service.ts": {
       "file": {
@@ -1437,18 +1349,11 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-center-import/test-center-import.component.ts": {
       "file": {
-        "max-lines": 956
+        "max-lines": 928
       },
       "functions": {
         "class TestCenterImportComponent#1/method continueTestResultsImport#1": {
           "complexity": 22
-        },
-        "class TestCenterImportComponent#1/method performImport#1": {
-          "max-lines-per-function": 163
-        },
-        "class TestCenterImportComponent#1/method performImport#1/function next#1": {
-          "complexity": 27,
-          "max-lines-per-function": 107
         }
       }
     },
@@ -1470,14 +1375,6 @@
       "functions": {
         "class TestResultsSearchComponent#1/method createTableFilters#1": {
           "complexity": 26
-        }
-      }
-    },
-    "apps/frontend/src/app/ws-admin/components/test-results/test-results-import.facade.ts": {
-      "file": {},
-      "functions": {
-        "class TestResultsImportFacade#1/method testCenterImport#1": {
-          "max-lines-per-function": 200
         }
       }
     },
