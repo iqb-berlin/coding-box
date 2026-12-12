@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   catchError, Observable, of, Subject, tap
 } from 'rxjs';
+import { TestResultPreferences } from './test-result-preferences';
 import { SERVER_URL } from '../../../injection-tokens';
 import { TestResultCacheService } from './test-result-cache.service';
 import { ValidationTaskStateService } from '../validation/validation-task-state.service';
@@ -14,6 +15,12 @@ import {
   TestResultsResponseCleanupRequestDto
 } from '../../../../../../../api-dto/test-results/test-results-deletion.dto';
 import type { QuickSearchResult, QuickSearchResultKind } from './quick-search-result';
+import type { FlatTestResultResponseRow, LogAnomalyDashboardSummary, LogAnomalyDetailsResponse } from './test-result-log.types';
+
+export type {
+  FlatTestResultResponseRow, LogAnomalyDashboardSummary, LogAnomalyDetailRow, LogAnomalyDetailsResponse,
+  LogAnomalySeverity, LogAnomalySummary
+} from './test-result-log.types';
 
 export interface TestResultsResponse {
   data: TestResultItem[];
@@ -31,60 +38,6 @@ export interface TestResultItem {
 
 export interface PersonTestResult {
   [key: string]: unknown;
-}
-
-export interface FlatTestResultResponseRow {
-  bookletId: number;
-  responseId: number;
-  unitId: number;
-  personId: number;
-  code: string;
-  group: string;
-  login: string;
-  booklet: string;
-  unit: string;
-  response: string;
-  responseStatus: string;
-  responseValue: string;
-  tags: string[];
-  logAnomalies?: LogAnomalySummary[];
-}
-
-export type LogAnomalySeverity = 'critical' | 'warning' | 'info';
-
-export interface LogAnomalySummary {
-  code: string;
-  severity: LogAnomalySeverity;
-  label: string;
-  evidence: string;
-  count: number;
-}
-
-export interface LogAnomalyDashboardSummary {
-  totalBooklets: number;
-  affectedBooklets: number;
-  criticalBooklets: number;
-  warningBooklets: number;
-  infoBooklets: number;
-  totalAnomalyRules: number;
-  totalAnomalyEvents: number;
-  byCode: Record<string, number>;
-}
-
-export interface LogAnomalyDetailRow {
-  bookletId: number;
-  booklet: string;
-  personId: number;
-  code: string;
-  group: string;
-  login: string;
-  maxSeverity: LogAnomalySeverity;
-  anomalies: LogAnomalySummary[];
-}
-
-export interface LogAnomalyDetailsResponse {
-  total: number;
-  data: LogAnomalyDetailRow[];
 }
 
 export interface FlatResponseFilterRequest {
@@ -191,6 +144,7 @@ export type { QuickSearchResult, QuickSearchResultItem, QuickSearchResultKind } 
   providedIn: 'root'
 })
 export class TestResultService {
+  private readonly preferences = inject(TestResultPreferences);
   readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
   private cacheService = inject(TestResultCacheService);
@@ -245,6 +199,14 @@ export class TestResultService {
       .pipe(catchError(() => of(null)));
   }
 
+  private logAnomalyParams(options: Record<string, string | undefined>): HttpParams {
+    let params = new HttpParams({ fromObject: this.preferences.logThresholds });
+    Object.entries(options).forEach(([key, value]) => {
+      if (value?.trim()) params = params.set(key, value.trim());
+    });
+    return params;
+  }
+
   getLogAnomalySummary(
     workspaceId: number,
     options: {
@@ -254,18 +216,7 @@ export class TestResultService {
       repeatedStartThreshold?: string;
     } = {}
   ): Observable<LogAnomalyDashboardSummary> {
-    let params = new HttpParams();
-    const addIf = (key: string, value?: string) => {
-      const v = (value || '').trim();
-      if (v) {
-        params = params.set(key, v);
-      }
-    };
-
-    addIf('longLoadingThresholdMs', options.longLoadingThresholdMs);
-    addIf('focusLostThresholdMs', options.focusLostThresholdMs);
-    addIf('sessionSpanThresholdMs', options.sessionSpanThresholdMs);
-    addIf('repeatedStartThreshold', options.repeatedStartThreshold);
+    const params = this.logAnomalyParams(options);
 
     return this.http
       .get<LogAnomalyDashboardSummary>(
@@ -284,19 +235,7 @@ export class TestResultService {
       limit?: string;
     } = {}
   ): Observable<LogAnomalyDetailsResponse> {
-    let params = new HttpParams();
-    const addIf = (key: string, value?: string) => {
-      const v = (value || '').trim();
-      if (v) {
-        params = params.set(key, v);
-      }
-    };
-
-    addIf('longLoadingThresholdMs', options.longLoadingThresholdMs);
-    addIf('focusLostThresholdMs', options.focusLostThresholdMs);
-    addIf('sessionSpanThresholdMs', options.sessionSpanThresholdMs);
-    addIf('repeatedStartThreshold', options.repeatedStartThreshold);
-    addIf('limit', options.limit);
+    const params = this.logAnomalyParams(options);
 
     return this.http
       .get<LogAnomalyDetailsResponse>(

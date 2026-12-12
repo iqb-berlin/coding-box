@@ -33,6 +33,12 @@ import { TestResultsFlatTableActionsFacade } from './test-results-flat-table-act
 
 export { FlatResponseFilters } from './test-results-flat-table.models';
 
+const navigationFilters = [
+  ['unitProgressComplete', 'Vollständig'],
+  ['missingNavigation', 'Unvollständig'],
+  ['noLogs', 'no_logs']
+] as const;
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-flat-table',
@@ -135,6 +141,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
 
   readonly enableRegexSearch = input(false);
 
+  readonly settingsChanged = output<void>();
   readonly responseDeleted = output<void>();
   private readonly flatSearchSubject = new Subject<void>();
 
@@ -146,7 +153,10 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       if (!this.hasInvalidRegexFilters()) this.fetchFlatResponses(0, this.flatPageSize());
     });
     this.data.errors$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(error => this.showFlatResponseLoadError(error));
-    this.settings.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.onFlatFilterChanged());
+    this.settings.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.onFlatFilterChanged();
+      this.settingsChanged.emit();
+    });
     this.actions.deleted$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.data.invalidateCaches();
       this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
@@ -238,31 +248,14 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   }
 
   private syncMediaFiltersFromFlatFilters(): void {
-    const next: FlatTableMediaFilter[] = [];
-    if (this.flatFilters().geogebra) {
-      next.push('geogebra');
-    }
-    if (this.flatFilters().audioLow) {
-      next.push('audioLow');
-    }
-    if (this.flatFilters().nonEmptyResponse) {
-      next.push('nonEmptyResponse');
-    }
-    if (this.flatFilters().sessionFilter) {
-      next.push('sessionFilter');
-    }
-    if (this.flatFilters().shortProcessing) {
-      next.push('shortProcessing');
-    }
-    if (this.flatFilters().longLoading) {
-      next.push('longLoading');
-    }
+    const switches = ['geogebra', 'audioLow', 'nonEmptyResponse', 'sessionFilter', 'unknownDuration', 'shortProcessing', 'longLoading'] as const;
+    const next: FlatTableMediaFilter[] = switches.filter(key => this.flatFilters()[key]);
     if (this.processingDurationEnabled()) {
       next.push('processingDuration');
     }
-    if (this.unitProgressFilters().includes('Vollständig')) {
-      next.push('unitProgressComplete');
-    }
+    navigationFilters.forEach(([filter, value]) => {
+      if (this.unitProgressFilters().includes(value)) next.push(filter);
+    });
     const selectedAnomalyGroups = new Set(
       String(this.flatFilters().logAnomalies || '')
         .split(',')
@@ -313,18 +306,12 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
     this.flatFilters.update(value => ({ ...value, audioLow: selected.has('audioLow') }));
     this.flatFilters.update(value => ({ ...value, nonEmptyResponse: selected.has('nonEmptyResponse') }));
     this.flatFilters.update(value => ({ ...value, sessionFilter: selected.has('sessionFilter') }));
-    this.flatFilters.update(value => ({ ...value, shortProcessing: selected.has('shortProcessing') }));
+    this.flatFilters.update(value => ({ ...value, shortProcessing: selected.has('shortProcessing'), unknownDuration: selected.has('unknownDuration') }));
     this.flatFilters.update(value => ({ ...value, longLoading: selected.has('longLoading') }));
 
     this.processingDurationEnabled.set(selected.has('processingDuration'));
 
-    if (selected.has('unitProgressComplete')) {
-      if (!this.unitProgressFilters().includes('Vollständig')) {
-        this.unitProgressFilters.set(['Vollständig']);
-      }
-    } else {
-      this.unitProgressFilters.set(this.unitProgressFilters().filter(f => f !== 'Vollständig'));
-    }
+    this.unitProgressFilters.set(navigationFilters.filter(([filter]) => selected.has(filter)).map(([, value]) => value));
 
     const anomalyGroups: string[] = [];
     if (selected.has('logAny')) {
@@ -482,10 +469,9 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   protected clearFlatFilters(): void {
     this.backendInvalidRegexFields.clear();
     this.flatFilters.set(this.createDefaultFlatFilters());
-    this.syncMediaFiltersFromFlatFilters();
-
     this.processingDurationEnabled.set(false);
     this.unitProgressFilters.set([]);
+    this.syncMediaFiltersFromFlatFilters();
 
     this.flatPageIndex.set(0);
     this.fetchFlatResponses(0, this.flatPageSize());
@@ -569,7 +555,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       focusLostThresholdMs: String(this.focusLostThresholdMs()),
       sessionSpanThresholdMs: String(this.sessionSpanThresholdMs()),
       repeatedStartThreshold: String(this.repeatedStartThreshold()),
-      processingDurations: '',
+      processingDurations: this.flatFilters().unknownDuration ? 'Unbekannt' : '',
       processingDurationMin: this.processingDurationEnabled() ?
         String(this.processingDurationMin()) :
         '',
@@ -662,14 +648,20 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       case 'info':
         return this.translateService.instant('common.info');
       default:
-        return this.translateService.instant('test-results-table.severity-none');
+        return this.getLogCoverageLabel(row);
     }
+  }
+
+  private getLogCoverageLabel(row: FlatResponseRow): string {
+    if (row.hasImportedLogs === false) return this.translateService.instant('test-results-table.no-logs');
+    if (row.hasImportedLogs === true) return this.translateService.instant('test-results-table.severity-none');
+    return this.translateService.instant('test-results-table.coverage-unknown');
   }
 
   protected getLogAnomalyTooltip(row: FlatResponseRow): string {
     const anomalies = row.logAnomalies || [];
     if (anomalies.length === 0) {
-      return this.translateService.instant('test-results-table.no-anomalies');
+      return this.getLogCoverageLabel(row);
     }
     return anomalies
       .map(anomaly => {

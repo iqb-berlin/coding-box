@@ -1419,12 +1419,6 @@
         }
       }
     },
-    "apps/frontend/src/app/shared/services/test-result/test-result.service.ts": {
-      "file": {
-        "max-lines": 815
-      },
-      "functions": {}
-    },
     "apps/frontend/src/app/ws-admin/components/export/export.component.ts": {
       "file": {},
       "functions": {
@@ -1482,32 +1476,17 @@
         }
       }
     },
-    "apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table.component.ts": {
-      "file": {},
-      "functions": {
-        "class TestResultsFlatTableComponent#1/method syncMediaFiltersFromFlatFilters#1": {
-          "complexity": 21
-        }
-      }
-    },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results-import.facade.ts": {
       "file": {},
       "functions": {
         "class TestResultsImportFacade#1/method testCenterImport#1": {
-          "max-lines-per-function": 278
-        },
-        "class TestResultsImportFacade#1/method testCenterImport#1/anonymous:58ef6a101d5649a5#1": {
-          "max-lines-per-function": 164
-        },
-        "class TestResultsImportFacade#1/method testCenterImport#1/anonymous:58ef6a101d5649a5#1/anonymous:287c1341b49ea3fc#1": {
-          "complexity": 25,
-          "max-lines-per-function": 138
+          "max-lines-per-function": 200
         }
       }
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1224
+        "max-lines": 1223
       },
       "functions": {}
     },
@@ -1523,7 +1502,7 @@
     },
     "apps/frontend/src/app/ws-admin/services/test-results-upload-state.service.ts": {
       "file": {
-        "max-lines": 891
+        "max-lines": 890
       },
       "functions": {}
     }
