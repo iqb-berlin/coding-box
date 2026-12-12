@@ -40,6 +40,8 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
   let statistics: Record<typeof statisticLoaders[number] | 'loadCodingFreshness' | 'cancelFreshness', jest.Mock>;
   let invalidate: jest.Mock;
   let reloadJobs: jest.Mock;
+  let refreshJobLists: jest.Mock;
+  let loadAnalysis: jest.Mock;
   let refreshDefinitions: jest.Mock;
   let loadExportDefinitions: jest.Mock;
   let planning: { resetPlanningDataBundleState: jest.Mock; markPlanningDataAvailable: jest.Mock };
@@ -55,6 +57,8 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
       .map(name => [name, jest.fn()])) as typeof statistics;
     invalidate = jest.fn();
     reloadJobs = jest.fn();
+    refreshJobLists = jest.fn();
+    loadAnalysis = jest.fn();
     refreshDefinitions = jest.fn();
     loadExportDefinitions = jest.fn();
     planning = { resetPlanningDataBundleState: jest.fn(), markPlanningDataAvailable: jest.fn() };
@@ -66,17 +70,19 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
         { provide: TestPersonCodingService, useValue: { invalidateCodingStatusCache: invalidate } },
         { provide: ManualCodingStatisticsFacade, useValue: statistics },
         { provide: ManualCodingPlanningFacade, useValue: planning },
-        { provide: ManualCodingJobsRefreshFacade, useValue: { reload: reloadJobs } },
+        { provide: ManualCodingJobsRefreshFacade, useValue: { reload: reloadJobs, refreshAfterDataChange: refreshJobLists } },
         { provide: ManualCodingExportScopeFacade, useValue: { loadJobDefinitionsForExport: loadExportDefinitions } }
       ]
     });
     fixture = TestBed.createComponent(RefreshHost);
     refresh = fixture.componentInstance.refresh;
-    loadTab = jest.fn(() => fixture.componentInstance.loads.update(value => value + 1));
+    loadTab = jest.fn<void, [ManualCodingTab, ManualCodingTabLoadOptions]>(
+      () => fixture.componentInstance.loads.update(value => value + 1)
+    );
     refresh.connect({
       activeTab: () => tab,
-      hasLoadedRefreshSetting: () => settingLoaded,
-      autoRefreshEnabled: () => autoRefresh,
+      autoRefreshSetting: () => (settingLoaded ? autoRefresh : null),
+      loadAnalysis,
       loadTabData: loadTab,
       jobDefinitions: () => ({ refresh: refreshDefinitions })
     });
@@ -351,6 +357,57 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
     expect(statistics.loadCodingFreshness).not.toHaveBeenCalled();
   });
 
+  it('resumes only the last navigated tab and skips obsolete status work', () => {
+    startJob();
+    expect(refresh.deferTabStatusChecks('execution')).toBe(true);
+    tab = 'training';
+    endJob();
+    expect(loadTab).not.toHaveBeenCalled();
+    startJob();
+    refresh.deferTabStatusChecks('execution');
+    tab = 'completion';
+    refresh.deferTabStatusChecks(tab);
+    endJob();
+    expect(loadTab.mock.calls).toEqual([['completion', { reloadCodingJobs: false }]]);
+    expect(statistics.loadCodingFreshness).not.toHaveBeenCalled();
+    expect(refresh.deferTabStatusChecks(tab)).toBe(false);
+  });
+
+  it('merges navigation with an explicit refresh without losing its priority', () => {
+    startJob();
+    tab = 'completion';
+    refresh.refreshManually();
+    tab = 'execution';
+    refresh.deferTabStatusChecks(tab);
+    focus();
+    endJob();
+    expect(loadTab.mock.calls).toEqual([['execution', { reloadCodingJobs: false, forceRefresh: true }]]);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(statistics.loadCodingFreshness.mock.calls).toEqual([[true]]);
+  });
+
+  it('preserves cache policy across a guard and invalidates only once on manual refresh', () => {
+    startJob();
+    refresh.loadCodingFreshness({ force: true, invalidateCache: false });
+    refresh.loadCodingFreshness();
+    endJob();
+    expect(statistics.loadCodingFreshness).toHaveBeenCalledWith(true);
+    expect(invalidate).not.toHaveBeenCalled();
+    refresh.refreshManually();
+    expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it('refreshes visible data and job definitions once after auto coding', () => {
+    refresh.afterAutoCoding();
+    expect(planning.resetPlanningDataBundleState).toHaveBeenCalledTimes(1);
+    statisticLoaders.forEach(name => expect(statistics[name]).toHaveBeenCalledTimes(1));
+    expect(statistics.loadCodingFreshness).toHaveBeenCalledTimes(1);
+    expect(loadAnalysis).toHaveBeenCalledTimes(1);
+    expect(refreshJobLists).toHaveBeenCalledWith('rendered');
+    expect(loadExportDefinitions).toHaveBeenCalledTimes(1);
+    expect(refreshDefinitions).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps focus throttling local to the current workspace', () => {
     focus();
     workspace(6);
@@ -378,8 +435,8 @@ describe('ManualCodingRefreshWorkflowFacade', () => {
     const otherLoad = jest.fn();
     other.componentInstance.refresh.connect({
       activeTab: () => 'completion',
-      hasLoadedRefreshSetting: () => true,
-      autoRefreshEnabled: () => true,
+      autoRefreshSetting: () => true,
+      loadAnalysis,
       loadTabData: otherLoad,
       jobDefinitions: () => undefined
     });

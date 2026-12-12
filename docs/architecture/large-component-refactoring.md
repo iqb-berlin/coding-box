@@ -265,7 +265,7 @@ weiterhin auf ihre dort genannten Commits.
 | `TestCenterImport` | `test-center-import-results`: Gruppendeltas gegenüber Workspace-Gesamtzahlen und Fehlerdetails | Anmeldung, Importsteuerung, Wiederaufnahme und Polling |
 | `TestFiles` | `FileValidationProgressFacade`: Fortschritt, lokalisierte Schritte, ersetzbares kontextgebundenes Polling | Upload, Dateiliste, Validierungsstart und Ergebnisdialog |
 | `TestResults` | `booklet-result-status`: Bearbeitungszeit, besuchte Aufgaben, Kurzzeit- und Antwortstatus | Personen-/Detailtabelle und bestehende Import-/Export-Fassaden |
-| `VariableAnalysisDialog` (Workspace-Administration) | `variable-analysis-projection`: Fallzahlen, Status und Schema-/Beobachtungszeilen | Filter, Paging, Ergebnisabruf und Export |
+| `VariableAnalysisDialog` (Workspace-Administration) | `variable-analysis-projection` für lokale Rohantworten und übersetzte Statustexte. `api-dto/coding/variable-analysis-rows` und `variable-analysis-sort` für gemeinsame Tabellenregeln | Seitenauswahl, Ergebnisabruf und Export |
 
 Die reine Fach-/Projektionslogik erhält explizite Werte und bei Bedarf eine
 Übersetzungsfunktion. Sie greift nicht auf Elternkomponenten oder globale
@@ -559,6 +559,21 @@ Push abgebrochen und liefert keine vollständige Freigabe. Der anschließende
 lokale Gesamtlauf bestand 160/160 E2E-Fälle in 29 Specs ohne Retries,
 übersprungene Fälle oder Renderer-Absturz (6:50 Minuten).
 
+## Gemeinsame Tabelle der Antwortwertanalyse
+
+Der HTTP-Client und der Controller verwenden die Ergebnistypen aus
+`api-dto/coding/variable-analysis-result.dto.ts`. Die lokale Vorschau kennt
+zusätzlich Statusnamen. Vor dem Begrenzen der Vorschau werden die Summen über
+alle Antworten berechnet. Beim Aufbau einer Zeile haben mitgelieferte Summen
+Vorrang. Reine Schemazeilen zählen nicht als beobachtete Werte.
+
+Die Sortierfelder stehen in `VARIABLE_ANALYSIS_SORT_FIELDS`. Die API-Dokumentation
+und beide Sortierwege verwenden diese Liste. Die lokale Tabelle, die vollständige
+Serverseite und die seitenweise Auswahl aus zwischengespeicherten Blöcken
+verwenden denselben Vergleich. Fehlende Werte stehen in beiden Richtungen zuletzt.
+Bei Gleichstand greift eine aufsteigende Reihenfolge bis hin zu Antwortposition und
+Label. Die Tests im Dialog und im Backend prüfen dieselben Grenzfälle.
+
 ## Paket 2: Aktualisierungsablauf der manuellen Kodierung
 
 Aufbauend auf Paket 1, PR #1121 bei `82df61c97cc047f0ae9b8d1ef5fb0ef8caa0f741`,
@@ -570,8 +585,19 @@ zusammengefasst; ein Force-Flag bleibt dabei erhalten. Beim Freigeben des Guards
 wird wie bisher der dann aktive Tab geladen, statt alle Statistiken pauschal
 nachzuladen. Auf Planung löst Fokus weiterhin keine Abfragen aus.
 
-Die Seite behält Tabnavigation, Berechtigungen, Anzeige, Dialoge,
-Refresh-Einstellung und tabbezogene Ladepolitik. Die Fassade erhält schmale
+Der `ManualCodingTabLoader` merkt sich das letzte Ziel während des Einstellungsabrufs.
+Der `ManualCodingViewState` unterscheidet zwischen gerenderten Tabs und Tabs,
+deren Inhalte bereits eingeblendet wurden. Die Fassade unterscheidet
+zwischen einer angeforderten Aktualisierung und dem Nachladen beim Tabwechsel.
+Erstere folgt dem aktiven Tab. Aufgeschobene Statusabfragen eines Tabwechsels
+entfallen, wenn dieser Tab beim Ende des letzten Hintergrundauftrags nicht mehr
+sichtbar ist. Auftragslisten bleiben währenddessen zugänglich. Beim Wechsel des
+Arbeitsbereichs verfallen vorgemerkte Aktualisierungen. Bereits geöffnete
+Auftragslisten bleiben sichtbar. Die Jobkomponente schließt alte Dialoge und
+lädt die Daten des neuen Arbeitsbereichs.
+
+Die Seite behält Tabnavigation, Berechtigungen, Anzeige, Dialoge und
+Refresh-Einstellung. Die Fassade erhält schmale
 Abfragen für aktuellen Tab, Ladeeinstellung und Definitionsansicht sowie den
 bestehenden Tab-Ladebefehl. Sie injiziert keine Elternkomponente. Statistik-,
 Planungs-, Export- und Joblistenfassaden behalten ihre Datenabfragen,

@@ -1,9 +1,13 @@
+import { getQueueToken } from '@nestjs/bullmq';
 import { ConflictException } from '@nestjs/common';
-import { ExportJobCancellation } from './export-job-cancellation';
-import { DataExportQueueService } from './data-export-queue.service';
+import { Test, TestingModule } from '@nestjs/testing';
+import { getRepositoryToken } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import { jobQueueClientProviders } from './job-queue-client.module';
+import { JOB_QUEUE_NAMES } from './job-queue.config';
 import { JobQueueService } from './job-queue.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
-import { WorkspaceJobService, workspaceJobQueuesProvider } from './workspace-job.service';
+import { WorkspaceJobService } from './workspace-job.service';
 
 const createJob = (
   data: Record<string, unknown> | null = { workspaceId: 1, taskId: 7 },
@@ -37,54 +41,52 @@ const createQueue = (job = createJob()) => ({
 });
 
 describe('JobQueueService and workspace queue access', () => {
-  let queues: ReturnType<typeof createQueue>[];
+  let moduleRef: TestingModule;
   let validationTaskRepository: { find: jest.Mock };
   let service: JobQueueService;
   let workspaceJobs: WorkspaceJobService;
 
-  beforeEach(() => {
-    queues = Array.from({ length: 14 }, () => createQueue());
+  function queue(name: typeof JOB_QUEUE_NAMES[number]): ReturnType<typeof createQueue> {
+    return moduleRef.get(getQueueToken(name));
+  }
+
+  function clearListedJobs(): void {
+    JOB_QUEUE_NAMES.forEach(name => queue(name).getJobs.mockResolvedValue([]));
+  }
+
+  beforeEach(async () => {
     validationTaskRepository = {
       find: jest.fn().mockResolvedValue([{ id: 7, workspace_id: 1 }])
     };
-    const providerQueues = [...queues.slice(0, 7), queues[13], ...queues.slice(7, 13)];
-    const exportCancellation = new ExportJobCancellation();
-    workspaceJobs = new WorkspaceJobService(
-      workspaceJobQueuesProvider.useFactory(...providerQueues as never[]),
-      validationTaskRepository as never,
-      exportCancellation
-    );
-    service = new JobQueueService(
-      queues[0] as never,
-      queues[1] as never,
-      new DataExportQueueService(queues[2] as never, workspaceJobs, exportCancellation),
-      queues[3] as never,
-      queues[4] as never,
-      queues[5] as never,
-      queues[6] as never,
-      queues[7] as never,
-      queues[8] as never,
-      queues[9] as never,
-      queues[10] as never,
-      queues[12] as never,
-      queues[13] as never,
-      { transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] })) } as never,
-      workspaceJobs
-    );
+    const database = {
+      transaction: jest.fn().mockImplementation(operation => operation({ query: async () => [{ locked: true }] }))
+    };
+    moduleRef = await Test.createTestingModule({
+      providers: [
+        ...jobQueueClientProviders,
+        ...JOB_QUEUE_NAMES.map(name => ({ provide: getQueueToken(name), useValue: createQueue() })),
+        { provide: getRepositoryToken(ValidationTask), useValue: validationTaskRepository },
+        { provide: DataSource, useValue: database }
+      ]
+    }).compile();
+    service = moduleRef.get(JobQueueService);
+    workspaceJobs = moduleRef.get(WorkspaceJobService);
   });
+
+  afterEach(() => moduleRef.close());
 
   it('bounds preview concurrency globally and reuses an in-flight request for the same scope', async () => {
     const data = { workspaceId: 1, scope: { version: 'v1' as const, unitFilters: ['DHB003'], variableFilters: [] } };
-    queues[13].getJobs.mockResolvedValue([]);
+    queue('coding-reset-preview').getJobs.mockResolvedValue([]);
     await service.addResetCodingPreviewJob(data);
-    expect(queues[13].setGlobalConcurrency).toHaveBeenCalledWith(1);
-    expect(queues[13].add).toHaveBeenCalledWith('coding-reset-preview', data, expect.objectContaining({ attempts: 1 }));
-    queues[13].add.mockClear();
-    queues[13].getJobs.mockResolvedValue([createJob(data)]);
+    expect(queue('coding-reset-preview').setGlobalConcurrency).toHaveBeenCalledWith(1);
+    expect(queue('coding-reset-preview').add).toHaveBeenCalledWith('coding-reset-preview', data, expect.objectContaining({ attempts: 1 }));
+    queue('coding-reset-preview').add.mockClear();
+    queue('coding-reset-preview').getJobs.mockResolvedValue([createJob(data)]);
     await expect(service.addResetCodingPreviewJob(data)).resolves.toHaveProperty('id', 'job-1');
-    expect(queues[13].add).not.toHaveBeenCalled();
+    expect(queue('coding-reset-preview').add).not.toHaveBeenCalled();
     const active = createJob(data, 'active');
-    queues[13].getJobs.mockResolvedValue([active]);
+    queue('coding-reset-preview').getJobs.mockResolvedValue([active]);
     await service.addResetCodingPreviewJob({ ...data, scope: { ...data.scope, unitFilters: ['other'] } });
     expect(active.updateData).toHaveBeenCalledWith({ ...data, superseded: true });
   });
@@ -102,55 +104,55 @@ describe('JobQueueService and workspace queue access', () => {
     const others = [
       { workspaceId: 8 }, { requestedByUserId: 'another-admin' }, { dialog: { id: 'other-tab', sequence: 1 } }
     ].map((change, i) => ({ ...createJob({ ...previous.data, ...change }), id: `other-${i}` }));
-    queues[13].getJobs.mockResolvedValue([...others, previous]);
-    queues[13].remove.mockResolvedValue(1);
+    queue('coding-reset-preview').getJobs.mockResolvedValue([...others, previous]);
+    queue('coding-reset-preview').remove.mockResolvedValue(1);
     await service.addResetCodingPreviewJob(data);
-    expect(queues[13].remove.mock.calls).toEqual([[previous.id]]);
+    expect(queue('coding-reset-preview').remove.mock.calls).toEqual([[previous.id]]);
     expect(previous.updateData).not.toHaveBeenCalled();
 
-    queues[13].getJobs.mockResolvedValue([createJob(data)]);
+    queue('coding-reset-preview').getJobs.mockResolvedValue([createJob(data)]);
     await expect(service.addResetCodingPreviewJob({ ...data, dialog: { id: 'tab', sequence: 1 } }))
       .rejects.toBeInstanceOf(ConflictException);
-    expect(queues[13].add).toHaveBeenCalledTimes(1);
+    expect(queue('coding-reset-preview').add).toHaveBeenCalledTimes(1);
   });
 
   it('snapshots jobs from every state and resolves legacy validation-task ownership before deletion', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
     const owned = createJob({ workspaceId: 1 });
     const foreign = createJob({ workspaceId: 2 });
     const validation = createJob({ taskId: 7 });
     const global = createJob({ scope: 'system' });
-    queues[2].getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [owned, foreign] : []));
-    queues[7].getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [validation] : []));
-    queues[11].getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [global] : []));
+    queue('data-export').getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [owned, foreign] : []));
+    queue('validation-task').getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [validation] : []));
+    queue('database-export').getJobs.mockImplementation(async (states, start) => (states[0] === 'completed' && start === 0 ? [global] : []));
     await expect(workspaceJobs.getJobsForWorkspaceDeletion([1])).resolves.toEqual([expect.objectContaining({ id: 'job-1', queueName: 'data-export' }), expect.objectContaining({ id: 'job-1', queueName: 'validation-task' })]);
-    expect(queues[2].getJobs.mock.calls.map(([states]) => states[0])).toEqual(expect.arrayContaining(['active', 'waiting-children', 'completed', 'failed']));
+    expect(queue('data-export').getJobs.mock.calls.map(([states]) => states[0])).toEqual(expect.arrayContaining(['active', 'waiting-children', 'completed', 'failed']));
     expect(owned.remove).not.toHaveBeenCalled();
   });
 
   it('pages large histories, batches validation ownership and retains only cleanup pointers', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
     const history = Array.from({ length: 60 }, (_, i) => ({
       ...createJob({ taskId: i + 1 }), id: `validation-${i + 1}`
     }));
-    queues[7].getJobs.mockImplementation(async (states, start: number, end: number) => (states[0] === 'completed' ? history.slice(start, end + 1) : []));
+    queue('validation-task').getJobs.mockImplementation(async (states, start: number, end: number) => (states[0] === 'completed' ? history.slice(start, end + 1) : []));
     validationTaskRepository.find.mockResolvedValue([1, 26, 51].map(id => ({ id, workspace_id: 1 })));
     const upload = createJob({ workspaceId: 1, file: { path: '/tmp/chunked-uploads/a.csv', buffer: Buffer.alloc(1024) } });
-    queues[4].getJobs.mockImplementation(async (states, start: number) => (states[0] === 'waiting' && start === 0 ? [upload] : []));
+    queue('test-results-upload').getJobs.mockImplementation(async (states, start: number) => (states[0] === 'waiting' && start === 0 ? [upload] : []));
     const result = await workspaceJobs.getJobsForWorkspaceDeletion([1]);
     expect(result).toHaveLength(4);
     expect(validationTaskRepository.find).toHaveBeenCalledTimes(3);
-    expect(queues[7].getJobs).toHaveBeenCalledWith(['completed'], 25, 49);
-    expect(queues[7].getJobs).toHaveBeenCalledWith(['completed'], 50, 74);
-    expect(queues[4].getJobs).toHaveBeenCalledWith(['waiting'], 0, 0);
+    expect(queue('validation-task').getJobs).toHaveBeenCalledWith(['completed'], 25, 49);
+    expect(queue('validation-task').getJobs).toHaveBeenCalledWith(['completed'], 50, 74);
+    expect(queue('test-results-upload').getJobs).toHaveBeenCalledWith(['waiting'], 0, 0);
     expect(result[0].data.file).toEqual({ path: '/tmp/chunked-uploads/a.csv' });
     expect(JSON.stringify(result)).not.toContain('buffer');
   });
 
   it('adds and retrieves queue jobs', async () => {
-    queues[0].getJobs.mockResolvedValue([]);
-    queues[6].getJobs.mockResolvedValue([]);
-    queues[4].getJobs.mockResolvedValue([]);
+    queue('test-person-coding').getJobs.mockResolvedValue([]);
+    queue('reset-coding-version').getJobs.mockResolvedValue([]);
+    queue('test-results-upload').getJobs.mockResolvedValue([]);
 
     await expect(service.addTestPersonCodingJob({
       workspaceId: 1,
@@ -171,11 +173,11 @@ describe('JobQueueService and workspace queue access', () => {
       workspaceId: 1, matchingFlags: [], threshold: 0, cacheKey: 'k'
     })).resolves.toHaveProperty('data.cacheKey', 'k');
     await expect(service.getCodingAnalysisJob('job-1')).resolves.toHaveProperty('id', 'job-1');
-    queues[9].getJobs.mockResolvedValue([]);
-    queues[9].add.mockImplementation(async (_name, data, opts) => ({ ...createJob(data), id: opts.jobId }));
+    queue('variable-analysis').getJobs.mockResolvedValue([]);
+    queue('variable-analysis').add.mockImplementation(async (_name, data, opts) => ({ ...createJob(data), id: opts.jobId }));
     await expect(service.addVariableAnalysisJob({ workspaceId: 1, unitId: 2 })).resolves.toHaveProperty('data.unitId', 2);
     await expect(service.getVariableAnalysisJob('job-1')).resolves.toHaveProperty('id', 'job-1');
-    queues[10].getJobs.mockResolvedValue([]);
+    queue('external-coding-import').getJobs.mockResolvedValue([]);
     await expect(service.addExternalCodingImportJob({
       workspaceId: 1, requestedByUserId: 3, tempFilePath: '/tmp/a', fileName: 'a.csv'
     })).resolves.toHaveProperty('data.fileName', 'a.csv');
@@ -187,8 +189,8 @@ describe('JobQueueService and workspace queue access', () => {
     const readForeignProgress = jest.fn(() => 40);
     Object.defineProperty(foreignJob, 'progress', { get: readForeignProgress });
     const ownedJob = createJob({ workspaceId: 1 });
-    queues[0].getJob.mockResolvedValue(foreignJob);
-    queues[1].getJob.mockResolvedValue(ownedJob);
+    queue('test-person-coding').getJob.mockResolvedValue(foreignJob);
+    queue('coding-statistics').getJob.mockResolvedValue(ownedJob);
 
     await expect(service.getWorkspaceJob(1, 'test-person-coding', '17')).resolves.toBeNull();
     await expect(service.getWorkspaceJob(1, 'coding-statistics', '17')).resolves.toBe(ownedJob);
@@ -209,7 +211,7 @@ describe('JobQueueService and workspace queue access', () => {
     const foreignJob = createJob({ workspaceId: 2 }, 'active');
     const readForeignProgress = jest.fn(() => 40);
     Object.defineProperty(foreignJob, 'progress', { get: readForeignProgress });
-    queues.forEach(queue => queue.getJob.mockResolvedValue(foreignJob));
+    JOB_QUEUE_NAMES.forEach(name => queue(name).getJob.mockResolvedValue(foreignJob));
 
     await expect(service[operation]('17', 1)).resolves.toBe(false);
     expect(foreignJob.getState).not.toHaveBeenCalled();
@@ -219,7 +221,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('rejects unowned jobs and scopes generic queue mutations', async () => {
     const unownedJob = createJob({});
-    queues[0].getJob.mockResolvedValue(unownedJob);
+    queue('test-person-coding').getJob.mockResolvedValue(unownedJob);
 
     await expect(service.getWorkspaceJob(1, 'test-person-coding', '17')).resolves.toBeNull();
     await expect(service.cancelJob('test-person-coding', '17', 1)).resolves.toBe(false);
@@ -268,23 +270,23 @@ describe('JobQueueService and workspace queue access', () => {
         autoCoderRun
       } as never)).rejects.toThrow('autoCoderRun must be 1 or 2');
 
-      expect(queues[0].add).not.toHaveBeenCalled();
+      expect(queue('test-person-coding').add).not.toHaveBeenCalled();
     }
   );
 
   it('reuses active coding statistics jobs for the same workspace and version', async () => {
     const activeStatisticsJob = createJob({ workspaceId: 1, version: 'v2' });
-    queues[1].getJobs.mockResolvedValue([activeStatisticsJob]);
+    queue('coding-statistics').getJobs.mockResolvedValue([activeStatisticsJob]);
 
     await expect(service.addCodingStatisticsJob(1, 'v2'))
       .resolves.toBe(activeStatisticsJob);
     await expect(service.getActiveCodingStatisticsJob(1, 'v2'))
       .resolves.toBe(activeStatisticsJob);
-    expect(queues[1].add).not.toHaveBeenCalled();
+    expect(queue('coding-statistics').add).not.toHaveBeenCalled();
   });
 
   it('allows jobs when no duplicate active job exists', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
 
     await expect(service.addTestPersonCodingJob({
       workspaceId: 1,
@@ -330,7 +332,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('aborts registered export cancellation signals when an export job is marked cancelled', async () => {
     const exportJob = createJob({ workspaceId: 1, exportType: 'coding-list' }, 'active');
-    queues[2].getJob.mockResolvedValue(exportJob);
+    queue('data-export').getJob.mockResolvedValue(exportJob);
     const signal = service.createExportJobCancellationSignal('job-1');
 
     await expect(service.markExportJobCancelled('job-1', 1)).resolves.toBe(true);
@@ -340,7 +342,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('aborts registered export cancellation signals when cancelling an active export job directly', async () => {
     const exportJob = createJob({ workspaceId: 1, exportType: 'coding-list' }, 'active');
-    queues[2].getJob.mockResolvedValue(exportJob);
+    queue('data-export').getJob.mockResolvedValue(exportJob);
     const signal = service.createExportJobCancellationSignal('job-1');
 
     await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
@@ -350,7 +352,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('signals only the data export whose cancellation was persisted', async () => {
     const job = createJob({ workspaceId: 1 }, 'active');
-    queues[2].getJob.mockResolvedValue(job);
+    queue('data-export').getJob.mockResolvedValue(job);
     const signal = service.createExportJobCancellationSignal('job-1');
     const otherSignal = service.createExportJobCancellationSignal('job-2');
     job.updateData.mockRejectedValueOnce(new Error('Redis write failed'));
@@ -364,7 +366,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it.each(['completed', 'failed'])('retains a %s export on dedicated cancellation and removes it on workspace cancellation', async state => {
     const job = createJob({ workspaceId: 1 }, state);
-    queues[2].getJob.mockResolvedValue(job);
+    queue('data-export').getJob.mockResolvedValue(job);
 
     await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
     expect(job.remove).not.toHaveBeenCalled();
@@ -377,18 +379,18 @@ describe('JobQueueService and workspace queue access', () => {
     const ownJob = createJob({ workspaceId: 1 }, 'waiting');
     const otherWorkspaceJob = createJob({ workspaceId: 2 }, 'waiting');
 
-    queues[0].getJob.mockResolvedValueOnce(otherWorkspaceJob);
+    queue('test-person-coding').getJob.mockResolvedValueOnce(otherWorkspaceJob);
     await expect(service.cancelWorkspaceJob(1, 'test-person-coding', 'job-1')).resolves.toBe(false);
     expect(otherWorkspaceJob.remove).not.toHaveBeenCalled();
 
-    queues[0].getJob.mockResolvedValueOnce(ownJob);
+    queue('test-person-coding').getJob.mockResolvedValueOnce(ownJob);
     await expect(service.cancelWorkspaceJob(1, 'test-person-coding', 'job-1')).resolves.toBe(true);
     expect(ownJob.remove).toHaveBeenCalled();
   });
 
   it('checks validation-task ownership through the validation task table before cancelling', async () => {
     const validationJob = createJob({ taskId: 7 }, 'waiting');
-    queues[7].getJob.mockResolvedValue(validationJob);
+    queue('validation-task').getJob.mockResolvedValue(validationJob);
 
     validationTaskRepository.find.mockResolvedValueOnce([{ id: 7, workspace_id: 2 }]);
     await expect(service.cancelWorkspaceJob(1, 'validation-task', 'job-1')).resolves.toBe(false);
@@ -400,9 +402,9 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('uses the transaction repository when checking dependencies for validation jobs', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
     const validationJob = createJob({ taskId: '7', workspaceId: 2 });
-    queues[7].getJobs.mockResolvedValue([validationJob]);
+    queue('validation-task').getJobs.mockResolvedValue([validationJob]);
     const transactionRepository = { find: jest.fn().mockResolvedValue([{ id: 7, workspace_id: 1 }]) };
     const manager = { getRepository: jest.fn().mockReturnValue(transactionRepository) };
 
@@ -415,10 +417,10 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it.each([{ scope: 'system' }, {}])('excludes system database exports from workspace access for payload %j', async scope => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
     const job = createJob({ workspaceId: 1, ...scope });
-    queues[11].getJob.mockResolvedValue(job);
-    queues[11].getJobs.mockImplementation(async (_states, start) => (start === undefined || start === 0 ? [job] : []));
+    queue('database-export').getJob.mockResolvedValue(job);
+    queue('database-export').getJobs.mockImplementation(async (_states, start) => (start === undefined || start === 0 ? [job] : []));
 
     await expect(service.getWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBeNull();
     await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(false);
@@ -433,7 +435,7 @@ describe('JobQueueService and workspace queue access', () => {
   it('signals a database export claimed by a worker during removal using its latest data', async () => {
     const queued = createJob({ workspaceId: 1, scope: 'workspace', requestedByUserId: 3 });
     const active = createJob({ ...queued.data, progressMessage: 'started' }, 'active');
-    queues[11].getJob.mockResolvedValueOnce(queued).mockResolvedValueOnce(active);
+    queue('database-export').getJob.mockResolvedValueOnce(queued).mockResolvedValueOnce(active);
     queued.remove.mockRejectedValueOnce(new Error('locked by worker'));
 
     await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(true);
@@ -448,7 +450,7 @@ describe('JobQueueService and workspace queue access', () => {
   ] as const)('does not signal a %s export in workspace %i after removal fails', async (state, workspaceId) => {
     const queued = createJob({ workspaceId: 1, scope: 'workspace' });
     const latest = createJob({ workspaceId, scope: 'workspace' }, state);
-    queues[11].getJob.mockResolvedValueOnce(queued).mockResolvedValueOnce(latest);
+    queue('database-export').getJob.mockResolvedValueOnce(queued).mockResolvedValueOnce(latest);
     queued.remove.mockRejectedValueOnce(new Error('removal failed'));
 
     await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(false);
@@ -457,7 +459,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('marks supported active jobs for cancellation without removing locked jobs', async () => {
     const exportJob = createJob({ workspaceId: 1, exportType: 'test-results' }, 'active');
-    queues[2].getJob.mockResolvedValue(exportJob);
+    queue('data-export').getJob.mockResolvedValue(exportJob);
 
     await expect(service.cancelWorkspaceJob(1, 'data-export', 'job-1')).resolves.toBe(true);
     expect(exportJob.updateData).toHaveBeenCalledWith({
@@ -472,7 +474,7 @@ describe('JobQueueService and workspace queue access', () => {
       scope: 'workspace',
       workspaceId: 1
     }, 'active');
-    queues[11].getJob.mockResolvedValue(databaseExportJob);
+    queue('database-export').getJob.mockResolvedValue(databaseExportJob);
     await expect(service.cancelWorkspaceJob(1, 'database-export', 'job-1')).resolves.toBe(true);
     expect(databaseExportJob.updateData).toHaveBeenCalledWith({
       requestedByUserId: 3,
@@ -483,27 +485,27 @@ describe('JobQueueService and workspace queue access', () => {
     expect(databaseExportJob.remove).not.toHaveBeenCalled();
 
     const unsupportedActiveJob = createJob({ workspaceId: 1 }, 'active');
-    queues[1].getJob.mockResolvedValue(unsupportedActiveJob);
+    queue('coding-statistics').getJob.mockResolvedValue(unsupportedActiveJob);
     await expect(service.cancelWorkspaceJob(1, 'coding-statistics', 'job-1')).resolves.toBe(false);
     expect(unsupportedActiveJob.remove).not.toHaveBeenCalled();
   });
 
   it('removes paused workspace jobs', async () => {
     const pausedJob = createJob({ workspaceId: 1 }, 'paused');
-    queues[1].getJob.mockResolvedValue(pausedJob);
+    queue('coding-statistics').getJob.mockResolvedValue(pausedJob);
 
     await expect(service.cancelWorkspaceJob(1, 'coding-statistics', 'job-1')).resolves.toBe(true);
     expect(pausedJob.remove).toHaveBeenCalled();
 
     const cancelledJob = createJob({ workspaceId: 1 }, 'cancelled');
-    queues[1].getJob.mockResolvedValue(cancelledJob);
+    queue('coding-statistics').getJob.mockResolvedValue(cancelledJob);
 
     await expect(service.cancelWorkspaceJob(1, 'coding-statistics', 'job-1')).resolves.toBe(true);
     expect(cancelledJob.remove).toHaveBeenCalled();
   });
 
   it('handles missing jobs and failing queue operations', async () => {
-    queues.forEach(queue => queue.getJob.mockResolvedValue(null));
+    JOB_QUEUE_NAMES.forEach(name => queue(name).getJob.mockResolvedValue(null));
 
     await expect(service.cancelJob('test-person-coding', 'missing', 1)).resolves.toBe(false);
     await expect(service.deleteJob('test-person-coding', 'missing', 1)).resolves.toBe(false);
@@ -525,7 +527,7 @@ describe('JobQueueService and workspace queue access', () => {
         progress: state === 'completed' ? 100 : 45, message: 'Dateien werden übertragen', processedFiles: 1, totalFiles: 2
       }
     };
-    queues[12].getJobs.mockResolvedValue([job] as never);
+    queue('content-pool').getJobs.mockResolvedValue([job] as never);
     const result = (await workspaceJobs.listProcesses(1)).find(row => row.queueName === 'content-pool');
     expect(result).toMatchObject({
       progress: state === 'completed' ? 100 : 45,
@@ -553,7 +555,7 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.assertNoDependencyConflicts('test-results-upload', 1)).rejects.toThrow(
       'a validation job is still active for this workspace (job job-1)'
     );
-    expect(findActive.mock.calls.map(([queue]) => queue)).toEqual(['validation-task']);
+    expect(findActive.mock.calls.map(([name]) => name)).toEqual(['validation-task']);
 
     findActive.mockClear();
     await expect(service.assertNoDependencyConflicts('codebook-generation', 1)).resolves.toBeUndefined();
@@ -561,7 +563,7 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('ignores stale null jobs when listing export jobs', async () => {
-    queues[2].getJobs.mockResolvedValue([
+    queue('data-export').getJobs.mockResolvedValue([
       null,
       createJob(null),
       createJob({ workspaceId: 2, exportType: 'test-results' }),
@@ -581,13 +583,13 @@ describe('JobQueueService and workspace queue access', () => {
     const scope = { workspaceId: 1, cacheKey: 'analysis-key' };
     const stale = createJob({ ...scope, runId: 'stale' }, 'active');
     const replacement = createJob({ ...scope, runId: 'current' });
-    queues[8].getJobs.mockResolvedValue([stale, replacement]);
+    queue('response-analysis').getJobs.mockResolvedValue([stale, replacement]);
 
     await expect(service.getActiveCodingAnalysisJob(1, scope.cacheKey, null)).resolves.toBeNull();
     await expect(service.getActiveCodingAnalysisJob(1, scope.cacheKey, 'current')).resolves.toBe(replacement);
 
     const legacy = createJob(scope, 'active');
-    queues[8].getJobs.mockResolvedValue([stale, legacy]);
+    queue('response-analysis').getJobs.mockResolvedValue([stale, legacy]);
     await expect(service.getActiveCodingAnalysisJob(1, scope.cacheKey, null)).resolves.toBe(legacy);
   });
 
@@ -598,22 +600,22 @@ describe('JobQueueService and workspace queue access', () => {
       createJob({ exportType: index % 2 ? 'test-logs' : 'test-results' }, 'completed')
     ));
     const history = [retained, ...expired, recent];
-    queues[2].getJobs.mockImplementation(async (_states, start, end) => (
+    queue('data-export').getJobs.mockImplementation(async (_states, start, end) => (
       history.filter(job => !job.remove.mock.calls.length).slice(start, end + 1)
     ));
 
     await service.removeExpiredCsvExportJobs(200);
 
-    expect(queues[2].getJobs).toHaveBeenNthCalledWith(1, ['completed'], 0, 99, true);
-    expect(queues[2].getJobs).toHaveBeenNthCalledWith(2, ['completed'], 1, 100, true);
+    expect(queue('data-export').getJobs).toHaveBeenNthCalledWith(1, ['completed'], 0, 99, true);
+    expect(queue('data-export').getJobs).toHaveBeenNthCalledWith(2, ['completed'], 1, 100, true);
     expired.forEach(job => expect(job.remove).toHaveBeenCalledTimes(1));
     expect(retained.remove).not.toHaveBeenCalled();
     expect(recent.remove).not.toHaveBeenCalled();
   });
 
   it('shows export percentages, messages and terminal cancellations', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[2].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('data-export').getJobs.mockResolvedValue([
       { ...createJob({ workspaceId: 1 }, 'active'), progress: { percentage: 41, message: 'Writing CSV' } },
       { ...createJob({ workspaceId: 1 }, 'failed'), failedReason: 'Export job job-1 was cancelled' }
     ]);
@@ -624,9 +626,9 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('shows an interrupted preview as cancelled and retains genuine preview errors', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
     const failedReason = 'canceling statement due to user request';
-    queues[13].getJobs.mockResolvedValue([
+    queue('coding-reset-preview').getJobs.mockResolvedValue([
       { ...createJob({ workspaceId: 1, superseded: true }, 'failed'), failedReason },
       { ...createJob({ workspaceId: 1 }, 'failed'), failedReason: 'statement timeout' },
       createJob({ workspaceId: 1, superseded: true }, 'active')
@@ -640,30 +642,15 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('covers all registered process overview queues', async () => {
-    queues[11].getJobs.mockResolvedValue([createJob({ scope: 'workspace', workspaceId: 1 })]);
+    queue('database-export').getJobs.mockResolvedValue([createJob({ scope: 'workspace', workspaceId: 1 })]);
     const processes = await workspaceJobs.listProcesses(1);
 
-    expect(processes.map(job => job.queueName).sort()).toEqual([
-      'codebook-generation',
-      'coding-reset-preview',
-      'coding-statistics',
-      'content-pool',
-      'data-export',
-      'database-export',
-      'external-coding-import',
-      'flat-response-filter-options',
-      'reset-coding-version',
-      'response-analysis',
-      'test-person-coding',
-      'test-results-upload',
-      'validation-task',
-      'variable-analysis'
-    ]);
+    expect(processes.map(job => job.queueName).sort()).toEqual([...JOB_QUEUE_NAMES].sort());
   });
 
   it('uses validation task progress and metadata from the task entity in the process overview', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[7].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'active')
     ]);
     validationTaskRepository.find.mockResolvedValueOnce([{
@@ -694,8 +681,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('shows cancelled validation task entity statuses in the process overview', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[7].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'completed')
     ]);
     validationTaskRepository.find.mockResolvedValueOnce([{
@@ -726,8 +713,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('keeps active Bull validation tasks active even when the task entity is cancelled', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[7].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'active')
     ]);
     validationTaskRepository.find.mockResolvedValueOnce([{
@@ -758,8 +745,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('uses the validation task entity status even when Bull completed the job', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[7].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'completed')
     ]);
     validationTaskRepository.find.mockResolvedValueOnce([{
@@ -790,8 +777,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('shows completed paused auto-coding jobs as paused in the process overview', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[0].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('test-person-coding').getJobs.mockResolvedValue([
       createJob({ workspaceId: 1, isPaused: true }, 'completed')
     ]);
 
@@ -811,8 +798,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('sanitizes workspace job data before exposing process metadata', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[2].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('data-export').getJobs.mockResolvedValue([
       createJob({
         workspaceId: 1,
         exportType: 'test-results',
@@ -836,8 +823,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('lists workspace-scoped database export jobs in the process overview', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[11].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('database-export').getJobs.mockResolvedValue([
       createJob({
         requestedByUserId: 9,
         scope: 'workspace',
@@ -863,8 +850,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('ignores stale null jobs returned by Bull when listing workspace jobs', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[1].getJobs.mockResolvedValue([
+    clearListedJobs();
+    queue('coding-statistics').getJobs.mockResolvedValue([
       null,
       createJob({ workspaceId: 1, version: 'v1' })
     ] as never);
@@ -879,8 +866,8 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('ignores stale null jobs when checking dependency conflicts', async () => {
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
-    queues[1].getJobs.mockResolvedValue([null] as never);
+    clearListedJobs();
+    queue('coding-statistics').getJobs.mockResolvedValue([null] as never);
 
     await expect(service.assertNoDependencyConflicts('data-export', 1)).resolves.toBeUndefined();
   });
@@ -888,17 +875,17 @@ describe('JobQueueService and workspace queue access', () => {
   it('checks dependency conflicts and redis status', async () => {
     await expect(service.assertNoDependencyConflicts('data-export', 1)).rejects.toBeInstanceOf(ConflictException);
 
-    queues.forEach(queue => queue.getJobs.mockResolvedValue([]));
+    clearListedJobs();
     await expect(service.assertNoDependencyConflicts('data-export', 1)).resolves.toBeUndefined();
 
     await expect(service.checkRedisConnection()).resolves.toMatchObject({ connected: true });
-    queues[0].getBackend.mockReturnValue({ client: Promise.resolve(null) } as never);
+    queue('test-person-coding').getBackend.mockReturnValue({ client: Promise.resolve(null) } as never);
     await expect(service.checkRedisConnection()).resolves.toMatchObject({ connected: false });
   });
 
   it('stops retries without removing an active variable analysis on cancellation', async () => {
     const activeJob = createJob({ workspaceId: 1 }, 'active');
-    queues[9].getJob.mockResolvedValue(activeJob);
+    queue('variable-analysis').getJob.mockResolvedValue(activeJob);
     await expect(service.cancelVariableAnalysisJob('job-1', 1)).resolves.toBe(true);
     expect(activeJob.updateData).toHaveBeenCalledWith({ workspaceId: 1, skipRetries: true });
     expect(activeJob.remove).not.toHaveBeenCalled();
@@ -906,7 +893,7 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('deletes all variable analysis jobs including active ones', async () => {
     const activeJob = createJob({ workspaceId: 1 }, 'active');
-    queues[9].getJobs.mockResolvedValue([activeJob]);
+    queue('variable-analysis').getJobs.mockResolvedValue([activeJob]);
 
     await service.deleteVariableAnalysisJobs(1);
 

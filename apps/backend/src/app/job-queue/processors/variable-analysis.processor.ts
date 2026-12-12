@@ -22,7 +22,8 @@ import {
   VariableAnalysisResultCacheManifest
 } from '../job-queue.service';
 import { VARIABLE_ANALYSIS_RESULT_VERSION, VariableAnalysisResultDto, VariableCombo } from '../../admin/variable-analysis/dto/variable-analysis-result.dto';
-import { VariableFrequencyDto } from '../../admin/variable-analysis/dto/variable-frequency.dto';
+import { variableComboKey } from '../../../../../../api-dto/coding/variable-analysis-rows';
+import type { VariableFrequencyDto } from '../../../../../../api-dto/coding/variable-analysis-result.dto';
 import {
   applyResolvedExclusionsToQuery,
   WorkspaceExclusionService
@@ -540,7 +541,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     frequencies: Record<string, VariableFrequencyDto[]>
   ): void {
     variableCombos.forEach(combo => {
-      const comboKey = `${combo.unitId}:${combo.variableId}`;
+      const comboKey = variableComboKey(combo);
       const totalResponses = combo.totalCount || 0;
       const validResponses = combo.validCount || 0;
       combo.invalidCount = Math.max(0, totalResponses - validResponses);
@@ -657,7 +658,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
         entries.push({
           ...metadata,
           combo,
-          comboKey: this.getComboKey(combo),
+          comboKey: variableComboKey(combo),
           logicalKey
         });
       });
@@ -809,10 +810,6 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     variableId: string
   ): AnalyzedVariableScopeEntry | undefined {
     return scopeByLogicalKey.get(this.getLogicalKey(unitName, variableId));
-  }
-
-  private getComboKey(combo: Pick<VariableCombo, 'unitId' | 'variableId'>): string {
-    return `${combo.unitId}:${combo.variableId}`;
   }
 
   private normalizeUnitName(unitName: string | null | undefined): string {

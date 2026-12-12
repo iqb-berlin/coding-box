@@ -207,26 +207,13 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     'completion'
   ];
 
-  readonly renderedManualTabs = signal<Record<ManualCodingTab, boolean>>({
-    preparation: true,
-    planning: false,
-    training: false,
-    execution: false,
-    completion: false
-  });
-
-  private readonly loadedManualTabData: Record<ManualCodingTab, boolean> = {
-    preparation: false,
-    planning: false,
-    training: false,
-    execution: false,
-    completion: false
-  };
+  readonly renderedManualTabs = this.viewState.renderedTabs;
 
   private get hasLoadedPlanningDataBundle(): boolean { return this.planningData.hasLoadedPlanningDataBundle; }
 
   private readonly tabLoader = new ManualCodingTabLoader({
-    markLoaded: tab => { this.loadedManualTabData[tab] = true; },
+    markLoaded: tab => this.viewState.revealTab(tab),
+    deferStatusChecks: tab => this.refreshWorkflow.deferTabStatusChecks(tab),
     restorePlanning: () => this.planningData.restorePlanningDataBundleSnapshot(),
     loadAnalysis: () => this.loadResponseAnalysis(),
     loadPlanning: force => this.planningData.loadPlanningDataBundle(force),
@@ -384,8 +371,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   constructor() {
     this.refreshWorkflow.connect({
       activeTab: () => this.activeManualTab,
-      hasLoadedRefreshSetting: () => this.settings.autoRefreshSetting() !== null,
-      autoRefreshEnabled: () => this.settings.autoRefreshSetting() === true,
+      autoRefreshSetting: () => this.settings.autoRefreshSetting(),
+      loadAnalysis: () => this.loadResponseAnalysis(),
       loadTabData: (tab, options) => this.loadManualTabData(tab, options),
       jobDefinitions: () => this.codingJobDefinitionsComponent()
     });
@@ -405,7 +392,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     });
     this.planningData.freshnessRefreshRequested$.pipe(takeUntil(this.destroy$)).subscribe(options => this.loadCodingFreshness(options));
     this.planningData.restored$.pipe(takeUntil(this.destroy$)).subscribe(() => {
-      this.loadedManualTabData.planning = true;
+      this.viewState.revealTab('planning');
       this.focusManualFreshnessTargetIfReady();
     });
     this.analysis.setViewActivity(() => this.isResponseAnalysisTab(this.activeManualTab));
@@ -464,27 +451,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
     this.testPersonCodingService.autoCodingCompleted$
       .pipe(takeUntil(this.destroy$))
-      .subscribe(() => {
-        this.resetPlanningDataBundleState();
-        if (this.settings.autoRefreshSetting() !== true) {
-          return;
-        }
-
-        if (this.activeManualTab === 'planning') {
-          this.refreshCodingJobsAfterDataChange('rendered');
-          return;
-        }
-
-        this.refreshAllStatistics();
-        this.loadCodingFreshness();
-        this.loadResponseAnalysis();
-        this.refreshCodingJobsAfterDataChange('rendered');
-        this.loadJobDefinitionsForExport();
-        const codingJobDefinitionsComponent = this.codingJobDefinitionsComponent();
-        if (codingJobDefinitionsComponent) {
-          codingJobDefinitionsComponent.refresh();
-        }
-      });
+      .subscribe(() => this.refreshWorkflow.afterAutoCoding());
 
     this.refreshWorkflow.start();
 
@@ -551,7 +518,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   shouldRenderManualTabData(tab: ManualCodingTab): boolean {
-    return this.loadedManualTabData[tab] ||
+    return this.viewState.isRevealed(tab) ||
       !this.appService.selectedWorkspaceId ||
       this.settings.autoRefreshSetting() === true;
   }
@@ -1079,7 +1046,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private loadManualTabData(tab: ManualCodingTab, options: ManualCodingTabLoadOptions = {}): void {
     if (!this.isManualTabAvailable(tab)) return;
 
-    this.renderedManualTabs.update(value => ({ ...value, [tab]: true }));
+    this.viewState.markRendered(tab);
     this.tabLoader.load(tab, this.appService.selectedWorkspaceId, this.settings.autoRefreshSetting(), options);
   }
 

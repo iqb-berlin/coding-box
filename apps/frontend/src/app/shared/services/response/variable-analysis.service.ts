@@ -4,7 +4,10 @@ import { Observable, Subscription } from 'rxjs';
 import { finalize } from 'rxjs/operators';
 import { suppressGlobalHttpErrorContext } from '../../../core/interceptors/http-error-context';
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
-import type { VariableAnalysisSchemaMatch } from '../../../../../../../api-dto/coding/variable-analysis-rules';
+import type {
+  VariableAnalysisResultDto as AnalysisResult, VariableAnalysisResultPageDto as AnalysisPage
+} from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+import type { VariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 import { SERVER_URL } from '../../../injection-tokens';
 import { VariableAnalysisJobDto } from '../../../models/variable-analysis-job.dto';
 import { CodingBackgroundJobsService } from '../../../coding/services/coding-background-jobs.service';
@@ -15,125 +18,17 @@ export interface JobCancelResult {
   message: string;
 }
 
-export interface VariableFrequencyDto {
-  unitId?: number;
-  unitName?: string;
-  variableId: string;
-  value: string;
-  position?: number;
-  isEmptyValue?: boolean;
-  label?: string;
-  score?: number;
-  code?: number | string;
-  schemaOrder?: number;
-  isFromSchema?: boolean;
-  schemaMatch?: VariableAnalysisSchemaMatch;
-  isSchemaOnly?: boolean;
-  isSchemaSupplemental?: boolean;
-  count: number;
-  validOccurrenceCount?: number;
-  percentage: number;
-  percentageTotal?: number;
-  percentageValid?: number | null;
-  pointBiserial?: number | null;
-  codePbc?: number | null;
-  categoryPbc?: number | null;
-}
+export type {
+  VariableAnalysisTableRowDto, VariableCombo, VariableFrequencyDto, VariableStatusCount
+} from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+export type { VariableAnalysisSortBy, VariableAnalysisSortDirection } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 
-export type VariableAnalysisSortBy =
-  | 'unitName'
-  | 'variableId'
-  | 'value'
-  | 'label'
-  | 'score'
-  | 'count'
-  | 'validOccurrenceCount'
-  | 'percentage'
-  | 'percentageTotal'
-  | 'percentageValid'
-  | 'totalCount'
-  | 'validCount'
-  | 'emptyCount'
-  | 'emptyPercentage'
-  | 'statusSummary';
+export type VariableAnalysisResultDto = AnalysisResult<number | string>;
+export type VariableAnalysisResultPageDto = AnalysisPage<number | string>;
 
-export type VariableAnalysisSortDirection = 'asc' | 'desc';
-
-export interface VariableCombo extends VariableAnalysisOptions {
-  unitId: number;
-  unitName: string;
-  variableId: string;
-  sourceVariableId?: string;
-  variableAlias?: string;
-  selectionSource?: string;
-  sourceType?: string;
-  isDerived?: boolean;
-  hasCodingScheme?: boolean;
-  totalCount?: number;
-  validCount?: number;
-  invalidCount?: number;
-  emptyCount?: number;
-  emptyPercentage?: number;
-  distinctValueCount?: number;
-  statusCounts?: VariableStatusCount[];
-}
-
-export interface VariableStatusCount {
-  status: number | string;
-  count: number;
-  percentage: number;
-}
-
-export interface VariableAnalysisResultDto {
-  variableCombos: VariableCombo[];
-  frequencies: { [key: string]: VariableFrequencyDto[] };
-  total: number;
-}
-
-export interface VariableAnalysisTableRowDto extends VariableFrequencyDto, VariableAnalysisOptions {
-  unitId: number;
-  unitName: string;
-  variableId: string;
-  sourceVariableId?: string;
-  variableAlias?: string;
-  selectionSource?: string;
-  sourceType?: string;
-  isDerived?: boolean;
-  hasCodingScheme?: boolean;
-  totalCount: number;
-  validCount?: number;
-  invalidCount?: number;
-  emptyCount: number;
-  emptyPercentage: number;
-  distinctValueCount: number;
-  hiddenValueCount: number;
-  statusCounts?: VariableStatusCount[];
-  statusSummary: string;
-  pointBiserial?: number | null;
-  codePbc?: number | null;
-  categoryPbc?: number | null;
-}
-
-export interface VariableAnalysisResultPageDto extends VariableAnalysisResultDto {
-  unfilteredTotal: number;
-  rows?: VariableAnalysisTableRowDto[];
-  rowTotal?: number;
-  pageableRowTotal?: number;
-  unfilteredRowTotal?: number;
-  maxPage?: number;
+export interface VariableAnalysisResultPageOptions extends VariableAnalysisExportOptions, Partial<VariableAnalysisSort> {
   page: number;
   pageSize: number;
-  totalPages: number;
-}
-
-export interface VariableAnalysisResultPageOptions {
-  page: number;
-  pageSize: number;
-  search?: string;
-  onlyEmpty?: boolean;
-  includeSchemaCodes?: boolean;
-  sortBy?: VariableAnalysisSortBy;
-  sortDirection?: VariableAnalysisSortDirection;
 }
 
 export interface VariableAnalysisExportOptions {

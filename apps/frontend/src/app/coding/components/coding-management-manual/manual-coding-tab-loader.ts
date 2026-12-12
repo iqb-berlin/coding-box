@@ -3,6 +3,7 @@ import type { ManualCodingTabLoadOptions } from './manual-coding-refresh-workflo
 
 interface TabLoads {
   markLoaded(tab: ManualCodingTab): void;
+  deferStatusChecks(tab: ManualCodingTab): boolean;
   restorePlanning(): boolean;
   loadAnalysis(): void;
   loadPlanning(force: boolean): void;
@@ -38,22 +39,23 @@ export class ManualCodingTabLoader {
     if (workspaceId && !forceRefresh && !this.allowAutomaticLoad(tab, autoRefresh, restored)) return;
 
     this.actions.markLoaded(tab);
+    const deferStatus = () => deferStatusChecks || this.actions.deferStatusChecks(tab);
     switch (tab) {
       case 'preparation':
         if (!restored) this.actions.loadAnalysis();
         break;
       case 'planning':
-        if (!restored && !deferStatusChecks && (forceRefresh || autoRefresh)) this.actions.loadPlanning(forceRefresh);
+        if (!restored && (forceRefresh || autoRefresh) && !deferStatus()) this.actions.loadPlanning(forceRefresh);
         break;
       case 'execution':
-        if (!deferStatusChecks) this.actions.loadExecutionStatistics();
+        if (!deferStatus()) this.actions.loadExecutionStatistics();
         this.actions.loadJobs(tab, options);
         break;
       case 'training':
         this.actions.loadJobs(tab, options);
         break;
       case 'completion':
-        this.actions.loadCompletionStatistics();
+        if (!deferStatus()) this.actions.loadCompletionStatistics();
         break;
       default:
         break;

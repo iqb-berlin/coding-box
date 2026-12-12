@@ -1,13 +1,13 @@
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
-import { signal, WritableSignal } from '@angular/core';
+import { computed, signal, WritableSignal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, convertToParamMap, Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  EMPTY, Observable, of, Subject, throwError
+  EMPTY, Observable, ObservedValueOf, of, Subject, throwError
 } from 'rxjs';
 import { ManualCodingExportWorkflowFacade } from './manual-coding-export-workflow.facade';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
@@ -89,7 +89,7 @@ describe('CodingManagementManualComponent', () => {
       jest.spyOn(api, 'getAppliedResultsOverview').mockReturnValueOnce(reply);
       statistics.loadAppliedResultsOverview();
     } else if (name === 'isLoadingCodingIncompleteVariables') {
-      const variables = new Subject<ReturnType<CodingManagementManualComponent['codingIncompleteVariables']>>();
+      const variables = new Subject<ObservedValueOf<ReturnType<CodingJobBackendService['getCodingIncompleteVariables']>>>();
       pendingStatistics.set(name, () => { variables.next([]); variables.complete(); });
       // The overview follows the variable request; keep that next stage pending too.
       jest.spyOn(api, 'getAppliedResultsOverview').mockReturnValueOnce(new Subject<never>());
@@ -2274,93 +2274,33 @@ describe('CodingManagementManualComponent', () => {
     expect(component.shouldRenderManualTabData('planning')).toBe(true);
   });
 
-  it('should not refresh after auto coding completes before auto-refresh setting is loaded', () => {
-    const componentInternals = component as unknown as {
-      hasLoadedPlanningDataBundle: boolean;
-      testPersonCodingService: {
-        notifyAutoCodingCompleted(jobId?: string): void;
-      };
-      refreshAllStatistics(): void;
-      loadCodingFreshness(): void;
-      loadResponseAnalysis(): void;
-      refreshCodingJobsAfterDataChange(scope: string): void;
-      loadJobDefinitionsForExport(): void;
-    };
-    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(null);
-    planningFacade().markPlanningDataAvailable();
-    const refreshAllStatisticsSpy = jest
-      .spyOn(componentInternals, 'refreshAllStatistics')
-      .mockImplementation();
-    const loadCodingFreshnessSpy = jest
-      .spyOn(componentInternals, 'loadCodingFreshness')
-      .mockImplementation();
-    const loadResponseAnalysisSpy = jest
-      .spyOn(componentInternals, 'loadResponseAnalysis')
-      .mockImplementation();
-    const refreshCodingJobsAfterDataChangeSpy = jest
-      .spyOn(componentInternals, 'refreshCodingJobsAfterDataChange')
-      .mockImplementation();
-    const loadJobDefinitionsForExportSpy = jest
-      .spyOn(componentInternals, 'loadJobDefinitionsForExport')
-      .mockImplementation();
-
-    componentInternals.testPersonCodingService.notifyAutoCodingCompleted();
-
-    expect(componentInternals.hasLoadedPlanningDataBundle).toBe(false);
-    expect(refreshAllStatisticsSpy).not.toHaveBeenCalled();
-    expect(loadCodingFreshnessSpy).not.toHaveBeenCalled();
-    expect(loadResponseAnalysisSpy).not.toHaveBeenCalled();
-    expect(refreshCodingJobsAfterDataChangeSpy).not.toHaveBeenCalled();
-    expect(loadJobDefinitionsForExportSpy).not.toHaveBeenCalled();
-  });
-
-  it('should not reload planning job definitions after auto coding completes in planning', () => {
+  it.each([null, false, true])('invalidates planning without loading hidden details after auto coding (setting %s)', enabled => {
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
     component.selectedManualTabIndex.set(1);
-    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
-    const componentInternals = component as unknown as {
-      appService: { selectedWorkspaceId: number };
-      testPersonCodingService: {
-        notifyAutoCodingCompleted(jobId?: string): void;
-      };
-      refreshAllStatistics(): void;
-      loadCodingFreshness(): void;
-      loadResponseAnalysis(): void;
-      refreshCodingJobsAfterDataChange(scope: string): void;
-      loadJobDefinitionsForExport(): void;
-    };
-    const refreshJobDefinitionsSpy = jest.fn();
-    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
-      refresh: refreshJobDefinitionsSpy
-    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
-    componentInternals.appService.selectedWorkspaceId = 5;
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(enabled);
     setCompletePlanningState();
     expect(component.shouldShowPlanningOverview()).toBe(true);
-    const refreshAllStatisticsSpy = jest
-      .spyOn(componentInternals, 'refreshAllStatistics')
-      .mockImplementation();
-    const loadCodingFreshnessSpy = jest
-      .spyOn(componentInternals, 'loadCodingFreshness')
-      .mockImplementation();
-    const loadResponseAnalysisSpy = jest
-      .spyOn(componentInternals, 'loadResponseAnalysis')
-      .mockImplementation();
-    const refreshCodingJobsAfterDataChangeSpy = jest
-      .spyOn(componentInternals, 'refreshCodingJobsAfterDataChange')
-      .mockImplementation();
-    const loadJobDefinitionsForExportSpy = jest
-      .spyOn(componentInternals, 'loadJobDefinitionsForExport')
-      .mockImplementation();
+    const refreshDefinitions = jest.fn();
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      refresh: refreshDefinitions
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+    const injector = fixture.debugElement.injector;
+    const jobs = jest.spyOn(injector.get(ManualCodingJobsRefreshFacade), 'refreshAfterDataChange');
+    const exportDefinitions = jest.spyOn(injector.get(ManualCodingExportScopeFacade), 'loadJobDefinitionsForExport');
+    const progress = jest.spyOn(statisticsFacade(), 'loadCodingProgressOverview');
+    const freshness = jest.spyOn(statisticsFacade(), 'loadCodingFreshness');
+    const analysis = jest.spyOn(analysisFacade(), 'loadResponseAnalysis');
 
-    componentInternals.testPersonCodingService.notifyAutoCodingCompleted();
+    TestBed.inject(TestPersonCodingService).notifyAutoCodingCompleted();
 
-    expect(refreshAllStatisticsSpy).not.toHaveBeenCalled();
-    expect(loadCodingFreshnessSpy).not.toHaveBeenCalled();
-    expect(loadResponseAnalysisSpy).not.toHaveBeenCalled();
-    expect(refreshCodingJobsAfterDataChangeSpy).toHaveBeenCalledWith('rendered');
-    expect(loadJobDefinitionsForExportSpy).not.toHaveBeenCalled();
-    expect(refreshJobDefinitionsSpy).not.toHaveBeenCalled();
     expect(component.shouldShowPlanningOverview()).toBe(false);
     expect(component.planningView().status.title).toBe('Planungsdaten aktualisieren');
+    expect(jobs.mock.calls).toEqual(enabled ? [['rendered']] : []);
+    expect(progress).not.toHaveBeenCalled();
+    expect(freshness).not.toHaveBeenCalled();
+    expect(analysis).not.toHaveBeenCalled();
+    expect(exportDefinitions).not.toHaveBeenCalled();
+    expect(refreshDefinitions).not.toHaveBeenCalled();
   });
 
   it('should wait for the auto-refresh setting before loading initial coding freshness', () => {
@@ -2650,17 +2590,45 @@ describe('CodingManagementManualComponent', () => {
     expect(reloadCodingJobsListSpy).toHaveBeenCalledWith('active');
   });
 
-  it('should show a manual load hint for preparation data', () => {
-    component.selectedManualTabIndex.set(0);
+  it('keeps the job list open but drops pending refreshes on workspace changes', () => {
+    const app = TestBed.inject(AppService);
+    const jobs = TestBed.inject(CodingBackgroundJobsService);
+    const progress = jest.spyOn(statisticsFacade(), 'loadCodingProgressOverview').mockImplementation();
     jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(false);
-    const componentInternals = component as unknown as {
-      appService: { selectedWorkspaceId: number };
-      loadedManualTabData: Record<string, boolean>;
-    };
-    componentInternals.appService.selectedWorkspaceId = 5;
-    componentInternals.loadedManualTabData.preparation = false;
+    app.selectedWorkspaceId = 5;
+    component.goToManualTab('execution');
+    expect(component.shouldShowManualTabLoadHint('execution')).toBe(true);
+    jobs.setJobRunning(5, 'freshness-coding', true);
+    const visible = computed(() => component.shouldRenderManualTabData('execution'));
+    expect(visible()).toBe(false);
+    component.refreshManualCodingPlanning();
+    expect(visible()).toBe(true);
+    app.selectedWorkspaceId = 6;
+    expect(visible()).toBe(true);
+    expect(component.shouldShowManualTabLoadHint('execution')).toBe(false);
+    app.selectedWorkspaceId = 5;
+    jobs.setJobRunning(5, 'freshness-coding', false);
+    expect(progress).not.toHaveBeenCalled();
+    expect(component.shouldShowManualTabLoadHint('execution')).toBe(false);
+  });
 
-    expect(component.shouldShowManualTabLoadHint('preparation')).toBe(true);
+  it('loads status once for the current tab after the last background job finishes', () => {
+    const app = TestBed.inject(AppService);
+    app.selectedWorkspaceId = 5;
+    jest.spyOn(settingsFacade(), 'autoRefreshSetting').mockReturnValue(true);
+    const jobs = TestBed.inject(CodingBackgroundJobsService);
+    const progress = jest.spyOn(statisticsFacade(), 'loadCodingProgressOverview').mockImplementation();
+    jest.spyOn(statisticsFacade(), 'loadCaseCoverageOverview').mockImplementation();
+    jest.spyOn(statisticsFacade(), 'loadWorkspaceKappaSummary').mockImplementation();
+    jobs.setJobRunning(5, 'autocoder-reset', true);
+    jobs.setJobRunning(5, 'freshness-coding', true);
+    component.goToManualTab('execution');
+    component.goToManualTab('training');
+    component.goToManualTab('execution');
+    jobs.setJobRunning(5, 'autocoder-reset', false);
+    expect(progress).not.toHaveBeenCalled();
+    jobs.setJobRunning(5, 'freshness-coding', false);
+    expect(progress).toHaveBeenCalledTimes(1);
   });
 
   it('should reload only the targeted coding jobs table', () => {

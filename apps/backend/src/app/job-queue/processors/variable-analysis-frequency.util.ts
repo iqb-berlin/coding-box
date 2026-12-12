@@ -1,4 +1,4 @@
-import type { VariableFrequencyDto } from '../../admin/variable-analysis/dto/variable-frequency.dto';
+import type { VariableFrequencyDto } from '../../../../../../api-dto/coding/variable-analysis-result.dto';
 import type { VariableAnalysisCategoryDefinition } from './variable-analysis-metadata.util';
 import type { MultipleResponseCategoryKey, MultipleResponseCode } from './variable-analysis-multiple-response.util';
 

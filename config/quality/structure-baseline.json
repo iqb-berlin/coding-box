@@ -32,7 +32,7 @@
       "file": {},
       "functions": {
         "class VariableAnalysisController#1/method getAnalysisResultsPage#1": {
-          "max-lines-per-function": 109
+          "max-lines-per-function": 108
         }
       }
     },
@@ -1004,7 +1004,7 @@
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
-        "max-lines": 1307
+        "max-lines": 990
       },
       "functions": {}
     },
@@ -1110,7 +1110,7 @@
     },
     "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
       "file": {
-        "max-lines": 1067
+        "max-lines": 1065
       },
       "functions": {
         "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
@@ -1222,7 +1222,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management-manual/coding-management-manual.component.ts": {
       "file": {
-        "max-lines": 1166
+        "max-lines": 1136
       },
       "functions": {}
     },
@@ -1407,13 +1407,9 @@
     },
     "apps/frontend/src/app/ws-admin/components/variable-analysis-dialog/variable-analysis-dialog.component.ts": {
       "file": {
-        "max-lines": 1066
+        "max-lines": 874
       },
-      "functions": {
-        "class VariableAnalysisDialogComponent#1/method analyzeVariables#1": {
-          "max-lines-per-function": 121
-        }
-      }
+      "functions": {}
     },
     "apps/frontend/src/app/ws-admin/services/test-results-upload-state.service.ts": {
       "file": {

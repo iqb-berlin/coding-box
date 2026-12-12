@@ -36,7 +36,12 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
 import { VariableAnalysisMode, VariableAnalysisCodingVersion } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import {
-  VariableFrequency, VariableStatusCount, VariableCombo, VariableComboSummary, variableComboKey, variableStatusSummary, variableComboSummary, withVariableComboSummary, createVariableAnalysisRows, summarizeVariableAnalysisResponses
+  hiddenValueCount, matchesVariableCombo, variableComboKey, variableCombosForRows
+} from '../../../../../../../api-dto/coding/variable-analysis-rows';
+import { compareVariableAnalysisRows, normalizeVariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
+import {
+  VariableFrequency, VariableStatusCount, VariableCombo, VariableComboSummary, variableStatusSummary,
+  variableComboSummary, withVariableComboSummary, createVariableAnalysisRows, localVariableAnalysis
 } from './variable-analysis-projection';
 import {
   VariableAnalysisService,
@@ -56,7 +61,7 @@ import { getResponseStatusLabel } from '../../../shared/utils/response-status-me
 
 import type { VariableAnalysisData } from './variable-analysis-dialog-data';
 
-export { VariableFrequency, VariableStatusCount, VariableCombo } from './variable-analysis-projection';
+export type { VariableFrequency, VariableStatusCount, VariableCombo } from './variable-analysis-projection';
 
 export type { VariableAnalysisData } from './variable-analysis-dialog-data';
 
@@ -306,101 +311,28 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
       const resultJob = this.jobs().find(job => job.id === this.currentAnalysisJobId);
       this.resultAnalysisMode.set(resultOptions?.analysisMode ?? resultJob?.analysisMode ?? 'values');
       this.resultCodingVersion.set(resultOptions?.codingVersion ?? resultJob?.codingVersion ?? 'v1');
-      Object.keys(this.data.analysisResults!.frequencies).forEach(
-        comboKey => {
-          const firstFreq = this.data.analysisResults!.frequencies[comboKey][0];
-          if (firstFreq) {
-            const newComboKey = `${firstFreq.unitId ?? 0}:${firstFreq.variableId}`;
-            this.variableFrequencies.update(value => ({
-              ...value,
-              [newComboKey]: this.data.analysisResults!.frequencies[comboKey].map(freq => ({
-                ...freq,
-                variableid: freq.variableId
-              }))
-            }));
-          }
+      const frequencies: Record<string, VariableFrequency[]> = {};
+      for (const rows of Object.values(this.data.analysisResults.frequencies)) {
+        const first = rows[0];
+        if (first) {
+          const key = variableComboKey({ unitId: first.unitId ?? 0, variableId: first.variableId });
+          frequencies[key] = rows;
         }
-      );
-      this.allVariableCombos.set(this.data.analysisResults!.variableCombos.map(combo => this.withDerivedSummary(combo)));
-      this.serverAnalysisRows = this.data.analysisResults!.rows ||
+      }
+      this.variableFrequencies.set(frequencies);
+      this.allVariableCombos.set(this.data.analysisResults.variableCombos.map(combo => this.withDerivedSummary(combo)));
+      this.serverAnalysisRows = this.data.analysisResults.rows ||
         this.createRowsFromCombos(this.allVariableCombos());
       this.totalFilteredVariables.set(this.isUsingServerSideResults ?
-        this.data.analysisResults!.pageableRowTotal ??
-        this.data.analysisResults!.rowTotal ??
+        this.data.analysisResults.pageableRowTotal ??
+        this.data.analysisResults.rowTotal ??
         this.serverAnalysisRows.length :
         this.allVariableCombos().length);
     } else if (this.data.responses && this.data.responses.length > 0) {
       this.resultAnalysisMode.set('values');
-      const { responsesByVariable, validCountsByVariable, comboSummaries } = summarizeVariableAnalysisResponses(this.data.responses);
-
-      const variableIds = Array.from(
-        new Set(this.data.responses.map(r => r.variableid))
-      );
-      this.allVariableCombos.set(variableIds.map(variableId => ({
-        unitId: 0,
-        unitName: 'Unknown',
-        variableId,
-        totalCount: 0,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 0,
-        statusCounts: []
-      })));
-
-      Object.keys(responsesByVariable).forEach(variableid => {
-        const valueMap = responsesByVariable[variableid];
-        const totalResponses = Object.values(valueMap).reduce(
-          (sum, count) => sum + count,
-          0
-        );
-        const comboKey = `0:${variableid}`;
-        const validResponses = comboSummaries.get(comboKey)?.validCount ?? 0;
-        this.variableFrequencies.update(current => ({
-          ...current,
-          [comboKey]: Object.keys(valueMap)
-            .map(value => {
-              const count = valueMap[value];
-              const validOccurrenceCount = validCountsByVariable.get(variableid)?.get(value) ?? 0;
-              const percentageTotal = (count / totalResponses) * 100;
-              return {
-                unitName: 'Unknown',
-                variableid,
-                value,
-                count,
-                validOccurrenceCount,
-                percentage: percentageTotal,
-                percentageTotal,
-                percentageValid: validResponses > 0 ?
-                  (validOccurrenceCount / validResponses) * 100 :
-                  null
-              };
-            })
-            .sort((a, b) => b.count - a.count)
-            .slice(0, this.MAX_VALUES_PER_VARIABLE)
-        }));
-      });
-      this.allVariableCombos.set(this.allVariableCombos().map(combo => {
-        const comboKey = this.getComboKey(combo);
-        const summary = comboSummaries.get(comboKey) || combo;
-        const totalCount = summary.totalCount || 0;
-        const emptyCount = summary.emptyCount || 0;
-        const validCount = summary.validCount ??
-        Math.max(0, totalCount - emptyCount);
-        return {
-          ...summary,
-          validCount,
-          invalidCount: summary.invalidCount ??
-            Math.max(0, totalCount - validCount),
-          emptyPercentage: totalCount > 0 ? (emptyCount / totalCount) * 100 : 0,
-          distinctValueCount: Object.keys(responsesByVariable[combo.variableId] || {}).length,
-          statusCounts: (summary.statusCounts || [])
-            .map(item => ({
-              ...item,
-              percentage: totalCount > 0 ? (item.count / totalCount) * 100 : 0
-            }))
-            .sort((a, b) => b.count - a.count)
-        };
-      }));
+      const { combos, frequencies } = localVariableAnalysis(this.data.responses, this.MAX_VALUES_PER_VARIABLE);
+      this.variableFrequencies.set(frequencies);
+      this.allVariableCombos.set(combos);
       this.totalFilteredVariables.set(this.allVariableCombos().length);
     } else {
       this.allVariableCombos.set([]);
@@ -445,31 +377,12 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
   getHiddenValueCount(combo: VariableCombo): number {
     const frequencies = this.variableFrequencies()[this.getComboKey(combo)] || [];
-    const distinctValueCount = combo.distinctValueCount ?? frequencies.length;
-    const displayedObservedValueCount = frequencies.filter(
-      item => !item.isSchemaOnly
-    ).length;
-    return Math.max(0, distinctValueCount - displayedObservedValueCount);
+    return hiddenValueCount(combo, frequencies);
   }
 
   private getFilteredCombos(): VariableCombo[] {
-    const normalizedSearchText = this.searchText().toLowerCase();
-    let filteredCombos = this.allVariableCombos();
-
-    if (normalizedSearchText) {
-      filteredCombos = this.allVariableCombos().filter(
-        combo => combo.unitName.toLowerCase().includes(normalizedSearchText) ||
-          combo.variableId.toLowerCase().includes(normalizedSearchText)
-      );
-    }
-
-    if (this.onlyWithEmptyValues()) {
-      filteredCombos = filteredCombos.filter(
-        combo => this.getComboSummary(combo).emptyCount > 0
-      );
-    }
-
-    return filteredCombos;
+    const filter = { search: this.searchText().trim().toLowerCase(), onlyEmpty: this.onlyWithEmptyValues() };
+    return this.allVariableCombos().filter(combo => matchesVariableCombo(combo, filter));
   }
 
   filterVariables(): void {
@@ -483,7 +396,7 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     const startIndex = this.currentPage() * this.pageSize();
     const endIndex = startIndex + this.pageSize();
     this.analysisRows.set(filteredRows.slice(startIndex, endIndex));
-    this.variableCombos.set(this.getCombosForRows(this.analysisRows()));
+    this.variableCombos.set(variableCombosForRows(this.allVariableCombos(), this.analysisRows()));
   }
 
   protected onSearchChange(value: string): void {
@@ -526,10 +439,9 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   onSortChange(sort: Sort): void {
-    this.sortBy.set(this.isSupportedSortBy(sort.active) ?
-      sort.active :
-      'unitName');
-    this.sortDirection.set(sort.direction === 'desc' ? 'desc' : 'asc');
+    const { sortBy, sortDirection } = normalizeVariableAnalysisSort(sort.active, sort.direction);
+    this.sortBy.set(sortBy);
+    this.sortDirection.set(sortDirection);
     this.currentPage.set(0);
 
     if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
@@ -1049,131 +961,11 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   private getFilteredRows(): VariableAnalysisTableRowDto[] {
-    return this.sortRows(this.createRowsFromCombos(this.getFilteredCombos()));
+    const sort = { sortBy: this.sortBy(), sortDirection: this.sortDirection() };
+    return this.createRowsFromCombos(this.getFilteredCombos()).sort((a, b) => compareVariableAnalysisRows(a, b, sort));
   }
 
   private createRowsFromCombos(
     combos: VariableCombo[]
   ): VariableAnalysisTableRowDto[] { return createVariableAnalysisRows(combos, this.variableFrequencies(), this.translate.instant.bind(this.translate)); }
-
-  private sortRows(
-    rows: VariableAnalysisTableRowDto[]
-  ): VariableAnalysisTableRowDto[] {
-    return [...rows].sort((a, b) => this.compareRows(a, b));
-  }
-
-  private compareRows(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto
-  ): number {
-    return this.compareSortValues(
-      this.getSortValue(a, this.sortBy()),
-      this.getSortValue(b, this.sortBy())
-    ) ||
-      this.compareValues(a.unitName, b.unitName) ||
-      this.compareValues(a.unitId, b.unitId) ||
-      this.compareValues(a.variableId, b.variableId) ||
-      this.compareValues(a.schemaOrder, b.schemaOrder) ||
-      this.compareValues(a.value, b.value) ||
-      this.compareValues(a.position, b.position) ||
-      this.compareValues(a.label, b.label);
-  }
-
-  private getSortValue(
-    row: VariableAnalysisTableRowDto,
-    sortBy: VariableAnalysisSortBy
-  ): string | number | null | undefined {
-    return row[sortBy];
-  }
-
-  private compareSortValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-
-    const result = this.compareDefinedValues(a, b);
-    return this.sortDirection() === 'desc' ? -result : result;
-  }
-
-  private compareValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-    return this.compareDefinedValues(a, b);
-  }
-
-  private compareDefinedValues(
-    a: string | number,
-    b: string | number
-  ): number {
-    if (typeof a === 'number' && typeof b === 'number') {
-      return a - b;
-    }
-    return String(a).localeCompare(String(b), 'de', {
-      numeric: true,
-      sensitivity: 'base'
-    });
-  }
-
-  private getCombosForRows(
-    rows: VariableAnalysisTableRowDto[]
-  ): VariableCombo[] {
-    const comboByKey = new Map(
-      this.allVariableCombos().map(combo => [this.getComboKey(combo), combo])
-    );
-    const seenKeys = new Set<string>();
-    const combos: VariableCombo[] = [];
-
-    rows.forEach(row => {
-      const comboKey = this.getComboKey(row);
-      if (seenKeys.has(comboKey)) {
-        return;
-      }
-      const combo = comboByKey.get(comboKey);
-      if (combo) {
-        combos.push(combo);
-        seenKeys.add(comboKey);
-      }
-    });
-
-    return combos;
-  }
-
-  private isSupportedSortBy(sortBy: string): sortBy is VariableAnalysisSortBy {
-    return [
-      'unitName',
-      'variableId',
-      'value',
-      'label',
-      'score',
-      'count',
-      'validOccurrenceCount',
-      'percentage',
-      'percentageTotal',
-      'percentageValid',
-      'totalCount',
-      'validCount',
-      'emptyCount',
-      'emptyPercentage',
-      'statusSummary'
-    ].includes(sortBy);
-  }
 }
