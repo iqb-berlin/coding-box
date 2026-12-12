@@ -16,6 +16,7 @@ import {
 import { WorkspaceTestResultsService } from '../../database/services/test-results';
 import { CacheService } from '../../cache/cache.service';
 import { ExportJobData, JobQueueService } from '../job-queue.service';
+import { ExportJobFileWriter } from './export-job-file-writer';
 import { ExportJobProcessor } from './export-job.processor';
 
 jest.mock('../../database/services/coding', () => ({
@@ -62,11 +63,11 @@ describe('ExportJobProcessor', () => {
       exportCodingListForJobAsJson: jest.fn(),
       exportCodingResultsAggregatedToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'aggregated')
       ),
-      exportCodingResultsByCoderToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'by-coder')
+      exportCodingResultsByCoderToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'by-coder')
       ),
-      exportCodingResultsByVariableToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'by-variable')
+      exportCodingResultsByVariableToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'by-variable')
       ),
-      exportCodingTimesReportToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'coding-times')
+      exportCodingTimesReportToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'coding-times')
       ),
       exportCodingResultsByVariableCompactAsCsvStream: jest.fn()
     };
@@ -110,18 +111,27 @@ describe('ExportJobProcessor', () => {
 
     const workspaceRepository = { existsBy: jest.fn().mockResolvedValue(true) };
     const exportArtifactService = new ExportArtifactService(cacheService as unknown as CacheService, workspaceRepository as never);
-    const processor = new ExportJobProcessor(
+    const writeTestData = (content: string) => jest.fn(async (
+      _workspaceId: number, filePath: string, _filters: unknown, progress: (percentage: number) => Promise<void>
+    ) => {
+      await progress(50);
+      await fs.promises.writeFile(filePath, content);
+    });
+    const testResults = { exportTestResultsToFile: writeTestData('results'), exportTestLogsToFile: writeTestData('logs') };
+    const writer = new ExportJobFileWriter(
       codingExportService as unknown as CodingExportService,
       codingExportOrchestratorService as unknown as CodingExportOrchestratorService,
-      {} as WorkspaceTestResultsService,
-      cacheService as unknown as CacheService,
-      jobQueueService as unknown as JobQueueService,
+      testResults as unknown as WorkspaceTestResultsService,
       codingPsychometricExportService as unknown as CodingPsychometricExportService,
       exportArtifactService
+    );
+    const processor = new ExportJobProcessor(
+      writer, cacheService as unknown as CacheService, jobQueueService as unknown as JobQueueService, exportArtifactService
     );
 
     return {
       processor,
+      testResults,
       codingExportService,
       codingExportOrchestratorService,
       cacheService,
@@ -1289,6 +1299,24 @@ describe('ExportJobProcessor', () => {
     }
   });
 
+  it.each([
+    ['test-results', 'exportTestResultsToFile', 'results'],
+    ['test-logs', 'exportTestLogsToFile', 'logs']
+  ] as const)('publishes the filtered %s file as CSV', async (exportType, method, content) => {
+    const { processor, testResults } = createProcessor();
+    const testResultFilters = { personIds: [9] };
+    const job = createJob({ exportType, testResultFilters });
+    const result = await processor.processWorkspaceJob(job);
+    try {
+      expect(testResults[method]).toHaveBeenCalledWith(7, expect.stringMatching(/\.csv$/), testResultFilters, expect.any(Function));
+      expect(job.updateProgress).toHaveBeenCalledWith({ percentage: 55, phase: 'writing' });
+      expect(result.fileName).toMatch(/\.csv$/);
+      expect(fs.readFileSync(result.filePath, 'utf8')).toBe(content);
+    } finally {
+      cleanup(result.filePath);
+    }
+  });
+
   it('writes by-coder Excel export jobs directly to the target file', async () => {
     const { processor, codingExportService } = createProcessor();
     let filePath: string | undefined;
@@ -1313,22 +1341,21 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingResultsByCoderToFile
-      ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        false,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example'
-      );
+      ).toHaveBeenCalledWith({
+        outputFilePath: expect.stringMatching(/\.xlsx$/),
+        workspaceId: 7,
+        outputCommentsInsteadOfCodes: true,
+        includeReplayUrl: true,
+        anonymizeCoders: true,
+        usePseudoCoders: false,
+        authToken: 'auth-token',
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3],
+        serverUrl: 'http://app.example'
+      });
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         'by-coder'
@@ -1365,25 +1392,24 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingResultsByVariableToFile
-      ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        false,
-        true,
-        true,
-        true,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example'
-      );
+      ).toHaveBeenCalledWith({
+        outputFilePath: expect.stringMatching(/\.xlsx$/),
+        workspaceId: 7,
+        includeModalValue: true,
+        includeDoubleCoded: true,
+        includeComments: true,
+        outputCommentsInsteadOfCodes: false,
+        includeReplayUrl: true,
+        anonymizeCoders: true,
+        usePseudoCoders: true,
+        authToken: 'auth-token',
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3],
+        serverUrl: 'http://app.example'
+      });
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         'by-variable'
@@ -1413,17 +1439,17 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingTimesReportToFile
-      ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3]
-      );
+      ).toHaveBeenCalledWith({
+        outputFilePath: expect.stringMatching(/\.xlsx$/),
+        workspaceId: 7,
+        anonymizeCoders: true,
+        usePseudoCoders: true,
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3]
+      });
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         'coding-times'
@@ -1463,24 +1489,23 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingResultsByVariableCompactAsCsvStream
-      ).toHaveBeenCalledWith(
-        7,
-        true,
-        true,
-        true,
-        false,
-        true,
-        true,
-        true,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example'
-      );
+      ).toHaveBeenCalledWith({
+        workspaceId: 7,
+        includeModalValue: true,
+        includeDoubleCoded: true,
+        includeComments: true,
+        outputCommentsInsteadOfCodes: false,
+        includeReplayUrl: true,
+        anonymizeCoders: true,
+        usePseudoCoders: true,
+        authToken: 'auth-token',
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3],
+        serverUrl: 'http://app.example'
+      });
       expect(result.fileName).toMatch(/\.csv$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         '\uFEFFcsv'

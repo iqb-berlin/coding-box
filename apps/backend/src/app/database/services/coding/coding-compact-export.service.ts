@@ -10,7 +10,9 @@ import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
-import { CompactByVariableRawRow, TrainingDiscussionExportResult, CompactByVariableGroup } from './coding-export.types';
+import {
+  VariableExportOptions, CompactByVariableRawRow, TrainingDiscussionExportResult, CompactByVariableGroup
+} from './coding-export.types';
 import { isLaterCoding } from './coding-export.util';
 import { CodingExportQueryService } from './coding-export-query.service';
 import { CodingExportFormattingService } from './coding-export-formatting.service';
@@ -31,80 +33,12 @@ export class CodingCompactExportService {
     private readonly replay: CodingExportReplayService
   ) {}
 
-  exportCodingResultsByVariableCompactAsCsvStream(
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string
-  ): Readable {
-    return Readable.from(this.generateCodingResultsByVariableCompactCsv(
-      workspaceId,
-      includeModalValue,
-      includeDoubleCoded,
-      includeComments,
-      outputCommentsInsteadOfCodes,
-      includeReplayUrl,
-      anonymizeCoders,
-      usePseudoCoders,
-      authToken,
-      req,
-      excludeAutoCoded,
-      checkCancellation,
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds,
-      serverUrl
-    ));
+  exportCodingResultsByVariableCompactAsCsvStream(options: VariableExportOptions): Readable {
+    return Readable.from(this.generateCodingResultsByVariableCompactCsv(options));
   }
 
-  async exportCodingResultsByVariableCompact(
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string
-  ): Promise<Buffer> {
-    const stream = this.exportCodingResultsByVariableCompactAsCsvStream(
-      workspaceId,
-      includeModalValue,
-      includeDoubleCoded,
-      includeComments,
-      outputCommentsInsteadOfCodes,
-      includeReplayUrl,
-      anonymizeCoders,
-      usePseudoCoders,
-      authToken,
-      req,
-      excludeAutoCoded,
-      checkCancellation,
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds,
-      serverUrl
-    );
+  async exportCodingResultsByVariableCompact(options: VariableExportOptions): Promise<Buffer> {
+    const stream = this.exportCodingResultsByVariableCompactAsCsvStream(options);
 
     return new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
@@ -116,24 +50,12 @@ export class CodingCompactExportService {
     });
   }
 
-  private async* generateCodingResultsByVariableCompactCsv(
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string
-  ): AsyncGenerator<string> {
+  private async* generateCodingResultsByVariableCompactCsv({
+    workspaceId, includeModalValue = false, includeDoubleCoded = false, includeComments = false,
+    outputCommentsInsteadOfCodes = false, includeReplayUrl = false, anonymizeCoders = false,
+    usePseudoCoders = false, authToken = '', req, excludeAutoCoded = false, checkCancellation,
+    jobDefinitionIds, coderTrainingIds, coderIds, serverUrl
+  }: VariableExportOptions): AsyncGenerator<string> {
     this.logger.log(`Exporting compact coding results by variable for workspace ${workspaceId}${excludeAutoCoded ? ' (manual coding only)' : ''}${includeModalValue ? ' with modal value' : ''}${includeDoubleCoded ? ' with double coding indicator' : ''}${includeComments ? ' with comments' : ''}${outputCommentsInsteadOfCodes ? ' with comments instead of codes' : ''}${includeReplayUrl ? ' with replay URLs' : ''}${anonymizeCoders ? ' with anonymized coders' : ''}${usePseudoCoders ? ' using pseudo coders' : ''}`);
 
     this.replay.clearPageMapsCache();

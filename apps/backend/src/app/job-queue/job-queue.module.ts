@@ -5,6 +5,7 @@ import { ContentPoolProcessor } from './processors/content-pool.processor';
 import { JobQueueClientModule } from './job-queue-client.module';
 import { TestPersonCodingProcessor } from './processors/test-person-coding.processor';
 import { CodingStatisticsProcessor } from './processors/coding-statistics.processor';
+import { ExportJobFileWriter } from './processors/export-job-file-writer';
 import { ExportJobProcessor } from './processors/export-job.processor';
 import { FlatResponseFilterOptionsProcessor } from './processors/flat-response-filter-options.processor';
 import { UploadResultsProcessor } from './processors/upload-results.processor';
@@ -64,6 +65,7 @@ export function getEnabledJobQueueProcessors(
   ],
   providers: [
     AutocoderRunService,
+    ExportJobFileWriter,
     ...getEnabledJobQueueProcessors()
   ],
   exports: [JobQueueClientModule]

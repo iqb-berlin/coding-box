@@ -2157,12 +2157,9 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    const csv = await streamToString(service.exportCodingResultsByVariableCompactAsCsvStream(
-      7,
-      true,
-      true,
-      true
-    ));
+    const csv = await streamToString(service.exportCodingResultsByVariableCompactAsCsvStream({
+      workspaceId: 7, includeModalValue: true, includeDoubleCoded: true, includeComments: true
+    }));
 
     expect(csv).toContain('"Unit";"Variable";"Test Person Login"');
     expect(csv).toContain('"Häufigster Wert";"Anzahl der Abweichungen";"Modalwert-Gleichstand";"Modalwert-Kandidaten";"Doppelkodierung"');
@@ -2250,23 +2247,9 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    const csv = await streamToString(service.exportCodingResultsByVariableCompactAsCsvStream(
-      7,
-      false,
-      false,
-      false,
-      false,
-      false,
-      true,
-      false,
-      '',
-      undefined,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      [101]
-    ));
+    const csv = await streamToString(service.exportCodingResultsByVariableCompactAsCsvStream({
+      workspaceId: 7, anonymizeCoders: true, coderIds: [101]
+    }));
 
     expect(csv).toContain('"UNIT";"VAR";"login-a";"code-a";"group-a";"K1";"5"');
     expect(firstBatchQuery.andWhere).toHaveBeenCalledWith(
@@ -2608,7 +2591,7 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     const filePath = path.join(tempDir, 'coding-times.xlsx');
 
     try {
-      await service.exportCodingTimesReportToFile(filePath, 1);
+      await service.exportCodingTimesReportToFile({ outputFilePath: filePath, workspaceId: 1 });
 
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.readFile(filePath);
