@@ -2,6 +2,8 @@ import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { of } from 'rxjs';
+import { TestResultBackendService } from './test-result-backend.service';
+import { TestResultPreferences } from './test-result-preferences';
 import { TestResultService } from './test-result.service';
 import { TestResultCacheService } from './test-result-cache.service';
 import { SERVER_URL } from '../../../injection-tokens';
@@ -139,6 +141,25 @@ describe('TestResultService', () => {
     });
   });
 
+  it('uses the same custom thresholds for the overview, details and queued export', () => {
+    const preferences = TestBed.inject(TestResultPreferences);
+    (localStorage.getItem as jest.Mock).mockImplementation(key => (key.endsWith('focus-lost-threshold-ms') ? '12000.5' : null));
+    const restored = new TestResultPreferences().settings;
+    expect(restored.focusLostThresholdMs).toBe(12001);
+    preferences.settings = restored;
+    service.getLogAnomalySummary(1).subscribe();
+    service.getLogAnomalyDetails(1).subscribe();
+    TestBed.inject(TestResultBackendService).startExportTestResultsJob(1, { includeLogAnomalies: true }).subscribe();
+    for (const suffix of ['log-anomaly-summary', 'log-anomaly-details']) {
+      const request = httpMock.expectOne(req => req.url.endsWith(suffix));
+      expect(request.request.params.get('focusLostThresholdMs')).toBe('12001');
+      request.flush({});
+    }
+    const job = httpMock.expectOne(req => req.url.endsWith('results/export/job'));
+    expect(job.request.body.logThresholds).toEqual(preferences.logThresholds);
+    job.flush({});
+  });
+
   describe('getLogAnomalySummary', () => {
     it('should fetch log anomaly summary with threshold parameters', () => {
       const mockResponse = {
@@ -177,7 +198,7 @@ describe('TestResultService', () => {
       });
 
       const req = httpMock.expectOne(
-        `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/log-anomaly-summary`
+        request => request.url === `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/log-anomaly-summary`
       );
       req.flush('Error', { status: 500, statusText: 'Server Error' });
     });
@@ -215,7 +236,7 @@ describe('TestResultService', () => {
       });
 
       const req = httpMock.expectOne(
-        `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/log-anomaly-details`
+        request => request.url === `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/log-anomaly-details`
       );
       req.flush('Error', { status: 500, statusText: 'Server Error' });
     });

@@ -15,6 +15,7 @@ describe('TestResultsUploadResultDialogComponent', () => {
 
   const data: TestResultsUploadResultDialogData = {
     resultType: 'responses',
+    logMetricsScope: 'files',
     manualAppliedResultsOverview: {
       totalIncompleteResponses: 10,
       appliedResponses: 7,
@@ -132,6 +133,19 @@ describe('TestResultsUploadResultDialogComponent', () => {
 
     fixture = TestBed.createComponent(TestResultsUploadResultDialogComponent);
     component = fixture.componentInstance;
+  });
+
+  it.each([
+    ['files', 'Logdaten in den importierten Dateien', 'Bei mehreren Importaufträgen'],
+    ['workspace', 'Logdaten im Arbeitsbereich nach dem Import', 'Jeder berücksichtigte Heftname zählt einmal']
+  ] as const)('shows the source of %s log metrics', (scope, title, hint) => {
+    component.data = { ...data, logMetricsScope: scope, result: { ...data.result, importedLogs: true } };
+    fixture.detectChanges();
+    const section: HTMLElement = fixture.nativeElement.querySelector('.log-coverage-section');
+    expect(section.querySelector('.section-title')?.textContent).toBe(title);
+    expect(section.textContent).toContain(hint);
+    const counts = section.querySelectorAll('.v');
+    expect(counts[1].textContent?.replace(/\s/g, '')).toBe(scope === 'workspace' ? '1/2' : '1');
   });
 
   it('shows a retry when coding freshness is unavailable and displays the recovered warnings', () => {

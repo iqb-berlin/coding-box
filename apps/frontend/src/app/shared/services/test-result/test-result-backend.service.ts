@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import {
   Observable, catchError, of, throwError
 } from 'rxjs';
+import { TestResultPreferences } from './test-result-preferences';
 import { SERVER_URL } from '../../../injection-tokens';
 import { suppressGlobalHttpErrorContext } from '../../../core/interceptors/http-error-context';
 
@@ -18,6 +19,7 @@ export interface TestResultExportJob {
   providedIn: 'root'
 })
 export class TestResultBackendService {
+  private readonly preferences = inject(TestResultPreferences);
   private readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
 
@@ -59,7 +61,7 @@ export class TestResultBackendService {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/results/export/job`;
     return this.http.post<{ jobId: string; message: string }>(
       url,
-      filters || {},
+      filters?.includeLogAnomalies ? { ...filters, logThresholds: this.preferences.logThresholds } : filters || {},
       {}
     );
   }

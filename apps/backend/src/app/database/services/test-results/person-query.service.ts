@@ -3,6 +3,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Brackets, Repository, SelectQueryBuilder, ObjectLiteral
 } from 'typeorm';
+import {
+  applyLogUnitExclusions, hasBookletLogsSql, visibleLogUnitSql, visitExclusionParameters
+} from './booklet-visit-status';
 import { getErrorMessage } from '../../../utils/error.util';
 import Persons from '../../entities/persons.entity';
 import { Booklet } from '../../entities/booklet.entity';
@@ -297,51 +300,36 @@ export class PersonQueryService {
     unitDetails?: { bookletName: string; unitKey: string; hasLog: boolean }[];
   }> {
     try {
-      // Get detailed booklet stats
       const start = Date.now();
-      const bookletRows = await this.bookletRepository
-        .createQueryBuilder('booklet')
+      const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+      const hasLogs = hasBookletLogsSql('booklet.id', visibleLogUnitSql('u', 'bookletinfo.name'));
+      const bookletQuery = this.bookletRepository.createQueryBuilder('booklet')
         .innerJoin('booklet.person', 'person')
         .innerJoin('booklet.bookletinfo', 'bookletinfo')
-        .leftJoin('booklet.bookletLogs', 'bookletlog')
         .select('bookletinfo.name', 'name')
-        .addSelect('COUNT(bookletlog.id)', 'logCount')
+        .addSelect(`BOOL_OR(${hasLogs})`, 'hasLog')
         .where('person.workspace_id = :workspaceId', { workspaceId })
-        .andWhere('person.consider = :consider', { consider: true })
-        .groupBy('bookletinfo.name')
-        .getRawMany();
-
-      const bookletDetails = bookletRows.map(row => ({
-        name: row.name,
-        hasLog: Number(row.logCount) > 0
-      }));
-
+        .andWhere('person.consider = TRUE')
+        .setParameters(visitExclusionParameters(exclusions))
+        .groupBy('bookletinfo.name');
+      this.applyIgnoredBookletsToQuery(bookletQuery, exclusions.ignoredBooklets);
+      const bookletDetails = await bookletQuery.getRawMany<{ name: string; hasLog: boolean }>();
       const totalBooklets = bookletDetails.length;
       const bookletsWithLogs = bookletDetails.filter(b => b.hasLog).length;
 
-      // Get detailed unit stats
-      const unitRows = await this.unitRepository
-        .createQueryBuilder('unit')
+      const unitQuery = this.unitRepository.createQueryBuilder('unit')
         .innerJoin('unit.booklet', 'booklet')
         .innerJoin('booklet.bookletinfo', 'bookletinfo')
         .innerJoin('booklet.person', 'person')
-        .leftJoin('unit.unitLogs', 'unitlog')
         .select('bookletinfo.name', 'bookletName')
-        .addSelect('COALESCE(unit.alias, unit.name)', 'unitKey')
-        .addSelect('COUNT(unitlog.id)', 'logCount')
+        .addSelect('unit.name', 'unitKey')
+        .addSelect('BOOL_OR(EXISTS (SELECT 1 FROM unitlog ul WHERE ul.unitid = unit.id))', 'hasLog')
         .where('person.workspace_id = :workspaceId', { workspaceId })
-        .andWhere('person.consider = :consider', { consider: true })
+        .andWhere('person.consider = TRUE')
         .groupBy('bookletinfo.name')
-        .addGroupBy('unit.alias')
-        .addGroupBy('unit.name')
-        .getRawMany();
-
-      const unitDetails = unitRows.map(row => ({
-        bookletName: row.bookletName,
-        unitKey: row.unitKey,
-        hasLog: Number(row.logCount) > 0
-      }));
-
+        .addGroupBy('unit.name');
+      applyLogUnitExclusions(unitQuery, exclusions);
+      const unitDetails = await unitQuery.getRawMany<{ bookletName: string; unitKey: string; hasLog: boolean }>();
       const totalUnits = unitDetails.length;
       const unitsWithLogs = unitDetails.filter(u => u.hasLog).length;
 

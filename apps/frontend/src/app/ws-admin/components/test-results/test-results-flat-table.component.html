@@ -132,7 +132,8 @@
                 {{ 'test-results-table.session' | translate }}
               </span>
             </mat-option>
-            <mat-option value="shortProcessing">
+            <mat-option value="unknownDuration" [disabled]="flatFilters().shortProcessing || processingDurationEnabled()">{{ 'test-results-table.unknown-duration' | translate }}</mat-option>
+            <mat-option value="shortProcessing" [disabled]="flatFilters().unknownDuration === true">
               <span
                 [matTooltip]="'test-results-table.short-processing-help' | translate">
                 {{ 'test-results-table.short-processing' | translate }}
@@ -144,12 +145,14 @@
                 {{ 'test-results-table.long-loading' | translate }}
               </span>
             </mat-option>
-            <mat-option value="processingDuration">
+            <mat-option value="processingDuration" [disabled]="flatFilters().unknownDuration === true">
               <span
                 [matTooltip]="'test-results-table.processing-help' | translate">
                 {{ 'test-results-table.processing' | translate }}
               </span>
             </mat-option>
+            <mat-option value="noLogs">{{ 'test-results-table.no-logs' | translate }}</mat-option>
+            <mat-option value="missingNavigation">{{ 'ui-text.test-results-summary.missing-units' | translate }}</mat-option>
             <mat-option value="unitProgressComplete">
               <span [matTooltip]="'test-results-table.completed-help' | translate">
                 {{ 'test-results-table.completed' | translate }}
@@ -258,7 +261,10 @@
             <th mat-header-cell *matHeaderCellDef>{{ 'test-results-table.unit' | translate }}</th>
             <td mat-cell *matCellDef="let row">
               <button mat-button type="button" (click)="$event.stopPropagation(); openUnitInfoFromFlatRow(row)">
-                {{ row.unit }}
+                {{ row.bookletUnitName || row.unit }}
+                @if (row.bookletUnitName && row.bookletUnitName !== row.unit) {
+                <small>{{ 'test-results-table.original-unit' | translate: { id: row.unit } }}</small>
+                }
               </button>
             </td>
           </ng-container>
@@ -281,12 +287,12 @@
                 [class.critical]="getLogAnomalySeverity(row) === 'critical'"
                 [class.warning]="getLogAnomalySeverity(row) === 'warning'"
                 [class.info]="getLogAnomalySeverity(row) === 'info'"
-                [class.clean]="!hasLogAnomaliesForRow(row)"
+                [class.clean]="row.hasImportedLogs && !hasLogAnomaliesForRow(row)"
                 [matTooltip]="getLogAnomalyTooltip(row)"
               >
-                {{ getLogAnomalySeverityLabel(row) }}
+                {{ 'test-results-table.booklet-scope' | translate }} · {{ getLogAnomalySeverityLabel(row) }}
                 @if (row.logAnomalies?.length) {
-                <span class="log-status-count">{{ row.logAnomalies.length }}</span>
+                <span class="log-status-count">{{ 'test-results-table.rule-count' | translate: { count: row.logAnomalies.length } }}</span>
                 }
               </span>
             </td>

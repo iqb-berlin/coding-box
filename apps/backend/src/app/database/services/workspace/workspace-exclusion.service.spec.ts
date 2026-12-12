@@ -44,7 +44,7 @@ describe('WorkspaceExclusionService', () => {
     cacheService.get.mockResolvedValue(cached);
 
     await expect(service.resolveExclusionsForQueries(7)).resolves.toBe(cached);
-    expect(cacheService.get).toHaveBeenCalledWith('workspace-exclusions-7');
+    expect(cacheService.get).toHaveBeenCalledWith('workspace-exclusions-v2-7');
     expect(workspaceRepository.findOne).not.toHaveBeenCalled();
     expect(fileUploadRepository.find).not.toHaveBeenCalled();
     expect(cacheService.set).not.toHaveBeenCalled();
@@ -61,9 +61,9 @@ describe('WorkspaceExclusionService', () => {
     fileUploadRepository.find.mockResolvedValue([
       {
         file_id: 'booklet-a',
-        data: '<Booklet><Testlet id="T1"><Unit id="unit-a.XML" />' +
+        data: '<Booklet><Testlet id="T1"><Unit id="unit-a.XML" alias="inside" />' +
           '<Testlet id="nested"><Unit id="unit-b" /></Testlet></Testlet>' +
-          '<Testlet id="T2"><Unit id="unit-c" /></Testlet></Booklet>'
+          '<Testlet id="T2"><Unit id="unit-a.XML" alias="outside" /></Testlet></Booklet>'
       },
       {
         file_id: 'booklet-b',
@@ -74,7 +74,7 @@ describe('WorkspaceExclusionService', () => {
       globalIgnoredUnits: ['UNIT-GLOBAL'],
       ignoredBooklets: ['BOOKLET-IGNORE'],
       testletIgnoredUnits: [
-        { bookletId: 'BOOKLET-A', unitId: 'UNIT-A' },
+        { bookletId: 'BOOKLET-A', unitId: 'UNIT-A', unitAlias: 'INSIDE' },
         { bookletId: 'BOOKLET-A', unitId: 'UNIT-B' }
       ]
     };
@@ -86,7 +86,7 @@ describe('WorkspaceExclusionService', () => {
     expect(fileUploadRepository.find).toHaveBeenCalledWith({
       where: { workspace_id: 7, file_type: 'Booklet' }
     });
-    expect(cacheService.set).toHaveBeenCalledWith('workspace-exclusions-7', expected, 3600);
+    expect(cacheService.set).toHaveBeenCalledWith('workspace-exclusions-v2-7', expected, 3600);
   });
 
   it('reads transactional settings and files through the supplied manager without using shared caches', async () => {
@@ -172,7 +172,7 @@ describe('WorkspaceExclusionService', () => {
 
     await service.invalidateExclusionCache(7);
     expect(cacheService.delete).toHaveBeenCalledTimes(1);
-    expect(cacheService.delete).toHaveBeenCalledWith('workspace-exclusions-7');
+    expect(cacheService.delete).toHaveBeenCalledWith('workspace-exclusions-v2-7');
   });
 
   it.each<[ExclusionContext, boolean]>([

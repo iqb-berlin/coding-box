@@ -1,14 +1,19 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
+import {
+  applyLogUnitExclusions, bookletVisitStatus, navigationStatusLabels, visitExclusionParameters
+} from './booklet-visit-status';
+import type { ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
+import { controllerRunDurations, durationCategory } from './controller-run-duration';
 import { Booklet } from '../../entities/booklet.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { statusNumberToString } from '../../utils/response-status-converter';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { applyExclusionsToQuery, excludeAutocoderGeneratedResponses } from './test-results.util';
+import { excludeAutocoderGeneratedResponses } from './test-results.util';
 
 import {
-  applyFlatResponseFilters, buildLongLoadingFilter, FlatResponseFilters, normalizeFlatResponseFilters
+  applyFlatResponseFilters, FlatResponseFilters, normalizeFlatResponseFilters
 } from './flat-response-filters';
 
 @Injectable()
@@ -28,26 +33,9 @@ export class TestResultsFilterOptionsService {
 
     return this.connection.query(
       `
-        SELECT DISTINCT
-          CASE
-            WHEN first_duration.duration_ms IS NULL THEN 'Unbekannt'
-            WHEN first_duration.duration_ms < $2 THEN 'Kurz'
-            ELSE 'Lang'
-          END AS v
+        SELECT DISTINCT ${durationCategory('$2')} AS v
         FROM unnest($1::int[]) AS filtered_booklets("bookletId")
-        LEFT JOIN LATERAL (
-          SELECT (bl_terminated.ts - bl_running.ts) AS duration_ms
-          FROM bookletlog bl_running
-          JOIN bookletlog bl_terminated
-            ON bl_terminated.bookletid = bl_running.bookletid
-          WHERE bl_running.bookletid = filtered_booklets."bookletId"
-            AND bl_running.key = 'CONTROLLER'
-            AND bl_running.parameter = 'RUNNING'
-            AND bl_terminated.key = 'CONTROLLER'
-            AND bl_terminated.parameter = 'TERMINATED'
-          ORDER BY bl_running.id ASC, bl_terminated.id ASC
-          LIMIT 1
-        ) first_duration ON TRUE
+        LEFT JOIN LATERAL (${controllerRunDurations('filtered_booklets."bookletId"')}) durations ON TRUE
         ORDER BY v ASC
         LIMIT ${limit}
       `,
@@ -55,39 +43,13 @@ export class TestResultsFilterOptionsService {
     );
   }
 
-  private async queryFlatResponseUnitProgressOptions(
-    bookletIds: number[],
-    maxOptions: number
-  ): Promise<Array<{ v: string }>> {
-    const limit = Math.max(1, Math.floor(maxOptions));
-
+  private queryFlatResponseUnitProgressOptions(bookletIds: number[], limit: number, exclusions: ResolvedWorkspaceExclusions): Promise<Array<{ v: string }>> {
+    const params = visitExclusionParameters(exclusions);
+    const visit = bookletVisitStatus('b.id', 'bi.name', '$2', '$3');
     return this.connection.query(
-      `
-        SELECT DISTINCT progress.v AS v
-        FROM unnest($1::int[]) AS filtered_booklets("bookletId")
-        CROSS JOIN LATERAL (
-          SELECT
-            CASE
-              WHEN COUNT(DISTINCT progress_unit.id) > 0
-                AND COUNT(DISTINCT progress_unit.id) =
-                  COUNT(DISTINCT CASE
-                    WHEN progress_log.id IS NOT NULL THEN progress_unit.id
-                  END)
-              THEN 'complete'
-              ELSE 'incomplete'
-            END AS v
-          FROM unit progress_unit
-          LEFT JOIN bookletlog progress_log
-            ON progress_log.bookletid = filtered_booklets."bookletId"
-            AND progress_log.key = 'CURRENT_UNIT_ID'
-            AND progress_log.parameter = progress_unit.alias
-          WHERE progress_unit.bookletid = filtered_booklets."bookletId"
-            AND progress_unit.alias IS NOT NULL
-        ) progress
-        ORDER BY progress.v ASC
-        LIMIT ${limit}
-      `,
-      [bookletIds]
+      `SELECT DISTINCT ${visit} AS v FROM booklet b JOIN bookletinfo bi ON bi.id = b.infoid
+       WHERE b.id = ANY($1::int[]) ORDER BY v LIMIT $4`,
+      [bookletIds, params.ignoredVisitUnits, params.ignoredVisitUnitsByBooklet, limit]
     );
   }
 
@@ -101,17 +63,13 @@ export class TestResultsFilterOptionsService {
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    applyExclusionsToQuery(baseQb, exclusions, {
-      bookletInfoAlias: 'bookletinfo'
-    });
+    applyLogUnitExclusions(baseQb, exclusions);
     excludeAutocoderGeneratedResponses(baseQb);
 
     if (filters.tags) baseQb.innerJoin('unit.tags', 'unitTag');
-    applyFlatResponseFilters(baseQb, filters, 'options');
+    applyFlatResponseFilters(baseQb, filters, 'options', exclusions);
 
-    const loadingFilter = await buildLongLoadingFilter(this.connection, workspaceId, filters, 'options');
-    if (loadingFilter) baseQb.andWhere(loadingFilter.condition, loadingFilter.parameters);
-    return baseQb;
+    return { baseQb, exclusions };
   }
 
   async findFlatResponseFilterOptions(
@@ -165,7 +123,7 @@ export class TestResultsFilterOptionsService {
 
     const filters = normalizeFlatResponseFilters(options);
 
-    const baseQb = await this.buildFilterOptionsQuery(workspaceId, filters);
+    const { baseQb, exclusions } = await this.buildFilterOptionsQuery(workspaceId, filters);
 
     // Person, booklet, session and log options depend only on which booklets
     // contain a matching response. Resolve that set once before reading those lists.
@@ -203,7 +161,7 @@ export class TestResultsFilterOptionsService {
       distinctValues(booklets, 'person.group'),
       distinctValues(booklets, 'person.login'),
       distinctValues(booklets, 'bookletinfo.name'),
-      distinctValues(baseQb, 'COALESCE(unit.alias, unit.name)'),
+      distinctValues(baseQb, "unnest(array_remove(ARRAY[NULLIF(unit.name, ''), NULLIF(unit.alias, '')], NULL))"),
       distinctValues(baseQb, 'response.variableid'),
       distinctValues(baseQb, 'response.status'),
       distinctValues(tagged, 'unitTag.tag', true),
@@ -219,7 +177,7 @@ export class TestResultsFilterOptionsService {
         MAX_OPTIONS,
         filters.processingDurationThresholdMs
       ),
-      this.queryFlatResponseUnitProgressOptions(bookletIds, MAX_OPTIONS)
+      this.queryFlatResponseUnitProgressOptions(bookletIds, MAX_OPTIONS, exclusions)
     ]);
 
     const mapVals = (rows: Array<{ v: string }>) => (rows || []).map(r => String(r.v || '').trim()).filter(Boolean);
@@ -237,11 +195,8 @@ export class TestResultsFilterOptionsService {
 
     const processingDurationsOut = mapVals(processingDurationRows);
 
-    const unitProgressesOut = Array.from(
-      new Set(mapVals(unitProgressRows).map(v => v.toLowerCase()))
-    )
-      .filter(v => v === 'complete' || v === 'incomplete')
-      .map(v => (v === 'complete' ? 'Vollständig' : 'Unvollständig'));
+    const visitOptions = new Map<string, string>(Object.entries(navigationStatusLabels));
+    const unitProgressesOut = mapVals(unitProgressRows).flatMap(value => visitOptions.get(value.toLowerCase()) || []);
 
     return {
       codes: mapVals(codeRows),

@@ -25,14 +25,15 @@ import {
   ResolvedWorkspaceExclusions, WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
+import { applyLogUnitExclusions } from './booklet-visit-status';
 import {
-  applyExclusionsToQuery, applyFlatResponseTextFilters, applyIgnoredBookletsToQuery, excludeAutocoderGeneratedResponses
+  applyFlatResponseTextFilters, applyIgnoredBookletsToQuery, excludeAutocoderGeneratedResponses
 } from './test-results.util';
 import {
   FlatResponseOptions, FlatResponseResult, LogAnomalyCode, LogAnomalySummary, LogAnomalyThresholds
 } from './workspace-test-results.types';
 import {
-  applyFlatResponseFilters, buildLongLoadingFilter, FlatResponseFilters, normalizeFlatResponseFilters, RESPONSE_VALUE_SEARCH_PREFIX_LENGTH
+  applyFlatResponseFilters, FlatResponseFilters, normalizeFlatResponseFilters, RESPONSE_VALUE_SEARCH_PREFIX_LENGTH
 } from './flat-response-filters';
 
 const MAX_FLAT_RESPONSE_PAGE_SIZE = 500;
@@ -130,15 +131,13 @@ export class TestResultsResponsesService {
       undefined;
     if (matchingBooklets?.length === 0) return [[], 0];
 
-    const loadingFilter = await buildLongLoadingFilter(queryRunner || this.connection, workspaceId, filters, 'responses');
     const createQuery = () => {
-      const query = this.createFlatResponseQuery(workspaceId, filters, queryRunner);
-      applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
+      const query = this.createFlatResponseQuery(workspaceId, filters, exclusions, queryRunner);
+      applyLogUnitExclusions(query, exclusions);
       if (matchingBooklets) {
         // A semi-join lets PostgreSQL hash the matching IDs once for broad log filters.
         query.andWhere('bookletEntity.id IN (SELECT unnest(CAST(:matchingBooklets AS int[])))', { matchingBooklets });
       }
-      if (loadingFilter) query.andWhere(loadingFilter.condition, loadingFilter.parameters);
       return query;
     };
     const rowQuery = createQuery();
@@ -186,6 +185,7 @@ export class TestResultsResponsesService {
         login: String(r.login || ''),
         booklet: String(r.booklet || ''),
         unit: String(r.unit || ''),
+        bookletUnitName: String(r.bookletUnitName || r.unit || ''),
         response: String(r.response || ''),
         responseStatus: statusLabel || String(r.responseStatus ?? ''),
         responseValue: String(r.responseValue ?? ''),
@@ -205,6 +205,7 @@ export class TestResultsResponsesService {
     return [
       mapped.map(row => ({
         ...row,
+        hasImportedLogs: filters.includeLogAnomalies ? anomaliesByBooklet.has(row.bookletId) : undefined,
         logAnomalies: anomaliesByBooklet.get(row.bookletId) || []
       })),
       total
@@ -249,6 +250,7 @@ export class TestResultsResponsesService {
   private createFlatResponseQuery(
     workspaceId: number,
     filters: FlatResponseFilters,
+    exclusions: ResolvedWorkspaceExclusions,
     queryRunner?: QueryRunner
   ): SelectQueryBuilder<ResponseEntity> {
     const query = this.responseRepository.createQueryBuilder('response', queryRunner)
@@ -259,7 +261,7 @@ export class TestResultsResponsesService {
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
     excludeAutocoderGeneratedResponses(query);
-    applyFlatResponseFilters(query, filters);
+    applyFlatResponseFilters(query, filters, 'responses', exclusions);
     return query;
   }
 
@@ -282,6 +284,7 @@ export class TestResultsResponsesService {
         'person.login AS "login"',
         'bookletinfo.name AS "booklet"',
         'COALESCE(unit.alias, unit.name) AS "unit"',
+        'unit.name AS "bookletUnitName"',
         'response.variableid AS "response"',
         'response.status AS "responseStatus"',
         'SUBSTRING(response.value, 1, :maxResponseValueLen) AS "responseValue"',
