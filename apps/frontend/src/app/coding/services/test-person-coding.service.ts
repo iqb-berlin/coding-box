@@ -9,11 +9,8 @@ import {
   Observable,
   Subject,
   catchError,
-  finalize,
   map,
   of,
-  shareReplay,
-  tap,
   throwError
 } from 'rxjs';
 import type { AutocodingSelection } from '../../../../../../api-dto/request-contracts';
@@ -38,6 +35,9 @@ import { AutocodingReadinessDto } from '../../../../../../api-dto/coding/autocod
 import { ResponseMatchingFlag } from '../../shared/services/workspace/workspace-settings.service';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
 import type { ManualCodingPlanningSnapshot } from './manual-coding-planning-snapshot.model';
+import { CodingStatusCache, AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-status-cache';
+
+export type { AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-status-cache';
 
 import { CodingReliabilityService } from './coding-reliability.service';
 import {
@@ -175,34 +175,6 @@ export interface CodingProgressOverview {
   coveredSourceResponseCount?: number;
 }
 
-export interface AppliedResultsOverview {
-  totalIncompleteResponses: number;
-  appliedResponses: number;
-  remainingResponses: number;
-  completionPercentage: number;
-  rawTotalIncompleteResponses: number;
-  rawAppliedResponses: number;
-  rawCompletionPercentage: number;
-  aggregationActive: boolean;
-  aggregationThreshold: number | null;
-  aggregatedDuplicateCases: number;
-  statusTotalIncompleteResponses?: number;
-  responseAnalysisRawCases?: number;
-  coveredSourceVariableCount?: number;
-  coveredSourceResponseCount?: number;
-  deriveErrorTotalResponses?: number;
-  deriveErrorAppliedResponses?: number;
-  deriveErrorRemainingResponses?: number;
-  deriveErrorRawTotalResponses?: number;
-  deriveErrorRawAppliedResponses?: number;
-}
-
-export interface CodingStatusOverviewSnapshot {
-  codingFreshness: CodingFreshnessSummaryDto;
-  autocodingReadiness: AutocodingReadinessDto;
-  appliedResultsOverview: AppliedResultsOverview;
-}
-
 @Injectable({
   providedIn: 'root'
 })
@@ -221,47 +193,7 @@ export class TestPersonCodingService {
     CodingStatisticsVersion
   >();
 
-  private codingFreshnessCache = new Map<number, CodingFreshnessSummaryDto>();
-  private codingFreshnessRequests = new Map<
-    number,
-    Observable<CodingFreshnessSummaryDto>
-  >();
-
-  private autocodingReadinessCache = new Map<string, AutocodingReadinessDto>();
-  private autocodingReadinessRequests = new Map<
-    string,
-    Observable<AutocodingReadinessDto>
-  >();
-
-  private autocodingReadinessCacheOnlyRequests = new Map<
-    string,
-    Observable<AutocodingReadinessDto | null>
-  >();
-
-  private codingFreshnessScopeCache = new Map<
-    string,
-    CodingFreshnessScopeDto
-  >();
-
-  private codingFreshnessScopeRequests = new Map<
-    string,
-    Observable<CodingFreshnessScopeDto>
-  >();
-
-  private appliedResultsOverviewCache = new Map<
-    number,
-  AppliedResultsOverview | null
-  >();
-
-  private appliedResultsOverviewRequests = new Map<
-    number,
-    Observable<AppliedResultsOverview | null>
-  >();
-
-  private manualCodingPlanningSnapshots = new Map<
-    number,
-    ManualCodingPlanningSnapshot
-  >();
+  private readonly statusCache = new CodingStatusCache();
 
   private responseAnalysisGuardPollTimers = new Map<
     number,
@@ -281,7 +213,6 @@ export class TestPersonCodingService {
   private readonly responseAnalysisGuardPollIntervalMs = 5000;
   private readonly freshnessCodingGuardPollIntervalMs = 5000;
   private readonly responseAnalysisGuardJobId = 'manual-response-analysis';
-  private codingStatusCacheGeneration = 0;
   autoCodingCompleted$ = this.autoCodingCompletedSubject.asObservable();
   testResultsChanged$ = this.testResultsChangedSubject.asObservable();
 
@@ -295,16 +226,6 @@ export class TestPersonCodingService {
 
   private hasJobId(jobId: string | null | undefined): jobId is string {
     return typeof jobId === 'string' && jobId.trim().length > 0;
-  }
-
-  private deleteCacheKeysForWorkspace<T>(
-    cache: Map<string, T>,
-    workspaceId: number
-  ): void {
-    const workspacePrefix = `${workspaceId}:`;
-    Array.from(cache.keys())
-      .filter(key => key.startsWith(workspacePrefix))
-      .forEach(key => cache.delete(key));
   }
 
   notifyAutoCodingCompleted(jobId?: string): void {
@@ -332,56 +253,17 @@ export class TestPersonCodingService {
   }
 
   invalidateCodingStatusCache(workspaceId?: number): void {
-    this.codingStatusCacheGeneration += 1;
-    if (!workspaceId) {
-      this.codingFreshnessCache.clear();
-      this.codingFreshnessRequests.clear();
-      this.autocodingReadinessCache.clear();
-      this.autocodingReadinessRequests.clear();
-      this.autocodingReadinessCacheOnlyRequests.clear();
-      this.codingFreshnessScopeCache.clear();
-      this.codingFreshnessScopeRequests.clear();
-      this.appliedResultsOverviewCache.clear();
-      this.appliedResultsOverviewRequests.clear();
-      this.manualCodingPlanningSnapshots.clear();
-      return;
-    }
-
-    this.codingFreshnessCache.delete(workspaceId);
-    this.codingFreshnessRequests.delete(workspaceId);
-    this.appliedResultsOverviewCache.delete(workspaceId);
-    this.appliedResultsOverviewRequests.delete(workspaceId);
-    this.manualCodingPlanningSnapshots.delete(workspaceId);
-    this.deleteCacheKeysForWorkspace(
-      this.autocodingReadinessCache,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.autocodingReadinessRequests,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.autocodingReadinessCacheOnlyRequests,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.codingFreshnessScopeCache,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.codingFreshnessScopeRequests,
-      workspaceId
-    );
+    this.statusCache.invalidate(workspaceId);
   }
 
   getManualCodingPlanningSnapshot(
     workspaceId: number
   ): ManualCodingPlanningSnapshot | null {
-    return this.manualCodingPlanningSnapshots.get(workspaceId) ?? null;
+    return this.statusCache.workspace(workspaceId).snapshot;
   }
 
   beginManualCodingPlanningSnapshot(): number {
-    return this.codingStatusCacheGeneration;
+    return this.statusCache.beginSnapshot();
   }
 
   saveManualCodingPlanningSnapshot(
@@ -389,31 +271,14 @@ export class TestPersonCodingService {
     snapshot: ManualCodingPlanningSnapshot,
     cacheGeneration: number
   ): void {
-    if (cacheGeneration === this.codingStatusCacheGeneration) {
-      this.manualCodingPlanningSnapshots.set(workspaceId, snapshot);
-    }
+    this.statusCache.saveSnapshot(workspaceId, snapshot, cacheGeneration);
   }
 
   getCachedCodingStatusOverview(
     workspaceId: number,
     autoCoderRun: 1 | 2 = 1
   ): CodingStatusOverviewSnapshot | null {
-    const codingFreshness = this.codingFreshnessCache.get(workspaceId);
-    const autocodingReadiness = this.autocodingReadinessCache.get(
-      `${workspaceId}:${autoCoderRun}`
-    );
-    const appliedResultsOverview =
-      this.appliedResultsOverviewCache.get(workspaceId);
-
-    if (!codingFreshness || !autocodingReadiness || !appliedResultsOverview) {
-      return null;
-    }
-
-    return {
-      codingFreshness,
-      autocodingReadiness,
-      appliedResultsOverview
-    };
+    return this.statusCache.workspace(workspaceId).overview(autoCoderRun);
   }
 
   private createAutocodingReadinessFallback(
@@ -693,45 +558,21 @@ export class TestPersonCodingService {
   }
 
   private loadCodingFreshness(workspaceId: number): Observable<CodingFreshnessSummaryDto> {
-    const cached = this.codingFreshnessCache.get(workspaceId);
-    if (cached) {
-      return of(cached);
-    }
+    const entry = this.statusCache.workspace(workspaceId).freshness;
+    if (entry.value) return of(entry.value);
 
     if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
       return throwError(() => new Error('Coding freshness is unavailable while background processing is active'));
     }
 
-    const pendingRequest = this.codingFreshnessRequests.get(workspaceId);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
+    return entry.load(() => this.http
       .get<CodingFreshnessSummaryDto>(
         `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness`,
         {
           headers: this.authHeader,
           context: suppressGlobalHttpErrorContext()
         }
-      )
-      .pipe(
-        tap(summary => {
-          if (this.codingStatusCacheGeneration === requestGeneration) {
-            this.codingFreshnessCache.set(workspaceId, summary);
-          }
-        }),
-        finalize(() => {
-          if (this.codingFreshnessRequests.get(workspaceId) === request$) {
-            this.codingFreshnessRequests.delete(workspaceId);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
-      );
-
-    this.codingFreshnessRequests.set(workspaceId, request$);
-    return request$;
+      ));
   }
 
   getAutocodingReadiness(
@@ -739,126 +580,43 @@ export class TestPersonCodingService {
     autoCoderRun: 1 | 2 = 1,
     forceRefresh = false
   ): Observable<AutocodingReadinessDto> {
-    const cacheKey = `${workspaceId}:${autoCoderRun}`;
-    const cached = this.autocodingReadinessCache.get(cacheKey);
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(
-        cached ||
-          this.createAutocodingReadinessFallback(workspaceId, autoCoderRun)
-      );
+    const entry = this.statusCache.workspace(workspaceId).readiness[autoCoderRun];
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(entry.value ?? this.createAutocodingReadinessFallback(workspaceId, autoCoderRun));
     }
-
-    if (!forceRefresh) {
-      if (cached) {
-        return of(cached);
-      }
-
-      const pendingRequest = this.autocodingReadinessRequests.get(cacheKey);
-      if (pendingRequest) {
-        return pendingRequest;
-      }
-    }
-
-    let params = new HttpParams().set('autoCoderRun', autoCoderRun.toString());
-    if (forceRefresh) {
-      params = params.set('forceRefresh', 'true');
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<AutocodingReadinessDto>(
+    return entry.load(() => {
+      let params = new HttpParams().set('autoCoderRun', autoCoderRun.toString());
+      if (forceRefresh) params = params.set('forceRefresh', 'true');
+      return this.http.get<AutocodingReadinessDto>(
         `${this.serverUrl}admin/workspace/${workspaceId}/coding/readiness`,
         {
           headers: this.authHeader,
           params,
           context: suppressGlobalHttpErrorContext()
         }
-      )
-      .pipe(
-        tap(readiness => {
-          if (
-            this.codingStatusCacheGeneration === requestGeneration &&
-            this.autocodingReadinessRequests.get(cacheKey) === request$
-          ) {
-            this.autocodingReadinessCache.set(cacheKey, readiness);
-          }
-        }),
-        catchError(error => throwError(() => error)),
-        finalize(() => {
-          if (this.autocodingReadinessRequests.get(cacheKey) === request$) {
-            this.autocodingReadinessRequests.delete(cacheKey);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
       );
-
-    this.autocodingReadinessRequests.set(cacheKey, request$);
-    return request$;
+    }, forceRefresh);
   }
 
   getCachedAutocodingReadiness(
     workspaceId: number,
     autoCoderRun: 1 | 2 = 1
   ): Observable<AutocodingReadinessDto | null> {
-    const cacheKey = `${workspaceId}:${autoCoderRun}`;
-    const cached = this.autocodingReadinessCache.get(cacheKey);
-    if (cached) {
-      return of(cached);
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(this.statusCache.workspace(workspaceId).readiness[autoCoderRun].value ?? null);
     }
 
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(null);
-    }
-
-    const pendingRequest =
-      this.autocodingReadinessCacheOnlyRequests.get(cacheKey);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const params = new HttpParams()
-      .set('autoCoderRun', autoCoderRun.toString())
-      .set('cacheOnly', 'true');
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<AutocodingReadinessDto | null>(
+    return this.statusCache.cachedReadiness(workspaceId, autoCoderRun, () => {
+      const params = new HttpParams().set('autoCoderRun', autoCoderRun.toString()).set('cacheOnly', 'true');
+      return this.http.get<AutocodingReadinessDto | null>(
         `${this.serverUrl}admin/workspace/${workspaceId}/coding/readiness`,
         {
           headers: this.authHeader,
           params,
           context: suppressGlobalHttpErrorContext()
         }
-      )
-      .pipe(
-        map(readiness => (this.codingStatusCacheGeneration === requestGeneration ?
-          readiness :
-          null)
-        ),
-        tap(readiness => {
-          if (
-            readiness &&
-            this.autocodingReadinessCacheOnlyRequests.get(cacheKey) === request$
-          ) {
-            this.autocodingReadinessCache.set(cacheKey, readiness);
-          }
-        }),
-        catchError(() => of(null)),
-        finalize(() => {
-          if (
-            this.autocodingReadinessCacheOnlyRequests.get(cacheKey) === request$
-          ) {
-            this.autocodingReadinessCacheOnlyRequests.delete(cacheKey);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
       );
-
-    this.autocodingReadinessCacheOnlyRequests.set(cacheKey, request$);
-    return request$;
+    }).pipe(catchError(() => of(null)));
   }
 
   getCodingFreshnessScope(
@@ -866,72 +624,25 @@ export class TestPersonCodingService {
     version?: 'v1' | 'v2' | 'v3',
     states?: ('PENDING' | 'STALE' | 'MANUAL_REVIEW_REQUIRED')[]
   ): Observable<CodingFreshnessScopeDto> {
-    const cacheKey = [
-      workspaceId,
-      version || 'all',
-      states?.join(',') || 'all'
-    ].join(':');
-    const cached = this.codingFreshnessScopeCache.get(cacheKey);
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(
-        cached ||
-          this.createCodingFreshnessScopeFallback(workspaceId, version, states)
-      );
+    const entry = this.statusCache.workspace(workspaceId).scope(version, states);
+    const fallback = () => this.createCodingFreshnessScopeFallback(workspaceId, version, states);
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(entry.value ?? fallback());
     }
 
-    if (cached) {
-      return of(cached);
-    }
-
-    const pendingRequest = this.codingFreshnessScopeRequests.get(cacheKey);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    let params = new HttpParams();
-    if (version) {
-      params = params.set('version', version);
-    }
-    if (states && states.length > 0) {
-      params = params.set('state', states.join(','));
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<CodingFreshnessScopeDto>(
+    return entry.load(() => {
+      let params = new HttpParams();
+      if (version) params = params.set('version', version);
+      if (states?.length) params = params.set('state', states.join(','));
+      return this.http.get<CodingFreshnessScopeDto>(
         `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness/scope`,
         {
           headers: this.authHeader,
           params,
           context: suppressGlobalHttpErrorContext()
         }
-      )
-      .pipe(
-        tap(scope => {
-          if (this.codingStatusCacheGeneration === requestGeneration) {
-            this.codingFreshnessScopeCache.set(cacheKey, scope);
-          }
-        }),
-        catchError(() => of(
-          this.createCodingFreshnessScopeFallback(
-            workspaceId,
-            version,
-            states
-          )
-        )
-        ),
-        finalize(() => {
-          if (this.codingFreshnessScopeRequests.get(cacheKey) === request$) {
-            this.codingFreshnessScopeRequests.delete(cacheKey);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
       );
-
-    this.codingFreshnessScopeRequests.set(cacheKey, request$);
-    return request$;
+    }).pipe(catchError(() => of(fallback())));
   }
 
   startFreshnessCoding(
@@ -1183,48 +894,14 @@ export class TestPersonCodingService {
   getAppliedResultsOverview(
     workspaceId: number
   ): Observable<AppliedResultsOverview | null> {
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return this.appliedResultsOverviewCache.has(workspaceId) ?
-        of(this.appliedResultsOverviewCache.get(workspaceId) ?? null) :
-        of(null);
+    const entry = this.statusCache.workspace(workspaceId).applied;
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(entry.value ?? null);
     }
-
-    if (this.appliedResultsOverviewCache.has(workspaceId)) {
-      return of(this.appliedResultsOverviewCache.get(workspaceId) ?? null);
-    }
-
-    const pendingRequest = this.appliedResultsOverviewRequests.get(workspaceId);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<AppliedResultsOverview>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/applied-results-overview`,
-        { headers: this.authHeader }
-      )
-      .pipe(
-        tap(overview => {
-          if (this.codingStatusCacheGeneration === requestGeneration) {
-            this.appliedResultsOverviewCache.set(workspaceId, overview);
-          }
-        }),
-        catchError(() => of(null)),
-        finalize(() => {
-          if (
-            this.appliedResultsOverviewRequests.get(workspaceId) === request$
-          ) {
-            this.appliedResultsOverviewRequests.delete(workspaceId);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
-      );
-
-    this.appliedResultsOverviewRequests.set(workspaceId, request$);
-    return request$;
+    return entry.load(() => this.http.get<AppliedResultsOverview>(
+      `${this.serverUrl}admin/workspace/${workspaceId}/coding/applied-results-overview`,
+      { headers: this.authHeader }
+    )).pipe(catchError(() => of(null)));
   }
 
   generateCoderTrainingPackages(
