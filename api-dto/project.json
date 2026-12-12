@@ -1,0 +1,24 @@
+{
+  "name": "api-dto",
+  "$schema": "../node_modules/nx/schemas/project-schema.json",
+  "projectType": "library",
+  "sourceRoot": "api-dto",
+  "targets": {
+    "lint": {
+      "executor": "@nx/eslint:lint",
+      "options": {
+        "lintFilePatterns": ["api-dto/**/*.ts"],
+        "maxWarnings": 0
+      }
+    },
+    "test": {
+      "executor": "@nx/jest:jest",
+      "outputs": ["{workspaceRoot}/coverage/api-dto"],
+      "options": {
+        "jestConfig": "api-dto/jest.config.cjs",
+        "codeCoverage": true,
+        "passWithNoTests": false
+      }
+    }
+  }
+}

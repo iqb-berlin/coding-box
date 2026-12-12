@@ -3,7 +3,7 @@ const { createPlugin, defaults, options } = require('./structure-rules.cjs');
 
 module.exports = [
   {
-    files: ['apps/backend/src/**/*.ts', 'apps/frontend/src/**/*.ts'],
+    files: ['apps/backend/src/**/*.ts', 'apps/frontend/src/**/*.ts', 'api-dto/**/*.ts'],
     ignores: ['**/*.spec.ts', '**/*.test.ts', '**/*.d.ts', '**/*test.factory.ts', '**/*.mock.ts'],
     plugins: { structure: createPlugin(baseline) },
     rules: {
