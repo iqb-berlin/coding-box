@@ -11,7 +11,9 @@ import {
 } from '@angular/material/dialog';
 import { MatList, MatListItem } from '@angular/material/list';
 import { MatButton } from '@angular/material/button';
-import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../utils/log-display';
+import {
+  filterAndSortLogs, formatLogSpan, formatLogTimestamp, logTime
+} from '../../utils/log-display';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,7 +25,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
         <span class="log-count">{{ 'ui-text.log-dialog.entry-count' | translate: { length: (data.logs.length) } }}</span>
         @if (processingDuration) {
         <span class="processing-duration">
-          <span class="duration-label">{{ 'ui-text.log-dialog.processing-duration' | translate }}</span>
+          <span class="duration-label">{{ 'ui-text.log-dialog.booklet-span' | translate }}</span>
           <span class="duration-value">{{ processingDuration }}</span>
         </span>
         } @if (data.units && data.units.length > 0) {
@@ -44,6 +46,9 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
     </div>
 
     <div mat-dialog-content>
+      @if (processingDuration) {
+        <p>{{ 'ui-text.log-dialog.booklet-span-hint' | translate }}</p>
+      }
       <!-- Session Information Section -->
       @if (data.sessions && data.sessions.length > 0) {
       <div class="session-section">
@@ -56,7 +61,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
           <div class="session-item">
             <div class="session-header">
               <span class="session-timestamp">
-                {{ formatTimestamp(session.ts) }}
+                {{ formatTimestamp(session.ts) ?? ('ui-text.log-dialog.unknown-time' | translate) }}
               </span>
             </div>
             <div class="session-details">
@@ -102,7 +107,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
             <div class="log-content">
               <div class="log-header">
                 <span class="log-key">{{ log.key }}</span>
-                <span class="log-timestamp">{{ formatTimestamp(log.ts) }}</span>
+                <span class="log-timestamp">{{ formatTimestamp(log.ts) ?? ('ui-text.log-dialog.unknown-time' | translate) }}</span>
               </div>
               <div class="log-parameter">{{ log.parameter }}</div>
             </div>
@@ -463,28 +468,20 @@ export class LogDialogComponent implements OnInit {
     this.unitProgressComplete = allUnitsVisited && unitAliases.length > 0;
   }
 
-  /**
-   * Calculates the time difference between CONTROLLER/POLLING and CONTROLLER/TERMINATED events
-   */
   private calculateProcessingDuration(): void {
-    const pollingLog = this.data.logs.find(
-      log => log.key === 'CONTROLLER' && log.parameter === 'RUNNING'
-    );
-    const terminatedLog = this.data.logs.find(
-      log => log.key === 'CONTROLLER' && log.parameter === 'TERMINATED'
-    );
-    if (pollingLog && terminatedLog) {
-      const pollingTime = Number(pollingLog.ts);
-      const terminatedTime = Number(terminatedLog.ts);
-
-      if (!Number.isNaN(pollingTime) && !Number.isNaN(terminatedTime)) {
-        // Calculate the difference in milliseconds
-        const durationMs = terminatedTime - pollingTime;
-
-        // Store the duration for display
-        this.processingDuration = formatDuration(durationMs);
+    let firstStart: number | null = null;
+    let lastEnd: number | null = null;
+    for (const log of this.data.logs) {
+      if (log.key !== 'CONTROLLER') continue;
+      const time = logTime(log.ts);
+      if (time === null) continue;
+      if (log.parameter === 'RUNNING') {
+        firstStart = Math.min(firstStart ?? time, time);
+      } else if (log.parameter === 'TERMINATED' || log.parameter === 'TERMINATED_PAUSED') {
+        lastEnd = Math.max(lastEnd ?? time, time);
       }
     }
+    this.processingDuration = formatLogSpan(firstStart, lastEnd);
   }
 
   protected readonly formatTimestamp = formatLogTimestamp;

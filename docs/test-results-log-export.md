@@ -11,6 +11,14 @@ Die optionalen Logspalten beschreiben das Person-Testheft. Jede Aufgabenzeile de
 | `log_anomaly_max_severity` | Höchster technischer Schweregrad unter den ausgelösten Regeln. |
 | `log_anomaly_codes`, `log_anomaly_labels` | Kennungen und Kurztexte der ausgelösten Regeln, je Feld mit `|` getrennt. |
 
+## Was die Logdaten belegen
+
+Ein Controllerfehler vor der ersten Aufgabe zählt mit, wenn das zugehörige Person-Testheft und der Heftlogeintrag importiert wurden. Fehlt beim Import die Zuordnung zum Person-Testheft, kann die Auswertung den Fehler nicht erfassen. Für ein Heft ohne exportierbare Aufgabenzeile gibt es im Antwortexport keine Zeile. Ein leerer Fehlerzähler bei fehlenden Logs hat deshalb eine andere Bedeutung als die Zahl 0 bei vorhandenen Logs.
+
+Der Heftdialog zeigt die Zeitspanne vom frühesten datierten `RUNNING` bis zum letzten datierten `TERMINATED` oder `TERMINATED_PAUSED`. Sie enthält auch Pausen und Unterbrechungen zwischen Läufen. Die Dauerfilter werten einzelne Läufe aus. Die Regel `session_span_long` betrachtet die Spanne aller datierten Heft-, Sitzungs- und berücksichtigten Aufgabenereignisse.
+
+Ein Zeitstempel von 0 erscheint als „Zeitpunkt unbekannt“. Ein `LOST` kann auch beim Neuladen oder regulären Beenden entstehen. Ein quittiertes `resume` belegt die Verarbeitung des Befehls. Ob die Aufgabe anschließend geöffnet wurde, lässt sich daraus allein nicht ableiten.
+
 ## Hinweise zur Umstellung
 
 Das frühere `log_anomaly_count` summierte je nach Regel unterschiedliche Größen, etwa Fehlerereignisse und Aufgaben. Neue Exporte verwenden die getrennten Felder für Regelanzahl und Controller-Fehler. Historische Summen lassen sich ohne die einzelnen Regelbefunde nicht in diese beiden Zahlen umrechnen.
