@@ -2,18 +2,29 @@ import { randomUUID } from 'node:crypto';
 import fs = require('node:fs');
 import * as path from 'node:path';
 import Redis from 'ioredis';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ExecutionContext } from '@nestjs/common';
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
+import { requestIdMiddleware } from '../http/request-id.middleware';
+import { WorkspaceCodingVersionController } from '../admin/workspace/workspace-coding-version.controller';
+import { WorkspaceCodingImportController } from '../admin/workspace/workspace-coding-import.controller';
+import { AccessLevelGuard } from '../admin/workspace/access-level.guard';
+import { WorkspaceGuard } from '../admin/workspace/workspace.guard';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { CodingStatisticsService, ExternalCodingImportService } from '../database/services/coding';
+import { CodingResetPreviewService } from '../database/services/coding/coding-reset-preview.service';
+import { JournalService } from '../database/services/shared';
+import { ExternalCodingImportProcessor } from './processors/external-coding-import.processor';
 import { WorkspaceTestResultsImportController } from '../admin/workspace/workspace-test-results-import.controller';
 import { ResultUploadStagingService, RESULT_UPLOAD_ROOT } from '../admin/workspace/result-upload-staging.service';
 import { UploadResultsService } from '../database/services/test-results';
 import { CacheService } from '../cache/cache.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
+import { createExternalCodingImportFile, externalImportJobId, removeExternalCodingImportFile } from './external-coding-import-file.util';
 import { JobQueueService } from './job-queue.service';
 import { jobQueueClientProviders } from './job-queue-client.module';
 
@@ -62,7 +73,7 @@ integration('Workspace result job starts with two API instances', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks();
-    for (const name of ['test-results-upload', 'test-person-coding']) {
+    for (const name of ['test-results-upload', 'test-person-coding', 'external-coding-import', 'reset-coding-version']) {
       await apps[0].get<Queue>(getQueueToken(name)).obliterate({ force: true });
     }
   });
@@ -142,6 +153,117 @@ integration('Workspace result job starts with two API instances', () => {
       await fs.promises.rm(directory, { recursive: true, force: true });
     }
   }, 15000);
+
+  it('accepts one HTTP import, returns 409 for a concurrent reset and hands off the staged bytes', async () => {
+    const servers = await Promise.all(apps.map(async api => {
+      const http = await Test.createTestingModule({
+        controllers: [WorkspaceCodingImportController, WorkspaceCodingVersionController],
+        providers: [
+          { provide: JobQueueService, useValue: api.get(JobQueueService) },
+          { provide: JournalService, useValue: { recordEvent: jest.fn() } },
+          ...[ExternalCodingImportService, CodingResetPreviewService, CodingStatisticsService, CacheService]
+            .map(provide => ({ provide, useValue: {} }))
+        ]
+      }).overrideGuard(JwtAuthGuard).useValue({
+        canActivate: (context: ExecutionContext) => {
+          context.switchToHttp().getRequest().user = { id: 1 };
+          return true;
+        }
+      }).overrideGuard(WorkspaceGuard)
+        .useValue({ canActivate: () => true })
+        .overrideGuard(AccessLevelGuard)
+        .useValue({ canActivate: () => true })
+        .compile();
+      const server = http.createNestApplication();
+      server.use(requestIdMiddleware);
+      await server.listen(0, '127.0.0.1');
+      return server;
+    }));
+    const post = async (index: number, route: string, body: object) => fetch(
+      `${await servers[index].getUrl()}/admin/workspace/17/coding/${route}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Request-Id': 'http-retry' }, body: JSON.stringify(body) }
+    );
+    const queue = apps[0].get<Queue>(getQueueToken('external-coding-import'));
+    const add = queue.add.bind(queue);
+    let status: number | undefined;
+    let file: string | undefined;
+    jest.spyOn(queue, 'add').mockImplementationOnce(async (...args) => {
+      file = args[1].tempFilePath;
+      status = (await post(1, 'reset-version', { version: 'v2' })).status;
+      return add(...args);
+    });
+    try {
+      const payload = { file: Buffer.from('synthetic').toString('base64'), fileName: 'codes.csv' };
+      const response = await post(0, 'external-coding-import/apply', payload);
+      expect(response.status).toBe(202);
+      expect(status).toBe(409);
+      const { jobId } = await response.json() as { jobId: string };
+      const repeated = await post(1, 'external-coding-import/apply', payload);
+      expect(await repeated.json()).toEqual({ jobId });
+      expect(await queue.getWaitingCount()).toBe(1);
+      const job = await apps[1].get(JobQueueService).getExternalCodingImportJob(jobId);
+      const importExternalCoding = jest.fn().mockResolvedValue({
+        processedRows: 1, updatedRows: 1, errors: [], affectedRows: []
+      });
+      const processor = new ExternalCodingImportProcessor({ importExternalCoding } as never, { set: jest.fn() } as never);
+      await processor.processWorkspaceJob(job!);
+      expect(importExternalCoding).toHaveBeenCalledWith(17, expect.objectContaining(payload), expect.any(Function), 1);
+      expect(fs.existsSync(path.dirname(file!))).toBe(false);
+      await job!.remove();
+      const reset = await post(1, 'reset-version', { version: 'v2' });
+      expect(reset.status).toBe(201);
+      const second = await post(0, 'reset-version', { version: 'v2' });
+      expect(await second.json()).toEqual(await reset.json());
+      expect((await post(0, 'reset-version', { version: 'v1' })).status).toBe(409);
+    } finally {
+      if (file) removeExternalCodingImportFile(file);
+      await Promise.all(servers.map(server => server.close()));
+    }
+  }, 15000);
+
+  it.each(['reset', 'import'])('serializes competing writes during and after %s admission', async first => {
+    const api = apps[0].get(JobQueueService);
+    const other = apps[1].get(JobQueueService);
+    const reset = (jobs: JobQueueService, workspaceId: number) => jobs.addResetCodingVersionJob({ workspaceId, version: 'v2' });
+    const importCodes = (jobs: JobQueueService, workspaceId: number) => jobs.addExternalCodingImportJob({
+      workspaceId, requestedByUserId: 1, fileName: 'codes.csv', tempFilePath: 'unused'
+    });
+    const [start, compete] = first === 'reset' ? [reset, importCodes] : [importCodes, reset];
+    const queue = apps[0].get<Queue>(getQueueToken(first === 'reset' ? 'reset-coding-version' : 'external-coding-import'));
+    const add = queue.add.bind(queue);
+    jest.spyOn(queue, 'add').mockImplementationOnce(async (...args) => {
+      await expect(compete(other, 17)).rejects.toBeInstanceOf(ConflictException);
+      await expect(compete(other, 18)).resolves.toBeDefined();
+      return add(...args);
+    });
+    const admitted = await start(api, 17);
+    await expect(compete(other, 17)).rejects.toBeInstanceOf(ConflictException);
+    await expect(start(other, 17)).rejects.toBeInstanceOf(ConflictException);
+    await admitted.remove();
+    await expect(compete(other, 17)).resolves.toBeDefined();
+  });
+
+  it('cleans up a waiting import cancelled on another API instance', async () => {
+    const file = createExternalCodingImportFile(Buffer.from('synthetic'));
+    try {
+      const job = await apps[0].get(JobQueueService).addExternalCodingImportJob({
+        workspaceId: 7, requestedByUserId: 1, tempFilePath: file, fileName: 'codes.csv'
+      });
+      expect(job.id).toBe(externalImportJobId(file));
+      expect(await apps[1].get(JobQueueService).cancelWorkspaceJob(7, 'external-coding-import', job.id!)).toBe(true);
+      expect(fs.existsSync(path.dirname(file))).toBe(false);
+    } finally { removeExternalCodingImportFile(file); }
+  });
+
+  it('blocks a reset during an admitted result upload, independently of start order', async () => {
+    const api = apps[0].get(JobQueueService);
+    const other = apps[1].get(JobQueueService);
+    const [upload] = await api.addUploadJobs({ workspaceId: 17, ...uploadData }, [files[0]]);
+    await expect(other.addResetCodingVersionJob({ workspaceId: 17, version: 'v2' })).rejects.toBeInstanceOf(ConflictException);
+    await upload.remove();
+    await other.addResetCodingVersionJob({ workspaceId: 17, version: 'v2' });
+    await expect(api.addUploadJobs({ workspaceId: 17, ...uploadData }, files)).rejects.toBeInstanceOf(ConflictException);
+  });
 
   it('admits a later request when Redis rejects the enqueue', async () => {
     const queue = apps[0].get<Queue>(getQueueToken('test-results-upload'));

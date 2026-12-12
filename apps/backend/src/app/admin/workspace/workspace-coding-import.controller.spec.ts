@@ -17,6 +17,7 @@ describe('WorkspaceCodingImportController', () => {
     };
     const jobQueueService = {
       assertNoDependencyConflicts: jest.fn().mockResolvedValue(undefined),
+      getExternalCodingImportJob: jest.fn().mockResolvedValue(null),
       addExternalCodingImportJob: jest.fn().mockResolvedValue({ id: 'import-test' })
     };
     const cacheService = { get: jest.fn() };
@@ -54,6 +55,25 @@ describe('WorkspaceCodingImportController', () => {
       }
     }
   );
+
+  it('recovers the accepted job and retains the file after a lost queue acknowledgement', async () => {
+    const { controller, jobQueueService } = createController();
+    let file = '';
+    jobQueueService.addExternalCodingImportJob.mockImplementationOnce(async data => {
+      file = data.tempFilePath;
+      jobQueueService.getExternalCodingImportJob.mockImplementationOnce(async id => ({ id, data }));
+      throw new Error('acknowledgement lost');
+    });
+    try {
+      const result = await controller.applyExternalCodingImport(17, {
+        file: Buffer.from('coding').toString('base64'), fileName: 'coding.csv'
+      }, { user: { id: 7 } });
+      expect(result.jobId).toBe(path.basename(path.dirname(file)));
+      expect(fs.readFileSync(file, 'utf8')).toBe('coding');
+    } finally {
+      if (file) removeExternalCodingImportFile(file);
+    }
+  });
 
   it('removes staged data if queue insertion fails', async () => {
     const { controller, jobQueueService } = createController();

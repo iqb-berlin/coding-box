@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   Controller,
   Post,
   Get,
@@ -16,8 +17,9 @@ import {
   ApiOkResponse, ApiParam, ApiTags, ApiOperation
 } from '@nestjs/swagger';
 import { Response } from 'express';
+import { resultRequestJobId } from '../../job-queue/workspace-result-job-start';
 import { requireJobId } from '../../job-queue/job-queue.util';
-import { createExternalCodingImportFile, removeExternalCodingImportFile } from '../../job-queue/external-coding-import-file.util';
+import { createExternalCodingImportFile, externalImportJobId, removeExternalCodingImportFile } from '../../job-queue/external-coding-import-file.util';
 import { getErrorMessage } from '../../utils/error.util';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { ValidatedBody } from '../../http/validated-body.decorator';
@@ -121,7 +123,7 @@ export class WorkspaceCodingImportController {
   async applyExternalCodingImport(
     @WorkspaceId() workspace_id: number,
     @ValidatedBody('ExternalCodingImportDto') body: RequestBody<'ExternalCodingImportDto'>,
-    @Req() req: { user?: { id?: number } }
+    @Req() req: { user?: { id?: number }; requestId?: string }
   ): Promise<{ jobId: string }> {
     const requestedByUserId = req.user?.id;
     if (typeof requestedByUserId !== 'number' || !Number.isSafeInteger(requestedByUserId) || requestedByUserId <= 0) {
@@ -131,10 +133,21 @@ export class WorkspaceCodingImportController {
       throw new BadRequestException('File data is required.');
     }
 
+    const { file, ...parameters } = body;
+    const receipt = resultRequestJobId(req.requestId, workspace_id, requestedByUserId, parameters, file);
+    if (receipt && await this.jobQueueService.getExternalCodingImportJob(receipt)) return { jobId: receipt };
     await this.jobQueueService.assertNoDependencyConflicts('external-coding-import', workspace_id);
 
-    const fileBuffer = Buffer.from(body.file, 'base64');
-    const tempFilePath = createExternalCodingImportFile(fileBuffer);
+    const fileBuffer = Buffer.from(file, 'base64');
+    let tempFilePath: string;
+    try {
+      tempFilePath = createExternalCodingImportFile(fileBuffer, receipt);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new ConflictException('This import is already being submitted.');
+      }
+      throw error;
+    }
 
     this.logger.log(
       `Wrote temp file for external coding import: ${tempFilePath} (${fileBuffer.length} bytes)`
@@ -154,6 +167,12 @@ export class WorkspaceCodingImportController {
       });
     } catch (error) {
       try {
+        // A lost enqueue acknowledgement or a failed DB commit does not undo a Redis write.
+        const id = externalImportJobId(tempFilePath);
+        const accepted = id && await this.jobQueueService.getExternalCodingImportJob(id);
+        if (accepted && accepted.data.tempFilePath === tempFilePath && accepted.data.workspaceId === workspace_id) {
+          return { jobId: requireJobId(accepted) };
+        }
         removeExternalCodingImportFile(tempFilePath);
       } catch (cleanupError) {
         this.logger.warn(`Failed to clean up unqueued import: ${getErrorMessage(cleanupError)}`);

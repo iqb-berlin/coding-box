@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { createExternalCodingImportFile, removeExternalCodingImportFile } from './external-coding-import-file.util';
+import {
+  createExternalCodingImportFile, externalImportJobId, pruneExternalCodingImports, removeExternalCodingImportFile
+} from './external-coding-import-file.util';
 
 describe('external coding import file lifecycle', () => {
   it('cleans up a private directory even if its import file was already removed', () => {
@@ -23,6 +25,28 @@ describe('external coding import file lifecycle', () => {
       expect(fs.existsSync(file)).toBe(false);
       expect(fs.readFileSync(sibling, 'utf8')).toBe('another job');
     } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('prunes only aged, unreferenced imports and retains files on a queue outage', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-import-test-'));
+    const cwd = jest.spyOn(process, 'cwd').mockReturnValue(directory);
+    try {
+      const [abandoned, running, unknown, fresh] = Array.from({ length: 4 }, () => createExternalCodingImportFile(Buffer.from('coding')));
+      for (const file of [abandoned, running, unknown]) fs.utimesSync(path.dirname(file), 1, 1);
+      const warn = jest.fn();
+      const canRemove = jest.fn(async id => {
+        if (id === externalImportJobId(unknown)) throw new Error('offline');
+        return id !== externalImportJobId(running);
+      });
+      await pruneExternalCodingImports(canRemove, warn);
+      expect(canRemove).toHaveBeenCalledTimes(3);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(fs.existsSync(path.dirname(abandoned))).toBe(false);
+      for (const file of [fresh, running, unknown]) expect(fs.existsSync(file)).toBe(true);
+    } finally {
+      cwd.mockRestore();
       fs.rmSync(directory, { recursive: true, force: true });
     }
   });

@@ -24,7 +24,7 @@ export async function enqueueVariableAnalysis(
     removeOnFail: { age: 604800 },
     ...options,
     deduplication: { id: `workspace-${data.workspaceId}` }
-  });
+  }, data.workspaceId);
   const job = await queue.add('variable-analysis', data, opts);
   // BullMQ returns the winner's ID if a concurrent add is deduplicated.
   if (job.id !== opts.jobId) throw conflict();

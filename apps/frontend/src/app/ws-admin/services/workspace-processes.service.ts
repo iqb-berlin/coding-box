@@ -2,7 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { SERVER_URL } from '../../injection-tokens';
-import { ProcessDto } from '../../../../../../api-dto/workspaces/process-dto';
+import { ProcessDto, ProcessPageDto } from '../../../../../../api-dto/workspaces/process-dto';
 
 @Injectable({
   providedIn: 'root'
@@ -13,6 +13,12 @@ export class WorkspaceProcessesService {
 
   private get serverUrl(): string {
     return this.rawServerUrl.endsWith('/') ? this.rawServerUrl.slice(0, -1) : this.rawServerUrl;
+  }
+
+  getProcessPage(workspaceId: number, offset: number, limit: number): Observable<ProcessPageDto> {
+    return this.http.get<ProcessPageDto>(`${this.serverUrl}/admin/workspace/${workspaceId}/processes`, {
+      params: { offset, limit }
+    });
   }
 
   getProcesses(workspaceId: number): Observable<ProcessDto[]> {

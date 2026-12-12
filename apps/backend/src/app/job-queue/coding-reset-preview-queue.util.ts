@@ -44,7 +44,7 @@ async function enqueuePreview(queue: Queue, data: ResetCodingPreviewJobData): Pr
   }
   return queue.add('coding-reset-preview', data, withQueueJobId({
     attempts: 1, removeOnComplete: { age: 300, count: 100 }, removeOnFail: { age: 300, count: 100 }
-  }));
+  }, data.workspaceId));
 }
 
 export async function addCodingResetPreviewJob(database: DataSource, queue: Queue, data: ResetCodingPreviewJobData) {

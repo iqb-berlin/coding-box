@@ -18,7 +18,7 @@ import { TestPersonCodingProcessor } from './processors/test-person-coding.proce
 import { CodingResetPreviewProcessor } from './processors/coding-reset-preview.processor';
 import { CodingResetPreviewService } from '../database/services/coding/coding-reset-preview.service';
 import { createJobQueueOptions, JOB_QUEUE_NAMES } from './job-queue.config';
-import { requireJobId } from './job-queue.util';
+import { requireJobId, withQueueJobId } from './job-queue.util';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { CacheService } from '../cache/cache.service';
 
@@ -241,6 +241,48 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
       jest.restoreAllMocks();
       await worker.close(true);
       await exports.obliterate({ force: true });
+    }
+  });
+
+  it('hydrates only the requested page despite 500 foreign jobs and reconciles changes', async () => {
+    const stats = app.get<Queue>(getQueueToken('coding-statistics'));
+    const foreign = await stats.addBulk(Array.from({ length: 500 }, () => ({ name: 'stats', data: { workspaceId: 82 }, opts: withQueueJobId({}, 82) })));
+    const owned = await stats.add('stats', { workspaceId: 81 }, { timestamp: 100 });
+    const redis = await stats.getBackend().client;
+    const opts = await redis.runCommand('hget', [stats.toKey(foreign[0].id!), 'opts']);
+    expect(JSON.parse(String(opts))).toMatchObject({ processOwner: 82 });
+    const load = jest.spyOn(stats, 'getJob');
+    const history = jest.spyOn(stats, 'getJobs');
+    const ranges = jest.spyOn(stats, 'getRanges');
+    try {
+      const first = await workspaceJobs.listProcessPage(81, 0, 1);
+      expect(first).toMatchObject({ total: 1, items: [{ id: owned.id }], types: ['coding-statistics'] });
+      expect(load.mock.calls).toEqual([[owned.id]]);
+      expect(history).not.toHaveBeenCalled();
+      await foreign[0].updateProgress(12);
+      await owned.updateProgress(37);
+      expect(await workspaceJobs.listProcessPage(81, 0, 1)).toMatchObject({
+        total: 1, items: [{ id: owned.id, progress: 37 }]
+      });
+      expect(ranges).toHaveBeenCalledTimes(1);
+      expect(load.mock.calls).toEqual([[owned.id], [owned.id]]);
+      load.mockClear();
+      const upload = {
+        queueName: 'test-files-upload', id: 'upload', timestamp: 110, progress: 10, status: 'active' as const
+      };
+      expect(await workspaceJobs.listProcessPage(81, 0, 1, upload)).toMatchObject({ items: [upload], total: 2 });
+      expect(load).not.toHaveBeenCalled();
+      expect(ranges).toHaveBeenCalledTimes(1);
+      const newer = await stats.add('stats', { workspaceId: 81 }, { timestamp: 120 });
+      expect(await workspaceJobs.listProcessPage(81, 1, 1, upload)).toMatchObject({ items: [upload], total: 3 });
+      await owned.remove();
+      expect(await workspaceJobs.listProcessPage(81, 0, 5)).toMatchObject({ items: [{ id: newer.id }], total: 1 });
+      expect(load.mock.calls).toEqual([[newer.id]]);
+    } finally {
+      load.mockRestore();
+      history.mockRestore();
+      ranges.mockRestore();
+      await stats.obliterate({ force: true });
     }
   });
 

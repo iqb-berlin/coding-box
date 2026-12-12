@@ -69,6 +69,30 @@ describe('JobQueueService and workspace queue access', () => {
         { provide: DataSource, useValue: database }
       ]
     }).compile();
+    for (const name of JOB_QUEUE_NAMES) {
+      const mock = queue(name);
+      const jobs = new Map<string, ReturnType<typeof createJob>>();
+      Object.assign(mock, {
+        name,
+        toKey: (key: string) => key,
+        getRanges: async () => {
+          const listed = await mock.getJobs();
+          listed.forEach((job: ReturnType<typeof createJob>, index: number) => jobs.set(String(index), job));
+          return [...jobs.keys()];
+        }
+      });
+      mock.getJob.mockImplementation(async id => jobs.get(id) ?? createJob());
+      mock.getBackend.mockReturnValue({
+        client: Promise.resolve({
+          runCommand: async (command: string, [key]: string[]) => {
+            if (command === 'ping') return 'PONG';
+            const job = jobs.get(key);
+            if (command === 'hget') return JSON.stringify(job?.data);
+            return job ? ['{}', job.timestamp] : [];
+          }
+        })
+      });
+    }
     service = moduleRef.get(JobQueueService);
     workspaceJobs = moduleRef.get(WorkspaceJobService);
   });
@@ -150,9 +174,7 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('adds and retrieves queue jobs', async () => {
-    queue('test-person-coding').getJobs.mockResolvedValue([]);
-    queue('reset-coding-version').getJobs.mockResolvedValue([]);
-    queue('test-results-upload').getJobs.mockResolvedValue([]);
+    clearListedJobs();
 
     await expect(service.addTestPersonCodingJob({
       workspaceId: 1,
@@ -182,6 +204,43 @@ describe('JobQueueService and workspace queue access', () => {
       workspaceId: 1, requestedByUserId: 3, tempFilePath: '/tmp/a', fileName: 'a.csv'
     })).resolves.toHaveProperty('data.fileName', 'a.csv');
     await expect(service.getExternalCodingImportJob('job-1')).resolves.toHaveProperty('id', 'job-1');
+  });
+
+  it('keeps the workspace projection when delegating result, reset and analysis jobs', async () => {
+    clearListedJobs();
+    const workspaceId = 23;
+    await service.addTestPersonCodingJob({ workspaceId, personIds: ['p1'], autoCoderRun: 1 });
+    await service.addUploadJob({
+      workspaceId, file: { originalname: 'results.xml' } as never, resultType: 'responses', overwriteExisting: false
+    });
+    await service.addExternalCodingImportJob({
+      workspaceId, requestedByUserId: 3, tempFilePath: '/tmp/a', fileName: 'a.csv'
+    });
+    await service.addResetCodingVersionJob({ workspaceId, version: 'v1' });
+    await service.addCodingStatisticsJob(workspaceId);
+    await service.addFlatResponseFilterOptionsJob(workspaceId, 250);
+    await service.addCodingAnalysisJob({
+      workspaceId, matchingFlags: [], threshold: 0, cacheKey: 'k'
+    });
+    for (const name of [
+      'test-person-coding', 'test-results-upload', 'external-coding-import', 'reset-coding-version',
+      'coding-statistics', 'flat-response-filter-options', 'response-analysis'
+    ] as const) {
+      expect(queue(name).add).toHaveBeenCalledWith(
+        name, expect.objectContaining({ workspaceId }), expect.objectContaining({ processOwner: workspaceId })
+      );
+    }
+  });
+
+  it('coordinates validation with resets per workspace but indexes it by task ID', async () => {
+    clearListedJobs();
+    queue('reset-coding-version').getJobs.mockResolvedValue([createJob({ workspaceId: 23 })]);
+    await expect(service.addValidationTaskJob({ taskId: 7 }, undefined, 23)).rejects.toBeInstanceOf(ConflictException);
+    expect(queue('validation-task').add).not.toHaveBeenCalled();
+    await service.addValidationTaskJob({ taskId: 8 }, undefined, 24);
+    expect(queue('validation-task').add).toHaveBeenCalledWith(
+      'validation-task', { taskId: 8 }, expect.objectContaining({ jobId: 'validation-task-8', processOwner: 8 })
+    );
   });
 
   it('looks up the requested queue and rejects jobs owned by another workspace', async () => {
@@ -653,7 +712,7 @@ describe('JobQueueService and workspace queue access', () => {
     queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'active')
     ]);
-    validationTaskRepository.find.mockResolvedValueOnce([{
+    validationTaskRepository.find.mockResolvedValue([{
       id: 7,
       workspace_id: 1,
       validation_type: 'testFiles',
@@ -685,7 +744,7 @@ describe('JobQueueService and workspace queue access', () => {
     queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'completed')
     ]);
-    validationTaskRepository.find.mockResolvedValueOnce([{
+    validationTaskRepository.find.mockResolvedValue([{
       id: 7,
       workspace_id: 1,
       validation_type: 'testFiles',
@@ -717,7 +776,7 @@ describe('JobQueueService and workspace queue access', () => {
     queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'active')
     ]);
-    validationTaskRepository.find.mockResolvedValueOnce([{
+    validationTaskRepository.find.mockResolvedValue([{
       id: 7,
       workspace_id: 1,
       validation_type: 'testFiles',
@@ -749,7 +808,7 @@ describe('JobQueueService and workspace queue access', () => {
     queue('validation-task').getJobs.mockResolvedValue([
       createJob({ taskId: 7 }, 'completed')
     ]);
-    validationTaskRepository.find.mockResolvedValueOnce([{
+    validationTaskRepository.find.mockResolvedValue([{
       id: 7,
       workspace_id: 1,
       validation_type: 'testFiles',

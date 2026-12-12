@@ -56,4 +56,5 @@
   <include file="coding-box.changelog-coding-job-creation.sql"/>
   <include file="coding-box.changelog-orm-query-hardening.sql"/>
   <include file="coding-box.changelog-log-anomaly-indexes.sql"/>
+  <include file="coding-box.changelog-file-metadata-revision.sql"/>
 </databaseChangeLog>

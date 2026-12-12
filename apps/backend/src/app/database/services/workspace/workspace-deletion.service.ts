@@ -4,6 +4,7 @@ import { Job } from 'bullmq';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { WorkspaceJobService, WorkspaceDeletionJob } from '../../../job-queue/workspace-job.service';
+import { isPrivateImportFile, removeExternalCodingImportFile } from '../../../job-queue/external-coding-import-file.util';
 import { requireJobId } from '../../../job-queue/job-queue.util';
 import { CacheService } from '../../../cache/cache.service';
 import ResourcePackage from '../../entities/resource-package.entity';
@@ -137,6 +138,10 @@ export class WorkspaceDeletionService {
   }
 
   private async removeTempFile(filePath: string): Promise<void> {
+    if (isPrivateImportFile(filePath)) {
+      removeExternalCodingImportFile(filePath);
+      return;
+    }
     const roots = [path.resolve(process.cwd(), 'temp'), path.resolve('/tmp/external-coding-import'), path.resolve('/tmp/chunked-uploads')];
     const resolved = path.resolve(filePath);
     if (roots.some(root => resolved.startsWith(`${root}${path.sep}`))) await fs.rm(resolved, { force: true });

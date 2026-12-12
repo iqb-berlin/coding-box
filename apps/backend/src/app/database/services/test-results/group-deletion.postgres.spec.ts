@@ -1,6 +1,7 @@
 import { createMock } from '@golevelup/ts-jest';
 import { DataSource, Repository } from 'typeorm';
 import { createWorkspaceTestResultsService } from './workspace-test-results-test.factory';
+import { TestResultsMutationService } from './test-results-mutation.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { WorkspaceStatsCacheService } from '../workspace/workspace-stats-cache.service';
 import { CodingFreshnessQueryService } from '../coding/coding-freshness-query.service';
@@ -46,7 +47,7 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
     await db.query(`CREATE TABLE "${schema}".persons (
       id SERIAL PRIMARY KEY, code VARCHAR NOT NULL, login VARCHAR NOT NULL,
       "group" VARCHAR NOT NULL, workspace_id INTEGER NOT NULL, consider BOOLEAN NOT NULL,
-      uploaded_at TIMESTAMP NOT NULL DEFAULT now())`);
+      source VARCHAR, uploaded_at TIMESTAMP NOT NULL DEFAULT now())`);
     await db.query(`CREATE TABLE "${schema}".booklet (id INTEGER, personid INTEGER, infoid INTEGER)`);
     await db.query(`CREATE TABLE "${schema}".bookletinfo (id INTEGER, name VARCHAR)`);
     await db.query(`CREATE TABLE "${schema}".unit (id INTEGER, bookletid INTEGER, name VARCHAR, alias VARCHAR)`);
@@ -93,6 +94,22 @@ describePostgres('Page-independent deletion with PostgreSQL', () => {
         getDeleteImpactForUnitIds: (workspaceId, unitIds) => impact.getDeleteImpactForUnitIds(workspaceId, unitIds)
       })
     );
+  });
+
+  it('deletes and journals a person with a single pool connection and releases it after rollback', async () => {
+    const single = await new DataSource({ ...db.options, extra: { max: 1, connectionTimeoutMillis: 1500 } }).initialize();
+    try {
+      const [person] = await single.query(`INSERT INTO "${schema}".persons (code, login, "group", workspace_id, consider)
+        VALUES ('single', 'login', 'test', 99, true) RETURNING id`);
+      const recordEvent = jest.fn().mockRejectedValueOnce(new Error('audit failed')).mockResolvedValue(undefined);
+      const invalidateCachesAfterTestResultDeletion = jest.fn();
+      const mutation = new TestResultsMutationService(single, { recordEvent } as never, {} as never, {} as never, { invalidateCachesAfterTestResultDeletion } as never, {} as never);
+      await expect(mutation.deleteTestPersons(99, String(person.id), '1')).rejects.toThrow('audit failed');
+      expect(invalidateCachesAfterTestResultDeletion).not.toHaveBeenCalled();
+      await expect(mutation.deleteTestPersons(99, String(person.id), '1')).resolves.toMatchObject({ success: true });
+      expect(await single.getRepository(Persons).countBy({ workspace_id: 99 })).toBe(0);
+      expect(invalidateCachesAfterTestResultDeletion).toHaveBeenCalledTimes(1);
+    } finally { await single.destroy(); }
   });
 
   afterAll(async () => {

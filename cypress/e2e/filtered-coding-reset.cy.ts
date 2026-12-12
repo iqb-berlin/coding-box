@@ -139,6 +139,37 @@ describe('Filtered coding version reset', () => {
     cy.contains('1 Antworten zurückgesetzt (+ v2, v3)').should('be.visible');
   });
 
+  it('warns during a status outage and rechecks the same reset without starting another one', () => {
+    let available = false;
+    cy.intercept('POST', '**/api/admin/workspace/5/coding/reset-version', {
+      body: { jobId: 'reset-retry', message: 'Started' }
+    }).as('reset');
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/reset-version/job/reset-retry', request => {
+      if (!available) {
+        request.reply({ statusCode: 503, body: { message: 'Temporarily unavailable' } });
+        return;
+      }
+      request.reply({ body: {
+        status: 'completed', progress: 100,
+        result: { affectedResponseCount: 2, cascadeResetVersions: [], message: 'Completed' }
+      } });
+    }).as('resetStatus');
+
+    cy.get('@dialog').contains('mat-radio-button', 'Gefilterter Reset').click();
+    fillFilter('unit', 'DHB003');
+    checkScope();
+    cy.get('@dialog').find('.confirm-button').click();
+    cy.wait('@reset');
+    cy.wait(['@resetStatus', '@resetStatus', '@resetStatus']);
+    cy.contains('Der Status des Zurücksetzens ist derzeit unbekannt').should('be.visible');
+    cy.get('coding-box-statistics-card .reset-version-button').should('be.disabled');
+    cy.then(() => { available = true; });
+    cy.contains('button', 'Jetzt prüfen').click();
+    cy.contains('2 Antworten zurückgesetzt').should('be.visible');
+    cy.get('coding-box-statistics-card .reset-version-button').should('be.enabled');
+    cy.get('@reset.all').should('have.length', 1);
+  });
+
   it('shows and sends the combined unit and variable scope', () => {
     cy.intercept('POST', '**/api/admin/workspace/5/coding/reset-version', {
       body: { jobId: 'reset-2', message: 'Started' }

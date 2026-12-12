@@ -4,7 +4,9 @@ import { By } from '@angular/platform-browser';
 import { MAT_DIALOG_DATA, MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { BehaviorSubject, of, Subject } from 'rxjs';
+import {
+  BehaviorSubject, map, of, Subject
+} from 'rxjs';
 import { WorkspaceProcessesService } from '../../services/workspace-processes.service';
 import { ProcessOverviewComponent } from './process-overview.component';
 import { ProcessDto } from '../../../../../../../api-dto/workspaces/process-dto';
@@ -14,6 +16,7 @@ describe('ProcessOverviewComponent', () => {
   let component: ProcessOverviewComponent;
   let processesService: {
     getProcesses: jest.Mock;
+    getProcessPage: jest.Mock;
     getFileUpload: jest.Mock;
     deleteProcess: jest.Mock;
   };
@@ -26,6 +29,9 @@ describe('ProcessOverviewComponent', () => {
 
   beforeEach(async () => {
     processesService = {
+      getProcessPage: jest.fn().mockImplementation(() => processesService.getProcesses().pipe(
+        map((items: ProcessDto[]) => ({ items, total: items.length, types: items.map(item => item.queueName) }))
+      )),
       getProcesses: jest.fn().mockReturnValue(of([])),
       getFileUpload: jest.fn().mockReturnValue(of(null)),
       deleteProcess: jest.fn().mockReturnValue(of(true))
@@ -236,6 +242,97 @@ describe('ProcessOverviewComponent', () => {
       'Schließen',
       { duration: 3000 }
     );
+  });
+
+  it('loads individual pages, then matches translated details across the workspace', () => {
+    const row: ProcessDto = {
+      id: 'later', timestamp: 2, queueName: 'data-export', status: 'active', progress: 5
+    };
+    const other = { ...row, id: 'earlier', timestamp: 1 };
+    processesService.getProcessPage.mockReturnValue(of({ total: 11, items: [other], types: ['data-export', 'validation-task'] }));
+    component.changePage({ pageIndex: 1, pageSize: 10, length: 11 });
+    expect(processesService.getProcessPage).toHaveBeenCalledWith(7, 10, 10);
+    expect(component.processes.data).toEqual([other]);
+    expect(component.availableTypes()).toContain('validation-task');
+    processesService.getProcesses.mockClear().mockReturnValue(of([row, other]));
+    component.searchFilter.set('lat');
+    component.applyFilter();
+    component.searchFilter.set('later');
+    component.applyFilter();
+    expect(processesService.getProcesses).toHaveBeenCalledTimes(1);
+    expect(component.processes.data).toEqual([row]);
+    component.clearFilters();
+    expect(processesService.getProcessPage).toHaveBeenLastCalledWith(7, 0, 10);
+  });
+
+  it('keeps the selected page on Tab and searches on input without a keyup', async () => {
+    const row: ProcessDto = {
+      id: '11', queueName: 'data-export', status: 'completed', progress: 100, timestamp: 1
+    };
+    processesService.getProcessPage.mockReturnValue(of({ items: [row], total: 11, types: ['data-export'] }));
+    component.changePage({ pageIndex: 1, pageSize: 10, length: 11 });
+    await fixture.whenStable();
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab' }));
+    expect(component.pageIndex()).toBe(1);
+    expect(component.processes.data).toEqual([row]);
+
+    processesService.getProcesses.mockReturnValue(of([row]));
+    input.value = '11';
+    input.dispatchEvent(new Event('input'));
+    expect(component.pageIndex()).toBe(0);
+    expect(component.processes.data).toEqual([row]);
+  });
+
+  it('uses the workspace total when the same upload is already on a later page', () => {
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      id: String(i), queueName: 'data-export', status: 'completed', progress: 100, timestamp: 100 - i
+    }));
+    const upload = {
+      id: 'previous', queueName: 'test-files-upload', status: 'completed', progress: 100, timestamp: 1
+    };
+    processesService.getProcessPage.mockClear().mockReturnValue(of({
+      items, total: 11, types: ['data-export', 'test-files-upload']
+    }));
+    processesService.getFileUpload.mockReturnValue(of(upload));
+    component.loadProcesses();
+    for (let i = 0; i < 3; i++) {
+      component.loadProcesses('upload');
+      expect(component.total()).toBe(11);
+      expect(component.processes.data).toEqual(items);
+    }
+    expect(processesService.getProcessPage).toHaveBeenCalledTimes(1);
+
+    const latest = {
+      ...upload, id: 'latest', timestamp: 101, progress: 1, status: 'active'
+    };
+    processesService.getFileUpload.mockReturnValue(of(latest));
+    component.loadProcesses('upload');
+    expect(component.total()).toBe(11);
+    expect(component.processes.data).toEqual([latest, ...items.slice(0, 9)]);
+  });
+
+  it('reloads the page when an upload appears or disappears, including the displaced row', () => {
+    const items = Array.from({ length: 10 }, (_, i) => ({
+      id: String(i), queueName: 'data-export', status: 'completed', progress: 100, timestamp: 100 - i
+    }));
+    const upload = {
+      id: 'new', queueName: 'test-files-upload', status: 'active', progress: 37, timestamp: 110
+    };
+    const page = { items, total: 10, types: ['data-export'] };
+    processesService.getProcessPage.mockClear()
+      .mockReturnValueOnce(of(page))
+      .mockReturnValueOnce(of({ items: [upload, ...items.slice(0, 9)], total: 11, types: [...page.types, upload.queueName] }))
+      .mockReturnValueOnce(of(page));
+    processesService.getFileUpload.mockReturnValueOnce(of(upload)).mockReturnValueOnce(of(null));
+    component.loadProcesses();
+    component.loadProcesses('upload');
+    expect(component.total()).toBe(11);
+    expect(component.processes.data[0]).toEqual(upload);
+    component.loadProcesses('upload');
+    expect(component.total()).toBe(10);
+    expect(component.processes.data).toEqual(items);
+    expect(processesService.getProcessPage).toHaveBeenCalledTimes(3);
   });
 
   it('clears the loading overlay after a delayed background-process response', async () => {

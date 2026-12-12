@@ -3174,6 +3174,7 @@ describe('WorkspaceTestResultsService', () => {
       (personsRepository.createQueryBuilder as jest.Mock).mockReturnValue(personQb);
       // Mock transaction
       (dataSource.transaction as jest.Mock).mockImplementation(cb => cb({
+        query: jest.fn(),
         createQueryBuilder: jest.fn(() => ({
           select: jest.fn().mockReturnThis(),
           where: jest.fn().mockReturnThis(),

@@ -10,13 +10,13 @@ import {
   Subject,
   Subscription,
   catchError,
-  interval,
   of,
   throwError
 } from 'rxjs';
 import {
   finalize, map, shareReplay, switchMap, take, takeUntil, tap
 } from 'rxjs/operators';
+import { pollJobStatus } from '../../utils/poll-job-status';
 import {
   CodingExportEstimate,
   CodingJobBackendService
@@ -297,12 +297,9 @@ export class ExportJobService implements OnDestroy {
       return;
     }
 
-    const subscription = interval(2000)
-      .pipe(
-        takeUntil(this.stopPolling$),
-        switchMap(() => this.codingJobBackendService.getExportJobStatus(workspaceId, jobId)
-        )
-      )
+    const subscription = pollJobStatus(
+      () => this.codingJobBackendService.getExportJobStatus(workspaceId, jobId), 2000, 2000
+    ).pipe(takeUntil(this.stopPolling$))
       .subscribe({
         next: status => {
           if (!('status' in status)) {

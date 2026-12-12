@@ -35,7 +35,7 @@ export class DataExportQueueService {
     this.logger.log(
       `Adding export job for workspace ${data.workspaceId}, type: ${data.exportType}`
     );
-    return this.dataExportQueue.add('data-export', data, withQueueJobId(options));
+    return this.dataExportQueue.add('data-export', data, withQueueJobId(options, data.workspaceId));
   }
 
   async getExportJob(jobId: string): Promise<Job<ExportJobData> | null> {

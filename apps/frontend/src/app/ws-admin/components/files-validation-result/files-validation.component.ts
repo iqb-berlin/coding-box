@@ -3,16 +3,9 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
-  firstValueFrom, from, Observable, of, Subject, timer
+  firstValueFrom, from, Observable, of, Subject,
+  filter, finalize, switchMap, take, takeUntil, tap
 } from 'rxjs';
-import {
-  filter,
-  finalize,
-  switchMap,
-  take,
-  takeUntil,
-  tap
-} from 'rxjs/operators';
 import { MetadataResolver } from '@iqb/metadata-resolver';
 import {
   MAT_DIALOG_DATA,
@@ -33,6 +26,7 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { pollJobStatus } from '../../../shared/utils/poll-job-status';
 import { applyTestletExclusion } from './testlet-exclusion-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
@@ -326,8 +320,9 @@ export class FilesValidationDialogComponent implements OnInit {
       return of(task);
     }
 
-    return timer(0, VALIDATION_REFRESH_POLL_INTERVAL_MS).pipe(
-      switchMap(() => this.validationService.getValidationTask(workspaceId, task.id)),
+    return pollJobStatus(
+      () => this.validationService.getValidationTask(workspaceId, task.id), VALIDATION_REFRESH_POLL_INTERVAL_MS
+    ).pipe(
       tap(nextTask => this.updateRefreshValidationProgress(nextTask)),
       filter(nextTask => nextTask.status !== 'pending' && nextTask.status !== 'processing'),
       take(1)

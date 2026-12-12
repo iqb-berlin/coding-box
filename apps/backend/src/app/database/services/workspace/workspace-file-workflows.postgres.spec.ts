@@ -189,6 +189,31 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
   }
   const countFiles = (workspace: number) => db.getRepository(FileUpload).countBy({ workspace_id: workspace });
 
+  it('isolates a late publication from another API and does not expose rolled back aliases', async () => {
+    const { workspace } = await fixture();
+    await files.uploadTestFiles(workspace, [input('unit.xml', unitXml('OLD'), 'text/xml')], false);
+    const lateCache = new CacheService(redis);
+    const reader = new WorkspaceFileMetadataService(db.getRepository(FileUpload), lateCache, {} as never);
+    let concurrentRead: Map<string, Set<string>> | undefined;
+    const publish = jest.spyOn(lateCache, 'set').mockImplementationOnce(async (key, value) => {
+      await db.getRepository(FileUpload).update({ workspace_id: workspace, file_type: 'Unit' }, { data: unitXml('NEW') });
+      concurrentRead = await files.getUnitVariableMap(workspace);
+      return cache.set(key, value);
+    });
+    await reader.refreshUnitVariableCache(workspace);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(concurrentRead).toEqual(new Map([['UNIT', new Set(['NEW'])]]));
+    await expect(reader.getUnitVariableMap(workspace)).resolves.toEqual(concurrentRead);
+    await expect(db.transaction(async manager => {
+      await manager.update(FileUpload, { workspace_id: workspace, file_type: 'Unit' }, { data: unitXml('PRIVATE') });
+      expect(await reader.getUnitVariableMap(workspace, manager)).toEqual(new Map([['UNIT', new Set(['PRIVATE'])]]));
+      expect(await files.getUnitVariableMap(workspace)).toEqual(concurrentRead);
+      throw new Error('rollback');
+    })).rejects.toThrow('rollback');
+    expect(await files.getUnitVariableMap(workspace)).toEqual(concurrentRead);
+    expect(publish).toHaveBeenCalledTimes(1);
+  });
+
   it('validates XML through a local XSD and rebuilds cached metadata after an overwrite', async () => {
     const { workspace } = await fixture();
     await expect(files.getUnitVariableMap(workspace)).resolves.toEqual(new Map());

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/swagger';
 import { Request } from 'express';
 import { ResetCodingPreviewJobStatus, ResetCodingScope } from '../../../../../../api-dto/coding/reset-coding-preview.dto';
+import { resultRequestJobId } from '../../job-queue/workspace-result-job-start';
 import { requireJobId } from '../../job-queue/job-queue.util';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { ValidatedBody } from '../../http/validated-body.decorator';
@@ -19,6 +20,7 @@ import { JournalService } from '../../database/services/shared';
 import { JobQueueService } from '../../job-queue/job-queue.service';
 
 interface RequestWithUser extends Request {
+  requestId?: string;
   user: {
     userId: string;
     id: string;
@@ -146,17 +148,27 @@ export class WorkspaceCodingVersionController {
                    body: RequestBody<'WorkspaceCodingVersionController_resetCodingVersion'>,
                    @Req() request: RequestWithUser
   ): Promise<{ jobId: string; message: string }> {
+    const userId = request.user?.id || 'unknown';
+    const receipt = resultRequestJobId(request.requestId, workspace_id, userId, body);
+    const message = `Reset coding version job enqueued for version ${body.version}`;
+    if (receipt && await this.jobQueueService.getResetCodingVersionJob(receipt)) return { jobId: receipt, message };
     await this.jobQueueService.assertNoDependencyConflicts('reset-coding-version', workspace_id);
 
-    const job = await this.jobQueueService.addResetCodingVersionJob({
-      workspaceId: workspace_id,
-      requestedByUserId: request.user?.id,
-      version: body.version,
-      unitFilters: body.unitFilters,
-      variableFilters: body.variableFilters
-    });
+    let job;
+    try {
+      job = await this.jobQueueService.addResetCodingVersionJob({
+        workspaceId: workspace_id,
+        requestedByUserId: request.user?.id,
+        version: body.version,
+        unitFilters: body.unitFilters,
+        variableFilters: body.variableFilters
+      }, { jobId: receipt });
+    } catch (error) {
+      const accepted = receipt && await this.jobQueueService.getResetCodingVersionJob(receipt);
+      if (!accepted) throw error;
+      job = accepted;
+    }
 
-    const userId = request.user?.id || 'unknown';
     await this.tryRecordAuditEvent({
       workspaceId: workspace_id,
       actorUserId: userId,
@@ -176,7 +188,7 @@ export class WorkspaceCodingVersionController {
 
     return {
       jobId: requireJobId(job),
-      message: `Reset coding version job enqueued for version ${body.version}`
+      message
     };
   }
 

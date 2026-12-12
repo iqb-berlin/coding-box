@@ -14,9 +14,8 @@ import {
   MatDialogRef
 } from '@angular/material/dialog';
 import { MatIcon } from '@angular/material/icon';
-import {
-  exhaustMap, firstValueFrom, interval, startWith, Subscription, switchMap
-} from 'rxjs';
+import { firstValueFrom, Subscription } from 'rxjs';
+import { pollJobProgress } from '../../../shared/utils/poll-job-status';
 import { mergeOverwrittenTestFiles, mergeTestCenterImportResults, testCenterImportErrorMessage } from './test-center-import-results';
 import { TestCenterLoginState } from './test-center-login.state';
 import { testcenterChoices } from './test-center-instance-selection';
@@ -856,11 +855,9 @@ export class TestCenterImportComponent implements OnInit, OnDestroy {
     this.stopUploadProgressPolling();
     const startedAt = Date.now();
     this.importElapsedSeconds.set(0);
-    this.progressPollingSub = interval(2000).pipe(
-      startWith(0),
-      exhaustMap(() => this.importService.getImportWorkspaceFilesProgress(workspaceId, importRunId)),
-      takeUntilDestroyed(this.destroyRef)
-    ).subscribe(progress => {
+    this.progressPollingSub = pollJobProgress(
+      () => this.importService.getImportWorkspaceFilesProgress(workspaceId, importRunId), 2000
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(progress => {
       this.importElapsedSeconds.set(Math.floor((Date.now() - startedAt) / 1000));
       if (progress) this.uploadProgressDetails.set(progress);
     });
@@ -955,14 +952,9 @@ export class TestCenterImportComponent implements OnInit, OnDestroy {
   private startTestGroupsProgressPolling(importRunId: string, workspaceId: number): void {
     this.stopTestGroupsProgressPolling();
     this.testGroupsLoadStartedAt = Date.now();
-    this.testGroupsProgressPollingSub = interval(700).pipe(
-      startWith(0),
-      switchMap(() => this.importService.getTestGroupsLoadProgress(
-        workspaceId,
-        importRunId
-      )),
-      takeUntilDestroyed(this.destroyRef)
-    )
+    this.testGroupsProgressPollingSub = pollJobProgress(
+      () => this.importService.getTestGroupsLoadProgress(workspaceId, importRunId), 700
+    ).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(progress => {
         this.updateTestGroupsLoadElapsedSeconds();
         if (!progress) return;
@@ -993,14 +985,9 @@ export class TestCenterImportComponent implements OnInit, OnDestroy {
 
   private startUploadProgressPolling(importRunId: string): void {
     this.stopUploadProgressPolling();
-    this.progressPollingSub = interval(700).pipe(
-      startWith(0),
-      switchMap(() => this.importService.getImportWorkspaceFilesProgress(
-        this.appService.selectedWorkspaceId,
-        importRunId
-      )),
-      takeUntilDestroyed(this.destroyRef)
-    )
+    this.progressPollingSub = pollJobProgress(
+      () => this.importService.getImportWorkspaceFilesProgress(this.appService.selectedWorkspaceId, importRunId), 700
+    ).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(progress => {
         if (!progress) return;
 

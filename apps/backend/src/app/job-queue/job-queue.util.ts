@@ -21,8 +21,10 @@ export function isTestDataCsvExport(exportType: string): boolean {
 }
 
 /** New queue counters must not collide with old export/cache entries keyed by ID. */
-export function withQueueJobId(options: JobsOptions = {}): JobsOptions {
-  return { ...options, jobId: options.jobId ?? randomUUID() };
+export function withQueueJobId(options: JobsOptions = {}, processOwner?: number): JobsOptions & { processOwner?: number } {
+  // BullMQ persists custom options together with the job. The overview reads
+  // this small projection without fetching the input file or return value.
+  return { ...options, jobId: options.jobId ?? randomUUID(), processOwner };
 }
 
 /** BullMQ 6 replaces discard() with an UnrecoverableError in the worker. */

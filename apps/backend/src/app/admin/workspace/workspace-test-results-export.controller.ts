@@ -144,7 +144,7 @@ export class WorkspaceTestResultsExportController {
       requestedByUserId: Number(req.user.id),
       scope: 'workspace',
       workspaceId: workspace_id
-    }, withQueueJobId());
+    }, withQueueJobId({}, workspace_id));
 
     await this.tryRecordAuditEvent({
       workspaceId: workspace_id,

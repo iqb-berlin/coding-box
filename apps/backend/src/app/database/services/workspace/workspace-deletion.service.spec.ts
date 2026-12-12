@@ -1,6 +1,7 @@
 import * as fs from 'fs/promises';
 import * as os from 'os';
 import * as path from 'path';
+import { createExternalCodingImportFile } from '../../../job-queue/external-coding-import-file.util';
 import { WorkspaceDeletionService } from './workspace-deletion.service';
 
 // PostgreSQL integration tests exercise the actual cross-process package lease.
@@ -73,6 +74,14 @@ describe('WorkspaceDeletionService', () => {
     await expect(fs.stat(path.join(directory, 'packages', 'shared'))).resolves.toBeDefined();
     await expect(fs.readFile(external, 'utf8')).resolves.toBe('retain');
     expect(cache.delete).toHaveBeenCalledWith('item-matrix-incomplete-result:17');
+  });
+
+  it('removes staged external imports along with the private job directory', async () => {
+    const file = createExternalCodingImportFile(Buffer.from('coding'));
+    jobs[0].data.tempFilePath = file;
+    jobs[0].queueName = 'external-coding-import';
+    await service.cleanup(await service.prepare([7]));
+    await expect(fs.stat(path.dirname(file))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
   it('removes a published database export even before BullMQ stores its return value', async () => {

@@ -25,6 +25,7 @@ describe('CodingStatisticsService', () => {
   let mockWorkspaceFilesService: jest.Mocked<WorkspaceFilesService>;
 
   const mockFileUploadRepository = {
+    query: jest.fn().mockResolvedValue([{ revision: '1' }]),
     find: jest.fn()
   };
 
@@ -106,25 +107,37 @@ describe('CodingStatisticsService', () => {
   });
 
   it.each([
-    'timeout exceeded when trying to connect',
-    'Connection terminated due to connection timeout'
-  ])('retries a cold metadata refresh after %s without caching empty statistics', async message => {
+    { step: 'file load', message: 'timeout exceeded when trying to connect' },
+    { step: 'file load', message: 'Connection terminated due to connection timeout' },
+    { step: 'file load', message: 'canceling statement due to statement timeout' },
+    { step: 'cached metadata revision', message: 'canceling statement due to statement timeout' }
+  ])('retries a failed $step after $message without caching empty statistics', async ({ step, message }) => {
     const entries = new Map<string, unknown>();
     mockCacheService.get.mockImplementation(async <T>(key: string) => (entries.get(key) as T | undefined) ?? null);
     mockCacheService.set.mockImplementation(async (key, value) => {
       entries.set(key, value);
       return true;
     });
-    const timeout = new Error(message);
-    mockFileUploadRepository.find.mockRejectedValueOnce(timeout).mockResolvedValueOnce([{
+    const timeout = message.includes('statement timeout') ? Object.assign(new Error(message), { code: '57014' }) : new Error(message);
+    const files = [{
+      file_type: 'Unit',
       data: '<Unit><Metadata><Id>Unit1</Id></Metadata><BaseVariables><Variable alias="var1"/></BaseVariables></Unit>'
-    }]).mockResolvedValueOnce([]);
+    }];
     const metadata = new WorkspaceFileMetadataService(
       mockFileUploadRepository as unknown as Repository<FileUpload>, mockCacheService, mockWorkspaceExclusionService
     );
     const statistics = new CodingStatisticsService(
       mockResponseRepository, mockCacheService, mockJobQueueService, mockWorkspaceExclusionService, metadata
     );
+    if (step === 'cached metadata revision') {
+      mockFileUploadRepository.find.mockResolvedValueOnce(files);
+      await metadata.refreshUnitVariableCache(1);
+      expect((await metadata.getUnitVariableMap(1)).get('Unit1')).toContain('var1');
+      mockFileUploadRepository.query.mockRejectedValueOnce(timeout);
+    } else {
+      mockFileUploadRepository.find.mockRejectedValueOnce(timeout).mockResolvedValueOnce(files);
+    }
+
     const key = getCodingStatisticsCacheKey(1, 'v1');
     await expect(statistics.getCodingStatistics(1)).rejects.toBe(timeout);
     expect(entries.has(key)).toBe(false);

@@ -1,7 +1,8 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
-import { Observable, timer } from 'rxjs';
+import { Observable } from 'rxjs';
 import { switchMap, takeWhile } from 'rxjs/operators';
+import { pollJobStatus } from '../../shared/utils/poll-job-status';
 import { SERVER_URL } from '../../injection-tokens';
 import {
   ContentPoolAcpListResponse,
@@ -80,8 +81,7 @@ export class ContentPoolIntegrationService {
     pollIntervalMs = 500
   ): Observable<ContentPoolImportAcpProgress> {
     return this.startImportAcp(workspaceId, request).pipe(
-      switchMap(({ jobId }) => timer(0, pollIntervalMs).pipe(
-        switchMap(() => this.getImportAcpProgress(workspaceId, jobId)),
+      switchMap(({ jobId }) => pollJobStatus(() => this.getImportAcpProgress(workspaceId, jobId), pollIntervalMs).pipe(
         takeWhile(
           progress => (
             progress.status === 'pending' ||
@@ -120,8 +120,7 @@ export class ContentPoolIntegrationService {
     pollIntervalMs = 500
   ): Observable<ContentPoolUploadFilesProgress> {
     return this.startUploadFilesToAcp(workspaceId, request).pipe(
-      switchMap(({ jobId }) => timer(0, pollIntervalMs).pipe(
-        switchMap(() => this.getUploadFilesToAcpProgress(workspaceId, jobId)),
+      switchMap(({ jobId }) => pollJobStatus(() => this.getUploadFilesToAcpProgress(workspaceId, jobId), pollIntervalMs).pipe(
         takeWhile(
           progress => (
             progress.status === 'pending' ||

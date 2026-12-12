@@ -3,7 +3,7 @@ import {
   startWith, Subscription, switchMap, takeUntil, takeWhile, timer
 } from 'rxjs';
 import {
-  Component, OnInit, inject, AfterViewInit, signal, viewChild, ChangeDetectionStrategy, DestroyRef
+  Component, OnInit, inject, signal, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
@@ -15,7 +15,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatDialog, MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/dialog';
-import { MatPaginator, MatPaginatorModule } from '@angular/material/paginator';
+import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatSelectModule } from '@angular/material/select';
 import { MatInputModule } from '@angular/material/input';
@@ -267,7 +267,7 @@ const DETAIL_ORDER = [
   templateUrl: './process-overview.component.html',
   styleUrls: ['./process-overview.component.scss']
 })
-export class ProcessOverviewComponent implements OnInit, AfterViewInit {
+export class ProcessOverviewComponent implements OnInit {
   private loadRequest?: Subscription;
 
   private readonly destroyRef = inject(DestroyRef);
@@ -293,7 +293,11 @@ export class ProcessOverviewComponent implements OnInit, AfterViewInit {
   protected readonly availableTypes = signal<string[]>([]);
   protected statusOptions: ProcessStatus[] = ['active', 'waiting', 'delayed', 'completed', 'failed', 'paused', 'cancelled', 'unknown'];
 
-  readonly paginator = viewChild.required(MatPaginator);
+  protected readonly pageIndex = signal(0);
+  protected readonly pageSize = signal(10);
+  protected readonly total = signal(0);
+  private filtering = false;
+  private rows: ProcessDto[] = [];
 
   ngOnInit(): void {
     this.setupFilterPredicate();
@@ -312,8 +316,11 @@ export class ProcessOverviewComponent implements OnInit, AfterViewInit {
     ).subscribe(scope => this.loadProcesses(scope));
   }
 
-  ngAfterViewInit() {
-    this.processes.paginator = this.paginator();
+  protected changePage(event: PageEvent): void {
+    this.pageIndex.set(event.pageIndex);
+    this.pageSize.set(event.pageSize);
+    if (this.filtering) this.showFilteredRows();
+    else this.loadProcesses();
   }
 
   setupFilterPredicate(): void {
@@ -341,15 +348,34 @@ export class ProcessOverviewComponent implements OnInit, AfterViewInit {
     };
   }
 
+  protected updateSearch(value: string): void {
+    if (value === this.searchFilter()) return;
+    this.searchFilter.set(value);
+    this.applyFilter();
+  }
+
   protected applyFilter(): void {
-    this.processes.filter = JSON.stringify({
+    this.pageIndex.set(0);
+    const filtering = !!(this.typeFilter() || this.statusFilter() || this.searchFilter());
+    if (filtering !== this.filtering) {
+      this.filtering = filtering;
+      this.loadProcesses();
+    } else if (filtering) {
+      this.showFilteredRows();
+    }
+  }
+
+  private showFilteredRows(): void {
+    const filter = JSON.stringify({
       status: this.statusFilter(),
       type: this.typeFilter(),
       search: this.searchFilter()
     });
-    if (this.processes.paginator) {
-      this.processes.paginator.firstPage();
-    }
+    const matches = this.rows.filter(row => this.processes.filterPredicate(row, filter));
+    this.total.set(matches.length);
+    this.pageIndex.set(Math.min(this.pageIndex(), Math.max(0, Math.ceil(matches.length / this.pageSize()) - 1)));
+    const start = this.pageIndex() * this.pageSize();
+    this.processes.data = matches.slice(start, start + this.pageSize());
   }
 
   protected clearFilters(): void {
@@ -357,6 +383,15 @@ export class ProcessOverviewComponent implements OnInit, AfterViewInit {
     this.typeFilter.set('');
     this.searchFilter.set('');
     this.applyFilter();
+  }
+
+  private mergeUpload(jobs: ProcessDto[], upload: ProcessDto | null): Observable<ProcessDto[]> {
+    // The server counts the latest upload even when it is on another page.
+    // If it appeared or disappeared, reload the page to fill any gap and get the new total.
+    if (!this.filtering && this.availableTypes().includes('test-files-upload') !== !!upload) {
+      return this.loadRows();
+    }
+    return of(withLatestUpload(jobs, upload));
   }
 
   private followSettledUpload(jobs: ProcessDto[]): Observable<ProcessDto[]> {
@@ -367,31 +402,56 @@ export class ProcessOverviewComponent implements OnInit, AfterViewInit {
     const updates = timer(PROCESS_REFRESH_INTERVAL_MS, PROCESS_REFRESH_INTERVAL_MS).pipe(
       exhaustMap(() => this.processesService.getFileUpload(this.workspaceId).pipe(catchError(() => EMPTY))),
       takeWhile(upload => upload?.id === active.id && upload.status === 'active', true),
-      map(upload => withLatestUpload(jobs, upload)),
+      switchMap(upload => this.mergeUpload(jobs, upload)),
       takeUntil(timer(TERMINAL_REFRESH_WINDOW_MS))
     );
     return concat(of(jobs), updates);
   }
 
+  private loadRows(): Observable<ProcessDto[]> {
+    // Search includes translated labels and details. Fetch the complete workspace
+    // once on entering filter mode, then filter subsequent keystrokes locally.
+    if (this.filtering) return this.processesService.getProcesses(this.workspaceId);
+    return this.processesService.getProcessPage(this.workspaceId, this.pageIndex() * this.pageSize(), this.pageSize()).pipe(
+      switchMap(page => {
+        this.total.set(page.total);
+        this.setAvailableTypes(page.types);
+        const lastPage = Math.max(0, Math.ceil(page.total / this.pageSize()) - 1);
+        if (this.pageIndex() <= lastPage) return of(page.items);
+        this.pageIndex.set(lastPage);
+        return this.loadRows();
+      })
+    );
+  }
+
+  private setAvailableTypes(types: string[]): void {
+    this.availableTypes.set([...new Set(types)].sort((a, b) => this.getQueueLabel(a).localeCompare(this.getQueueLabel(b), 'de')));
+  }
+
   loadProcesses(scope: RefreshScope = 'all'): void {
     if (!this.workspaceId || (scope === 'upload' && this.loadRequest && !this.loadRequest.closed)) return;
+    if (scope === 'upload' && !this.filtering && this.pageIndex() > 0) return;
     this.loadRequest?.unsubscribe();
     if (scope !== 'upload') {
       this.isLoading.set(true);
       this.loadFailed.set(false);
     }
     const request = scope === 'upload' ?
-      this.processesService.getFileUpload(this.workspaceId).pipe(map(upload => withLatestUpload(this.processes.data, upload))) :
-      this.processesService.getProcesses(this.workspaceId).pipe(
+      this.processesService.getFileUpload(this.workspaceId).pipe(switchMap(upload => this.mergeUpload(this.rows, upload))) :
+      this.loadRows().pipe(
         switchMap(jobs => (scope === 'settled' ? this.followSettledUpload(jobs) : of(jobs)))
       );
     this.loadRequest = request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: data => {
-        this.processes.data = data;
-        this.availableTypes.set([...new Set(data.map(d => d.queueName))]
-          .sort((a, b) => this.getQueueLabel(a).localeCompare(this.getQueueLabel(b), 'de')));
+        if (this.filtering) {
+          this.rows = data;
+          this.setAvailableTypes(data.map(row => row.queueName));
+          this.showFilteredRows();
+        } else {
+          this.rows = data.slice(0, this.pageSize());
+          this.processes.data = this.rows;
+        }
         this.lastLoadedAt.set(Date.now());
-        if (this.isLoading()) this.applyFilter();
         this.isLoading.set(false);
       },
       error: () => {

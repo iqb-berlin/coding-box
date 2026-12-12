@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import {
-  EMPTY, Observable, Subject, of, throwError
+  EMPTY, NEVER, Observable, Subject, of, throwError
 } from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
 import { CodingManagementService } from './coding-management.service';
@@ -290,6 +290,67 @@ describe('CodingManagementService', () => {
       service.resetCodingVersion('v1', unitFilters, variableFilters);
 
       expect(versionServiceMock.resetCodingVersion).toHaveBeenCalledWith(1, 'v1', unitFilters, variableFilters);
+    });
+
+    it('warns once after a timeout and retries only the status when asked', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const action = new Subject<void>();
+        const dismiss = jest.fn();
+        snackBarMock.open.mockReturnValueOnce({ dismiss, onAction: () => action } as never);
+        versionServiceMock.resetCodingVersion.mockReturnValue(of({ jobId: 'reset1', message: 'started' }));
+        versionServiceMock.getResetVersionJobStatus.mockReturnValue(NEVER);
+        service.resetCodingVersion('v1');
+        await jest.advanceTimersByTimeAsync(29_999);
+        expect(snackBarMock.open).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(1);
+        expect(snackBarMock.open).toHaveBeenCalledWith(
+          'ui-text.coding-management.reset-status-unavailable',
+          'ui-text.coding-management.check-reset-status',
+          { duration: 0 }
+        );
+        await jest.advanceTimersByTimeAsync(70_000);
+        expect(snackBarMock.open).toHaveBeenCalledTimes(1);
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
+        expect(versionServiceMock.getResetVersionJobStatus).toHaveBeenCalledTimes(4);
+
+        versionServiceMock.getResetVersionJobStatus.mockReturnValue(of({ status: 'completed', progress: 100 }));
+        action.next();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(versionServiceMock.getResetVersionJobStatus).toHaveBeenLastCalledWith(1, 'reset1');
+        expect(versionServiceMock.resetCodingVersion).toHaveBeenCalledTimes(1);
+        expect(dismiss).toHaveBeenCalledTimes(1);
+        expect(action.observed).toBe(false);
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('clears a warning automatically on recovery without unlocking an active reset', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const dismiss = jest.fn();
+        snackBarMock.open.mockReturnValueOnce({ dismiss, onAction: () => EMPTY } as never);
+        versionServiceMock.resetCodingVersion.mockReturnValue(of({ jobId: 'reset1', message: 'started' }));
+        versionServiceMock.getResetVersionJobStatus.mockReturnValue(of({
+          status: 'failed', progress: 0, error: RESET_VERSION_JOB_STATUS_POLL_ERROR
+        }));
+        service.resetCodingVersion('v1');
+        await jest.advanceTimersByTimeAsync(2000);
+        expect(snackBarMock.open).not.toHaveBeenCalled();
+        await jest.advanceTimersByTimeAsync(2000);
+        expect(snackBarMock.open).toHaveBeenCalledTimes(1);
+        versionServiceMock.getResetVersionJobStatus.mockReturnValueOnce(of({ status: 'processing', progress: 50 }));
+        await jest.advanceTimersByTimeAsync(2000);
+        expect(dismiss).toHaveBeenCalledTimes(1);
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
+        versionServiceMock.getResetVersionJobStatus.mockReturnValueOnce(of({ status: 'completed', progress: 100 }));
+        await jest.advanceTimersByTimeAsync(2000);
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
     });
 
     it('should keep the reset guard active after a transient polling error', async () => {

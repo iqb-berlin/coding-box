@@ -13,16 +13,16 @@ const labels = {
   'test-results-upload': 'test results upload'
 } satisfies Partial<Record<QueueName, string>>;
 
-type BlockingQueue = keyof typeof labels;
+export type BlockingQueue = keyof typeof labels;
 
 // Order determines which conflict is reported when several jobs are active.
 const blockers: ReadonlyMap<string, readonly BlockingQueue[]> = new Map<QueueName, readonly BlockingQueue[]>([
   ['test-results-upload', ['validation-task', 'test-person-coding', 'reset-coding-version', 'external-coding-import']],
-  ['test-person-coding', ['test-results-upload', 'reset-coding-version', 'external-coding-import']],
+  ['test-person-coding', ['test-results-upload', 'reset-coding-version', 'external-coding-import', 'validation-task']],
   ['validation-task', ['test-person-coding', 'test-results-upload', 'reset-coding-version']],
   ['coding-statistics', ['test-person-coding', 'external-coding-import']],
   ['data-export', ['test-person-coding']],
-  ['reset-coding-version', ['test-person-coding', 'external-coding-import']],
+  ['reset-coding-version', ['test-person-coding', 'external-coding-import', 'test-results-upload', 'validation-task']],
   ['external-coding-import', ['test-person-coding', 'test-results-upload', 'reset-coding-version']]
 ]);
 

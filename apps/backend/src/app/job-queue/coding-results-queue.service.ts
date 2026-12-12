@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, JobsOptions, Queue } from 'bullmq';
 import { DataSource, EntityManager } from 'typeorm';
@@ -6,7 +6,9 @@ import { cancelPendingCodingJob } from './cancel-pending-coding-job';
 import {
   startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
 } from './workspace-result-job-start';
-import { findActiveJob, withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
+import { externalImportJobId } from './external-coding-import-file.util';
+import type { BlockingQueue } from './workspace-job-dependencies';
+import { withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
 import { WorkspaceJobService } from './workspace-job.service';
@@ -68,18 +70,21 @@ export class CodingResultsQueueService {
     private readonly workspaceJobs: WorkspaceJobService
   ) { }
 
-  private startResultJob<T>(workspaceId: number, enqueue: () => Promise<T>, manager?: EntityManager): Promise<T> {
+  private startResultJob<T>(
+    queue: BlockingQueue, workspaceId: number, enqueue: () => Promise<T>, manager?: EntityManager
+  ): Promise<T> {
     return startWorkspaceResultJob(
       manager ?? this.database,
       workspaceId,
-      queue => this.workspaceJobs.findActiveWorkspaceJob(queue, workspaceId),
+      queue,
+      this.workspaceJobs,
       enqueue
     );
   }
 
   async addUploadJob(data: TestResultsUploadJobData, options?: JobsOptions): Promise<Job<TestResultsUploadJobData>> {
-    return this.startResultJob(data.workspaceId, () => (
-      this.testResultsUploadQueue.add('test-results-upload', data, withQueueJobId(options))
+    return this.startResultJob('test-results-upload', data.workspaceId, () => (
+      this.testResultsUploadQueue.add('test-results-upload', data, withQueueJobId(options, data.workspaceId))
     ));
   }
 
@@ -88,8 +93,10 @@ export class CodingResultsQueueService {
     files: QueuedUploadFile[],
     options: UploadQueueOptions = {}
   ): Promise<Job<TestResultsUploadJobData>[]> {
-    return this.startResultJob(data.workspaceId, () => this.testResultsUploadQueue.addBulk(files.map(file => ({
-      name: 'test-results-upload', data: { ...data, file }, opts: withQueueJobId({ jobId: options.jobIdForFile?.(file) })
+    return this.startResultJob('test-results-upload', data.workspaceId, () => this.testResultsUploadQueue.addBulk(files.map(file => ({
+      name: 'test-results-upload',
+      data: { ...data, file },
+      opts: withQueueJobId({ jobId: options.jobIdForFile?.(file) }, data.workspaceId)
     }))), options.manager);
   }
 
@@ -105,8 +112,8 @@ export class CodingResultsQueueService {
       ...data,
       autoCoderRun: requireAutoCoderRun(data.autoCoderRun)
     };
-    return this.startResultJob(data.workspaceId, () => (
-      this.testPersonCodingQueue.add('test-person-coding', validatedData, withQueueJobId(options))
+    return this.startResultJob('test-person-coding', data.workspaceId, () => (
+      this.testPersonCodingQueue.add('test-person-coding', validatedData, withQueueJobId(options, data.workspaceId))
     ));
   }
 
@@ -159,24 +166,15 @@ export class CodingResultsQueueService {
     data: ExternalCodingImportJobData,
     options?: JobsOptions
   ): Promise<Job<ExternalCodingImportJobData>> {
-    const existing = await findActiveJob<ExternalCodingImportJobData>(
-      this.externalCodingImportQueue,
-      d => d.workspaceId === data.workspaceId
-    );
-    if (existing) {
-      throw new ConflictException(
-        `An external coding import job is already running for workspace ${data.workspaceId} (job ${existing.id})`
-      );
-    }
-    this.logger.log(
-      `Adding external coding import job for workspace ${data.workspaceId}, file: ${data.fileName}`
-    );
-    return this.externalCodingImportQueue.add('external-coding-import', data, withQueueJobId({
-      attempts: 1,
-      removeOnComplete: { age: 3600 },
-      removeOnFail: { age: 86400 },
-      ...options
-    }));
+    return this.startResultJob('external-coding-import', data.workspaceId, () => (
+      this.externalCodingImportQueue.add('external-coding-import', data, withQueueJobId({
+        attempts: 1,
+        removeOnComplete: { age: 3600 },
+        removeOnFail: { age: 86400 },
+        ...options,
+        jobId: externalImportJobId(data.tempFilePath) ?? options?.jobId
+      }, data.workspaceId))
+    ));
   }
 
   async getExternalCodingImportJob(

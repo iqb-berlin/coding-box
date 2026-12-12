@@ -26,6 +26,7 @@ describe('Workspace deletion audit boundaries', () => {
           })
         };
         const manager = {
+          query: jest.fn(),
           getRepository: jest.fn(entity => {
             expect(entity).toBe(JournalEntry);
             return repository;

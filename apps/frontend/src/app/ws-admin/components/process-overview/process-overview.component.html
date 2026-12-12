@@ -33,8 +33,8 @@
         <mat-label>{{ 'process-overview.filters.search' | translate }}</mat-label>
         <input
           matInput
-          [(ngModel)]="searchFilter"
-          (keyup)="applyFilter()"
+          [ngModel]="searchFilter()"
+          (ngModelChange)="updateSearch($event)"
           [placeholder]="'process-overview.filters.search-placeholder' | translate">
         <mat-icon matSuffix>search</mat-icon>
       </mat-form-field>
@@ -177,7 +177,8 @@
           <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
         </table>
 
-        <mat-paginator [pageSizeOptions]="[5, 10, 20]"
+        <mat-paginator [pageSizeOptions]="[5, 10, 20]" [length]="total()"
+          [pageIndex]="pageIndex()" [pageSize]="pageSize()" (page)="changePage($event)"
           showFirstLastButtons
           [attr.aria-label]="'ui-text.process-overview.pagination' | translate">
         </mat-paginator>
@@ -192,7 +193,7 @@
         } @else if (processes.filteredData.length === 0 && !isLoading()) {
           <div class="no-data">
             {{
-            processes.data.length === 0 ?
+            !(typeFilter() || statusFilter() || searchFilter()) ?
             ('process-overview.no-data' | translate) :
             ('process-overview.no-filter-data' | translate)
             }}

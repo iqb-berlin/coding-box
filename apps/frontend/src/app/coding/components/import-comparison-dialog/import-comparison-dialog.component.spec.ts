@@ -3,7 +3,7 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule } from '@ngx-translate/core';
 import {
-  NEVER, of, Subject, throwError
+  NEVER, of, Subject, throwError, delay
 } from 'rxjs';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import {
@@ -198,5 +198,20 @@ describe('ImportComparisonDialogComponent', () => {
     expect(dialogRefMock.close).toHaveBeenCalledWith({ applied: true });
     expect(component.isLoading()).toBe(false);
     expect(component.applyProgress()).toBe(-1);
+  });
+
+  it.each([1500, 2500])('loads the completed import once after %i ms', latency => {
+    jest.useFakeTimers();
+    try {
+      fixture.detectChanges();
+      const getStatus = jest.fn(() => of({ status: 'completed', progress: 100 }).pipe(delay(latency)));
+      Object.assign(testPersonCodingServiceMock, { getExternalCodingImportJobStatus: getStatus });
+      component.isLoading.set(true);
+      (component as unknown as { pollImportJob: (id: number, job: string) => void }).pollImportJob(12, 'slow-job');
+      jest.advanceTimersByTime(12000);
+      expect(getStatus).toHaveBeenCalledTimes(1);
+      expect(testPersonCodingServiceMock.getExternalCodingImportResult).toHaveBeenCalledTimes(1);
+      expect(component.isLoading()).toBe(false);
+    } finally { fixture.destroy(); jest.useRealTimers(); }
   });
 });

@@ -98,32 +98,6 @@ describe('WorkspaceFileMetadataService.onModuleInit', () => {
       'Skipping unit variable cache refresh for invalid workspace id: null'
     );
   });
-
-  it('should reuse one unit variable cache refresh for concurrent workspace requests', async () => {
-    const service = makeService();
-    let resolveRefresh: () => void = () => undefined;
-    const refreshSpy = jest
-      .spyOn(
-        service as unknown as {
-          refreshUnitVariableCacheInternal: (workspaceId: number) => Promise<void>;
-        },
-        'refreshUnitVariableCacheInternal'
-      )
-      .mockImplementation(
-        () => new Promise<void>(resolve => {
-          resolveRefresh = resolve;
-        })
-      );
-
-    const firstRefresh = service.refreshUnitVariableCache(4);
-    const secondRefresh = service.refreshUnitVariableCache(4);
-
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
-    expect(refreshSpy).toHaveBeenCalledWith(4);
-
-    resolveRefresh();
-    await Promise.all([firstRefresh, secondRefresh]);
-  });
 });
 
 describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
@@ -249,6 +223,7 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
   ];
 
   const mockFileUploadRepository = {
+    query: jest.fn().mockResolvedValue([{ revision: '1' }]),
     find: jest.fn()
   };
   const mockCacheService = {
@@ -277,6 +252,7 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     mockFileUploadRepository.find.mockImplementation(({ where }) => {
+      if (Array.isArray(where)) return Promise.resolve([...unitFiles, ...codingSchemes]);
       if (where.file_type === 'Unit') {
         return Promise.resolve(unitFiles);
       }
@@ -289,6 +265,43 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('publishes a single snapshot for concurrent reads of one revision', async () => {
+    const service = makeService();
+    await Promise.all([service.getUnitVariableMap(1), service.getDerivedVariableMap(1)]);
+    expect(mockFileUploadRepository.find).toHaveBeenCalledTimes(1);
+    expect(mockCacheService.set).toHaveBeenCalledTimes(1);
+  });
+
+  it('serves the current snapshot and retries after a failed Redis publication', async () => {
+    const reader = makeService();
+    mockCacheService.set.mockResolvedValueOnce(false);
+    expect((await reader.getUnitVariableMap(1)).get('UnitA')).toContain('base_alias');
+    expect(cacheStore.size).toBe(0);
+    expect((await makeService().getDerivedVariableMetadata(1)).metadataAvailable).toBe(true);
+    expect(mockFileUploadRepository.find).toHaveBeenCalledTimes(2);
+    expect(cacheStore.size).toBe(1);
+  });
+
+  it.each([1, 2])('isolates a late refresh from a committed change across %i instances', async count => {
+    let finish!: (files: typeof unitFiles) => void;
+    const delayed = new Promise<typeof unitFiles>(resolve => { finish = resolve; });
+    let notify!: () => void;
+    const started = new Promise<void>(resolve => { notify = resolve; });
+    mockFileUploadRepository.find.mockImplementationOnce(() => { notify(); return delayed; });
+    const reader = makeService();
+    const writer = count === 1 ? reader : makeService();
+    mockFileUploadRepository.query.mockResolvedValueOnce([{ revision: '0' }]);
+    const old = reader.getUnitVariableMap(1);
+    await started;
+    await writer.invalidateMetadataCache(1);
+    expect((await writer.getUnitVariableMap(1)).get('UnitA')).toContain('base_alias');
+    finish([]);
+    await old;
+    expect(cacheStore.has('workspace_files:v3:1:0')).toBe(false);
+    expect((await reader.getUnitVariableMap(1)).get('UnitA')).toContain('base_alias');
+    expect(mockFileUploadRepository.find).toHaveBeenCalledTimes(2);
   });
 
   it('should mark base XML variables as derived when the VOCS sourceType is derived', async () => {
@@ -396,15 +409,9 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
 
     expect(sourceMap.get(getManualCodingScopeKey('UnitA', 'base_alias')))
       .toEqual(new Set(['derived_alias', 'xml_derived_alias']));
-    expect(mockCacheService.set).toHaveBeenCalledWith(
-      'workspace_files:v2:derived_variables_by_source:1',
-      {
-        [getManualCodingScopeKey('UnitA', 'base_alias')]: [
-          'derived_alias',
-          'xml_derived_alias'
-        ]
-      }
-    );
+    expect(mockCacheService.set).toHaveBeenCalledWith('workspace_files:v3:1:1', expect.objectContaining({
+      bySource: { [getManualCodingScopeKey('UnitA', 'base_alias')]: ['derived_alias', 'xml_derived_alias'] }
+    }));
   });
 
   it('should expose derived metadata only after a complete refresh', async () => {
@@ -424,9 +431,7 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
         getManualCodingScopeKey('UnitA', 'base_alias')
       )
     ).toEqual(new Set(['derived_alias', 'xml_derived_alias']));
-    expect(cacheStore.get(
-      'workspace_files:v2:derived_variable_metadata_complete:1'
-    )).toBe(true);
+    expect(cacheStore.get('workspace_files:v3:1:1')).toHaveProperty('complete', true);
   });
 
   it('does not publish complete metadata when a base variable has no attributes', async () => {
@@ -438,18 +443,7 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
   });
 
   it('should mark derived metadata unavailable after a parsing error', async () => {
-    mockFileUploadRepository.find.mockImplementation(({ where }) => {
-      if (where.file_type === 'Unit') {
-        return Promise.resolve(unitFiles);
-      }
-      if (where.file_type === 'Resource') {
-        return Promise.resolve([{
-          ...codingSchemes[0],
-          data: '{invalid json'
-        }]);
-      }
-      return Promise.resolve([]);
-    });
+    mockFileUploadRepository.find.mockResolvedValueOnce([...unitFiles, { ...codingSchemes[0], data: '{invalid json' }]);
     const service = makeService();
 
     const metadata = await service.getDerivedVariableMetadata(1);
@@ -459,9 +453,7 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
       derivedVariableMap: new Map(),
       derivedVariablesBySourceMap: new Map()
     });
-    expect(cacheStore.get(
-      'workspace_files:v2:derived_variable_metadata_complete:1'
-    )).toBe(false);
+    expect(cacheStore.get('workspace_files:v3:1:1')).toHaveProperty('complete', false);
   });
 
   it('should cache variables with manual instructions by response alias', async () => {
@@ -470,12 +462,9 @@ describe('WorkspaceFileMetadataService.getUnitVariableDetails', () => {
     const manualInstructionMap = await service.getManualInstructionVariableMap(1);
 
     expect(manualInstructionMap.get('UnitA')).toEqual(new Set(['derived_alias']));
-    expect(mockCacheService.set).toHaveBeenCalledWith(
-      'workspace_files:v2:manual_instruction_variables:1',
-      {
-        UnitA: ['derived_alias']
-      }
-    );
+    expect(mockCacheService.set).toHaveBeenCalledWith('workspace_files:v3:1:1', expect.objectContaining({
+      manual: { UnitA: ['derived_alias'] }
+    }));
   });
 
   it('should not treat variable-level instructions as selectable manual codes', async () => {

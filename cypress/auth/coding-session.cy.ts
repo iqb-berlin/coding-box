@@ -631,7 +631,7 @@ describe('real Keycloak coding session', () => {
     cy.get('coding-box-sys-admin-settings input[placeholder*="content-pool.example.org"]')
       .should('have.value', 'https://content-pool.test');
 
-    cy.intercept('GET', '**/api/admin/workspace/*/processes').as('processes');
+    cy.intercept('GET', '**/api/admin/workspace/*/processes?offset=*').as('processes');
     cy.window().then((win) => {
       win.location.hash = `/workspace-admin/${setup.workspaceId}/settings`;
     });

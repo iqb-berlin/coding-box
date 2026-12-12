@@ -32,7 +32,9 @@ import { UnitTag } from '../../entities/unitTag.entity';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingValidationService } from '../coding/coding-validation.service';
 import { JournalService } from '../shared';
-import { withWorkspaceTestResultsMutationLock } from '../shared/workspace-test-results-lock.util';
+import {
+  lockWorkspaceTestResultsMutationInTransaction, withWorkspaceTestResultsMutationLock, withWorkspaceTestResultsMutationTransaction
+} from '../shared/workspace-test-results-lock.util';
 import { ResponseManagementService } from './response-management.service';
 import { TestResultsCacheService } from './test-results-cache.service';
 import { TestResultsDeletionQueryService } from './test-results-deletion-query.service';
@@ -81,76 +83,68 @@ export class TestResultsMutationService {
       warnings: string[];
     };
   }> {
-    return withWorkspaceTestResultsMutationLock(
-      this.connection,
-      workspaceId,
-      async () => {
-        const result = await this.connection.transaction(async manager => {
-          const ids = testPersonIds.split(',').map(id => id.trim());
-          const report = {
-            deletedPersons: [] as number[],
-            warnings: [] as string[]
-          };
+    const result = await withWorkspaceTestResultsMutationTransaction(this.connection, async manager => {
+      await lockWorkspaceTestResultsMutationInTransaction(manager, workspaceId);
+      const ids = testPersonIds.split(',').map(id => id.trim());
+      const report = {
+        deletedPersons: [] as number[],
+        warnings: [] as string[]
+      };
 
-          const existingPersons = await manager
-            .createQueryBuilder(Persons, 'persons')
-            .select([
-              'persons.id',
-              'persons.login',
-              'persons.code',
-              'persons.group',
-              'persons.workspace_id',
-              'persons.uploaded_at',
-              'persons.source'
-            ])
-            .where('persons.id IN (:...ids)', { ids })
-            .andWhere('persons.workspace_id = :workspaceId', { workspaceId })
-            .getMany();
+      const existingPersons = await manager
+        .createQueryBuilder(Persons, 'persons')
+        .select([
+          'persons.id',
+          'persons.login',
+          'persons.code',
+          'persons.group',
+          'persons.workspace_id',
+          'persons.uploaded_at',
+          'persons.source'
+        ])
+        .where('persons.id IN (:...ids)', { ids })
+        .andWhere('persons.workspace_id = :workspaceId', { workspaceId })
+        .getMany();
 
-          if (!existingPersons.length) {
-            const warningMessage = `Keine Personen gefunden für die angegebenen IDs: ${testPersonIds}`;
-            this.logger.warn(warningMessage);
-            report.warnings.push(warningMessage);
-            return { success: false, report };
-          }
-
-          const existingIds = existingPersons.map(person => person.id);
-
-          await manager
-            .createQueryBuilder()
-            .delete()
-            .from(Persons)
-            .where('id IN (:...ids)', { ids: existingIds })
-            .andWhere('workspace_id = :workspaceId', { workspaceId })
-            .execute();
-
-          report.deletedPersons = existingIds;
-
-          for (const person of existingPersons) {
-            await this.journalService.recordEvent({
-              workspaceId,
-              actorUserId: userId,
-              eventType: 'TEST_PERSON_DELETED',
-              entityType: 'test-person',
-              entityId: person.id,
-              result: 'success',
-              summary: 'Test person deleted',
-              details: {
-                personId: person.id,
-                message: 'Test person deleted'
-              }
-            }, manager);
-          }
-
-          return { success: true, report };
-        });
-
-        if (result.success) {
-          await this.cache.invalidateCachesAfterTestResultDeletion(workspaceId);
-        }
-        return result;
+      if (!existingPersons.length) {
+        const warningMessage = `Keine Personen gefunden für die angegebenen IDs: ${testPersonIds}`;
+        this.logger.warn(warningMessage);
+        report.warnings.push(warningMessage);
+        return { success: false, report };
       }
-    );
+
+      const existingIds = existingPersons.map(person => person.id);
+
+      await manager
+        .createQueryBuilder()
+        .delete()
+        .from(Persons)
+        .where('id IN (:...ids)', { ids: existingIds })
+        .andWhere('workspace_id = :workspaceId', { workspaceId })
+        .execute();
+
+      report.deletedPersons = existingIds;
+
+      for (const person of existingPersons) {
+        await this.journalService.recordEvent({
+          workspaceId,
+          actorUserId: userId,
+          eventType: 'TEST_PERSON_DELETED',
+          entityType: 'test-person',
+          entityId: person.id,
+          result: 'success',
+          summary: 'Test person deleted',
+          details: {
+            personId: person.id,
+            message: 'Test person deleted'
+          }
+        }, manager);
+      }
+
+      return { success: true, report };
+    });
+    if (result.success) await this.cache.invalidateCachesAfterTestResultDeletion(workspaceId);
+    return result;
   }
 
   async previewDeleteTestResults(

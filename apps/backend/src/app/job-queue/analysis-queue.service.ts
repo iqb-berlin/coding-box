@@ -73,7 +73,7 @@ export class AnalysisQueueService {
       `Adding coding statistics job for workspace ${workspaceId} (version: ${requestedVersion})`
     );
     return this.codingStatisticsQueue.add(
-      'coding-statistics', { workspaceId, version: requestedVersion }, withQueueJobId(options)
+      'coding-statistics', { workspaceId, version: requestedVersion }, withQueueJobId(options, workspaceId)
     );
   }
 
@@ -117,7 +117,7 @@ export class AnalysisQueueService {
       'flat-response-filter-options', {
         workspaceId,
         processingDurationThresholdMs
-      }, withQueueJobId(options)
+      }, withQueueJobId(options, workspaceId)
     );
   }
 
@@ -128,7 +128,7 @@ export class AnalysisQueueService {
     this.logger.log(
       `Adding coding analysis job for workspace ${data.workspaceId}`
     );
-    return this.responseAnalysisQueue.add('response-analysis', data, withQueueJobId(options));
+    return this.responseAnalysisQueue.add('response-analysis', data, withQueueJobId(options, data.workspaceId));
   }
 
   async getCodingAnalysisJob(

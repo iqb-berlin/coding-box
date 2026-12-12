@@ -9,3 +9,9 @@ export interface ProcessDto {
   processedOn?: number; // When started
   finishedOn?: number; // When finished
 }
+
+export interface ProcessPageDto {
+  items: ProcessDto[];
+  total: number;
+  types: string[];
+}

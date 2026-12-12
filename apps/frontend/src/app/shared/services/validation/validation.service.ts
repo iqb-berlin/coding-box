@@ -4,7 +4,6 @@ import {
   catchError,
   Observable,
   of,
-  interval,
   switchMap,
   map,
   forkJoin,
@@ -12,6 +11,7 @@ import {
   take,
   throwError
 } from 'rxjs';
+import { pollJobStatus } from '../../utils/poll-job-status';
 import {
   InvalidVariableDto,
   VariableValidationSummaryDto
@@ -334,8 +334,7 @@ export class ValidationService {
     taskId: number,
     pollInterval: number = 2000
   ): Observable<ValidationTaskDto> {
-    return interval(pollInterval).pipe(
-      switchMap(() => this.getValidationTask(workspaceId, taskId)),
+    return pollJobStatus(() => this.getValidationTask(workspaceId, taskId), pollInterval, pollInterval).pipe(
       filter(
         task => task.status !== 'pending' && task.status !== 'processing'
       ),

@@ -43,12 +43,15 @@ describe('item dataset aliases across workspace metadata and variable positions'
         ]
       })
     }];
+    type Condition = { file_type: string; file_id?: FindOperator<string[] | string> };
     const repository = {
-      find: jest.fn().mockImplementation(async ({ where }: {
-        where: { file_type: string; file_id?: FindOperator<string[] | string> };
-      }) => files.filter(file => file.file_type === where.file_type &&
-        (!where.file_id || (where.file_id.type === 'like' ? file.file_id.endsWith('.VOCS') :
-          (where.file_id.value as string[]).includes(file.file_id)))))
+      query: jest.fn().mockResolvedValue([{ revision: '1' }]),
+      find: jest.fn().mockImplementation(async ({ where }: { where: Condition | Condition[] }) => {
+        const conditions = Array.isArray(where) ? where : [where];
+        return files.filter(file => conditions.some(condition => file.file_type === condition.file_type &&
+          (!condition.file_id || (condition.file_id.type === 'like' ? file.file_id.endsWith('.VOCS') :
+            (condition.file_id.value as string[]).includes(file.file_id)))));
+      })
     };
     const cache = new Map<string, unknown>();
     const cacheService = {

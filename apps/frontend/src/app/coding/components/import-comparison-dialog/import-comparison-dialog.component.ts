@@ -18,8 +18,9 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatListModule } from '@angular/material/list';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
-  Subscription, interval, switchMap, takeWhile
+  Subscription, takeWhile
 } from 'rxjs';
+import { pollJobStatus } from '../../../shared/utils/poll-job-status';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
@@ -688,8 +689,9 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
   }
 
   private pollImportJob(workspaceId: number, jobId: string): void {
-    this.pollingSubscription = interval(2000).pipe(
-      switchMap(() => this.testPersonCodingService.getExternalCodingImportJobStatus(workspaceId, jobId)),
+    this.pollingSubscription = pollJobStatus(
+      () => this.testPersonCodingService.getExternalCodingImportJobStatus(workspaceId, jobId), 2000, 2000
+    ).pipe(
       takeWhile(status => status.status !== 'completed' && status.status !== 'failed', true)
     ).subscribe({
       next: status => {

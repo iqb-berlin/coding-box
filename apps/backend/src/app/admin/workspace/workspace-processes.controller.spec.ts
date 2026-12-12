@@ -8,7 +8,7 @@ describe('WorkspaceProcessesController', () => {
   let jobQueueService: {
     cancelWorkspaceJob: jest.Mock;
   };
-  let workspaceJobs: { listProcesses: jest.Mock };
+  let workspaceJobs: { listProcessPage: jest.Mock; listProcesses: jest.Mock };
   let uploadProcesses: {
     getProcess: jest.Mock;
     removeFinishedProcess: jest.Mock;
@@ -18,7 +18,7 @@ describe('WorkspaceProcessesController', () => {
     jobQueueService = {
       cancelWorkspaceJob: jest.fn().mockResolvedValue(true)
     };
-    workspaceJobs = { listProcesses: jest.fn().mockResolvedValue([]) };
+    workspaceJobs = { listProcessPage: jest.fn(), listProcesses: jest.fn().mockResolvedValue([]) };
     uploadProcesses = {
       getProcess: jest.fn().mockResolvedValue(null),
       removeFinishedProcess: jest.fn().mockResolvedValue(true)
@@ -45,6 +45,16 @@ describe('WorkspaceProcessesController', () => {
     workspaceJobs.listProcesses.mockResolvedValue([newer, older]);
 
     await expect(controller.getProcesses(5)).resolves.toEqual([newer, upload, older]);
+  });
+
+  it('limits pages and passes the upload to the time-ordered index', async () => {
+    const upload = { id: 'upload-1', queueName: TEST_FILES_UPLOAD_PROCESS };
+    uploadProcesses.getProcess.mockResolvedValue(upload);
+    await controller.getProcesses(5, 10, 5);
+    expect(workspaceJobs.listProcessPage).toHaveBeenCalledWith(5, 10, 5, upload);
+    await expect(controller.getProcesses(5, -1, 20)).rejects.toThrow('offset');
+    await expect(controller.getProcesses(5, 0, 101)).rejects.toThrow('limit');
+    expect(workspaceJobs.listProcesses).not.toHaveBeenCalled();
   });
 
   it('reads only the upload entry when polling its status', async () => {

@@ -3,9 +3,11 @@ import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Job, JobType, Queue } from 'bullmq';
 import { EntityManager, In, Repository } from 'typeorm';
-import { ProcessDto } from '../../../../../api-dto/workspaces/process-dto';
+import { ProcessPointer, WorkspaceProcessIndex } from './workspace-process-index';
+import { ProcessDto, ProcessPageDto } from '../../../../../api-dto/workspaces/process-dto';
 import { ValidationTask } from '../database/entities/validation-task.entity';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
+import { cleanupRemovedImport } from './external-coding-import-file.util';
 import { ExportJobCancellation } from './export-job-cancellation';
 import { toJobProcess } from './job-queue-overview';
 import { jobWorkspaceId, requireJobId } from './job-queue.util';
@@ -76,6 +78,7 @@ export class WorkspaceJobService {
       if (removableStates.includes(state)) {
         if (queueName === 'database-export') return await this.removeOrCancelDatabaseExport(job, workspaceId);
         await job.remove();
+        cleanupRemovedImport(queueName, job.data?.tempFilePath);
         return true;
       }
 
@@ -106,20 +109,59 @@ export class WorkspaceJobService {
     return jobs.find(job => this.workspaceIdFor(queueName, job, tasks) === requestedWorkspaceId);
   }
 
+  private readonly processIndex = new WorkspaceProcessIndex();
+
   async listProcesses(workspaceId: number): Promise<ProcessDto[]> {
-    const requestedWorkspaceId = Number(workspaceId);
-    const results = await Promise.all([...this.queues].map(async ([name, queue]) => {
-      const jobs = (await queue.getJobs(['active', 'waiting', 'prioritized', 'delayed', 'completed', 'failed'])).filter(Boolean);
-      const tasks = await this.loadValidationTasks(name, jobs);
-      const ownedJobs = jobs.filter(job => this.workspaceIdFor(name, job, tasks) === requestedWorkspaceId);
-      const isPaused = ownedJobs.length > 0 && await queue.isPaused();
-      return Promise.all(ownedJobs.map(async job => {
-        const state = await job.getState();
-        const bullState = isPaused && (state === 'waiting' || state === 'prioritized') ? 'paused' : state;
-        return toJobProcess(name, job, bullState, tasks?.get(Number(job.data?.taskId)));
-      }));
+    return (await this.listProcessPage(workspaceId, 0, Number.MAX_SAFE_INTEGER)).items;
+  }
+
+  async listProcessPage(
+    workspaceId: number, offset: number, limit: number, upload?: ProcessDto | null
+  ): Promise<ProcessPageDto> {
+    const indexes = await Promise.all([...this.queues.values()].map(queue => this.processIndex.lookup(queue, Number(workspaceId), async () => {
+      const tasks = await this.validationTasks.find({ where: { workspace_id: workspaceId }, select: { id: true } });
+      return tasks.map(task => Number(task.id));
+    })));
+    const pointers: ProcessPointer[] = indexes.flat();
+    if (upload) pointers.push({ queueName: upload.queueName, id: String(upload.id), timestamp: upload.timestamp });
+    pointers.sort((a, b) => b.timestamp - a.timestamp);
+    const page = pointers.slice(offset, offset + limit);
+    const paused = new Map<string, boolean>();
+    const types = [...new Set(pointers.map(pointer => pointer.queueName))];
+    await Promise.all([...new Set(page.map(pointer => pointer.queueName))].map(async name => {
+      const queue = this.queues.get(name);
+      if (queue) paused.set(name, await queue.isPaused());
     }));
-    return results.flat().sort((a, b) => b.timestamp - a.timestamp);
+
+    const items: ProcessDto[] = [];
+    // Bound the legacy unpaged response too. Upload jobs can contain entire files.
+    for (let start = 0; start < page.length;) {
+      const batch = page.slice(start, start + 20);
+      const nextUpload = batch.findIndex(pointer => pointer.queueName === 'test-results-upload');
+      if (nextUpload >= 0) batch.splice(nextUpload + 1);
+      const rows = await this.readProcessBatch(batch, Number(workspaceId), paused, upload);
+      for (const row of rows) if (row) items.push(row);
+      start += batch.length;
+    }
+    return { items, total: pointers.length, types };
+  }
+
+  private async readProcessBatch(
+    batch: ProcessPointer[], workspaceId: number, paused: Map<string, boolean>, upload?: ProcessDto | null
+  ): Promise<(ProcessDto | null)[]> {
+    const jobs = await Promise.all(batch.map(pointer => this.queues.get(pointer.queueName)?.getJob(pointer.id)));
+    const validationJobs = jobs.filter((job, i): job is Job => !!job && batch[i].queueName === 'validation-task');
+    const tasks = await this.loadValidationTasks('validation-task', validationJobs);
+    return Promise.all(batch.map(async ({ queueName }, i) => {
+      if (upload && queueName === upload.queueName) return upload;
+      const job = jobs[i];
+      // Never authorize from a cached pointer. A job may disappear between reads.
+      if (!job || this.workspaceIdFor(queueName, job, tasks) !== workspaceId) return null;
+      const state = await job.getState();
+      const bullState = paused.get(queueName) && (state === 'waiting' || state === 'prioritized') ? 'paused' : state;
+      const task = queueName === 'validation-task' ? tasks?.get(Number(job.data?.taskId)) : undefined;
+      return toJobProcess(queueName, job, bullState, task);
+    }));
   }
 
   /** Resolve ownership before workspace deletion removes the validation-task rows. */

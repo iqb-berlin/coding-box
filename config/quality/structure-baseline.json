@@ -648,7 +648,7 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-mutation.service.ts": {
       "file": {
-        "max-lines": 882
+        "max-lines": 877
       },
       "functions": {
         "class TestResultsMutationService#1/method deleteTestResultResponsesByRequestLocked#1": {
@@ -952,7 +952,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/files-validation-result/files-validation.component.ts": {
       "file": {
-        "max-lines": 1305
+        "max-lines": 1300
       },
       "functions": {
         "class FilesValidationDialogComponent#1/method openMetadataFile#1": {
@@ -963,7 +963,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-center-import/test-center-import.component.ts": {
       "file": {
-        "max-lines": 928
+        "max-lines": 915
       },
       "functions": {
         "class TestCenterImportComponent#1/method continueTestResultsImport#1": {

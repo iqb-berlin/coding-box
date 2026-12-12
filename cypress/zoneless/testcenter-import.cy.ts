@@ -158,10 +158,10 @@ describe('zoneless Testcenter import with delayed responses', () => {
     cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
     cy.intercept('GET', '**/api/admin/workspace/token-policy', { body: { scopes: {} } });
     cy.intercept('GET', '**/api/admin/workspace/5/journal*', { body: { data: [], total: 0, page: 1, limit: 20 } });
-    cy.intercept('GET', '**/api/admin/workspace/5/processes', { body: [{
+    cy.intercept('GET', '**/api/admin/workspace/5/processes?offset=*', { body: { total: 1, types: ['content-pool'], items: [{
       id: 'synthetic-transfer', queueName: 'content-pool', status: 'active', progress: 45, timestamp: Date.now(),
       data: { operation: 'upload-files', acpId: 'synthetic-package', fileCount: 2, progressMessage: 'Kodierschemata werden übertragen' }
-    }] }).as('processes');
+    }] } }).as('processes');
     cy.visit('/');
     cy.wait('@authData', { requestTimeout: 30_000 });
     cy.window().then(window => { window.location.hash = '/workspace-admin/5/settings'; });
@@ -172,6 +172,40 @@ describe('zoneless Testcenter import with delayed responses', () => {
       .and('contain.text', 'Kodierschemata im Content Pool ersetzen');
     cy.get('coding-box-process-overview-dialog mat-progress-bar').should('have.attr', 'aria-valuenow', '45');
     cy.get('coding-box-process-overview-dialog').closest('mat-dialog-container').screenshot('content-pool-process-overview');
+  });
+
+  it('requests the next process page and searches earlier pages by package name', () => {
+    cy.viewport(1440, 1000);
+    cy.mockKeycloakAuthentication();
+    cy.stubWorkspace({ workspaceId: 5 });
+    cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
+    cy.intercept('GET', '**/api/admin/workspace/token-policy', { body: { scopes: {} } });
+    cy.intercept('GET', '**/api/admin/workspace/5/journal*', { body: { data: [], total: 0, page: 1, limit: 20 } });
+    const jobs = Array.from({ length: 11 }, (_, i) => ({
+      id: `transfer-${i}`, queueName: 'content-pool', status: 'completed', progress: 100, timestamp: Date.now() - i * 1000,
+      data: { operation: 'upload-files', acpId: `package-${i}`, fileCount: 1 }
+    }));
+    cy.intercept('GET', '**/api/admin/workspace/5/processes?offset=*', request => {
+      const offset = Number(request.query.offset);
+      const limit = Number(request.query.limit);
+      request.reply({ total: jobs.length, types: ['content-pool'], items: jobs.slice(offset, offset + limit) });
+    }).as('processPage');
+    cy.intercept('GET', '**/api/admin/workspace/5/processes', { body: jobs }).as('searchProcesses');
+    cy.visit('/');
+    cy.wait('@authData', { requestTimeout: 30_000 });
+    cy.window().then(window => { window.location.hash = '/workspace-admin/5/settings'; });
+    cy.get('coding-box-ws-settings').contains('button', 'Prozesse anzeigen').scrollIntoView().click();
+    cy.wait('@processPage').its('request.url').should('include', 'offset=0&limit=10');
+    const dialog = 'coding-box-process-overview-dialog';
+    cy.get(dialog).should('contain.text', 'package-0').and('not.contain.text', 'package-10');
+    cy.get(`${dialog} .mat-mdc-paginator-navigation-next`).scrollIntoView().click();
+    cy.wait('@processPage').its('request.url').should('include', 'offset=10&limit=10');
+    cy.get(dialog).should('contain.text', 'package-10').and('not.contain.text', 'package-0');
+    cy.get(`${dialog} .search-field input`).focus().trigger('keyup', { key: 'Tab' });
+    cy.get(`${dialog} .mat-mdc-paginator-navigation-previous`).should('be.enabled');
+    cy.get(`${dialog} .search-field input`).type('package-0');
+    cy.wait('@searchProcesses');
+    cy.get(dialog).should('contain.text', 'package-0').and('not.contain.text', 'package-10');
   });
 
   it('lets administrators manage an initial IQB approval and explains failures and cancellation', () => {

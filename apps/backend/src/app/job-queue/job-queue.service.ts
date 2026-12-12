@@ -4,13 +4,14 @@ import {
   ConflictException
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
-import { EntityManager } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import {
   Queue, JobsOptions, Job
 } from 'bullmq';
 import {
-  QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
+  startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
 } from './workspace-result-job-start';
+import { cleanupRemovedImport } from './external-coding-import-file.util';
 import { ContentPoolJobData, ContentPoolJobResult, validateContentPoolJobData } from '../admin/content-pool/content-pool-job';
 import { findActiveJob, withQueueJobId } from './job-queue.util';
 import {
@@ -109,6 +110,7 @@ export class JobQueueService {
     @InjectQueue('codebook-generation') private codebookGenerationQueue: Queue,
     @InjectQueue('validation-task') private validationTaskQueue: Queue,
     @InjectQueue('content-pool') private readonly contentPoolQueue: Queue<ContentPoolJobData, ContentPoolJobResult>,
+    private readonly database: DataSource,
     private readonly workspaceJobs: WorkspaceJobService
   ) { }
 
@@ -118,7 +120,7 @@ export class JobQueueService {
       attempts: 1,
       removeOnComplete: { age: 1800, count: 1000 },
       removeOnFail: { age: 86400, count: 1000 }
-    }));
+    }, data.workspaceId));
   }
 
   getWorkspaceJob<T = Record<string, unknown>, R = Job['returnvalue']>(
@@ -143,6 +145,7 @@ export class JobQueueService {
 
     try {
       await job.remove();
+      cleanupRemovedImport(queueName, job.data?.tempFilePath);
       return true;
     } catch {
       return false;
@@ -287,7 +290,7 @@ export class JobQueueService {
     this.logger.log(
       `Adding codebook generation job for workspace ${data.workspaceId} with ${data.unitIds.length} units`
     );
-    return this.codebookGenerationQueue.add('codebook-generation', data, withQueueJobId(options));
+    return this.codebookGenerationQueue.add('codebook-generation', data, withQueueJobId(options, data.workspaceId));
   }
 
   async getCodebookGenerationJob(
@@ -315,8 +318,16 @@ export class JobQueueService {
 
   async addValidationTaskJob(
     data: ValidationTaskJobData,
-    options?: JobsOptions
+    options?: JobsOptions,
+    workspaceId?: number
   ): Promise<Job<ValidationTaskJobData>> {
+    const enqueue = () => this.enqueueValidationTask(data, options);
+    return workspaceId === undefined ? enqueue() : startWorkspaceResultJob(
+      this.database, workspaceId, 'validation-task', this.workspaceJobs, enqueue
+    );
+  }
+
+  private async enqueueValidationTask(data: ValidationTaskJobData, options?: JobsOptions): Promise<Job<ValidationTaskJobData>> {
     const existing = await findActiveJob<ValidationTaskJobData>(
       this.validationTaskQueue,
       d => d.taskId === data.taskId
@@ -327,9 +338,9 @@ export class JobQueueService {
       );
     }
     this.logger.log(`Adding validation task job for task ${data.taskId}`);
-    return this.validationTaskQueue.add('validation-task', data, {
+    return this.validationTaskQueue.add('validation-task', data, withQueueJobId({
       ...options, jobId: validationTaskJobId(data.taskId)
-    });
+    }, data.taskId));
   }
 
   getValidationTaskRecovery(taskIds: number[]) {

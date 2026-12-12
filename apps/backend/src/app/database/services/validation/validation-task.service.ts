@@ -97,7 +97,7 @@ export class ValidationTaskService {
     this.logger.log(`Created validation task with ID ${savedTask.id}`);
 
     try {
-      await this.jobQueueService.addValidationTaskJob({ taskId: savedTask.id });
+      await this.jobQueueService.addValidationTaskJob({ taskId: savedTask.id }, undefined, workspaceId);
     } catch (error) {
       savedTask.status = 'failed';
       savedTask.error = `Failed to queue validation task: ${getErrorMessage(error)}`;

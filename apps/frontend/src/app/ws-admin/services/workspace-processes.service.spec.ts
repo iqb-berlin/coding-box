@@ -36,6 +36,12 @@ describe('WorkspaceProcessesService', () => {
     req.flush([]);
   });
 
+  it('requests a bounded workspace page', () => {
+    service.getProcessPage(7, 20, 10).subscribe();
+    httpMock.expectOne('http://localhost/api/admin/workspace/7/processes?offset=20&limit=10')
+      .flush({ items: [], total: 0, types: [] });
+  });
+
   it('loads the latest file upload for the requested workspace', () => {
     const next = jest.fn();
     service.getFileUpload(7).subscribe(next);

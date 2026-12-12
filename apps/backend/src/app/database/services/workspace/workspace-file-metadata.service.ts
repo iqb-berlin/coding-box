@@ -7,7 +7,6 @@ import { VariableInfo } from '@iqbspecs/variable-info/variable-info.interface';
 import { readSchemerVariable } from './scheme-variable-info';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import FileUpload from '../../entities/file_upload.entity';
-import { isPostgresConnectionTimeout } from '../../postgres-connection-timeout';
 import { UnitVariableDetailsDto } from '../../../models/unit-variable-details.dto';
 import { CacheService } from '../../../cache/cache.service';
 import { isExcludedByResolvedExclusions, normalizeExclusionUnitId, WorkspaceExclusionService } from './workspace-exclusion.service';
@@ -17,6 +16,17 @@ import {
 } from './unit-scheme-index';
 import { isExportWorkerProcess } from '../../../export-worker/export-worker-role';
 import { WorkspaceFileMetadataReader, DerivedVariableMetadataSnapshot } from './workspace-file-metadata-reader.token';
+
+type AliasIndex = Record<string, string[]>;
+interface FileMetadataSnapshot {
+  complete: boolean;
+  variables: AliasIndex;
+  incomplete: AliasIndex;
+  training: AliasIndex;
+  derived: AliasIndex;
+  bySource: AliasIndex;
+  manual: AliasIndex;
+}
 
 type WorkspaceUnitVisibility = {
   globalIgnoredUnits: Set<string>;
@@ -36,13 +46,7 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
   private readonly detailedUnitCacheLogging =
     process.env.DEBUG_UNIT_CACHE === 'true';
 
-  private readonly unitVariableCacheVersion = 'v2';
-
-  private readonly unitVariableCacheRefreshes = new Map<number, Promise<void>>();
-
-  private getCacheKey(workspaceId: number, type: string): string {
-    return `workspace_files:${this.unitVariableCacheVersion}:${type}:${workspaceId}`;
-  }
+  private readonly refreshes = new Map<string, Promise<FileMetadataSnapshot | null>>();
 
   private logUnitCacheDebug(message: string): void {
     if (this.detailedUnitCacheLogging) {
@@ -295,20 +299,7 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
   }
 
   async refreshUnitVariableCache(workspaceId: number): Promise<void> {
-    const activeRefresh = this.unitVariableCacheRefreshes.get(workspaceId);
-    if (activeRefresh) {
-      await activeRefresh;
-      return;
-    }
-
-    const refresh = this.refreshUnitVariableCacheInternal(workspaceId);
-    this.unitVariableCacheRefreshes.set(workspaceId, refresh);
-
-    try {
-      await refresh;
-    } finally {
-      this.unitVariableCacheRefreshes.delete(workspaceId);
-    }
+    await this.readMetadata(workspaceId, undefined, true);
   }
 
   private indexUnitSchemes(files: FileUpload[], view: SchemeView) {
@@ -433,275 +424,113 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
     };
   }
 
-  private async refreshUnitVariableCacheInternal(
-    workspaceId: number,
-    manager?: EntityManager
-  ): Promise<void> {
-    this.logger.log(
-      `Refreshing unit variable cache for workspace ${workspaceId}`
-    );
-
-    const derivedMetadataCompleteKey = this.getCacheKey(workspaceId, 'derived_variable_metadata_complete');
-
-    try {
-      await this.cacheService.set(derivedMetadataCompleteKey, false);
-
-      const repository = manager?.getRepository(FileUpload) ||
-        this.fileUploadRepository;
-      const unitFiles = await repository.find({
-        where: { workspace_id: workspaceId, file_type: 'Unit' }
-      });
-
-      const codingSchemes = await repository.find({
-        where: {
-          workspace_id: workspaceId,
-          file_type: 'Resource',
-          file_id: Like('%.VOCS')
-        }
-      });
-
-      const index = this.indexUnitSchemes(codingSchemes, 'cache');
-      const {
-        complete, unitVariables, intendedIncompleteAliasByUnit, derivedVariablesByUnit, derivedVariablesBySource,
-        trainingRequiredAliasByUnit, manualInstructionAliasByUnit
-      } = await this.collectUnitAliases(unitFiles, index.schemes);
-      const derivedMetadataComplete = index.complete && complete;
-
-      await this.cacheService.set(
-        this.getCacheKey(workspaceId, 'unit_variables'),
-        this.toRedisMap(unitVariables)
-      );
-      await this.cacheService.set(
-        this.getCacheKey(workspaceId, 'intended_incomplete'),
-        this.toRedisMap(intendedIncompleteAliasByUnit)
-      );
-      await this.cacheService.set(
-        this.getCacheKey(workspaceId, 'training_required'),
-        this.toRedisMap(trainingRequiredAliasByUnit)
-      );
-      await this.cacheService.set(
-        this.getCacheKey(workspaceId, 'derived_variables'),
-        this.toRedisMap(derivedVariablesByUnit)
-      );
-      await this.cacheService.set(
-        this.getCacheKey(workspaceId, 'derived_variables_by_source'),
-        this.toRedisMap(derivedVariablesBySource)
-      );
-      await this.cacheService.set(
-        this.getCacheKey(workspaceId, 'manual_instruction_variables'),
-        this.toRedisMap(manualInstructionAliasByUnit)
-      );
-      await this.cacheService.set(
-        derivedMetadataCompleteKey,
-        derivedMetadataComplete
-      );
-
-      this.logger.log(
-        `Cached ${unitVariables.size} units with their variables for workspace ${workspaceId} to Redis`
-      );
-      this.logger.log(
-        `Unit variable cache summary for workspace ${workspaceId}: ` +
-        `${intendedIncompleteAliasByUnit.size} units with intended-incomplete variables, ` +
-        `${trainingRequiredAliasByUnit.size} units with training-required variables, ` +
-        `${manualInstructionAliasByUnit.size} units with manual instructions, ` +
-        `${derivedVariablesByUnit.size} units with derived variables, ` +
-        `${derivedVariablesBySource.size} source variables for derived variables`
-      );
-      this.logUnitCacheDebug(
-        `intendedIncompleteSchemeCache (by alias) for workspace ${workspaceId}: ` +
-          `${intendedIncompleteAliasByUnit.size} units with INTENDED_INCOMPLETE codes. ${Array.from(
-            intendedIncompleteAliasByUnit.entries()
-          )
-            .map(([u, vars]) => `${u}: [${Array.from(vars).join(', ')}]`)
-            .join(' | ')}`
-      );
-    } catch (error) {
-      await this.handleMetadataRefreshFailure(workspaceId, derivedMetadataCompleteKey, error);
-    }
-  }
-
-  private async handleMetadataRefreshFailure(workspaceId: number, completenessKey: string, error: unknown): Promise<void> {
-    this.logger.error(`Error refreshing unit variable cache for workspace ${workspaceId}: ${getErrorMessage(error)}`, getErrorStack(error));
-    try {
-      await this.cacheService.set(completenessKey, false);
-    } catch (cacheError) {
-      this.logger.error(
-        `Could not mark derived-variable metadata as unavailable for workspace ${workspaceId}: ${getErrorMessage(cacheError)}`,
-        getErrorStack(cacheError)
-      );
-    }
-    if (isPostgresConnectionTimeout(error)) throw error;
-  }
-
-  async getUnitVariableMap(
-    workspaceId: number,
-    manager?: EntityManager
-  ): Promise<Map<string, Set<string>>> {
-    const cacheKey = this.getCacheKey(workspaceId, 'unit_variables');
-    const cached =
-      await this.cacheService.get<Record<string, string[]>>(cacheKey);
-    if (!cached) {
-      if (manager) {
-        await this.refreshUnitVariableCacheInternal(workspaceId, manager);
-      } else {
-        await this.refreshUnitVariableCache(workspaceId);
-      }
-      return this.fromRedisMap(
-        await this.cacheService.get<Record<string, string[]>>(cacheKey)
-      );
-    }
-    return this.fromRedisMap(cached);
-  }
-
-  async getIntendedIncompleteSchemeVariableMap(
-    workspaceId: number
-  ): Promise<Map<string, Set<string>>> {
-    const cacheKey = this.getCacheKey(workspaceId, 'intended_incomplete');
-    const cached =
-      await this.cacheService.get<Record<string, string[]>>(cacheKey);
-    if (!cached) {
-      await this.refreshUnitVariableCache(workspaceId);
-      return this.fromRedisMap(
-        await this.cacheService.get<Record<string, string[]>>(cacheKey)
-      );
-    }
-    return this.fromRedisMap(cached);
-  }
-
-  async getDerivedVariableMap(
-    workspaceId: number,
-    manager?: EntityManager
-  ): Promise<Map<string, Set<string>>> {
-    const cacheKey = this.getCacheKey(workspaceId, 'derived_variables');
-    const cached =
-      await this.cacheService.get<Record<string, string[]>>(cacheKey);
-    if (!cached) {
-      if (manager) {
-        await this.refreshUnitVariableCacheInternal(workspaceId, manager);
-      } else {
-        await this.refreshUnitVariableCache(workspaceId);
-      }
-      return this.fromRedisMap(
-        await this.cacheService.get<Record<string, string[]>>(cacheKey)
-      );
-    }
-    return this.fromRedisMap(cached);
-  }
-
-  async getDerivedVariablesBySourceMap(
-    workspaceId: number,
-    manager?: EntityManager
-  ): Promise<Map<string, Set<string>>> {
-    const cacheKey = this.getCacheKey(workspaceId, 'derived_variables_by_source');
-    const cached =
-      await this.cacheService.get<Record<string, string[]>>(cacheKey);
-    if (!cached) {
-      if (manager) {
-        await this.refreshUnitVariableCacheInternal(workspaceId, manager);
-      } else {
-        await this.refreshUnitVariableCache(workspaceId);
-      }
-      return this.fromRedisMap(
-        await this.cacheService.get<Record<string, string[]>>(cacheKey)
-      );
-    }
-    return this.fromRedisMap(cached);
-  }
-
-  async getDerivedVariableMetadata(
-    workspaceId: number,
-    manager?: EntityManager
-  ): Promise<DerivedVariableMetadataSnapshot> {
-    const metadataCompleteKey = this.getCacheKey(
-      workspaceId,
-      'derived_variable_metadata_complete'
-    );
-    const derivedVariableKey = this.getCacheKey(
-      workspaceId,
-      'derived_variables'
-    );
-    const derivedVariablesBySourceKey = this.getCacheKey(
-      workspaceId,
-      'derived_variables_by_source'
-    );
-
-    const readMetadata = async () => Promise.all([
-      this.cacheService.get<boolean>(metadataCompleteKey),
-      this.cacheService.get<Record<string, string[]>>(derivedVariableKey),
-      this.cacheService.get<Record<string, string[]>>(
-        derivedVariablesBySourceKey
-      )
-    ]);
-
-    let [
-      metadataComplete,
-      derivedVariableData,
-      derivedVariablesBySourceData
-    ] = await readMetadata();
-
-    if (
-      metadataComplete == null ||
-      (
-        metadataComplete === true &&
-        (!derivedVariableData || !derivedVariablesBySourceData)
-      )
-    ) {
-      if (manager) {
-        await this.refreshUnitVariableCacheInternal(workspaceId, manager);
-      } else {
-        await this.refreshUnitVariableCache(workspaceId);
-      }
-      [
-        metadataComplete,
-        derivedVariableData,
-        derivedVariablesBySourceData
-      ] = await readMetadata();
-    }
-
-    const metadataAvailable =
-      metadataComplete === true &&
-      !!derivedVariableData &&
-      !!derivedVariablesBySourceData;
-
+  private async buildMetadata(workspaceId: number, repository: Repository<FileUpload>): Promise<FileMetadataSnapshot> {
+    // One statement gives the units and their schemes the same PostgreSQL snapshot.
+    const files = await repository.find({
+      select: { file_id: true, file_type: true, data: true },
+      where: [
+        { workspace_id: workspaceId, file_type: 'Unit' },
+        { workspace_id: workspaceId, file_type: 'Resource', file_id: Like('%.VOCS') }
+      ]
+    });
+    const index = this.indexUnitSchemes(files.filter(file => file.file_type === 'Resource'), 'cache');
+    const aliases = await this.collectUnitAliases(files.filter(file => file.file_type === 'Unit'), index.schemes);
     return {
-      metadataAvailable,
-      derivedVariableMap: metadataAvailable ?
-        this.fromRedisMap(derivedVariableData) :
-        new Map(),
-      derivedVariablesBySourceMap: metadataAvailable ?
-        this.fromRedisMap(derivedVariablesBySourceData) :
-        new Map()
+      complete: index.complete && aliases.complete,
+      variables: this.toRedisMap(aliases.unitVariables),
+      incomplete: this.toRedisMap(aliases.intendedIncompleteAliasByUnit),
+      training: this.toRedisMap(aliases.trainingRequiredAliasByUnit),
+      derived: this.toRedisMap(aliases.derivedVariablesByUnit),
+      bySource: this.toRedisMap(aliases.derivedVariablesBySource),
+      manual: this.toRedisMap(aliases.manualInstructionAliasByUnit)
     };
   }
 
-  async getManualInstructionVariableMap(
-    workspaceId: number
-  ): Promise<Map<string, Set<string>>> {
-    const cacheKey = this.getCacheKey(workspaceId, 'manual_instruction_variables');
-    const cached =
-      await this.cacheService.get<Record<string, string[]>>(cacheKey);
-    if (!cached) {
-      await this.refreshUnitVariableCache(workspaceId);
-      return this.fromRedisMap(
-        await this.cacheService.get<Record<string, string[]>>(cacheKey)
-      );
+  private async readMetadata(
+    workspaceId: number, manager?: EntityManager, force = false
+  ): Promise<FileMetadataSnapshot | null> {
+    try {
+      const repository = manager?.getRepository(FileUpload) ?? this.fileUploadRepository;
+      // A caller can see uncommitted changes. Never publish those to other transactions.
+      if (manager?.queryRunner?.isTransactionActive) return await this.buildMetadata(workspaceId, repository);
+      const key = await this.metadataKey(workspaceId, repository);
+      if (!key) return null;
+      if (!force) {
+        const cached = await this.cacheService.get<FileMetadataSnapshot>(key);
+        if (cached) return cached;
+      }
+      // Never wait on work that could be waiting for the caller's own connection.
+      if (manager) return await this.buildMetadata(workspaceId, repository);
+      const active = this.refreshes.get(key);
+      if (active) return await active;
+      const refresh = this.publishMetadata(workspaceId, key);
+      this.refreshes.set(key, refresh);
+      try {
+        return await refresh;
+      } finally {
+        this.refreshes.delete(key);
+      }
+    } catch (error) {
+      this.logger.error(`Could not load file metadata for workspace ${workspaceId}: ${getErrorMessage(error)}`, getErrorStack(error));
+      // An unavailable snapshot is not an empty workspace. Callers cache statistics based on these maps.
+      throw error;
     }
-    return this.fromRedisMap(cached);
   }
 
-  async getCoderTrainingRequiredVariableMap(
-    workspaceId: number
-  ): Promise<Map<string, Set<string>>> {
-    const cacheKey = this.getCacheKey(workspaceId, 'training_required');
-    const cached =
-      await this.cacheService.get<Record<string, string[]>>(cacheKey);
-    if (!cached) {
-      await this.refreshUnitVariableCache(workspaceId);
-      return this.fromRedisMap(
-        await this.cacheService.get<Record<string, string[]>>(cacheKey)
-      );
+  private async metadataKey(workspaceId: number, repository: Repository<FileUpload>): Promise<string | null> {
+    const [row] = await repository.query(
+      'SELECT file_metadata_revision AS revision FROM public.workspace WHERE id = $1', [workspaceId]
+    ) as { revision: string }[];
+    return row ? `workspace_files:v3:${workspaceId}:${row.revision}` : null;
+  }
+
+  private async publishMetadata(workspaceId: number, key: string): Promise<FileMetadataSnapshot> {
+    const snapshot = await this.buildMetadata(workspaceId, this.fileUploadRepository);
+    // If a writer committed between the revision read and the file query, the
+    // snapshot still serves this reader but cannot be attributed to that key.
+    if (await this.metadataKey(workspaceId, this.fileUploadRepository) === key) {
+      await this.cacheService.set(key, snapshot);
     }
-    return this.fromRedisMap(cached);
+    return snapshot;
+  }
+
+  async getUnitVariableMap(workspaceId: number, manager?: EntityManager): Promise<Map<string, Set<string>>> {
+    const metadata = await this.readMetadata(workspaceId, manager);
+    return this.fromRedisMap(metadata?.variables ?? null);
+  }
+
+  async getIntendedIncompleteSchemeVariableMap(workspaceId: number): Promise<Map<string, Set<string>>> {
+    const metadata = await this.readMetadata(workspaceId);
+    return this.fromRedisMap(metadata?.incomplete ?? null);
+  }
+
+  async getDerivedVariableMap(workspaceId: number, manager?: EntityManager): Promise<Map<string, Set<string>>> {
+    const metadata = await this.readMetadata(workspaceId, manager);
+    return this.fromRedisMap(metadata?.derived ?? null);
+  }
+
+  async getDerivedVariablesBySourceMap(workspaceId: number, manager?: EntityManager): Promise<Map<string, Set<string>>> {
+    const metadata = await this.readMetadata(workspaceId, manager);
+    return this.fromRedisMap(metadata?.bySource ?? null);
+  }
+
+  async getManualInstructionVariableMap(workspaceId: number): Promise<Map<string, Set<string>>> {
+    const metadata = await this.readMetadata(workspaceId);
+    return this.fromRedisMap(metadata?.manual ?? null);
+  }
+
+  async getCoderTrainingRequiredVariableMap(workspaceId: number): Promise<Map<string, Set<string>>> {
+    const metadata = await this.readMetadata(workspaceId);
+    return this.fromRedisMap(metadata?.training ?? null);
+  }
+
+  async getDerivedVariableMetadata(workspaceId: number, manager?: EntityManager): Promise<DerivedVariableMetadataSnapshot> {
+    const metadata = await this.readMetadata(workspaceId, manager);
+    return {
+      metadataAvailable: metadata?.complete === true,
+      derivedVariableMap: this.fromRedisMap(metadata?.complete ? metadata.derived : null),
+      derivedVariablesBySourceMap: this.fromRedisMap(metadata?.complete ? metadata.bySource : null)
+    };
   }
 
   async getUnitVariableDetails(
@@ -774,9 +603,10 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
   }
 
   async invalidateMetadataCache(workspaceId: number): Promise<void> {
+    // v3 readers switch revisions at commit. Evict old keys for rolling upgrades.
     await Promise.all([
       'unit_variables', 'intended_incomplete', 'training_required', 'derived_variables',
       'derived_variables_by_source', 'derived_variable_metadata_complete', 'manual_instruction_variables'
-    ].map(type => this.cacheService.delete(this.getCacheKey(workspaceId, type))));
+    ].map(type => this.cacheService.delete(`workspace_files:v2:${type}:${workspaceId}`)));
   }
 }

@@ -5327,6 +5327,8 @@
       "no-workspace": "Fehler: Kein Workspace ausgewählt",
       "filter-failed": "Fehler beim Filtern der Kodierdaten",
       "responses-reset": "{{affectedResponseCount}} Antworten zurückgesetzt{{cascadeText}}",
+      "reset-status-unavailable": "Der Status des Zurücksetzens ist derzeit unbekannt. Die Prüfung läuft automatisch weiter.",
+      "check-reset-status": "Jetzt prüfen",
       "affected-results-coded": "Betroffene Ergebnisse wurden kodiert.",
       "task-result-singular": "Aufgabenbearbeitung",
       "task-result-plural": "Aufgabenbearbeitungen"

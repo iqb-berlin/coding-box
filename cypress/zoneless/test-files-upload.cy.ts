@@ -48,11 +48,11 @@ describe('zoneless test-file upload', () => {
         request.continue();
       }).as('overwrite');
     });
-    cy.intercept('GET', '**/api/admin/workspace/5/processes', request => {
-      request.reply([{
+    cy.intercept('GET', '**/api/admin/workspace/5/processes?offset=*', request => {
+      request.reply({ total: 1, types: ['test-files-upload'], items: [{
         id: uploaded ? 'overwrite' : 'initial', queueName: 'test-files-upload',
         status: uploaded ? 'active' : 'completed', progress: uploaded ? 99 : 100, timestamp: Date.now()
-      }]);
+      }] });
     }).as('processes');
     cy.intercept('GET', '**/api/admin/workspace/5/processes/test-files-upload', request => {
       request.reply({

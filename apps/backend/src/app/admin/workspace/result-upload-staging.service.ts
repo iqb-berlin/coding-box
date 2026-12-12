@@ -8,6 +8,7 @@ import { createReadStream, promises as fs } from 'fs';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import { CacheService } from '../../cache/cache.service';
+import { pruneExternalCodingImports } from '../../job-queue/external-coding-import-file.util';
 import { JobQueueService } from '../../job-queue/job-queue.service';
 
 export const RESULT_UPLOAD_ROOT = path.resolve('temp', 'result-uploads');
@@ -105,6 +106,14 @@ export class ResultUploadStagingService {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw error;
     }
+  }
+
+  @Cron(CronExpression.EVERY_HOUR)
+  async pruneExternalImports(): Promise<void> {
+    await pruneExternalCodingImports(async id => {
+      const job = await this.jobs.getExternalCodingImportJob(id);
+      return !job || ['completed', 'failed'].includes(await job.getState());
+    }, message => this.logger.warn(message));
   }
 
   @Cron(CronExpression.EVERY_HOUR)

@@ -1,20 +1,18 @@
 import { Injectable, inject } from '@angular/core';
 import {
-  BehaviorSubject, Observable, of, forkJoin, timer, OperatorFunction, Subscription, EMPTY, lastValueFrom
+  BehaviorSubject, Observable, of, forkJoin, OperatorFunction, Subscription, EMPTY, lastValueFrom
 } from 'rxjs';
 import {
-  catchError, switchMap, takeWhile, finalize, filter
+  catchError, takeWhile, finalize
 } from 'rxjs/operators';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { pollJobStatus } from '../../shared/utils/poll-job-status';
 import { downloadInBrowser } from '../../shared/utils/browser-download';
 import { CodingExecutionService } from './coding-execution.service';
 import { CodingStatisticsService } from './coding-statistics.service';
-import {
-  CodingVersionService,
-  RESET_VERSION_JOB_STATUS_POLL_ERROR,
-  ResetVersionJobStatus
-} from './coding-version.service';
+import { CodingVersionService } from './coding-version.service';
+import { pollResetJobStatus } from './coding-reset-job-polling';
 import { CodingExportService } from './coding-export.service';
 import { ResponseService } from '../../shared/services/response/response.service';
 import {
@@ -441,67 +439,39 @@ export class CodingManagementService {
   private startResetPolling(workspaceId: number, jobId: string): void {
     this.stopResetPolling();
 
-    this.resetPollingSubscription = timer(0, 2000).pipe(
-      switchMap(() => this.versionService.getResetVersionJobStatus(workspaceId, jobId)
-        .pipe(catchError(() => of(null)))),
-      filter((status): status is ResetVersionJobStatus => (
-        status !== null &&
-        !this.isTransientResetStatusPollingError(status)
-      )),
-      takeWhile(
-        (status: ResetVersionJobStatus) => ['pending', 'processing'].includes(status.status),
-        true
-      )
-    ).subscribe((status: ResetVersionJobStatus) => {
+    this.resetPollingSubscription = pollResetJobStatus(
+      () => this.versionService.getResetVersionJobStatus(workspaceId, jobId),
+      () => {
+        const warning = this.snackBar.open(
+          this.translateService.instant('ui-text.coding-management.reset-status-unavailable'),
+          this.translateService.instant('ui-text.coding-management.check-reset-status'),
+          { duration: 0 }
+        );
+        this.resetPollingSubscription?.add(warning.onAction().subscribe(() => this.startResetPolling(workspaceId, jobId)));
+        return warning;
+      }
+    ).subscribe(status => {
       this._resetProgress.next(status.progress);
 
-      if (status.status === 'completed') {
-        this.codingBackgroundJobsService.setJobRunning(
-          workspaceId,
-          'autocoder-reset',
-          false,
-          jobId
-        );
-        this._resetProgress.next(null);
-        this._resetJobId.next(null);
+      if (['pending', 'processing'].includes(status.status)) return;
+      this.codingBackgroundJobsService.setJobRunning(workspaceId, 'autocoder-reset', false, jobId);
+      this._resetProgress.next(null);
+      this._resetJobId.next(null);
 
-        if (status.result) {
-          let cascadeText = '';
-          if (status.result.cascadeResetVersions?.length > 0) {
-            cascadeText = ` (+ ${status.result.cascadeResetVersions.join(', ')})`;
-          }
-          this.snackBar.open(
-            this.translateService.instant('ui-text.coding-management.responses-reset', { affectedResponseCount: status.result.affectedResponseCount, cascadeText: cascadeText }),
-            this.translateService.instant('deferred-view.close'),
-            { duration: 5000, panelClass: ['success-snackbar'] }
-          );
-        }
+      if (status.status === 'completed' && status.result) {
+        const cascade = status.result.cascadeResetVersions;
+        const cascadeText = cascade?.length ? ` (+ ${cascade.join(', ')})` : '';
+        this.snackBar.open(
+          this.translateService.instant('ui-text.coding-management.responses-reset', {
+            affectedResponseCount: status.result.affectedResponseCount, cascadeText
+          }),
+          this.translateService.instant('deferred-view.close'),
+          { duration: 5000, panelClass: ['success-snackbar'] }
+        );
       } else if (status.status === 'failed') {
-        this.codingBackgroundJobsService.setJobRunning(
-          workspaceId,
-          'autocoder-reset',
-          false,
-          jobId
-        );
-        this._resetProgress.next(null);
-        this._resetJobId.next(null);
         this.showErrorSnackbar('coding-management.descriptions.error-reset');
-      } else if (!['pending', 'processing'].includes(status.status)) {
-        this.codingBackgroundJobsService.setJobRunning(
-          workspaceId,
-          'autocoder-reset',
-          false,
-          jobId
-        );
-        this._resetProgress.next(null);
-        this._resetJobId.next(null);
       }
     });
-  }
-
-  private isTransientResetStatusPollingError(status: ResetVersionJobStatus): boolean {
-    return status.status === 'failed' &&
-      status.error === RESET_VERSION_JOB_STATUS_POLL_ERROR;
   }
 
   private stopResetPolling(): void {
@@ -672,8 +642,7 @@ export class CodingManagementService {
         reject
       };
 
-      const subscription = timer(0, 2000).pipe(
-        switchMap(() => this.exportService.getExportJobStatus(workspaceId, jobId)),
+      const subscription = pollJobStatus(() => this.exportService.getExportJobStatus(workspaceId, jobId)).pipe(
         takeWhile(
           status => 'status' in status &&
             ['pending', 'processing'].includes(status.status),
