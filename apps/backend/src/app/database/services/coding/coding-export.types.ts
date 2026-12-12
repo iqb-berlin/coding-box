@@ -2,16 +2,25 @@ import ExcelJS from 'exceljs';
 import type { Request } from 'express';
 import type { OtherBackgroundExportRequest } from '../../../../../../../api-dto/coding/export-request.dto';
 
-export interface AggregatedExportOptions extends Pick<OtherBackgroundExportRequest,
-  'doubleCodingMethod' | 'outputCommentsInsteadOfCodes' | 'includeComments' | 'includeModalValue' |
-  'anonymizeCoders' | 'usePseudoCoders' | 'includeResponseValues' | 'excludeAutoCoded' |
-  'jobDefinitionIds' | 'coderTrainingIds' | 'coderIds' | 'includeReplayUrl' | 'authToken' | 'serverUrl'
+export interface ScopedCodingExportOptions extends Pick<OtherBackgroundExportRequest,
+  'anonymizeCoders' | 'usePseudoCoders' | 'excludeAutoCoded' | 'jobDefinitionIds' | 'coderTrainingIds' | 'coderIds'
 > {
   workspaceId: number;
   outputFilePath?: string;
-  req?: Request;
   checkCancellation?: () => Promise<void>;
 }
+
+export interface CoderExportOptions extends ScopedCodingExportOptions, Pick<OtherBackgroundExportRequest,
+  'outputCommentsInsteadOfCodes' | 'includeReplayUrl' | 'authToken' | 'serverUrl'
+> {
+  req?: Request;
+}
+
+export type VariableExportOptions = CoderExportOptions & Pick<OtherBackgroundExportRequest,
+  'includeModalValue' | 'includeDoubleCoded' | 'includeComments'>;
+
+export type AggregatedExportOptions = CoderExportOptions & Pick<OtherBackgroundExportRequest,
+  'doubleCodingMethod' | 'includeComments' | 'includeModalValue' | 'includeResponseValues'>;
 
 export interface ByVariableCombination {
   unitName: string;

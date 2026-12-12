@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Request } from 'express';
 import { getCurrentManualCoding, buildCoderNameMapping, mapCodeForExport } from '../../../utils/coding-utils';
 import { generateUniqueWorksheetName } from '../../../utils/excel-utils';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -9,7 +8,7 @@ import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { toManualCodingVariablePairKey } from '../../utils/manual-coding-candidate.util';
-import { CoderJobRawRow, CoderExportJob } from './coding-export.types';
+import { CoderExportOptions, CoderJobRawRow, CoderExportJob } from './coding-export.types';
 import { createStreamingWorkbookTarget, getStreamingWorkbookBuffer } from './coding-export.util';
 import { CodingExportQueryService } from './coding-export-query.service';
 import { CodingExportFormattingService } from './coding-export-formatting.service';
@@ -32,22 +31,11 @@ export class CodingCoderExportService {
     private readonly replay: CodingExportReplayService
   ) {}
 
-  async exportCodingResultsByCoder(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string,
-    outputFilePath?: string
-  ): Promise<Buffer> {
+  async exportCodingResultsByCoder({
+    workspaceId, outputCommentsInsteadOfCodes = false, includeReplayUrl = false, anonymizeCoders = false,
+    usePseudoCoders = false, authToken = '', req, excludeAutoCoded = false, checkCancellation,
+    jobDefinitionIds, coderTrainingIds, coderIds, serverUrl, outputFilePath
+  }: CoderExportOptions): Promise<Buffer> {
     this.logger.log(`Exporting coding results by coder for workspace ${workspaceId}${outputCommentsInsteadOfCodes ? ' with comments instead of codes' : ''}${includeReplayUrl ? ' with replay URLs' : ''}${anonymizeCoders ? ' with anonymized coders' : ''}${usePseudoCoders ? ' using pseudo coders' : ''}${excludeAutoCoded ? ' (manual coding only)' : ''}`);
 
     this.replay.clearPageMapsCache();
@@ -417,39 +405,5 @@ export class CodingCoderExportService {
 
     await workbook.commit();
     return getStreamingWorkbookBuffer(chunks, outputFilePath);
-  }
-
-  async exportCodingResultsByCoderToFile(
-    filePath: string,
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false,
-    includeReplayUrl = false,
-    anonymizeCoders = false,
-    usePseudoCoders = false,
-    authToken = '',
-    req?: Request,
-    excludeAutoCoded = false,
-    checkCancellation?: () => Promise<void>,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[],
-    serverUrl?: string
-  ): Promise<void> {
-    await this.exportCodingResultsByCoder(
-      workspaceId,
-      outputCommentsInsteadOfCodes,
-      includeReplayUrl,
-      anonymizeCoders,
-      usePseudoCoders,
-      authToken,
-      req,
-      excludeAutoCoded,
-      checkCancellation,
-      jobDefinitionIds,
-      coderTrainingIds,
-      coderIds,
-      serverUrl,
-      filePath
-    );
   }
 }
