@@ -18,6 +18,7 @@ import { GlobalHttpExceptionFilter } from './app/http/global-http-exception.filt
 import {
   createRequestMonitoringMiddleware
 } from './app/http/request-monitoring.middleware';
+import { useReplayAssetCompression } from './app/http/replay-asset-compression';
 import { REQUEST_ID_HEADER } from './app/http/request-id';
 import { requestIdMiddleware } from './app/http/request-id.middleware';
 import { createPostgresPoolSnapshotProvider } from './app/database/postgres-pool-monitor';
@@ -62,6 +63,8 @@ async function bootstrap() {
     slowRequestThresholdMs: runtimeConfig.slowRequestThresholdMs
   }));
 
+  useReplayAssetCompression(app);
+
   const packagesRoot = path.resolve('./packages');
   const packageDirectoryMap = new Map<string, string>();
   const refreshPackageDirectoryMap = () => {
@@ -100,7 +103,10 @@ async function bootstrap() {
   app.use(json({ limit: '50mb' }));
   app.setGlobalPrefix(globalPrefix);
   app.enableCors({
-    exposedHeaders: [REQUEST_ID_HEADER, 'Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'X-Archive-Range', 'X-Archive-Id']
+    exposedHeaders: [
+      REQUEST_ID_HEADER, 'Date', 'Age', 'Retry-After', 'X-RateLimit-Limit',
+      'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'X-Archive-Range', 'X-Archive-Id'
+    ]
   });
 
   // Enable Swagger-UI

@@ -92,7 +92,18 @@ describe('WorkspaceCodingReplayController', () => {
     expect(workspaceFilesService.getVocs).toHaveBeenCalledWith(12, 'UNIT-1');
     expect(workspacePlayerService.findPlayer).toHaveBeenCalledWith(12, 'PLAYER-1.2.0');
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, max-age=300');
-    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization');
+    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization, Accept-Encoding');
+  });
+
+  it('returns a reusable player reference without loading player HTML for the material request', async () => {
+    const controller = createController('30');
+    const res = createResponse();
+    await expect(controller.getReplayAssets(12, 'unit-1', res, 'material')).resolves.toEqual({
+      unitDef, vocs, playerName: 'PLAYER-1.2.0'
+    });
+    expect(workspacePlayerService.findPlayer).not.toHaveBeenCalled();
+    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization, Accept-Encoding');
+    expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'private, max-age=30');
   });
 
   it('should return replay response separately from static assets', async () => {
@@ -166,7 +177,7 @@ describe('WorkspaceCodingReplayController', () => {
     await controller.getReplayAssets(12, 'unit-1', res);
 
     expect(res.setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
-    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization');
+    expect(res.setHeader).toHaveBeenCalledWith('Vary', 'Authorization, Accept-Encoding');
   });
 
   it.each([

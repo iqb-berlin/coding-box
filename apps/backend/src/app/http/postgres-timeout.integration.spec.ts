@@ -7,12 +7,14 @@ import { Pool } from 'pg';
 import FileUpload from '../database/entities/file_upload.entity';
 import { WorkspaceFileQueryService } from '../database/services/workspace/workspace-file-query.service';
 import { WorkspaceCodingReplayController } from '../admin/workspace/workspace-coding-replay.controller';
+import { WorkspacePlayerController } from '../admin/workspace/workspace-player.controller';
 import { WorkspaceGuard } from '../admin/workspace/workspace.guard';
 import { JwtOrWorkspaceTokenAuthGuard } from '../auth/jwt-or-workspace-token-auth.guard';
 import { CodingReplayService } from '../database/services/coding';
 import { WorkspaceTestResultsService } from '../database/services/test-results';
 import { WorkspaceFilesService, WorkspacePlayerService } from '../database/services/workspace';
 import { GlobalHttpExceptionFilter } from './global-http-exception.filter';
+import { useReplayAssetCompression } from './replay-asset-compression';
 import { requestIdMiddleware } from './request-id.middleware';
 
 jest.mock('libxmljs2', () => ({}));
@@ -39,7 +41,7 @@ describe('PostgreSQL connection deadlines through replay HTTP routes', () => {
 
   beforeAll(async () => {
     const module = await Test.createTestingModule({
-      controllers: [WorkspaceCodingReplayController],
+      controllers: [WorkspaceCodingReplayController, WorkspacePlayerController],
       providers: [
         { provide: CodingReplayService, useValue: {} },
         { provide: WorkspaceTestResultsService, useValue: results },
@@ -59,6 +61,7 @@ describe('PostgreSQL connection deadlines through replay HTTP routes', () => {
     app = module.createNestApplication();
     app.setGlobalPrefix('api');
     app.use(requestIdMiddleware);
+    useReplayAssetCompression(app);
     app.useGlobalFilters(new GlobalHttpExceptionFilter());
     errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation();
     warnLog = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
@@ -151,7 +154,26 @@ describe('PostgreSQL connection deadlines through replay HTTP routes', () => {
     const response = await fetch(`${baseUrl}/${route}`);
     expect(response.status).toBe(200);
     expect(response.headers.get('Cache-Control')).toBe(route.startsWith('replay-assets') ? 'private, max-age=300' : 'no-store');
-    expect(response.headers.get('Vary')).toBe('Authorization');
+    expect(response.headers.get('Vary')).toBe(route.startsWith('replay-assets') ? 'Authorization, Accept-Encoding' : 'Authorization');
+  });
+
+  it.each(['br', 'gzip', 'identity'])('serves the referenced player with %s encoding', async encoding => {
+    const data = '<html>player</html>'.repeat(200);
+    playerQuery.getMany.mockResolvedValue([{ file_id: 'PLAYER-1.0.0', data }]);
+    const material = await fetch(`${baseUrl}/replay-assets/UNIT?replayPart=material`);
+    const { playerName } = await material.json();
+    expect(playerName).toBe('PLAYER-1.0.0');
+    expect(playerQuery.getMany).not.toHaveBeenCalled();
+    const url = `${baseUrl}/player/${playerName}?replayPart=player`;
+    const headers = { 'Accept-Encoding': encoding };
+    const player = await fetch(url, { headers });
+    expect(player.headers.get('Content-Encoding')).toBe(encoding === 'identity' ? null : encoding);
+    expect(await player.json()).toEqual([{ file_id: playerName, data }]);
+    const etag = player.headers.get('ETag');
+    expect(etag).toBeTruthy();
+    const cached = await fetch(url, { headers: { ...headers, 'If-None-Match': etag!, 'Cache-Control': 'max-age=300' } });
+    expect(cached.status).toBe(304);
+    expect(cached.headers.get('Vary')).toBe('Authorization, Accept-Encoding');
   });
 
   it('preserves HTTP 403 instead of reclassifying existing HTTP exceptions', async () => {
