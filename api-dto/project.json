@@ -11,6 +11,13 @@
         "maxWarnings": 0
       }
     },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "tsc --noEmit -p api-dto/tsconfig.spec.json"
+      }
+    },
     "test": {
       "executor": "@nx/jest:jest",
       "outputs": ["{workspaceRoot}/coverage/api-dto"],

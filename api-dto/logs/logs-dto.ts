@@ -17,7 +17,7 @@ export class LogsDto {
   timestamp!: number;
 
   @ApiProperty()
-  log_entry:string;
+  log_entry!: string;
 
   @ApiProperty()
   booklet_id!: string;

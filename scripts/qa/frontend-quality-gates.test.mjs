@@ -451,6 +451,10 @@ test('the lint job checks every project and rejects frontend and shared contract
       if (project === 'frontend' && fs.existsSync('fail-frontend')) process.exitCode = 1;
     `);
     const projects = ['frontend', 'backend', 'api-dto'];
+    writeFileSync(join(directory, 'contract-types.cjs'), `
+      const fs = require('node:fs');
+      if (fs.existsSync('fail-contract-types')) process.exitCode = 1;
+    `);
     writeFileSync(join(directory, 'contracts.cjs'), `
       const fs = require('node:fs');
       fs.writeFileSync('contracts.tested', 'checked');
@@ -464,6 +468,7 @@ test('the lint job checks every project and rejects frontend and shared contract
         targets: {
           lint: { executor: 'nx:run-commands', options: { command: `node lint.cjs ${project}` } },
           ...(project === 'api-dto' ? {
+            typecheck: { executor: 'nx:run-commands', options: { command: 'node contract-types.cjs' } },
             test: { executor: 'nx:run-commands', options: { command: 'node contracts.cjs' } }
           } : {})
         }
@@ -491,6 +496,12 @@ test('the lint job checks every project and rejects frontend and shared contract
       assert.equal(readFileSync(join(directory, `${project}.linted`), 'utf8'), 'checked');
     }
     assert.equal(readFileSync(join(directory, 'contracts.tested'), 'utf8'), 'checked');
+    writeFileSync(join(directory, 'fail-contract-types'), 'fail');
+    const types = run('sh', ['-eu', '-c', script]);
+    assert.ifError(types.error);
+    assert.equal(types.status, 1, types.stdout + types.stderr);
+    assert.match(types.stdout + types.stderr, /api-dto:typecheck/);
+    rmSync(join(directory, 'fail-contract-types'));
     writeFileSync(join(directory, 'fail-contracts'), 'fail');
     const contracts = run('sh', ['-eu', '-c', script]);
     assert.ifError(contracts.error);
