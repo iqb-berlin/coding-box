@@ -251,13 +251,6 @@ ein abgelaufenes selbst-signiertes TLS-Zertifikat zu erneuern
 oder die Login-Daten für die Infrastruktur zu ändern,
 rufen Sie bitte das Update-Skript aus dem Installationsverzeichnis mit `make coding-box-update` auf.
 
-Bei einem Anwendungsupdate vergleicht das Skript die aktive Nginx-Konfiguration
-`config/frontend/default.conf.template` mit der veröffentlichten HTTP-Vorlage der installierten Version.
-Stimmen die Dateien bytegenau überein, übernimmt es die neue Vorlage und sichert die bisherige Datei als
-`default.conf.template.old`. Eigene Anpassungen, HTTPS-Konfigurationen und symbolische Links bleiben erhalten.
-Falls das Skript zum Vergleich auffordert, prüfen Sie die neue HTTP-Vorlage und übernehmen Sie gewünschte
-Änderungen wie die Komprimierung und die Cache-Regeln für statische Dateien in Ihre Konfiguration.
-
 ### Starten und Stoppen der Anwendung mit  `make`
 Zur Steuerung der Anwendungslandschaft existieren eine Reihe von Make-Targets,
 die das Arbeiten mit Docker auf dem Server angenehmer machen.
