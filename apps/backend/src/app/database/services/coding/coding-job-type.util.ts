@@ -10,7 +10,7 @@ export function isCodingIssueReviewJobType(
 }
 
 export function applyNonCodingIssueReviewJobFilter<T extends ObjectLiteral>(
-  queryBuilder: SelectQueryBuilder<T>,
+  queryBuilder: Pick<SelectQueryBuilder<T>, 'andWhere'>,
   jobAlias: string,
   parameterName: string
 ): void {

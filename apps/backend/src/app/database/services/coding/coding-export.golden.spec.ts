@@ -213,15 +213,9 @@ describe('CodingExportService golden dataset: minimal-valid', () => {
       workspaceExclusionService
     );
 
-    const csv = normalizeCsv(await service.exportCodingResultsDetailed(
-      manifest.workspaceId,
-      false,
-      true,
-      false,
-      false,
-      'export-token',
-      req as never
-    ));
+    const csv = normalizeCsv(await service.exportCodingResultsDetailed({
+      workspaceId: manifest.workspaceId, includeReplayUrl: true, authToken: 'export-token', req: req as never
+    }));
 
     expect(csv).toBe(expectedCsv);
     expect(codingListService.getVariablePageMap).toHaveBeenCalledWith(

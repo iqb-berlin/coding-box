@@ -1,5 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { Request } from 'express';
+import type { CoderExportOptions } from './coding-export.types';
 import { generateReplayUrl, generateReplayUrlFromRequest } from '../../../utils/replay-url.util';
 import { CodingListService } from './coding-list.service';
 import { CodingReplayAnchorService } from './coding-replay-anchor.service';
@@ -52,6 +53,20 @@ export class CodingExportReplayService {
     }
 
     return this.variableAnchorMapsCache.get(unitName)?.get(variableId) || variableId;
+  }
+
+  async addReplayUrl(
+    row: Record<string, unknown>, options: CoderExportOptions,
+    person: { login: string; code: string; group?: string; bookletName?: string },
+    variable?: { unitName: string; variableId: string }
+  ): Promise<void> {
+    const {
+      includeReplayUrl, req, serverUrl, workspaceId, authToken
+    } = options;
+    if (!includeReplayUrl || !(req || serverUrl)) return;
+    row['Replay URL'] = variable ? await this.generateReplayUrlWithPageLookup(
+      req, person.login, person.code, person.group || '', person.bookletName || '', variable.unitName, variable.variableId, workspaceId, authToken || '', serverUrl
+    ) : '';
   }
 
   async generateReplayUrlWithPageLookup(

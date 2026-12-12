@@ -309,38 +309,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-aggregated-columns-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingAggregatedColumnsExportService#1/method exportAggregatedNewColumnPerCoder#1": {
-          "complexity": 68,
-          "max-lines-per-function": 305
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/coding-aggregated-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingAggregatedExportService#1/method exportCodingResultsAggregated#1": {
-          "complexity": 59,
-          "max-depth": 5,
-          "max-lines-per-function": 325
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/coding-aggregated-rows-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingAggregatedRowsExportService#1/method exportAggregatedNewRowPerVariable#1": {
-          "complexity": 79,
-          "max-depth": 5,
-          "max-lines-per-function": 329
-        },
-        "class CodingAggregatedRowsExportService#1/method exportAggregatedNewRowPerVariable#1/anonymous:e6219d941f002821#1": {
-          "complexity": 24
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-aggregation-peer.service.ts": {
       "file": {},
       "functions": {
@@ -357,35 +325,12 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-coder-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingCoderExportService#1/method exportCodingResultsByCoder#1": {
-          "complexity": 75,
-          "max-depth": 6,
-          "max-lines-per-function": 337
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-compact-export.service.ts": {
       "file": {},
       "functions": {
         "class CodingCompactExportService#1/method generateCodingResultsByVariableCompactCsv#1": {
           "complexity": 35,
           "max-lines-per-function": 185
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/coding-detailed-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingDetailedExportService#1/method exportCodingResultsDetailed#1": {
-          "complexity": 92,
-          "max-depth": 6,
-          "max-lines-per-function": 408
-        },
-        "class CodingDetailedExportService#1/method exportCodingResultsDetailed#1/function flushManagerRowIfNeeded#1": {
-          "complexity": 24
         }
       }
     },
@@ -600,26 +545,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-times-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingTimesExportService#1/method exportCodingTimesReport#1": {
-          "complexity": 53,
-          "max-depth": 5,
-          "max-lines-per-function": 197
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/coding-timing-report-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingTimingReportExportService#1/method exportCodingTimesReport#1": {
-          "complexity": 56,
-          "max-depth": 5,
-          "max-lines-per-function": 226
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-validation.service.ts": {
       "file": {
         "max-lines": 1766
@@ -637,16 +562,6 @@
         },
         "class CodingValidationService#1/method validateCodingCompleteness#1": {
           "max-lines-per-function": 178
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/coding-variable-export.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingVariableExportService#1/method exportCodingResultsByVariable#1": {
-          "complexity": 82,
-          "max-depth": 6,
-          "max-lines-per-function": 306
         }
       }
     },

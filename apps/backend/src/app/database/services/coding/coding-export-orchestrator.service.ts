@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { Request } from 'express';
 import { Readable } from 'stream';
+import type { DetailedCodingResultsExportOptions } from './coding-export.types';
 import { CodingExportService } from './coding-export.service';
 import { CodingListService } from './coding-list.service';
 import {
@@ -39,23 +39,6 @@ export interface VersionedCodingResultsExportOptions {
   missingsProfileId: number;
   onProgress?: ExportProgressCallback;
   checkCancellation?: () => Promise<void>;
-}
-
-export interface DetailedCodingResultsExportOptions {
-  workspaceId: number;
-  outputCommentsInsteadOfCodes?: boolean;
-  includeReplayUrl?: boolean;
-  includeResponseValues?: boolean;
-  anonymizeCoders?: boolean;
-  usePseudoCoders?: boolean;
-  authToken?: string;
-  req?: Request;
-  excludeAutoCoded?: boolean;
-  checkCancellation?: () => Promise<void>;
-  jobDefinitionIds?: number[];
-  coderTrainingIds?: number[];
-  coderIds?: number[];
-  serverUrl?: string;
 }
 
 export interface ItemMatrixExportOptions {
@@ -161,45 +144,11 @@ export class CodingExportOrchestratorService {
   }
 
   exportDetailed(options: DetailedCodingResultsExportOptions): Promise<Buffer> {
-    return this.codingExportService.exportCodingResultsDetailed(
-      options.workspaceId,
-      options.outputCommentsInsteadOfCodes || false,
-      options.includeReplayUrl || false,
-      options.anonymizeCoders || false,
-      options.usePseudoCoders || false,
-      options.authToken || '',
-      options.req,
-      options.excludeAutoCoded || false,
-      options.checkCancellation,
-      options.jobDefinitionIds,
-      options.coderTrainingIds,
-      options.coderIds,
-      options.serverUrl || '',
-      options.includeResponseValues || false
-    );
+    return this.codingExportService.exportCodingResultsDetailed(options);
   }
 
-  exportDetailedToFile(
-    filePath: string,
-    options: DetailedCodingResultsExportOptions
-  ): Promise<void> {
-    return this.codingExportService.exportCodingResultsDetailedToFile(
-      filePath,
-      options.workspaceId,
-      options.outputCommentsInsteadOfCodes || false,
-      options.includeReplayUrl || false,
-      options.anonymizeCoders || false,
-      options.usePseudoCoders || false,
-      options.authToken || '',
-      options.req,
-      options.excludeAutoCoded || false,
-      options.checkCancellation,
-      options.jobDefinitionIds,
-      options.coderTrainingIds,
-      options.coderIds,
-      options.serverUrl || '',
-      options.includeResponseValues || false
-    );
+  exportDetailedToFile(filePath: string, options: DetailedCodingResultsExportOptions): Promise<void> {
+    return this.codingExportService.exportCodingResultsDetailedToFile(filePath, options);
   }
 
   exportItemMatrixAsCsv(options: ItemMatrixExportOptions): Promise<Readable> {
