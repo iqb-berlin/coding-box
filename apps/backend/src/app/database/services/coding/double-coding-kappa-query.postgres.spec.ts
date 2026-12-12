@@ -145,6 +145,8 @@ describePostgres('Kappa SQL filters against PostgreSQL and the complete Liquibas
     await fixture.result(otherJob, excluded, 'UNIT', 'V');
     await fixture.result(second, excluded, 'UNIT', 'V', { code: 1 });
     await fixture.result(additional, excluded, 'UNIT', 'V', { code: 2 });
+    // Let PostgreSQL account for the 6,001 duplicate rows in the other workspace before planning the coder filter.
+    await fixture.db.query('ANALYZE coding_job_unit, coding_job, coding_job_coder');
     const filters = { jobDefinitionIds: [definition], coderTrainingIds: [training] };
     const unfiltered = await fixture.query.getDoubleCodedVariablesForReview(area.workspaceId, filters, third);
     expect(unfiltered.total).toBe(2);
