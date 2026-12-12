@@ -55,7 +55,7 @@ test('TypeScript-ESLint and migrated IQB formatting rules remain active', async 
 });
 
 test('production code enforces structure limits while test scaffolding stays exempt', async () => {
-  for (const filePath of [componentPath, 'apps/backend/src/app/app.controller.ts']) {
+  for (const filePath of [componentPath, 'apps/backend/src/app/app.controller.ts', 'api-dto/coding/variable-analysis-sort.ts']) {
     const config = await eslint.calculateConfigForFile(filePath);
     assert.deepEqual(config.rules['structure/complexity'], [2, 20]);
     assert.deepEqual(config.rules['structure/max-depth'], [2, 4]);
@@ -417,7 +417,7 @@ test('image builds authenticate with the Dependency Proxy only when it is used',
   }
 });
 
-test('the actual lint job checks earlier commits and rejects frontend failures', () => {
+test('the lint job checks every project and rejects frontend and shared contract failures', () => {
   const yaml = require('js-yaml');
   const schema = yaml.DEFAULT_SCHEMA.extend([
     new yaml.Type('!reference', { kind: 'sequence', construct: data => data })
@@ -443,21 +443,30 @@ test('the actual lint job checks earlier commits and rejects frontend failures',
     symlinkSync(join(workspace, 'node_modules'), join(directory, 'node_modules'), 'junction');
     writeFileSync(join(directory, 'package.json'), '{"name":"lint-gate-fixture","private":true}');
     writeFileSync(join(directory, 'nx.json'), '{"plugins":[],"targetDefaults":{"lint":{"cache":false}}}');
-    writeFileSync(join(directory, '.gitignore'), 'node_modules/\n.nx/\n*.linted\nfail-frontend\n');
+    writeFileSync(join(directory, '.gitignore'), 'node_modules/\n.nx/\n*.linted\nfail-frontend\nfail-contracts\ncontracts.tested\n');
     writeFileSync(join(directory, 'lint.cjs'), `
       const fs = require('node:fs');
       const project = process.argv[2];
       fs.writeFileSync(project + '.linted', 'checked');
       if (project === 'frontend' && fs.existsSync('fail-frontend')) process.exitCode = 1;
     `);
-    for (const project of ['frontend', 'backend']) {
-      const root = join(directory, 'apps', project);
+    const projects = ['frontend', 'backend', 'api-dto'];
+    writeFileSync(join(directory, 'contracts.cjs'), `
+      const fs = require('node:fs');
+      fs.writeFileSync('contracts.tested', 'checked');
+      if (fs.existsSync('fail-contracts')) process.exitCode = 1;
+    `);
+    for (const project of projects) {
+      const root = project === 'api-dto' ? join(directory, project) : join(directory, 'apps', project);
       mkdirSync(root, { recursive: true });
       writeFileSync(join(root, 'project.json'), JSON.stringify({
         name: project,
-        targets: { lint: { executor: 'nx:run-commands', options: {
-          command: `node lint.cjs ${project}`
-        } } }
+        targets: {
+          lint: { executor: 'nx:run-commands', options: { command: `node lint.cjs ${project}` } },
+          ...(project === 'api-dto' ? {
+            test: { executor: 'nx:run-commands', options: { command: 'node contracts.cjs' } }
+          } : {})
+        }
       }));
       writeFileSync(join(root, 'source.ts'), 'export const value = 1;\n');
     }
@@ -478,9 +487,16 @@ test('the actual lint job checks earlier commits and rejects frontend failures',
 
     const script = config['lint-app'].script.join('\n');
     succeed('sh', ['-eu', '-c', script]);
-    for (const project of ['frontend', 'backend']) {
+    for (const project of projects) {
       assert.equal(readFileSync(join(directory, `${project}.linted`), 'utf8'), 'checked');
     }
+    assert.equal(readFileSync(join(directory, 'contracts.tested'), 'utf8'), 'checked');
+    writeFileSync(join(directory, 'fail-contracts'), 'fail');
+    const contracts = run('sh', ['-eu', '-c', script]);
+    assert.ifError(contracts.error);
+    assert.equal(contracts.status, 1, contracts.stdout + contracts.stderr);
+    assert.match(contracts.stdout + contracts.stderr, /api-dto:test/);
+    rmSync(join(directory, 'fail-contracts'));
     writeFileSync(join(directory, 'fail-frontend'), 'fail');
     const failed = run('sh', ['-eu', '-c', script]);
     assert.ifError(failed.error);
