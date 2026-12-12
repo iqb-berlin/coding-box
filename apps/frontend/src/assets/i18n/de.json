@@ -1106,6 +1106,7 @@
       "job-status-review": "Zur Überprüfung",
       "no-variables": "Keine Variablen",
       "no-variable-bundles": "Keine Variablen-Bündel",
+      "task-progress": "{{coded}} von {{total}}",
       "no-tasks": "Keine Aufgaben",
       "no-jobs-assigned": "Keine Kodierjobs zugewiesen. Ihnen sind derzeit keine Kodierjobs zugewiesen."
     },

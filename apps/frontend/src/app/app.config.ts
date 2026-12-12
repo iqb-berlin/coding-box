@@ -16,14 +16,14 @@ import { environment } from '../environments/environment';
 import { authInterceptor } from './core/interceptors/auth.interceptor';
 import { journalInterceptor } from './core/interceptors/journal-interceptor';
 import { SERVER_URL } from './injection-tokens';
-import { CacheBustingTranslateLoader } from './core/services/translation-loader';
+import { ApplicationTranslateLoader } from './core/services/translation-loader';
 
 registerLocaleData(localeDeAt);
 
-export { CacheBustingTranslateLoader } from './core/services/translation-loader';
+export { ApplicationTranslateLoader } from './core/services/translation-loader';
 
-export function createTranslateLoader(http: HttpClient): CacheBustingTranslateLoader {
-  return new CacheBustingTranslateLoader(http);
+export function createTranslateLoader(http: HttpClient): ApplicationTranslateLoader {
+  return new ApplicationTranslateLoader(http);
 }
 
 export const appConfig: ApplicationConfig = {

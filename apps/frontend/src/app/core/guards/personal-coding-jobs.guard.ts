@@ -2,7 +2,7 @@ import {
   ActivatedRouteSnapshot, CanActivateFn, Router, RouterStateSnapshot, UrlTree
 } from '@angular/router';
 import { inject } from '@angular/core';
-import { firstValueFrom, forkJoin } from 'rxjs';
+import { firstValueFrom } from 'rxjs';
 import { AuthDataDto } from '../../../../../../api-dto/auth-data-dto';
 import { AppService } from '../services/app.service';
 import { AuthService } from '../services/auth.service';
@@ -18,7 +18,7 @@ import {
 } from './auth-data-ready';
 import { hasAdminBypass } from './admin-access';
 import {
-  getCurrentUserWorkspaceAccesses,
+  loadCurrentWorkspaceAccess,
   hasManagementWorkspaceAccess
 } from '../../shared/utils/workspace-access';
 
@@ -26,23 +26,7 @@ export async function userHasAnyManagementWorkspaceAccess(
   authData: AuthDataDto,
   userService: Pick<UserService, 'getUsers'>
 ): Promise<boolean> {
-  if (!authData.workspaces || authData.workspaces.length === 0 || authData.userId <= 0) {
-    return false;
-  }
-
-  const workspaceIds = authData.workspaces
-    .map(workspace => workspace.id)
-    .filter(workspaceId => Number.isInteger(workspaceId) && workspaceId > 0);
-
-  if (workspaceIds.length === 0) {
-    return false;
-  }
-
-  const responses = await firstValueFrom(forkJoin(
-    workspaceIds.map(workspaceId => userService.getUsers(workspaceId))
-  ));
-  const currentUserAccess = getCurrentUserWorkspaceAccesses(responses, authData.userId);
-
+  const currentUserAccess = await firstValueFrom(loadCurrentWorkspaceAccess(authData, userService));
   return currentUserAccess.some(hasManagementWorkspaceAccess);
 }
 

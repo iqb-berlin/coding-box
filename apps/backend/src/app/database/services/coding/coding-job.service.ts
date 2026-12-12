@@ -139,6 +139,16 @@ export class CodingJobService {
     return this.mutation.deleteCodingJobsByDefinition(workspaceId, jobDefinitionId, actorUserId);
   }
 
+  getPersonalCodingJobs(
+    workspaceIds: number[],
+    userId: number,
+    page: number,
+    limit: number,
+    filters: Pick<CodingJobListFilters, 'status' | 'jobName'>
+  ) {
+    return this.query.getPersonalCodingJobs(workspaceIds, userId, page, limit, filters);
+  }
+
   async getCodingJobs(
     workspaceId: number,
     page: number = 1,
@@ -368,6 +378,10 @@ export class CodingJobService {
 
   async getCodingNotes(codingJobId: number): Promise<Record<string, string>> {
     return this.replay.getCodingNotes(codingJobId);
+  }
+
+  getCodingJobStart(job: CodingJob, onlyOpen: boolean) {
+    return this.replay.getCodingJobStart(job, onlyOpen);
   }
 
   async getCodingJobUnits(

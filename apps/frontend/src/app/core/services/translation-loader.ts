@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { TranslateLoader } from '@ngx-translate/core';
-import { Observable, map } from 'rxjs';
+import { Observable, from, map } from 'rxjs';
 import {
   NGX_CODING_COMPONENTS_DE_TRANSLATIONS,
   mergeTranslations,
@@ -8,17 +8,20 @@ import {
   TranslationMap
 } from '@iqb/ngx-coding-components/translations';
 
-const translationCacheBust = Date.now().toString();
 const componentTranslations = { de: NGX_CODING_COMPONENTS_DE_TRANSLATIONS };
 
-export class CacheBustingTranslateLoader implements TranslateLoader {
+export class ApplicationTranslateLoader implements TranslateLoader {
   constructor(private http: HttpClient) {}
 
   getTranslation(lang: string): Observable<TranslationMap> {
-    return this.http.get<TranslationMap>(`./assets/i18n/${lang}.json?v=${translationCacheBust}`)
-      .pipe(map(applicationTranslations => mergeTranslations(
-        selectTranslationsForLanguage(lang, componentTranslations),
-        applicationTranslations
-      )));
+    // Angular emits a separate, content-hashed chunk. Editing de.json changes
+    // its URL even when the package version stays unchanged across deployments.
+    const catalog: Observable<TranslationMap> = lang === 'de' ?
+      from(import('../../../assets/i18n/de.json')).pipe(map(module => module.default)) :
+      this.http.get<TranslationMap>(`./assets/i18n/${lang}.json`);
+    return catalog.pipe(map(applicationTranslations => mergeTranslations(
+      selectTranslationsForLanguage(lang, componentTranslations),
+      applicationTranslations
+    )));
   }
 }

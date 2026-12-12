@@ -54,7 +54,7 @@ export class AppController {
       throw new NotFoundException(`User with identity ${requestedIdentity} not found`);
     }
 
-    const workspaces = await this.workspaceUsersService.findAllUserWorkspaces(requestedIdentity);
+    const workspaces = await this.workspaceUsersService.findAllUserWorkspaces(user.id);
     return <AuthDataDto><unknown>{
       userId: user.id,
       userName: user.username,

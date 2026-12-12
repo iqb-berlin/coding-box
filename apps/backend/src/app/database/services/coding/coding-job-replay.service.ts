@@ -166,6 +166,76 @@ export class CodingJobReplayService {
     return notesMap;
   }
 
+  private bundleOrdering(bundles: CodingJobVariableBundle[], globalMode: string) {
+    return new Map(bundles.map(bundle => [
+      bundle.variable_bundle_id, bundle.case_ordering_mode || globalMode
+    ]));
+  }
+
+  private navigationGroups(visible: CodingJobUnit[], modes: Map<number, string>, globalMode: string) {
+    const groups = new Map<number | null, CodingJobUnit[]>();
+    for (const id of modes.keys()) groups.set(id, []);
+    groups.set(null, []);
+    for (const unit of visible) {
+      const key = unit.variable_bundle_id || null;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key)!.push(unit);
+    }
+    return Array.from(groups, ([id, units]) => {
+      const mode = id === null ? globalMode : modes.get(id) || globalMode;
+      return { units, compare: mode === 'alternating' ? sortUnitsAlternating : sortUnitsContinuous };
+    });
+  }
+
+  /** Start needs one URL. Keep the same locale comparison and bundle order as
+   * navigation, without sorting the whole job or resolving peers and contexts. */
+  async getCodingJobStart(job: CodingJob, onlyOpen: boolean) {
+    const [bundles, units, exclusions] = await Promise.all([
+      this.codingJobVariableBundleRepository.find({
+        where: { coding_job_id: job.id }, order: { id: 'ASC' }
+      }),
+      this.codingJobUnitRepository.find({
+        where: { coding_job_id: job.id, ...(onlyOpen ? { is_open: true } : {}) },
+        select: {
+          response_id: true,
+          unit_name: true,
+          unit_alias: true,
+          variable_id: true,
+          variable_anchor: true,
+          booklet_name: true,
+          person_login: true,
+          person_code: true,
+          person_group: true,
+          variable_bundle_id: true
+        }
+      }),
+      this.workspaceExclusionService.resolveExclusionsForQueries(job.workspace_id)
+    ]);
+    const visible = units.filter(unit => !isExcludedByResolvedExclusions(
+      exclusions, unit.booklet_name, unit.unit_name
+    ));
+    const mode = job.case_ordering_mode || 'continuous';
+    const group = this.navigationGroups(visible, this.bundleOrdering(bundles, mode), mode)
+      .find(bucket => bucket.units.length);
+    if (!group) return { total: 0, first: null };
+
+    const first = group.units.reduce((best, unit) => (group.compare(unit, best) < 0 ? unit : best));
+    return {
+      total: visible.length,
+      first: {
+        responseId: first.response_id,
+        unitName: first.unit_name,
+        unitAlias: first.unit_alias,
+        variableId: first.variable_id,
+        variableAnchor: first.variable_anchor,
+        bookletName: first.booklet_name,
+        personLogin: first.person_login,
+        personCode: first.person_code,
+        personGroup: first.person_group
+      }
+    };
+  }
+
   async getCodingJobUnits(
     codingJobId: number,
     onlyOpen: boolean = false
@@ -329,25 +399,19 @@ export class CodingJobReplayService {
     includePeerCoders: boolean
   ): Promise<CodingJobNavigationUnit[]> {
     const globalMode = codingJob.case_ordering_mode || 'continuous';
-    const bundleModes = new Map<number, string>();
-    for (const bundle of bundles) {
-      bundleModes.set(
-        bundle.variable_bundle_id,
-        bundle.case_ordering_mode || globalMode
-      );
-    }
+    const bundleModes = this.bundleOrdering(bundles, globalMode);
     const visibleCodingJobUnits = onlyOpen ?
       visibleCodingJobUnitsForContext.filter(unit => unit.is_open) :
       visibleCodingJobUnitsForContext;
 
     // Detect double coding and other coders in the same logical coding scope.
-    const responseIds = visibleCodingJobUnits.map(unit => unit.response_id);
     const otherCodersMap = new Map<number, Set<string>>();
     const currentCoderIds = new Set(
       (codingJob.codingJobCoders || []).map(cjc => cjc.user_id)
     );
 
-    if (includePeerCoders && responseIds.length > 0) {
+    if (includePeerCoders && visibleCodingJobUnits.length > 0) {
+      const responseIds = visibleCodingJobUnits.map(unit => unit.response_id);
       const otherUnits = await this.codingJobUnitRepository.find({
         where: {
           response_id: In(responseIds),
@@ -381,31 +445,8 @@ export class CodingJobReplayService {
       });
     }
 
-    const buckets = new Map<number | 'unbundled', CodingJobUnit[]>();
-    for (const b of bundles) {
-      buckets.set(b.variable_bundle_id, []);
-    }
-    buckets.set('unbundled', []);
-
-    for (const unit of visibleCodingJobUnits) {
-      const key = unit.variable_bundle_id || 'unbundled';
-      if (!buckets.has(key)) {
-        buckets.set(key, []);
-      }
-      buckets.get(key)!.push(unit);
-    }
-
-    let sortedUnits: CodingJobUnit[] = [];
-    for (const [key, units] of buckets.entries()) {
-      const mode =
-        key === 'unbundled' ?
-          globalMode :
-          bundleModes.get(key as number) || globalMode;
-      units.sort(
-        mode === 'alternating' ? sortUnitsAlternating : sortUnitsContinuous
-      );
-      sortedUnits = sortedUnits.concat(units);
-    }
+    const sortedUnits = this.navigationGroups(visibleCodingJobUnits, bundleModes, globalMode)
+      .flatMap(({ units, compare }) => units.sort(compare));
 
     const variablePageMaps = await this.scheme.getVariablePageMapsForUnits(
       visibleCodingJobUnitsForContext,

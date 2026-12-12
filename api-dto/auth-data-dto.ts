@@ -1,5 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { WorkspaceFullDto } from './workspaces/workspace-full-dto';
+import { AuthWorkspaceDto } from './workspaces/auth-workspace-dto';
+
+export { AuthWorkspaceDto };
 
 export class AuthDataDto {
   @ApiProperty()
@@ -20,6 +22,6 @@ export class AuthDataDto {
   @ApiProperty()
   isAdmin!: boolean;
 
-  @ApiProperty()
-  workspaces!: WorkspaceFullDto[] | [];
+  @ApiProperty({ type: [AuthWorkspaceDto] })
+  workspaces!: AuthWorkspaceDto[];
 }

@@ -1,11 +1,10 @@
 import {
-  Component, OnInit, OnDestroy, inject, DestroyRef, OnChanges, signal, input, viewChild, effect, ChangeDetectionStrategy
+  Component, OnInit, OnDestroy, inject, DestroyRef, OnChanges, signal, input, ChangeDetectionStrategy
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  MatPaginator,
   MatPaginatorModule,
   MatPaginatorIntl,
   PageEvent
@@ -41,9 +40,10 @@ import { MatIconButton } from '@angular/material/button';
 import { DatePipe } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 import {
-  debounceTime, distinctUntilChanged, forkJoin, Subject, Subscription
+  debounceTime, distinctUntilChanged, Observable, Subject, Subscription
 } from 'rxjs';
-import { finalize, map } from 'rxjs/operators';
+import { finalize } from 'rxjs/operators';
+import type { PersonalCodingJobSummary } from '../../../../../../../api-dto/coding/coding-job-response';
 import { GermanPaginatorIntl } from '../../../shared/services/german-paginator-intl.service';
 import { AppService } from '../../../core/services/app.service';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
@@ -133,7 +133,7 @@ implements OnInit, OnDestroy, OnChanges {
   readonly jobsTotal = signal(0);
   protected readonly pageSize = signal(50);
   protected readonly pageIndex = signal(0);
-  readonly serverPagingEnabled = signal(false);
+  readonly hasSelectionSummary = signal(false);
   private authWorkspaces: WorkspaceFullDto[] = [];
   private loadJobsSubscription?: Subscription;
   private jobNameFilterSubscription?: Subscription;
@@ -145,9 +145,6 @@ implements OnInit, OnDestroy, OnChanges {
   private lastWindowFocusReloadAt = 0;
 
   readonly workspaceId = input<number | null>(null);
-
-  readonly paginatorRef = viewChild(MatPaginator);
-  private readonly synchronizePaginator = effect(() => this.configureClientPaginator());
 
   private handleWindowFocus = () => {
     if (!this.isAuthorized() || this.isLoading()) {
@@ -211,37 +208,33 @@ implements OnInit, OnDestroy, OnChanges {
         return;
       }
 
-      this.serverPagingEnabled.set(selectedWorkspaces.length === 1);
-      this.configureClientPaginator();
-      const workspaceJobsObservables = selectedWorkspaces.map(workspace => this.codingJobBackendService
-        .getCodingJobs(
-          workspace.id,
-          this.serverPagingEnabled() ? this.pageIndex() + 1 : undefined,
-          this.serverPagingEnabled() ? this.pageSize() : undefined,
-          {
-            assignedTo: 'me',
-            status: this.selectedStatus() || undefined,
-            jobName: this.normalizeJobNameFilter()
-          }
-        )
-        .pipe(map(response => ({
-          data: response.data,
-          total: response.total ?? response.data.length
-        })))
-      );
-
-      this.loadJobsSubscription = forkJoin(workspaceJobsObservables).subscribe({
-        next: workspaceJobResponses => {
-          const assignedJobs = workspaceJobResponses.flatMap(
-            response => response.data
+      const page = this.pageIndex() + 1;
+      const limit = this.pageSize();
+      const filters = {
+        status: this.selectedStatus() || undefined,
+        jobName: this.normalizeJobNameFilter()
+      };
+      const request: Observable<{ data: CodingJob[]; total: number; summary?: PersonalCodingJobSummary }> =
+        selectedWorkspaces.length === 1 ?
+          this.codingJobBackendService.getCodingJobs(
+            selectedWorkspaces[0].id, page, limit, { ...filters, assignedTo: 'me' }
+          ) :
+          this.codingJobBackendService.getPersonalCodingJobs(
+            selectedWorkspaces.map(ws => ws.id), page, limit, filters
           );
-          this.originalData.set([...assignedJobs]);
-          this.dataSource.data = assignedJobs;
-          this.jobsTotal.set(workspaceJobResponses.reduce((sum, response) => sum + response.total, 0));
-          this.calculateTotalProgress(assignedJobs);
-          this.isLoading.set(false);
 
-          this.configureClientPaginator();
+      this.loadJobsSubscription = request.subscribe({
+        next: ({ data, total, summary }) => {
+          if (page > 1 && (page - 1) * limit >= total) {
+            this.reloadFirstPage();
+            return;
+          }
+          this.originalData.set([...data]);
+          this.dataSource.data = data;
+          this.jobsTotal.set(total ?? data.length);
+          this.hasSelectionSummary.set(!!summary);
+          this.calculateTotalProgress(data, summary);
+          this.isLoading.set(false);
         },
         error: () => {
           const errorMessage = this.translateService.instant(
@@ -266,25 +259,18 @@ implements OnInit, OnDestroy, OnChanges {
     this.dataSource.data = [];
     this.originalData.set([]);
     this.jobsTotal.set(0);
-    this.serverPagingEnabled.set(false);
+    this.hasSelectionSummary.set(false);
     this.totalProgress.set(0);
     this.totalCodedUnits.set(0);
     this.totalUnits.set(0);
     this.incompleteJobs.set(0);
     this.completedJobs.set(0);
-    this.configureClientPaginator();
   }
 
   private clearLoadedJobs(): void {
     this.clearLoadedJobData();
     this.selectedWorkspaceIds.set([]);
     this.workspaceSelectionInitialized = false;
-  }
-
-  private configureClientPaginator(): void {
-    this.dataSource.paginator = !this.serverPagingEnabled() ?
-      this.paginatorRef() ?? null :
-      null;
   }
 
   private getTargetWorkspaces(
@@ -430,9 +416,7 @@ implements OnInit, OnDestroy, OnChanges {
     this.pageIndex.set(event.pageIndex);
     this.pageSize.set(event.pageSize);
     this.selection.clear();
-    if (this.serverPagingEnabled()) {
-      this.loadMyCodingJobs(this.authWorkspaces);
-    }
+    this.loadMyCodingJobs(this.authWorkspaces);
   }
 
   private reloadFirstPage(): void {
@@ -724,15 +708,15 @@ implements OnInit, OnDestroy, OnChanges {
     return `${progress}% (${coded}/${total})`;
   }
 
-  private calculateTotalProgress(assignedJobs: CodingJob[]): void {
+  private calculateTotalProgress(assignedJobs: CodingJob[], summary?: PersonalCodingJobSummary): void {
     const activeJobs = assignedJobs.filter(job => job.status !== 'review');
-    this.totalCodedUnits.set(activeJobs.reduce((sum, job) => sum + (job.codedUnits || 0), 0));
-    this.totalUnits.set(activeJobs.reduce((sum, job) => sum + (job.totalUnits || 0), 0));
+    this.totalCodedUnits.set(summary?.codedUnits ?? activeJobs.reduce((sum, job) => sum + (job.codedUnits || 0), 0));
+    this.totalUnits.set(summary?.totalUnits ?? activeJobs.reduce((sum, job) => sum + (job.totalUnits || 0), 0));
     this.totalProgress.set(this.totalUnits() > 0 ?
       Math.round((this.totalCodedUnits() / this.totalUnits()) * 100) :
       0);
-    this.incompleteJobs.set(assignedJobs.filter(job => !this.isFinishedJob(job)).length);
-    this.completedJobs.set(assignedJobs.filter(job => this.isFinishedJob(job)).length);
+    this.incompleteJobs.set(summary?.incompleteJobs ?? assignedJobs.filter(job => !this.isFinishedJob(job)).length);
+    this.completedJobs.set(summary?.completedJobs ?? assignedJobs.filter(job => this.isFinishedJob(job)).length);
   }
 
   private isFinishedJob(job: CodingJob): boolean {

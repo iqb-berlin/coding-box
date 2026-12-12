@@ -19,6 +19,14 @@ server {
 
     client_max_body_size 600M;
 
+    # Compress static files, including content-hashed translation chunks.
+    gzip on;
+    gzip_comp_level 5;
+    gzip_min_length 500;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_types application/javascript text/javascript text/css application/json image/svg+xml;
+
     #access_log  /var/log/nginx/host.access.log  main;
 
     location = / {
@@ -49,7 +57,7 @@ server {
         try_files $uri =404;
     }
 
-    location ~* "^/[^/]+\.[0-9a-f]{8,}\.(?:js|css)$" {
+    location ~ "^/[^/]+(?:-[A-Z0-9]{8}|\.[0-9a-fA-F]{8,})\.(?:js|css)$" {
         root   /usr/share/nginx/html;
         add_header Cache-Control "public, max-age=31536000, immutable";
         try_files $uri =404;
@@ -73,6 +81,7 @@ server {
     # pass api calls to coding-box backend host
     # Specific configuration for upload endpoints with longer timeouts
     location /api/admin/workspace/ {
+        gzip off;
         proxy_pass  http://backend:3333;
 
         # Extended timeouts for file uploads (30 minutes)
@@ -97,6 +106,7 @@ server {
 
     # Default configuration for other API calls
     location /api/ {
+        gzip off;
         proxy_pass  http://backend:3333;
 
         # Standard timeouts for regular API calls (2 minutes)

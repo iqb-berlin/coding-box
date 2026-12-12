@@ -6,6 +6,7 @@ import {
 import {
   map, switchMap, tap
 } from 'rxjs/operators';
+import { CodingJobListOptions, codingJobListParams } from './coding-job-list-params';
 import { CodingJobApi, mapCodingJob } from './coding-job-response';
 import { prepareBrowserDownload } from '../../shared/utils/browser-download';
 import { SERVER_URL } from '../../injection-tokens';
@@ -21,6 +22,7 @@ import type {
 } from '../../../../../../api-dto/coding/job-refresh.dto';
 import type { ManualCodeAvailabilityValidationDto } from '../../../../../../api-dto/coding/manual-code-availability.dto';
 import type { PsychometricDomainCandidatesDto } from '../../../../../../api-dto/coding/psychometric-discrimination.dto';
+import type { PersonalCodingJobsPage } from '../../../../../../api-dto/coding/coding-job-response';
 import type { ReplayCodingSessionDto } from '../../../../../../api-dto/coding/replay-coding-session.dto';
 import type {
   BackgroundExportRequest,
@@ -240,19 +242,6 @@ interface PaginatedResponse<T> {
   limit: number;
 }
 
-export interface CodingJobListOptions {
-  assignedTo?: 'me';
-  scope?: 'all' | 'training' | 'productive';
-  status?: string;
-  excludeStatus?: string;
-  coderId?: number;
-  jobName?: string;
-  trainingId?: number | 'none';
-  includeIssueSummary?: boolean;
-  sortBy?: 'name' | 'description' | 'status' | 'createdAt' | 'updatedAt';
-  sortDirection?: 'asc' | 'desc';
-}
-
 export interface TransferCodingCasesResponse {
   sourceCoderId: number;
   targetCoderId: number;
@@ -370,6 +359,19 @@ export class CodingJobBackendService {
     );
   }
 
+  getPersonalCodingJobs(
+    workspaceIds: number[],
+    page: number,
+    limit: number,
+    filters: Pick<CodingJobListOptions, 'status' | 'jobName'>
+  ): Observable<PersonalCodingJobsPage<CodingJob>> {
+    const params = codingJobListParams(filters, page, limit).set('workspaceIds', workspaceIds.join(','));
+    return this.http.get<PersonalCodingJobsPage<CodingJobApi>>(
+      `${this.serverUrl}wsg-admin/coding-jobs/mine`,
+      { params, headers: this.authHeader }
+    ).pipe(map(response => ({ ...response, data: response.data.map(mapCodingJob) })));
+  }
+
   getCodingJobs(
     workspaceId: number,
     page?: number,
@@ -377,50 +379,7 @@ export class CodingJobBackendService {
     options: CodingJobListOptions = {}
   ): Observable<PaginatedResponse<CodingJob>> {
     const url = `${this.serverUrl}wsg-admin/workspace/${workspaceId}/coding-job`;
-    let params = new HttpParams();
-
-    if (page !== undefined) {
-      params = params.set('page', page.toString());
-    }
-
-    if (limit !== undefined) {
-      params = params.set('limit', limit.toString());
-    }
-
-    if (options.assignedTo) {
-      params = params.set('assignedTo', options.assignedTo);
-    }
-    if (options.scope && options.scope !== 'all') {
-      params = params.set('scope', options.scope);
-    }
-    if (options.status) {
-      params = params.set('status', options.status);
-    }
-    if (options.excludeStatus) {
-      params = params.set('excludeStatus', options.excludeStatus);
-    }
-    if (options.coderId !== undefined && options.coderId !== null) {
-      params = params.set('coderId', options.coderId.toString());
-    }
-    if (options.jobName) {
-      params = params.set('jobName', options.jobName);
-    }
-    if (options.sortBy) {
-      params = params.set('sortBy', options.sortBy);
-    }
-    if (options.sortDirection) {
-      params = params.set('sortDirection', options.sortDirection);
-    }
-    if (options.trainingId !== undefined && options.trainingId !== null) {
-      params = params.set('trainingId', options.trainingId.toString());
-    }
-    if (options.includeIssueSummary !== undefined) {
-      params = params.set(
-        'includeIssueSummary',
-        options.includeIssueSummary.toString()
-      );
-    }
-
+    const params = codingJobListParams(options, page, limit);
     return this.http
       .get<PaginatedResponse<CodingJobApi>>(url, {
         params,

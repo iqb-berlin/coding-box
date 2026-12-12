@@ -48,13 +48,11 @@ describe('application providers with shared Codebook translations and OIDC', () 
   it('loads shared Codebook labels through the application loader without sending an access token', async () => {
     const translate = TestBed.inject(TranslateService);
     const loaded = firstValueFrom(translate.use('de'));
-    const request = requests.expectOne(req => req.url.startsWith('./assets/i18n/de.json?v='));
-    expect(request.request.headers.has('Authorization')).toBe(false);
-    expect(authService.getValidToken).not.toHaveBeenCalled();
-    request.flush({ applicationOnly: 'Anwendung', codebook: { export: 'Herunterladen' } });
     await loaded;
-    expect(translate.instant('applicationOnly')).toBe('Anwendung');
-    expect(translate.instant('codebook.export')).toBe('Herunterladen');
+    requests.expectNone(request => request.url.includes('de.json'));
+    expect(authService.getValidToken).not.toHaveBeenCalled();
+    expect(translate.instant('home.login')).toBe('Anmelden');
+    expect(translate.instant('codebook.export')).toBe('Exportieren');
     expect(translate.instant('codebook.dialogs.cancel')).toBe('Abbrechen');
   });
 

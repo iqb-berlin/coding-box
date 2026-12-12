@@ -57,7 +57,7 @@ describe('AppController', () => {
       });
 
       expect(usersService.findUserByIdentity).toHaveBeenCalledWith('identity-1');
-      expect(workspaceUsersService.findAllUserWorkspaces).toHaveBeenCalledWith('identity-1');
+      expect(workspaceUsersService.findAllUserWorkspaces).toHaveBeenCalledWith(5);
     });
 
     it('falls back to the authenticated identity when the query is blank', async () => {

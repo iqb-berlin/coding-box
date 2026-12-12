@@ -4,9 +4,8 @@ import { In, MoreThan, Repository } from 'typeorm';
 import { getErrorStack } from '../../../utils/error.util';
 import WorkspaceUser from '../../entities/workspace_user.entity';
 import User from '../../entities/user.entity';
-import Workspace from '../../entities/workspace.entity';
 import { JournalService } from '../shared/journal.service';
-import { WorkspaceFullDto } from '../../../../../../../api-dto/workspaces/workspace-full-dto';
+import type { AuthWorkspaceDto } from '../../../../../../../api-dto/auth-data-dto';
 import {
   assertStudyManagersRemain,
   DEFAULT_WORKSPACE_USER_ACCESS,
@@ -22,39 +21,24 @@ export class WorkspaceUsersService {
     @InjectRepository(WorkspaceUser)
     private workspaceUsersRepository: Repository<WorkspaceUser>,
     @InjectRepository(User)
-    private usersRepository: Repository<User>,
-    @InjectRepository(Workspace)
-    private workspacesRepository: Repository<Workspace>
+    private usersRepository: Repository<User>
   ) {}
 
-  async findAllUserWorkspaces(identity: string): Promise<WorkspaceFullDto[]> {
-    this.logger.log('Returning all workspaces for user', identity);
-    const user = await this.usersRepository.findOne({ where: { identity: identity } });
-
-    if (!user) {
-      this.logger.warn(`User with identity ${identity} not found.`);
-      return [];
-    }
-
-    const userWorkspaces = await this.workspaceUsersRepository.find({
-      where: { userId: user.id, accessLevel: MoreThan(0) }
+  async findAllUserWorkspaces(userId: number): Promise<AuthWorkspaceDto[]> {
+    const memberships = await this.workspaceUsersRepository.find({
+      where: { userId, accessLevel: MoreThan(0) },
+      relations: { workspace: true }
     });
 
-    if (userWorkspaces.length === 0) {
-      this.logger.log(`No workspaces found for user ${identity} (ID: ${user.id}).`);
-      return [];
-    }
-
-    const workspaceIds = userWorkspaces.map(uw => uw.workspaceId);
-    const workspaces = await this.workspacesRepository.find({
-      where: { id: In(workspaceIds) }
-    });
-
-    return workspaces.map(workspace => ({
-      id: workspace.id,
-      name: workspace.name,
-      settings: workspace.settings ?? {}
-    }));
+    return memberships.flatMap(({ workspace, accessLevel, canCode }) => (
+      workspace && accessLevel && accessLevel > 0 ? [{
+        id: workspace.id,
+        name: workspace.name,
+        settings: workspace.settings ?? {},
+        accessLevel,
+        canCode: canCode ?? accessLevel === 1
+      }] : []
+    ));
   }
 
   async setWorkspaceUsers(workspaceId: number, userIds: number[], actorUserId?: number): Promise<boolean> {

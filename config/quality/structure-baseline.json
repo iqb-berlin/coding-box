@@ -392,24 +392,20 @@
     },
     "apps/backend/src/app/database/services/coding/coding-job-query.service.ts": {
       "file": {
-        "max-lines": 1170
+        "max-lines": 1164
       },
       "functions": {
         "class CodingJobQueryService#1/method getCodingJobIssueSummariesByJobIds#1": {
           "max-lines-per-function": 145
         },
         "class CodingJobQueryService#1/method getCodingJobs#1": {
-          "complexity": 21,
-          "max-lines-per-function": 195
+          "max-lines-per-function": 113
         }
       }
     },
     "apps/backend/src/app/database/services/coding/coding-job-replay.service.ts": {
       "file": {},
       "functions": {
-        "class CodingJobReplayService#1/method buildCodingJobNavigationUnits#1": {
-          "max-lines-per-function": 124
-        },
         "class CodingJobReplayService#1/method getCodingJobBundleContextsForUnits#1": {
           "max-lines-per-function": 164
         },
@@ -956,7 +952,7 @@
     },
     "apps/backend/src/app/wsg-admin/coding-job/coding-job.controller.ts": {
       "file": {
-        "max-lines": 1459
+        "max-lines": 1453
       },
       "functions": {
         "class WsgCodingJobController#1/method getCodingJobReplaySession#1": {
@@ -1075,7 +1071,7 @@
     },
     "apps/frontend/src/app/coding/services/coding-job-backend.service.ts": {
       "file": {
-        "max-lines": 1161
+        "max-lines": 1124
       },
       "functions": {}
     },
