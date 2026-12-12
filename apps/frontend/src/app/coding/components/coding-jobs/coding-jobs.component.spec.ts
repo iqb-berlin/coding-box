@@ -242,10 +242,6 @@ describe('CodingJobsComponent', () => {
     overlayContainer.ngOnDestroy();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   const changeWorkspace = (id: number): void => {
     appServiceMock.selectedWorkspaceId = id;
     workspaceChanges.next(id);

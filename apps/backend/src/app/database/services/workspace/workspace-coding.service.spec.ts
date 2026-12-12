@@ -305,10 +305,6 @@ describe('WorkspaceCodingService', () => {
     service = module.get<WorkspaceCodingService>(WorkspaceCodingService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('processTestPersonsBatch', () => {
     const workspaceId = 1;
     const personIds = ['1', '2'];
@@ -537,27 +533,6 @@ describe('WorkspaceCodingService', () => {
   describe('exportCodingResultsAggregated', () => {
     const workspaceId = 1;
 
-    beforeEach(() => {
-      // Mock ExcelJS
-      jest.mock('exceljs', () => ({
-        Workbook: jest.fn().mockImplementation(() => ({
-          addWorksheet: jest.fn().mockReturnValue({
-            columns: [],
-            addRow: jest.fn(),
-            getRow: jest.fn().mockReturnValue({
-              font: {},
-              fill: {}
-            })
-          }),
-          xlsx: {
-            writeBuffer: jest
-              .fn()
-              .mockResolvedValue(Buffer.from('mock-excel-data'))
-          }
-        }))
-      }));
-    });
-
     it('should successfully export aggregated coding results', async () => {
       const result = await service.exportCodingResultsAggregated({ workspaceId, outputCommentsInsteadOfCodes: true });
 
@@ -567,17 +542,7 @@ describe('WorkspaceCodingService', () => {
       ).toHaveBeenCalledWith({ workspaceId, outputCommentsInsteadOfCodes: true });
     });
 
-    it('should throw error when no coded responses found', async () => {
-      mockCodingExportService.exportCodingResultsAggregated.mockRejectedValueOnce(
-        new Error('Could not export aggregated coding results')
-      );
-
-      await expect(
-        service.exportCodingResultsAggregated({ workspaceId })
-      ).rejects.toThrow('Could not export aggregated coding results');
-    });
-
-    it('should handle database errors during export', async () => {
+    it('should propagate errors from the aggregated export', async () => {
       mockCodingExportService.exportCodingResultsAggregated.mockRejectedValueOnce(
         new Error('Could not export aggregated coding results')
       );

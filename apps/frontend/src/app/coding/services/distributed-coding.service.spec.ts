@@ -28,10 +28,6 @@ describe('DistributedCodingService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should calculate distribution', () => {
     const mockRes = {
       distribution: {},

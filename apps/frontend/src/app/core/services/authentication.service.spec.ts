@@ -36,10 +36,6 @@ describe('AuthenticationService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('authenticate', () => {
     it('should post login credentials', () => {
       const mockResponse = { success: true, token: 'abc' };

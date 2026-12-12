@@ -36,10 +36,6 @@ describe('LogoService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('uploadLogo', () => {
     it('should post file', () => {
       const file = new File([''], 'logo.png');

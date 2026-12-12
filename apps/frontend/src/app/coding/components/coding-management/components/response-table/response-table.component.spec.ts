@@ -22,10 +22,6 @@ describe('ResponseTableComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should update dataSource when data changes', () => {
     const testData = [
       { id: 1, unitname: 'Test Unit' } as Success

@@ -54,10 +54,6 @@ describe('AuthService', () => {
     configService.get.mockReturnValue(undefined);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('createToken', () => {
     beforeEach(() => {
       usersService.findUserByIdentity.mockResolvedValue({

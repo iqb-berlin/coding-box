@@ -144,10 +144,6 @@ describe('FilesValidationComponent', () => {
     expect(settings.observed).toBe(false);
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it.each(['constructor', 'refresh'])('initializes a large duplicate selection in linear work during %s', path => {
     const duplicates: DuplicateTestTaker[] = Array.from({ length: 2000 }, (_, index) => ({
       login: `login-${index}`,

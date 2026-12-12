@@ -46,10 +46,6 @@ describe('UnitPlayerComponent', () => {
     jest.restoreAllMocks();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('updates the accessible frame title when the language changes', async () => {
     const translate = TestBed.inject(TranslateService);
     translate.setTranslation('de', { replay: { 'unit-player-title': 'Aufgabenplayer' } });

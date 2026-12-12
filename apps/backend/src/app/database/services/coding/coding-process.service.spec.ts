@@ -331,10 +331,6 @@ describe('CodingProcessService', () => {
     fileUploadRepository = module.get<Repository<FileUpload>>(getRepositoryToken(FileUpload));
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('autocoder persistence session', () => {
     it('holds a session lock without opening an idle transaction', async () => {
       const runner = await service.beginAutocoderPersistenceSession(7);

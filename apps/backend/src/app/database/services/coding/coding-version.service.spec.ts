@@ -139,10 +139,6 @@ describe('CodingVersionService', () => {
     mockCodingFreshnessService.reconcileAppliedManualCodingJobs.mockResolvedValue(0);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('resetCodingVersion', () => {
     it.each(['v1', 'v2', 'v3', 'generated-cleanup'] as const)(
       'waits for the workspace mutation lock before selecting or changing a %s batch',

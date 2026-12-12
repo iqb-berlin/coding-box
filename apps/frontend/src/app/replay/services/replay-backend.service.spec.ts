@@ -54,10 +54,6 @@ describe('ReplayBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('storeReplayStatistics', () => {
     it('should post statistics', () => {
       const data = {

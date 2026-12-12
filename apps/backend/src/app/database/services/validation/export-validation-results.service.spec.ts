@@ -2,21 +2,13 @@ import { Repository } from 'typeorm';
 import * as ExcelJS from 'exceljs';
 import { ExportValidationResultsService } from './export-validation-results.service';
 import { ResponseEntity } from '../../entities/response.entity';
+import { ValidationResultDto } from '../../../../../../../api-dto/coding/validation-result.dto';
 import { CacheService } from '../../../cache/cache.service';
 
 describe('ExportValidationResultsService', () => {
   let service: ExportValidationResultsService;
   let responseRepository: jest.Mocked<Repository<ResponseEntity>>;
   let cacheService: jest.Mocked<CacheService>;
-
-  const makeQueryBuilder = (returnValue: ResponseEntity | null) => ({
-    leftJoin: jest.fn().mockReturnThis(),
-    leftJoinAndSelect: jest.fn().mockReturnThis(),
-    select: jest.fn().mockReturnThis(),
-    where: jest.fn().mockReturnThis(),
-    andWhere: jest.fn().mockReturnThis(),
-    getOne: jest.fn().mockResolvedValue(returnValue)
-  });
 
   beforeEach(() => {
     responseRepository = {
@@ -34,6 +26,63 @@ describe('ExportValidationResultsService', () => {
   });
 
   describe('exportValidationResultsAsExcel', () => {
+    const cacheKey = 'validation:v2:1:abc123';
+    const combination = {
+      unit_key: 'UNIT1',
+      login_name: 'user1',
+      login_code: 'code1',
+      booklet_id: 'BOOK1',
+      variable_id: 'VAR1'
+    };
+    const existing: ValidationResultDto = { status: 'EXISTS', combination };
+    const missing: ValidationResultDto = {
+      status: 'MISSING',
+      combination: { ...combination, unit_key: 'UNIT2', variable_id: 'VAR2' }
+    };
+    const response = {
+      id: 1,
+      value: 'response-value',
+      status: 3,
+      unit: {
+        name: 'Unit Name',
+        booklet: { person: { id: 100 }, bookletinfo: { name: 'Booklet Name' } }
+      }
+    };
+
+    function cacheResults(results: ValidationResultDto[]) {
+      cacheService.getCompleteValidationResults.mockResolvedValue({
+        results,
+        metadata: {
+          total: results.length,
+          missing: results.filter(result => result.status === 'MISSING').length,
+          timestamp: Date.now()
+        }
+      });
+    }
+
+    function mockResponse(data: typeof response | null) {
+      const queryBuilder = {
+        leftJoinAndSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        getOne: jest.fn().mockResolvedValue(data)
+      };
+      responseRepository.createQueryBuilder.mockReturnValue(
+        queryBuilder as unknown as ReturnType<Repository<ResponseEntity>['createQueryBuilder']>
+      );
+      return queryBuilder;
+    }
+
+    async function exportSheet() {
+      const result = await service.exportValidationResultsAsExcel(1, cacheKey);
+      expect(result).toBeInstanceOf(Buffer);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(result as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+      const sheet = workbook.getWorksheet('Validation Results');
+      if (!sheet) throw new Error('Missing Validation Results worksheet');
+      return sheet;
+    }
+
     it('should throw error for invalid cache key', async () => {
       await expect(
         service.exportValidationResultsAsExcel(1, '')
@@ -50,11 +99,9 @@ describe('ExportValidationResultsService', () => {
       cacheService.getCompleteValidationResults.mockResolvedValue(null);
 
       await expect(
-        service.exportValidationResultsAsExcel(1, 'validation:v2:1:abc123')
+        service.exportValidationResultsAsExcel(1, cacheKey)
       ).rejects.toThrow('Could not export validation results as Excel');
-      expect(cacheService.getCompleteValidationResults).toHaveBeenCalledWith(
-        'validation:v2:1:abc123'
-      );
+      expect(cacheService.getCompleteValidationResults).toHaveBeenCalledWith(cacheKey);
     });
 
     it('should reject legacy validation cache keys', async () => {
@@ -64,497 +111,83 @@ describe('ExportValidationResultsService', () => {
       expect(cacheService.getCompleteValidationResults).not.toHaveBeenCalled();
     });
 
-    it('should handle empty validation results', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [],
-        metadata: { total: 0, missing: 0, timestamp: Date.now() }
-      });
+    it('exports just the column headers for an empty cached result', async () => {
+      cacheResults([]);
 
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
+      const sheet = await exportSheet();
+
+      expect(cacheService.getCompleteValidationResults).toHaveBeenCalledWith(cacheKey);
+      expect(sheet.rowCount).toBe(1);
+      expect(sheet.getRow(1).values).toEqual([
+        undefined, 'Status', 'Unit Key', 'Login Name', 'Login Code', 'Booklet ID', 'Variable ID',
+        'Response Value', 'Response Status', 'Person ID', 'Unit Name', 'Booklet Name', 'Last Modified', 'Issues'
+      ]);
     });
 
-    it('should generate Excel with correct headers', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [],
-        metadata: { total: 0, missing: 0, timestamp: Date.now() }
-      });
+    it('exports mixed results in order and looks up only the existing response', async () => {
+      cacheResults([existing, missing]);
+      mockResponse(response);
 
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
-    });
+      const sheet = await exportSheet();
 
-    it('should format EXISTS results with response data', async () => {
-      const mockResponse: ResponseEntity = {
-        id: 1,
-        value: 'test-value',
-        status: 'completed',
-        unit: {
-          id: 10,
-          name: 'Unit Name',
-          alias: 'UNIT1',
-          booklet: {
-            id: 5,
-            person: {
-              id: 100,
-              login: 'user1',
-              code: 'code1'
-            },
-            bookletinfo: {
-              id: 1,
-              name: 'Booklet Name'
-            }
-          }
-        }
-      } as unknown as ResponseEntity;
-
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 0, timestamp: Date.now() }
-      });
-
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(mockResponse) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
-      expect(responseRepository.createQueryBuilder).toHaveBeenCalled();
-    });
-
-    it('should format MISSING results without querying database', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'MISSING',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 1, timestamp: Date.now() }
-      });
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
-      expect(responseRepository.createQueryBuilder).not.toHaveBeenCalled();
-    });
-
-    it('should include response data for MISSING results with responseFound marker', async () => {
-      const mockResponse: ResponseEntity = {
-        id: 1,
-        value: 'response-value',
-        status: 'completed',
-        unit: {
-          id: 10,
-          name: 'Unit Name',
-          alias: 'UNIT1',
-          booklet: {
-            id: 5,
-            person: {
-              id: 100,
-              login: 'user1',
-              code: 'code1'
-            },
-            bookletinfo: {
-              id: 1,
-              name: 'Booklet Name'
-            }
-          }
-        }
-      } as unknown as ResponseEntity;
-
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'MISSING',
-            responseFound: true,
-            issues: ['Replay asset unavailable'],
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 1, timestamp: Date.now() }
-      });
-
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(mockResponse) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(result as unknown as Parameters<typeof workbook.xlsx.load>[0]);
-      const worksheet = workbook.getWorksheet('Validation Results');
-
-      expect(responseRepository.createQueryBuilder).toHaveBeenCalled();
-      expect(worksheet?.getRow(2).getCell(7).value).toBe('response-value');
-      expect(worksheet?.getRow(2).getCell(8).value).toBe('completed');
-    });
-
-    it('should not query response data for MISSING results when responseFound is false', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'MISSING',
-            responseFound: false,
-            issues: ['Replay asset unavailable'],
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 1, timestamp: Date.now() }
-      });
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-
-      expect(result).toBeInstanceOf(Buffer);
-      expect(responseRepository.createQueryBuilder).not.toHaveBeenCalled();
-    });
-
-    it('should handle mixed EXISTS and MISSING results', async () => {
-      const mockResponse: ResponseEntity = {
-        id: 1,
-        value: 'test-value',
-        status: 'completed',
-        unit: {
-          id: 10,
-          name: 'Unit Name',
-          alias: 'UNIT1',
-          booklet: {
-            id: 5,
-            person: {
-              id: 100,
-              login: 'user1',
-              code: 'code1'
-            },
-            bookletinfo: {
-              id: 1,
-              name: 'Booklet Name'
-            }
-          }
-        }
-      } as unknown as ResponseEntity;
-
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          },
-          {
-            status: 'MISSING',
-            combination: {
-              unit_key: 'UNIT2',
-              login_name: 'user2',
-              login_code: 'code2',
-              booklet_id: 'BOOK2',
-              variable_id: 'VAR2'
-            }
-          }
-        ],
-        metadata: { total: 2, missing: 1, timestamp: Date.now() }
-      });
-
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(mockResponse) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
       expect(responseRepository.createQueryBuilder).toHaveBeenCalledTimes(1);
+      expect(sheet.getRow(2).values).toEqual([
+        undefined, 'EXISTS', 'UNIT1', 'user1', 'code1', 'BOOK1', 'VAR1',
+        'response-value', 3, 100, 'Unit Name', 'Booklet Name', '', ''
+      ]);
+      expect(sheet.getCell('A3').value).toBe('MISSING');
+      expect(sheet.getCell('G3').value).toBe('');
     });
 
-    it('should apply green fill for EXISTS status and red for MISSING', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          },
-          {
-            status: 'MISSING',
-            combination: {
-              unit_key: 'UNIT2',
-              login_name: 'user2',
-              login_code: 'code2',
-              booklet_id: 'BOOK2',
-              variable_id: 'VAR2'
-            }
-          }
-        ],
-        metadata: { total: 2, missing: 1, timestamp: Date.now() }
-      });
+    it('includes the response and issue when only the replay asset is missing', async () => {
+      cacheResults([{ ...missing, responseFound: true, issues: ['Replay asset unavailable'] }]);
+      mockResponse(response);
 
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(null) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
+      const sheet = await exportSheet();
 
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
+      expect(sheet.getCell('G2').value).toBe('response-value');
+      expect(sheet.getCell('H2').value).toBe(3);
+      expect(sheet.getCell('M2').value).toBe('Replay asset unavailable');
     });
 
-    it('should auto-size column widths based on headers', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 0, timestamp: Date.now() }
-      });
+    it('exports the issue without a database lookup when no response was found', async () => {
+      const issue = 'Keine passende Antwort gefunden.';
+      cacheResults([{ ...missing, responseFound: false, issues: [issue] }]);
 
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(null) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
+      const sheet = await exportSheet();
 
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
+      expect(responseRepository.createQueryBuilder).not.toHaveBeenCalled();
+      expect(sheet.getCell('A2').value).toBe('MISSING');
+      expect(sheet.getCell('G2').value).toBe('');
+      expect(sheet.getCell('M2').value).toBe(issue);
     });
 
-    it('should handle database query errors gracefully', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 0, timestamp: Date.now() }
-      });
+    it('leaves response data blank if the cached response no longer exists', async () => {
+      cacheResults([existing]);
+      mockResponse(null);
 
+      const sheet = await exportSheet();
+
+      expect(sheet.getCell('A2').value).toBe('EXISTS');
+      expect(sheet.getCell('G2').value).toBe('');
+      expect(sheet.getCell('H2').value).toBe('');
+    });
+
+    it('reports database query errors', async () => {
+      cacheResults([existing]);
       responseRepository.createQueryBuilder.mockImplementation(() => {
         throw new Error('Database connection failed');
       });
 
-      await expect(
-        service.exportValidationResultsAsExcel(1, 'validation:v2:1:abc123')
-      ).rejects.toThrow('Could not export validation results as Excel');
-    });
-
-    it('should handle null response data from EXISTS query', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 0, timestamp: Date.now() }
-      });
-
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(null) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
-    });
-
-    it('should include all required columns in the Excel output', async () => {
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 0, timestamp: Date.now() }
-      });
-
-      const mockResponse: ResponseEntity = {
-        id: 1,
-        value: 'response-value',
-        status: 'completed',
-        unit: {
-          id: 10,
-          name: 'Unit Name',
-          alias: 'UNIT1',
-          booklet: {
-            id: 5,
-            person: {
-              id: 100,
-              login: 'user1',
-              code: 'code1'
-            },
-            bookletinfo: {
-              id: 1,
-              name: 'Booklet Name'
-            }
-          }
-        }
-      } as unknown as ResponseEntity;
-
-      responseRepository.createQueryBuilder.mockReturnValue(
-        makeQueryBuilder(mockResponse) as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
-
-      const result = await service.exportValidationResultsAsExcel(
-        1,
-        'validation:v2:1:abc123'
-      );
-      expect(result).toBeInstanceOf(Buffer);
-    });
-
-    it('should retrieve validation results from cache using provided key', async () => {
-      const cacheKey = 'validation:v2:1:hash123';
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [],
-        metadata: { total: 0, missing: 0, timestamp: Date.now() }
-      });
-
-      await service.exportValidationResultsAsExcel(1, cacheKey);
-      expect(cacheService.getCompleteValidationResults).toHaveBeenCalledWith(
-        cacheKey
-      );
+      await expect(service.exportValidationResultsAsExcel(1, cacheKey))
+        .rejects.toThrow('Could not export validation results as Excel');
     });
 
     it('should query database with correct parameters for EXISTS results', async () => {
-      const mockResponse: ResponseEntity = {
-        id: 1,
-        value: 'test',
-        status: 'ok',
-        unit: {
-          id: 10,
-          name: 'Unit',
-          alias: 'UNIT1',
-          booklet: {
-            id: 5,
-            person: { id: 100, login: 'user1', code: 'code1' },
-            bookletinfo: { id: 1, name: 'Book1' }
-          }
-        }
-      } as unknown as ResponseEntity;
+      cacheResults([existing]);
+      const mockQueryBuilder = mockResponse(response);
 
-      cacheService.getCompleteValidationResults.mockResolvedValue({
-        results: [
-          {
-            status: 'EXISTS',
-            combination: {
-              unit_key: 'UNIT1',
-              login_name: 'user1',
-              login_code: 'code1',
-              booklet_id: 'BOOK1',
-              variable_id: 'VAR1'
-            }
-          }
-        ],
-        metadata: { total: 1, missing: 0, timestamp: Date.now() }
-      });
-
-      const mockQueryBuilder = makeQueryBuilder(mockResponse);
-      responseRepository.createQueryBuilder.mockReturnValue(
-        mockQueryBuilder as unknown as ReturnType<
-          Repository<ResponseEntity>['createQueryBuilder']
-        >
-      );
-
-      await service.exportValidationResultsAsExcel(1, 'validation:v2:1:abc123');
+      await service.exportValidationResultsAsExcel(1, cacheKey);
 
       expect(mockQueryBuilder.where).toHaveBeenCalledWith(
         'person.workspace_id = :workspaceId',

@@ -4,7 +4,6 @@ import { GermanTranslationsTestingModule } from '../../../../../../testing/germa
 import { ValidationGuidanceComponent } from './validation-guidance.component';
 
 describe('ValidationGuidanceComponent', () => {
-  let component: ValidationGuidanceComponent;
   let fixture: ComponentFixture<ValidationGuidanceComponent>;
 
   beforeEach(async () => {
@@ -16,11 +15,6 @@ describe('ValidationGuidanceComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(ValidationGuidanceComponent);
-    component = fixture.componentInstance;
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
   });
 
   it('should display the description', () => {

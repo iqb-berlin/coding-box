@@ -66,10 +66,6 @@ describe('ExportJobService', () => {
     service = TestBed.inject(ExportJobService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it.each([
     ['a rejected deletion', of({ success: false, message: 'not deleted' })],
     ['a failed deletion request', throwError(() => new Error('offline'))]

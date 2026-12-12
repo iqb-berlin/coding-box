@@ -44,10 +44,6 @@ describe('WorkspacesMenuComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   function editor(): MatDialogRef<EditWorkspaceComponent, EditWorkspaceForm | false> {
     return TestBed.inject(MatDialog).openDialogs[0];
   }

@@ -30,10 +30,6 @@ describe('CodingExecutionService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should code test persons', () => {
     const mockRes = { totalResponses: 1, statusCounts: {} };
     service.codeTestPersons(1, [10], 2).subscribe(res => {

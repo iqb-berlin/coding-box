@@ -19,10 +19,6 @@ describe('StatisticsCardComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should emit loadStatistics when load button is clicked', () => {
     jest.spyOn(component.loadStatistics, 'emit');
     fixture.componentRef.setInput('statisticsLoaded', false);

@@ -304,10 +304,6 @@ describe('CodingResultsComparisonComponent', () => {
     expect(missingCodesWarning()).toBeUndefined();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('allows level 2 discussion edits only for its own training and never permits applying results', () => {
     Object.assign(component.permissions, { canApply: false });
     jest.mocked(component.permissions.canEdit).mockImplementation(training => training.creatorUserId === 7);

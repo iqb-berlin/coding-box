@@ -27,10 +27,6 @@ describe('GermanPaginatorIntl', () => {
     service = TestBed.inject(GermanPaginatorIntl);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should return translated labels', () => {
     expect(service.itemsPerPageLabel).toBe('Items Per Page');
   });

@@ -27,10 +27,6 @@ describe('CodingVersionService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('starts a read-only preview with the exact selected scope and polls its result', () => {
     const scope = { version: 'v1' as const, unitFilters: ['DHB003'], variableFilters: ['V1'] };
     service.previewReset(5, scope).subscribe();

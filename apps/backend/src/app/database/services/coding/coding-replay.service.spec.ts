@@ -71,10 +71,6 @@ describe('CodingReplayService', () => {
     );
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('generateReplayUrlForResponse', () => {
     it('should generate replay URL successfully', async () => {
       const mockResponse = {

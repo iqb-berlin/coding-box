@@ -38,10 +38,6 @@ describe('CodingJobService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('assignCoder', () => {
     const mockCodingJob = {
       id: 1,

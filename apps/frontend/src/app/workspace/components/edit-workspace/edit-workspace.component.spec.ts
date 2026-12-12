@@ -33,11 +33,6 @@ describe('EditWorkspaceComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component)
-      .toBeTruthy();
-  });
-
   it('rejects empty and short names before accepting a valid rename', () => {
     component.editWorkspaceForm.controls.name.setValue('');
     expect(component.editWorkspaceForm.hasError('required', 'name')).toBe(true);

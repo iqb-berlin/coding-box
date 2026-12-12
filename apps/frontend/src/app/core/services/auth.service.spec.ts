@@ -150,10 +150,6 @@ describe('AuthService', () => {
     expect(isLoggedIn()).toBe(true);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should redirect with a browser-bound challenge and sanitized return URL', async () => {
     await service.login('/workspace-admin/1');
 

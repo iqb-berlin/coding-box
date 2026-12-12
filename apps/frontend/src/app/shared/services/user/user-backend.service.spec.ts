@@ -39,10 +39,6 @@ describe('UserBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('handles Testcenter login failures locally while preserving application authentication handling', () => {
     service.authenticate('user', 'password', '1', '').subscribe();
     const request = httpMock.expectOne(`${mockServerUrl}tc_authentication`);

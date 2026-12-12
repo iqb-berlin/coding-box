@@ -114,10 +114,6 @@ describe('UploadResultsService', () => {
 
   afterEach(() => fs.rmSync(fixtureDirectory, { recursive: true, force: true }));
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   it('enqueues the complete batch with trusted provenance and without file buffers', async () => {
     const queue = (service as unknown as { jobQueueService: JobQueueService }).jobQueueService;
     jest.mocked(queue.addUploadJobs).mockResolvedValue([{ id: '123' }, { id: '124' }] as never);

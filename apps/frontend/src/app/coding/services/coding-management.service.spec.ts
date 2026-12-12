@@ -108,10 +108,6 @@ describe('CodingManagementService', () => {
     codingBackgroundJobsService = TestBed.inject(CodingBackgroundJobsService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('fetchCodingStatistics', () => {
     it('should create a job and poll for results when workspaceId is present', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });

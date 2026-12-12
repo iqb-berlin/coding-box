@@ -112,10 +112,6 @@ describe('SchemeEditorDialogComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should load schemer HTML and variable info on init', () => {
     expect(mockFileService.getVariableInfoForScheme).toHaveBeenCalledWith(1, 'test-scheme.json');
     expect(mockFileService.getFilesList).toHaveBeenCalledWith(1, 1, 10000, 'Schemer');

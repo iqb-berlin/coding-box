@@ -40,10 +40,6 @@ describe('ConfirmDialogComponent', () => {
     component = fixture.debugElement.componentInstance;
   });
 
-  it('should create a component', async () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should take default properties for those which are omitted on #ngOnInit()', async () => {
     component.ngOnInit();
     expect(component.confirmData.title).toEqual('workspace.please-confirm!');

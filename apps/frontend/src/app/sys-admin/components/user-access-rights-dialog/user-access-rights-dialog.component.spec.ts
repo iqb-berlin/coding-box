@@ -62,11 +62,11 @@ describe('UserAccessRightsDialogComponent', () => {
     }).compileComponents();
   });
 
-  it('should create', () => {
-    const fixture = createComponent();
-    const component = fixture.componentInstance;
+  it('starts with an empty selection when no workspace is selected', () => {
+    const { componentInstance } = createComponent();
 
-    expect(component).toBeTruthy();
+    expect(workspaceBackendService.getAllWorkspaceUsers).not.toHaveBeenCalled();
+    expect(componentInstance.result()).toEqual([]);
   });
 
   it('should initialize the saved result from loaded workspace users', () => {

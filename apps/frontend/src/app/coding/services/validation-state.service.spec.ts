@@ -14,10 +14,6 @@ describe('ValidationStateService', () => {
     service = TestBed.inject(ValidationStateService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('Validation Flow', () => {
     it('should start validation', () => {
       service.startValidation();

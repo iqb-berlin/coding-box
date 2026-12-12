@@ -61,10 +61,6 @@ describe('WorkspaceAccessRightsDialogComponent', () => {
     component = fixture.componentInstance;
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('initializes selected workspaces as the dialog result', () => {
     fixture.detectChanges();
 

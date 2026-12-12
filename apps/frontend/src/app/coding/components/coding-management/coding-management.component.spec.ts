@@ -312,10 +312,6 @@ describe('CodingManagementComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('keeps all five read-only overview actions visible for level 2', () => {
     Object.assign(component.permissions, { canApply: false });
     fixture.componentRef.setInput('hideActionButtons', true);

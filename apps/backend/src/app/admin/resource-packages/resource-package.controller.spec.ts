@@ -41,10 +41,6 @@ describe('ResourcePackageController', () => {
     );
   });
 
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
-  });
-
   it('should return an empty list when no resource packages exist', async () => {
     resourcePackageService.findResourcePackages.mockResolvedValue([]);
 

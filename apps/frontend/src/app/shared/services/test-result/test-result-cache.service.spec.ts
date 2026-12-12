@@ -35,10 +35,6 @@ describe('TestResultCacheService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getTestResults', () => {
     it('translates zero-based table indices into one-based API pages with separate cache entries', () => {
       for (const page of [0, 1, 2]) {

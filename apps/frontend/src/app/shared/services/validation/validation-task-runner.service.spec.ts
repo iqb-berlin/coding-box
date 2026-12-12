@@ -29,10 +29,6 @@ describe('ValidationTaskRunnerService', () => {
     service = TestBed.inject(ValidationTaskRunnerService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('runTask', () => {
     it('should create task, poll it, and return result', async () => {
       jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });

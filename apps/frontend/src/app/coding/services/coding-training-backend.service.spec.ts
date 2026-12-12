@@ -35,10 +35,6 @@ describe('CodingTrainingBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getCoderTrainings', () => {
     const coderTrainings = [{
       id: 10,

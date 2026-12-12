@@ -102,10 +102,6 @@ describe('TestPersonCodingService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('codeTestPersons', () => {
     it('posts numeric and comma-containing group names as distinct names', () => {
       const selection = { groupNames: ['12', 'Group,A'] };

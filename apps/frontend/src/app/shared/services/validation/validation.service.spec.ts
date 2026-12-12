@@ -38,10 +38,6 @@ describe('ValidationService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('validateVariables', () => {
     it('should fetch variables validation results', () => {
       const mockResponse = {

@@ -7,11 +7,10 @@ import { UsersService } from '../../database/services/users';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 
 describe('UsersController', () => {
-  let controller: UsersController;
   let usersService: ReturnType<typeof createMock<UsersService>>;
   let authService: ReturnType<typeof createMock<AuthService>>;
 
-  beforeEach(async () => {
+  beforeEach(() => {
     usersService = createMock<UsersService>();
     authService = createMock<AuthService>();
     // 1 = nonmember, 2 = coder, 3 = study manager of workspace 3, 4 = admin.
@@ -25,27 +24,6 @@ describe('UsersController', () => {
       if (userId === 2) return 1;
       return userId === 3 ? 3 : null;
     });
-
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [UsersController],
-      providers: [
-        {
-          provide: AuthService,
-          useValue: authService
-        },
-        {
-          provide: UsersService,
-          useValue: usersService
-        }
-
-      ]
-    }).compile();
-
-    controller = module.get<UsersController>(UsersController);
-  });
-
-  it('should be defined', () => {
-    expect(controller).toBeDefined();
   });
 
   async function createTestApp(): Promise<INestApplication> {

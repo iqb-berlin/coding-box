@@ -114,10 +114,6 @@ describe('SysAdminSettingsComponent', () => {
     jest.restoreAllMocks();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
-  });
-
   it.each(['error', 'home.home-page'])('preserves a configured logo description that matches the catalog ID %s', async alt => {
     fixture.destroy();
     TestBed.inject(AppService).appLogo = { ...standardLogo, data: 'custom-logo.png', alt };
