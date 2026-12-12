@@ -4,17 +4,12 @@ import { MissingsProfile } from '../../../database/entities/missings-profile.ent
 import { VariableDto } from '../../variable-bundle/dto/variable.dto';
 import type { CodingJobFreshnessStatus } from '../../../../../../../api-dto/coding/job-refresh.dto';
 
-interface CodingJobIssueSummary {
-  total: number;
-  open: number;
-  codeAssignmentUncertain: number;
-  newCodeNeeded: number;
-}
+import type { CodingJobResponse, CodingJobIssueSummary } from '../../../../../../../api-dto/coding/coding-job-response';
 
 /**
  * DTO for a coding job
  */
-export class CodingJobDto {
+export class CodingJobDto implements CodingJobResponse<Date> {
   @ApiProperty({ type: Number, nullable: true, readOnly: true })
   creatorUserId: number | null;
 

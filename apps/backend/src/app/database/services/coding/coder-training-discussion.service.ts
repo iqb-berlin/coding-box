@@ -6,6 +6,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository
 } from 'typeorm';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import { CoderTrainingDiscussionResult } from '../../entities/coder-training-discussion-result.entity';
 import { CoderTraining } from '../../entities/coder-training.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
@@ -23,7 +24,6 @@ import {
 } from './coder-training.types';
 import { CodingJobService } from './coding-job.service';
 import {
-  IqbStandardMissingId,
   MissingsProfilesService
 } from './missings-profiles.service';
 
@@ -240,11 +240,7 @@ export class CoderTrainingDiscussionService {
     code: number,
     exclusions: Awaited<ReturnType<WorkspaceExclusionService['resolveExclusionsForQueries']>>
   ): Promise<number> {
-    const missingIdByIssueOption = new Map<number, IqbStandardMissingId>([
-      [-3, 'mir'],
-      [-4, 'mci']
-    ]);
-    const missingId = missingIdByIssueOption.get(code);
+    const missingId = manualMissingIdsByIssueOptionId.get(code);
     if (!missingId) {
       return code;
     }

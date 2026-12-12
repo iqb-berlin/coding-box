@@ -1,3 +1,4 @@
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import type {
   ItemDatasetNotReachedScope,
   ItemMatrixCellFailureReason
@@ -437,11 +438,8 @@ export class ItemDatasetCellResolver {
     profile: ItemDatasetProfile
   ): ResolvedItemDatasetCell {
     if (value && (value.code !== null || value.score !== null)) {
-      if (value.code === -3 || value.code === -4) {
-        return this.fromMissing(
-          profile.byId.get(value.code === -3 ? 'mir' : 'mci')!
-        );
-      }
+      const missingId = value.code === null ? undefined : manualMissingIdsByIssueOptionId.get(value.code);
+      if (missingId) return this.fromMissing(profile.byId.get(missingId)!);
       const storedMissing =
         value.code !== null && value.code < 0 ?
           profile.byCode.get(value.code) :

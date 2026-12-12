@@ -241,6 +241,15 @@ describe('CodingResultsService', () => {
       .toBeLessThan(queryRunner.commitTransaction.mock.invocationCallOrder[0]);
   });
 
+  it('releases the transaction before invalidating caches and never rolls back a committed update', async () => {
+    codingStatisticsService.invalidateCache.mockRejectedValueOnce(new Error('cache unavailable'));
+    await expect(service.applyCodingResults(17, 10)).rejects.toThrow('cache unavailable');
+    expect(queryRunner.commitTransaction).toHaveBeenCalledTimes(1);
+    expect(queryRunner.release.mock.invocationCallOrder[0])
+      .toBeLessThan(codingStatisticsService.invalidateCache.mock.invocationCallOrder[0]);
+    expect(queryRunner.rollbackTransaction).not.toHaveBeenCalled();
+  });
+
   it('rolls back applied results if audit persistence fails', async () => {
     jest.mocked(JournalService.recordEventInTransaction).mockRejectedValueOnce(new Error('audit unavailable'));
     await expect(service.applyCodingResults(17, 10)).rejects.toThrow('audit unavailable');

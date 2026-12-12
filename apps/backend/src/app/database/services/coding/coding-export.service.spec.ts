@@ -1904,7 +1904,10 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
     expect(userRepository.findBy).toHaveBeenCalledTimes(1);
   });
 
-  it('scopes variable export helper queries to the current workspace', async () => {
+  it.each([
+    ['Manager', '4'],
+    ['Coder A', '1']
+  ])('scopes variable export queries and fills only absent discussion codes for %s', async (manager, expected) => {
     const createQueryBuilder = (rawRows: unknown[] = []) => {
       const qb = {
         innerJoin: jest.fn().mockReturnThis(),
@@ -1931,7 +1934,7 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       bookletName: 'BOOKLET-A'
     }]);
     const personIdsQuery = createQueryBuilder([{ pId: 10 }]);
-    const managerCasesQuery = createQueryBuilder([]);
+    const managerCasesQuery = createQueryBuilder([{ trainingId: 5, responseId: 100 }]);
     const dataQuery = createQueryBuilder([{
       login: 'login-a',
       code: 'code-a',
@@ -1972,13 +1975,17 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       {} as Repository<CodingJob>,
       {} as Repository<CodingJobVariable>,
       codingJobUnitRepository as unknown as Repository<CodingJobUnit>,
-      { find: jest.fn() } as unknown as Repository<CoderTrainingDiscussionResult>,
-      { findBy: jest.fn() } as unknown as Repository<User>,
+      {
+        find: jest.fn().mockResolvedValue([{
+          training_id: 5, response_id: 100, code: 4, manager_user_id: 12, manager_name: manager
+        }])
+      } as unknown as Repository<CoderTrainingDiscussionResult>,
+      { findBy: jest.fn().mockResolvedValue([]) } as unknown as Repository<User>,
       {} as CodingListService,
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    await service.exportCodingResultsByVariable(
+    const buffer = await service.exportCodingResultsByVariable(
       7,
       false,
       false,
@@ -1994,6 +2001,14 @@ describe('CodingExportService (WS-Admin export smoke)', () => {
       undefined,
       [5]
     );
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    const sheet = workbook.worksheets[0];
+    const values = new Map<string, string>();
+    sheet.getRow(1).eachCell((cell, column) => values.set(cell.text, sheet.getCell(2, column).text));
+    expect(values.get(manager)).toBe(expected);
+    expect(values.get('Coder A')).toBe('1');
 
     expect(personIdsQuery.innerJoin).toHaveBeenCalledWith('booklet.bookletinfo', 'bookletinfo');
     expect(personIdsQuery.andWhere).toHaveBeenCalledWith('person.workspace_id = :workspaceId', { workspaceId: 7 });

@@ -896,6 +896,14 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.checkRedisConnection()).resolves.toMatchObject({ connected: false });
   });
 
+  it('stops retries without removing an active variable analysis on cancellation', async () => {
+    const activeJob = createJob({ workspaceId: 1 }, 'active');
+    queues[9].getJob.mockResolvedValue(activeJob);
+    await expect(service.cancelVariableAnalysisJob('job-1', 1)).resolves.toBe(true);
+    expect(activeJob.updateData).toHaveBeenCalledWith({ workspaceId: 1, skipRetries: true });
+    expect(activeJob.remove).not.toHaveBeenCalled();
+  });
+
   it('deletes all variable analysis jobs including active ones', async () => {
     const activeJob = createJob({ workspaceId: 1 }, 'active');
     queues[9].getJobs.mockResolvedValue([activeJob]);

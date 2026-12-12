@@ -1,6 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, In, Repository } from 'typeorm';
+import {
+  EntityManager, In, Repository, SelectQueryBuilder
+} from 'typeorm';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -22,6 +25,9 @@ import {
   applyNonCodingIssueReviewJobFilter,
   isCodingIssueReviewJobType
 } from './coding-job-type.util';
+import {
+  AppliedReviewResult, newReviewGroup, reviewCoderResult, ReviewGroup
+} from './double-coding-review-row';
 import { CodingJobService } from './coding-job.service';
 import {
   DoubleCodedManagerDecisionDto,
@@ -55,10 +61,11 @@ type ReviewCoderResult = {
   codedAt: Date;
 };
 
-type AppliedReviewResult = {
-  appliedCode: number | null;
-  appliedScore: number | null;
-  appliedComment: string | null;
+type ReviewScope = {
+  workspaceId: number;
+  filters: DoubleCodedReviewFilters;
+  exclusions: Awaited<ReturnType<WorkspaceExclusionService['resolveExclusionsForQueries']>>;
+  bundles: JobDefinitionBundleScope;
 };
 
 type KappaCalculationLevel = 'code' | 'score';
@@ -91,10 +98,6 @@ type KappaCodedVariableRow = {
 @Injectable()
 export class DoubleCodingReviewQueryService {
   private readonly logger = new Logger(DoubleCodingReviewQueryService.name);
-  private readonly manualMissingIdsByIssueOptionId = new Map<number, string>([
-    [-3, 'mir'],
-    [-4, 'mci']
-  ]);
 
   constructor(
     @InjectRepository(CodingJobUnit)
@@ -116,8 +119,8 @@ export class DoubleCodingReviewQueryService {
     unit: CodingJobUnit,
     cache: Map<string, Promise<ResolvedMissingValue>>
   ): Promise<{ code: number | null; score: number | null }> {
-    const missingId = this.manualMissingIdsByIssueOptionId.get(unit.code ?? 0) ??
-      this.manualMissingIdsByIssueOptionId.get(unit.coding_issue_option ?? 0);
+    const missingId = manualMissingIdsByIssueOptionId.get(unit.code ?? 0) ??
+      manualMissingIdsByIssueOptionId.get(unit.coding_issue_option ?? 0);
     if (!missingId) {
       return {
         code: unit.code,
@@ -144,10 +147,10 @@ export class DoubleCodingReviewQueryService {
     unit: CodingJobUnit,
     cache: Map<string, Promise<ResolvedMissingValue>>
   ): Promise<DoubleCodedReviewCodeDto[]> {
-    const definitions = [
-      { code: -3, missingId: 'mir', label: '(mir) Ungültig (Spaßantwort)' },
-      { code: -4, missingId: 'mci', label: '(mci) Technische Probleme' }
-    ];
+    const labels = { mir: '(mir) Ungültig (Spaßantwort)', mci: '(mci) Technische Probleme' };
+    const definitions = Array.from(manualMissingIdsByIssueOptionId, ([code, missingId]) => ({
+      code, missingId, label: labels[missingId]
+    }));
     const profileId = unit.coding_job?.missings_profile_id ?? null;
 
     return Promise.all(definitions.map(async definition => {
@@ -203,8 +206,8 @@ export class DoubleCodingReviewQueryService {
       return { code: null, score: null };
     }
 
-    const missingId = this.manualMissingIdsByIssueOptionId.get(code ?? 0) ??
-      this.manualMissingIdsByIssueOptionId.get(codingIssueOption ?? 0);
+    const missingId = manualMissingIdsByIssueOptionId.get(code ?? 0) ??
+      manualMissingIdsByIssueOptionId.get(codingIssueOption ?? 0);
     if (missingId) {
       const cacheKey = `${missingsProfileId ?? 'default'}:id:${missingId}`;
       let missing = cache.get(cacheKey);
@@ -262,20 +265,8 @@ export class DoubleCodingReviewQueryService {
     filters: DoubleCodedReviewFilters = {}
   ): Promise<DoubleCodedReviewResponseDto> {
     const {
-      page = 1,
-      limit = 50,
-      onlyConflicts = false,
-      excludeTrainings = false,
-      search,
-      coderId,
-      statusFilter,
-      resolvedFilter,
-      agreementFilter,
-      sortBy = 'unitVariable',
-      sortDirection = 'asc',
-      jobDefinitionIds,
-      coderTrainingIds,
-      includeRelations = true
+      page = 1, limit = 50, sortBy = 'unitVariable', sortDirection = 'asc',
+      onlyConflicts = false, agreementFilter, resolvedFilter, jobDefinitionIds, coderTrainingIds, includeRelations = true
     } = filters;
     try {
       this.logger.log(
@@ -283,166 +274,10 @@ export class DoubleCodingReviewQueryService {
       );
       const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
       const scopedJobDefinitionBundleScope = await this.getJobDefinitionBundleScope(workspaceId, jobDefinitionIds);
-      const query = this.codingJobUnitRepository
-        .createQueryBuilder('cju')
-        .leftJoin('cju.coding_job', 'cj')
-        .innerJoin(
-          subQuery => subQuery
-            .select('single_cjc.coding_job_id', 'coding_job_id')
-            .addSelect('MIN(single_cjc.user_id)', 'user_id')
-            .from(CodingJobCoder, 'single_cjc')
-            .groupBy('single_cjc.coding_job_id')
-            .having('COUNT(DISTINCT single_cjc.user_id) = 1'),
-          'review_coder',
-          'review_coder.coding_job_id = cj.id'
-        )
-        .leftJoin('cju.response', 'resp')
-        .leftJoin('resp.unit', 'u')
-        .leftJoin('u.booklet', 'b')
-        .leftJoin('b.person', 'p')
-        .select('cju.response_id', 'responseId')
-        .addSelect('COUNT(DISTINCT cju.coding_job_id)', 'jobCount')
-        .addSelect('resp.status_v2', 'responseStatus')
-        .where('cj.workspace_id = :workspaceId', { workspaceId })
-        .groupBy('cju.response_id')
-        .addGroupBy('resp.status_v2')
-        .having('COUNT(DISTINCT review_coder.user_id) > 1'); // Multiple single-coder decisions for this response
-      applyNonCodingIssueReviewJobFilter(
-        query,
-        'cj',
-        'reviewBaseReviewJobType'
-      );
-      applyResolvedExclusionsToQuery(query, exclusions, {
-        unitNameExpression: 'cju.unit_name',
-        bookletNameExpression: 'cju.booklet_name',
-        parameterPrefix: 'doubleCodedReview'
-      });
-      const dedupedReviewResultsSql = this.getDedupedReviewResultsSql(
-        scopedJobDefinitionBundleScope.bundleIds,
-        jobDefinitionIds,
-        coderTrainingIds,
-        excludeTrainings
-      );
-
-      if (agreementFilter === 'differ') {
-        // Conflict: at least two coding decisions are available and code or score differs.
-        query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) > 1`);
-        query.andHaving(`(SELECT COUNT(DISTINCT deduped_review_results.signature) FROM (${dedupedReviewResultsSql}) deduped_review_results) > 1`);
-      } else if (agreementFilter === 'match') {
-        // Match: no differing non-null coding decisions.
-        query.andHaving(`(SELECT COUNT(DISTINCT deduped_review_results.signature) FROM (${dedupedReviewResultsSql}) deduped_review_results) <= 1`);
-      } else if (onlyConflicts) {
-        // Legacy behavior for older clients that still use onlyConflicts.
-        query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) > 1`);
-        query.andHaving(`(SELECT COUNT(DISTINCT deduped_review_results.signature) FROM (${dedupedReviewResultsSql}) deduped_review_results) > 1`);
-      }
-
-      // Applied Status Filter Logic
-      const completeStatus = statusStringToNumber('CODING_COMPLETE');
-      if (resolvedFilter === 'resolved') {
-        query.andWhere('resp.status_v2 = :completeStatus', { completeStatus });
-      } else if (resolvedFilter === 'unresolved') {
-        query.andWhere('(resp.status_v2 IS NULL OR resp.status_v2 != :completeStatus)', { completeStatus });
-      } else if (onlyConflicts && !agreementFilter && !resolvedFilter) {
-        // Legacy behavior: older onlyConflicts clients hide resolved items by default.
-        query.andWhere('(resp.status_v2 IS NULL OR resp.status_v2 != :completeStatus)', { completeStatus });
-      }
-
-      if (excludeTrainings) {
-        query.andWhere('cj.training_id IS NULL');
-      }
-
-      if (this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) {
-        const scopeClauses: string[] = [];
-        const scopeParams: Record<string, number[]> = {};
-
-        if (jobDefinitionIds?.length) {
-          scopeClauses.push(this.getJobDefinitionScopeClause(
-            'cj',
-            'cju',
-            'jobDefinitionIds',
-            'jobDefinitionBundleIds',
-            scopedJobDefinitionBundleScope.bundleIds
-          ));
-          scopeParams.jobDefinitionIds = jobDefinitionIds;
-          if (scopedJobDefinitionBundleScope.bundleIds.length > 0) {
-            scopeParams.jobDefinitionBundleIds = scopedJobDefinitionBundleScope.bundleIds;
-          }
-        }
-
-        if (coderTrainingIds?.length) {
-          scopeClauses.push('cj.training_id IN (:...coderTrainingIds)');
-          scopeParams.coderTrainingIds = coderTrainingIds;
-        }
-
-        query.andWhere(`(${scopeClauses.join(' OR ')})`, scopeParams);
-      }
-
-      if (search && search.trim() !== '') {
-        const searchPattern = `%${search.trim().toLowerCase()}%`;
-        query.andWhere(
-          '(LOWER(u.name) LIKE :searchPattern OR LOWER(resp.variableid) LIKE :searchPattern OR LOWER(p.login) LIKE :searchPattern OR LOWER(p.code) LIKE :searchPattern OR LOWER(p.group) LIKE :searchPattern)',
-          { searchPattern }
-        );
-      }
-
-      if (coderId) {
-        // Filter by responses where the specific coder is involved
-        query.andWhere(subQuery => {
-          const sub = subQuery
-            .subQuery()
-            .select('cju2.response_id')
-            .from(CodingJobUnit, 'cju2')
-            .innerJoin('cju2.coding_job', 'cj2')
-            .innerJoin(CodingJobCoder, 'cjc2', 'cjc2.coding_job_id = cj2.id')
-            .where('cj2.workspace_id = :workspaceId', { workspaceId })
-            .andWhere('cjc2.user_id = :coderId', { coderId })
-            .andWhere(`(
-              SELECT COUNT(DISTINCT cjc2_distinct.user_id)
-              FROM coding_job_coder cjc2_distinct
-              WHERE cjc2_distinct.coding_job_id = cj2.id
-            ) = 1`);
-
-          if (excludeTrainings) {
-            sub.andWhere('cj2.training_id IS NULL');
-          }
-
-          if (this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) {
-            const scopeClauses: string[] = [];
-            const scopeParams: Record<string, number[]> = {};
-
-            if (jobDefinitionIds?.length) {
-              scopeClauses.push(this.getJobDefinitionScopeClause(
-                'cj2',
-                'cju2',
-                'coderFilterJobDefinitionIds',
-                'coderFilterJobDefinitionBundleIds',
-                scopedJobDefinitionBundleScope.bundleIds
-              ));
-              scopeParams.coderFilterJobDefinitionIds = jobDefinitionIds;
-              if (scopedJobDefinitionBundleScope.bundleIds.length > 0) {
-                scopeParams.coderFilterJobDefinitionBundleIds = scopedJobDefinitionBundleScope.bundleIds;
-              }
-            }
-
-            if (coderTrainingIds?.length) {
-              scopeClauses.push('cj2.training_id IN (:...coderFilterTrainingIds)');
-              scopeParams.coderFilterTrainingIds = coderTrainingIds;
-            }
-
-            sub.andWhere(`(${scopeClauses.join(' OR ')})`, scopeParams);
-          }
-
-          return `cju.response_id IN ${sub.getQuery()}`;
-        });
-      }
-
-      if (statusFilter === 'done') {
-        query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) = (SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results)`);
-      } else if (statusFilter === 'pending') {
-        query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) < (SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results)`);
-      }
-
+      const scope = {
+        workspaceId, filters, exclusions, bundles: scopedJobDefinitionBundleScope
+      };
+      const query = this.buildReviewQuery(scope);
       const [sql, params] = query.getQueryAndParameters();
       const countResult = await this.codingJobUnitRepository.query(
         `SELECT COUNT(*) as "total" FROM (${sql}) "subquery"`,
@@ -493,229 +328,8 @@ export class DoubleCodingReviewQueryService {
         }
       });
 
-      const isIncludedReviewUnit = (unit: CodingJobUnit) => {
-        // Ignore orphaned coding_job_unit rows from deleted jobs.
-        if (!unit.coding_job) {
-          return false;
-        }
-
-        // Keep result assembly aligned with the workspace-scoped base query.
-        if (unit.coding_job.workspace_id !== workspaceId) {
-          return false;
-        }
-
-        if (this.getDistinctCodingJobCoders(unit.coding_job.codingJobCoders || []).length !== 1) {
-          return false;
-        }
-
-        if (excludeTrainings && unit.coding_job.training_id) {
-          return false;
-        }
-
-        const codingJobBundleIds = new Set(
-          (unit.coding_job.codingJobVariableBundles || [])
-            .map(bundle => Number(bundle.variable_bundle_id))
-            .filter(bundleId => Number.isFinite(bundleId))
-        );
-        if (unit.variable_bundle_id !== null && unit.variable_bundle_id !== undefined) {
-          codingJobBundleIds.add(unit.variable_bundle_id);
-        }
-        if (!this.isIncludedByScope(
-          unit.coding_job.job_definition_id,
-          unit.coding_job.training_id,
-          jobDefinitionIds,
-          coderTrainingIds,
-          Array.from(codingJobBundleIds),
-          scopedJobDefinitionBundleScope,
-          unit.unit_name,
-          unit.variable_id
-        )) {
-          return false;
-        }
-
-        if (isExcludedByResolvedExclusions(exclusions, unit.booklet_name, unit.unit_name)) {
-          return false;
-        }
-
-        return true;
-      };
-      const scopedCodingJobUnits = codingJobUnits.filter(isIncludedReviewUnit);
-      const finalCodingJobUnits = scopedCodingJobUnits.filter(unit => (
-        !isCodingIssueReviewJobType(unit.coding_job?.job_type)
-      ));
-      const codingIssueReviewUnits = scopedCodingJobUnits.filter(unit => (
-        isCodingIssueReviewJobType(unit.coding_job?.job_type)
-      ));
-
-      const responseGroups = new Map<
-        number,
-        {
-          responseId: number;
-          sourceUnitId: number;
-          unitName: string;
-          variableId: string;
-          personLogin: string;
-          personCode: string;
-          personGroup: string;
-          bookletName: string;
-          givenAnswer: string;
-          isResolved: boolean;
-          appliedCode: number | null;
-          appliedScore: number | null;
-          appliedComment: string | null;
-          availableCodes: DoubleCodedReviewCodeDto[];
-          managerDrafts: DoubleCodedManagerDecisionDto[];
-          managerHistory: DoubleCodedManagerDecisionDto[];
-          coderResults: Array<{
-            coderId: number;
-            coderName: string;
-            jobId: number;
-            jobName: string;
-            jobDefinitionId: number | null;
-            trainingId: number | null;
-            trainingLabel: string | null;
-            code: number | null;
-            codingIssueOption: number | null;
-            score: number | null;
-            notes: string | null;
-            supervisorComment: string | null;
-            codedAt: Date;
-          }>;
-        }
-      >();
-      const coderResultIndexByResponseId = new Map<number, Map<number, number>>();
-      const manualMissingCache = new Map<string, Promise<ResolvedMissingValue>>();
-
-      for (const unit of finalCodingJobUnits) {
-        const responseId = unit.response_id;
-
-        if (!responseGroups.has(responseId)) {
-          const responseStatus = statusMap.get(responseId);
-          const isResolved = responseStatus === completeStatus;
-          const appliedResult = this.getAppliedReviewResult(
-            isResolved,
-            unit.response
-          );
-          responseGroups.set(responseId, {
-            responseId: responseId,
-            sourceUnitId: unit.id,
-            unitName: unit.unit_name || unit.response?.unit?.name || '',
-            variableId: unit.variable_id,
-            personLogin: unit.person_login || unit.response?.unit?.booklet?.person?.login || '',
-            personCode: unit.person_code || unit.response?.unit?.booklet?.person?.code || '',
-            personGroup: unit.person_group || unit.response?.unit?.booklet?.person?.group || '',
-            bookletName: unit.booklet_name || unit.response?.unit?.booklet?.bookletinfo?.name || '',
-            givenAnswer: unit.response?.value || '',
-            isResolved,
-            ...appliedResult,
-            availableCodes: [],
-            managerDrafts: [],
-            managerHistory: [],
-            coderResults: []
-          });
-        }
-
-        const group = responseGroups.get(responseId)!;
-        if (group.isResolved && unit.supervisor_comment && !group.appliedComment) {
-          group.appliedComment = unit.supervisor_comment;
-        }
-
-        const coder = this.getDistinctCodingJobCoders(unit.coding_job?.codingJobCoders || [])[0];
-        if (coder) {
-          const resolvedCodeAndScore = await this.resolveManualMissingForReview(
-            workspaceId,
-            unit,
-            manualMissingCache
-          );
-          if (group.isResolved && this.isAppliedRawResult(group, unit)) {
-            group.appliedCode = resolvedCodeAndScore.code;
-            group.appliedScore = resolvedCodeAndScore.score;
-          }
-          const coderResult = {
-            coderId: coder.user_id,
-            coderName: coder.user?.username || `Coder ${coder.user_id}`,
-            jobId: unit.coding_job_id,
-            jobName: unit.coding_job?.name || '',
-            jobDefinitionId: unit.coding_job?.job_definition_id ?? null,
-            trainingId: unit.coding_job?.training_id ?? null,
-            trainingLabel: unit.coding_job?.training?.label ?? null,
-            code: resolvedCodeAndScore.code,
-            codingIssueOption: unit.coding_issue_option ?? null,
-            score: resolvedCodeAndScore.score,
-            notes: unit.notes,
-            // Resolution comments belong to manager decisions. Keep legacy
-            // unit comments only as an applied-result fallback below.
-            supervisorComment: null,
-            codedAt: unit.created_at
-          };
-
-          const coderResultIndexByCoderId = this.getCoderResultIndexByCoderId(
-            coderResultIndexByResponseId,
-            responseId
-          );
-          const existingResultIndex = coderResultIndexByCoderId.get(coder.user_id);
-          if (existingResultIndex === undefined) {
-            coderResultIndexByCoderId.set(coder.user_id, group.coderResults.length);
-            group.coderResults.push(coderResult);
-          } else if (this.shouldReplaceCoderResult(group.coderResults[existingResultIndex], coderResult)) {
-            group.coderResults[existingResultIndex] = coderResult;
-          }
-        }
-      }
-
-      for (const unit of codingIssueReviewUnits) {
-        const group = responseGroups.get(unit.response_id);
-        if (!group?.isResolved || group.appliedComment || !unit.notes?.trim()) {
-          continue;
-        }
-
-        const resolvedCodeAndScore = await this.resolveManualMissingForReview(
-          workspaceId,
-          unit,
-          manualMissingCache
-        );
-        if (this.isAppliedResolvedResult(group, resolvedCodeAndScore)) {
-          group.appliedComment = unit.notes.trim();
-        }
-      }
-
-      const responseOrder = new Map(
-        paginatedResponseIds.map((responseId, index) => [responseId, index])
-      );
-      const data = Array.from(responseGroups.values())
-        .filter(group => group.coderResults.length > 1)
-        .sort((a, b) => (
-          (responseOrder.get(a.responseId) ?? Number.MAX_SAFE_INTEGER) -
-          (responseOrder.get(b.responseId) ?? Number.MAX_SAFE_INTEGER)
-        ));
-
-      const representativeUnitByResponseId = new Map<number, CodingJobUnit>();
-      finalCodingJobUnits.forEach(unit => {
-        const current = representativeUnitByResponseId.get(unit.response_id);
-        if (responseGroups.has(unit.response_id) && (!current || unit.id < current.id)) {
-          representativeUnitByResponseId.set(unit.response_id, unit);
-        }
-      });
-      const representativeUnits = [...representativeUnitByResponseId.values()];
-      const selectableCodesByUnit = typeof this.codingJobService.getSelectableReviewCodesForUnits === 'function' ?
-        await this.codingJobService.getSelectableReviewCodesForUnits(representativeUnits, workspaceId) :
-        new Map<CodingJobUnit, Array<{ code: number; label: string; score: number | null }>>();
-      await Promise.all(data.map(async group => {
-        const representativeUnit = representativeUnitByResponseId.get(group.responseId);
-        if (representativeUnit) {
-          group.sourceUnitId = representativeUnit.id;
-        }
-        const schemaCodes = representativeUnit ? selectableCodesByUnit.get(representativeUnit) || [] : [];
-        const generalCodes = representativeUnit ?
-          await this.getGeneralReviewCodes(workspaceId, representativeUnit, manualMissingCache) :
-          [];
-        group.availableCodes = [
-          ...schemaCodes.map(code => ({ ...code, source: 'schema' as const })),
-          ...generalCodes
-        ];
-      }));
-      await this.attachManagerDecisions(workspaceId, data);
-
+      const scopedUnits = codingJobUnits.filter(unit => this.includesReviewUnit(unit, scope));
+      const data = await this.assembleReviewRows(workspaceId, scopedUnits, paginatedResponseIds, statusMap);
       this.logger.log(
         `Found ${total} double-coded variables for review in workspace ${workspaceId}, returning page ${page} with ${data.length} items`
       );
@@ -741,6 +355,310 @@ export class DoubleCodingReviewQueryService {
         'Could not get double-coded variables for review. Please check the database connection.'
       );
     }
+  }
+
+  private buildReviewQuery(scope: ReviewScope) {
+    const {
+      workspaceId, filters, exclusions, bundles
+    } = scope;
+    const {
+      jobDefinitionIds, coderTrainingIds, excludeTrainings = false, search, coderId
+    } = filters;
+    const query = this.codingJobUnitRepository
+      .createQueryBuilder('cju')
+      .leftJoin('cju.coding_job', 'cj')
+      .innerJoin(
+        subQuery => subQuery
+          .select('single_cjc.coding_job_id', 'coding_job_id')
+          .addSelect('MIN(single_cjc.user_id)', 'user_id')
+          .from(CodingJobCoder, 'single_cjc')
+          .groupBy('single_cjc.coding_job_id')
+          .having('COUNT(DISTINCT single_cjc.user_id) = 1'),
+        'review_coder',
+        'review_coder.coding_job_id = cj.id'
+      )
+      .leftJoin('cju.response', 'resp')
+      .leftJoin('resp.unit', 'u')
+      .leftJoin('u.booklet', 'b')
+      .leftJoin('b.person', 'p')
+      .select('cju.response_id', 'responseId')
+      .addSelect('COUNT(DISTINCT cju.coding_job_id)', 'jobCount')
+      .addSelect('resp.status_v2', 'responseStatus')
+      .where('cj.workspace_id = :workspaceId', { workspaceId })
+      .groupBy('cju.response_id')
+      .addGroupBy('resp.status_v2')
+      .having('COUNT(DISTINCT review_coder.user_id) > 1'); // Multiple single-coder decisions for this response
+    applyNonCodingIssueReviewJobFilter(
+      query,
+      'cj',
+      'reviewBaseReviewJobType'
+    );
+    applyResolvedExclusionsToQuery(query, exclusions, {
+      unitNameExpression: 'cju.unit_name',
+      bookletNameExpression: 'cju.booklet_name',
+      parameterPrefix: 'doubleCodedReview'
+    });
+    const resultsSql = this.getDedupedReviewResultsSql(bundles.bundleIds, jobDefinitionIds, coderTrainingIds, excludeTrainings);
+    this.applyReviewStatusFilters(query, filters, resultsSql);
+    if (excludeTrainings) query.andWhere('cj.training_id IS NULL');
+    this.applyReviewScope(query, scope, false);
+    if (search && search.trim() !== '') {
+      const searchPattern = `%${search.trim().toLowerCase()}%`;
+      query.andWhere(
+        '(LOWER(u.name) LIKE :searchPattern OR LOWER(resp.variableid) LIKE :searchPattern OR LOWER(p.login) LIKE :searchPattern OR LOWER(p.code) LIKE :searchPattern OR LOWER(p.group) LIKE :searchPattern)',
+        { searchPattern }
+      );
+    }
+
+    if (coderId) {
+      // Filter by responses where the specific coder is involved
+      query.andWhere(subQuery => {
+        const sub = subQuery
+          .subQuery()
+          .select('cju2.response_id')
+          .from(CodingJobUnit, 'cju2')
+          .innerJoin('cju2.coding_job', 'cj2')
+          .innerJoin(CodingJobCoder, 'cjc2', 'cjc2.coding_job_id = cj2.id')
+          .where('cj2.workspace_id = :workspaceId', { workspaceId })
+          .andWhere('cjc2.user_id = :coderId', { coderId })
+          .andWhere(`(
+            SELECT COUNT(DISTINCT cjc2_distinct.user_id)
+            FROM coding_job_coder cjc2_distinct
+            WHERE cjc2_distinct.coding_job_id = cj2.id
+          ) = 1`);
+
+        if (excludeTrainings) {
+          sub.andWhere('cj2.training_id IS NULL');
+        }
+
+        this.applyReviewScope(sub, scope, true);
+        return `cju.response_id IN ${sub.getQuery()}`;
+      });
+    }
+    return query;
+  }
+
+  private applyReviewScope(query: SelectQueryBuilder<CodingJobUnit>, scope: ReviewScope, coderFilter: boolean) {
+    const { jobDefinitionIds, coderTrainingIds } = scope.filters;
+    if (!this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) return;
+
+    const job = coderFilter ? 'cj2' : 'cj';
+    const unit = coderFilter ? 'cju2' : 'cju';
+    const definitions = coderFilter ? 'coderFilterJobDefinitionIds' : 'jobDefinitionIds';
+    const bundles = coderFilter ? 'coderFilterJobDefinitionBundleIds' : 'jobDefinitionBundleIds';
+    const trainings = coderFilter ? 'coderFilterTrainingIds' : 'coderTrainingIds';
+    const clauses: string[] = [];
+    const params: Record<string, number[]> = {};
+    if (jobDefinitionIds?.length) {
+      clauses.push(this.getJobDefinitionScopeClause(job, unit, definitions, bundles, scope.bundles.bundleIds));
+      params[definitions] = jobDefinitionIds;
+      if (scope.bundles.bundleIds.length) params[bundles] = scope.bundles.bundleIds;
+    }
+    if (coderTrainingIds?.length) {
+      clauses.push(`${job}.training_id IN (:...${trainings})`);
+      params[trainings] = coderTrainingIds;
+    }
+    query.andWhere(`(${clauses.join(' OR ')})`, params);
+  }
+
+  private applyReviewStatusFilters(
+    query: SelectQueryBuilder<CodingJobUnit>, filters: DoubleCodedReviewFilters, dedupedReviewResultsSql: string
+  ) {
+    const {
+      agreementFilter, resolvedFilter, onlyConflicts, statusFilter
+    } = filters;
+    if (agreementFilter === 'differ') {
+      // Conflict: at least two coding decisions are available and code or score differs.
+      query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) > 1`);
+      query.andHaving(`(SELECT COUNT(DISTINCT deduped_review_results.signature) FROM (${dedupedReviewResultsSql}) deduped_review_results) > 1`);
+    } else if (agreementFilter === 'match') {
+      // Match: no differing non-null coding decisions.
+      query.andHaving(`(SELECT COUNT(DISTINCT deduped_review_results.signature) FROM (${dedupedReviewResultsSql}) deduped_review_results) <= 1`);
+    } else if (onlyConflicts) {
+      // Legacy behavior for older clients that still use onlyConflicts.
+      query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) > 1`);
+      query.andHaving(`(SELECT COUNT(DISTINCT deduped_review_results.signature) FROM (${dedupedReviewResultsSql}) deduped_review_results) > 1`);
+    }
+
+    // Applied Status Filter Logic
+    const completeStatus = statusStringToNumber('CODING_COMPLETE');
+    if (resolvedFilter === 'resolved') {
+      query.andWhere('resp.status_v2 = :completeStatus', { completeStatus });
+    } else if (resolvedFilter === 'unresolved') {
+      query.andWhere('(resp.status_v2 IS NULL OR resp.status_v2 != :completeStatus)', { completeStatus });
+    } else if (onlyConflicts && !agreementFilter && !resolvedFilter) {
+      // Legacy behavior: older onlyConflicts clients hide resolved items by default.
+      query.andWhere('(resp.status_v2 IS NULL OR resp.status_v2 != :completeStatus)', { completeStatus });
+    }
+    if (statusFilter === 'done') {
+      query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) = (SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results)`);
+    } else if (statusFilter === 'pending') {
+      query.andHaving(`(SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results WHERE deduped_review_results.code IS NOT NULL) < (SELECT COUNT(*) FROM (${dedupedReviewResultsSql}) deduped_review_results)`);
+    }
+  }
+
+  private includesReviewUnit(unit: CodingJobUnit, scope: ReviewScope): boolean {
+    const { workspaceId, exclusions, bundles: scopedJobDefinitionBundleScope } = scope;
+    const { excludeTrainings, jobDefinitionIds, coderTrainingIds } = scope.filters;
+    // Ignore orphaned coding_job_unit rows from deleted jobs.
+    if (!unit.coding_job) {
+      return false;
+    }
+
+    // Keep result assembly aligned with the workspace-scoped base query.
+    if (unit.coding_job.workspace_id !== workspaceId) {
+      return false;
+    }
+
+    if (this.getDistinctCodingJobCoders(unit.coding_job.codingJobCoders || []).length !== 1) {
+      return false;
+    }
+
+    if (excludeTrainings && unit.coding_job.training_id) {
+      return false;
+    }
+
+    const codingJobBundleIds = new Set(
+      (unit.coding_job.codingJobVariableBundles || [])
+        .map(bundle => Number(bundle.variable_bundle_id))
+        .filter(bundleId => Number.isFinite(bundleId))
+    );
+    if (unit.variable_bundle_id !== null && unit.variable_bundle_id !== undefined) {
+      codingJobBundleIds.add(unit.variable_bundle_id);
+    }
+    if (!this.isIncludedByScope(
+      unit.coding_job.job_definition_id,
+      unit.coding_job.training_id,
+      jobDefinitionIds,
+      coderTrainingIds,
+      Array.from(codingJobBundleIds),
+      scopedJobDefinitionBundleScope,
+      unit.unit_name,
+      unit.variable_id
+    )) {
+      return false;
+    }
+
+    if (isExcludedByResolvedExclusions(exclusions, unit.booklet_name, unit.unit_name)) {
+      return false;
+    }
+
+    return true;
+  }
+
+  private async assembleReviewRows(
+    workspaceId: number, scopedCodingJobUnits: CodingJobUnit[], paginatedResponseIds: number[], statusMap: Map<number, number>
+  ) {
+    const finalCodingJobUnits = scopedCodingJobUnits.filter(unit => (
+      !isCodingIssueReviewJobType(unit.coding_job?.job_type)
+    ));
+    const codingIssueReviewUnits = scopedCodingJobUnits.filter(unit => (
+      isCodingIssueReviewJobType(unit.coding_job?.job_type)
+    ));
+
+    const manualMissingCache = new Map<string, Promise<ResolvedMissingValue>>();
+    const responseGroups = await this.groupCoderResults(workspaceId, finalCodingJobUnits, statusMap, manualMissingCache);
+    for (const unit of codingIssueReviewUnits) {
+      const group = responseGroups.get(unit.response_id);
+      if (!group?.isResolved || group.appliedComment || !unit.notes?.trim()) {
+        continue;
+      }
+
+      const resolvedCodeAndScore = await this.resolveManualMissingForReview(
+        workspaceId,
+        unit,
+        manualMissingCache
+      );
+      if (this.isAppliedResolvedResult(group, resolvedCodeAndScore)) {
+        group.appliedComment = unit.notes.trim();
+      }
+    }
+
+    const responseOrder = new Map(
+      paginatedResponseIds.map((responseId, index) => [responseId, index])
+    );
+    const data = Array.from(responseGroups.values())
+      .filter(group => group.coderResults.length > 1)
+      .sort((a, b) => (
+        (responseOrder.get(a.responseId) ?? Number.MAX_SAFE_INTEGER) -
+        (responseOrder.get(b.responseId) ?? Number.MAX_SAFE_INTEGER)
+      ));
+
+    const representativeUnitByResponseId = new Map<number, CodingJobUnit>();
+    finalCodingJobUnits.forEach(unit => {
+      const current = representativeUnitByResponseId.get(unit.response_id);
+      if (responseGroups.has(unit.response_id) && (!current || unit.id < current.id)) {
+        representativeUnitByResponseId.set(unit.response_id, unit);
+      }
+    });
+    const representativeUnits = [...representativeUnitByResponseId.values()];
+    const selectableCodesByUnit = typeof this.codingJobService.getSelectableReviewCodesForUnits === 'function' ?
+      await this.codingJobService.getSelectableReviewCodesForUnits(representativeUnits, workspaceId) :
+      new Map<CodingJobUnit, Array<{ code: number; label: string; score: number | null }>>();
+    await Promise.all(data.map(async group => {
+      const representativeUnit = representativeUnitByResponseId.get(group.responseId);
+      if (representativeUnit) {
+        group.sourceUnitId = representativeUnit.id;
+      }
+      const schemaCodes = representativeUnit ? selectableCodesByUnit.get(representativeUnit) || [] : [];
+      const generalCodes = representativeUnit ?
+        await this.getGeneralReviewCodes(workspaceId, representativeUnit, manualMissingCache) :
+        [];
+      group.availableCodes = [
+        ...schemaCodes.map(code => ({ ...code, source: 'schema' as const })),
+        ...generalCodes
+      ];
+    }));
+    await this.attachManagerDecisions(workspaceId, data);
+    return data;
+  }
+
+  private async groupCoderResults(
+    workspaceId: number, finalCodingJobUnits: CodingJobUnit[], statusMap: Map<number, number>,
+    manualMissingCache: Map<string, Promise<ResolvedMissingValue>>
+  ) {
+    const responseGroups = new Map<number, ReviewGroup>();
+    const completeStatus = statusStringToNumber('CODING_COMPLETE');
+    const coderResultIndexByResponseId = new Map<number, Map<number, number>>();
+    for (const unit of finalCodingJobUnits) {
+      const responseId = unit.response_id;
+
+      if (!responseGroups.has(responseId)) {
+        const resolved = statusMap.get(responseId) === completeStatus;
+        responseGroups.set(responseId, newReviewGroup(unit, resolved, this.getAppliedReviewResult(resolved, unit.response)));
+      }
+
+      const group = responseGroups.get(responseId)!;
+      if (group.isResolved && unit.supervisor_comment && !group.appliedComment) {
+        group.appliedComment = unit.supervisor_comment;
+      }
+
+      const coder = this.getDistinctCodingJobCoders(unit.coding_job?.codingJobCoders || [])[0];
+      if (coder) {
+        const resolvedCodeAndScore = await this.resolveManualMissingForReview(
+          workspaceId,
+          unit,
+          manualMissingCache
+        );
+        if (group.isResolved && this.isAppliedRawResult(group, unit)) {
+          group.appliedCode = resolvedCodeAndScore.code;
+          group.appliedScore = resolvedCodeAndScore.score;
+        }
+        const coderResult = reviewCoderResult(unit, coder, resolvedCodeAndScore);
+        const coderResultIndexByCoderId = this.getCoderResultIndexByCoderId(
+          coderResultIndexByResponseId,
+          responseId
+        );
+        const existingResultIndex = coderResultIndexByCoderId.get(coder.user_id);
+        if (existingResultIndex === undefined) {
+          coderResultIndexByCoderId.set(coder.user_id, group.coderResults.length);
+          group.coderResults.push(coderResult);
+        } else if (this.shouldReplaceCoderResult(group.coderResults[existingResultIndex], coderResult)) {
+          group.coderResults[existingResultIndex] = coderResult;
+        }
+      }
+    }
+    return responseGroups;
   }
 
   private async attachManagerDecisions(

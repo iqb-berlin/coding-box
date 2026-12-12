@@ -24,6 +24,7 @@ import { CommonModule } from '@angular/common';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../../api-dto/coding/manual-missing';
 import { CodingResult, createCodingResultFilter, createCodingResultSorter } from './coding-job-result-table';
 import { injectUiTranslator } from '../../../../shared/utils/ui-translator';
 import { FileService } from '../../../../shared/services/file/file.service';
@@ -139,10 +140,6 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   private destroy$ = new Subject<void>();
   private hasAppliedResults = false;
   private readonly defaultMissingProfileLabel = 'IQB-Standard';
-  private readonly manualMissingIdsByIssueOptionId = new Map<number, string>([
-    [-3, 'mir'],
-    [-4, 'mci']
-  ]);
 
   protected readonly pageSize = 50;
   protected readonly pageSizeOptions = [25, 50, 100];
@@ -325,7 +322,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
       }
     });
 
-    this.manualMissingIdsByIssueOptionId.forEach((missingId, issueOptionId) => {
+    manualMissingIdsByIssueOptionId.forEach((missingId, issueOptionId) => {
       const missing = missings.find(entry => entry.id === missingId);
       const resolved = this.toResolvedMissingPreview(missing);
       if (resolved) {
@@ -759,7 +756,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   }
 
   private isManualMissingIssueOption(code: number | null): boolean {
-    return code !== null && this.manualMissingIdsByIssueOptionId.has(code);
+    return code !== null && manualMissingIdsByIssueOptionId.has(code);
   }
 
   private getReviewIssueOption(progress?: CodingProgressEntry): number | null {

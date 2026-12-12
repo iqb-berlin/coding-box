@@ -11,12 +11,13 @@ import {
 import {
   startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
 } from './workspace-result-job-start';
-import { VariableAnalysisOptions } from '../../../../../api-dto/coding/variable-analysis-options';
 import { cancelPendingCodingJob } from './cancel-pending-coding-job';
 import { ContentPoolJobData, ContentPoolJobResult, validateContentPoolJobData } from '../admin/content-pool/content-pool-job';
 import { findActiveJob, withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
 import { DataExportQueueService } from './data-export-queue.service';
-import { enqueueVariableAnalysis } from './variable-analysis-queue';
+import {
+  enqueueVariableAnalysis, listVariableAnalysisJobs, stopVariableAnalysis, VariableAnalysisJobData
+} from './variable-analysis-queue';
 import { addCodingResetPreviewJob, ResetCodingPreviewJobData, ResetCodingVersionJobData } from './coding-reset-preview-queue.util';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
 import {
@@ -102,13 +103,7 @@ export interface CodingAnalysisJobData {
   runId?: string;
 }
 
-export interface VariableAnalysisJobData extends VariableAnalysisOptions {
-  skipRetries?: boolean;
-  workspaceId: number;
-  unitId?: number;
-  variableId?: string;
-  cacheKey?: string;
-}
+export type { VariableAnalysisJobData } from './variable-analysis-queue';
 
 export type VariableAnalysisJobResult = VariableAnalysisResultCacheManifest &
   { cacheKey: string; resultVersion: number };
@@ -570,15 +565,7 @@ export class JobQueueService {
     this.logger.log(
       `Fetching all variable analysis jobs for workspace ${workspaceId}`
     );
-    const jobs = await this.variableAnalysisQueue.getJobs([
-      'completed',
-      'failed',
-      'active',
-      'waiting',
-      'prioritized',
-      'delayed'
-    ]);
-    return jobs.filter(job => jobMatchesWorkspace(job, workspaceId));
+    return listVariableAnalysisJobs(this.variableAnalysisQueue, workspaceId);
   }
 
   async deleteVariableAnalysisJob(jobId: string, workspaceId: number): Promise<boolean> {
@@ -608,14 +595,7 @@ export class JobQueueService {
 
     for (const job of jobs) {
       try {
-        const state = await job.getState();
-        if (state === 'active') {
-          await job.updateData({ ...job.data, skipRetries: true });
-          // Locked active jobs can finish, but a later failure must not retry them.
-          await job.remove().catch(() => { });
-        } else {
-          await job.remove();
-        }
+        await stopVariableAnalysis(job, true);
       } catch (error) {
         this.logger.warn(
           `Failed to remove variable analysis job ${job.id}: ${getErrorMessage(error)}`
@@ -625,32 +605,15 @@ export class JobQueueService {
   }
 
   async cancelVariableAnalysisJob(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.getWorkspaceJob(workspaceId, 'variable-analysis', jobId);
+    const job = await this.getWorkspaceJob<VariableAnalysisJobData>(workspaceId, 'variable-analysis', jobId);
     if (!job) {
       this.logger.warn(`Variable analysis job with ID ${jobId} not found`);
       return false;
     }
 
     try {
-      const state = await job.getState();
-
-      if (state === 'waiting' || state === 'prioritized' || state === 'delayed') {
-        await job.remove();
-        this.logger.log(
-          `Variable analysis job ${jobId} has been cancelled and removed from queue`
-        );
-        return true;
-      }
-
-      if (state === 'active') {
-        await job.updateData({ ...job.data, skipRetries: true });
-        this.logger.log(
-          `Variable analysis job ${jobId} is active, further retries disabled`
-        );
-        return true;
-      }
-
-      return true; // Already finished or failed
+      await stopVariableAnalysis(job, false);
+      return true;
     } catch (error) {
       this.logger.error(
         `Error cancelling variable analysis job: ${getErrorMessage(error)}`,
