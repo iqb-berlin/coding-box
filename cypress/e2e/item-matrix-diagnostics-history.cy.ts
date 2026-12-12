@@ -23,7 +23,14 @@ describe('saved item matrix diagnoses', () => {
     cy.get('[data-cy="toggle-saved-diagnostics"]').click();
     cy.wait('@archives');
     cy.get('coding-box-item-matrix-diagnostics-history tbody').should('contain.text', 'Score');
-    cy.get('[data-cy="download-saved-diagnostics"]').scrollIntoView().should('be.visible');
+    const download = '[data-cy="download-saved-diagnostics"]';
+    // The response can arrive while the panel still clips the bottom of the table.
+    cy.get(download).should(button => {
+      const panel = button.closest('mat-expansion-panel')[0];
+      expect(button[0].getBoundingClientRect().bottom).to.be.at.most(panel.getBoundingClientRect().bottom);
+    });
+    cy.get(download).scrollIntoView();
+    cy.get(download).should('be.visible');
     cy.get('coding-box-item-matrix-diagnostics-history table').should(table => {
       expect(table[0].getBoundingClientRect().right).to.be.at.most(390);
     });
