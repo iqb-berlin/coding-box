@@ -3,6 +3,7 @@ import { HttpClient, HttpHeaders, HttpParams } from '@angular/common/http';
 import {
   Observable, catchError, defer, forkJoin, map, of, shareReplay, switchMap, throwError, timeout
 } from 'rxjs';
+import { AuthRequestCancelledError } from '../../core/interceptors/auth-request-cancelled.error';
 import { AuthService } from '../../core/services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
 import { FilesDto } from '../../../../../../api-dto/files/files.dto';
@@ -219,10 +220,8 @@ export class ReplayBackendService {
     }
 
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/replay-assets/${encodeURIComponent(unitId)}`;
-    const authHeaders = authToken ?
-      { Authorization: `Bearer ${authToken}` } :
-      this.authHeader;
-    const headers = withReplayAttemptHeader(authHeaders, replayAttemptId);
+    const headers = withReplayAttemptHeader(authToken ? { Authorization: `Bearer ${authToken}` } : {}, replayAttemptId);
+    const sessionGeneration = authToken ? undefined : this.authService.getSessionGeneration();
     const identity = {};
     const material$ = this.getReplayAssetPart<ReplayAssetsPayload | ReplayMaterialPayload>(url, headers, 'material');
     const request$ = material$.pipe(
@@ -230,6 +229,9 @@ export class ReplayBackendService {
         if (!material) throw new Error('Replay assets response body is empty.');
         // Older backends include the player in the material response.
         if ('player' in material) return of({ assets: material, expiresAt });
+        if (!authToken && sessionGeneration !== this.authService.getSessionGeneration()) {
+          throw new AuthRequestCancelledError();
+        }
         const playerUrl = `${this.serverUrl}admin/workspace/${workspaceId}/player/${encodeURIComponent(material.playerName)}`;
         return this.getReplayAssetPart<FilesDto[]>(playerUrl, headers, 'player').pipe(
           map(({ body: player, expiresAt: playerExpiresAt }) => {
@@ -359,10 +361,7 @@ export class ReplayBackendService {
     replayAttemptId?: string
   ): Observable<ReplayResponsePayload> {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/replay-response/${encodeURIComponent(testPerson)}/${encodeURIComponent(unitId)}`;
-    const authHeaders = authToken ?
-      { Authorization: `Bearer ${authToken}` } :
-      this.authHeader;
-    const headers = withReplayAttemptHeader(authHeaders, replayAttemptId);
+    const headers = withReplayAttemptHeader(authToken ? { Authorization: `Bearer ${authToken}` } : {}, replayAttemptId);
     const params = new HttpParams().set('replayPart', 'response');
     return this.http.get<ReplayResponsePayload>(url, { headers, params });
   }

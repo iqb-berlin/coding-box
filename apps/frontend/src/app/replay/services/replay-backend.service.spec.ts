@@ -20,10 +20,12 @@ describe('ReplayBackendService', () => {
     vocs: [{ data: 'vocs data', file_id: 'UNIT-1.VOCS' }]
   };
   const authServiceMock = {
+    getSessionGeneration: jest.fn(),
     getLoggedUser: jest.fn()
   };
 
   beforeEach(() => {
+    authServiceMock.getSessionGeneration.mockReturnValue(0);
     authServiceMock.getLoggedUser.mockReturnValue({ sub: 'internal-user' });
     Object.defineProperty(window, 'localStorage', {
       value: {
@@ -251,7 +253,7 @@ describe('ReplayBackendService', () => {
       }
     });
 
-    it('should fetch assets with the stored auth token when no URL token is supplied', () => {
+    it('delegates session authentication for material and player to the interceptor', () => {
       service.getReplayAssets(1, 'unit-1').subscribe();
 
       const req = httpMock.expectOne(request => {
@@ -262,8 +264,21 @@ describe('ReplayBackendService', () => {
       expect(req.request.urlWithParams).toBe(
         `${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=material`
       );
-      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
-      req.flush({ unitDef: [], player: [], vocs: [] });
+      expect(req.request.headers.has('Authorization')).toBe(false);
+      req.flush({ unitDef: [], playerName: 'P', vocs: [] });
+      const player = httpMock.expectOne(`${mockServerUrl}admin/workspace/1/player/P?replayPart=player`);
+      expect(player.request.headers.has('Authorization')).toBe(false);
+      player.flush([{ data: 'html' }]);
+    });
+
+    it('cancels the player request if the signed-in session changes while loading material', () => {
+      const error = jest.fn();
+      service.getReplayAssets(1, 'unit-1').subscribe({ error });
+      const material = httpMock.expectOne(`${mockServerUrl}admin/workspace/1/replay-assets/unit-1?replayPart=material`);
+      authServiceMock.getSessionGeneration.mockReturnValue(1);
+      material.flush({ unitDef: [], playerName: 'P', vocs: [] });
+      httpMock.expectNone(request => request.url.includes('/player/'));
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ name: 'AuthRequestCancelledError' }));
     });
 
     it('should share an in-flight asset request and preserve the raw payload', () => {
