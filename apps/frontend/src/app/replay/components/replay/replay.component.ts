@@ -12,7 +12,7 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
-  firstValueFrom, of, Subject, Subscription, catchError, debounceTime
+  of, Subject, Subscription, catchError, debounceTime
 } from 'rxjs';
 import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
@@ -392,10 +392,12 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   subscribeRouter(): void {
     this.routerSubscription?.unsubscribe();
-    this.routerSubscription = this.route.params?.subscribe(params => this.loadReplayRoute(params));
+    this.routerSubscription = this.routeSession.observeRoute(this.route).subscribe(({ params, query }) => {
+      this.loadReplayRoute(params, query);
+    });
   }
 
-  private async loadReplayRoute(params: Params): Promise<void> {
+  private async loadReplayRoute(params: Params, query: Params): Promise<void> {
     this.routerRunId += 1;
     const runId = this.routerRunId;
     const attempt = this.beginReplayAttempt(performance.now());
@@ -403,8 +405,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.invalidateUnitPayloadRequests();
     this.anchorHighlight.cancel();
     try {
-      const query = await firstValueFrom(this.route.queryParams);
-      if (!this.isCurrentRouterRun(runId)) return;
       this.authToken = query.auth;
       this.resetUnitData(this.routeSession.prepare(query, this.authToken, attempt));
       await this.authenticateReplayRoute(query, runId);

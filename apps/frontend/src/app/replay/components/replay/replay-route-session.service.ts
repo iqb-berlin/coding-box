@@ -1,5 +1,8 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { Params } from '@angular/router';
+import { ActivatedRoute, Params } from '@angular/router';
+import {
+  asapScheduler, debounceTime, distinctUntilChanged, map, Observable, switchMap
+} from 'rxjs';
 import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { ReplayCodingService } from '../../services/replay-coding.service';
 import { ReplaySessionLoadError, ReplaySessionLoadRequest, ReplaySessionLoaderService } from '../../services/replay-session-loader.service';
@@ -15,6 +18,19 @@ export class ReplayRouteSessionService {
   private loadedUnitsKey: string | null = null;
   private progressJobKey: string | null = null;
   private activeJobKey: string | null = null;
+
+  observeRoute(route: ActivatedRoute): Observable<{ params: Params; query: Params }> {
+    return route.params.pipe(
+      switchMap(params => route.queryParams.pipe(
+        distinctUntilChanged((previous, current) => (
+          previous.auth === current.auth && previous.workspaceId === current.workspaceId
+        )),
+        map(query => ({ params, query }))
+      )),
+      // Angular emits query changes before path changes during the same navigation.
+      debounceTime(0, asapScheduler)
+    );
+  }
 
   prepare(params: Params, authToken: string, attempt: ReplayAttemptContext): boolean {
     const request = this.sessionRequest(params, authToken, attempt);
