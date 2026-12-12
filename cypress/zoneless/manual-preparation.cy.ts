@@ -1206,6 +1206,36 @@ describe('Zoneless manual preparation workflows', () => {
     cy.get('mat-snack-bar-container').should('not.exist');
     cy.then(() => { expect(creates).to.equal(1); });
   });
+
+  it('restores a training draft after another browser document expires the shared session', () => {
+    setup();
+    openManual();
+    openTraining();
+    const label = '[formControlName="trainingLabel"]';
+    cy.get('@training').find(label).type('Entwurf zur Kodierschulung');
+    let accessToken: string;
+    cy.window().then(win => {
+      accessToken = win.localStorage.getItem('auth_token')!;
+      const sibling = win.document.createElement('iframe');
+      win.document.body.appendChild(sibling);
+      const storage = sibling.contentWindow!.localStorage;
+      ['auth_token', 'id_token', 'refresh_token'].forEach(key => storage.removeItem(key));
+      sibling.remove();
+    });
+    cy.get('.reauthentication-hint').should('be.visible');
+    cy.get('coding-box-coder-training').should('not.exist');
+    cy.intercept('GET', '**/api/auth/login?*', req => {
+      const redirect = new URL(new URL(req.url).searchParams.get('redirect_uri')!);
+      expect(redirect.hash).to.equal('#/workspace-admin/5/coding/manual');
+      redirect.searchParams.set('auth_code', 'training-recovery');
+      req.redirect(redirect.href);
+    });
+    cy.intercept('POST', '**/api/auth/exchange', req => {
+      req.reply({ access_token: accessToken, refresh_token: accessToken });
+    });
+    cy.get('.login-button').click();
+    cy.get('coding-box-coder-training').find(label).should('have.value', 'Entwurf zur Kodierschulung');
+  });
 });
 
 export {};

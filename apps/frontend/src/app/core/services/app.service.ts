@@ -234,17 +234,19 @@ export class AppService {
 
   loadAuthenticatedUser(identity: string): Observable<boolean> {
     this.invalidatePendingAuthDataRefreshes();
+    const generation = this.authDataSessionGeneration;
     this.setAuthBootstrapStatus('backend-login-running');
     this.sessionRecoveryService.setOwnerId(identity);
 
     return this.getAuthDataWithRetry(identity)
       .pipe(
         map(authData => {
+          if (generation !== this.authDataSessionGeneration) return false;
           this.updateAuthData(authData);
           return true;
         }),
         catchError(error => {
-          this.markAuthDataFailed(error?.status, error?.error?.code);
+          if (generation === this.authDataSessionGeneration) this.markAuthDataFailed(error?.status, error?.error?.code);
           return of(false);
         }),
         map(success => {
@@ -570,15 +572,18 @@ export class AppService {
     clearReAuthentication?: boolean;
     clearReturnUrl?: boolean;
     clearRecoveryDrafts?: boolean;
+    preserveStoredTokens?: boolean;
   } = {}): void {
     this.authDataFailureStatusState.set(null);
     this.authDataFailureCodeState.set(null);
     this.clearLoginFailure();
     this.authProviderFailureState.set(null);
     this.invalidatePendingAuthDataRefreshes();
-    localStorage.removeItem('auth_token');
-    localStorage.removeItem('id_token');
-    localStorage.removeItem('refresh_token');
+    if (!options.preserveStoredTokens) {
+      localStorage.removeItem('auth_token');
+      localStorage.removeItem('id_token');
+      localStorage.removeItem('refresh_token');
+    }
     this.user = undefined;
     this.session.clear();
     if (options.clearRecoveryDrafts ?? true) {

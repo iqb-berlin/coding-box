@@ -26,6 +26,7 @@ describe('OidcAuthService', () => {
       httpService as unknown as HttpService,
       {
         get: jest.fn((key: string) => ({
+          OIDC_AUTHORIZATION_ENDPOINT: 'https://issuer.example.test/auth',
           OIDC_ISSUER: 'https://issuer.example.test/realms/coding-box',
           OIDC_TOKEN_ENDPOINT: 'https://issuer.example.test/token',
           OIDC_USERINFO_ENDPOINT: 'https://issuer.example.test/userinfo',
@@ -35,6 +36,13 @@ describe('OidcAuthService', () => {
       } as unknown as ConfigService,
       cacheService as unknown as CacheService
     );
+  });
+
+  it('requests a profile update through the existing browser-bound login flow', () => {
+    const url = new URL(service.getAuthorizationUrl('state', 'https://app.example.test/callback', 'challenge', 'UPDATE_PROFILE'));
+    expect(url.searchParams.get('kc_action')).toBe('UPDATE_PROFILE');
+    expect(url.searchParams.get('code_challenge')).toBe('challenge');
+    expect(url.searchParams.get('state')).toBe('state');
   });
 
   it('uses the configured issuer for OIDC user identities', () => {

@@ -453,7 +453,7 @@
     "logout": "Abmelden",
     "confirm-logout": "Möchten Sie sich abmelden?",
     "user-name": "Anmeldename",
-    "editMyData": "Nutzerdaten verwalten",
+    "editMyData": "Mein Konto",
     "edit-my-data-title": "Meine Daten ändern",
     "login": "Anmelden",
     "lastName": "Nachname",
@@ -4305,6 +4305,34 @@
       "anchor-reset": "Replay-Anchor zurückgesetzt",
       "anchor-reset-failed": "Replay-Anchor konnte nicht zurückgesetzt werden",
       "schema-loading": "Kodierungsschema wird geladen..."
+    },
+    "my-account": {
+      "edit-profile": "Profildaten ändern",
+      "result": {
+        "update-profile": "Profildaten geändert.",
+        "update-password": "Passwort geändert.",
+        "configure-totp": "Zwei-Faktor-Anmeldung eingerichtet.",
+        "credential-removed": "Authenticator entfernt.",
+        "cancelled": "Änderung abgebrochen."
+      },
+      "security": "Sicherheit",
+      "configure-otp": "Zwei-Faktor-Anmeldung einrichten",
+      "manage-devices": "Geräte und Sitzungen verwalten",
+      "refresh": "Geräte und Sitzungen aktualisieren",
+      "loading": "Geräte und Sitzungen werden abgefragt …",
+      "load-error": "Die Kontoverwaltung ist gerade nicht erreichbar oder für dieses Konto nicht freigegeben.",
+      "fallback": "Kontoverwaltung bei Keycloak öffnen (neuer Tab)",
+      "authenticators": "Eingerichtete Authenticator-Geräte",
+      "unnamed-authenticator": "Authenticator ohne Gerätenamen",
+      "remove-device": "Gerät entfernen",
+      "no-authenticators": "Kein Authenticator eingerichtet.",
+      "active-sessions": "Aktive Sitzungen",
+      "last-access": "Letzter Zugriff",
+      "current-session": "Diese Sitzung",
+      "end-session": "Sitzung abmelden",
+      "confirm-session": "Dieses Gerät jetzt abmelden?",
+      "confirm-end": "Jetzt abmelden",
+      "no-sessions": "Keine aktive Sitzung gefunden."
     },
     "user-menu": {
       "signed-in-as": "Angemeldet als {{login}}",

@@ -9,12 +9,17 @@ import {
   tap
 } from 'rxjs';
 import { jwtDecode } from 'jwt-decode';
+import type { AccountSecurity } from '../../../../../../api-dto/account-security';
+import type { AccountAction } from '../../../../../../api-dto/account-action';
 import { AppService } from './app.service';
 import { AuthExchangeResponse, DecodedToken, UserProfile } from './auth.models';
-import { suppressGlobalAndAuthRedirectHttpErrorContext } from '../interceptors/http-error-context';
+import { suppressGlobalAndAuthRedirectHttpErrorContext, suppressGlobalAndForbiddenHttpErrorContext } from '../interceptors/http-error-context';
+import { AuthRequestCancelledError } from '../interceptors/auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from '../interceptors/auth-refresh-unavailable.error';
 import { SessionRecoveryService } from './session-recovery.service';
 import { AuthSessionState } from './auth-session-state.service';
+
+export const EXPLICIT_LOGOUT_KEY = 'coding-box-explicit-logout';
 
 @Injectable({
   providedIn: 'root'
@@ -35,6 +40,8 @@ export class AuthService {
   private readonly refreshTokenKey = 'refresh_token';
   private readonly loginVerifierKey = 'oidc_login_verifier';
   private sessionGeneration = 0;
+  private validatingToken?: string;
+  private switchingIdentity = false;
   private refreshInFlight?: {
     generation: number;
     refreshToken: string;
@@ -42,6 +49,7 @@ export class AuthService {
   };
 
   constructor() {
+    if (this.consumeExternalLogout()) this.appService.clearAuthState({ preserveStoredTokens: true });
     this.checkTokenValidity();
     this.session.setCredentialsAvailable(this.hasStoredSession());
   }
@@ -64,15 +72,11 @@ export class AuthService {
 
   async getValidToken(minValidity = 30): Promise<string | undefined> {
     const token = this.getToken();
-    if (!token) {
-      return this.refreshAccessToken();
-    }
-
-    if (this.isTokenValid(token, Math.max(0, minValidity))) {
-      return token;
-    }
-
-    return this.refreshAccessToken();
+    this.checkTokenOwner(token);
+    if (token && this.isTokenValid(token, Math.max(0, minValidity))) return token;
+    const refreshed = await this.refreshAccessToken();
+    this.checkTokenOwner(refreshed);
+    return refreshed;
   }
 
   getIdToken(): string | null {
@@ -110,7 +114,7 @@ export class AuthService {
     return Promise.reject(new Error('No valid token found'));
   }
 
-  async login(returnUrl?: string): Promise<void> {
+  async login(returnUrl?: string, accountAction?: AccountAction): Promise<void> {
     this.appService.clearLoginFailure();
     const redirectUri = this.appService.createLoginRedirectUri(returnUrl || this.appService.reAuthenticationReturnUrl);
     const browserVerifier = this.encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
@@ -125,6 +129,7 @@ export class AuthService {
       redirect_uri: redirectUri,
       browser_challenge: browserChallenge
     });
+    if (accountAction) params.set('account_action', accountAction);
     this.document.location.href = `${this.appService.serverUrl}auth/login?${params.toString()}`;
   }
 
@@ -152,6 +157,9 @@ export class AuthService {
     this.invalidatePendingRefresh();
     this.appService.markExplicitLogoutInProgress();
     this.appService.clearAuthState({ clearReAuthentication: true });
+    const logoutId = this.encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+    sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, logoutId);
+    localStorage.setItem(EXPLICIT_LOGOUT_KEY, logoutId);
     this.session.clear();
 
     if (refreshToken) {
@@ -168,9 +176,123 @@ export class AuthService {
     }
   }
 
-  redirectToProfile(): void {
-    const redirectUri = encodeURIComponent(this.document.location.origin);
-    this.document.location.href = `${this.appService.serverUrl}auth/profile?redirect_uri=${redirectUri}`;
+  loadAccountSecurity(): Observable<AccountSecurity> {
+    return this.http.get<AccountSecurity>(`${this.appService.serverUrl}auth/account-security`, {
+      context: suppressGlobalAndForbiddenHttpErrorContext()
+    });
+  }
+
+  endAccountSession(id: string): Observable<void> {
+    return this.http.delete<void>(`${this.appService.serverUrl}auth/account-security/sessions/${encodeURIComponent(id)}`, {
+      context: suppressGlobalAndForbiddenHttpErrorContext()
+    });
+  }
+
+  get accountConsoleUrl(): string {
+    const redirectUri = this.appService.createLoginRedirectUri(this.router.url);
+    return `${this.appService.serverUrl}auth/profile?redirect_uri=${encodeURIComponent(redirectUri)}`;
+  }
+
+  startAccountAction(action: AccountAction): Promise<void> {
+    return this.login(this.router.url, action);
+  }
+
+  private consumeExternalLogout(): boolean {
+    const logoutId = localStorage.getItem(EXPLICIT_LOGOUT_KEY);
+    if (!logoutId || logoutId === sessionStorage.getItem(EXPLICIT_LOGOUT_KEY)) return false;
+    sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, logoutId);
+    return true;
+  }
+
+  handleRemovedCredentials(): void {
+    if (this.consumeExternalLogout()) {
+      if (this.getToken() || this.getRefreshToken()) {
+        // Another login already completed while this tab was suspended.
+        this.restartWithStoredCredentials();
+        return;
+      }
+      this.invalidatePendingRefresh();
+      this.appService.clearAuthState({ preserveStoredTokens: true });
+    } else if (this.session.isLoggedIn() && !this.getToken() && !this.getRefreshToken()) {
+      this.invalidatePendingRefresh();
+      this.appService.requireReAuthentication(this.router.url);
+    } else {
+      return;
+    }
+    this.router.navigateByUrl('/home', { replaceUrl: true });
+  }
+
+  private restartWithStoredCredentials(recoveryRoute?: string): void {
+    if (this.switchingIdentity) return;
+    this.switchingIdentity = true;
+    this.invalidatePendingRefresh();
+    if (!recoveryRoute) this.appService.clearAuthState({ preserveStoredTokens: true });
+    // Recreate workspace-scoped services and run route guards with the current account.
+    this.document.defaultView?.history.replaceState(null, '', `${this.document.location.pathname}#${recoveryRoute ?? '/home'}`);
+    this.document.location.reload();
+  }
+
+  private checkTokenOwner(token?: string | null): void {
+    const accepted = this.session.loggedUser()?.sub;
+    if (accepted && token && token === this.getToken()) {
+      const current = this.getLoggedUser()?.sub;
+      if (current && current !== accepted) this.restartWithStoredCredentials();
+    }
+    if (this.switchingIdentity) throw new AuthRequestCancelledError();
+  }
+
+  async checkReturningSession(): Promise<void> {
+    this.handleRemovedCredentials();
+    if (this.switchingIdentity) return;
+    if (!this.session.isLoggedIn()) {
+      // The logout event may already have reached this tab before the next login.
+      const status = this.appService.authBootstrapStatus;
+      if ((status === 'ready' || status === 'session-expired') && this.getToken()) {
+        const recover = this.appService.needsReAuthentication && this.sessionRecovery.belongsTo(this.getLoggedUser()?.sub);
+        this.restartWithStoredCredentials(recover ? (this.appService.reAuthenticationReturnUrl || '/home') : undefined);
+      }
+      return;
+    }
+    const generation = this.sessionGeneration;
+    try {
+      const token = await this.getValidToken(0);
+      if (token && generation === this.sessionGeneration && token === this.getToken()) {
+        await this.validateReturningToken(token, generation);
+      }
+      if (this.appService.needsReAuthentication) await this.router.navigateByUrl('/home', { replaceUrl: true });
+    } catch (error) {
+      if (!(error instanceof AuthRefreshUnavailableError || error instanceof AuthRequestCancelledError)) throw error;
+    }
+  }
+
+  private async validateReturningToken(token: string, generation: number): Promise<void> {
+    if (this.validatingToken === token) return;
+    this.validatingToken = token;
+    const isCurrent = () => token === this.getToken() && generation === this.sessionGeneration && this.session.isLoggedIn();
+    try {
+      const info = await firstValueFrom(this.http.post<DecodedToken>(`${this.appService.serverUrl}auth/validate`, { access_token: token }, {
+        context: suppressGlobalAndAuthRedirectHttpErrorContext()
+      }));
+      if (!isCurrent() || !info.sub) return;
+      const accepted = this.session.loggedUser();
+      if (info.sub !== accepted?.sub) {
+        this.restartWithStoredCredentials();
+        return;
+      }
+      this.session.establish({
+        ...accepted,
+        preferred_username: info.preferred_username ?? accepted.preferred_username,
+        given_name: info.given_name,
+        family_name: info.family_name,
+        email: info.email
+      });
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 401 && isCurrent()) {
+        this.checkTokenOwner(await this.refreshAccessToken());
+      }
+    } finally {
+      if (this.validatingToken === token) this.validatingToken = undefined;
+    }
   }
 
   getRoles(): string[] {

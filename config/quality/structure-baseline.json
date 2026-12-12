@@ -179,8 +179,7 @@
       "file": {},
       "functions": {
         "class AuthController#1/method callback#1": {
-          "complexity": 33,
-          "max-lines-per-function": 105
+          "complexity": 25
         }
       }
     },

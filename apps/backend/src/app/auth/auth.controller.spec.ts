@@ -152,6 +152,43 @@ describe('AuthController', () => {
     expect(json).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['success', undefined, 'success'],
+    ['cancelled', 'UPDATE_PASSWORD', 'cancelled'],
+    ['success', 'CONFIGURE_TOTP', undefined],
+    ['unexpected', undefined, undefined],
+    [undefined, undefined, undefined]
+  ])('binds callback status %s and action %s to the initiating password change', async (statusValue, action, expected) => {
+    await controller.login(response, '/workspace/1', browserChallenge, undefined, 'UPDATE_PASSWORD');
+    expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(expect.any(String), 'code-verifier', browserChallenge, 'UPDATE_PASSWORD');
+    oidcAuthService.consumePkceVerifier?.mockResolvedValue({ codeVerifier: 'code-verifier', browserChallenge, accountAction: 'UPDATE_PASSWORD' });
+    await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, statusValue, action);
+    const exchange = oidcAuthService.storeTokenExchange?.mock.calls[0][0];
+    expect(exchange?.accountActionResult).toEqual(expected ? { action: 'UPDATE_PASSWORD', status: expected } : undefined);
+  });
+
+  it('binds a credential removal to the identifier stored with the browser challenge', async () => {
+    const action = 'delete_credential:12af3456-a123-0123-4123-123456789abc';
+    await controller.login(response, '/workspace/1', browserChallenge, undefined, action);
+    expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(expect.any(String), 'code-verifier', browserChallenge, action);
+    oidcAuthService.consumePkceVerifier?.mockResolvedValue({ codeVerifier: 'code-verifier', browserChallenge, accountAction: action });
+    await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, 'success', 'delete_credential');
+    expect(oidcAuthService.storeTokenExchange?.mock.calls[0][0].accountActionResult).toEqual({ action, status: 'success' });
+  });
+
+  it.each(['delete_credential:', 'delete_credential:../password', 'delete_credential:1&next=update'])(
+    'rejects malformed credential actions (%s)', async action => {
+      await controller.login(response, '/workspace/1', browserChallenge, undefined, action as never);
+      expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+      expect(oidcAuthService.storePkceVerifier).not.toHaveBeenCalled();
+    }
+  );
+
+  it('omits action feedback on a regular login even if a callback includes a status', async () => {
+    await controller.callback('auth-code', encodedState('/workspace/1'), response, undefined, 'success', 'UPDATE_PASSWORD');
+    expect(oidcAuthService.storeTokenExchange?.mock.calls[0][0].accountActionResult).toBeUndefined();
+  });
+
   it('allows the local frontend origin as a login redirect in development', async () => {
     process.env.NODE_ENV = 'development';
     process.env.OAUTH2_REDIRECT_URL = '//localhost:3333/api/auth/callback';
@@ -163,7 +200,8 @@ describe('AuthController', () => {
     expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(
       expect.stringContaining(encodeURIComponent(frontendRedirectUri)),
       'code-verifier',
-      browserChallenge
+      browserChallenge,
+      undefined
     );
 
     await controller.callback('auth-code', encodedState(frontendRedirectUri), response);
@@ -285,14 +323,22 @@ describe('AuthController', () => {
     expect(oidcAuthService.storePkceVerifier).toHaveBeenCalledWith(
       expect.not.stringContaining('evil.example.test'),
       'code-verifier',
-      browserChallenge
+      browserChallenge,
+      undefined
     );
     expect(oidcAuthService.getAuthorizationUrl).toHaveBeenCalledWith(
       expect.not.stringContaining('evil.example.test'),
       'https://app.example.test/api/auth/callback',
-      'code-challenge'
+      'code-challenge',
+      undefined
     );
     expect(redirect).toHaveBeenCalledWith('https://oidc.example.test/auth');
+  });
+
+  it('rejects unknown account actions before starting a login', async () => {
+    await controller.login(response, '/workspace/1', browserChallenge, undefined, 'unknown' as never);
+    expect(status).toHaveBeenCalledWith(HttpStatus.BAD_REQUEST);
+    expect(oidcAuthService.storePkceVerifier).not.toHaveBeenCalled();
   });
 
   it('returns an error when login cannot store the PKCE verifier', async () => {
