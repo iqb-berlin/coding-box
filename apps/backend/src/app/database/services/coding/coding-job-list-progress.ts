@@ -26,25 +26,34 @@ function applyProgressExclusions(query: SelectQueryBuilder<CodingJobUnit>, scope
   const booklet = 'UPPER(cju.booklet_name)';
 
   // UNNEST zips the arrays by position, keeping the bind count independent of the number of exclusions.
+  // NOT EXISTS lets PostgreSQL use an anti join even when the exclusion list exceeds work_mem.
   if (units.length) {
-    query.andWhere(`(job.workspace_id, ${unit}) NOT IN (
-      SELECT * FROM unnest(CAST(:unitWorkspaces AS int[]), CAST(:ignoredUnits AS text[]))
+    query.andWhere(`NOT EXISTS (
+      SELECT 1 FROM unnest(CAST(:unitWorkspaces AS int[]), CAST(:ignoredUnits AS text[]))
+        AS ignored(workspace_id, unit_id)
+      WHERE ignored.workspace_id = job.workspace_id AND ignored.unit_id = ${unit}
     )`, {
       unitWorkspaces: units.map(u => u.workspaceId),
       ignoredUnits: units.map(u => u.unitId)
     });
   }
   if (booklets.length) {
-    query.andWhere(`(job.workspace_id, ${booklet}) NOT IN (
-      SELECT * FROM unnest(CAST(:bookletWorkspaces AS int[]), CAST(:ignoredBooklets AS text[]))
+    query.andWhere(`NOT EXISTS (
+      SELECT 1 FROM unnest(CAST(:bookletWorkspaces AS int[]), CAST(:ignoredBooklets AS text[]))
+        AS ignored(workspace_id, booklet_id)
+      WHERE ignored.workspace_id = job.workspace_id AND ignored.booklet_id = ${booklet}
     )`, {
       bookletWorkspaces: booklets.map(b => b.workspaceId),
       ignoredBooklets: booklets.map(b => b.bookletId)
     });
   }
   if (pairs.length) {
-    query.andWhere(`(job.workspace_id, ${booklet}, ${unit}) NOT IN (
-      SELECT * FROM unnest(CAST(:pairWorkspaces AS int[]), CAST(:pairBooklets AS text[]), CAST(:pairUnits AS text[]))
+    query.andWhere(`NOT EXISTS (
+      SELECT 1 FROM unnest(CAST(:pairWorkspaces AS int[]), CAST(:pairBooklets AS text[]), CAST(:pairUnits AS text[]))
+        AS ignored(workspace_id, booklet_id, unit_id)
+      WHERE ignored.workspace_id = job.workspace_id
+        AND ignored.booklet_id = ${booklet}
+        AND ignored.unit_id = ${unit}
     )`, {
       pairWorkspaces: pairs.map(p => p.workspaceId),
       pairBooklets: pairs.map(p => p.bookletId),

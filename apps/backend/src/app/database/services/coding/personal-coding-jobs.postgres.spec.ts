@@ -150,8 +150,8 @@ describePostgres('Personal coding jobs across workspaces', () => {
     });
   });
 
-  it('keeps 33,000 booklet and unit exclusions in one bounded progress query across pages', async () => {
-    const filler = Array.from({ length: 16498 }, (_, i) => ({ bookletId: 'B', unitId: `U${i}` }));
+  it('checks 45,000 booklet and unit exclusions with one bounded anti join across pages', async () => {
+    const filler = Array.from({ length: 22498 }, (_, i) => ({ bookletId: 'B', unitId: `U${i}` }));
     const rules = new Map(workspaces.slice(0, 2).map((id, i) => [id, {
       globalIgnoredUnits: [],
       ignoredBooklets: [],
@@ -170,7 +170,16 @@ describePostgres('Personal coding jobs across workspaces', () => {
     expect(page.summary).toMatchObject({ codedUnits: 1, totalUnits: 2 });
     const progress = sql.mock.calls.filter(([query]) => query.includes('FROM "coding_job_unit"'));
     expect(progress).toHaveLength(1);
-    expect(progress[0][1]!.length).toBeLessThan(10);
+    const [query, parameters] = progress[0];
+    expect(parameters!.length).toBeLessThan(10);
+
+    // With limited work_mem, NOT IN can rescan all 45,000 exclusions for every job unit.
+    await db.transaction(async manager => {
+      await manager.query("SET LOCAL work_mem = '4MB'");
+      await manager.query('SET LOCAL hash_mem_multiplier = 1');
+      const plan = await manager.query(`EXPLAIN (COSTS OFF) ${query}`, parameters);
+      expect(plan).toContainEqual({ 'QUERY PLAN': expect.stringContaining('Anti Join') });
+    });
   }, 30000);
 
   it('reconciles applied jobs in the selected workspaces before filtering', async () => {

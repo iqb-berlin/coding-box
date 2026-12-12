@@ -1085,6 +1085,10 @@ describe('CodingJobService', () => {
     })));
 
     expect(query.where).toHaveBeenCalledWith(expect.any(String), { jobIds: [30, 50] });
+    expect(query.andWhere).toHaveBeenCalledTimes(3);
+    for (const [condition] of query.andWhere.mock.calls) {
+      expect(condition).toMatch(/NOT EXISTS\s*\(\s*SELECT 1 FROM unnest/i);
+    }
     const params = Object.assign({}, ...query.andWhere.mock.calls.map(([, values]) => values));
     expect(params).toEqual({
       unitWorkspaces: [3, 3],
