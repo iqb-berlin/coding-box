@@ -49,6 +49,7 @@ import {
   CodingJobService,
   CodingReplayService
 } from '../../database/services/coding';
+import type { CodingJob } from '../../database/entities/coding-job.entity';
 import { UsersService } from '../../database/services/users';
 import {
   CodingJobListSortBy,
@@ -216,30 +217,23 @@ export class WsgCodingJobController {
   }
 
   private async prepareCodingJobReplay(
-    workspaceId: number,
-    codingJobId: number,
+    job: CodingJob,
     req: Request,
     onlyOpen: boolean
   ): Promise<{ total: number; firstReplayUrl: string }> {
-    const items = await this.codingJobService.getCodingJobUnits(
-      codingJobId,
-      onlyOpen
-    );
-
-    if (items.length === 0) {
-      return { total: 0, firstReplayUrl: '' };
-    }
+    const { total, first } = await this.codingJobService.getCodingJobStart(job, onlyOpen);
+    if (!first) return { total: 0, firstReplayUrl: '' };
 
     const serverUrl = `${req.protocol}://${req.get('host') ?? ''}`;
     const firstItemWithUrl =
       await this.codingReplayService.generateReplayUrlsForItemsBulk(
-        workspaceId,
-        [items[0]],
+        job.workspace_id,
+        [first],
         serverUrl
       );
 
     return {
-      total: items.length,
+      total,
       firstReplayUrl: firstItemWithUrl[0]?.replayUrl ?? ''
     };
   }
@@ -706,18 +700,15 @@ export class WsgCodingJobController {
     @Req() req: Request
   ): Promise<{ total: number; firstReplayUrl: string }> {
     await this.assertCodingJobCodingAccess(workspaceId, id, req);
-    const job = await this.codingJobService.getCodingJob(id, workspaceId);
-
-    const onlyOpen = job.codingJob.status === 'open';
-    const isFinalizedJob = ['review', 'results_applied'].includes(
-      job.codingJob.status
-    );
+    const job = await this.codingJobService.getCodingJobByIdForWorkspace(id, workspaceId);
+    const onlyOpen = job.status === 'open';
+    const isFinalizedJob = ['review', 'results_applied'].includes(job.status);
 
     if (!isFinalizedJob) {
       await this.codingJobService.startCodingJob(id, workspaceId, this.getRequestUserId(req));
     }
 
-    return this.prepareCodingJobReplay(workspaceId, id, req, onlyOpen);
+    return this.prepareCodingJobReplay(job, req, onlyOpen);
   }
 
   @Post(':id/pause')
@@ -915,7 +906,8 @@ export class WsgCodingJobController {
     @Req() req: Request
   ): Promise<{ total: number; firstReplayUrl: string }> {
     await this.assertCodingJobAccess(workspaceId, id, req);
-    return this.prepareCodingJobReplay(workspaceId, id, req, false);
+    const job = await this.codingJobService.getCodingJobByIdForWorkspace(id, workspaceId);
+    return this.prepareCodingJobReplay(job, req, false);
   }
 
   @Delete(':id')

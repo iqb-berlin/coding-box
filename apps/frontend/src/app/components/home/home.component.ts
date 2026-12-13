@@ -3,7 +3,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
-  catchError, forkJoin, of
+  catchError, of
 } from 'rxjs';
 import {
   ActivatedRoute, NavigationStart, Params, Router
@@ -25,7 +25,7 @@ import {
   AUTH_QUERY_PARAM_SESSION_EXPIRED
 } from '../../core/guards/auth-redirect';
 import {
-  getCurrentUserWorkspaceAccesses,
+  loadCurrentWorkspaceAccess,
   hasOnlyPersonalCodingAccess
 } from '../../shared/utils/workspace-access';
 
@@ -106,28 +106,18 @@ export class HomeComponent implements OnInit {
       if (!this.navigationStarted && !this.isPersonalCodingJobsRedirectChecked &&
         this.authData().userId > 0 &&
         !this.authData().isAdmin) {
-        this.redirectPureCoderToPersonalCodingJobs(this.authData().userId);
+        this.redirectPureCoderToPersonalCodingJobs();
       }
     });
   }
 
-  private redirectPureCoderToPersonalCodingJobs(userId: number): void {
+  private redirectPureCoderToPersonalCodingJobs(): void {
     this.isPersonalCodingJobsRedirectChecked = true;
-
-    if (!this.workspaces() || this.workspaces().length === 0) {
-      return;
-    }
-
-    const workspaceIds = this.workspaces().map(workspace => workspace.id);
-    const observables = workspaceIds.map(workspaceId => this.userService.getUsers(workspaceId));
-
-    forkJoin(observables).pipe(catchError(() => of(null)), takeUntilDestroyed(this.destroyRef)).subscribe(responses => {
-      if (this.navigationStarted || !responses) {
-        return;
-      }
-
-      const currentUserAccess = getCurrentUserWorkspaceAccesses(responses, userId);
-      if (hasOnlyPersonalCodingAccess(currentUserAccess)) {
+    loadCurrentWorkspaceAccess(this.authData(), this.userService).pipe(
+      catchError(() => of([])),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(access => {
+      if (!this.navigationStarted && hasOnlyPersonalCodingAccess(access)) {
         this.router.navigate(['/coding']);
       }
     });

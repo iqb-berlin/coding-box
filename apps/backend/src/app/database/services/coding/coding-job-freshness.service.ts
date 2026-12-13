@@ -234,13 +234,15 @@ export class CodingJobFreshnessService {
   }
 
   async reconcileAppliedManualCodingJobs(
-    workspaceId: number,
+    workspaceIds: number | number[],
     reason: CodingFreshnessReason,
     status: CodingJobFreshnessStatus,
     options: ReconcileAppliedManualCodingJobsOptions = {}
   ): Promise<number> {
     const queryRunner = options.manager ?? this.connection;
-    const params: unknown[] = [workspaceId, status, reason];
+    const ids = uniquePositiveIds(Array.isArray(workspaceIds) ? workspaceIds : [workspaceIds]);
+    if (!ids.length) return 0;
+    const params: unknown[] = [ids, status, reason];
     const scopeConditions: string[] = [];
 
     const unitNames = uniqueStrings(options.unitNames || []);
@@ -275,8 +277,8 @@ export class CodingJobFreshnessService {
           FROM coding_job_unit cju
           INNER JOIN coding_job cj ON cj.id = cju.coding_job_id
           LEFT JOIN response resp ON resp.id = cju.response_id
-          WHERE cj.workspace_id = $1
-            AND COALESCE(cju.workspace_id, cj.workspace_id) = $1
+          WHERE cj.workspace_id = ANY($1::int[])
+            AND COALESCE(cju.workspace_id, cj.workspace_id) = cj.workspace_id
             AND cj.training_id IS NULL
             AND ${getNonCodingIssueReviewJobSqlCondition('cj')}
             AND cj.status = 'results_applied'
@@ -317,16 +319,18 @@ export class CodingJobFreshnessService {
             END,
             updated_at = now()
         FROM affected_jobs
-        WHERE cj.id = affected_jobs.coding_job_id
+        WHERE cj.id = affected_jobs.coding_job_id AND cj.status = 'results_applied'
         RETURNING cj.id
       `,
       params
     );
 
-    const reconciledCount = Array.isArray(rows) ? rows.length : 0;
+    // TypeORM's PostgreSQL driver wraps UPDATE ... RETURNING rows with an affected count.
+    const updatedJobs = Array.isArray(rows?.[0]) ? rows[0] : rows;
+    const reconciledCount = Array.isArray(updatedJobs) ? updatedJobs.length : 0;
     if (reconciledCount > 0) {
       this.logger.log(
-        `Reconciled ${reconciledCount} applied manual coding jobs in workspace ${workspaceId}`
+        `Reconciled ${reconciledCount} applied manual coding jobs in workspaces ${ids.join(', ')}`
       );
     }
 

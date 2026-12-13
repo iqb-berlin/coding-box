@@ -57,14 +57,17 @@
         </mat-form-field>
       </div>
 
-      @if (jobsTotal() > 0 && !serverPagingEnabled()) {
+      @if (jobsTotal() > 0 && hasSelectionSummary()) {
         <div class="stats-row">
           <div class="total-progress-section">
             <mat-icon>bar_chart</mat-icon>
             <span class="total-progress-text">
               {{ 'coding.my-coding-jobs.total-coding-progress' | translate }}:
-              <strong>{{totalProgress()}}% ({{totalCodedUnits()}}/{{totalUnits()}} {{ 'coding.my-coding-jobs.no-tasks' | translate
-              }})</strong>
+              <strong>
+                {{ totalProgress() }}% ({{ 'coding.my-coding-jobs.task-progress' | translate: {
+                  coded: totalCodedUnits(), total: totalUnits()
+                } }})
+              </strong>
             </span>
           </div>
 

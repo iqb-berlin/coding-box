@@ -60,6 +60,23 @@ describe('CodingJobBackendService', () => {
     httpMock.verify();
   });
 
+  it('gets one filtered page of my jobs across workspaces with the full selection totals', async () => {
+    const summary = {
+      codedUnits: 7, totalUnits: 10, incompleteJobs: 4, completedJobs: 8
+    };
+    const response = firstValueFrom(service.getPersonalCodingJobs([2, 5], 2, 10, { status: 'active', jobName: 'A & B' }));
+    const request = httpMock.expectOne(req => req.url === `${mockServerUrl}wsg-admin/coding-jobs/mine`);
+    expect(request.request.params.get('workspaceIds')).toBe('2,5');
+    expect(request.request.params.get('page')).toBe('2');
+    expect(request.request.params.get('limit')).toBe('10');
+    expect(request.request.params.get('status')).toBe('active');
+    expect(request.request.params.get('jobName')).toBe('A & B');
+    request.flush({
+      data: [{ id: 21, workspace_id: 5, coded_units: 4 }], page: 2, limit: 10, total: 12, summary
+    });
+    await expect(response).resolves.toMatchObject({ data: [{ id: 21, codedUnits: 4 }], total: 12, summary });
+  });
+
   it('submits bulk deletion as one workspace-scoped request', () => {
     service.deleteCodingJobs(5, [1, 2]).subscribe(result => expect(result.success).toBe(true));
     const request = httpMock.expectOne(`${mockServerUrl}wsg-admin/workspace/5/coding-job/bulk-delete`);

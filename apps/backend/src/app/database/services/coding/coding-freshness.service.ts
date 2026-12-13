@@ -823,12 +823,12 @@ export class CodingFreshnessService {
   }
 
   async reconcileAppliedManualCodingJobs(
-    workspaceId: number,
+    workspaceIds: number | number[],
     reason: CodingFreshnessReason,
     status: CodingJobFreshnessStatus,
     options: ReconcileAppliedManualCodingJobsOptions = {}
   ): Promise<number> {
-    return this.jobs.reconcileAppliedManualCodingJobs(workspaceId, reason, status, options);
+    return this.jobs.reconcileAppliedManualCodingJobs(workspaceIds, reason, status, options);
   }
 
   private async incrementRevision(

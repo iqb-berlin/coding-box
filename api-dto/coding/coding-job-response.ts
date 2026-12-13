@@ -59,3 +59,19 @@ export interface CodingJobResponse<TDate = string> {
   allowComments?: boolean;
   suppressGeneralInstructions?: boolean;
 }
+
+/** Totals across the complete filtered personal list, before pagination. */
+export interface PersonalCodingJobSummary {
+  codedUnits: number;
+  totalUnits: number;
+  completedJobs: number;
+  incompleteJobs: number;
+}
+
+export interface PersonalCodingJobsPage<T> {
+  data: T[];
+  total: number;
+  page: number;
+  limit: number;
+  summary: PersonalCodingJobSummary;
+}

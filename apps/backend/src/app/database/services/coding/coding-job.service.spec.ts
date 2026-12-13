@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { Brackets, EntityManager } from 'typeorm';
 import { createCodingJobFixture } from './coding-job-test.factory';
+import { loadJobProgress } from './coding-job-list-progress';
 import { CodingJobService, ResponseMatchingFlag } from './coding-job.service';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
@@ -245,6 +246,9 @@ describe('CodingJobService', () => {
       })
     });
     const workspaceExclusionService = {
+      resolveForWorkspaces: jest.fn(async (ids: number[]) => new Map(ids.map(id => [id, {
+        globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: []
+      }]))),
       resolveExclusionsForQueries: jest.fn().mockResolvedValue({
         globalIgnoredUnits: [],
         ignoredBooklets: [],
@@ -1066,6 +1070,75 @@ describe('CodingJobService', () => {
     } finally {
       getCodingProgressSpy.mockRestore();
     }
+  });
+
+  it('keeps job progress exclusions paired with the right workspace in each array', async () => {
+    const query = createQueryBuilder();
+    await loadJobProgress(query as never, [3, 5].map(workspaceId => ({
+      workspaceId,
+      jobIds: [workspaceId * 10],
+      exclusions: {
+        globalIgnoredUnits: workspaceId === 3 ? ['A', 'B'] : [],
+        ignoredBooklets: workspaceId === 5 ? ['BOOK'] : [],
+        testletIgnoredUnits: [{ bookletId: 'SHARED', unitId: `U${workspaceId}` }]
+      }
+    })));
+
+    expect(query.where).toHaveBeenCalledWith(expect.any(String), { jobIds: [30, 50] });
+    expect(query.andWhere).toHaveBeenCalledTimes(3);
+    for (const [condition] of query.andWhere.mock.calls) {
+      expect(condition).toMatch(/NOT EXISTS\s*\(\s*SELECT 1 FROM unnest/i);
+    }
+    const params = Object.assign({}, ...query.andWhere.mock.calls.map(([, values]) => values));
+    expect(params).toEqual({
+      unitWorkspaces: [3, 3],
+      ignoredUnits: ['A', 'B'],
+      bookletWorkspaces: [5],
+      ignoredBooklets: ['BOOK'],
+      pairWorkspaces: [3, 5],
+      pairBooklets: ['SHARED', 'SHARED'],
+      pairUnits: ['U3', 'U5']
+    });
+  });
+
+  it('paginates personal jobs in workspace order with totals across pages and no review units', async () => {
+    const transaction = jest.fn((_isolation, callback) => connection.transaction(callback));
+    Object.assign(codingJobRepository, { manager: { transaction } });
+    const active = { id: 11, workspace_id: 3, status: 'pending' };
+    const review = { id: 12, workspace_id: 4, status: 'review' };
+    const complete = { id: 13, workspace_id: 3, status: 'completed' };
+    codingJobRepository.find.mockResolvedValueOnce([{ workspace_id: 3 }, { workspace_id: 4 }, { workspace_id: 3 }])
+      .mockResolvedValueOnce([active, complete, review]).mockResolvedValueOnce([active]);
+    codingJobCoderRepository.find.mockResolvedValueOnce([{ coding_job_id: 11, user_id: 5 }]);
+    codingJobVariableRepository.find.mockResolvedValueOnce([]);
+    codingJobVariableBundleRepository.find.mockResolvedValueOnce([]);
+    const progressQuery = createQueryBuilder([
+      { jobId: 11, total: 4, coded: 1 }, { jobId: 13, total: 2, coded: 2 },
+      { jobId: 12, total: 7, coded: 7 }
+    ]);
+    codingJobUnitRepository.createQueryBuilder.mockReturnValueOnce(progressQuery);
+
+    const result = await service.getPersonalCodingJobs([4, 3, 5], 5, 2, 1, { jobName: ' Sample ' });
+
+    expect(result).toMatchObject({
+      data: [{ id: 11, progress: 25, assignedCoders: [5] }],
+      total: 3,
+      page: 2,
+      limit: 1,
+      summary: {
+        codedUnits: 3, totalUnits: 6, completedJobs: 2, incompleteJobs: 1
+      }
+    });
+    expect(transaction).toHaveBeenCalledWith('REPEATABLE READ', expect.any(Function));
+    expect(codingFreshnessService.reconcileAppliedManualCodingJobs).toHaveBeenCalledTimes(1);
+    expect(codingFreshnessService.reconcileAppliedManualCodingJobs).toHaveBeenCalledWith([3, 4], 'RESET', 'current');
+    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(1);
+    expect(progressQuery.innerJoin).not.toHaveBeenCalled();
+    expect(codingJobRepository.find.mock.calls[2][0].where[0]).toMatchObject({
+      codingJobCoders: { user_id: 5 },
+      name: { value: '%Sample%' },
+      id: { value: [11] }
+    });
   });
 
   it('filters coding jobs by assigned coder before loading assignments and progress', async () => {

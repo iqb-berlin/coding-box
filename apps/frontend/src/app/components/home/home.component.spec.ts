@@ -322,6 +322,18 @@ describe('HomeComponent', () => {
     expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(2);
   });
 
+  it('redirects with the memberships from auth-data without loading other users', async () => {
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11, accessLevel: 1, canCode: true }]
+    });
+    createComponent();
+    await fixture.whenStable();
+    expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
+    expect(getUsers).not.toHaveBeenCalled();
+  });
+
   it('should use existing auth data for pure coder routing when background refresh fails', async () => {
     mockAppService.refreshAuthData.mockReturnValueOnce(of('failed'));
     getUsers.mockReturnValue(of([{ id: 7, accessLevel: 1, canCode: true }]));

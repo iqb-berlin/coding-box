@@ -18,6 +18,8 @@ describe('WsgCodingJobController', () => {
   let codingJobService: {
     getCodingJobs: jest.Mock;
     getCodingJob: jest.Mock;
+    getCodingJobByIdForWorkspace: jest.Mock;
+    getCodingJobStart: jest.Mock;
     getCodingJobUnits: jest.Mock;
     getCodingJobReplaySession: jest.Mock;
     getBulkCodingProgress: jest.Mock;
@@ -57,6 +59,8 @@ describe('WsgCodingJobController', () => {
         limit: undefined
       }),
       getCodingJob: jest.fn().mockResolvedValue({ codingJob: { id: 123 } }),
+      getCodingJobByIdForWorkspace: jest.fn().mockResolvedValue({ id: 123, workspace_id: 47 }),
+      getCodingJobStart: jest.fn().mockResolvedValue({ total: 0, first: null }),
       getCodingJobUnits: jest.fn().mockResolvedValue([]),
       getCodingJobReplaySession: jest.fn().mockResolvedValue({
         units: [],
@@ -259,9 +263,7 @@ describe('WsgCodingJobController', () => {
   });
 
   it('changes completed jobs back to active when starting them again', async () => {
-    codingJobService.getCodingJob.mockResolvedValue({
-      codingJob: { id: 123, status: 'completed' }
-    });
+    codingJobService.getCodingJobByIdForWorkspace.mockResolvedValue({ id: 123, workspace_id: 47, status: 'completed' });
 
     await controller.startCodingJob(47, 123, req);
 
@@ -279,9 +281,7 @@ describe('WsgCodingJobController', () => {
   it.each(['review', 'results_applied'])(
     'does not change %s jobs to active when preparing replay data',
     async status => {
-      codingJobService.getCodingJob.mockResolvedValue({
-        codingJob: { id: 123, status }
-      });
+      codingJobService.getCodingJobByIdForWorkspace.mockResolvedValue({ id: 123, workspace_id: 47, status });
 
       await controller.startCodingJob(47, 123, req);
 
@@ -332,17 +332,14 @@ describe('WsgCodingJobController', () => {
   });
 
   it('prepares read-only reviews with management access and without changing job state', async () => {
-    codingJobService.getCodingJobUnits.mockResolvedValue([
-      {
-        unitName: 'UNIT',
-        variableId: 'VAR'
-      }
-    ]);
+    codingJobService.getCodingJobStart.mockResolvedValue({
+      total: 12, first: { unitName: 'UNIT', variableId: 'VAR' }
+    });
 
     await expect(
       controller.prepareCodingJobReview(47, 123, req)
     ).resolves.toEqual({
-      total: 1,
+      total: 12,
       firstReplayUrl: 'http://localhost/#/replay/p/u/0/v'
     });
 
@@ -353,7 +350,8 @@ describe('WsgCodingJobController', () => {
     );
     expect(codingJobService.assertUserCanCodeCodingJob).not.toHaveBeenCalled();
     expect(codingJobService.updateCodingJob).not.toHaveBeenCalled();
-    expect(codingJobService.getCodingJobUnits).toHaveBeenCalledWith(123, false);
+    expect(codingJobService.getCodingJobStart).toHaveBeenCalledWith({ id: 123, workspace_id: 47 }, false);
+    expect(codingJobService.getCodingJobUnits).not.toHaveBeenCalled();
     expect(
       codingReplayService.generateReplayUrlsForItemsBulk
     ).toHaveBeenCalledWith(

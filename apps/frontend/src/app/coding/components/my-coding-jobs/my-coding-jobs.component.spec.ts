@@ -46,6 +46,9 @@ describe('MyCodingJobsComponent', () => {
         {
           provide: CodingJobBackendService,
           useValue: {
+            getPersonalCodingJobs: jest.fn().mockReturnValue(of({
+              data: [], total: 0, page: 1, limit: 50
+            })),
             getCodingJobs: jest.fn().mockReturnValue(
               of({
                 data: [],
@@ -218,39 +221,14 @@ describe('MyCodingJobsComponent', () => {
       .not.toHaveProperty('excludeStatus');
   });
 
-  it('loads all matching jobs when multiple workspaces are selected', () => {
-    const codingJobBackendService = TestBed.inject(
-      CodingJobBackendService
-    ) as unknown as {
-      getCodingJobs: jest.Mock;
-    };
-
-    component.loadMyCodingJobs([
-      { id: 1, name: 'Workspace 1' },
-      { id: 2, name: 'Workspace 2' }
-    ]);
-
-    expect(component.serverPagingEnabled()).toBe(false);
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      1,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
+  it('makes one paginated request for all selected workspaces', () => {
+    const backend = TestBed.inject(CodingJobBackendService);
+    component.loadMyCodingJobs([{ id: 1 }, { id: 2 }]);
+    expect(backend.getCodingJobs).not.toHaveBeenCalled();
+    expect(backend.getPersonalCodingJobs).toHaveBeenCalledTimes(1);
+    expect(backend.getPersonalCodingJobs).toHaveBeenCalledWith(
+      [1, 2], 1, 50, { status: undefined, jobName: undefined }
     );
-    expect(codingJobBackendService.getCodingJobs.mock.calls[0][3])
-      .not.toHaveProperty('excludeStatus');
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      2,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
-    );
-    expect(codingJobBackendService.getCodingJobs.mock.calls[1][3])
-      .not.toHaveProperty('excludeStatus');
   });
 
   it('uses the workspace-admin route workspace as the initial filter without hiding other workspaces', () => {
@@ -336,7 +314,7 @@ describe('MyCodingJobsComponent', () => {
   it('does not use stale selectedWorkspaceId as an initial filter on the top-level coding route', () => {
     TestBed.resetTestingModule();
     const codingJobBackendService = {
-      getCodingJobs: jest.fn().mockReturnValue(
+      getPersonalCodingJobs: jest.fn().mockReturnValue(
         of({
           data: [],
           total: 0,
@@ -395,22 +373,9 @@ describe('MyCodingJobsComponent', () => {
     topLevelFixture.detectChanges();
 
     expect(topLevelComponent.selectedWorkspaceIds()).toEqual([1, 2]);
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledTimes(2);
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      1,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
-    );
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      2,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
+    expect(codingJobBackendService.getPersonalCodingJobs).toHaveBeenCalledTimes(1);
+    expect(codingJobBackendService.getPersonalCodingJobs).toHaveBeenCalledWith(
+      [1, 2], 1, 50, { status: undefined, jobName: undefined }
     );
   });
 
@@ -426,31 +391,25 @@ describe('MyCodingJobsComponent', () => {
     );
   });
 
-  it('uses the table paginator when multiple workspaces are selected', () => {
-    const codingJobBackendService = TestBed.inject(
-      CodingJobBackendService
-    ) as unknown as {
-      getCodingJobs: jest.Mock;
+  it('pages on the server while displaying progress over the whole filtered selection', () => {
+    const backend = TestBed.inject(CodingJobBackendService);
+    const summary = {
+      codedUnits: 40, totalUnits: 100, incompleteJobs: 45, completedJobs: 7
     };
-    codingJobBackendService.getCodingJobs.mockReturnValue(
+    jest.mocked(backend.getPersonalCodingJobs).mockReturnValue(
       of({
-        data: [completedJob],
-        total: 1,
-        page: 1
+        data: [completedJob], total: 52, page: 1, limit: 50, summary
       })
     );
-    component.isAuthorized.set(true);
+    const app = TestBed.inject(AppService);
+    Object.assign(app, { authData$: of({ userId: 7, workspaces: [{ id: 1 }, { id: 2 }] }) });
     fixture.detectChanges();
-
-    component.loadMyCodingJobs([
-      { id: 1, name: 'Workspace 1' },
-      { id: 2, name: 'Workspace 2' }
-    ]);
-    fixture.detectChanges();
-
-    expect(component.serverPagingEnabled()).toBe(false);
-    expect(component.dataSource.paginator).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('mat-paginator')).toBeTruthy();
+    expect(component.dataSource.paginator).toBeUndefined();
+    expect(component.totalProgress()).toBe(40);
+    expect(component.completedJobs()).toBe(7);
+    expect(component.jobsTotal()).toBe(52);
+    fixture.nativeElement.querySelector('.mat-mdc-paginator-navigation-next').click();
+    expect(backend.getPersonalCodingJobs).toHaveBeenLastCalledWith([1, 2], 2, 50, expect.anything());
   });
 
   it('counts review jobs as completed without adding them to total progress', () => {
@@ -508,6 +467,8 @@ describe('MyCodingJobsComponent', () => {
 
     component.loadMyCodingJobs(workspaces);
     codingJobBackendService.getCodingJobs.mockClear();
+    const personal = jest.mocked(TestBed.inject(CodingJobBackendService).getPersonalCodingJobs);
+    personal.mockClear();
 
     component.toggleAllWorkspaces();
 
@@ -515,6 +476,7 @@ describe('MyCodingJobsComponent', () => {
     expect(component.dataSource.data).toEqual([]);
     expect(component.jobsTotal()).toBe(0);
     expect(codingJobBackendService.getCodingJobs).not.toHaveBeenCalled();
+    expect(personal).not.toHaveBeenCalled();
   });
 
   it('clears stale jobs when auth data loses the last workspace', () => {

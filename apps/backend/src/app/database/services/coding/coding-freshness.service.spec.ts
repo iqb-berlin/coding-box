@@ -1029,15 +1029,15 @@ describe('CodingFreshnessService', () => {
 
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining("cj.status = 'results_applied'"),
-      [1, 'current', 'RESET']
+      [[1], 'current', 'RESET']
     );
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining('resp.status_v2 IS NULL'),
-      [1, 'current', 'RESET']
+      [[1], 'current', 'RESET']
     );
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining("SET status = 'completed'"),
-      [1, 'current', 'RESET']
+      [[1], 'current', 'RESET']
     );
   });
 
@@ -1054,11 +1054,27 @@ describe('CodingFreshnessService', () => {
 
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining('cju.unit_name = ANY($4::text[])'),
-      [1, 'stale_source', 'RESET', ['MGV090 '], ['VAR_1']]
+      [[1], 'stale_source', 'RESET', ['MGV090 '], ['VAR_1']]
     );
     expect(connection.query).toHaveBeenCalledWith(
       expect.stringContaining('cju.variable_id = ANY($5::text[])'),
-      [1, 'stale_source', 'RESET', ['MGV090 '], ['VAR_1']]
+      [[1], 'stale_source', 'RESET', ['MGV090 '], ['VAR_1']]
+    );
+  });
+
+  it('reconciles multiple workspaces in one query and matches each unit to its own job', async () => {
+    await service.reconcileAppliedManualCodingJobs([], 'RESET', 'current');
+    expect(connection.query).not.toHaveBeenCalled();
+    (connection.query as jest.Mock).mockResolvedValue([[{ id: 8 }], 1]);
+    await expect(service.reconcileAppliedManualCodingJobs([3, 5, 3], 'RESET', 'current')).resolves.toBe(1);
+
+    expect(connection.query).toHaveBeenCalledTimes(1);
+    expect(connection.query).toHaveBeenCalledWith(
+      expect.stringContaining('cj.workspace_id = ANY($1::int[])'), [[3, 5], 'current', 'RESET']
+    );
+    expect(connection.query).toHaveBeenCalledWith(
+      expect.stringContaining('COALESCE(cju.workspace_id, cj.workspace_id) = cj.workspace_id'),
+      [[3, 5], 'current', 'RESET']
     );
   });
 

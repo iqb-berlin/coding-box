@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TranslateLoader, TranslateModule, TranslateService } from '@ngx-translate/core';
 import { firstValueFrom } from 'rxjs';
 import applicationTranslations from '../../../assets/i18n/de.json';
-import { CacheBustingTranslateLoader } from './translation-loader';
+import { ApplicationTranslateLoader } from './translation-loader';
 
 describe('shared component translations in Kodierbox', () => {
   let translate: TranslateService;
@@ -15,7 +15,7 @@ describe('shared component translations in Kodierbox', () => {
       imports: [TranslateModule.forRoot({
         loader: {
           provide: TranslateLoader,
-          useFactory: (client: HttpClient) => new CacheBustingTranslateLoader(client),
+          useFactory: (client: HttpClient) => new ApplicationTranslateLoader(client),
           deps: [HttpClient]
         }
       })],
@@ -30,17 +30,17 @@ describe('shared component translations in Kodierbox', () => {
   it('uses component defaults without copying Codebook labels into the application file', async () => {
     expect(applicationTranslations).not.toHaveProperty('codebook');
     const loaded = firstValueFrom(translate.use('de'));
-    http.expectOne(request => /^\.\/assets\/i18n\/de\.json\?v=\d+$/.test(request.url))
-      .flush(applicationTranslations);
+    http.expectNone(request => request.url.includes('de.json'));
     await loaded;
     expect(translate.instant('codebook.export')).toBe('Exportieren');
+    expect(translate.instant('coding.my-coding-jobs.task-progress', { coded: 1, total: 4 })).toBe('1 von 4');
     expect(translate.instant('codebook.dialogs.cancel')).toBe('Abbrechen');
     expect(translate.instant('codebook.coding.selected-units', { count: 2 })).toBe('2 Aufgaben ausgewählt');
   });
 
   it('preserves application-only labels and deliberate overrides', async () => {
-    const loaded = firstValueFrom(translate.use('de'));
-    http.expectOne(request => request.url.startsWith('./assets/i18n/de.json?'))
+    const loaded = firstValueFrom(translate.use('de-AT'));
+    http.expectOne('./assets/i18n/de-AT.json')
       .flush({ applicationOnly: 'Eigener Text', codebook: { export: 'Herunterladen' } });
     await loaded;
     expect(translate.instant('applicationOnly')).toBe('Eigener Text');
@@ -50,7 +50,7 @@ describe('shared component translations in Kodierbox', () => {
 
   it('selects the German component defaults for a regional locale', async () => {
     const loaded = firstValueFrom(translate.use('de-AT'));
-    http.expectOne(request => request.url.startsWith('./assets/i18n/de-AT.json?')).flush({});
+    http.expectOne('./assets/i18n/de-AT.json').flush({});
     await loaded;
     expect(translate.instant('codebook.export')).toBe('Exportieren');
   });

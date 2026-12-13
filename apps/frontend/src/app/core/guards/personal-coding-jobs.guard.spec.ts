@@ -77,6 +77,15 @@ describe('Personal Coding Jobs Guard', () => {
     });
   });
 
+  it('reuses permissions on every workspace without fetching any user lists', async () => {
+    const users = { getUsers: jest.fn() };
+    const workspaces = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, accessLevel: 1, canCode: true }));
+    await expect(userHasAnyManagementWorkspaceAccess({ ...authData, workspaces }, users)).resolves.toBe(false);
+    workspaces[29].accessLevel = 2;
+    await expect(userHasAnyManagementWorkspaceAccess({ ...authData, workspaces }, users)).resolves.toBe(true);
+    expect(users.getUsers).not.toHaveBeenCalled();
+  });
+
   it('detects management access across the users workspaces', async () => {
     const userService = {
       getUsers: jest.fn((workspaceId: number) => of(workspaceId === 2 ?

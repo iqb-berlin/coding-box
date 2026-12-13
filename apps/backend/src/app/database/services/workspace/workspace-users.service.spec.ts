@@ -63,19 +63,32 @@ describe('WorkspaceUsersService', () => {
     workspaceUsersRepository.manager.transaction.mockImplementation(callback => callback(transactionManager));
     service = new WorkspaceUsersService(
       workspaceUsersRepository as never,
-      usersRepository as never,
-      workspacesRepository as never
+      usersRepository as never
     );
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; error: jest.Mock } }).logger, 'log').mockImplementation(jest.fn());
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; error: jest.Mock } }).logger, 'error').mockImplementation(jest.fn());
   });
 
-  it('returns empty settings in the workspace list for a legacy workspace', async () => {
-    usersRepository.findOne.mockResolvedValue({ id: 11 });
-    workspaceUsersRepository.find.mockResolvedValue([{ workspaceId: 3, accessLevel: 1 }]);
-    workspacesRepository.find.mockResolvedValue([{ id: 3, name: 'A', settings: null }]);
-
-    await expect(service.findAllUserWorkspaces('user')).resolves.toEqual([{ id: 3, name: 'A', settings: {} }]);
+  it('loads the signed-in user’s access and workspace data together, preserving explicit restrictions', async () => {
+    workspaceUsersRepository.find.mockResolvedValue([
+      { workspace: { id: 3, name: 'A', settings: null }, accessLevel: 1 },
+      { workspace: { id: 8, name: 'B', settings: {} }, accessLevel: 1, canCode: false },
+      { workspace: { id: 7 }, accessLevel: 0 },
+      { workspace: null, accessLevel: 1 }
+    ]);
+    await expect(service.findAllUserWorkspaces(11)).resolves.toEqual([
+      {
+        id: 3, name: 'A', settings: {}, accessLevel: 1, canCode: true
+      },
+      {
+        id: 8, name: 'B', settings: {}, accessLevel: 1, canCode: false
+      }
+    ]);
+    expect(workspaceUsersRepository.find).toHaveBeenCalledWith({
+      where: { userId: 11, accessLevel: expect.anything() },
+      relations: { workspace: true }
+    });
+    expect(usersRepository.findOne).not.toHaveBeenCalled();
   });
 
   it('finds coders by canCode rather than access level', async () => {

@@ -1,4 +1,4 @@
-import { SelectQueryBuilder, ObjectLiteral } from 'typeorm';
+import type { WhereExpressionBuilder } from 'typeorm';
 
 export type ResolvedWorkspaceExclusions = {
   globalIgnoredUnits: string[];
@@ -22,7 +22,7 @@ export const normalizeExclusionBookletId = (
   value: string | null | undefined
 ): string => String(value || '').trim().toUpperCase();
 
-const normalizedUnitSql = (expression: string): string => (
+export const normalizedUnitSql = (expression: string): string => (
   `REGEXP_REPLACE(UPPER(${expression}), '\\.XML$', '', 'i')`
 );
 
@@ -60,8 +60,8 @@ export function isExcludedByResolvedExclusions(
   return false;
 }
 
-export function applyResolvedExclusionsToQuery<T extends ObjectLiteral>(
-  qb: SelectQueryBuilder<T>,
+export function applyResolvedExclusionsToQuery(
+  qb: Pick<WhereExpressionBuilder, 'andWhere'>,
   exclusions: ResolvedWorkspaceExclusions,
   options: ExclusionQueryOptions = {}
 ): void {
