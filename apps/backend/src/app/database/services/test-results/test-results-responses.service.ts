@@ -25,6 +25,7 @@ import {
   ResolvedWorkspaceExclusions, WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
+import { FlatResponseCounts } from './flat-response-counts';
 import {
   applyExclusionsToQuery, applyFlatResponseTextFilters, applyIgnoredBookletsToQuery, excludeAutocoderGeneratedResponses
 } from './test-results.util';
@@ -36,9 +37,14 @@ import {
 } from './flat-response-filters';
 
 const MAX_FLAT_RESPONSE_PAGE_SIZE = 500;
+// For short skips, reading the page in parallel with COUNT is faster than waiting
+// for the count to calculate a reverse offset (measured with 250,000 responses).
+const DEEP_PAGE_OFFSET = 40_000;
 
 @Injectable()
 export class TestResultsResponsesService {
+  private readonly counts = new FlatResponseCounts();
+
   constructor(
     @InjectRepository(ResponseEntity)
     private responseRepository: Repository<ResponseEntity>,
@@ -47,6 +53,12 @@ export class TestResultsResponsesService {
     private readonly workspaceExclusionService: WorkspaceExclusionService,
     private readonly anomalies: TestResultsAnomaliesService
   ) {}
+
+  getResponseStatusCounts(workspaceId: number, exclusions: ResolvedWorkspaceExclusions) {
+    const query = this.createFlatResponseQuery(workspaceId);
+    applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
+    return this.counts.byStatus(query);
+  }
 
   async findFlatResponses(
     workspaceId: number,
@@ -131,8 +143,8 @@ export class TestResultsResponsesService {
     if (matchingBooklets?.length === 0) return [[], 0];
 
     const loadingFilter = await buildLongLoadingFilter(queryRunner || this.connection, workspaceId, filters, 'responses');
-    const createQuery = () => {
-      const query = this.createFlatResponseQuery(workspaceId, filters, queryRunner);
+    const createQuery = (runner = queryRunner) => {
+      const query = this.createFlatResponseQuery(workspaceId, filters, runner);
       applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
       if (matchingBooklets) {
         // A semi-join lets PostgreSQL hash the matching IDs once for broad log filters.
@@ -141,31 +153,64 @@ export class TestResultsResponsesService {
       if (loadingFilter) query.andWhere(loadingFilter.condition, loadingFilter.parameters);
       return query;
     };
-    const rowQuery = createQuery();
-    const countRows = () => createQuery()
+    const validPage = Math.max(1, Number(options.page || 1));
+    const validLimit = Math.min(Math.max(1, Number(options.limit || 50)), MAX_FLAT_RESPONSE_PAGE_SIZE);
+    const offset = (validPage - 1) * validLimit;
+    const countRows = (runner = queryRunner) => createQuery(runner)
       .select('COUNT(response.id)', 'cnt')
       .getRawOne()
       .then(r => Number(r?.cnt || 0));
-    const validPage = Math.max(1, Number(options.page || 1));
-    const validLimit = Math.min(Math.max(1, Number(options.limit || 50)), MAX_FLAT_RESPONSE_PAGE_SIZE);
-    const pageQuery = this.createFlatResponsePageQuery(rowQuery, validPage, validLimit, Boolean(filters.tags));
+    const createPage = (runner = queryRunner) => this.createFlatResponsePageQuery(
+      createQuery(runner), validPage, validLimit, Boolean(filters.tags)
+    );
     let total: number;
     let raw: Record<string, unknown>[];
     if (filters.responseValue || (filters.regexSearch && filters.response)) {
       // These searches run sequentially on one transaction. Evaluate their text predicate once.
-      raw = await pageQuery.addSelect('COUNT(*) OVER()', 'matchedCount').getRawMany();
+      raw = await createPage().addSelect('COUNT(*) OVER()', 'matchedCount').getRawMany();
       if (raw.length) total = Number(raw[0].matchedCount);
       else total = validPage === 1 ? 0 : await countRows();
     } else if (queryRunner) {
       total = await countRows();
-      raw = await pageQuery.getRawMany();
+      raw = await createPage().getRawMany();
+    } else if (validPage === 1 && !matchingBooklets && !loadingFilter) {
+      [total, raw] = await this.counts.firstPage(createPage(), createQuery());
+    } else if (offset >= DEEP_PAGE_OFFSET) {
+      // The reverse offset depends on the exact count, even if an import commits between reads.
+      [total, raw] = await this.connection.transaction('REPEATABLE READ', async manager => {
+        const count = await this.counts.inRepeatableRead(manager, createQuery(manager.queryRunner));
+        if (offset >= count) return [count, []];
+        const page = createPage(manager.queryRunner);
+        return [count, await this.readOffsetPage(page, offset, validLimit, count)];
+      });
     } else {
-      const firstLogPage = validPage === 1 && matchingBooklets && matchingBooklets.length > validLimit;
-      const rows = firstLogPage ? this.readFirstLogPage(pageQuery, validLimit) : pageQuery.getRawMany();
+      const pageQuery = createPage();
+      const rows = validPage === 1 && matchingBooklets ?
+        this.readFirstLogPage(pageQuery, validLimit, matchingBooklets.length) :
+        pageQuery.getRawMany();
       [total, raw] = await Promise.all([countRows(), rows]);
     }
 
-    const mapped = (raw || []).map(r => {
+    const mapped = this.mapFlatResponses(raw);
+    const anomaliesByBooklet = filters.includeLogAnomalies ?
+      await this.anomalies.findLogAnomaliesForBooklets(
+        mapped.map(row => row.bookletId),
+        logAnomalyThresholds,
+        exclusions
+      ) :
+      new Map<number, LogAnomalySummary[]>();
+
+    return [
+      mapped.map(row => ({
+        ...row,
+        logAnomalies: anomaliesByBooklet.get(row.bookletId) || []
+      })),
+      total
+    ];
+  }
+
+  private mapFlatResponses(raw: Record<string, unknown>[]) {
+    return (raw || []).map(r => {
       const tagsStr = String(r.tags || '');
       const tagList = tagsStr ?
         tagsStr
@@ -193,25 +238,28 @@ export class TestResultsResponsesService {
         logAnomalies: []
       };
     });
-
-    const anomaliesByBooklet = filters.includeLogAnomalies ?
-      await this.anomalies.findLogAnomaliesForBooklets(
-        mapped.map(row => row.bookletId),
-        logAnomalyThresholds,
-        exclusions
-      ) :
-      new Map<number, LogAnomalySummary[]>();
-
-    return [
-      mapped.map(row => ({
-        ...row,
-        logAnomalies: anomaliesByBooklet.get(row.bookletId) || []
-      })),
-      total
-    ];
   }
 
-  private async readFirstLogPage(page: SelectQueryBuilder<ResponseEntity>, limit: number) {
+  private async readOffsetPage(
+    page: SelectQueryBuilder<ResponseEntity>, offset: number, limit: number, total: number
+  ): Promise<Record<string, unknown>[]> {
+    const size = Math.min(limit, total - offset);
+    const fromEnd = total - offset - size;
+    const reverse = fromEnd < offset;
+    // Skip only IDs. The outer query computes values and tags for at most one page,
+    // and restores the public order, including NULL aliases and ties on variable ID.
+    const ids = this.orderResponses(page.clone().select('response.id'), reverse ? 'DESC' : 'ASC')
+      .offset(reverse ? fromEnd : offset)
+      .limit(size);
+    return page
+      .where(`response.id IN (${ids.getQuery()})`)
+      .offset(0)
+      .limit(size)
+      .getRawMany();
+  }
+
+  private async readFirstLogPage(page: SelectQueryBuilder<ResponseEntity>, limit: number, bookletCount: number) {
+    if (bookletCount <= limit) return page.getRawMany();
     // All rows of these booklets precede the rest under the page's first two sort keys.
     // WITH TIES retains booklets from different people sharing the same code and name.
     const prefix = await page.clone().andWhere(`bookletEntity.id IN (
@@ -248,7 +296,7 @@ export class TestResultsResponsesService {
 
   private createFlatResponseQuery(
     workspaceId: number,
-    filters: FlatResponseFilters,
+    filters?: FlatResponseFilters,
     queryRunner?: QueryRunner
   ): SelectQueryBuilder<ResponseEntity> {
     const query = this.responseRepository.createQueryBuilder('response', queryRunner)
@@ -259,7 +307,7 @@ export class TestResultsResponsesService {
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
     excludeAutocoderGeneratedResponses(query);
-    applyFlatResponseFilters(query, filters);
+    if (filters) applyFlatResponseFilters(query, filters);
     return query;
   }
 
@@ -269,9 +317,8 @@ export class TestResultsResponsesService {
     validLimit: number,
     filterTags: boolean
   ) {
-    // Only aggregate tags for the selected response rows.
     const tagPredicate = filterTags ? 'AND page_tag.tag ILIKE :tags' : '';
-    return qb
+    return this.orderResponses(qb, 'ASC')
       .select([
         'bookletEntity.id AS "bookletId"',
         'response.id AS "responseId"',
@@ -295,12 +342,16 @@ export class TestResultsResponsesService {
         'maxResponseValueLen',
         RESPONSE_VALUE_SEARCH_PREFIX_LENGTH
       )
-      .orderBy('person.code', 'ASC')
-      .addOrderBy('bookletinfo.name', 'ASC')
-      .addOrderBy('unit.alias', 'ASC')
-      .addOrderBy('response.variableid', 'ASC')
-      .addOrderBy('response.id', 'ASC')
       .offset((validPage - 1) * validLimit)
       .limit(validLimit);
+  }
+
+  private orderResponses(qb: SelectQueryBuilder<ResponseEntity>, direction: 'ASC' | 'DESC') {
+    return qb
+      .orderBy('person.code', direction)
+      .addOrderBy('bookletinfo.name', direction)
+      .addOrderBy('unit.alias', direction)
+      .addOrderBy('response.variableid', direction)
+      .addOrderBy('response.id', direction);
   }
 }

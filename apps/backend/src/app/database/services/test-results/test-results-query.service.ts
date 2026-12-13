@@ -30,6 +30,7 @@ import {
 } from './test-results.util';
 import { QuickSearchResult, QuickSearchResultKind, WorkspaceOverviewStats } from './workspace-test-results.types';
 import { formatQuickSearchResults, selectQuickResponseRows } from './quick-search-results';
+import { TestResultsResponsesService } from './test-results-responses.service';
 
 @Injectable()
 export class TestResultsQueryService {
@@ -53,7 +54,8 @@ export class TestResultsQueryService {
     private readonly unitTagService: UnitTagService,
     private readonly cacheService: CacheService,
     @Inject(WorkspaceExclusionService)
-    private readonly workspaceExclusionService: WorkspaceExclusionService
+    private readonly workspaceExclusionService: WorkspaceExclusionService,
+    private readonly responses: TestResultsResponsesService
   ) {}
 
   async getWorkspaceTestResultsOverview(workspaceId: number): Promise<WorkspaceOverviewStats> {
@@ -108,21 +110,7 @@ export class TestResultsQueryService {
       .getRawOne()
       .then(res => Number(res?.count || 0));
 
-    const statusRowsQuery = this.responseRepository
-      .createQueryBuilder('response')
-      .innerJoin('response.unit', 'unit')
-      .innerJoin('unit.booklet', 'booklet')
-      .innerJoin('booklet.bookletinfo', 'bookletinfo')
-      .innerJoin('booklet.person', 'person')
-      .where('person.workspace_id = :workspaceId', { workspaceId })
-      .andWhere('person.consider = :consider', { consider: true })
-      .select('response.status', 'status')
-      .addSelect('COUNT(response.id)', 'count')
-      .groupBy('response.status');
-
-    applyExclusionsToQuery(statusRowsQuery, exclusions);
-    excludeAutocoderGeneratedResponses(statusRowsQuery);
-    const statusRowsPromise = statusRowsQuery.getRawMany<{ status: string | number; count: string | number }>();
+    const statusRowsPromise = this.responses.getResponseStatusCounts(workspaceId, exclusions);
 
     const [
       testPersons,

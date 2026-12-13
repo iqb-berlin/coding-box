@@ -7,7 +7,7 @@ import {
   SelectQueryBuilder
 } from 'typeorm';
 import {
-  CoverageResponse, countCoverageStatuses, CoverageResponseRow, mapCoverageRow
+  CoverageResponse, countCoverageStatuses, CoverageResponseRow, filterCoverageCandidates, mapCoverageRow
 } from './coding-coverage-row.util';
 import { getDefinitionVariables, loadDefinitionBundles } from './coding-definition-variables.util';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
@@ -192,6 +192,8 @@ export class CodingProgressService {
 
   private readonly APPLIED_RESULTS_OVERVIEW_CACHE_TTL_SECONDS = 600;
 
+  private readonly pendingCoverage = new Map<string, Promise<CoverageResponseScope>>();
+
   constructor(
     @InjectRepository(ResponseEntity)
     private responseRepository: Repository<ResponseEntity>,
@@ -239,7 +241,7 @@ export class CodingProgressService {
     coveredSourceVariableCount: number;
     coveredSourceResponseCount: number;
   }> {
-    const responseScope = await this.getCoverageResponseScope(workspaceId);
+    const responseScope = await this.getSharedCoverageScope(workspaceId);
     const rawTotalCasesToCode = responseScope.manualResponses.length;
     const manualResponseIds = new Set(
       responseScope.manualResponses.map(response => response.responseId)
@@ -283,7 +285,7 @@ export class CodingProgressService {
 
   async getAppliedResultsOverview(workspaceId: number, skipCache = false): Promise<AppliedResultsOverview> {
     const cacheKey = this.getAppliedResultsOverviewCacheKey(workspaceId);
-    const cacheVersion = await this.getAppliedResultsOverviewCacheVersion(workspaceId);
+    const cacheVersion = await this.getCoverageCacheVersion(workspaceId);
 
     if (!skipCache) {
       const cachedOverview = await this.cacheService.get<CachedAppliedResultsOverview>(cacheKey);
@@ -325,7 +327,7 @@ export class CodingProgressService {
     return `coding-progress:applied-results-overview:v4:${workspaceId}`;
   }
 
-  private async getAppliedResultsOverviewCacheVersion(workspaceId: number): Promise<number> {
+  private async getCoverageCacheVersion(workspaceId: number): Promise<number> {
     return this.cacheService.getNumber(
       getCodingIncompleteVariablesCacheVersionKey(workspaceId),
       0
@@ -419,7 +421,7 @@ export class CodingProgressService {
     coveredSourceVariableCount: number;
     coveredSourceResponseCount: number;
   }> {
-    const responseScope = await this.getCoverageResponseScope(workspaceId);
+    const responseScope = await this.getSharedCoverageScope(workspaceId);
     const totalCasesToCode = responseScope.manualResponses.length;
     const manualResponseIds = new Set(
       responseScope.manualResponses.map(response => response.responseId)
@@ -429,7 +431,8 @@ export class CodingProgressService {
       responseId => manualResponseIds.has(responseId)
     );
     const casesInJobs = assignedManualResponseRows.length;
-    const uniqueCasesInJobs = new Set(assignedManualResponseRows).size;
+    const assignedIds = new Set(assignedManualResponseRows);
+    const uniqueCasesInJobs = assignedIds.size;
 
     const doubleCodedCases = casesInJobs - uniqueCasesInJobs;
 
@@ -439,6 +442,7 @@ export class CodingProgressService {
       totalCasesToCode > 0 ? (uniqueCasesInJobs / totalCasesToCode) * 100 : 0;
     const effectiveCoverage = await this.getEffectiveCaseCoverage(
       workspaceId,
+      assignedIds,
       responseScope.manualResponses,
       responseScope.aggregation
     );
@@ -472,10 +476,10 @@ export class CodingProgressService {
 
   private async getEffectiveCaseCoverage(
     workspaceId: number,
+    assignedResponseIds: Set<number>,
     responses: CoverageResponse[],
     aggregation: CoverageAggregation
   ): Promise<EffectiveCaseCoverage> {
-    const assignedResponseIds = await this.getAssignedCoverageResponseIds(workspaceId);
     const effectiveProgress = await this.getEffectiveCaseProgress(
       workspaceId,
       assignedResponseIds,
@@ -494,15 +498,32 @@ export class CodingProgressService {
     };
   }
 
+  // Progress and coverage are requested together. Share only overlapping reads of the same version.
+  private async getSharedCoverageScope(workspaceId: number): Promise<CoverageResponseScope> {
+    const key = `${workspaceId}:${await this.getCoverageCacheVersion(workspaceId)}`;
+    const pending = this.pendingCoverage.get(key);
+    if (pending) return pending;
+
+    const request = this.getCoverageResponseScope(workspaceId);
+    this.pendingCoverage.set(key, request);
+    try {
+      return await request;
+    } finally {
+      this.pendingCoverage.delete(key);
+    }
+  }
+
   private async getCoverageResponseScope(workspaceId: number): Promise<CoverageResponseScope> {
-    const [threshold, matchingFlags] = await Promise.all([
-      this.getAggregationThreshold(workspaceId), this.getResponseMatchingMode(workspaceId)
+    const [threshold, matchingFlags, lookups] = await Promise.all([
+      this.getAggregationThreshold(workspaceId),
+      this.getResponseMatchingMode(workspaceId),
+      this.getManualCodingVariableLookups(workspaceId)
     ]);
     const aggregation = { threshold, matchingFlags };
     const needsValues = threshold !== null && !matchingFlags.includes('NO_AGGREGATION');
     const [statusCounts, manualPoolResponses] = await Promise.all([
       this.getCoverageQuery(workspaceId, false).then(countCoverageStatuses),
-      this.getCoverageResponses(workspaceId, needsValues)
+      this.getCoverageResponses(workspaceId, needsValues, lookups.validVariableSets)
     ]);
     const codingIncompleteStatus = statusStringToNumber('CODING_INCOMPLETE');
     const intendedIncompleteStatus = statusStringToNumber('INTENDED_INCOMPLETE');
@@ -510,7 +531,7 @@ export class CodingProgressService {
       validVariableSets,
       manualInstructionSets,
       derivedVariablesBySourceMap
-    } = await this.getManualCodingVariableLookups(workspaceId);
+    } = lookups;
     const coveredSourceKeys = getCoveredSourceKeysForManualDerivedVariables(
       manualPoolResponses
         .filter(response => response.statusV1 === codingIncompleteStatus)
@@ -678,8 +699,13 @@ export class CodingProgressService {
     };
   }
 
-  private async getCoverageResponses(workspaceId: number, needsValues: boolean): Promise<CoverageResponse[]> {
+  private async getCoverageResponses(
+    workspaceId: number,
+    needsValues: boolean,
+    validVariables: Map<string, Set<string>>
+  ): Promise<CoverageResponse[]> {
     const query = await this.getCoverageQuery(workspaceId, true);
+    filterCoverageCandidates(query, validVariables);
     const raw = await query
       .select('response.id', 'responseId')
       .addSelect(needsValues ? 'response.value' : 'NULL', 'value')
@@ -839,44 +865,6 @@ export class CodingProgressService {
         validNegativeMissingCodes.has(response.codeV2)
       )
     );
-  }
-
-  private async getAssignedCoverageResponseIds(workspaceId: number): Promise<Set<number>> {
-    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    const query = this.codingJobUnitRepository
-      .createQueryBuilder('cju')
-      .select('DISTINCT cju.response_id', 'responseId')
-      .innerJoin('cju.response', 'response')
-      .leftJoin('cju.coding_job', 'coding_job')
-      .leftJoin('response.unit', 'unit')
-      .leftJoin('unit.booklet', 'booklet')
-      .leftJoin('booklet.bookletinfo', 'bookletinfo')
-      .leftJoin('booklet.person', 'person')
-      .where('person.workspace_id = :workspaceId', { workspaceId })
-      .andWhere('person.consider = :consider', { consider: true })
-      .andWhere('coding_job.training_id IS NULL')
-      .andWhere(new Brackets(qb => {
-        qb.where('response.code_v2 IS NULL')
-          .orWhere((subQuery: SelectQueryBuilder<ResponseEntity>) => {
-            const exists = subQuery
-              .subQuery()
-              .select('1')
-              .from('coding_job_unit', 'cju')
-              .where('cju.response_id = response.id')
-              .getQuery();
-            return `EXISTS (${exists})`;
-          });
-      }));
-    applyNonCodingIssueReviewJobFilter(
-      query,
-      'coding_job',
-      'assignedCoverageReviewJobType'
-    );
-    this.applyManualProgressStatusFilter(query, 'andWhere');
-    applyResolvedExclusionsToQuery(query, exclusions, { parameterPrefix: 'assignedCoverage' });
-    const raw = await query.getRawMany();
-
-    return new Set(raw.map(row => Number(row.responseId)));
   }
 
   private async getAggregationThreshold(workspaceId: number): Promise<number | null> {

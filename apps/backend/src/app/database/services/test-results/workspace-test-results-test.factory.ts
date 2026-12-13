@@ -60,8 +60,8 @@ export function createWorkspaceTestResultsFixture(personsRepository: Repository<
   codingStatisticsService?: CodingStatisticsService) {
   const anomalies = new TestResultsAnomaliesService(unitRepository, bookletRepository, bookletLogRepository, sessionRepository, unitLogRepository, workspaceExclusionService);
   const cache = new TestResultsCacheService(codingValidationService, workspaceStatsCacheService, codingStatisticsService);
-  const query = new TestResultsQueryService(personsRepository, unitRepository, bookletRepository, responseRepository, bookletLogRepository, sessionRepository, unitLogRepository, unitTagService, cacheService, workspaceExclusionService);
   const responses = new TestResultsResponsesService(responseRepository, connection, workspaceExclusionService, anomalies);
+  const query = new TestResultsQueryService(personsRepository, unitRepository, bookletRepository, responseRepository, bookletLogRepository, sessionRepository, unitLogRepository, unitTagService, cacheService, workspaceExclusionService, responses);
   const frequencies = new TestResultsFrequenciesService(responseRepository, cacheService, workspaceExclusionService);
   const filterOptions = new TestResultsFilterOptionsService(responseRepository, connection, workspaceExclusionService);
   const replay = new TestResultsReplayService(personsRepository, unitRepository, bookletRepository, responseRepository, bookletInfoRepository, chunkRepository, cacheService, workspaceExclusionService);

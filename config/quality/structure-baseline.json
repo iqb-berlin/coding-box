@@ -456,7 +456,7 @@
     },
     "apps/backend/src/app/database/services/coding/coding-progress.service.ts": {
       "file": {
-        "max-lines": 1546
+        "max-lines": 1532
       },
       "functions": {
         "class CodingProgressService#1/method getVariableCoverageOverview#1": {
@@ -753,7 +753,7 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 1040
+        "max-lines": 1029
       },
       "functions": {
         "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
@@ -766,7 +766,7 @@
           "max-lines-per-function": 127
         },
         "class TestResultsQueryService#1/method getWorkspaceTestResultsOverview#1": {
-          "max-lines-per-function": 149
+          "max-lines-per-function": 136
         },
         "class TestResultsQueryService#1/method quickSearchTestResults#1": {
           "max-lines-per-function": 157

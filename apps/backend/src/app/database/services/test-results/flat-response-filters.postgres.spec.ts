@@ -136,6 +136,112 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses({}, [1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
+  it('reuses the overview count only for the same unfiltered scope and snapshot', async () => {
+    const exclusions = { globalIgnoredUnits: ['IGNORED'], ignoredBooklets: [], testletIgnoredUnits: [] };
+    const groups = await service.getResponseStatusCounts(42, exclusions);
+    expect(groups.reduce((sum, group) => sum + Number(group.count), 0)).toBe(8);
+    const count = jest.spyOn(SelectQueryBuilder.prototype, 'getRawOne');
+    try {
+      await expectResponses({ limit: 2 }, [1, 2], 8);
+      expect(count).not.toHaveBeenCalled();
+      await expectResponses({ unit: 'UNIT_A', limit: 2 }, [1, 2], 4);
+      await expectResponses({ unit: 'UNIT_B', limit: 2 }, [5], 1);
+      const [foreign, total] = await service.findFlatResponses(43, { page: 1, limit: 2 });
+      expect(foreign.map(row => row.responseId)).toEqual([10]);
+      expect(total).toBe(1);
+      expect(count).toHaveBeenCalledTimes(3);
+      await db.query("INSERT INTO response (id, unitid, variableid, status) VALUES (98,5,'Z',3)");
+      await expectResponses({ limit: 2 }, [1, 2], 9);
+      expect(count).toHaveBeenCalledTimes(4);
+      await expectResponses({ limit: 3 }, [1, 2, 3], 9);
+      expect(count).toHaveBeenCalledTimes(4);
+      await db.query('DELETE FROM response WHERE id = 98');
+      await expectResponses({ limit: 2 }, [1, 2], 8);
+      expect(count).toHaveBeenCalledTimes(5);
+    } finally {
+      count.mockRestore();
+      await db.query('DELETE FROM response WHERE id = 98');
+    }
+  });
+
+  it('does not use a count from different exclusions even without a database write', async () => {
+    const otherScope = { globalIgnoredUnits: ['UNIT_A'], ignoredBooklets: ['BOOKLET_B'], testletIgnoredUnits: [] };
+    const groups = await service.getResponseStatusCounts(42, otherScope);
+    expect(groups.reduce((sum, group) => sum + Number(group.count), 0)).toBe(4);
+    await expectResponses({ limit: 1 }, [1], 8);
+  });
+
+  // A prefix divisible by each tested page size puts the existing fixture on deep pages.
+  const prefix = 48_000;
+  const insertPrefix = () => db.query(`INSERT INTO response (id, unitid, variableid, status)
+    SELECT 1000 + i, 1, '0', 3 FROM generate_series(1, $1::int) i`, [prefix]);
+
+  it('reads full and partial deep pages with tags, ties and null aliases', async () => {
+    await db.query(`INSERT INTO unit VALUES (21,1,'SECOND','UNIT_A'),(22,1,'FIRST',NULL);
+      INSERT INTO response (id, unitid, variableid, status, value) VALUES
+        (81,21,'D',3,'same variable'), (82,22,'A',3,'null alias');
+      INSERT INTO unit_tag VALUES (21,21,'review-alpha'),(22,22,'review-beta'),(23,22,'hidden')`);
+    try {
+      const all = await expectResponses({}, [1, 2, 3, 4, 81, 82, 5, 6, 7, 8]);
+      await insertPrefix();
+      for (const limit of [2, 3, 4]) {
+        for (let start = 0; start < all.length + limit; start += limit) {
+          const page = (prefix + start) / limit + 1;
+          const [rows, total] = await service.findFlatResponses(42, { page, limit });
+          expect(total).toBe(prefix + all.length);
+          expect(rows).toEqual(all.slice(start, start + limit));
+        }
+      }
+      const tagged = await expectResponses({ page: prefix / 4 + 2, limit: 4, tags: 'review' }, [81, 82, 5], prefix + 7);
+      expect(tagged[1]).toMatchObject({ unit: 'FIRST', tags: ['review-beta'] });
+      await expectResponses({ page: 2, limit: 2, responseValue: 'answer' }, [6], 3);
+      await db.query(`INSERT INTO response (id, unitid, variableid, status)
+        SELECT 50000 + i, 5, 'Z', 3 FROM generate_series(1, $1::int) i`, [prefix]);
+      await expectResponses({ page: prefix / 4 + 1, limit: 4 }, [1, 2, 3, 4], prefix * 2 + 10);
+    } finally {
+      await db.query(`DELETE FROM unit_tag WHERE id IN (21,22,23);
+        DELETE FROM response WHERE id IN (81,82) OR id > 1000; DELETE FROM unit WHERE id IN (21,22)`);
+    }
+  });
+
+  it('keeps the reverse offset stable when a row is appended after counting', async () => {
+    await insertPrefix();
+    const page = prefix / 3 + 3;
+    const readCount = SelectQueryBuilder.prototype.getRawOne;
+    const count = jest.spyOn(SelectQueryBuilder.prototype, 'getRawOne')
+      .mockImplementationOnce(async function appendRow(this: SelectQueryBuilder<ResponseEntity>) {
+        const value = await readCount.call(this);
+        await db.query("INSERT INTO response (id, unitid, variableid, status) VALUES (90,5,'Z',3)");
+        return value;
+      });
+    try {
+      await expectResponses({ page, limit: 3 }, [7, 8], prefix + 8);
+      expect(count).toHaveBeenCalledTimes(1);
+      await expectResponses({ page, limit: 3 }, [7, 8, 90], prefix + 9);
+    } finally {
+      count.mockRestore();
+      await db.query('DELETE FROM response WHERE id = 90 OR id > 1000');
+    }
+  });
+
+  it('can jump from the first to the last page without counting twice until a write commits', async () => {
+    await insertPrefix();
+    const last = { page: prefix / 3 + 3, limit: 3 };
+    const count = jest.spyOn(SelectQueryBuilder.prototype, 'getRawOne');
+    try {
+      await expectResponses({ limit: 3 }, [1001, 1002, 1003], prefix + 8);
+      expect(count).toHaveBeenCalledTimes(1);
+      await expectResponses(last, [7, 8], prefix + 8);
+      expect(count).toHaveBeenCalledTimes(1);
+      await db.query("INSERT INTO response (id, unitid, variableid, status) VALUES (91,5,'Z',3)");
+      await expectResponses(last, [7, 8, 91], prefix + 9);
+      expect(count).toHaveBeenCalledTimes(2);
+    } finally {
+      count.mockRestore();
+      await db.query('DELETE FROM response WHERE id = 91 OR id > 1000');
+    }
+  });
+
   it.each([false, true])('keeps count and page on the same snapshot with regexSearch=%s', async regexSearch => {
     await db.query('UPDATE response SET status_v2 = 5 WHERE id = 5');
     const getRawMany = SelectQueryBuilder.prototype.getRawMany;

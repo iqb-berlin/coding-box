@@ -176,6 +176,56 @@ describe('CodingProgressService variable coverage conflicts', () => {
     );
   });
 
+  it('shares only overlapping progress and coverage reads for the same workspace and version', async () => {
+    responseRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    codingJobUnitRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    cacheService.getNumber.mockResolvedValueOnce(1).mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(2).mockResolvedValueOnce(2);
+    await Promise.all([
+      service.getCodingProgressOverview(5),
+      service.getCaseCoverageOverview(5),
+      service.getCodingProgressOverview(5),
+      service.getCaseCoverageOverview(6)
+    ]);
+    expect(workspaceFilesService.getUnitVariableMap.mock.calls).toEqual([[5], [5], [6]]);
+    expect(responseRepository.createQueryBuilder).toHaveBeenCalledTimes(6);
+    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(4);
+    cacheService.getNumber.mockResolvedValue(2);
+    await service.getCodingProgressOverview(5);
+    expect(workspaceFilesService.getUnitVariableMap).toHaveBeenCalledTimes(4);
+  });
+
+  it('releases failed shared reads so a retry can recompute the scope', async () => {
+    workspaceFilesService.getUnitVariableMap.mockRejectedValueOnce(new Error('metadata unavailable'));
+    responseRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    codingJobUnitRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    const results = await Promise.allSettled([
+      service.getCodingProgressOverview(5), service.getCaseCoverageOverview(5)
+    ]);
+    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    await expect(service.getCaseCoverageOverview(5)).resolves.toMatchObject({ casesInJobs: 0 });
+    expect(workspaceFilesService.getUnitVariableMap).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts multiple assignments once for effective coverage and retains double coding', async () => {
+    workspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([['UNIT', new Set(['A'])]]));
+    responseRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder([
+      {
+        responseId: '1', unitName: 'unit', variableId: 'A', statusV1: '8'
+      },
+      {
+        responseId: '2', unitName: 'unit', variableId: 'A', statusV1: '8'
+      }
+    ]));
+    codingJobUnitRepository.createQueryBuilder.mockReturnValue(createQueryBuilder([
+      { responseId: '1' }, { responseId: '1' }, { responseId: '99' }
+    ]));
+    await expect(service.getCaseCoverageOverview(5)).resolves.toMatchObject({
+      casesInJobs: 2, doubleCodedCases: 1, effectiveCasesInJobs: 1, effectiveUnassignedCases: 1
+    });
+    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps one aggregation configuration while omitting unused answer values', async () => {
     const query = createQueryBuilder([]);
     responseRepository.createQueryBuilder.mockReturnValue(query);

@@ -1,6 +1,6 @@
 import type { SelectQueryBuilder } from 'typeorm';
 import type { ResponseEntity } from '../../entities/response.entity';
-import { MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES } from '../../utils/manual-coding-candidate.util';
+import { DERIVE_ERROR_STATUS, MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES } from '../../utils/manual-coding-candidate.util';
 
 export interface CoverageResponse {
   responseId: number;
@@ -37,6 +37,31 @@ export function mapCoverageRow(row: CoverageResponseRow): CoverageResponse {
     personCode: row.personCode ?? '',
     personGroup: row.personGroup ?? ''
   };
+}
+
+// Only narrow the rows transferred to the service. Status totals include unknown variables.
+export function filterCoverageCandidates(
+  query: SelectQueryBuilder<ResponseEntity>,
+  validVariables: ReadonlyMap<string, Set<string>>
+): void {
+  const units: string[] = [];
+  const variables: string[] = [];
+  validVariables.forEach((ids, name) => {
+    ids.forEach(id => {
+      units.push(name);
+      variables.push(id);
+    });
+  });
+
+  // Assigned derive errors do not require a matching definition. Keep non-ASCII names
+  // for the existing JS check, since database and JS case folding can differ.
+  query.andWhere(`(
+    response.status_v1 = :coverageDeriveError
+    OR octet_length(unit.name) <> char_length(unit.name)
+    OR (upper(unit.name COLLATE "C"), response.variableid) IN (
+      SELECT * FROM unnest(CAST(:coverageUnits AS text[]), CAST(:coverageVariables AS text[]))
+    )
+  )`, { coverageDeriveError: DERIVE_ERROR_STATUS, coverageUnits: units, coverageVariables: variables });
 }
 
 export async function countCoverageStatuses(query: SelectQueryBuilder<ResponseEntity>): Promise<{
