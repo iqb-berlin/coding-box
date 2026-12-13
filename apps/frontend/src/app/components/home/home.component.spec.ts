@@ -2,6 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TranslateModule } from '@ngx-translate/core';
 import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { ActivatedRoute, NavigationStart, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import {
@@ -114,6 +115,8 @@ describe('HomeComponent', () => {
         {
           provide: Router,
           useValue: {
+            currentNavigation: () => null,
+            lastSuccessfulNavigation: () => ({ previousNavigation: { id: 1 } }),
             navigate: routerNavigate,
             createUrlTree: jest.fn().mockReturnValue({}),
             serializeUrl: jest.fn().mockReturnValue('/workspace-admin/11'),
@@ -121,6 +124,7 @@ describe('HomeComponent', () => {
           }
         },
         provideHttpClient(),
+        provideHttpClientTesting(),
         provideZonelessChangeDetection()
       ]
     }).compileComponents();
@@ -285,6 +289,24 @@ describe('HomeComponent', () => {
     expect(mockAppService.refreshAuthData).not.toHaveBeenCalled();
 
     authStatusSubject.next('ready');
+    expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the just-loaded memberships once on initial navigation and refreshes on return', async () => {
+    const router = TestBed.inject(Router);
+    const previous = jest.spyOn(router, 'lastSuccessfulNavigation');
+    previous.mockReturnValueOnce({ previousNavigation: null } as ReturnType<Router['lastSuccessfulNavigation']>);
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11, accessLevel: 1, canCode: true }]
+    });
+    createComponent();
+    await fixture.whenStable();
+    expect(mockAppService.refreshAuthData).not.toHaveBeenCalled();
+    expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
+    fixture.destroy();
+    createComponent();
     expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(1);
   });
 

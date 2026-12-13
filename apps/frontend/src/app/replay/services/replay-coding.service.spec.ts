@@ -61,6 +61,72 @@ describe('ReplayCodingService', () => {
   });
 
   describe('reactive coding state readers', () => {
+    it('reuses counts across navigation and updates duplicate positions without rescanning the job', async () => {
+      const unit = {
+        id: 1, name: 'U', alias: null, bookletId: 1, testPerson: 'P', variableId: 'V'
+      };
+      const data = {
+        id: 1,
+        name: 'Replay',
+        currentUnitIndex: 0,
+        units: [unit, { ...unit, id: 2 }, { ...unit, id: 3, variableId: undefined }]
+      };
+      const key = jest.spyOn(service, 'generateCompositeKey');
+      const count = computed(() => service.getCompletedCount(data));
+      expect(count()).toBe(0);
+      expect(service.getProgressPercentage({ ...data, currentUnitIndex: 1 })).toBe(0);
+      expect(service.getOpenCount(data)).toBe(0);
+      expect(key).toHaveBeenCalledTimes(2);
+      key.mockClear();
+      await service.handleCodeSelected({
+        variableId: 'V',
+        code: null,
+        codingIssueOption: {
+          id: 'new', code: -2, label: 'New', description: 'Explain'
+        }
+      }, 'P', 'U', 1, data);
+      expect(count()).toBe(0);
+      service.updateLocalNotes('P', 'U', 'V', 'reason');
+      expect(count()).toBe(2);
+      expect(service.getProgressPercentage(data)).toBe(67);
+      service.updateLocalNotes('P', 'U', 'V', '');
+      expect(count()).toBe(0);
+      expect(key).toHaveBeenCalledTimes(3);
+      await service.handleCodeSelected({
+        variableId: 'V', code: { id: 1, label: 'one' } as never, codingIssueOption: null
+      }, 'P', 'U', 1, data);
+      expect(count()).toBe(2);
+      expect(service.getCompletedCount({ ...data, units: [unit] })).toBe(1);
+      await service.handleCodeSelected({ variableId: 'V', code: null, codingIssueOption: null }, 'P', 'U', 1, data);
+      expect(count()).toBe(0);
+    });
+
+    it('rebuilds the counts when a new session reuses the visible units', () => {
+      const data = {
+        id: 1,
+        name: 'Replay',
+        currentUnitIndex: 0,
+        units: [{
+          id: 1, name: 'U', alias: null, bookletId: 1, testPerson: 'P', variableId: 'V'
+        }]
+      };
+      const key = service.generateCompositeKey('P', 'U', 'V');
+      const session = {
+        units: [],
+        notes: {},
+        job: {
+          status: 'active', showScore: false, allowComments: true, suppressGeneralInstructions: false, comment: null
+        },
+        serverTimings: { totalMs: 1 }
+      };
+      expect(service.getCompletedCount(data)).toBe(0);
+      service.applyReplayCodingSession({ ...session, progress: { [key]: { id: 1, label: 'one' } } });
+      expect(service.getProgressPercentage(data)).toBe(100);
+      service.applyReplayCodingSession({ ...session, progress: { [`${key}:open`]: { id: -1, label: 'OPEN' } } });
+      expect(service.getCompletedCount(data)).toBe(0);
+      expect(service.getOpenCount(data)).toBe(1);
+    });
+
     it('invalidates derived notes when local drafts change or are cleared', () => {
       const notes = computed(() => service.getNotes('p1', 'u1', 'v1'));
       expect(notes()).toBe('');

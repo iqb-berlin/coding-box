@@ -14,7 +14,6 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { IndexedReplayUnit, ReplayUnitIndex, sameBundleCase } from './replay-unit-index';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
@@ -34,7 +33,7 @@ import {
   SelectableItem,
   CodingIssueDto
 } from '../../../models/coding-interfaces';
-import { renderManualInstruction } from '../../utils/render-manual-instruction';
+import { ManualInstructionRenderer } from '../../services/manual-instruction-renderer.service';
 import { hasManualInstruction } from '../../utils/manual-coding.util';
 import { findVariableCodingByPublicId } from '../../utils/coding-scheme.util';
 
@@ -64,6 +63,7 @@ interface BundleVariableNavigationItem {
   selector: 'coding-box-code-selector',
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
+  providers: [ManualInstructionRenderer],
   imports: [FormsModule, MatListModule, MatButtonModule, MatDividerModule, MatFormFieldModule, MatInputModule, MatIconModule, MatTooltipModule, MatProgressBarModule, TranslateModule],
   templateUrl: './code-selector.component.html',
   styleUrls: ['./code-selector.component.css'],
@@ -81,7 +81,7 @@ export class CodeSelectorComponent implements OnChanges {
 
   private readonly injector = inject(Injector);
 
-  private readonly sanitizer = inject(DomSanitizer);
+  protected readonly instructions = inject(ManualInstructionRenderer);
   private readonly translateService = inject(TranslateService);
   private readonly translations = toSignal(merge(
     this.translateService.onLangChange ?? EMPTY,
@@ -156,8 +156,6 @@ export class CodeSelectorComponent implements OnChanges {
     this.codeAssignmentUncertainOptionId,
     this.newCodeNeededOptionId
   ]);
-
-  private readonly safeHtmlCache = new Map<string, SafeHtml>();
 
   private readonly indexedUnitsByVariable =
     this.unitIndex.byVariable;
@@ -316,16 +314,6 @@ export class CodeSelectorComponent implements OnChanges {
         }
       }
     }
-  }
-
-  protected getSafeHtml(instructions: string): SafeHtml {
-    const html = instructions || '';
-    const cached = this.safeHtmlCache.get(html);
-    if (cached) return cached;
-
-    const trustedHtml = this.sanitizer.bypassSecurityTrustHtml(renderManualInstruction(html));
-    this.safeHtmlCache.set(html, trustedHtml);
-    return trustedHtml;
   }
 
   private createMissingLegacyCode(codeId: number): SelectableItem {

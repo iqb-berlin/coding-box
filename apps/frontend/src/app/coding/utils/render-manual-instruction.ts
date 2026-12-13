@@ -1,5 +1,6 @@
 import createDOMPurify, { Config } from 'dompurify';
-import katex from 'katex';
+
+export type FormulaRenderer = typeof import('katex').renderToString;
 
 // Isolate the instruction policy from other DOMPurify users.
 const purifier = createDOMPurify();
@@ -92,8 +93,12 @@ function restoreFormulaTokens(root: DocumentFragment): void {
   });
 }
 
-export function renderManualInstruction(html: string): string {
-  if (!purifier.isSupported) return '';
+export function renderManualInstruction(html: string, renderMath?: FormulaRenderer): {
+  html: string;
+  needsRenderer: boolean;
+} {
+  if (!purifier.isSupported) return { html: '', needsRenderer: false };
+  let needsRenderer = false;
   const template = document.createElement('template');
   template.innerHTML = purifier.sanitize(html, policy);
   restoreFormulaTokens(template.content);
@@ -104,10 +109,16 @@ export function renderManualInstruction(html: string): string {
     output.className = 'iqb-math-formula';
     const style = formula.getAttribute('style');
     if (style) output.setAttribute('style', style);
-    output.innerHTML = katex.renderToString(latex, {
-      output: 'mathml', trust: false, throwOnError: false, strict: 'ignore'
-    });
+    if (renderMath) {
+      output.innerHTML = renderMath(latex, {
+        output: 'mathml', trust: false, throwOnError: false, strict: 'ignore'
+      });
+    } else {
+      // Keep formula-only choices readable while loading or if the chunk is unavailable.
+      output.textContent = latex;
+      needsRenderer = true;
+    }
     formula.replaceWith(output);
   });
-  return purifier.sanitize(template.innerHTML, policy);
+  return { html: purifier.sanitize(template.innerHTML, policy), needsRenderer };
 }

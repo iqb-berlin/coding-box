@@ -1,11 +1,11 @@
 <h1 mat-dialog-title>{{ 'replay.navigate-dialog.title' | translate }}</h1>
 
 <div mat-dialog-content>
-  <div class="navigation-table-container">
+  <div class="navigation-table-container" #tableContainer>
     <table
       mat-table
       [dataSource]="dataSource"
-      matSort
+      matSort (matSortChange)="dataSource.paginator?.firstPage(); tableContainer.scrollTop = 0"
       class="navigation-table">
 
       <!-- Position Column -->
@@ -71,7 +71,13 @@
     </table>
   </div>
 
-  @if (dataSource.data.length === 0) {
+  @if (navigationUnits.length > pageSize) {
+    <mat-paginator [pageSize]="pageSize" [hidePageSize]="true" [showFirstLastButtons]="true"
+      [attr.aria-label]="'replay.navigate-dialog.title' | translate"
+      (page)="tableContainer.scrollTop = 0" />
+  }
+
+  @if (navigationUnits.length === 0) {
     <p class="no-units-message">{{ 'replay.navigate-dialog.no-coded-units' | translate }}</p>
   }
 </div>

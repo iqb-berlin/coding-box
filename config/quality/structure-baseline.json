@@ -942,7 +942,7 @@
     },
     "apps/frontend/src/app/coding/components/code-selector/code-selector.component.ts": {
       "file": {
-        "max-lines": 908
+        "max-lines": 899
       },
       "functions": {}
     },
@@ -1067,7 +1067,7 @@
     },
     "apps/frontend/src/app/replay/services/replay-coding.service.ts": {
       "file": {
-        "max-lines": 1139
+        "max-lines": 1127
       },
       "functions": {}
     },

@@ -183,7 +183,7 @@
       <div class="code-list scrollable-codes">
         @if (hasVariableManualInstruction) {
           <div class="code-row general-instruction-row">
-            <div class="code-instruction" [innerHTML]="getSafeHtml(variableManualInstructionValue || '')"></div>
+            <div class="code-instruction" [innerHTML]="instructions.render(variableManualInstructionValue || '')"></div>
           </div>
         }
         @if (legacySelectedCodeValue) {
@@ -236,7 +236,7 @@
             </div>
             @if (item.manualInstruction) {
               <div class="code-instruction"
-              [innerHTML]="getSafeHtml(item.manualInstruction)"></div>
+              [innerHTML]="instructions.render(item.manualInstruction)"></div>
             }
           </div>
         }

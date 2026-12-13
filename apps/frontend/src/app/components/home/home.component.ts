@@ -102,7 +102,12 @@ export class HomeComponent implements OnInit {
   }
 
   private refreshHomeAuthData(): void {
-    this.appService.refreshAuthData().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+    // AppComponent finishes loading memberships before starting initial navigation.
+    // Later visits must refresh them, even if a previous home visit succeeded.
+    const navigation = this.router.currentNavigation() ?? this.router.lastSuccessfulNavigation();
+    const justLoaded = navigation?.previousNavigation === null && this.authData().userId > 0;
+    const ready = justLoaded ? of('updated') : this.appService.refreshAuthData();
+    ready.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       if (!this.navigationStarted && !this.isPersonalCodingJobsRedirectChecked &&
         this.authData().userId > 0 &&
         !this.authData().isAdmin) {
