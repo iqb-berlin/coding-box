@@ -883,6 +883,19 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.checkRedisConnection()).resolves.toMatchObject({ connected: false });
   });
 
+  it('keeps foreign analysis jobs untouched when clearing a workspace with a mixture of job states', async () => {
+    const foreign = createJob({ workspaceId: 2 }, 'active');
+    const waiting = createJob({ workspaceId: 1 });
+    const active = createJob({ workspaceId: 1 }, 'active');
+    active.remove.mockRejectedValueOnce(new Error('locked'));
+    queue('variable-analysis').getJobs.mockResolvedValue([foreign, active, waiting]);
+    await service.deleteVariableAnalysisJobs(1);
+    expect(foreign.remove).not.toHaveBeenCalled();
+    expect(foreign.updateData).not.toHaveBeenCalled();
+    expect(active.updateData).toHaveBeenCalledWith({ workspaceId: 1, skipRetries: true });
+    expect(waiting.remove).toHaveBeenCalledTimes(1);
+  });
+
   it('stops retries without removing an active variable analysis on cancellation', async () => {
     const activeJob = createJob({ workspaceId: 1 }, 'active');
     queue('variable-analysis').getJob.mockResolvedValue(activeJob);
