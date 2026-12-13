@@ -811,18 +811,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/test-results/variable-analysis-replay.service.ts": {
-      "file": {},
-      "functions": {
-        "class VariableAnalysisReplayService#1/method getVariableAnalysis#1": {
-          "max-lines-per-function": 283
-        },
-        "class VariableAnalysisReplayService#1/method getVariableAnalysis#1/function runAnalysis#1": {
-          "complexity": 51,
-          "max-lines-per-function": 250
-        }
-      }
-    },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
         "max-lines": 937
