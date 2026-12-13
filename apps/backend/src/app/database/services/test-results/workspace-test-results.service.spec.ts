@@ -2238,6 +2238,30 @@ describe('WorkspaceTestResultsService', () => {
       repeatedStartThreshold: 2
     };
 
+    it('keeps every event in a large log batch and handles repeated unit starts', async () => {
+      const bookletLogQb = mockQueryBuilder();
+      const unitQb = mockQueryBuilder();
+      const unitLogQb = mockQueryBuilder();
+      (bookletLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(bookletLogQb);
+      (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
+      (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitLogQb);
+      const eventCount = 150285;
+      bookletLogQb.getRawMany.mockResolvedValue(Array.from({ length: eventCount }, (_, index) => ({
+        bookletid: 1, key: 'CONNECTION', parameter: 'LOST', ts: index + 1
+      })));
+      unitQb.getMany.mockResolvedValue([{ id: 11, bookletid: 1 }]);
+      unitLogQb.getRawMany.mockResolvedValue(Array.from({ length: 800 }, (_, index) => ({
+        unitid: 11, key: index < 400 ? 'STARTED' : 'ENDED', ts: 1000 + index * 10
+      })));
+
+      const result = await fixture.anomalies.findLogAnomaliesForBooklets([1], thresholds);
+      expect(result.get(1)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'connection_lost', count: eventCount }),
+        expect.objectContaining({ code: 'long_loading', count: 1, evidence: expect.stringContaining('7990 ms') })
+      ]));
+    });
+
     it('should split booklet-scoped log anomaly lookups into batches', async () => {
       const bookletIds = Array.from({ length: 1001 }, (_, index) => index + 1);
       const bookletLogQbs: Array<ReturnType<typeof mockQueryBuilder>> = [];
@@ -2292,7 +2316,7 @@ describe('WorkspaceTestResultsService', () => {
         .mockImplementation(() => {
           const qb = mockQueryBuilder();
           if (bookletLogQbs.length === 0) {
-            qb.getMany.mockReturnValue(firstBookletBatch);
+            qb.getRawMany.mockReturnValue(firstBookletBatch);
           }
           bookletLogQbs.push(qb);
           return qb;
@@ -2344,7 +2368,7 @@ describe('WorkspaceTestResultsService', () => {
         .mockImplementation(() => {
           const qb = mockQueryBuilder();
           if (bookletLogQbs.length === 1) {
-            qb.getMany.mockRejectedValue(failure);
+            qb.getRawMany.mockRejectedValue(failure);
           }
           bookletLogQbs.push(qb);
           return qb;
@@ -2480,7 +2504,7 @@ describe('WorkspaceTestResultsService', () => {
       (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(sessionQb);
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
       (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitLogQb);
-      bookletLogQb.getMany.mockResolvedValue([]);
+      bookletLogQb.getRawMany.mockResolvedValue([]);
       sessionQb.getRawMany.mockResolvedValue([]);
       unitQb.getMany.mockResolvedValue([
         {
@@ -2490,7 +2514,7 @@ describe('WorkspaceTestResultsService', () => {
           alias: 'unit-a'
         }
       ]);
-      unitLogQb.getMany.mockResolvedValue([
+      unitLogQb.getRawMany.mockResolvedValue([
         {
           id: 1,
           unitid: 11,
@@ -2540,7 +2564,7 @@ describe('WorkspaceTestResultsService', () => {
       (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(sessionQb);
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
       (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitLogQb);
-      bookletLogQb.getMany.mockResolvedValue([]);
+      bookletLogQb.getRawMany.mockResolvedValue([]);
       sessionQb.getRawMany.mockResolvedValue([]);
       unitQb.getMany.mockResolvedValue([
         {
@@ -2550,7 +2574,7 @@ describe('WorkspaceTestResultsService', () => {
           alias: 'unit-a'
         }
       ]);
-      unitLogQb.getMany.mockResolvedValue([
+      unitLogQb.getRawMany.mockResolvedValue([
         {
           id: 1,
           unitid: 11,
@@ -2597,7 +2621,7 @@ describe('WorkspaceTestResultsService', () => {
       bookletNameQb.getRawMany.mockResolvedValue([
         { id: 1, name: 'booklet-a' }
       ]);
-      bookletLogQb.getMany.mockResolvedValue([]);
+      bookletLogQb.getRawMany.mockResolvedValue([]);
       sessionQb.getRawMany.mockResolvedValue([]);
       unitQb.getMany.mockResolvedValue([
         {
@@ -2607,7 +2631,7 @@ describe('WorkspaceTestResultsService', () => {
           alias: 'ignored-unit'
         }
       ]);
-      unitLogQb.getMany.mockResolvedValue([
+      unitLogQb.getRawMany.mockResolvedValue([
         {
           id: 1,
           unitid: 11,

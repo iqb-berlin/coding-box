@@ -161,52 +161,67 @@
   background-color: white;
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  padding: clamp(12px, 2vw, 24px);
-  margin-bottom: 24px;
+  padding: 0 clamp(12px, 2vw, 24px);
+  margin-bottom: 16px;
   width: 100%;
   box-sizing: border-box;
-  max-width: 100%;
-  overflow: hidden;
   min-width: 0;
-  border: 1px solid rgba(0, 0, 0, 0.03);
+  border: 1px solid rgba(0, 0, 0, 0.06);
 
-  @media (max-width: 700px) {
-    padding: 16px;
+  &[open] {
+    padding-bottom: 16px;
+
+    .log-quality-header mat-icon {
+      transform: rotate(180deg);
+    }
+  }
+
+  .log-quality-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    min-height: 48px;
+    gap: 8px;
+    cursor: pointer;
+    color: #006064;
+    list-style: none;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: 2px;
+    }
+
+    &:hover .section-title {
+      text-decoration: underline;
+    }
   }
 
   .section-title {
-    font-size: 22px;
+    font-size: 18px;
     font-weight: 500;
-    color: #1976d2;
-    margin: 0 0 10px 0;
+    color: inherit;
+    margin: 0;
     letter-spacing: 0;
   }
 
   .section-description {
     font-size: 14px;
-    color: #666;
-    margin: 0 0 20px 0;
+    color: #555;
+    margin: 0 0 12px;
     line-height: 1.5;
   }
 
   mat-divider {
-    margin-bottom: 20px;
+    margin-bottom: 16px;
     opacity: 0.7;
-  }
-}
-
-
-
-.log-quality-card {
-  .log-quality-header {
-    align-items: flex-start;
-    display: flex;
-    gap: 12px;
-    justify-content: space-between;
-    min-width: 0;
   }
 
   .log-quality-pill {
+    margin-left: auto;
     align-items: center;
     background-color: rgba(25, 118, 210, 0.08);
     border: 1px solid rgba(25, 118, 210, 0.24);
@@ -230,7 +245,7 @@
     &.warning {
       background-color: rgba(245, 124, 0, 0.1);
       border-color: rgba(245, 124, 0, 0.34);
-      color: #bf5f00;
+      color: #894600;
     }
 
     &.clean {
@@ -393,10 +408,6 @@
       justify-self: start;
     }
   }
-
-  .log-quality-card .log-quality-header {
-    flex-direction: column;
-  }
 }
 
 // Card styles
@@ -469,7 +480,6 @@
     margin: 10px;
   }
 
-  .log-quality-card,
   .data-card,
   .booklets-card,
   .responses-card,
