@@ -1792,6 +1792,41 @@ describe('JobDefinitionService', () => {
     ]);
   });
 
+  it('reads shared bundles once without sharing options across definitions or planning existing jobs twice', async () => {
+    const variable = { unitName: 'Unit 1', variableId: 'Var 1' };
+    jobDefinitionRepository.find.mockResolvedValue([
+      {
+        id: 1,
+        workspace_id: 7,
+        assigned_variable_bundles: [{
+          id: 10,
+          name: 'Saved',
+          caseOrderingMode: 'alternating',
+          variables: [{ ...variable, includeDeriveError: true }]
+        }]
+      },
+      {
+        id: 2,
+        workspace_id: 7,
+        assigned_variable_bundles: [{ id: 10, name: 'Saved', caseOrderingMode: 'continuous' }]
+      }
+    ]);
+    variableBundleRepository.find.mockResolvedValue([{ id: 10, name: 'Current', variables: [variable] }]);
+    codingJobService.getCodingJobCountsByDefinitionIds.mockResolvedValue(new Map([[2, 1]]));
+    const result = await service.getJobDefinitions(7, { includePlannedUsage: true });
+    expect(variableBundleRepository.find).toHaveBeenCalledTimes(1);
+    expect(result[0].assigned_variable_bundles?.[0]).toMatchObject({
+      name: 'Current', caseOrderingMode: 'alternating', variables: [{ ...variable, includeDeriveError: true }]
+    });
+    expect(result[1].assigned_variable_bundles?.[0]).toMatchObject({
+      name: 'Current', caseOrderingMode: 'continuous', variables: [variable]
+    });
+    expect(result[1].assigned_variable_bundles?.[0].variables?.[0]).not.toHaveProperty('includeDeriveError');
+    expect(codingJobService.calculateDistributionVariableUsageByStatusBatch).toHaveBeenCalledWith(
+      7, [expect.objectContaining({ key: 1 })]
+    );
+  });
+
   it('normalizes bundled variable opt-ins when attaching planned usage to listed definitions', async () => {
     jobDefinitionRepository.find.mockResolvedValue([
       {
@@ -1825,6 +1860,7 @@ describe('JobDefinitionService', () => {
     ]));
 
     await service.getJobDefinitions(7, { includePlannedUsage: true });
+    expect(variableBundleRepository.find).toHaveBeenCalledTimes(1);
 
     expect(codingJobService.calculateDistributionVariableUsageByStatusBatch).toHaveBeenCalledWith(7, [
       expect.objectContaining({
@@ -3324,6 +3360,7 @@ describe('JobDefinitionService', () => {
     usersRepository.find.mockResolvedValue([{ id: 1, username: 'Ada' }]);
 
     const preview = await service.previewCodingJobFromDefinition(14, 7);
+    expect(variableBundleRepository.find).toHaveBeenCalledTimes(1);
 
     expect(codingJobService.calculateDistribution).toHaveBeenCalledWith(7, expect.objectContaining({
       selectedVariables: [{ unitName: 'Unit-A', variableId: 'B', includeDeriveError: true }],

@@ -624,15 +624,9 @@
     },
     "apps/backend/src/app/database/services/jobs/job-definition.service.ts": {
       "file": {
-        "max-lines": 2127
+        "max-lines": 1422
       },
       "functions": {
-        "class JobDefinitionService#1/method attachCreatedJobsCounts#1": {
-          "max-lines-per-function": 128
-        },
-        "class JobDefinitionService#1/method checkVariableConflicts#1": {
-          "max-lines-per-function": 137
-        },
         "class JobDefinitionService#1/method collectExistingJobBoundChanges#1": {
           "complexity": 22
         },
