@@ -147,7 +147,7 @@ describe('CodeSelectorComponent', () => {
     }
   });
 
-  it('renders formula tokens and selects imported formula-only codes', () => {
+  it('renders formula tokens and selects imported formula-only codes', async () => {
     const scheme = JSON.parse(JSON.stringify(mixedCodingScheme));
     scheme.variableCodings[0].manualInstruction = '<p>Wert [[iqb-math:x%5E2]]</p>';
     scheme.variableCodings[0].codes[0].manualInstruction =
@@ -155,6 +155,9 @@ describe('CodeSelectorComponent', () => {
     fixture.componentRef.setInput('codingScheme', scheme);
     fixture.componentRef.setInput('variableId', 'VAR1');
     fixture.componentRef.setInput('isCodingActive', true);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.general-instruction-row').textContent).toContain('x^2');
+    await fixture.whenStable();
     fixture.detectChanges();
     const variable = fixture.nativeElement.querySelector('.general-instruction-row');
     expect(variable.querySelector('math msup')).toBeTruthy();

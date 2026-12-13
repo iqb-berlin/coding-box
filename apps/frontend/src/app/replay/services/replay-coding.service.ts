@@ -13,6 +13,7 @@ import {
   Code, CodingScheme, CodeSelectedEvent
 } from '../../models/coding-interfaces';
 import { findVariableCodingByPublicId } from '../../coding/utils/coding-scheme.util';
+import { ReplayProgressIndex } from './replay-progress-index';
 import { UnitsReplay, UnitsReplayUnit } from './units-replay.service';
 import type { ReplayCodingSessionDto } from '../../../../../../api-dto/coding/replay-coding-session.dto';
 
@@ -67,6 +68,7 @@ export class ReplayCodingService implements OnDestroy {
   private readonly newCodeNeededOptionId = -2;
   // Track in-place collection changes without copying large coding jobs on every save.
   private readonly codingStateVersion = signal(0);
+  private progressIndex?: ReplayProgressIndex;
   private readonly saveError = signal(false);
 
   private readonly codingSchemeState = signal<CodingScheme | null>(null);
@@ -310,7 +312,7 @@ export class ReplayCodingService implements OnDestroy {
     this.codingJobCommentRevision = 0;
     this.savedCodingJobCommentRevision = 0;
     this.recoveredCodingJobCommentChanged = false;
-    this.codingStateVersion.update(version => version + 1);
+    this.notifyProgressChanged();
   }
 
   setAuthToken(authToken?: string): void {
@@ -360,7 +362,7 @@ export class ReplayCodingService implements OnDestroy {
     this.latestRequestedSelectionByKey = new Map(snapshot.pendingSelections || []);
     this.openUnitKeys = new Set(snapshot.openUnitKeys || []);
     this.notes = new Map(snapshot.notes || []);
-    this.codingStateVersion.update(version => version + 1);
+    this.notifyProgressChanged();
     this.codingJobComment = snapshot.codingJobComment ?? this.codingJobComment;
     this.recoveredCodingJobCommentChanged = snapshot.codingJobCommentChanged === true ||
       (
@@ -533,7 +535,7 @@ export class ReplayCodingService implements OnDestroy {
     this.openUnitKeys.clear();
     this.notes.clear();
     this.latestRequestedSelectionByKey.clear();
-    this.codingStateVersion.update(version => version + 1);
+    this.notifyProgressChanged();
   }
 
   private applySavedProgress(savedProgress: Record<string, SavedCode>): void {
@@ -553,14 +555,14 @@ export class ReplayCodingService implements OnDestroy {
         this.openUnitKeys.delete(compositeKey);
       }
     });
-    this.codingStateVersion.update(version => version + 1);
+    this.notifyProgressChanged();
   }
 
   private applySavedNotes(savedNotes: Record<string, string>): void {
     Object.keys(savedNotes).forEach(key => {
       this.notes.set(key, savedNotes[key]);
     });
-    this.codingStateVersion.update(version => version + 1);
+    this.notifyProgressChanged();
   }
 
   findCodeById(codeId: number): Code | null {
@@ -719,8 +721,9 @@ export class ReplayCodingService implements OnDestroy {
       }
       if (this.shouldApplySelectionMutation(compositeKey, revision, contextSnapshot)) {
         this.selectedCodes.delete(compositeKey);
-        this.codingStateVersion.update(version => version + 1);
         this.openUnitKeys.delete(compositeKey);
+        this.notifyProgressChanged(compositeKey);
+        this.checkCodingJobCompletion(unitsData);
       }
       return null;
     }
@@ -741,25 +744,6 @@ export class ReplayCodingService implements OnDestroy {
       if (event.codingIssueOption) {
         normalizedCode.codingIssueOption = event.codingIssueOption.code;
       }
-      this.latestRequestedSelectionByKey.set(compositeKey, normalizedCode);
-
-      if (this.codingJobId) {
-        await this.saveCodingProgressIfSelectedCodePersistable(
-          compositeKey,
-          workspaceId,
-          this.codingJobId,
-          testPerson,
-          unitId,
-          event.variableId,
-          normalizedCode
-        );
-      }
-      if (!this.shouldApplySelectionMutation(compositeKey, revision, contextSnapshot)) {
-        return null;
-      }
-      this.selectedCodes.set(compositeKey, normalizedCode);
-      this.codingStateVersion.update(version => version + 1);
-      this.openUnitKeys.delete(compositeKey);
     } else if (event.codingIssueOption) {
       // Handle coding issue option-only case (legacy support)
       const codingIssueOption = event.codingIssueOption;
@@ -771,6 +755,9 @@ export class ReplayCodingService implements OnDestroy {
         description: codingIssueOption.description,
         codingIssueOption: codingIssueOption.code
       };
+    }
+
+    if (normalizedCode) {
       this.latestRequestedSelectionByKey.set(compositeKey, normalizedCode);
       if (this.codingJobId) {
         await this.saveCodingProgressIfSelectedCodePersistable(
@@ -787,8 +774,8 @@ export class ReplayCodingService implements OnDestroy {
         return null;
       }
       this.selectedCodes.set(compositeKey, normalizedCode);
-      this.codingStateVersion.update(version => version + 1);
       this.openUnitKeys.delete(compositeKey);
+      this.notifyProgressChanged(compositeKey);
     }
 
     this.checkCodingJobCompletion(unitsData);
@@ -839,34 +826,37 @@ export class ReplayCodingService implements OnDestroy {
     this.isCodingJobCompleted = completedReplays === totalReplays;
   }
 
+  private notifyProgressChanged(key?: string): void {
+    if (key === undefined) {
+      this.progressIndex = undefined;
+    } else {
+      this.progressIndex?.update(key);
+    }
+    this.codingStateVersion.update(version => version + 1);
+  }
+
+  private progressFor(units: UnitsReplayUnit[]): ReplayProgressIndex {
+    this.codingStateVersion();
+    // Navigation replaces the wrapper and keeps the same ordered unit array.
+    if (this.progressIndex?.units !== units) {
+      this.progressIndex = new ReplayProgressIndex(
+        units,
+        unit => this.generateCompositeKey(unit.testPerson || '', unit.name || '', unit.variableId || ''),
+        key => this.isCompletedSelection(key, this.selectedCodes.get(key)),
+        key => this.openUnitKeys.has(key)
+      );
+    }
+    return this.progressIndex;
+  }
+
   getCompletedCount(unitsData: UnitsReplay | null): number {
-    if (!unitsData) return 0;
-    return unitsData.units.filter((unit: UnitsReplayUnit) => {
-      if (unit.variableId) {
-        const compositeKey = this.generateCompositeKey(
-          unit.testPerson || '',
-          unit.name || '',
-          unit.variableId
-        );
-        return this.isUnitCodedByCompositeKey(compositeKey);
-      }
-      return false;
-    }).length;
+    return unitsData ? this.progressFor(unitsData.units).completed : 0;
   }
 
   getOpenCount(unitsData: UnitsReplay | null = null): number {
+    if (unitsData) return this.progressFor(unitsData.units).open;
     this.codingStateVersion();
-    if (!unitsData) return this.openUnitKeys.size;
-
-    return unitsData.units.filter((unit: UnitsReplayUnit) => {
-      if (!unit.variableId) return false;
-      const compositeKey = this.generateCompositeKey(
-        unit.testPerson || '',
-        unit.name || '',
-        unit.variableId
-      );
-      return this.openUnitKeys.has(compositeKey);
-    }).length;
+    return this.openUnitKeys.size;
   }
 
   getProgressPercentage(unitsData: UnitsReplay | null): number {
@@ -901,7 +891,7 @@ export class ReplayCodingService implements OnDestroy {
     } else {
       this.notes.delete(compositeKey);
     }
-    this.codingStateVersion.update(version => version + 1);
+    this.notifyProgressChanged(compositeKey);
   }
 
   async saveNotes(
@@ -1207,9 +1197,9 @@ export class ReplayCodingService implements OnDestroy {
     this.openUnitKeys.delete(compositeKey);
     if (selectedCodeToSave !== null) {
       this.selectedCodes.set(compositeKey, selectedCodeToSave);
-      this.codingStateVersion.update(version => version + 1);
       this.latestRequestedSelectionByKey.set(compositeKey, selectedCodeToSave);
     }
+    this.notifyProgressChanged(compositeKey);
     await this.saveCodingProgress(
       workspaceId,
       jobId,

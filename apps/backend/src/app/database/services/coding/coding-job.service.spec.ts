@@ -5194,11 +5194,12 @@ describe('CodingJobService', () => {
       case_ordering_mode: 'continuous'
     });
     codingJobVariableBundleRepository.find.mockResolvedValue([]);
-    codingJobUnitRepository.find.mockResolvedValue([
+    const unitsQuery = createQueryBuilder([
       createUnit(1, 'open', true, null, null),
       createUnit(2, 'coded-a', false, 7, 'First note'),
       createUnit(3, 'coded-b', false, 7, 'Second note')
     ]);
+    codingJobUnitRepository.createQueryBuilder.mockReturnValueOnce(unitsQuery);
     codingFileCacheService.getVariablePageMap.mockResolvedValue(
       new Map([['VAR', '0']])
     );
@@ -5214,10 +5215,12 @@ describe('CodingJobService', () => {
 
     const result = await service.getCodingJobReplaySession(10, 3, true);
 
-    expect(codingJobUnitRepository.find).toHaveBeenCalledTimes(1);
-    expect(codingJobUnitRepository.find).toHaveBeenCalledWith({
-      where: { coding_job_id: 10 }
-    });
+    expect(unitsQuery.getRawMany).toHaveBeenCalledTimes(1);
+    expect(unitsQuery.where).toHaveBeenCalledWith({ coding_job_id: 10 });
+    expect(unitsQuery.select).toHaveBeenCalledWith(expect.arrayContaining([
+      'unit.notes AS notes', 'unit.is_open AS is_open', 'unit.code AS code',
+      'unit.score AS score', 'unit.coding_issue_option AS coding_issue_option'
+    ]));
     expect(result.units).toHaveLength(1);
     expect(result.units[0]).toMatchObject({
       responseId: 1,

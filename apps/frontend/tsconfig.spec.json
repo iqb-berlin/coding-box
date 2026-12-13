@@ -2,8 +2,7 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "../../dist/out-tsc",
-    "module": "Node16",
-    "moduleResolution": "Node16",
+    "moduleResolution": "bundler",
     "isolatedModules": true,
     "emitDecoratorMetadata": false,
     "types": ["jest", "node"],
