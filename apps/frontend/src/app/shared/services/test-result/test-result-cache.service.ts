@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { defer, Observable, of } from 'rxjs';
 import { tap, map, finalize } from 'rxjs/operators';
+import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { SERVER_URL } from '../../../injection-tokens';
 
 interface CacheEntry<T> {
@@ -20,10 +21,6 @@ interface TestResultItem {
   group: string;
   login: string;
   uploaded_at: Date;
-  [key: string]: unknown;
-}
-
-interface PersonTestResult {
   [key: string]: unknown;
 }
 

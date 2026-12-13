@@ -64,6 +64,24 @@ describe('Zoneless information dialogs from the results table', () => {
     cy.then(() => { expect(unexpectedRequests).to.deep.equal([]); });
   });
 
+  it('shows undated events and explains the elapsed booklet span in the results table', () => {
+    cy.intercept('GET', '**/api/admin/workspace/5/units/10/booklet-logs', {
+      body: { navigationStatus: 'complete', logs: [
+        { key: 'CONTROLLER', parameter: 'RUNNING', ts: '1797057669479' },
+        { key: 'CONNECTION', parameter: 'LOST', ts: '0' },
+        { key: 'CONTROLLER', parameter: 'TERMINATED', ts: '1797057852479' }
+      ] }
+    });
+    cy.get('button[aria-label="Logs des Testhefts anzeigen"]').click();
+    cy.get('coding-box-log-dialog').within(() => {
+      cy.contains('Navigationsmeldung für alle berücksichtigten Aufgaben').should('be.visible');
+      cy.contains('Zeitspanne im Heft').should('be.visible');
+      cy.contains('03:03').should('be.visible');
+      cy.contains('Pausen und Unterbrechungen').should('be.visible');
+      cy.contains('.log-item', 'LOST').contains('Zeitpunkt unbekannt').should('be.visible');
+    });
+  });
+
   it('keeps both filter actions together at wide and narrow widths', () => {
     for (const width of [2400, 390]) {
       cy.viewport(width, 1000);

@@ -10,6 +10,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
+import { normalizeLogThresholds } from '../../../shared/services/test-result/test-result-preferences';
 
 export type TestResultsFlatTableSettingsDialogData = {
   audioLowThreshold: number;
@@ -117,25 +118,17 @@ export class TestResultsFlatTableSettingsDialogComponent {
   protected save(): void {
     const parsed = Number(this.audioLowThreshold);
     const shortParsed = Number(this.shortProcessingThresholdMs);
-    const longParsed = Number(this.longLoadingThresholdMs);
-    const focusParsed = Number(this.focusLostThresholdMs);
-    const sessionSpanParsed = Number(this.sessionSpanThresholdMs);
-    const repeatedStartParsed = Number(this.repeatedStartThreshold);
     this.dialogRef.close({
       audioLowThreshold: Number.isFinite(parsed) ? parsed : 0.9,
       shortProcessingThresholdMs: Number.isFinite(shortParsed) ?
         shortParsed :
         60000,
-      longLoadingThresholdMs: Number.isFinite(longParsed) ? longParsed : 5000,
-      focusLostThresholdMs: Number.isFinite(focusParsed) ?
-        focusParsed :
-        300000,
-      sessionSpanThresholdMs: Number.isFinite(sessionSpanParsed) ?
-        sessionSpanParsed :
-        86400000,
-      repeatedStartThreshold: Number.isFinite(repeatedStartParsed) ?
-        Math.max(2, Math.round(repeatedStartParsed)) :
-        2,
+      ...normalizeLogThresholds({
+        longLoadingThresholdMs: this.longLoadingThresholdMs,
+        focusLostThresholdMs: this.focusLostThresholdMs,
+        sessionSpanThresholdMs: this.sessionSpanThresholdMs,
+        repeatedStartThreshold: this.repeatedStartThreshold
+      }),
       processingDurationMin: String(this.processingDurationMin ?? ''),
       processingDurationMax: String(this.processingDurationMax ?? ''),
       sessionBrowsersAllowlist: Array.isArray(this.sessionBrowsersAllowlist) ?

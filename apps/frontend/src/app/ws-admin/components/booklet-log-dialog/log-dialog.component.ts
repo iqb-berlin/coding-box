@@ -11,7 +11,10 @@ import {
 } from '@angular/material/dialog';
 import { MatList, MatListItem } from '@angular/material/list';
 import { MatButton } from '@angular/material/button';
-import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../utils/log-display';
+import type { Booklet } from '../test-results/test-results.models';
+import {
+  filterAndSortLogs, formatLogSpan, formatLogTimestamp, logTime
+} from '../../utils/log-display';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,27 +26,28 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
         <span class="log-count">{{ 'ui-text.log-dialog.entry-count' | translate: { length: (data.logs.length) } }}</span>
         @if (processingDuration) {
         <span class="processing-duration">
-          <span class="duration-label">{{ 'ui-text.log-dialog.processing-duration' | translate }}</span>
+          <span class="duration-label">{{ 'ui-text.log-dialog.booklet-span' | translate }}</span>
           <span class="duration-value">{{ processingDuration }}</span>
-        </span>
-        } @if (data.units && data.units.length > 0) {
-        <span class="unit-progress">
-          <span class="progress-label">{{ 'ui-text.log-dialog.unit-progress' | translate }}</span>
-          <span
-            class="progress-value"
-            [class]="{
-              complete: unitProgressComplete,
-              incomplete: !unitProgressComplete
-            }"
-          >
-            {{ unitProgressComplete ? ('ui-text.files-validation.complete' | translate) : ('double-coded-review.decision.status-incomplete' | translate) }}
-          </span>
         </span>
         }
       </div>
     </div>
 
     <div mat-dialog-content>
+      <p class="unit-progress">
+        @switch (data.navigationStatus) {
+          @case ('complete') { {{ 'test-results-table.completed' | translate }} }
+          @case ('incomplete') { {{ 'ui-text.test-results-summary.missing-units' | translate }} }
+          @case ('no_logs') { {{ 'test-results-table.no-logs' | translate }} }
+          @default { {{ 'ui-text.log-dialog.navigation-unknown' | translate }} }
+        }
+      </p>
+      @if (processingDuration) {
+        <p>{{ 'ui-text.log-dialog.booklet-span-hint' | translate }}</p>
+      }
+      @if (startAfterEnd) {
+        <p>{{ 'ui-text.log-dialog.earlier-end' | translate }}</p>
+      }
       <!-- Session Information Section -->
       @if (data.sessions && data.sessions.length > 0) {
       <div class="session-section">
@@ -56,7 +60,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
           <div class="session-item">
             <div class="session-header">
               <span class="session-timestamp">
-                {{ formatTimestamp(session.ts) }}
+                {{ formatTimestamp(session.ts) ?? ('ui-text.log-dialog.unknown-time' | translate) }}
               </span>
             </div>
             <div class="session-details">
@@ -102,7 +106,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
             <div class="log-content">
               <div class="log-header">
                 <span class="log-key">{{ log.key }}</span>
-                <span class="log-timestamp">{{ formatTimestamp(log.ts) }}</span>
+                <span class="log-timestamp">{{ formatTimestamp(log.ts) ?? ('ui-text.log-dialog.unknown-time' | translate) }}</span>
               </div>
               <div class="log-parameter">{{ log.parameter }}</div>
             </div>
@@ -169,30 +173,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       }
 
       .unit-progress {
-        background-color: #f5f5f5;
-        color: #333;
-        padding: 4px 8px;
-        border-radius: 16px;
-        font-size: 14px;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-      }
-
-      .progress-label {
         font-weight: 500;
-      }
-
-      .progress-value {
-        font-weight: 600;
-      }
-
-      .progress-value.complete {
-        color: #2e7d32; /* Green color for complete */
-      }
-
-      .progress-value.incomplete {
-        color: #f44336; /* Red color for incomplete */
       }
 
       /* Section Headers */
@@ -385,106 +366,41 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
 })
 export class LogDialogComponent implements OnInit {
   dialogRef = inject<MatDialogRef<LogDialogComponent>>(MatDialogRef);
-  protected data = inject<{
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions?: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units?: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      results: {
-        id: number;
-        unitid: number;
-      }[];
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }>(MAT_DIALOG_DATA);
+  protected readonly data = inject<Pick<Booklet, 'logs' | 'sessions' | 'navigationStatus'>>(MAT_DIALOG_DATA);
 
-  protected filteredLogs: {
-    id: number;
-    bookletid: number;
-    ts: string;
-    key: string;
-    parameter: string;
-  }[] = [];
+  protected filteredLogs: Booklet['logs'] = [];
 
   protected processingDuration: string | null = null;
 
-  protected unitProgressComplete: boolean = false;
+  protected startAfterEnd = false;
 
   ngOnInit(): void {
     this.filteredLogs = filterAndSortLogs(this.data.logs);
     this.calculateProcessingDuration();
-    this.checkUnitProgress();
   }
 
-  /**
-   * Checks if all units in the booklet have corresponding log entries with log-key CURRENT_UNIT_ID
-   */
-  private checkUnitProgress(): void {
-    // If no units data is provided, we can't check unit progress
-    if (!this.data.units || this.data.units.length === 0) {
-      return;
-    }
-
-    // Get all log entries with key CURRENT_UNIT_ID
-    const unitIdLogs = this.data.logs.filter(
-      log => log.key === 'CURRENT_UNIT_ID'
-    );
-
-    // Get all unit aliases
-    const unitAliases = this.data.units
-      .map(unit => unit.alias)
-      .filter(alias => alias !== null) as string[];
-
-    // Check if each unit alias has a corresponding log entry
-    const allUnitsVisited = unitAliases.every(alias => unitIdLogs.some(log => log.parameter === alias)
-    );
-
-    this.unitProgressComplete = allUnitsVisited && unitAliases.length > 0;
-  }
-
-  /**
-   * Calculates the time difference between CONTROLLER/POLLING and CONTROLLER/TERMINATED events
-   */
   private calculateProcessingDuration(): void {
-    const pollingLog = this.data.logs.find(
-      log => log.key === 'CONTROLLER' && log.parameter === 'RUNNING'
-    );
-    const terminatedLog = this.data.logs.find(
-      log => log.key === 'CONTROLLER' && log.parameter === 'TERMINATED'
-    );
-    if (pollingLog && terminatedLog) {
-      const pollingTime = Number(pollingLog.ts);
-      const terminatedTime = Number(terminatedLog.ts);
-
-      if (!Number.isNaN(pollingTime) && !Number.isNaN(terminatedTime)) {
-        // Calculate the difference in milliseconds
-        const durationMs = terminatedTime - pollingTime;
-
-        // Store the duration for display
-        this.processingDuration = formatDuration(durationMs);
+    let firstStart: number | null = null;
+    let lastEnd: number | null = null;
+    let lastStart = 0;
+    let undatedEnd = false;
+    for (const log of this.data.logs) {
+      if (log.key !== 'CONTROLLER') continue;
+      const time = logTime(log.ts);
+      const isEnd = log.parameter === 'TERMINATED' || log.parameter === 'TERMINATED_PAUSED';
+      if (time === null) {
+        if (isEnd) undatedEnd = true;
+        continue;
+      }
+      if (log.parameter === 'LOADING' || log.parameter === 'RUNNING') lastStart = Math.max(lastStart, time);
+      if (log.parameter === 'RUNNING') {
+        firstStart = Math.min(firstStart ?? time, time);
+      } else if (isEnd) {
+        lastEnd = Math.max(lastEnd ?? time, time);
       }
     }
+    this.startAfterEnd = !undatedEnd && lastEnd !== null && lastStart > lastEnd;
+    this.processingDuration = formatLogSpan(firstStart, lastEnd);
   }
 
   protected readonly formatTimestamp = formatLogTimestamp;

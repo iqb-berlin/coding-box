@@ -212,10 +212,7 @@ export class TestResultsFlatTableActionsFacade {
             data: {
               logs: result.logs,
               sessions: result.sessions,
-              units: (result.units || []).map((u: BookletLogsForUnitResponse['units'][number]) => ({
-                ...u,
-                results: []
-              }))
+              navigationStatus: result.navigationStatus
             }
           }));
         },

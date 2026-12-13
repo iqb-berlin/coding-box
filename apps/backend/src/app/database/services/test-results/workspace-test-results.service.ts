@@ -6,6 +6,7 @@ import { Writable } from 'stream';
 import {
   QueryRunner
 } from 'typeorm';
+import type { BookletLogsForUnitResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import {
   TestResultsDeletePreviewDto,
   TestResultsDeleteRequestDto,
@@ -92,42 +93,7 @@ export class WorkspaceTestResultsService {
   async findPersonTestResults(
     personId: number,
     workspaceId: number
-  ): Promise<
-    {
-      id: number;
-      name: string;
-      logs: {
-        id: number;
-        bookletid: number;
-        ts: string;
-        parameter: string;
-        key: string;
-      }[];
-      units: {
-        id: number;
-        name: string;
-        alias: string | null;
-        results: {
-          id: number;
-          unitid: number;
-          variableid: string;
-          status: string;
-          value: string;
-          subform: string;
-          code?: number | null;
-          score?: number | null;
-          codedstatus?: string;
-        }[];
-        tags: {
-          id: number;
-          unitId: number;
-          tag: string;
-          color?: string;
-          createdAt: Date;
-        }[];
-      }[];
-    }[]
-  > {
+  ): Promise<PersonTestResult[]> {
     return this.query.findPersonTestResults(personId, workspaceId);
   }
 
@@ -244,36 +210,7 @@ export class WorkspaceTestResultsService {
   async findBookletLogsByUnitId(
     workspaceId: number,
     unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  ): Promise<BookletLogsForUnitResponse> {
     return this.query.findBookletLogsByUnitId(workspaceId, unitId);
   }
 

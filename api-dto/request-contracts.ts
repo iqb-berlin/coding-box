@@ -9,6 +9,11 @@ const positiveInteger = { type: 'integer', minimum: 1, maximum: 2147483647 } as 
 const nonNegativeInteger = { type: 'integer', minimum: 0, maximum: 2147483647 } as const;
 const percentage = { type: 'number', minimum: 0, maximum: 100 } as const;
 
+const integer = { type: 'integer' } as const;
+const logThresholds = object({
+  longLoadingThresholdMs: integer, focusLostThresholdMs: integer, sessionSpanThresholdMs: integer, repeatedStartThreshold: integer
+});
+
 const testcenterSource = {
   testCenterWorkspace: nonEmptyString, server: string, url: string, token: nonEmptyString, importRunId: string
 };
@@ -158,7 +163,8 @@ export const requestBodySchemas = {
         bookletNames: array(string),
         unitNames: array(string),
         personIds: array(number),
-        includeLogAnomalies: boolean
+        includeLogAnomalies: boolean,
+        logThresholds
       }),
       jobDefinitionIds: array(number),
       coderTrainingIds: array(number),
@@ -296,7 +302,8 @@ export const requestBodySchemas = {
     bookletNames: array(string),
     unitNames: array(string),
     personIds: array(number),
-    includeLogAnomalies: boolean
+    includeLogAnomalies: boolean,
+    logThresholds
   }),
   WorkspaceTestResultsExportController_startExportTestLogsJob: object({
     groupNames: array(string),

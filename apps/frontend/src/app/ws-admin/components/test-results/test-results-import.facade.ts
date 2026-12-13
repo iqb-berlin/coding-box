@@ -16,7 +16,7 @@ import { PendingUploadBatch, TestResultsUploadStateService } from '../../service
 import { ImportResultDto } from '../../../../../../../api-dto/files/import-options.dto';
 import { TestResultsUploadResultDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { TestResultsImportProgressDialogComponent, TestResultsImportProgressState } from './test-results-import-progress-dialog.component';
-import { TestResultsUploadResultDialogComponent } from './test-results-upload-result-dialog.component';
+import { TestResultsUploadResultDialogComponent, TestResultsUploadResultDialogData } from './test-results-upload-result-dialog.component';
 import {
   OverwriteMode, TestResultsUploadOptionsDialogComponent, TestResultsUploadOptionsDialogData, TestResultsUploadOptionsDialogResult
 } from './test-results-upload-options-dialog.component';
@@ -272,9 +272,10 @@ export class TestResultsImportFacade {
       data: {
         resultType: payload.resultType || 'responses',
         result: dialogResult,
+        logMetricsScope: 'workspace',
         manualAppliedResultsOverview: manualOverviewResult.overview,
         manualAppliedResultsOverviewLoadFailed: manualOverviewResult.loadFailed
-      }
+      } satisfies TestResultsUploadResultDialogData
     });
   }
 

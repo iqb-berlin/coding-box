@@ -265,7 +265,7 @@ export class WorkspaceTestResultsAnalysisController {
                                          @Query('sessionIds') sessionIds?: string
   ): Promise<FlatResponseFilterOptions> {
     const isEmpty = (v?: string | number) => !String(v || '').trim();
-    const threshold = Number(processingDurationThresholdMs || 60000);
+    const threshold = Number(processingDurationThresholdMs ?? 60000);
 
     const audioLowEnabled = !isEmpty(audioLow);
     const shortProcessingEnabled = !isEmpty(shortProcessing);

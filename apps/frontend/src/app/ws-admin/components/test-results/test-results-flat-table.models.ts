@@ -17,6 +17,7 @@ export interface FlatResponseFilters {
   nonEmptyResponse: boolean;
   sessionFilter: boolean;
   shortProcessing: boolean;
+  unknownDuration?: boolean;
   longLoading: boolean;
   logAnomalies: string;
 }
@@ -66,10 +67,13 @@ export type FlatTableMediaFilter =
   | 'audioLow'
   | 'nonEmptyResponse'
   | 'sessionFilter'
+  | 'unknownDuration'
   | 'shortProcessing'
   | 'longLoading'
   | 'processingDuration'
   | 'unitProgressComplete'
+  | 'missingNavigation'
+  | 'noLogs'
   | 'logAny'
   | 'logCritical'
   | 'logTechnical'

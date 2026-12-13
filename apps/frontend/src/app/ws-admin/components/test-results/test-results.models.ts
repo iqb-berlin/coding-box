@@ -1,3 +1,4 @@
+import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { TestResultsDeleteRequestDto, TestResultsResponseCleanupRequestDto } from '../../../../../../../api-dto/test-results/test-results-deletion.dto';
 import { UnitTagDto } from '../../../../../../../api-dto/unit-tags/unit-tag.dto';
 
@@ -47,7 +48,7 @@ export interface Unit {
   tags: UnitTagDto[];
 }
 
-export interface Booklet {
+export interface Booklet extends Partial<Pick<PersonTestResult, 'navigationStatus' | 'shortestRunDurationMs'>> {
   id: number;
   personid: number;
   name: string;

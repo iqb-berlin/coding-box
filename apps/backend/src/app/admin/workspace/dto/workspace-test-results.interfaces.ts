@@ -46,65 +46,7 @@ export interface FlatResponseFilterOptions {
   sessionIds: string[];
 }
 
-export interface BookletLogsResponse {
-  bookletId: number;
-  logs: {
-    id: number;
-    bookletid: number;
-    ts: string;
-    key: string;
-    parameter: string;
-  }[];
-  sessions: {
-    id: number;
-    browser: string;
-    os: string;
-    screen: string;
-    ts: string;
-  }[];
-  units: {
-    id: number;
-    bookletid: number;
-    name: string;
-    alias: string | null;
-    logs: unknown[];
-  }[];
-}
-
-export interface PersonTestResult {
-  id: number;
-  name: string;
-  logs: {
-    id: number;
-    bookletid: number;
-    ts: string;
-    parameter: string;
-    key: string;
-  }[];
-  units: {
-    id: number;
-    name: string;
-    alias: string | null;
-    results: {
-      id: number;
-      unitid: number;
-      variableid: string;
-      status: string;
-      value: string;
-      subform: string;
-      code?: number | null;
-      score?: number | null;
-      codedstatus?: string;
-    }[];
-    tags: {
-      id: number;
-      unitId: number;
-      tag: string;
-      color?: string;
-      createdAt: Date;
-    }[];
-  }[];
-}
+export type { BookletLogsForUnitResponse as BookletLogsResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 
 export interface BookletSearchResult {
   data: {

@@ -936,9 +936,9 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       expect(qb.andWhere).toHaveBeenCalledWith('(unit.alias ILIKE :unit OR unit.name ILIKE :unit)', { unit: '%"quoted"%' });
-      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('ul.unitid = unit.id'), { longLoadingThresholdMs: 5000 });
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('s.loadcompletems'), { longLoadingThresholdMs: 5000 });
       const filterSql = qb.andWhere.mock.calls.map(([condition]) => condition).join('\n');
-      expect(filterSql).not.toContain('s.loadcompletems');
+      expect(filterSql).not.toContain('ul.unitid = unit.id');
       expect(filterSql).not.toContain('s.id IN (:...sessionIds)');
 
       expect(booklets.andWhere).toHaveBeenCalledWith('bookletEntity.id = ANY(:bookletIds)', { bookletIds: [5] });
@@ -947,23 +947,23 @@ describe('WorkspaceTestResultsService', () => {
         'LEFT JOIN LATERAL'
       );
       expect((dataSource.query as jest.Mock).mock.calls[0][0]).toContain(
-        'first_duration.duration_ms < $2'
+        'duration_ms < $2'
       );
       expect((dataSource.query as jest.Mock).mock.calls[0][1]).toEqual([
         [5],
         60000
       ]);
       expect((dataSource.query as jest.Mock).mock.calls[1][0]).toContain(
-        'CROSS JOIN LATERAL'
+        'NOT EXISTS (SELECT 1 FROM bookletlog bl WHERE bl.bookletid = u.bookletid'
       );
       expect((dataSource.query as jest.Mock).mock.calls[1][0]).toContain(
-        'COUNT(DISTINCT progress_unit.id)'
+        'bl.parameter = u.name'
       );
-      expect((dataSource.query as jest.Mock).mock.calls[1][1]).toEqual([[5]]);
+      expect((dataSource.query as jest.Mock).mock.calls[1][1]).toEqual([[5], [], '{}', 500]);
       expect(result.processingDurations).toEqual(['Kurz', 'Lang']);
       expect(result.unitProgresses).toEqual([
-        'Vollständig',
-        'Unvollständig'
+        'Navigationsmeldung für alle berücksichtigten Aufgaben',
+        'Navigationsmeldung fehlt'
       ]);
     });
   });
@@ -1757,8 +1757,10 @@ describe('WorkspaceTestResultsService', () => {
 
       const bookletQb = mockQueryBuilder();
       (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(bookletQb);
-      bookletQb.getMany.mockResolvedValue([
-        { id: 10, bookletinfo: { name: 'Booklet 1' } }
+      bookletQb.getRawMany.mockResolvedValue([
+        {
+          id: 10, name: 'Booklet 1', navigationStatus: 'incomplete', shortestRunDurationMs: null
+        }
       ]);
 
       const unitQb = mockQueryBuilder();
@@ -2051,8 +2053,8 @@ describe('WorkspaceTestResultsService', () => {
 
     it.each([
       [{ hasValue: 'yes' }, 'BTRIM(SUBSTRING(response.value', undefined],
-      [{ processingDurationMin: '01:15' }, '>= :processingDurationMinMs', { processingDurationMinMs: 75000, processingDurationMaxMs: Number.MAX_SAFE_INTEGER }],
-      [{ processingDurationMax: '02:30' }, '<= :processingDurationMaxMs', { processingDurationMinMs: 0, processingDurationMaxMs: 150000 }],
+      [{ processingDurationMin: '01:15' }, '>= :processingDurationMinMs', { processingDurationMinMs: 75000, processingDurationMaxMs: null }],
+      [{ processingDurationMax: '02:30' }, '<= :processingDurationMaxMs', { processingDurationMinMs: null, processingDurationMaxMs: 150000 }],
       [{ sessionIds: '5, invalid, -1, 8' }, 's.id IN (:...sessionIds)', { sessionIds: [5, 8] }]
     ])('applies %j to both result rows and their total', async (filter, condition, parameters) => {
       const dataQb = mockQueryBuilder();
@@ -2067,7 +2069,7 @@ describe('WorkspaceTestResultsService', () => {
       for (const qb of [dataQb, countQb]) {
         const matches = qb.andWhere.mock.calls.filter(([sql]) => String(sql).includes(String(condition)));
         expect(matches).toHaveLength(1);
-        if (parameters !== undefined) expect(matches[0][1]).toEqual(parameters);
+        if (parameters !== undefined) expect(matches[0][1]).toMatchObject(parameters);
       }
     });
 
@@ -2415,6 +2417,7 @@ describe('WorkspaceTestResultsService', () => {
 
       await expect(service.getLogAnomalySummary(1)).resolves.toEqual({
         totalBooklets: 2001,
+        bookletsWithLogs: 0,
         affectedBooklets: 3,
         criticalBooklets: 2,
         warningBooklets: 0,
@@ -2471,7 +2474,7 @@ describe('WorkspaceTestResultsService', () => {
         .toEqual([1001]);
     });
 
-    it('should report long loading from unit STARTED/ENDED logs', async () => {
+    it('should ignore unit STARTED/ENDED as a resource loading measurement', async () => {
       const bookletLogQb = mockQueryBuilder();
       const sessionQb = mockQueryBuilder();
       const unitQb = mockQueryBuilder();
@@ -2520,15 +2523,7 @@ describe('WorkspaceTestResultsService', () => {
         count: number;
       }>;
 
-      expect(anomalies).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            code: 'long_loading',
-            evidence: expect.stringContaining('Unit-Ladezeit'),
-            count: 1
-          })
-        ])
-      );
+      expect(anomalies || []).not.toContainEqual(expect.objectContaining({ code: 'long_loading' }));
     });
 
     it('should not report long loading from null unit STARTED timestamps', async () => {
@@ -2651,7 +2646,7 @@ describe('WorkspaceTestResultsService', () => {
 
       privateService.applyLogAnomalyFilters(
         qb,
-        ['long_loading', 'unit_progress_incomplete'],
+        ['player_loading_exceeds_running', 'navigation_not_recorded'],
         thresholds,
         {
           globalIgnoredUnits: ['ignored-unit.xml'],
@@ -2665,21 +2660,11 @@ describe('WorkspaceTestResultsService', () => {
 
       const [sql, params] = qb.andWhere.mock.calls[0];
 
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).not.toContain('FROM unit u2');
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).toContain(
-        'UPPER(bookletinfo.name) = :logAnomaly0LongLoadingBooklet0'
-      );
-      expect(params).toMatchObject({
-        logAnomaly0LongLoadingIgnoredUnits: ['IGNORED-UNIT'],
-        logAnomaly0LongLoadingBooklet0: 'BOOKLET-A',
-        logAnomaly0LongLoadingUnit0: 'TESTLET-UNIT',
-        logAnomaly1UnitProgressMissingIgnoredUnits: ['IGNORED-UNIT']
+      expect(sql).toContain('COALESCE(NULLIF(REGEXP_REPLACE(UPPER(BTRIM(u.alias,');
+      expect(sql).toContain('REGEXP_REPLACE(UPPER(BTRIM(u.name,');
+      expect(params).toEqual({
+        ignoredVisitUnits: ['IGNORED-UNIT'],
+        ignoredVisitUnitsByBooklet: JSON.stringify({ 'BOOKLET-A': ['TESTLET-UNIT'] })
       });
     });
   });
@@ -3047,9 +3032,10 @@ describe('WorkspaceTestResultsService', () => {
       };
 
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
-      unitQb.getCount.mockResolvedValue(1);
+      unitQb.getCount.mockResolvedValue(3);
       unitQb.getMany
-        .mockResolvedValueOnce([unit])
+        .mockResolvedValueOnce([unit, { ...unit, id: 2, booklet: { ...unit.booklet, id: 11 } },
+          { ...unit, id: 3, booklet: { ...unit.booklet, id: 12 } }])
         .mockResolvedValueOnce([]);
       (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(responseQb);
       responseQb.getMany.mockResolvedValue([]);
@@ -3070,7 +3056,7 @@ describe('WorkspaceTestResultsService', () => {
                 severity: 'critical',
                 label: 'Controller error',
                 evidence: '',
-                count: 1
+                count: 2
               },
               {
                 code: 'connection_lost',
@@ -3080,7 +3066,8 @@ describe('WorkspaceTestResultsService', () => {
                 count: 2
               }
             ]
-          ]
+          ],
+          [11, []]
         ]));
 
       await service.exportTestResultsToStream(
@@ -3090,13 +3077,15 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       const output = await outputPromise;
-      const [header, row] = output.trim().split('\n');
+      const [header, row, covered, absent] = output.trim().split('\n');
 
       expect(header).toContain(
-        'log_anomaly_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
+        'log_anomaly_scope;log_availability;log_rule_count;controller_error_event_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
       );
+      expect(covered).toContain('person_booklet;imported;0;0;;;');
+      expect(absent).toContain('person_booklet;no_logs;;;;;');
       expect(row).toContain(
-        '3;critical;"controller_error|connection_lost";"Controller error|Connection lost"'
+        '2;2;critical;"controller_error|connection_lost";"Controller error|Connection lost"'
       );
     });
   });

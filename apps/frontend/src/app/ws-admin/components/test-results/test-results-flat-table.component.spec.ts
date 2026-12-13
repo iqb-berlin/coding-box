@@ -120,6 +120,16 @@ describe('TestResultsFlatTableComponent', () => {
     fixture.destroy();
   });
 
+  it('explains missing answer rows only while the critical filter is active', async () => {
+    await fixture.whenStable();
+    component.mediaFilters.set(['logCritical']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Kritische Testhefte ohne Antwortzeilen');
+    component.mediaFilters.set(['logReloads']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Kritische Testhefte ohne Antwortzeilen');
+  });
+
   it('uses translated table labels, empty state and action descriptions', async () => {
     const translate = TestBed.inject(TranslateService);
     translate.setTranslation('probe', {
