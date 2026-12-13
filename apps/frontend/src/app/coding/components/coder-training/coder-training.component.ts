@@ -41,7 +41,7 @@ import { BackendMessageTranslatorService } from '../../services/backend-message-
 import { CoderTraining, CaseSelectionMode } from '../../models/coder-training.model';
 import {
   CoderTrainingForm, CoderTrainingFormValue, TrainingVariableForm, createCoderTrainingForm,
-  createTrainingVariableForm, getTrainingAvailableCaseCount, getTrainingVariableSampleLimit, hasCoderTrainingLabel,
+  createTrainingVariableForm, trainingAssignments, getTrainingAvailableCaseCount, getTrainingVariableSampleLimit, hasCoderTrainingLabel,
   hasValidTrainingCaseCounts, hasValidTrainingReferenceMode, updateTrainingReferenceModeValidation, updateTrainingVariableSampleLimit
 } from './coder-training-form';
 import {
@@ -1402,16 +1402,6 @@ export class CoderTrainingComponent implements OnInit, OnDestroy {
 
     this.isLoading.set(true);
     const selectedCoders = this.getSelectedCoders();
-    const variableConfigs: VariableConfig[] = this.variablesFormArray.controls.map(control => {
-      const variableId = control.controls.variableId.value || '';
-      return {
-        variableId,
-        unitId: control.controls.unitId.value || '',
-        sampleCount: control.controls.sampleCount.value || 10,
-        ...(control.controls.includeDeriveError.value === true ? { includeDeriveError: true } : {})
-      };
-    });
-
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
       this.showError(this.uiTranslate('ws-admin.export.errors.no-workspace'));
@@ -1422,86 +1412,35 @@ export class CoderTrainingComponent implements OnInit, OnDestroy {
 
     const trainingLabel = this.trainingForm.controls.trainingLabel.value || '';
 
-    const assignedVariables: { unitName: string; variableId: string; sampleCount: number; includeDeriveError?: boolean }[] =
-      this.variablesFormArray.controls
-        .filter(c => !c.controls.bundleId.value)
-        .map(c => ({
-          variableId: c.controls.variableId.value,
-          unitName: c.controls.unitId.value,
-          sampleCount: c.controls.sampleCount.value,
-          ...(c.controls.includeDeriveError.value === true ? { includeDeriveError: true } : {})
-        }));
-
-    const assignedVariableBundles: {
-      id: number;
-      name: string;
-      sampleCount: number;
-      caseOrderingMode?: 'continuous' | 'alternating';
-      variables?: { unitName: string; variableId: string; sampleCount?: number; includeDeriveError?: boolean }[];
-    }[] = [];
-    const seenBundleIds = new Set<number>();
-    this.variablesFormArray.controls.forEach(c => {
-      const bundleId = c.controls.bundleId.value;
-      if (bundleId && !seenBundleIds.has(bundleId)) {
-        seenBundleIds.add(bundleId);
-        const bundle = this.availableBundles().find(b => b.id === bundleId);
-        const bundleCaseOrderingMode = c.controls.bundleCaseOrderingMode.value || bundle?.caseOrderingMode;
-        assignedVariableBundles.push({
-          id: bundleId,
-          name: c.controls.bundleName.value,
-          sampleCount: c.controls.sampleCount.value || 10,
-          caseOrderingMode: bundleCaseOrderingMode || this.trainingForm.controls.caseOrderingMode.value || 'continuous',
-          variables: this.variablesFormArray.controls
-            .filter(control => control.controls.bundleId.value === bundleId)
-            .map(control => ({
-              unitName: control.controls.unitId.value,
-              variableId: control.controls.variableId.value,
-              sampleCount: control.controls.sampleCount.value || 10,
-              ...(control.controls.includeDeriveError.value === true ? { includeDeriveError: true } : {})
-            }))
-        });
-      }
-    });
-
+    const { variableConfigs, assignedVariables, assignedVariableBundles } = trainingAssignments(this.trainingForm, this.availableBundles());
     const caseOrderingMode = this.trainingForm.controls.caseOrderingMode.value || 'continuous';
     const caseSelectionMode = this.trainingForm.controls.caseSelectionMode.value || 'oldest_first';
     const referenceTrainingIds = this.trainingForm.controls.referenceTrainingIds.value || [];
     const referenceMode = this.trainingForm.controls.referenceMode.value;
 
+    const options = {
+      selectedCoders,
+      variableConfigs,
+      assignedVariables,
+      assignedVariableBundles,
+      caseOrderingMode,
+      caseSelectionMode,
+      referenceMode: referenceMode ?? undefined,
+      showScore: this.trainingForm.controls.showScore.value ?? false,
+      allowComments: this.trainingForm.controls.allowComments.value ?? true,
+      suppressGeneralInstructions: this.trainingForm.controls.suppressGeneralInstructions.value ?? false
+    };
     const request$ = this.isEditMode ?
-      this.codingTrainingBackendService.updateCoderTraining(
-        workspaceId,
-        this.editTraining()!.id,
+      this.codingTrainingBackendService.updateCoderTraining(workspaceId, this.editTraining()!.id, {
+        ...options,
+        label: trainingLabel,
+        referenceTrainingIds
+      }) :
+      this.codingTrainingBackendService.createCoderTrainingJobs(workspaceId, {
+        ...options,
         trainingLabel,
-        selectedCoders,
-        variableConfigs,
-        undefined,
-        assignedVariables,
-        assignedVariableBundles,
-        caseOrderingMode,
-        caseSelectionMode,
-        referenceTrainingIds,
-        referenceMode ?? undefined,
-        this.trainingForm.controls.showScore.value ?? false,
-        this.trainingForm.controls.allowComments.value ?? true,
-        this.trainingForm.controls.suppressGeneralInstructions.value ?? false
-      ) :
-      this.codingTrainingBackendService.createCoderTrainingJobs(
-        workspaceId,
-        selectedCoders,
-        variableConfigs,
-        trainingLabel,
-        undefined,
-        assignedVariables,
-        assignedVariableBundles,
-        caseOrderingMode,
-        caseSelectionMode,
-        referenceTrainingIds.length ? referenceTrainingIds : undefined,
-        referenceMode ?? undefined,
-        this.trainingForm.controls.showScore.value ?? false,
-        this.trainingForm.controls.allowComments.value ?? true,
-        this.trainingForm.controls.suppressGeneralInstructions.value ?? false
-      );
+        referenceTrainingIds: referenceTrainingIds.length ? referenceTrainingIds : undefined
+      });
 
     request$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result: { success: boolean; message: string; jobsCreated?: number; jobs?: unknown[] }) => {

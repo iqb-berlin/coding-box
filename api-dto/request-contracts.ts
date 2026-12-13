@@ -20,6 +20,45 @@ const exportTransport = {
   includeReplayUrl: boolean
 };
 
+const trainingOptions = {
+  missingsProfileId: number,
+  selectedCoders: array(object({
+    id: number,
+    name: string
+  }, ['id', 'name'])),
+  variableConfigs: array(object({
+    variableId: string,
+    unitId: string,
+    sampleCount: number,
+    includeDeriveError: boolean
+  }, ['variableId', 'unitId', 'sampleCount'])),
+  assignedVariables: array(object({
+    unitName: string,
+    variableId: string,
+    sampleCount: number,
+    includeDeriveError: boolean
+  }, ['unitName', 'variableId'])),
+  assignedVariableBundles: array(object({
+    id: number,
+    name: string,
+    variables: array(object({
+      unitName: string,
+      variableId: string,
+      sampleCount: number,
+      includeDeriveError: boolean
+    }, ['unitName', 'variableId'])),
+    sampleCount: number,
+    caseOrderingMode: values('continuous', 'alternating')
+  }, ['id', 'name'])),
+  caseOrderingMode: values('continuous', 'alternating'),
+  caseSelectionMode: values('oldest_first', 'newest_first', 'random', 'random_per_testgroup', 'random_testgroups'),
+  referenceTrainingIds: array(number),
+  referenceMode: values('same', 'different'),
+  showScore: boolean,
+  allowComments: boolean,
+  suppressGeneralInstructions: boolean
+} as const;
+
 // Runtime contracts for bodies whose TypeScript types are erased (interfaces,
 // inline objects and arrays) or whose shared DTOs only carry Swagger metadata.
 export const requestBodySchemas = {
@@ -401,42 +440,7 @@ export const requestBodySchemas = {
   }, ['selectedCoders', 'variableConfigs']),
   WorkspaceCoderTrainingController_createCoderTrainingJobs: object({
     trainingLabel: string,
-    missingsProfileId: number,
-    selectedCoders: array(object({
-      id: number,
-      name: string
-    }, ['id', 'name'])),
-    variableConfigs: array(object({
-      variableId: string,
-      unitId: string,
-      sampleCount: number,
-      includeDeriveError: boolean
-    }, ['variableId', 'unitId', 'sampleCount'])),
-    assignedVariables: array(object({
-      unitName: string,
-      variableId: string,
-      sampleCount: number,
-      includeDeriveError: boolean
-    }, ['unitName', 'variableId'])),
-    assignedVariableBundles: array(object({
-      id: number,
-      name: string,
-      variables: array(object({
-        unitName: string,
-        variableId: string,
-        sampleCount: number,
-        includeDeriveError: boolean
-      }, ['unitName', 'variableId'])),
-      sampleCount: number,
-      caseOrderingMode: values('continuous', 'alternating')
-    }, ['id', 'name'])),
-    caseOrderingMode: values('continuous', 'alternating'),
-    caseSelectionMode: values('oldest_first', 'newest_first', 'random', 'random_per_testgroup', 'random_testgroups'),
-    referenceTrainingIds: array(number),
-    referenceMode: values('same', 'different'),
-    showScore: boolean,
-    allowComments: boolean,
-    suppressGeneralInstructions: boolean
+    ...trainingOptions
   }, ['trainingLabel', 'selectedCoders', 'variableConfigs']),
   WorkspaceCoderTrainingController_saveDiscussionResult: object({
     responseId: number,
@@ -453,42 +457,7 @@ export const requestBodySchemas = {
   }, ['source']),
   WorkspaceCoderTrainingController_updateCoderTraining: object({
     label: string,
-    missingsProfileId: number,
-    selectedCoders: array(object({
-      id: number,
-      name: string
-    }, ['id', 'name'])),
-    variableConfigs: array(object({
-      variableId: string,
-      unitId: string,
-      sampleCount: number,
-      includeDeriveError: boolean
-    }, ['variableId', 'unitId', 'sampleCount'])),
-    assignedVariables: array(object({
-      unitName: string,
-      variableId: string,
-      sampleCount: number,
-      includeDeriveError: boolean
-    }, ['unitName', 'variableId'])),
-    assignedVariableBundles: array(object({
-      id: number,
-      name: string,
-      variables: array(object({
-        unitName: string,
-        variableId: string,
-        sampleCount: number,
-        includeDeriveError: boolean
-      }, ['unitName', 'variableId'])),
-      sampleCount: number,
-      caseOrderingMode: values('continuous', 'alternating')
-    }, ['id', 'name'])),
-    caseOrderingMode: values('continuous', 'alternating'),
-    caseSelectionMode: values('oldest_first', 'newest_first', 'random', 'random_per_testgroup', 'random_testgroups'),
-    referenceTrainingIds: array(number),
-    referenceMode: values('same', 'different'),
-    showScore: boolean,
-    allowComments: boolean,
-    suppressGeneralInstructions: boolean
+    ...trainingOptions
   }, ['label', 'selectedCoders', 'variableConfigs']),
   WorkspaceCoderTrainingController_updateCoderTrainingLabel: object({
     label: string
@@ -613,3 +582,6 @@ export type RequestBodyName = keyof typeof requestBodySchemas;
 export type RequestBody<Name extends RequestBodyName> = InferRequest<typeof requestBodySchemas[Name]>;
 
 export type AutocodingSelection = RequestBody<'StartAutocoding'>['selection'];
+
+export type CreateCoderTrainingRequest = RequestBody<'WorkspaceCoderTrainingController_createCoderTrainingJobs'>;
+export type UpdateCoderTrainingRequest = RequestBody<'WorkspaceCoderTrainingController_updateCoderTraining'>;

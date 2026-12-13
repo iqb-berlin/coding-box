@@ -104,23 +104,11 @@ describePostgres('Workspace mutation pool admission with PostgreSQL', () => {
           active -= 1;
         }
       })) as EntityManager['transaction'];
-      const requests = Promise.all(Array.from({ length: poolMax }, () => training.createCoderTrainingJobs(
-        1,
-        [{ id: user.id, name: 'Fixture' }],
-        [],
-        'Fixture',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        user.id
-      )));
+      const requests = Promise.all(Array.from({ length: poolMax }, () => training.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: user.id, name: 'Fixture' }],
+        variableConfigs: [],
+        trainingLabel: 'Fixture'
+      }, user.id)));
       try {
         await started;
         // Let the other requests overlap while the first transaction owns its connection.

@@ -52,6 +52,30 @@ describe('ManualCodingJobsRefreshFacade', () => {
     jest.useRealTimers();
   });
 
+  it('consumes a hidden change once even when opening the tab with an explicit refresh', () => {
+    activeTab = 'training';
+    refresh.refreshAfterDataChange('productive');
+    activeTab = 'execution';
+    refresh.loadForTab(activeTab, { reloadCodingJobs: true, codingJobsReloadScope: 'active' });
+    refresh.loadForTab(activeTab, {});
+    jest.runOnlyPendingTimers();
+    expect(productive?.loadCodingJobs).toHaveBeenCalledTimes(1);
+    expect(training?.loadCodingJobs).not.toHaveBeenCalled();
+  });
+
+  it('reloads only the already mounted list when training views appear separately', () => {
+    training = undefined;
+    refresh.refreshAfterDataChange('training');
+    activeTab = 'training';
+    refresh.loadForTab(activeTab, {});
+    expect(coderTrainings?.loadCoderTrainings).toHaveBeenCalledTimes(1);
+
+    training = { loadCodingJobs: jest.fn() };
+    refresh.loadForTab(activeTab, {});
+    expect(training.loadCodingJobs).not.toHaveBeenCalled();
+    expect(coderTrainings?.loadCoderTrainings).toHaveBeenCalledTimes(1);
+  });
+
   it('reloads productive jobs without requesting training data', () => {
     refresh.reload('productive');
 
@@ -128,69 +152,24 @@ describe('ManualCodingJobsRefreshFacade', () => {
     expect(training?.loadCodingJobs).toHaveBeenCalledTimes(1);
   });
 
-  it('reads deferred view queries again after rendering and consumes the pending reload once', () => {
-    activeTab = 'execution';
-    productive = undefined;
-    refresh.reload('productive');
-    refresh.schedulePendingForTab('execution');
+  it('does not apply pending changes to a replacement view', () => {
+    refresh.refreshAfterDataChange('productive');
     productive = { loadCodingJobs: jest.fn() };
-
+    activeTab = 'execution';
+    refresh.loadForTab(activeTab, {});
     expect(productive.loadCodingJobs).not.toHaveBeenCalled();
-    jest.runOnlyPendingTimers();
-    refresh.reloadPendingForTab('execution');
-
-    expect(productive.loadCodingJobs).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps a reload pending if the deferred view is still absent at the scheduled retry', () => {
+  it('leaves initial loading to the deferred views even after an explicit refresh', () => {
     activeTab = 'training';
     training = undefined;
     coderTrainings = undefined;
-    refresh.reload('training');
-    refresh.schedulePendingForTab('training');
-    jest.runOnlyPendingTimers();
+    refresh.loadForTab(activeTab, { reloadCodingJobs: true });
     training = { loadCodingJobs: jest.fn() };
     coderTrainings = { loadCoderTrainings: jest.fn() };
-    refresh.reloadPendingForTab('training');
-
-    expect(training.loadCodingJobs).toHaveBeenCalledTimes(1);
-    expect(coderTrainings.loadCoderTrainings).toHaveBeenCalledTimes(1);
-  });
-
-  it('replaces a scheduled retry without dropping the other pending scope', () => {
-    refresh.refreshAfterDataChange('rendered');
-    activeTab = 'execution';
-    refresh.schedulePendingForTab('execution');
-    activeTab = 'training';
-    refresh.schedulePendingForTab('training');
-    jest.runOnlyPendingTimers();
-
-    expect(productive?.loadCodingJobs).not.toHaveBeenCalled();
-    expect(training?.loadCodingJobs).toHaveBeenCalledTimes(1);
-    refresh.reloadPendingForTab('execution');
-    expect(productive?.loadCodingJobs).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps a scheduled reload pending if the user leaves its tab before the retry', () => {
-    refresh.refreshAfterDataChange('productive');
-    activeTab = 'execution';
-    refresh.schedulePendingForTab(activeTab);
-    activeTab = 'training';
-    jest.runOnlyPendingTimers();
-    expect(productive?.loadCodingJobs).not.toHaveBeenCalled();
-
-    activeTab = 'execution';
-    refresh.reloadPendingForTab(activeTab);
-    refresh.reloadPendingForTab(activeTab);
-    expect(productive?.loadCodingJobs).toHaveBeenCalledTimes(1);
-    expect(training?.loadCodingJobs).not.toHaveBeenCalled();
-  });
-
-  it('does not schedule a retry when the tab has no pending reload', () => {
-    const timers = jest.getTimerCount();
-    refresh.schedulePendingForTab('training');
-
-    expect(jest.getTimerCount()).toBe(timers);
+    refresh.loadForTab(activeTab, {});
+    expect(training.loadCodingJobs).not.toHaveBeenCalled();
+    expect(coderTrainings.loadCoderTrainings).not.toHaveBeenCalled();
   });
 
   it('debounces definition changes and retains the most recent requested scope', () => {
@@ -215,7 +194,6 @@ describe('ManualCodingJobsRefreshFacade', () => {
     refresh.definitionChanged('rendered');
     refresh.refreshAfterDataChange('rendered');
     activeTab = 'execution';
-    refresh.schedulePendingForTab(activeTab);
 
     workspaceChanges.next(6);
     jest.runOnlyPendingTimers();
@@ -233,12 +211,11 @@ describe('ManualCodingJobsRefreshFacade', () => {
     expect(changed).toHaveBeenCalledWith('training');
   });
 
-  it('cancels deferred reloads and debounced notifications on host destruction', () => {
+  it('cancels debounced notifications on host destruction', () => {
     const changed = jest.fn();
     refresh.definitionChanges$.subscribe(changed);
     refresh.definitionChanged('rendered');
     refresh.refreshAfterDataChange('rendered');
-    refresh.schedulePendingForTab('execution');
 
     fixture.destroy();
     jest.runOnlyPendingTimers();

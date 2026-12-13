@@ -310,17 +310,7 @@ describe('WorkspaceTestFilesValidationService', () => {
     expect(firstFingerprint).toBe(secondFingerprint);
   });
 
-  it('should treat missing IQB-SCHEMER-1.1 as present (with warning) if IQB-SCHEMER-2.5 exists', async () => {
-    const workspaceId = 1;
-
-    // Mock data
-    const unitContent = `
-      <Unit>
-        <Metadata><Id>UNIT1</Id></Metadata>
-        <CodingSchemeRef schemer="IQB-SCHEMER-1.1"/>
-      </Unit>
-    `;
-
+  function mockValidationFiles(unitIds: string[], references: string, schemer = 'IQB-SCHEMER-2.5.HTML') {
     const testTakerContent = `
       <TestTakers>
         <Group id="G1">
@@ -334,15 +324,19 @@ describe('WorkspaceTestFilesValidationService', () => {
     const bookletContent = `
       <Booklet>
          <Units>
-           <Unit id="UNIT1" />
+           ${unitIds.map(id => `<Unit id="${id}" />`).join('')}
          </Units>
       </Booklet>
     `;
 
     const mockBooklets = [{ file_id: 'BOOKLET1', data: bookletContent, file_type: 'Booklet' }];
-    const mockUnits = [{ file_id: 'UNIT1', data: unitContent, file_type: 'Unit' }];
+    const mockUnits = unitIds.map(id => ({
+      file_id: id,
+      data: `<Unit><Metadata><Id>${id}</Id></Metadata>${references}</Unit>`,
+      file_type: 'Unit'
+    }));
     const mockSchemers = [{
-      file_id: 'IQB-SCHEMER-2.5.HTML', filename: 'IQB-SCHEMER-2.5.HTML', data: '{}', file_type: 'Schemer'
+      file_id: schemer, filename: schemer, data: '{}', file_type: 'Schemer'
     }];
     const mockTestTakers = [{ file_id: 'TESTTAKER1', data: testTakerContent, file_type: 'TestTakers' }];
     const mockAllFiles = [...mockBooklets, ...mockUnits, ...mockSchemers, ...mockTestTakers].map((f, i) => ({ ...f, id: i + 1 }));
@@ -385,16 +379,45 @@ describe('WorkspaceTestFilesValidationService', () => {
     // getAllResourceIds using QueryBuilder
     const qbMock = fileUploadRepository.createQueryBuilder();
     qbMock.getRawMany
-      .mockResolvedValueOnce([{ file_id: 'IQB-SCHEMER-2.5.HTML', filename: 'IQB-SCHEMER-2.5.HTML' }])
+      .mockResolvedValueOnce([{ file_id: schemer, filename: schemer }])
       .mockResolvedValueOnce([]); // end loop
+  }
 
-    // Execute
-    const result = await service.validateTestFiles(workspaceId);
+  it('reports a shared missing reference once overall and once for each affected unit', async () => {
+    mockValidationFiles(['UNIT1', 'UNIT2'], '<DefinitionRef>shared.voud</DefinitionRef>');
+    const result = await service.validateTestFiles(1);
+    expect(result.validationResults[0].definitions).toEqual({
+      complete: false,
+      missing: ['SHARED.VOUD'],
+      files: [{ filename: 'SHARED.VOUD', exists: false }],
+      missingRefsPerUnit: [
+        { unit: 'UNIT1', missingRefs: ['SHARED.VOUD'] },
+        { unit: 'UNIT2', missingRefs: ['SHARED.VOUD'] }
+      ]
+    });
+  });
 
-    // Verification
+  it.each([
+    { reference: 'IQB-SCHEMER-2.5', used: true },
+    { reference: 'IQB-SCHEMER-2.5.1', used: false }
+  ])('agrees on patch matching and unused files for $reference', async ({ reference, used }) => {
+    const filename = 'IQB-SCHEMER-2.5.2.HTML';
+    mockValidationFiles(['UNIT1'], `<CodingSchemeRef schemer="${reference}"/>`, filename);
+    const result = await service.validateTestFiles(1);
+
+    expect(result.validationResults[0].schemer.complete).toBe(used);
+    expect((result.unusedTestFiles ?? []).some(file => file.filename === filename)).toBe(!used);
+  });
+
+  it('should treat missing IQB-SCHEMER-1.1 as present (with warning) if IQB-SCHEMER-2.5 exists', async () => {
+    mockValidationFiles(['UNIT1'], '<CodingSchemeRef schemer="IQB-SCHEMER-1.1"/>');
+    const result = await service.validateTestFiles(1);
     const files = result.validationResults[0].schemer.files || [];
     const schemerFileEntry = files.find(f => f.filename === 'IQB-SCHEMER-1.1');
 
+    expect(result.validationResults[0].schemer).toMatchObject({
+      complete: true, missing: [], missingRefsPerUnit: []
+    });
     expect(schemerFileEntry).toBeDefined();
     expect(schemerFileEntry?.exists).toBe(true);
     expect(schemerFileEntry?.schemaErrors).toEqual(expect.arrayContaining([

@@ -166,8 +166,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private readonly jobsRefresh = inject(ManualCodingJobsRefreshFacade);
   private readonly refreshWorkflow = inject(ManualCodingRefreshWorkflowFacade);
 
-  readonly codingJobsComponent = viewChild<CodingJobsComponent>('productiveCodingJobs');
-
   readonly productiveCodingJobsComponent = viewChild<CodingJobsComponent>('productiveCodingJobs');
 
   readonly trainingCodingJobsComponent = viewChild<CodingJobsComponent>('trainingCodingJobs');
@@ -226,7 +224,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       this.loadCodingIncompleteVariables();
       this.statistics.loadCompletedJobsReadyForApply();
     },
-    loadJobs: (tab, options) => this.loadManualTabJobs(tab, options)
+    loadJobs: (tab, options) => this.jobsRefresh.loadForTab(tab, options)
   });
 
   private readonly manualCodingTabsWithoutCompletion: ManualCodingTab[] = [
@@ -378,8 +376,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     });
     this.jobsRefresh.connectViews({
       activeTab: () => this.activeManualTab,
-      productive: () => this.getProductiveCodingJobsComponent(),
-      training: () => this.getTrainingCodingJobsComponent(),
+      productive: () => this.productiveCodingJobsComponent(),
+      training: () => this.trainingCodingJobsComponent(),
       coderTrainings: () => this.coderTrainingsListComponent()
     });
   }
@@ -696,7 +694,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const executionCodingJobsComponent = this.getExecutionCodingJobsComponent();
+    const executionCodingJobsComponent = this.productiveCodingJobsComponent();
     if (executionCodingJobsComponent) {
       executionCodingJobsComponent.openTransferCodingCasesDialog();
       return;
@@ -792,20 +790,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   private setResponseAnalysisGuardActive(isActive: boolean): void { return this.analysis.setResponseAnalysisGuardActive(isActive); }
-
-  private getProductiveCodingJobsComponent(): CodingJobsComponent | undefined {
-    return this.productiveCodingJobsComponent() ??
-      (this.activeManualTab === 'execution' ? this.codingJobsComponent() : undefined);
-  }
-
-  private getTrainingCodingJobsComponent(): CodingJobsComponent | undefined {
-    return this.trainingCodingJobsComponent() ??
-      (this.activeManualTab === 'training' ? this.codingJobsComponent() : undefined);
-  }
-
-  private getExecutionCodingJobsComponent(): CodingJobsComponent | undefined {
-    return this.getProductiveCodingJobsComponent();
-  }
 
   private refreshCodingJobsAfterDataChange(reloadScope: CodingJobsReloadScope): void {
     this.jobsRefresh.refreshAfterDataChange(reloadScope);
@@ -926,7 +910,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   protected readonly hasCompletedJobsBlockedForReview = this.summary.hasCompletedJobsBlockedForReview;
 
   canApplyCompletedJobResults(): boolean {
-    return this.getExecutionCodingJobsComponent()?.canApplyResults() ??
+    return this.productiveCodingJobsComponent()?.canApplyResults() ??
       this.canApplyManualCodingResults();
   }
 
@@ -1048,15 +1032,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
     this.viewState.markRendered(tab);
     this.tabLoader.load(tab, this.appService.selectedWorkspaceId, this.settings.autoRefreshSetting(), options);
-  }
-
-  private loadManualTabJobs(tab: 'training' | 'execution', options: ManualCodingTabLoadOptions): void {
-    if (options.reloadCodingJobs) {
-      this.reloadCodingJobsList(options.codingJobsReloadScope);
-      this.jobsRefresh.schedulePendingForTab(tab);
-      return;
-    }
-    this.jobsRefresh.reloadPendingForTab(tab);
   }
 
   private trySavePlanningDataBundleSnapshot(): void { return this.planningData.trySavePlanningDataBundleSnapshot(); }

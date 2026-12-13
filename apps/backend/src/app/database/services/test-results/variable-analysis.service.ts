@@ -547,46 +547,58 @@ export class VariableAnalysisService {
     return this.getChunkedResultForExport(cacheKey, cachedValue, filter);
   }
 
+  private async readMatchingCombos(
+    cacheKey: string,
+    manifest: VariableAnalysisResultCacheManifest,
+    filter: NormalizedVariableAnalysisFilter
+  ): Promise<Map<string, VariableCombo> | null> {
+    const matches = new Map<string, VariableCombo>();
+    for (let index = 0; index < manifest.variableComboChunks; index += 1) {
+      const chunk = await this.cacheService.get<VariableCombo[]>(getVariableComboChunkKey(cacheKey, index));
+      if (!chunk) return null;
+      for (const combo of chunk) {
+        if (matchesVariableCombo(combo, filter)) matches.set(variableComboKey(combo), combo);
+      }
+    }
+    return matches;
+  }
+
+  // Consume one block at a time. A missing block invalidates even a partially read result.
+  private async readVisibleFrequencies(
+    cacheKey: string,
+    manifest: VariableAnalysisResultCacheManifest,
+    matches: Map<string, VariableCombo>,
+    includeSchemaCodes: boolean,
+    consume: (combo: VariableCombo, rows: VariableFrequencyDto[]) => void
+  ): Promise<boolean> {
+    if (!matches.size) return true;
+    for (let index = 0; index < manifest.frequencyChunks; index += 1) {
+      const chunk = await this.cacheService.get<Array<[string, VariableFrequencyDto[]]>>(
+        getFrequencyChunkKey(cacheKey, index)
+      );
+      if (!chunk) return false;
+      for (const [key, values] of chunk) {
+        const combo = matches.get(key);
+        if (combo) consume(combo, this.getVisibleFrequencyRows(values, includeSchemaCodes));
+      }
+    }
+    return true;
+  }
+
   private async getChunkedResultForExport(
     cacheKey: string,
     manifest: VariableAnalysisResultCacheManifest,
     filter: NormalizedVariableAnalysisFilter
   ): Promise<VariableAnalysisResultDto | null> {
-    const variableCombos: VariableCombo[] = [];
-
-    for (let index = 0; index < manifest.variableComboChunks; index += 1) {
-      const chunk = await this.cacheService.get<VariableCombo[]>(
-        getVariableComboChunkKey(cacheKey, index)
-      );
-      if (!chunk) {
-        return null;
-      }
-
-      chunk.forEach(combo => {
-        if (matchesVariableCombo(combo, filter)) {
-          variableCombos.push(combo);
-        }
-      });
-    }
-
-    const selectedComboKeys = new Set(
-      variableCombos.map(combo => variableComboKey(combo))
+    const matches = await this.readMatchingCombos(cacheKey, manifest, filter);
+    if (!matches) return null;
+    const frequencies: Record<string, VariableFrequencyDto[]> = {};
+    for (const key of matches.keys()) frequencies[key] = [];
+    const complete = await this.readVisibleFrequencies(
+      cacheKey, manifest, matches, filter.includeSchemaCodes, (combo, rows) => { frequencies[variableComboKey(combo)] = rows; }
     );
-    const frequencies = await this.getFrequenciesForCombos(
-      cacheKey,
-      manifest,
-      selectedComboKeys,
-      filter.includeSchemaCodes
-    );
-    if (!frequencies) {
-      return null;
-    }
-
-    return {
-      variableCombos,
-      frequencies,
-      total: variableCombos.length
-    };
+    if (!complete) return null;
+    return { variableCombos: Array.from(matches.values()), frequencies, total: matches.size };
   }
 
   private async getChunkedResultPage(
@@ -594,25 +606,11 @@ export class VariableAnalysisService {
     manifest: VariableAnalysisResultCacheManifest,
     paging: NormalizedVariableAnalysisPaging
   ): Promise<VariableAnalysisResultPageDto | null> {
-    const matchingComboByKey = new Map<string, VariableCombo>();
+    const matchingComboByKey = await this.readMatchingCombos(cacheKey, manifest, paging);
+    if (!matchingComboByKey) return null;
     const maxPage = this.getMaxSortedPage(paging.pageSize);
     const pageableRowLimit = maxPage * paging.pageSize;
     const requestedPage = Math.min(paging.page, maxPage);
-
-    for (let index = 0; index < manifest.variableComboChunks; index += 1) {
-      const chunk = await this.cacheService.get<VariableCombo[]>(
-        getVariableComboChunkKey(cacheKey, index)
-      );
-      if (!chunk) {
-        return null;
-      }
-
-      for (const combo of chunk) {
-        if (matchesVariableCombo(combo, paging)) {
-          matchingComboByKey.set(variableComboKey(combo), combo);
-        }
-      }
-    }
 
     if (matchingComboByKey.size === 0) {
       return {
@@ -634,34 +632,14 @@ export class VariableAnalysisService {
     const pageCandidates: VariableAnalysisTableRowDto[] = [];
     let rowTotal = 0;
 
-    for (let index = 0; index < manifest.frequencyChunks; index += 1) {
-      const chunk = await this.cacheService.get<
-        Array<[string, VariableFrequencyDto[]]>
-      >(getFrequencyChunkKey(cacheKey, index));
-      if (!chunk) {
-        return null;
-      }
-
-      for (const [comboKey, frequencyRows] of chunk) {
-        const combo = matchingComboByKey.get(comboKey);
-        if (!combo) {
-          continue;
-        }
-
-        const visibleRows = this.getVisibleFrequencyRows(
-          frequencyRows,
-          paging.includeSchemaCodes
-        );
+    const complete = await this.readVisibleFrequencies(
+      cacheKey, manifest, matchingComboByKey, paging.includeSchemaCodes, (combo, visibleRows) => {
         const tableRows = this.createTableRowsForCombo(combo, visibleRows);
         rowTotal += tableRows.length;
-        tableRows.forEach(row => this.addPageCandidate(
-          pageCandidates,
-          row,
-          candidateEndIndex,
-          paging
-        ));
+        tableRows.forEach(row => this.addPageCandidate(pageCandidates, row, candidateEndIndex, paging));
       }
-    }
+    );
+    if (!complete) return null;
 
     const pageableRowTotal = Math.min(rowTotal, pageableRowLimit);
     const totalPages = Math.ceil(pageableRowTotal / paging.pageSize);
@@ -784,42 +762,6 @@ export class VariableAnalysisService {
     paging: NormalizedVariableAnalysisPaging
   ): boolean {
     return compareVariableAnalysisRows(a, b, paging) > 0;
-  }
-
-  private async getFrequenciesForCombos(
-    cacheKey: string,
-    manifest: VariableAnalysisResultCacheManifest,
-    selectedComboKeys: Set<string>,
-    includeSchemaCodes: boolean
-  ): Promise<Record<string, VariableFrequencyDto[]> | null> {
-    const frequencies: Record<string, VariableFrequencyDto[]> = {};
-    selectedComboKeys.forEach(comboKey => {
-      frequencies[comboKey] = [];
-    });
-
-    if (selectedComboKeys.size === 0) {
-      return frequencies;
-    }
-
-    for (let index = 0; index < manifest.frequencyChunks; index += 1) {
-      const chunk = await this.cacheService.get<
-        Array<[string, VariableFrequencyDto[]]>
-      >(getFrequencyChunkKey(cacheKey, index));
-      if (!chunk) {
-        return null;
-      }
-
-      for (const [key, values] of chunk) {
-        if (selectedComboKeys.has(key)) {
-          frequencies[key] = this.getVisibleFrequencyRows(
-            values,
-            includeSchemaCodes
-          );
-        }
-      }
-    }
-
-    return frequencies;
   }
 
   private getResultPage(

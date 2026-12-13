@@ -110,7 +110,11 @@ describe('CodingTrainingBackendService', () => {
 
   describe('createCoderTrainingJobs', () => {
     it('should create jobs', () => {
-      service.createCoderTrainingJobs(1, [], [], 'Label').subscribe();
+      service.createCoderTrainingJobs(1, {
+        selectedCoders: [],
+        variableConfigs: [],
+        trainingLabel: 'Label'
+      }).subscribe();
 
       const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/1/coding/coder-training-jobs`);
       expect(req.request.method).toBe('POST');
@@ -133,37 +137,36 @@ describe('CodingTrainingBackendService', () => {
     });
 
     it('should include case selection and reference options', () => {
-      service.createCoderTrainingJobs(
-        1,
-        [{ id: 2, name: 'Coder' }],
-        [{
+      service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 2, name: 'Coder' }],
+        variableConfigs: [{
           variableId: 'v1',
           unitId: 'u1',
           sampleCount: 3,
           includeDeriveError: true
         }],
-        'With Options',
-        99,
-        [{
+        trainingLabel: 'With Options',
+        missingsProfileId: 99,
+        assignedVariables: [{
           unitName: 'Unit',
           variableId: 'v1',
           sampleCount: 5,
           includeDeriveError: true
         }],
-        [{
+        assignedVariableBundles: [{
           id: 7,
           name: 'Bundle',
           caseOrderingMode: 'alternating',
           variables: [{ unitName: 'Unit', variableId: 'v2', includeDeriveError: true }]
         }],
-        'alternating',
-        'random',
-        [10, 11],
-        'same',
-        true,
-        false,
-        true
-      ).subscribe();
+        caseOrderingMode: 'alternating',
+        caseSelectionMode: 'random',
+        referenceTrainingIds: [10, 11],
+        referenceMode: 'same',
+        showScore: true,
+        allowComments: false,
+        suppressGeneralInstructions: true
+      }).subscribe();
 
       const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/1/coding/coder-training-jobs`);
       expect(req.request.method).toBe('POST');
@@ -212,23 +215,19 @@ describe('CodingTrainingBackendService', () => {
 
   describe('updateCoderTraining', () => {
     it('should include case selection and reference options', () => {
-      service.updateCoderTraining(
-        1,
-        10,
-        'Updated',
-        [{ id: 3, name: 'Coder 2' }],
-        [{ variableId: 'v2', unitId: 'u2', sampleCount: 2 }],
-        42,
-        undefined,
-        undefined,
-        'continuous',
-        'newest_first',
-        [5],
-        'different',
-        true,
-        false,
-        true
-      ).subscribe();
+      service.updateCoderTraining(1, 10, {
+        label: 'Updated',
+        selectedCoders: [{ id: 3, name: 'Coder 2' }],
+        variableConfigs: [{ variableId: 'v2', unitId: 'u2', sampleCount: 2 }],
+        missingsProfileId: 42,
+        caseOrderingMode: 'continuous',
+        caseSelectionMode: 'newest_first',
+        referenceTrainingIds: [5],
+        referenceMode: 'different',
+        showScore: true,
+        allowComments: false,
+        suppressGeneralInstructions: true
+      }).subscribe();
 
       const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/1/coding/coder-trainings/10`);
       expect(req.request.method).toBe('PUT');

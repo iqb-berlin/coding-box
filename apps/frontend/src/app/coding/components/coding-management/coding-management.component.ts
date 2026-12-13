@@ -35,7 +35,6 @@ import {
   ExportFormat
 } from '../export-dialog/export-dialog.component';
 import { Success } from '../../models/success.model';
-import { ResponseEntity } from '../../../shared/models/response-entity.model';
 import {
   TestPersonCodingDialogComponent,
   TestPersonCodingDialogData,
@@ -96,7 +95,6 @@ import {
   getCodingFreshnessVersionLabel,
   hasOnlyManualCodingFreshnessWarnings
 } from '../../../shared/utils/coding-freshness-text.util';
-import { getResponseStatusLabel } from '../../../shared/utils/response-status-metadata.util';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -175,7 +173,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   readonly statisticsLoaded = signal(false);
   protected readonly isGeogebraAvailable = signal(false);
 
-  readonly currentStatusFilter = signal<string | null>(null);
   protected pageSizeOptions = [100, 200, 500, 1000];
   readonly pageSize = signal(100);
   readonly totalRecords = signal(0);
@@ -648,7 +645,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       codedStatus: status,
       responseSource: 'all'
     });
-    this.currentStatusFilter.set(null);
     this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
@@ -658,7 +654,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       ...this.createDefaultFilterParams(this.selectedStatisticsVersion()),
       responseSource: 'derived'
     });
-    this.currentStatusFilter.set(null);
     this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
@@ -670,7 +665,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       version: this.selectedStatisticsVersion()
     }));
 
-    this.currentStatusFilter.set(null);
     this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
@@ -685,31 +679,20 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     this.isLoading.set(false);
     this.data = [];
     this.totalRecords.set(0);
-    this.currentStatusFilter.set(null);
     this.pageIndex.set(0);
   }
 
   // Table Event Handlers
   onPageChange(event: PageEvent): void {
-    const currentStatusFilterValue = this.currentStatusFilter();
-
     this.pageSize.set(event.pageSize);
     this.pageIndex.set(event.pageIndex);
 
-    if (currentStatusFilterValue) {
-      this.fetchResponsesByStatus(
-        currentStatusFilterValue,
-        this.pageIndex() + 1,
-        this.pageSize()
-      );
-    } else if (this.hasActiveFilters()) {
+    if (this.hasActiveFilters()) {
       this.fetchResponsesWithFilters();
     }
   }
 
   onSortChange(sort: Sort): void {
-    const currentStatusFilterSnapshot = this.currentStatusFilter();
-
     this.sortBy.set(this.isSupportedResponseSort(sort.active) && sort.direction ?
       sort.active :
       '');
@@ -718,9 +701,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       '');
     this.pageIndex.set(0);
 
-    if (currentStatusFilterSnapshot) {
-      this.fetchResponsesByStatus(currentStatusFilterSnapshot, 1, this.pageSize());
-    } else if (this.hasActiveFilters()) {
+    if (this.hasActiveFilters()) {
       this.fetchResponsesWithFilters();
     }
   }
@@ -1114,75 +1095,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     return requestId === this.responseTableRequestId;
   }
 
-  // Data Fetching Methods
-  private fetchResponsesByStatus(
-    status: string,
-    page: number = 1,
-    limit: number = this.pageSize()
-  ): void {
-    const requestId = this.startResponseTableRequest();
-    this.isLoading.set(true);
-    this.currentStatusFilter.set(status);
-
-    this.codingManagementService.fetchResponsesByStatus(
-      status,
-      this.selectedStatisticsVersion(),
-      page,
-      limit,
-      this.sortBy() || undefined,
-      this.sortDirection() || undefined
-    ).pipe(
-      takeUntil(this.responseTableRequestCancel$),
-      takeUntil(this.destroy$)
-    ).subscribe({
-      next: response => {
-        if (!this.isCurrentResponseTableRequest(requestId)) {
-          return;
-        }
-        this.data = response.data.map((item: ResponseEntity) => {
-          const codeKey = `code_${this.selectedStatisticsVersion()}` as keyof ResponseEntity;
-          const scoreKey = `score_${this.selectedStatisticsVersion()}` as keyof ResponseEntity;
-          const statusKey = `status_${this.selectedStatisticsVersion()}` as keyof ResponseEntity;
-
-          return {
-            id: item.id,
-            unitid: item.unitId,
-            variableid: item.variableid || '',
-            status: item.status || '',
-            value: item.value || '',
-            subform: item.subform || '',
-            code: (item[codeKey] as number)?.toString() || null,
-            score: (item[scoreKey] as number)?.toString() || null,
-            unit: item.unit,
-            codedstatus: (item[statusKey] as string) || '',
-            unitname: item.unit?.name || '',
-            login_name: item.unit?.booklet?.person?.login || '',
-            login_group: (item.unit?.booklet?.person as { group?: string } | undefined)?.group || '',
-            login_code: item.unit?.booklet?.person?.code || '',
-            booklet_id: item.unit?.booklet?.bookletinfo?.name || ''
-          } as Success;
-        });
-        this.totalRecords.set(response.total);
-        this.isLoading.set(false);
-
-        if (this.data.length === 0) {
-          const statusName = getResponseStatusLabel(status);
-          this.snackBar.open(
-            this.translateService.instant('coding-management.descriptions.no-results', { status: statusName === 'null' ? this.translateService.instant('coding-management.statistics.uncoded-responses-title') : statusName }),
-            this.translateService.instant('close'),
-            { duration: 5000 }
-          );
-        }
-      },
-      error: () => {
-        if (!this.isCurrentResponseTableRequest(requestId)) {
-          return;
-        }
-        this.isLoading.set(false);
-      }
-    });
-  }
-
   protected fetchResponsesWithFilters(): void {
     const requestId = this.startResponseTableRequest();
     this.isLoading.set(true);
@@ -1446,13 +1358,9 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private refreshTableData(): void {
-    const currentStatusFilterSnapshot = this.currentStatusFilter();
-
     if (this.data.length === 0) return;
 
-    if (currentStatusFilterSnapshot) {
-      this.fetchResponsesByStatus(currentStatusFilterSnapshot);
-    } else if (this.hasActiveFilters()) {
+    if (this.hasActiveFilters()) {
       this.fetchResponsesWithFilters();
     }
   }

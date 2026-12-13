@@ -21,6 +21,46 @@ const createQueryBuilder = (result: unknown = []) => {
 };
 
 describe('ExternalCodingImportService', () => {
+  it('previews valid matches after invalid, empty and unmatched coding-list rows without writing', async () => {
+    const query = createQueryBuilder();
+    query.getMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{
+      id: 1,
+      unit: { name: 'U', alias: 'A', booklet: { person: { login: 'L' } } },
+      code_v1: 0,
+      score_v1: 0,
+      status_v1: null
+    }]);
+    const repository = { createQueryBuilder: jest.fn().mockReturnValue(query) };
+    const service = new ExternalCodingImportService(
+      repository as never, {} as never, {} as never, {} as never, {} as never, {} as never
+    );
+    jest.spyOn(service as unknown as {
+      validateCodeAgainstScheme: () => Promise<unknown>;
+    }, 'validateCodeAgainstScheme').mockResolvedValue({ isValid: true, score: 2, status: 'CODING_COMPLETE' });
+    const csv = [
+      'unit_key,variable_id,person_login,code',
+      'U,v,L,invalid', 'U,v,L,', 'U,v,missing,1', 'U,v,L,1'
+    ].join('\n');
+    const result = await service.importExternalCoding(17, {
+      file: Buffer.from(csv).toString('base64'), previewOnly: true
+    });
+
+    expect(result).toMatchObject({
+      processedRows: 4,
+      updatedRows: 1,
+      affectedRows: [{
+        variableId: 'v', unitAlias: 'A', personLogin: 'L', originalCode: 0, updatedCode: 1
+      }]
+    });
+    expect(result.errors).toEqual([
+      expect.stringContaining('Ungültiger Code'),
+      expect.stringContaining('person_login=missing'),
+      expect.stringContaining('1 Zeile ohne Kodierungswerte')
+    ]);
+    expect(query.getMany).toHaveBeenCalledTimes(2);
+    expect(query.update).not.toHaveBeenCalled();
+  });
+
   it('updates responses and manual freshness in one transaction', async () => {
     const selectQuery = createQueryBuilder([{
       id: 99,

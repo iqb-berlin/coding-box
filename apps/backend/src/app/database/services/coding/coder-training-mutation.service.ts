@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
-  In, IsNull, Not,
+  EntityManager, In, IsNull, Not,
   Repository
 } from 'typeorm';
 import { toTrainingBundle, toTrainingCoder, toTrainingVariable } from './training-selection-entities.util';
@@ -12,24 +12,36 @@ import { CoderTrainingBundle } from '../../entities/coder-training-bundle.entity
 import { CoderTrainingCoder } from '../../entities/coder-training-coder.entity';
 import { CoderTrainingDiscussionResult } from '../../entities/coder-training-discussion-result.entity';
 import { CoderTrainingVariable } from '../../entities/coder-training-variable.entity';
-import type { CaseSelectionMode, ReferenceMode } from '../../entities/coder-training.entity';
+import type { CreateCoderTrainingRequest, UpdateCoderTrainingRequest } from '../../../../../../../api-dto/request-contracts';
+import { needsNewTrainingJobs, TrainingJobPlan } from './training-job-plan';
 import { CoderTraining } from '../../entities/coder-training.entity';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { CodingJobVariableBundle } from '../../entities/coding-job-variable-bundle.entity';
 import { CodingJobVariable } from '../../entities/coding-job-variable.entity';
 import { CodingJob } from '../../entities/coding-job.entity';
-import { JobDefinitionVariable, JobDefinitionVariableBundle } from '../../entities/job-definition.entity';
+import { CaseOrderingMode, JobDefinitionVariable, JobDefinitionVariableBundle } from '../../entities/job-definition.entity';
 import { assertCodingResourceCreation, assertCodingResourceMutation } from '../shared/coding-ownership.policy';
 import { lockWorkspaceTestResultsMutationInTransaction, withWorkspaceTestResultsMutationTransaction } from '../shared/workspace-test-results-lock.util';
-import { coderTrainingRelations } from './coder-training.util';
+import { coderTrainingRelations, makeTrainingVariableKey } from './coder-training.util';
 import { CoderTrainingSamplingService } from './coder-training-sampling.service';
 import { CoderTrainingSelectionService } from './coder-training-selection.service';
-import { CoderTrainingResponse, TrainingJob, TrainingVariableConfig } from './coder-training.types';
+import { CoderTrainingResponse, TrainingJob, TrainingPackage } from './coder-training.types';
 import { CodingJobService } from './coding-job.service';
 import {
   MissingsProfilesService
 } from './missings-profiles.service';
+
+interface TrainingAssignments {
+  coders: CreateCoderTrainingRequest['selectedCoders'];
+  variables: JobDefinitionVariable[];
+  bundles: JobDefinitionVariableBundle[];
+}
+
+interface BundleMapping {
+  id: number;
+  ordering: CaseOrderingMode | null;
+}
 
 @Injectable()
 export class CoderTrainingMutationService {
@@ -80,19 +92,7 @@ export class CoderTrainingMutationService {
 
   async createCoderTrainingJobs(
     workspaceId: number,
-    selectedCoders: { id: number; name: string }[],
-    variableConfigs: TrainingVariableConfig[],
-    trainingLabel: string,
-    missingsProfileId?: number,
-    assignedVariables?: JobDefinitionVariable[],
-    assignedVariableBundles?: JobDefinitionVariableBundle[],
-    caseOrderingMode?: 'continuous' | 'alternating',
-    caseSelectionMode?: CaseSelectionMode,
-    referenceTrainingIds?: number[],
-    referenceMode?: ReferenceMode,
-    showScore?: boolean,
-    allowComments?: boolean,
-    suppressGeneralInstructions?: boolean,
+    request: CreateCoderTrainingRequest,
     actorUserId?: number
   ): Promise<{ success: boolean; jobsCreated: number; message: string; jobs: TrainingJob[]; trainingId?: number }> {
     await assertCodingResourceCreation(this.coderTrainingRepository.manager, workspaceId, actorUserId);
@@ -100,16 +100,12 @@ export class CoderTrainingMutationService {
       return await withWorkspaceTestResultsMutationTransaction(this.coderTrainingRepository.manager, async manager => {
         await lockWorkspaceTestResultsMutationInTransaction(manager, workspaceId);
         const creatorUserId = await assertCodingResourceCreation(manager, workspaceId, actorUserId);
+        const {
+          selectedCoders, variableConfigs, assignedVariables, assignedVariableBundles = [],
+          trainingLabel, missingsProfileId, caseOrderingMode, caseSelectionMode, referenceTrainingIds,
+          referenceMode, showScore, allowComments, suppressGeneralInstructions
+        } = request;
         const coderTrainingRepository = manager.getRepository(CoderTraining);
-        const coderTrainingVariableRepository = manager.getRepository(CoderTrainingVariable);
-        const coderTrainingBundleRepository = manager.getRepository(CoderTrainingBundle);
-        const coderTrainingCoderRepository = manager.getRepository(CoderTrainingCoder);
-        const codingJobRepository = manager.getRepository(CodingJob);
-        const codingJobUnitRepository = manager.getRepository(CodingJobUnit);
-        const codingJobVariableRepository = manager.getRepository(CodingJobVariable);
-        const codingJobCoderRepository = manager.getRepository(CodingJobCoder);
-        const codingJobVariableBundleRepository = manager.getRepository(CodingJobVariableBundle);
-
         this.logger.log(`Creating coder training jobs for workspace ${workspaceId} with ${selectedCoders.length} coders and label '${trainingLabel}'`);
         await this.codingJobService.assertCodersCanCodeInWorkspace(
           selectedCoders.map(coder => coder.id),
@@ -125,9 +121,8 @@ export class CoderTrainingMutationService {
           workspaceId,
           variableConfigs,
           assignedVariables || [],
-          assignedVariableBundles || []
+          assignedVariableBundles
         );
-        const trainingVariableConfigs = this.selection.mapTrainingVariableSelectionsToConfigs(trainingVariableSelections);
 
         const coderTraining = new CoderTraining();
         coderTraining.workspace_id = workspaceId;
@@ -144,197 +139,18 @@ export class CoderTrainingMutationService {
         coderTraining.updated_at = new Date();
 
         const savedTraining = await coderTrainingRepository.save(coderTraining);
-        const trainingId = savedTraining.id;
-
-        // Save selected variables, including variables that came from bundles.
-        await coderTrainingVariableRepository.save(trainingVariableSelections.map(toTrainingVariable.bind(null, trainingId)), { chunk: 500 });
-
-        // Save assigned bundles
-        if (assignedVariableBundles) {
-          await coderTrainingBundleRepository.save(assignedVariableBundles.map(toTrainingBundle.bind(null, trainingId)), { chunk: 500 });
-        }
-
-        // Save assigned coders
-        await coderTrainingCoderRepository.save(selectedCoders.map(toTrainingCoder.bind(null, trainingId)), { chunk: 500 });
-
-        this.logger.log(`Created coder training ${trainingId} with label '${trainingLabel}' and configuration`);
-
-        const trainingPackageOptions: {
-          caseSelectionMode: CaseSelectionMode;
-          referenceTrainingIds?: number[];
-          referenceMode?: ReferenceMode;
-          assignedVariableBundles?: JobDefinitionVariableBundle[];
-        } = {
-          caseSelectionMode: caseSelectionMode ?? 'oldest_first',
-          referenceTrainingIds,
-          referenceMode
-        };
-        if (assignedVariableBundles?.length) {
-          trainingPackageOptions.assignedVariableBundles = assignedVariableBundles;
-        }
-
-        const trainingPackages = await this.selection.generateCoderTrainingPackages(
-          workspaceId,
-          selectedCoders,
-          trainingVariableConfigs,
-          trainingPackageOptions
-        );
-
-        // Build mapping from variable to bundle id and bundle sorting mode
-        const variableToBundleMap = new Map<string, number>();
-        const bundleSortingModeMap = new Map<number, 'continuous' | 'alternating' | null>();
-        this.logger.log(`Building bundle maps for ${assignedVariableBundles?.length || 0} bundles`);
-        if (assignedVariableBundles && assignedVariableBundles.length > 0) {
-          const bundleIds = this.selection.getValidatedBundleIds(assignedVariableBundles);
-          if (bundleIds.length > 0) {
-            const fetchedBundlesById = await this.selection.getWorkspaceVariableBundlesById(workspaceId, bundleIds);
-            for (const bundle of fetchedBundlesById.values()) {
-            // Store the bundle's sorting mode (if set, otherwise null)
-              const bundleConfig = assignedVariableBundles.find(b => b.id === bundle.id);
-              const mode = bundleConfig?.caseOrderingMode || null;
-              bundleSortingModeMap.set(bundle.id, mode);
-              this.logger.log(`Bundle ${bundle.id} (${bundle.name}): mode=${mode}`);
-              if (bundle.variables) {
-                for (const v of bundle.variables) {
-                  const key = `${v.unitName}::${v.variableId}`;
-                  variableToBundleMap.set(key, bundle.id);
-                  this.logger.debug(`  Variable mapping: ${key} -> bundle ${bundle.id}`);
-                }
-              }
-            }
-          }
-        }
-
-        const jobs: TrainingJob[] = [];
-        let jobsCreated = 0;
-
-        for (const trainingPackage of trainingPackages) {
-          const coderId = trainingPackage.coderId;
-          const coderName = trainingPackage.coderName;
-
-          this.logger.log(`Creating training job for coder ${coderName} (ID: ${coderId})`);
-
-          const codingJob = new CodingJob();
-          codingJob.creatorUserId = savedTraining.creatorUserId;
-          codingJob.name = `${trainingLabel}-${coderName}`;
-          codingJob.workspace_id = workspaceId;
-          codingJob.description = '';
-          codingJob.training_id = trainingId;
-          codingJob.missings_profile_id = resolvedMissingsProfileId;
-          codingJob.case_ordering_mode = caseOrderingMode || 'continuous';
-          codingJob.showScore = showScore ?? false;
-          codingJob.allowComments = allowComments ?? true;
-          codingJob.suppressGeneralInstructions = suppressGeneralInstructions ?? false;
-          codingJob.created_at = new Date();
-          codingJob.updated_at = new Date();
-
-          const savedJob = await codingJobRepository.save(codingJob);
-          const jobId = savedJob.id;
-
-          jobsCreated += 1;
-          jobs.push({
-            coderId,
-            coderName,
-            jobId,
-            jobName: codingJob.name
-          });
-
-          const codingJobCoder = new CodingJobCoder();
-          codingJobCoder.coding_job_id = jobId;
-          codingJobCoder.user_id = coderId;
-          await codingJobCoderRepository.save(codingJobCoder);
-
-          // Save bundle configurations to CodingJobVariableBundle for display sorting
-          const seenBundleIdsForJob = new Set<number>();
-          for (const response of trainingPackage.responses) {
-            const bundleId = variableToBundleMap.get(`${response.unitName}::${response.variableId}`);
-            if (bundleId && !seenBundleIdsForJob.has(bundleId)) {
-              seenBundleIdsForJob.add(bundleId);
-              const bundleMode = bundleSortingModeMap.get(bundleId);
-              const jobVariableBundle = new CodingJobVariableBundle();
-              jobVariableBundle.coding_job_id = jobId;
-              jobVariableBundle.variable_bundle_id = bundleId;
-              jobVariableBundle.case_ordering_mode = bundleMode || null;
-              await codingJobVariableBundleRepository.save(jobVariableBundle);
-              this.logger.log(`Saved CodingJobVariableBundle: job=${jobId}, bundle=${bundleId}, mode=${bundleMode || 'null'}`);
-            }
-          }
-
-          const processedVariables = new Set<string>();
-          for (const response of trainingPackage.responses) {
-            const variableKey = `${response.variableId}:${response.unitName}`;
-            if (!processedVariables.has(variableKey)) {
-              const codingJobVariable = new CodingJobVariable();
-              codingJobVariable.coding_job_id = jobId;
-              codingJobVariable.variable_id = response.variableId;
-              codingJobVariable.unit_name = response.unitName;
-              await codingJobVariableRepository.save(codingJobVariable);
-              processedVariables.add(variableKey);
-              this.logger.log(`Added variable ${response.variableId} for unit ${response.unitName} to training job ${jobId} for coder ${coderName}`);
-            }
-          }
-
-          // Sort responses with bundle-specific sorting modes
-          // Group responses by their effective sorting mode
-          const defaultMode = caseOrderingMode || 'continuous';
-          const alternatingResponses: CoderTrainingResponse[] = [];
-          const continuousResponses: CoderTrainingResponse[] = [];
-
-          for (const response of trainingPackage.responses) {
-            const bundleId = variableToBundleMap.get(`${response.unitName}::${response.variableId}`);
-            const bundleMode = bundleId !== undefined ? bundleSortingModeMap.get(bundleId) : undefined;
-            const effectiveMode = bundleMode || defaultMode;
-
-            this.logger.debug(`Response ${response.responseId} (${response.unitName}::${response.variableId}): bundleId=${bundleId}, bundleMode=${bundleMode}, effectiveMode=${effectiveMode}`);
-
-            if (effectiveMode === 'alternating') {
-              alternatingResponses.push(response);
-            } else {
-              continuousResponses.push(response);
-            }
-          }
-
-          this.logger.log(`Sorting: ${alternatingResponses.length} alternating, ${continuousResponses.length} continuous (default: ${defaultMode})`);
-
-          // Sort each group with its respective mode
-          const sortedAlternating = this.sampling.sortTrainingResponses(alternatingResponses, 'alternating');
-          const sortedContinuous = this.sampling.sortTrainingResponses(continuousResponses, 'continuous');
-
-          // Combine: alternating first, then continuous
-          const sortedResponses = [...sortedAlternating, ...sortedContinuous];
-
-          const codingJobUnits: CodingJobUnit[] = sortedResponses.map(response => {
-            const codingJobUnit = new CodingJobUnit();
-            codingJobUnit.coding_job_id = jobId;
-            codingJobUnit.workspace_id = workspaceId;
-            codingJobUnit.response_id = response.responseId;
-            codingJobUnit.unit_name = response.unitName;
-            codingJobUnit.unit_alias = response.unitAlias || null;
-            codingJobUnit.variable_id = response.variableId;
-            codingJobUnit.variable_anchor = response.variableId; // Same as variable_id
-            codingJobUnit.booklet_name = response.bookletName;
-            codingJobUnit.person_login = response.personLogin;
-            codingJobUnit.person_code = response.personCode;
-            codingJobUnit.person_group = response.personGroup;
-            codingJobUnit.is_open = true;
-            codingJobUnit.variable_bundle_id = variableToBundleMap.get(`${response.unitName}::${response.variableId}`) || null;
-            return codingJobUnit;
-          });
-          await codingJobUnitRepository.save(codingJobUnits);
-          this.logger.log(`Bulk-inserted ${codingJobUnits.length} coding job units to training job ${jobId} for coder ${coderName}`);
-
-          this.logger.log(`Successfully created training job ${jobId} with ${trainingPackage.responses.length} coding units for coder ${coderName}`);
-        }
-
+        const jobs = await this.createJobs(manager, savedTraining, {
+          coders: selectedCoders, variables: trainingVariableSelections, bundles: assignedVariableBundles
+        }, resolvedMissingsProfileId, referenceTrainingIds);
+        const jobsCreated = jobs.length;
         const message = `Successfully created ${jobsCreated} coder training jobs`;
-
         this.logger.log(message);
         return {
           success: true,
           jobsCreated,
           message,
           jobs,
-          trainingId
+          trainingId: savedTraining.id
         };
       });
     } catch (error) {
@@ -353,19 +169,7 @@ export class CoderTrainingMutationService {
   async updateCoderTraining(
     workspaceId: number,
     trainingId: number,
-    trainingLabel: string,
-    selectedCoders: { id: number; name: string }[],
-    variableConfigs: TrainingVariableConfig[],
-    missingsProfileId?: number,
-    assignedVariables?: JobDefinitionVariable[],
-    assignedVariableBundles?: JobDefinitionVariableBundle[],
-    caseOrderingMode?: 'continuous' | 'alternating',
-    caseSelectionMode?: CaseSelectionMode,
-    referenceTrainingIds?: number[],
-    referenceMode?: ReferenceMode,
-    showScore?: boolean,
-    allowComments?: boolean,
-    suppressGeneralInstructions?: boolean,
+    request: UpdateCoderTrainingRequest,
     actorUserId?: number
   ): Promise<{ success: boolean; message: string; jobsCreated?: number; jobs?: TrainingJob[] }> {
     await assertCodingResourceMutation(this.coderTrainingRepository.manager, workspaceId, 'training', trainingId, actorUserId);
@@ -374,15 +178,7 @@ export class CoderTrainingMutationService {
         await lockWorkspaceTestResultsMutationInTransaction(manager, workspaceId);
         await assertCodingResourceMutation(manager, workspaceId, 'training', trainingId, actorUserId);
         const coderTrainingRepository = manager.getRepository(CoderTraining);
-        const coderTrainingVariableRepository = manager.getRepository(CoderTrainingVariable);
-        const coderTrainingBundleRepository = manager.getRepository(CoderTrainingBundle);
-        const coderTrainingCoderRepository = manager.getRepository(CoderTrainingCoder);
-        const codingJobRepository = manager.getRepository(CodingJob);
-        const codingJobUnitRepository = manager.getRepository(CodingJobUnit);
-        const codingJobVariableRepository = manager.getRepository(CodingJobVariable);
-        const codingJobCoderRepository = manager.getRepository(CodingJobCoder);
-        const codingJobVariableBundleRepository = manager.getRepository(CodingJobVariableBundle);
-
+        const { selectedCoders, label: trainingLabel } = request;
         this.logger.log(`Updating coder training ${trainingId} in workspace ${workspaceId}`);
         await this.codingJobService.assertCodersCanCodeInWorkspace(
           selectedCoders.map(coder => coder.id),
@@ -403,114 +199,8 @@ export class CoderTrainingMutationService {
           await assertCodingResourceMutation(manager, workspaceId, 'job', job.id, actorUserId);
         }
 
-        const resolvedCurrentProfileIds = await Promise.all((training.codingJobs || [])
-          .map(job => this.missingsProfilesService.resolveMissingsProfileId(
-            workspaceId,
-            job.missings_profile_id,
-            manager
-          )));
-        const currentProfileKeys = new Set(resolvedCurrentProfileIds);
-        const hasConflictingCurrentMissingsProfiles = currentProfileKeys.size > 1;
-        if (hasConflictingCurrentMissingsProfiles && missingsProfileId === undefined) {
-          throw new BadRequestException(`Conflicting missing profiles for training ${trainingId}`);
-        }
-        const currentMissingsProfileId = currentProfileKeys.size === 1 ?
-          Array.from(currentProfileKeys)[0] :
-          null;
-        const resolvedCurrentMissingsProfileId = await this.missingsProfilesService.resolveMissingsProfileId(
-          workspaceId,
-          currentMissingsProfileId,
-          manager
-        );
-        const resolvedMissingsProfileId = missingsProfileId !== undefined ?
-          await this.missingsProfilesService.resolveMissingsProfileId(workspaceId, missingsProfileId, manager) :
-          resolvedCurrentMissingsProfileId;
-
-        // Check if critical configuration changed (coders or variables)
-        const currentCoderIds = training.coders?.map(c => c.user_id).sort() || [];
-        const newCoderIds = selectedCoders.map(c => c.id).sort();
-        const codersChanged = JSON.stringify(currentCoderIds) !== JSON.stringify(newCoderIds);
-
-        const currentAssignedVariables = this.selection.mapTrainingVariables(training.variables || []);
-
-        const currentCaseOrderingMode = training.case_ordering_mode || 'continuous';
-        const newCaseOrderingMode = caseOrderingMode ?? currentCaseOrderingMode;
-
-        const currentAssignedVariableBundles = this.selection.mapTrainingBundles(
-          training.bundles || [],
-          currentAssignedVariables
-        );
-        const currentTrainingVariables = await this.selection.buildTrainingVariableSelections(
-          workspaceId,
-          [],
-          currentAssignedVariables,
-          currentAssignedVariableBundles
-        );
-
-        const effectiveAssignedVariables = assignedVariables ?? currentAssignedVariables;
-        const effectiveAssignedVariableBundles = assignedVariableBundles ?? currentAssignedVariableBundles;
-        const effectiveTrainingVariables = await this.selection.buildTrainingVariableSelections(
-          workspaceId,
-          variableConfigs,
-          effectiveAssignedVariables,
-          effectiveAssignedVariableBundles
-        );
-        const effectiveTrainingVariableConfigs = this.selection.mapTrainingVariableSelectionsToConfigs(effectiveTrainingVariables);
-
-        const currentVariables = currentTrainingVariables.map(v => ({
-          variableId: v.variableId,
-          unitName: v.unitName,
-          sampleCount: v.sampleCount || 10,
-          includeDeriveError: v.includeDeriveError === true
-        })).sort((a, b) => (a.variableId + a.unitName).localeCompare(b.variableId + b.unitName));
-
-        const newVariables = effectiveTrainingVariables.map(v => ({
-          variableId: v.variableId,
-          unitName: v.unitName,
-          sampleCount: v.sampleCount || 10,
-          includeDeriveError: v.includeDeriveError === true
-        })).sort((a, b) => (a.variableId + a.unitName).localeCompare(b.variableId + b.unitName));
-
-        const variablesChanged = JSON.stringify(currentVariables) !== JSON.stringify(newVariables);
-
-        const currentBundles = currentAssignedVariableBundles.map(b => ({
-          id: b.id,
-          sampleCount: b.sampleCount || 10,
-          caseOrderingMode: b.caseOrderingMode ?? currentCaseOrderingMode
-        })).sort((a, b) => a.id - b.id);
-
-        const newBundles = effectiveAssignedVariableBundles.map(b => ({
-          id: b.id,
-          sampleCount: b.sampleCount || 10,
-          caseOrderingMode: b.caseOrderingMode ?? newCaseOrderingMode
-        })).sort((a, b) => a.id - b.id);
-
-        const bundlesChanged = JSON.stringify(currentBundles) !== JSON.stringify(newBundles);
-        const caseOrderingChanged = currentCaseOrderingMode !== newCaseOrderingMode;
-        const currentCaseSelectionMode = training.case_selection_mode || 'oldest_first';
-        const newCaseSelectionMode = caseSelectionMode ?? currentCaseSelectionMode;
-        const currentReferenceTrainingIds = [...(training.reference_training_ids ?? [])].sort((a, b) => a - b);
-        const effectiveReferenceTrainingIds = referenceTrainingIds ?? training.reference_training_ids ?? [];
-        const newReferenceTrainingIds = [...effectiveReferenceTrainingIds].sort((a, b) => a - b);
-        const currentReferenceMode = training.reference_mode ?? null;
-        const newReferenceMode = effectiveReferenceTrainingIds.length > 0 ?
-          referenceMode ?? currentReferenceMode :
-          null;
-        const caseSelectionChanged = currentCaseSelectionMode !== newCaseSelectionMode;
-        const referenceSelectionChanged = JSON.stringify(currentReferenceTrainingIds) !== JSON.stringify(newReferenceTrainingIds) ||
-        currentReferenceMode !== newReferenceMode;
-        const missingsProfileChanged = hasConflictingCurrentMissingsProfiles ||
-        resolvedCurrentMissingsProfileId !== resolvedMissingsProfileId;
-        const shouldRecreateJobs =
-          codersChanged ||
-        variablesChanged ||
-        bundlesChanged ||
-        caseOrderingChanged ||
-        caseSelectionChanged ||
-        referenceSelectionChanged ||
-        missingsProfileChanged;
-
-        if (shouldRecreateJobs) {
+        const { assignments, next, recreate } = await this.planUpdate(manager, workspaceId, training, request);
+        if (recreate) {
           const jobIds = (training.codingJobs || []).map(job => job.id);
           const [hasCodingProgress, hasDiscussionResults] = await Promise.all([
             this.hasCodingProgressForJobs(jobIds),
@@ -523,228 +213,33 @@ export class CoderTrainingMutationService {
             };
           }
         }
-
-        const resolvedSuppressGeneralInstructions = suppressGeneralInstructions ??
-        training.suppress_general_instructions ??
-        false;
-        const resolvedShowScore = showScore ??
-        training.show_score ??
-        false;
-        const resolvedAllowComments = allowComments ??
-        training.allow_comments ??
-        true;
-
         training.label = trainingLabel;
-        training.case_ordering_mode = newCaseOrderingMode;
-        training.case_selection_mode = newCaseSelectionMode;
-        training.reference_training_ids = effectiveReferenceTrainingIds.length ? effectiveReferenceTrainingIds : null;
-        training.reference_mode = newReferenceMode;
-        training.show_score = resolvedShowScore;
-        training.allow_comments = resolvedAllowComments;
-        training.suppress_general_instructions = resolvedSuppressGeneralInstructions;
+        training.case_ordering_mode = next.ordering;
+        training.case_selection_mode = next.selection;
+        training.reference_training_ids = next.referenceIds.length ? next.referenceIds : null;
+        training.reference_mode = next.referenceMode;
+        training.show_score = request.showScore ?? training.show_score ?? false;
+        training.allow_comments = request.allowComments ?? training.allow_comments ?? true;
+        training.suppress_general_instructions = request.suppressGeneralInstructions ?? training.suppress_general_instructions ?? false;
         training.updated_at = new Date();
-
         await coderTrainingRepository.save(training);
 
-        if (shouldRecreateJobs) {
-          this.logger.log(`Configuration changed for training ${trainingId}. Recreating jobs.`);
-
-          // Delete existing configuration relations
-          await coderTrainingVariableRepository.delete({ coder_training_id: trainingId });
-          await coderTrainingBundleRepository.delete({ coder_training_id: trainingId });
-          await coderTrainingCoderRepository.delete({ coder_training_id: trainingId });
-
-          // Save new configuration relations
-          await coderTrainingVariableRepository.save(effectiveTrainingVariables.map(toTrainingVariable.bind(null, trainingId)), { chunk: 500 });
-
-          await coderTrainingBundleRepository.save(effectiveAssignedVariableBundles.map(toTrainingBundle.bind(null, trainingId)), { chunk: 500 });
-
-          await coderTrainingCoderRepository.save(selectedCoders.map(toTrainingCoder.bind(null, trainingId)), { chunk: 500 });
-          this.logger.log(`Configuration changed for training ${trainingId}. Recreating jobs.`);
-
-          // Delete existing jobs and their associations
-          for (const job of training.codingJobs || []) {
-            await codingJobUnitRepository.delete({ coding_job_id: job.id });
-            await codingJobVariableRepository.delete({ coding_job_id: job.id });
-            await codingJobCoderRepository.delete({ coding_job_id: job.id });
-            await codingJobRepository.delete(job.id);
-          }
-
-          // Generate and create new jobs
-          const trainingPackageOptions: {
-            caseSelectionMode: CaseSelectionMode;
-            referenceTrainingIds?: number[];
-            referenceMode?: ReferenceMode;
-            assignedVariableBundles?: JobDefinitionVariableBundle[];
-          } = {
-            caseSelectionMode: newCaseSelectionMode,
-            referenceTrainingIds: effectiveReferenceTrainingIds,
-            referenceMode: newReferenceMode ?? undefined
-          };
-          if (effectiveAssignedVariableBundles.length > 0) {
-            trainingPackageOptions.assignedVariableBundles = effectiveAssignedVariableBundles;
-          }
-
-          const trainingPackages = await this.selection.generateCoderTrainingPackages(
-            workspaceId,
-            selectedCoders,
-            effectiveTrainingVariableConfigs,
-            trainingPackageOptions
-          );
-
-          // Build mapping from variable to bundle id and bundle sorting mode
-          const variableToBundleMap = new Map<string, number>();
-          const bundleSortingModeMap = new Map<number, 'continuous' | 'alternating' | null>();
-          this.logger.log(`[Update] Building bundle maps for ${effectiveAssignedVariableBundles.length} bundles`);
-          if (effectiveAssignedVariableBundles.length > 0) {
-            const bundleIds = this.selection.getValidatedBundleIds(effectiveAssignedVariableBundles);
-            if (bundleIds.length > 0) {
-              const fetchedBundlesById = await this.selection.getWorkspaceVariableBundlesById(workspaceId, bundleIds);
-              for (const bundle of fetchedBundlesById.values()) {
-              // Store the bundle's sorting mode (if set, otherwise null)
-                const bundleConfig = effectiveAssignedVariableBundles.find(b => b.id === bundle.id);
-                const mode = bundleConfig?.caseOrderingMode ?? null;
-                bundleSortingModeMap.set(bundle.id, mode);
-                this.logger.log(`[Update] Bundle ${bundle.id} (${bundle.name}): mode=${mode}`);
-                if (bundle.variables) {
-                  for (const v of bundle.variables) {
-                    const key = `${v.unitName}::${v.variableId}`;
-                    variableToBundleMap.set(key, bundle.id);
-                    this.logger.debug(`[Update]   Variable mapping: ${key} -> bundle ${bundle.id}`);
-                  }
-                }
-              }
-            }
-          }
-
-          const jobs: TrainingJob[] = [];
-          let jobsCreatedCount = 0;
-
-          for (const trainingPackage of trainingPackages) {
-            const coderId = trainingPackage.coderId;
-            const coderName = trainingPackage.coderName;
-
-            const codingJob = new CodingJob();
-            codingJob.creatorUserId = training.creatorUserId ?? null;
-            codingJob.name = `${trainingLabel}-${coderName}`;
-            codingJob.workspace_id = workspaceId;
-            codingJob.training_id = trainingId;
-            codingJob.missings_profile_id = resolvedMissingsProfileId;
-            codingJob.case_ordering_mode = newCaseOrderingMode;
-            codingJob.showScore = resolvedShowScore;
-            codingJob.allowComments = resolvedAllowComments;
-            codingJob.suppressGeneralInstructions = resolvedSuppressGeneralInstructions;
-            codingJob.created_at = new Date();
-            codingJob.updated_at = new Date();
-
-            const savedJob = await codingJobRepository.save(codingJob);
-            const jobId = savedJob.id;
-
-            jobsCreatedCount += 1;
-            jobs.push({
-              coderId,
-              coderName,
-              jobId,
-              jobName: codingJob.name
-            });
-
-            const codingJobCoder = new CodingJobCoder();
-            codingJobCoder.coding_job_id = jobId;
-            codingJobCoder.user_id = coderId;
-            await codingJobCoderRepository.save(codingJobCoder);
-
-            // Save bundle configurations to CodingJobVariableBundle for display sorting
-            const seenBundleIdsForJob = new Set<number>();
-            for (const response of trainingPackage.responses) {
-              const bundleId = variableToBundleMap.get(`${response.unitName}::${response.variableId}`);
-              if (bundleId && !seenBundleIdsForJob.has(bundleId)) {
-                seenBundleIdsForJob.add(bundleId);
-                const bundleMode = bundleSortingModeMap.get(bundleId);
-                const jobVariableBundle = new CodingJobVariableBundle();
-                jobVariableBundle.coding_job_id = jobId;
-                jobVariableBundle.variable_bundle_id = bundleId;
-                jobVariableBundle.case_ordering_mode = bundleMode ?? null;
-                await codingJobVariableBundleRepository.save(jobVariableBundle);
-                this.logger.log(`[Update] Saved CodingJobVariableBundle: job=${jobId}, bundle=${bundleId}, mode=${bundleMode || 'null'}`);
-              }
-            }
-
-            const processedVariables = new Set<string>();
-            for (const response of trainingPackage.responses) {
-              const variableKey = `${response.variableId}:${response.unitName}`;
-              if (!processedVariables.has(variableKey)) {
-                const codingJobVariable = new CodingJobVariable();
-                codingJobVariable.coding_job_id = jobId;
-                codingJobVariable.variable_id = response.variableId;
-                codingJobVariable.unit_name = response.unitName;
-                await codingJobVariableRepository.save(codingJobVariable);
-                processedVariables.add(variableKey);
-              }
-            }
-
-            // Sort responses with bundle-specific sorting modes
-            // Group responses by their effective sorting mode
-            const defaultMode = newCaseOrderingMode;
-            const alternatingResponses: CoderTrainingResponse[] = [];
-            const continuousResponses: CoderTrainingResponse[] = [];
-
-            for (const response of trainingPackage.responses) {
-              const bundleId = variableToBundleMap.get(`${response.unitName}::${response.variableId}`);
-              const bundleMode = bundleId !== undefined ? bundleSortingModeMap.get(bundleId) : undefined;
-              const effectiveMode = bundleMode || defaultMode;
-
-              this.logger.debug(`Response ${response.responseId} (${response.unitName}::${response.variableId}): bundleId=${bundleId}, bundleMode=${bundleMode}, effectiveMode=${effectiveMode}`);
-
-              if (effectiveMode === 'alternating') {
-                alternatingResponses.push(response);
-              } else {
-                continuousResponses.push(response);
-              }
-            }
-
-            this.logger.log(`Sorting: ${alternatingResponses.length} alternating, ${continuousResponses.length} continuous (default: ${defaultMode})`);
-
-            // Sort each group with its respective mode
-            const sortedAlternating = this.sampling.sortTrainingResponses(alternatingResponses, 'alternating');
-            const sortedContinuous = this.sampling.sortTrainingResponses(continuousResponses, 'continuous');
-
-            // Combine: alternating first, then continuous
-            const sortedResponses = [...sortedAlternating, ...sortedContinuous];
-
-            const codingJobUnits: CodingJobUnit[] = sortedResponses.map(response => {
-              const codingJobUnit = new CodingJobUnit();
-              codingJobUnit.coding_job_id = jobId;
-              codingJobUnit.workspace_id = workspaceId;
-              codingJobUnit.response_id = response.responseId;
-              codingJobUnit.unit_name = response.unitName;
-              codingJobUnit.unit_alias = response.unitAlias || null;
-              codingJobUnit.variable_id = response.variableId;
-              codingJobUnit.variable_anchor = response.variableId; // Same as variable_id
-              codingJobUnit.booklet_name = response.bookletName;
-              codingJobUnit.person_login = response.personLogin;
-              codingJobUnit.person_code = response.personCode;
-              codingJobUnit.person_group = response.personGroup;
-              codingJobUnit.is_open = true;
-              codingJobUnit.variable_bundle_id = variableToBundleMap.get(`${response.unitName}::${response.variableId}`) || null;
-              return codingJobUnit;
-            });
-            await codingJobUnitRepository.save(codingJobUnits);
-            this.logger.log(`Bulk-inserted ${codingJobUnits.length} coding job units to training job ${jobId} for coder ${coderName}`);
-          }
-
+        if (recreate) {
+          await this.removeAssignments(manager, training);
+          const jobs = await this.createJobs(manager, training, assignments, next.profileId, next.referenceIds);
           return {
             success: true,
             message: 'Training erfolgreich aktualisiert und neue Kodierungsaufträge erstellt',
-            jobsCreated: jobsCreatedCount,
+            jobsCreated: jobs.length,
             jobs
           };
         }
 
         for (const job of training.codingJobs || []) {
-          job.showScore = resolvedShowScore;
-          job.allowComments = resolvedAllowComments;
-          job.suppressGeneralInstructions = resolvedSuppressGeneralInstructions;
-          await codingJobRepository.save(job);
+          job.showScore = training.show_score;
+          job.allowComments = training.allow_comments;
+          job.suppressGeneralInstructions = training.suppress_general_instructions;
+          await manager.getRepository(CodingJob).save(job);
         }
 
         return { success: true, message: 'Training erfolgreich aktualisiert' };
@@ -754,6 +249,209 @@ export class CoderTrainingMutationService {
       this.logger.error(`Error updating coder training: ${getErrorMessage(error)}`, getErrorStack(error));
       return { success: false, message: `Fehler beim Aktualisieren des Trainings: ${getErrorMessage(error)}` };
     }
+  }
+
+  private async resolveUpdateProfile(
+    manager: EntityManager, workspaceId: number, training: CoderTraining, missingsProfileId?: number
+  ) {
+    const resolvedCurrentProfileIds = await Promise.all((training.codingJobs || [])
+      .map(job => this.missingsProfilesService.resolveMissingsProfileId(
+        workspaceId,
+        job.missings_profile_id,
+        manager
+      )));
+    const currentProfileKeys = new Set(resolvedCurrentProfileIds);
+    const hasConflictingCurrentMissingsProfiles = currentProfileKeys.size > 1;
+    if (hasConflictingCurrentMissingsProfiles && missingsProfileId === undefined) {
+      throw new BadRequestException(`Conflicting missing profiles for training ${training.id}`);
+    }
+    const currentMissingsProfileId = currentProfileKeys.size === 1 ?
+      Array.from(currentProfileKeys)[0] :
+      null;
+    const resolvedCurrentMissingsProfileId = await this.missingsProfilesService.resolveMissingsProfileId(
+      workspaceId,
+      currentMissingsProfileId,
+      manager
+    );
+    const resolvedMissingsProfileId = missingsProfileId !== undefined ?
+      await this.missingsProfilesService.resolveMissingsProfileId(workspaceId, missingsProfileId, manager) :
+      resolvedCurrentMissingsProfileId;
+    return { hasConflictingCurrentMissingsProfiles, resolvedCurrentMissingsProfileId, resolvedMissingsProfileId };
+  }
+
+  private async planUpdate(
+    manager: EntityManager, workspaceId: number, training: CoderTraining, request: UpdateCoderTrainingRequest
+  ) {
+    const {
+      missingsProfileId, variableConfigs, assignedVariables, assignedVariableBundles
+    } = request;
+    const profile = await this.resolveUpdateProfile(manager, workspaceId, training, missingsProfileId);
+    const currentAssignedVariables = this.selection.mapTrainingVariables(training.variables || []);
+    const currentBundles = this.selection.mapTrainingBundles(training.bundles || [], currentAssignedVariables);
+    const current: TrainingJobPlan = {
+      coderIds: training.coders?.map(coder => coder.user_id) ?? [],
+      variables: await this.selection.buildTrainingVariableSelections(workspaceId, [], currentAssignedVariables, currentBundles),
+      bundles: currentBundles,
+      ordering: training.case_ordering_mode || 'continuous',
+      selection: training.case_selection_mode || 'oldest_first',
+      referenceIds: training.reference_training_ids ?? [],
+      referenceMode: training.reference_mode ?? null,
+      profileId: profile.resolvedCurrentMissingsProfileId
+    };
+    const bundles = assignedVariableBundles ?? currentBundles;
+    const variables = await this.selection.buildTrainingVariableSelections(
+      workspaceId, variableConfigs, assignedVariables ?? currentAssignedVariables, bundles
+    );
+    const referenceIds = request.referenceTrainingIds ?? current.referenceIds;
+    const next: TrainingJobPlan = {
+      coderIds: request.selectedCoders.map(coder => coder.id),
+      variables,
+      bundles,
+      ordering: request.caseOrderingMode ?? current.ordering,
+      selection: request.caseSelectionMode ?? current.selection,
+      referenceIds,
+      referenceMode: referenceIds.length ? request.referenceMode ?? current.referenceMode : null,
+      profileId: profile.resolvedMissingsProfileId
+    };
+    return {
+      assignments: { coders: request.selectedCoders, variables, bundles },
+      next,
+      recreate: profile.hasConflictingCurrentMissingsProfiles || needsNewTrainingJobs(current, next)
+    };
+  }
+
+  private async removeAssignments(manager: EntityManager, training: CoderTraining): Promise<void> {
+    const where = { coder_training_id: training.id };
+    await manager.getRepository(CoderTrainingVariable).delete(where);
+    await manager.getRepository(CoderTrainingBundle).delete(where);
+    await manager.getRepository(CoderTrainingCoder).delete(where);
+    for (const job of training.codingJobs || []) {
+      await manager.getRepository(CodingJobUnit).delete({ coding_job_id: job.id });
+      await manager.getRepository(CodingJobVariable).delete({ coding_job_id: job.id });
+      await manager.getRepository(CodingJobCoder).delete({ coding_job_id: job.id });
+      await manager.getRepository(CodingJob).delete(job.id);
+    }
+  }
+
+  private async createJobs(
+    manager: EntityManager, training: CoderTraining, assignments: TrainingAssignments,
+    profileId: number, referenceTrainingIds?: number[]
+  ): Promise<TrainingJob[]> {
+    const { variables, bundles, coders } = assignments;
+    const { id, workspace_id: workspaceId } = training;
+    await manager.getRepository(CoderTrainingVariable).save(variables.map(toTrainingVariable.bind(null, id)), { chunk: 500 });
+    await manager.getRepository(CoderTrainingBundle).save(bundles.map(toTrainingBundle.bind(null, id)), { chunk: 500 });
+    await manager.getRepository(CoderTrainingCoder).save(coders.map(toTrainingCoder.bind(null, id)), { chunk: 500 });
+
+    const packages = await this.selection.generateCoderTrainingPackages(
+      workspaceId, coders, this.selection.mapTrainingVariableSelectionsToConfigs(variables), {
+        caseSelectionMode: training.case_selection_mode,
+        referenceTrainingIds,
+        referenceMode: training.reference_mode ?? undefined,
+        ...(bundles.length ? { assignedVariableBundles: bundles } : {})
+      }
+    );
+    const mapping = await this.getBundleMapping(workspaceId, bundles);
+    const jobs: TrainingJob[] = [];
+    for (const pkg of packages) {
+      const job = new CodingJob();
+      job.creatorUserId = training.creatorUserId ?? null;
+      job.name = `${training.label}-${pkg.coderName}`;
+      job.workspace_id = workspaceId;
+      // Keep the same empty description for new and rebuilt training jobs in the jobs API.
+      job.description = '';
+      job.training_id = id;
+      job.missings_profile_id = profileId;
+      job.case_ordering_mode = training.case_ordering_mode;
+      job.showScore = training.show_score;
+      job.allowComments = training.allow_comments;
+      job.suppressGeneralInstructions = training.suppress_general_instructions;
+      job.created_at = new Date();
+      job.updated_at = new Date();
+
+      const { id: jobId } = await manager.getRepository(CodingJob).save(job);
+      await this.saveJobCases(manager, jobId, training, pkg, mapping);
+      jobs.push({
+        coderId: pkg.coderId, coderName: pkg.coderName, jobId, jobName: job.name
+      });
+    }
+    return jobs;
+  }
+
+  private async getBundleMapping(workspaceId: number, bundles: JobDefinitionVariableBundle[]) {
+    const mapping = new Map<string, BundleMapping>();
+    if (!bundles.length) return mapping;
+    const ids = this.selection.getValidatedBundleIds(bundles);
+    if (!ids.length) return mapping;
+    const fetched = await this.selection.getWorkspaceVariableBundlesById(workspaceId, ids);
+    for (const bundle of fetched.values()) {
+      const ordering = bundles.find(b => b.id === bundle.id)?.caseOrderingMode ?? null;
+      for (const v of bundle.variables ?? []) {
+        mapping.set(makeTrainingVariableKey(v.unitName, v.variableId), { id: bundle.id, ordering });
+      }
+    }
+    return mapping;
+  }
+
+  private async saveJobCases(
+    manager: EntityManager, jobId: number, training: CoderTraining, pkg: TrainingPackage,
+    mapping: Map<string, BundleMapping>
+  ): Promise<void> {
+    const coder = new CodingJobCoder();
+    coder.coding_job_id = jobId;
+    coder.user_id = pkg.coderId;
+    await manager.getRepository(CodingJobCoder).save(coder);
+
+    const bundles = new Set<number>();
+    const variables = new Set<string>();
+    const alternating: CoderTrainingResponse[] = [];
+    const continuous: CoderTrainingResponse[] = [];
+    for (const response of pkg.responses) {
+      const key = makeTrainingVariableKey(response.unitName, response.variableId);
+      const bundle = mapping.get(key);
+      if (bundle && !bundles.has(bundle.id)) {
+        const assignment = new CodingJobVariableBundle();
+        assignment.coding_job_id = jobId;
+        assignment.variable_bundle_id = bundle.id;
+        assignment.case_ordering_mode = bundle.ordering;
+        await manager.getRepository(CodingJobVariableBundle).save(assignment);
+        bundles.add(bundle.id);
+      }
+      if (!variables.has(key)) {
+        const variable = new CodingJobVariable();
+        variable.coding_job_id = jobId;
+        variable.variable_id = response.variableId;
+        variable.unit_name = response.unitName;
+        await manager.getRepository(CodingJobVariable).save(variable);
+        variables.add(key);
+      }
+      const mode = bundle?.ordering ?? training.case_ordering_mode;
+      if (mode === 'alternating') alternating.push(response);
+      else continuous.push(response);
+    }
+
+    const sortedResponses = [
+      ...this.sampling.sortTrainingResponses(alternating, 'alternating'),
+      ...this.sampling.sortTrainingResponses(continuous, 'continuous')
+    ];
+    const codingJobUnits: CodingJobUnit[] = sortedResponses.map(response => {
+      const codingJobUnit = new CodingJobUnit();
+      codingJobUnit.coding_job_id = jobId;
+      codingJobUnit.workspace_id = training.workspace_id;
+      codingJobUnit.response_id = response.responseId;
+      codingJobUnit.unit_name = response.unitName;
+      codingJobUnit.unit_alias = response.unitAlias || null;
+      codingJobUnit.variable_id = response.variableId;
+      codingJobUnit.variable_anchor = response.variableId; // Same as variable_id
+      codingJobUnit.booklet_name = response.bookletName;
+      codingJobUnit.person_login = response.personLogin;
+      codingJobUnit.person_code = response.personCode;
+      codingJobUnit.person_group = response.personGroup;
+      codingJobUnit.is_open = true;
+      codingJobUnit.variable_bundle_id = mapping.get(makeTrainingVariableKey(response.unitName, response.variableId))?.id ?? null;
+      return codingJobUnit;
+    });
+    await manager.getRepository(CodingJobUnit).save(codingJobUnits);
   }
 
   async updateCoderTrainingLabel(workspaceId: number, trainingId: number, newLabel: string,
