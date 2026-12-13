@@ -54,6 +54,23 @@ describe('Zoneless import and review notifications', () => {
     return { wait, release };
   }
 
+  it('releases the import action after a preview stream without a result', () => {
+    cy.intercept('POST', '**/api/admin/workspace/5/coding/external-coding-import/stream', {
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: 'data: {"progress":42,"message":"Demo"}\n\n'
+    }).as('incompletePreview');
+    openManualManagement();
+    cy.get('.external-coding-file-input').selectFile({
+      contents: Cypress.Buffer.from('unit_alias,variable_id,code,score\nUNIT_IMPORT,VAR,2,1\n'),
+      fileName: 'synthetic-external-coding.CSV', mimeType: 'text/csv'
+    }, { force: true });
+    cy.get('coding-box-coding-import-format-dialog').contains('button', 'Vorschau starten').click();
+    cy.wait('@incompletePreview').its('request.body.fileName').should('equal', 'synthetic-external-coding.CSV');
+    cy.get('.validation-error').should('contain.text', 'Die Übertragung endete ohne Importvorschau');
+    cy.get('.validation-progress, coding-box-import-comparison-dialog').should('not.exist');
+    cy.get('coding-box-coding-management-manual .header-actions button').first().should('be.enabled');
+  });
+
   it('renders delayed import progress, releases controls after creation and polling errors, and permits retry', () => {
     const preview: ExternalCodingImportResultDto = {
       message: 'Synthetic import preview', processedRows: 1, updatedRows: 1, errors: [],

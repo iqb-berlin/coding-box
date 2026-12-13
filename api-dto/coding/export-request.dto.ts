@@ -16,7 +16,8 @@ export const BACKGROUND_EXPORT_TYPES = [
 ] as const;
 
 export type BackgroundExportType = (typeof BACKGROUND_EXPORT_TYPES)[number];
-export type ExportVersion = 'v1' | 'v2' | 'v3';
+export const EXPORT_VERSIONS = ['v1', 'v2', 'v3'] as const;
+export type ExportVersion = (typeof EXPORT_VERSIONS)[number];
 export type ExportFormat = 'csv' | 'json' | 'excel';
 export type ItemDatasetNotReachedScope = 'unit' | 'testlet' | 'booklet';
 
@@ -240,7 +241,6 @@ export class ExportRequestValidationError extends Error {
   }
 }
 
-const exportVersions: readonly ExportVersion[] = ['v1', 'v2', 'v3'];
 const tabularFormats: readonly ExportFormat[] = ['csv', 'excel'];
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -256,7 +256,7 @@ const assertOptionalVersion = (
 ): void => {
   if (
     request.version !== undefined &&
-    !isOneOf(request.version, exportVersions)
+    !isOneOf(request.version, EXPORT_VERSIONS)
   ) {
     throw new ExportRequestValidationError(
       `${exportType} exports support only "v1", "v2" or "v3" versions`

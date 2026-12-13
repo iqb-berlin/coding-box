@@ -14,11 +14,7 @@
     }
   </mat-tab-group>
 
-  @if (
-    validationProgressValue &&
-    (validationProgressValue.status === 'loading' ||
-      validationProgressValue.status === 'processing')
-  ) {
+  @if (validationProgressValue.status === 'processing') {
     <div class="fx-column-start-start fx-gap-10 validation-progress">
       <div class="statistics-card manual-planning-card">
         <h2 class="section-title">{{ 'coding-management-manual.titles.validation-running' | translate }}</h2>
@@ -40,7 +36,7 @@
     </div>
   }
 
-  @if (validationProgressValue && validationProgressValue.status === 'error') {
+  @if (validationProgressValue.status === 'error') {
     <div class="fx-column-start-start fx-gap-10 validation-error">
       <div class="statistics-card error-card">
         <h2 class="section-title">{{ 'coding-management-manual.errors.validation-failed' | translate }}</h2>

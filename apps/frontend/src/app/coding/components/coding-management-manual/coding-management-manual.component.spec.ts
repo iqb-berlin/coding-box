@@ -243,7 +243,6 @@ describe('CodingManagementManualComponent', () => {
           threshold?: number
         ) => void;
       };
-      setResponseAnalysisGuardActive: (isActive: boolean) => void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const setGuardSpy = jest
@@ -253,7 +252,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals.testPersonCodingService, 'trackResponseAnalysisGuardUntilComplete')
       .mockImplementation(() => undefined);
 
-    componentInternals.setResponseAnalysisGuardActive(true);
+    analysisFacade().setResponseAnalysisGuardActive(true);
     fixture.destroy();
 
     expect(setGuardSpy).toHaveBeenCalledWith(5, true);
@@ -291,7 +290,6 @@ describe('CodingManagementManualComponent', () => {
           isRunning: boolean
         ) => void;
       };
-      setResponseAnalysisGuardActive: (isActive: boolean) => void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     const setGuardSpy = jest
@@ -308,7 +306,7 @@ describe('CodingManagementManualComponent', () => {
       }));
 
     try {
-      componentInternals.setResponseAnalysisGuardActive(true);
+      analysisFacade().setResponseAnalysisGuardActive(true);
       setGuardSpy.mockClear();
 
       component.loadResponseAnalysis();
@@ -342,7 +340,6 @@ describe('CodingManagementManualComponent', () => {
           isRunning: boolean
         ) => void;
       };
-      trySavePlanningDataBundleSnapshot(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     component.selectedManualTabIndex.set(1);
@@ -374,7 +371,7 @@ describe('CodingManagementManualComponent', () => {
     expect(component.isLoadingResponseAnalysis()).toBe(true);
 
     component.onManualTabChanged(2);
-    componentInternals.trySavePlanningDataBundleSnapshot();
+    planningFacade().trySavePlanningDataBundleSnapshot();
 
     expect(variableCoverage.observed).toBe(false);
     expect(responseAnalysisUnsubscribed).toBe(true);
@@ -394,7 +391,6 @@ describe('CodingManagementManualComponent', () => {
         beginManualCodingPlanningSnapshot(): number;
         saveManualCodingPlanningSnapshot: jest.Mock;
       };
-      trySavePlanningDataBundleSnapshot(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     planningFacade().markPlanningDataAvailable();
@@ -408,7 +404,7 @@ describe('CodingManagementManualComponent', () => {
 
     const planning = planningFacade();
     fixture.destroy();
-    componentInternals.trySavePlanningDataBundleSnapshot();
+    planning.trySavePlanningDataBundleSnapshot();
 
     expect(componentInternals.hasLoadedPlanningDataBundle).toBe(false);
     expect(planning.isRefreshPending).toBe(false);
@@ -428,7 +424,6 @@ describe('CodingManagementManualComponent', () => {
           threshold?: number
         ) => void;
       };
-      setResponseAnalysisGuardActive: (isActive: boolean) => void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     component.selectedManualTabIndex.set(0);
@@ -439,7 +434,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals.testPersonCodingService, 'trackResponseAnalysisGuardUntilComplete')
       .mockImplementation(() => undefined);
 
-    componentInternals.setResponseAnalysisGuardActive(true);
+    analysisFacade().setResponseAnalysisGuardActive(true);
     setGuardSpy.mockClear();
 
     component.onManualTabChanged(2);
@@ -525,13 +520,10 @@ describe('CodingManagementManualComponent', () => {
       testPersonCodingService: {
         saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
       };
-      codingJobBackendService: {
-        triggerResponseAnalysis: (...args: unknown[]) => Observable<void>;
-      };
     };
     const appService = componentInternals.appService;
     const testPersonCodingService = componentInternals.testPersonCodingService;
-    const codingJobBackendService = componentInternals.codingJobBackendService;
+    const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
     settingsFacade().updateLocalMatchingFlags([ResponseMatchingFlag.NO_AGGREGATION]);
@@ -561,7 +553,6 @@ describe('CodingManagementManualComponent', () => {
     try {
       const componentInternals = component as unknown as {
         appService: { selectedWorkspaceId: number };
-        persistedResponseMatchingFlags: ResponseMatchingFlag[];
         testPersonCodingService: {
           saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
         };
@@ -610,7 +601,7 @@ describe('CodingManagementManualComponent', () => {
         ResponseMatchingFlag.IGNORE_CASE,
         ResponseMatchingFlag.IGNORE_WHITESPACE
       ]);
-      expect(componentInternals.persistedResponseMatchingFlags).toEqual([
+      expect(settingsFacade().persistedResponseMatchingFlags).toEqual([
         ResponseMatchingFlag.NO_AGGREGATION
       ]);
       expect(component.hasPendingAggregationOptionsWithoutAggregation()).toBe(true);
@@ -826,12 +817,8 @@ describe('CodingManagementManualComponent', () => {
   it('starts aggregation once with selected response matching options', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      persistedResponseMatchingFlags: ResponseMatchingFlag[];
       testPersonCodingService: {
         saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
-      codingJobBackendService: {
-        triggerResponseAnalysis: (...args: unknown[]) => Observable<void>;
       };
       refreshAggregationDependentViews: (
         includeResponseAnalysis?: boolean
@@ -839,7 +826,7 @@ describe('CodingManagementManualComponent', () => {
     };
     const appService = componentInternals.appService;
     const testPersonCodingService = componentInternals.testPersonCodingService;
-    const codingJobBackendService = componentInternals.codingJobBackendService;
+    const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
     settingsFacade().updateThreshold(2);
@@ -890,7 +877,7 @@ describe('CodingManagementManualComponent', () => {
       ResponseMatchingFlag.IGNORE_CASE,
       ResponseMatchingFlag.IGNORE_WHITESPACE
     ]);
-    expect(componentInternals.persistedResponseMatchingFlags).toEqual([
+    expect(settingsFacade().persistedResponseMatchingFlags).toEqual([
       ResponseMatchingFlag.IGNORE_CASE,
       ResponseMatchingFlag.IGNORE_WHITESPACE
     ]);
@@ -901,17 +888,13 @@ describe('CodingManagementManualComponent', () => {
   it('rolls response matching flags back when starting aggregation fails', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      persistedResponseMatchingFlags: ResponseMatchingFlag[];
       testPersonCodingService: {
         saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
-      codingJobBackendService: {
-        triggerResponseAnalysis: (...args: unknown[]) => Observable<void>;
       };
     };
     const appService = componentInternals.appService;
     const testPersonCodingService = componentInternals.testPersonCodingService;
-    const codingJobBackendService = componentInternals.codingJobBackendService;
+    const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
     settingsFacade().updateLocalMatchingFlags([
@@ -941,12 +924,8 @@ describe('CodingManagementManualComponent', () => {
   it('allows retrying aggregation start after a failed save', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
-      persistedResponseMatchingFlags: ResponseMatchingFlag[];
       testPersonCodingService: {
         saveAggregationSettings: (...args: unknown[]) => Observable<unknown>;
-      };
-      codingJobBackendService: {
-        triggerResponseAnalysis: (...args: unknown[]) => Observable<void>;
       };
       refreshAggregationDependentViews: (
         includeResponseAnalysis?: boolean
@@ -954,7 +933,7 @@ describe('CodingManagementManualComponent', () => {
     };
     const appService = componentInternals.appService;
     const testPersonCodingService = componentInternals.testPersonCodingService;
-    const codingJobBackendService = componentInternals.codingJobBackendService;
+    const codingJobBackendService = TestBed.inject(CodingJobBackendService);
 
     appService.selectedWorkspaceId = 5;
     settingsFacade().updateThreshold(2);
@@ -1933,7 +1912,6 @@ describe('CodingManagementManualComponent', () => {
       loadCaseCoverageOverview(): void;
       loadCodingProgressOverview(): void;
       loadCodingIncompleteVariables(): void;
-      loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
@@ -1979,12 +1957,10 @@ describe('CodingManagementManualComponent', () => {
     const componentInternals = component as unknown as {
       appService: { selectedWorkspaceId: number };
       isLoadingCodingProgress: WritableSignal<boolean>;
-      trySavePlanningDataBundleSnapshot(): void;
       loadVariableCoverageOverview(): void;
       loadCaseCoverageOverview(): void;
       loadCodingProgressOverview(): void;
       loadCodingIncompleteVariables(): void;
-      loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(
         options?: { force?: boolean; invalidateCache?: boolean }
       ): void;
@@ -2014,7 +1990,7 @@ describe('CodingManagementManualComponent', () => {
     expect(variableCoverageSpy).not.toHaveBeenCalled();
 
     setStatisticLoading('isLoadingCodingProgress', false);
-    componentInternals.trySavePlanningDataBundleSnapshot();
+    planningFacade().trySavePlanningDataBundleSnapshot();
 
     expect(variableCoverageSpy).toHaveBeenCalledTimes(1);
     expect(loadCodingFreshnessSpy).toHaveBeenCalledWith({
@@ -2033,7 +2009,6 @@ describe('CodingManagementManualComponent', () => {
         beginManualCodingPlanningSnapshot(): number;
         saveManualCodingPlanningSnapshot: jest.Mock;
       };
-      trySavePlanningDataBundleSnapshot(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     analysisFacade().restoreAnalysis(component.responseAnalysis(), 'Analyse fehlgeschlagen');
@@ -2045,7 +2020,7 @@ describe('CodingManagementManualComponent', () => {
       )
       .mockImplementation();
 
-    componentInternals.trySavePlanningDataBundleSnapshot();
+    planningFacade().trySavePlanningDataBundleSnapshot();
 
     expect(saveSnapshotSpy).not.toHaveBeenCalled();
     expect(planningFacade().isRefreshPending).toBe(false);
@@ -2061,7 +2036,6 @@ describe('CodingManagementManualComponent', () => {
         beginManualCodingPlanningSnapshot(): number;
         saveManualCodingPlanningSnapshot: jest.Mock;
       };
-      trySavePlanningDataBundleSnapshot(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     planningFacade().beginPlanningDataRefresh();
@@ -2073,7 +2047,7 @@ describe('CodingManagementManualComponent', () => {
       .mockImplementation();
 
     planningFacade().markPlanningDataBundleLoadFailed();
-    componentInternals.trySavePlanningDataBundleSnapshot();
+    planningFacade().trySavePlanningDataBundleSnapshot();
 
     expect(saveSnapshotSpy).not.toHaveBeenCalled();
     expect(planningFacade().isRefreshPending).toBe(false);
@@ -2178,7 +2152,6 @@ describe('CodingManagementManualComponent', () => {
       loadCaseCoverageOverview(): void;
       loadCodingProgressOverview(): void;
       loadCodingIncompleteVariables(): void;
-      loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
@@ -2195,7 +2168,7 @@ describe('CodingManagementManualComponent', () => {
       .spyOn(componentInternals, 'loadCodingIncompleteVariables')
       .mockImplementation();
     const manualFreshnessDecisionSpy = jest
-      .spyOn(componentInternals, 'loadManualFreshnessDecisionData')
+      .spyOn(statisticsFacade(), 'loadManualFreshnessDecisionData')
       .mockImplementation();
     const loadCodingFreshnessSpy = jest
       .spyOn(componentInternals, 'loadCodingFreshness')
@@ -2225,7 +2198,6 @@ describe('CodingManagementManualComponent', () => {
       loadCaseCoverageOverview(): void;
       loadCodingProgressOverview(): void;
       loadCodingIncompleteVariables(): void;
-      loadManualFreshnessDecisionData(): void;
       loadCodingFreshness(options?: { force?: boolean }): void;
       loadJobDefinitionsForExport(): void;
     };
@@ -3758,7 +3730,6 @@ describe('CodingManagementManualComponent', () => {
         getDoubleCodedVariablesForReview: jest.Mock;
       };
       openDoubleCodingConflictCount: number;
-      loadManualFreshnessDecisionData(): void;
     };
     componentInternals.appService.selectedWorkspaceId = 5;
     Object.assign(TestBed.inject(CodingJobBackendService), {
@@ -3784,7 +3755,7 @@ describe('CodingManagementManualComponent', () => {
     getDoubleCodedVariablesForReview.mockClear();
     statisticsFacade().restorePlanningSnapshot({ openDoubleCodingConflictCount: 4 });
 
-    componentInternals.loadManualFreshnessDecisionData();
+    statisticsFacade().loadManualFreshnessDecisionData();
 
     expect(getDoubleCodedVariablesForReview).not.toHaveBeenCalled();
     expect(component.isLoadingManualFreshnessJobSummary()).toBe(false);
@@ -3815,54 +3786,6 @@ describe('CodingManagementManualComponent', () => {
 
     expect(component.isLoadingMatchingMode()).toBe(false);
     expect(component.isLoadingResponseAnalysis()).toBe(false);
-  });
-
-  it('should count pending jobs with assigned units as active manual freshness jobs', () => {
-    const buildManualFreshnessJobSummary = (
-      component as unknown as {
-        buildManualFreshnessJobSummary(jobs: Array<{
-          status: string;
-          totalUnits?: number;
-          openUnits?: number;
-          codedUnits?: number;
-          training_id?: number;
-        }>): {
-          activeTrainingJobs: number;
-          openProductiveJobs: number;
-          completedProductiveJobs: number;
-          staleSourceJobs: number;
-        };
-      }
-    ).buildManualFreshnessJobSummary.bind(component);
-
-    const summary = buildManualFreshnessJobSummary([
-      {
-        status: 'pending',
-        totalUnits: 3,
-        openUnits: 0,
-        codedUnits: 0,
-        training_id: 1
-      },
-      {
-        status: 'pending',
-        totalUnits: 4,
-        openUnits: 0,
-        codedUnits: 0
-      },
-      {
-        status: 'results_applied',
-        totalUnits: 5,
-        openUnits: 0,
-        codedUnits: 5
-      }
-    ]);
-
-    expect(summary).toEqual({
-      activeTrainingJobs: 1,
-      openProductiveJobs: 1,
-      completedProductiveJobs: 0,
-      staleSourceJobs: 0
-    });
   });
 
   it('should keep coding managers away from the hidden completion tab', () => {
@@ -3928,32 +3851,6 @@ describe('CodingManagementManualComponent', () => {
     } finally {
       jest.useRealTimers();
     }
-  });
-
-  it('should not treat stale-source coding jobs as ready to apply', () => {
-    const isCodingJobReadyForApply = (
-      component as unknown as {
-        isCodingJobReadyForApply(job: {
-          status: string;
-          freshnessStatus?: string;
-          training?: { id?: number };
-          training_id?: number;
-        }): boolean;
-      }
-    ).isCodingJobReadyForApply.bind(component);
-
-    expect(
-      isCodingJobReadyForApply({
-        status: 'completed',
-        freshnessStatus: 'review_required'
-      })
-    ).toBe(true);
-    expect(
-      isCodingJobReadyForApply({
-        status: 'completed',
-        freshnessStatus: 'stale_source'
-      })
-    ).toBe(false);
   });
 
   it('should calculate cases available for new job definitions separately from effective open cases', () => {

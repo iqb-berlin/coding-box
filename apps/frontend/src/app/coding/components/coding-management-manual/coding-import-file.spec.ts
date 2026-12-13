@@ -5,8 +5,8 @@ import {
   normalizeImportHeader, readImportHeaders, splitCsvHeaderLine
 } from './coding-import-file';
 
-const csvFile = (text: string): File => ({
-  name: 'coding.csv',
+const csvFile = (text: string, name = 'coding.csv'): File => ({
+  name,
   slice: () => ({ text: async () => text })
 } as unknown as File);
 
@@ -46,11 +46,19 @@ describe('coding import interpretation', () => {
     expect(result.selectedVersion).toBe('v2');
   });
 
-  it('reads the first Excel worksheet with the same normalization', async () => {
+  it.each(['CSV', 'Csv'])('accepts a .%s file and keeps its original name', async extension => {
+    const fileName = `results.2026.${extension}`;
+    const file = csvFile('unit_alias,variable_id,code', fileName);
+    await expect(detectCodingImportFormat(translateGerman, file)).resolves.toMatchObject({
+      fileName, detectedFormat: 'external-coding', canImport: true
+    });
+  });
+
+  it.each(['xlsx', 'XLSX', 'Xlsx'])('reads the first Excel worksheet in .%s files', async extension => {
     const book = new ExcelJS.Workbook();
     book.addWorksheet('codes').addRow(['Unit Alias', 'Variable-ID', 'Score']);
     const buffer = await book.xlsx.writeBuffer();
-    const file = { name: 'coding.xlsx', arrayBuffer: async () => buffer } as File;
+    const file = { name: `coding.${extension}`, arrayBuffer: async () => buffer } as File;
     expect(await readImportHeaders(file)).toEqual(['unit_alias', 'variable_id', 'score']);
   });
 

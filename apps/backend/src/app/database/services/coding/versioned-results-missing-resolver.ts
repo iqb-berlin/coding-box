@@ -1,13 +1,18 @@
 import { mapCodeForExport } from '../../../utils/coding-utils';
 import { statusNumberToString } from '../../utils/response-status-converter';
-import type {
-  CodingItemVersionExportValue,
-  CodingItemVersionRow
-} from './coding-item-builder.service';
-import type {
-  ResolvedMissingValue,
-  ResolvedMissingsProfile
-} from './missings-profiles.service';
+import type { CodingItemVersionRow } from './coding-item-builder.service';
+import type { ResolvedMissingsProfile } from './missings-profiles.service';
+
+export interface CodingItemVersionExportValue {
+  code: number | '';
+  score: number | 'NA' | '';
+}
+
+export const exportedVersions = {
+  v1: ['v1'],
+  v2: ['v1', 'v2'],
+  v3: ['v1', 'v2', 'v3']
+} as const;
 
 const missingIdByStatus = new Map([
   ['INVALID', 'mir'],
@@ -18,12 +23,11 @@ const missingIdByStatus = new Map([
   ['NOT_REACHED', 'mnr']
 ]);
 
-const toExportValue = (
-  missing: ResolvedMissingValue
-): CodingItemVersionExportValue => ({
-  code: missing.code,
-  score: missing.score === null ? 'NA' : missing.score
-});
+function missingValue(profile: ResolvedMissingsProfile, id: string): CodingItemVersionExportValue {
+  const missing = profile.byId.get(id);
+  if (!missing) throw new Error(`Missing export value ${id} in profile ${profile.id}`);
+  return { code: missing.code, score: missing.score ?? 'NA' };
+}
 
 const resolveExportValue = (
   status: number | null,
@@ -33,10 +37,10 @@ const resolveExportValue = (
   resolveStatusMissing: boolean
 ): CodingItemVersionExportValue => {
   if (code === -3) {
-    return toExportValue(profile.byId.get('mir')!);
+    return missingValue(profile, 'mir');
   }
   if (code === -4) {
-    return toExportValue(profile.byId.get('mci')!);
+    return missingValue(profile, 'mci');
   }
 
   const mappedCode = mapCodeForExport(code);
@@ -57,52 +61,28 @@ const resolveExportValue = (
     return { code: '', score: '' };
   }
 
-  return toExportValue(profile.byId.get(missingId)!);
+  return missingValue(profile, missingId);
 };
 
-export interface VersionedExportValues {
-  v1: CodingItemVersionExportValue;
-  v2?: CodingItemVersionExportValue;
-  v3?: CodingItemVersionExportValue;
+const suffix = { v1: 'V1', v2: 'V2', v3: 'V3' } as const;
+
+type ExportVersion = keyof typeof exportedVersions;
+
+interface VersionedExportValue extends CodingItemVersionExportValue {
+  key: ExportVersion;
+  status: number | null;
 }
 
-export const resolveVersionedExportValues = (
+export function resolveVersionedExportValues(
   row: CodingItemVersionRow,
-  targetVersion: 'v1' | 'v2' | 'v3',
+  targetVersion: ExportVersion,
   profile: ResolvedMissingsProfile
-): VersionedExportValues => ({
-  v1: resolveExportValue(
-    row.statusV1,
-    row.codeV1,
-    row.scoreV1,
-    profile,
-    true
-  ),
-  ...(targetVersion !== 'v1' ? {
-    v2: resolveExportValue(
-      row.statusV2,
-      row.codeV2,
-      row.scoreV2,
-      profile,
-      false
-    )
-  } : {}),
-  ...(targetVersion === 'v3' ? {
-    v3: resolveExportValue(
-      row.statusV3,
-      row.codeV3,
-      row.scoreV3,
-      profile,
-      true
-    )
-  } : {})
-});
-
-export const resolveV1ExportValue = (
-  row: CodingItemVersionRow,
-  profile: ResolvedMissingsProfile
-): CodingItemVersionExportValue => resolveVersionedExportValues(
-  row,
-  'v1',
-  profile
-).v1;
+): VersionedExportValue[] {
+  return exportedVersions[targetVersion].map(key => {
+    const version = suffix[key];
+    const status = row[`status${version}`];
+    // V2 retains unassigned manual results. Only V1 and V3 infer missings from the status.
+    const value = resolveExportValue(status, row[`code${version}`], row[`score${version}`], profile, key !== 'v2');
+    return { key, status, ...value };
+  });
+}

@@ -6,7 +6,6 @@ import { TranslateService } from '@ngx-translate/core';
 import { BehaviorSubject, of } from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
-import { ValidationStateService } from '../../services/validation-state.service';
 import { ExternalCodingImportResultDto } from '../../../../../../../api-dto/coding/external-coding-import-result.dto';
 import * as interpretation from './coding-import-file';
 import { ManualCodingImportFacade } from './manual-coding-import.facade';
@@ -21,23 +20,19 @@ describe('manual coding import lifecycle', () => {
   let facade: ManualCodingImportFacade;
   let app: { selectedWorkspaceId: number; selectedWorkspaceId$: BehaviorSubject<number> };
   let api: { importExternalCodingWithProgress: jest.Mock };
-  let validation: { startValidation: jest.Mock; resetValidation: jest.Mock; updateProgress: jest.Mock; setValidationError: jest.Mock };
   let dialog: { open: jest.Mock };
   let snack: { open: jest.Mock };
 
   beforeEach(() => {
     app = { selectedWorkspaceId: 5, selectedWorkspaceId$: new BehaviorSubject(5) };
     api = { importExternalCodingWithProgress: jest.fn() };
-    validation = {
-      startValidation: jest.fn(), resetValidation: jest.fn(), updateProgress: jest.fn(), setValidationError: jest.fn()
-    };
     dialog = { open: jest.fn().mockReturnValue({ afterClosed: () => of({ sourceFormat: 'external-coding', scoreMode: 'import', existingCodingMode: 'fill-empty' }), close: jest.fn() }) };
     snack = { open: jest.fn() };
     TestBed.configureTestingModule({
       imports: [ImportHost],
       providers: [
         { provide: AppService, useValue: app }, { provide: TestPersonCodingService, useValue: api },
-        { provide: ValidationStateService, useValue: validation }, { provide: MatDialog, useValue: dialog },
+        { provide: MatDialog, useValue: dialog },
         { provide: MatSnackBar, useValue: snack }, { provide: TranslateService, useValue: { instant: (key: string) => key } }
       ]
     });
@@ -51,29 +46,47 @@ describe('manual coding import lifecycle', () => {
   afterEach(() => { fixture.destroy(); jest.restoreAllMocks(); });
 
   it.each(['workspace', 'destroy', 'new import'] as const)('aborts the stream and suppresses late progress/results on %s', async target => {
-    let finish!: () => void;
-    api.importExternalCodingWithProgress.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    let finish!: (value: ExternalCodingImportResultDto) => void;
+    api.importExternalCodingWithProgress.mockReturnValueOnce(new Promise<ExternalCodingImportResultDto>(resolve => { finish = resolve; }));
     const pending = facade.importFile(new File([''], 'codes.csv'));
     await flush();
-    const [, , progress, complete, error, abortSignal] = api.importExternalCodingWithProgress.mock.calls[0];
+    const [, , progress, abortSignal] = api.importExternalCodingWithProgress.mock.calls[0];
     expect(abortSignal.aborted).toBe(false);
-    if (target === 'workspace') { app.selectedWorkspaceId = 6; app.selectedWorkspaceId$.next(6); } else if (target === 'destroy') fixture.destroy();
-    else { api.importExternalCodingWithProgress.mockResolvedValueOnce(undefined); await facade.importFile(new File([''], 'new.csv')); }
+    progress(42, 'running');
+    expect(facade.progress()).toMatchObject({ status: 'processing', progress: 42 });
+    if (target === 'workspace') {
+      app.selectedWorkspaceId = 6;
+      app.selectedWorkspaceId$.next(6);
+      app.selectedWorkspaceId = 5;
+      app.selectedWorkspaceId$.next(5);
+    } else if (target === 'destroy') {
+      fixture.destroy();
+    } else {
+      dialog.open.mockReturnValueOnce({ afterClosed: () => of(undefined), close: jest.fn() });
+      await facade.importFile(new File([''], 'new.csv'));
+    }
     expect(abortSignal.aborted).toBe(true);
-    const count = validation.updateProgress.mock.calls.length;
-    progress(99, 'late'); complete({} as ExternalCodingImportResultDto); error('late');
-    finish(); await pending;
-    expect(validation.updateProgress).toHaveBeenCalledTimes(count);
+    progress(99, 'late');
+    finish({
+      message: 'late', processedRows: 1, updatedRows: 1, errors: [], affectedRows: []
+    });
+    await pending;
+    expect(facade.progress().status).toBe('idle');
     expect(dialog.open).toHaveBeenCalledTimes(target === 'new import' ? 2 : 1);
     expect(snack.open).not.toHaveBeenCalled();
-    expect(validation.setValidationError).not.toHaveBeenCalled();
   });
 
-  it('opens the preview with the original workspace, file and selected import options', async () => {
-    api.importExternalCodingWithProgress.mockImplementation(async (_id, _file, _progress, complete) => complete({
+  it('clears a failed preview on retry and uses the original workspace, file and options', async () => {
+    api.importExternalCodingWithProgress.mockRejectedValueOnce(new Error('interrupted')).mockResolvedValueOnce({
       message: 'preview', processedRows: 3, updatedRows: 2, errors: [], affectedRows: []
-    }));
-    await facade.importFile(new File([''], 'codes.csv'));
+    });
+    const file = new File([''], 'codes.csv');
+    await facade.importFile(file);
+    const [, , progress] = api.importExternalCodingWithProgress.mock.calls[0];
+    progress(98, 'late');
+    expect(facade.progress()).toMatchObject({ status: 'error', error: 'interrupted' });
+    expect(facade.isImporting()).toBe(false);
+    await facade.importFile(file);
     expect(dialog.open).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({
       data: expect.objectContaining({
         workspaceId: 5,
@@ -87,9 +100,7 @@ describe('manual coding import lifecycle', () => {
       })
     }));
     expect(facade.isImporting()).toBe(false);
-    const resets = validation.resetValidation.mock.calls.length;
-    fixture.destroy();
-    expect(validation.resetValidation).toHaveBeenCalledTimes(resets);
+    expect(facade.progress().status).toBe('idle');
   });
 
   it('never opens a format dialog after asynchronous file reading outlives the view', async () => {
@@ -102,6 +113,6 @@ describe('manual coding import lifecycle', () => {
     });
     await pending;
     expect(dialog.open).not.toHaveBeenCalled();
-    expect(validation.startValidation).not.toHaveBeenCalled();
+    expect(api.importExternalCodingWithProgress).not.toHaveBeenCalled();
   });
 });

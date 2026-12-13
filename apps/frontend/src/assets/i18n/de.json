@@ -5638,6 +5638,8 @@
       "auto-status-refresh-hint": "Controls whether coding status and manual coding views refresh automatically"
     },
     "manual-coding-import": {
+      "incomplete": "Die Übertragung endete ohne Importvorschau. Bitte versuchen Sie es erneut.",
+      "warnings": "Die Vorschau enthält {{count}} Warnungen.",
       "failed": "Import fehlgeschlagen: {{error}}"
     },
     "validation-task-runner": {

@@ -4,6 +4,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService } from '@ngx-translate/core';
 import { BehaviorSubject, of, Subject } from 'rxjs';
+import { MissingsProfilesDto } from '../../../../../../../api-dto/coding/missings-profiles.dto';
 import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
 import type { CodingFreshnessSummaryDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { ResponseAnalysisDto } from '../../../../../../../api-dto/coding/response-analysis.dto';
@@ -15,6 +16,7 @@ import { CodingStatisticsService } from '../../services/coding-statistics.servic
 import { DoubleCodedReviewApiService } from '../../services/double-coded-review-api.service';
 import { ManualCodingVariableCoverageOverview } from '../../services/manual-coding-planning-snapshot.model';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
+import { MissingsProfileService } from '../../services/missings-profile.service';
 import { ManualCodingAnalysisFacade } from './manual-coding-analysis.facade';
 import { ManualCodingPlanningFacade } from './manual-coding-planning.facade';
 import { ManualCodingSettingsFacade } from './manual-coding-settings.facade';
@@ -88,6 +90,7 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
     TestBed.configureTestingModule({
       imports: [GermanTranslationsTestingModule, ManualFacadeHost],
       providers: [
+        { provide: MissingsProfileService, useValue: { getMissingsProfileDetails: jest.fn().mockReturnValue(of(null)) } },
         { provide: WorkspaceSettingsService, useValue: {} },
         { provide: AppService, useValue: app }, { provide: TestPersonCodingService, useValue: api },
         { provide: CodingJobBackendService, useValue: {} }, { provide: CodingStatisticsService, useValue: {} },
@@ -100,6 +103,33 @@ describe('manual coding feature lifetimes in native zoneless mode', () => {
     fixture.detectChanges();
   });
   afterEach(() => { fixture.destroy(); jest.useRealTimers(); });
+
+  it('discards old missing codes across workspace switches and distinguishes missing from null scores', () => {
+    const profiles = jest.mocked(TestBed.inject(MissingsProfileService));
+    const pending = new Subject<null>();
+    const profile = (score?: string | number | null, code: number | null = -18) => Object.assign(new MissingsProfilesDto(), {
+      label: 'IQB-Standard', missings: JSON.stringify([{ id: 'mir', code, score }])
+    });
+    const details = profiles.getMissingsProfileDetails;
+    details.mockReturnValueOnce(pending).mockReturnValueOnce(of(profile(null)))
+      .mockReturnValueOnce(of(profile())).mockReturnValueOnce(of(profile('2')))
+      .mockReturnValueOnce(of(profile(0, null)))
+      .mockReturnValueOnce(of(profile(0)));
+    changeWorkspace(6);
+    changeWorkspace(5);
+    expect(host.settings.emptyResponseMissing()).toEqual({ code: -18, score: null });
+    pending.next(null);
+    expect(host.settings.emptyResponseMissing()?.code).toBe(-18);
+    changeWorkspace(6);
+    expect(host.settings.emptyResponseMissing()).toBeNull();
+    changeWorkspace(5);
+    expect(host.settings.emptyResponseMissing()).toEqual({ code: -18, score: 2 });
+    changeWorkspace(6);
+    expect(host.settings.emptyResponseMissing()).toBeNull();
+    changeWorkspace(5);
+    expect(host.settings.emptyResponseMissing()).toEqual({ code: -18, score: 0 });
+    expect(details).toHaveBeenLastCalledWith(5, 'IQB-Standard');
+  });
 
   it('exposes read-only settings and event streams and owns restored snapshots', () => {
     const flags = [ResponseMatchingFlag.NO_AGGREGATION];

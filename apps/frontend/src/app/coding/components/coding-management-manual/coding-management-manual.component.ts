@@ -1,7 +1,7 @@
 import { CommonModule, DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
-  ChangeDetectorRef, Component,
+  Component,
   computed,
   DestroyRef,
   inject,
@@ -26,7 +26,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  Subject, map, startWith, switchMap, takeUntil, tap, timer
+  map, startWith, switchMap, tap, timer
 } from 'rxjs';
 import { completionReadinessTitle } from './manual-completion-readiness';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -54,14 +54,7 @@ import { ManualCodingExportWorkflowFacade } from './manual-coding-export-workflo
 import { ManualCodingExportScopeFacade } from './manual-coding-export-scope.facade';
 import { ManualCodingExportFacade } from './manual-coding-export.facade';
 import { ManualCodingImportFacade } from './manual-coding-import.facade';
-import {
-  buildManualFreshnessJobSummary,
-  hasBlockingCodingIssues, hasCodingIssuesForCompletedJob,
-  isActiveCodingJob,
-  isCodingJobReadyForApply,
-  isCompletedManualCodingJob,
-  isTrainingCodingJob
-} from './manual-coding-job-summary';
+import type { ManualCodingFreshnessJobSummary as ManualFreshnessJobSummary } from '../../services/manual-coding-planning-snapshot.model';
 import {
   ManualCodingPlanning, ManualCodingTab
 } from './manual-coding-planning';
@@ -74,23 +67,12 @@ import type { Coder } from '../../models/coder.model';
 import { CodingJob } from '../../models/coding-job.model';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 
-import { ExpectedCombinationDto } from '../../../../../../../api-dto/coding/expected-combination.dto';
-
 import { AppService } from '../../../core/services/app.service';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
-import {
-  CodingJobBackendService, JobDefinition
-} from '../../services/coding-job-backend.service';
-import { MissingsProfileService } from '../../services/missings-profile.service';
+import type { JobDefinition } from '../../services/coding-job-backend.service';
 
 import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
-import {
-  ValidationProgress,
-  ValidationStateService
-} from '../../services/validation-state.service';
-
 import { CodingFreshnessSummaryItemDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
-import { MissingDto, MissingsProfilesDto } from '../../../../../../../api-dto/coding/missings-profiles.dto';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
 import { manualCodingFreshnessPanel } from './manual-coding-freshness-panel';
 import {
@@ -101,13 +83,6 @@ import {
 } from '../../../shared/utils/coding-freshness-text.util';
 import { CohensKappaStatisticsComponent } from '../cohens-kappa-statistics/cohens-kappa-statistics.component';
 import { DoubleCodedReviewComponent } from '../double-coded-review/double-coded-review.component';
-
-interface ManualFreshnessJobSummary {
-  activeTrainingJobs: number;
-  openProductiveJobs: number;
-  completedProductiveJobs: number;
-  staleSourceJobs: number;
-}
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -149,7 +124,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   protected readonly variableKey = variableKey;
 
-  private readonly destroy$ = new Subject<void>();
   private readonly destroyRef = inject(DestroyRef);
   private readonly importFacade = inject(ManualCodingImportFacade);
   private readonly statistics = inject(ManualCodingStatisticsFacade);
@@ -176,14 +150,9 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private testPersonCodingService = inject(TestPersonCodingService);
 
-  private codingJobBackendService = inject(CodingJobBackendService);
-  private missingsProfileService = inject(MissingsProfileService);
-
   private appService = inject(AppService);
-  private readonly changeDetectorRef = inject(ChangeDetectorRef);
   private sessionRecoveryService = inject(SessionRecoveryService);
   private snackBar = inject(MatSnackBar);
-  private validationStateService = inject(ValidationStateService);
   private userBackendService = inject(UserBackendService);
   private translateService = inject(TranslateService);
   private dialog = inject(MatDialog);
@@ -191,12 +160,11 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private router = inject(Router);
   private document = inject(DOCUMENT);
 
-  protected readonly validationProgress = signal<ValidationProgress | null>(null);
-  private readonly validationIsLoading = signal(false);
-  protected readonly isLoading = computed(() => this.validationIsLoading() || this.importFacade.isImporting());
+  protected readonly validationProgress = this.importFacade.progress;
+  protected readonly isLoading = this.importFacade.isImporting;
   readonly canApplyManualCodingResults = signal(false);
   readonly canManageManualCodingJobs = signal(false);
-  readonly selectedManualTabIndex = signal(0);
+  readonly selectedManualTabIndex = this.viewState.selectedManualTabIndex;
   readonly manualCodingTabs: ManualCodingTab[] = [
     'preparation',
     'planning',
@@ -246,8 +214,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   // Response matching mode configuration
   readonly responseMatchingFlags = this.settings.responseMatchingFlags;
-  private get persistedResponseMatchingFlags(): readonly ResponseMatchingFlag[] { return this.settings.persistedResponseMatchingFlags; }
-
   readonly isLoadingMatchingMode = this.settings.isLoadingMatchingMode;
   protected readonly isSavingMatchingMode = this.settings.isSavingMatchingMode;
   protected ResponseMatchingFlag = ResponseMatchingFlag; // Expose enum to template
@@ -265,9 +231,9 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   protected readonly showVariableCoverageInfo = this.viewState.showVariableCoverageInfo;
   protected readonly showCaseCoverageInfo = this.viewState.showCaseCoverageInfo;
   protected readonly showAppliedResultsInfo = this.viewState.showAppliedResultsInfo;
-  protected readonly showVariableBundlesInfo = signal(false);
-  protected readonly showCoderTrainingsInfo = signal(false);
-  protected readonly showCodingJobsInfo = signal(false);
+  protected readonly showVariableBundlesInfo = this.viewState.showVariableBundlesInfo;
+  protected readonly showCoderTrainingsInfo = this.viewState.showCoderTrainingsInfo;
+  protected readonly showCodingJobsInfo = this.viewState.showCodingJobsInfo;
 
   // Duplicate aggregation state
   readonly duplicateAggregationThreshold = this.settings.duplicateAggregationThreshold;
@@ -309,12 +275,9 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly isLoadingDoubleCodingConflictSummary = this.statistics.isLoadingDoubleCodingConflictSummary;
 
   protected readonly isApplyingCodingResults = this.completion.isApplyingCodingResults;
-  protected readonly emptyResponseMissing = signal<{
-    code: number;
-    score: number | null;
-  } | null>(null);
+  protected readonly emptyResponseMissing = this.settings.emptyResponseMissing;
 
-  protected readonly showCoderTraining = signal(false);
+  protected readonly showCoderTraining = this.viewState.showCoderTraining;
   protected readonly editTraining = signal<CoderTraining | null>(null);
   readonly coders = this.exportScope.coders;
   readonly isStartingManualExport = this.exports.isStarting;
@@ -322,8 +285,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private readonly manualFreshnessFocusParam = 'manual-freshness';
   private pendingManualFreshnessFocus = false;
   private manualFreshnessPlanningRequested = false;
-
-  expectedCombinations: ExpectedCombinationDto[] = [];
 
   readonly planningView = computed(() => {
     const warnings = this.manualCodeAvailabilityWarnings();
@@ -384,57 +345,31 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.completion.resultsApplied$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshAfterApplyingCodingResults());
-    this.aggregation.refreshRequested$.pipe(takeUntil(this.destroy$)).subscribe(request => {
+    this.aggregation.refreshRequested$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(request => {
       if (request.scope === 'all') this.refreshAllStatistics();
       else this.refreshAggregationDependentViews(request.includeResponseAnalysis);
     });
-    this.planningData.freshnessRefreshRequested$.pipe(takeUntil(this.destroy$)).subscribe(options => this.loadCodingFreshness(options));
-    this.planningData.restored$.pipe(takeUntil(this.destroy$)).subscribe(() => {
+    this.planningData.freshnessRefreshRequested$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(options => this.loadCodingFreshness(options));
+    this.planningData.restored$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.viewState.revealTab('planning');
       this.focusManualFreshnessTargetIfReady();
     });
     this.analysis.setViewActivity(() => this.isResponseAnalysisTab(this.activeManualTab));
-    this.analysis.reloadRequested$.pipe(takeUntil(this.destroy$)).subscribe(() => this.loadResponseAnalysis());
-    this.analysis.viewUpdated$.pipe(takeUntil(this.destroy$)).subscribe(() => {
+    this.analysis.reloadRequested$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.loadResponseAnalysis());
+    this.analysis.viewUpdated$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.focusManualFreshnessTargetIfReady();
     });
-    this.statistics.settled$.pipe(takeUntil(this.destroy$)).subscribe(() => {
+    this.statistics.settled$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.focusManualFreshnessTargetIfReady();
     });
     this.pendingManualFreshnessFocus =
       this.route.snapshot.queryParamMap.get('focus') === this.manualFreshnessFocusParam;
 
-    this.validationStateService.validationProgress$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe((progress: ValidationProgress | null) => {
-        this.validationProgress.set(progress);
-        if (!progress) {
-          this.validationIsLoading.set(false);
-          return;
-        }
-
-        this.validationIsLoading.set(progress.status === 'loading' || progress.status === 'processing');
-
-        if (progress.status === 'error') {
-          this.showError(
-            progress.error ||
-            this.translateService.instant(
-              'coding-management-manual.errors.validation-failed'
-            )
-          );
-        }
-      });
-
-    const currentProgress = this.validationStateService.getValidationProgress();
-    this.validationProgress.set(currentProgress);
-    this.validationIsLoading.set(currentProgress.status === 'loading' ||
-    currentProgress.status === 'processing');
-
     this.loadCodersForExport();
 
     // Set up debounced statistics refresh
     this.jobsRefresh.definitionChanges$
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(reloadScope => {
         this.invalidateCodingStatusCache();
         this.loadJobDefinitionsForExport();
@@ -442,19 +377,19 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
         this.refreshCodingJobsAfterDataChange(reloadScope);
       });
 
-    this.settings.initialSettingsLoaded$.pipe(takeUntil(this.destroy$)).subscribe(() => this.loadManualTabData(this.activeManualTab));
-    this.settings.settled$.pipe(takeUntil(this.destroy$)).subscribe(() => this.focusManualFreshnessTargetIfReady());
+    this.settings.initialSettingsLoaded$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.loadManualTabData(this.activeManualTab));
+    this.settings.settled$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.focusManualFreshnessTargetIfReady());
 
-    this.settings.thresholdSaved$.pipe(takeUntil(this.destroy$)).subscribe(() => this.refreshAggregationDependentViews());
+    this.settings.thresholdSaved$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshAggregationDependentViews());
 
     this.testPersonCodingService.autoCodingCompleted$
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.refreshWorkflow.afterAutoCoding());
 
     this.refreshWorkflow.start();
 
     this.sessionRecoveryService.restore$
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => this.restoreCoderTrainingRecoveryOverlay());
     this.restoreCoderTrainingRecoveryOverlay();
 
@@ -467,8 +402,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.discardPendingPlanningDataBundle();
     this.cancelResponseAnalysisRequest();
     this.refreshWorkflow.stop();
-    this.destroy$.next();
-    this.destroy$.complete();
   }
 
   get activeManualTab(): ManualCodingTab {
@@ -571,45 +504,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   protected onExternalCodingFileSelected(event: Event): void {
-    const input = event.target as HTMLInputElement;
-
-    if (!input.files || input.files.length === 0) {
-      this.showError(
-        this.translateService.instant(
-          'coding-management-manual.errors.no-file-selected'
-        )
-      );
-      return;
-    }
-
-    const file = input.files[0];
-    if (!this.isExcelOrCsvFile(file)) {
-      this.showError(
-        this.translateService.instant(
-          'coding-management-manual.errors.invalid-file-type'
-        )
-      );
-      return;
-    }
-
-    this.processExternalCodingFile(file).finally(() => {
-      input.value = '';
-    });
+    if (event.target instanceof HTMLInputElement) this.importFacade.selectFile(event.target);
   }
-
-  private isExcelOrCsvFile(file: File): boolean {
-    return (
-      file.name.endsWith('.xlsx') ||
-      file.name.endsWith('.xls') ||
-      file.name.endsWith('.csv')
-    );
-  }
-
-  private processExternalCodingFile(file: File): Promise<void> {
-    return this.importFacade.importFile(file);
-  }
-
-  // Note: Validation functionality has been moved to the export dialog and dedicated validation results dialog
 
   private showError(message: string): void {
     this.snackBar.open(message, this.uiTranslate('deferred-view.close'), {
@@ -789,8 +685,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.refreshWorkflow.refreshManually();
   }
 
-  private setResponseAnalysisGuardActive(isActive: boolean): void { return this.analysis.setResponseAnalysisGuardActive(isActive); }
-
   private refreshCodingJobsAfterDataChange(reloadScope: CodingJobsReloadScope): void {
     this.jobsRefresh.refreshAfterDataChange(reloadScope);
   }
@@ -887,15 +781,9 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private readonly hasActiveTrainingCodingJobs = this.summary.hasActiveTrainingCodingJobs;
 
-  private readonly hasOpenProductiveManualJobs = this.summary.hasOpenProductiveManualJobs;
-
-  private readonly hasCompletedProductiveManualJobs = this.summary.hasCompletedProductiveManualJobs;
-
   private readonly hasStaleSourceManualJobs = this.summary.hasStaleSourceManualJobs;
 
   private readonly hasOpenDoubleCodingReviewConflicts = this.summary.hasOpenDoubleCodingReviewConflicts;
-
-  private readonly hasManualFreshnessJobSummary = this.summary.hasManualFreshnessJobSummary;
 
   private readonly hasExecutionOpenWorkForFreshness = this.summary.hasExecutionOpenWorkForFreshness;
 
@@ -1022,8 +910,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   private loadInitialManualCodingState(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (workspaceId) this.loadDefaultEmptyResponseMissing(workspaceId);
     this.settings.loadInitialSettings();
   }
 
@@ -1034,8 +920,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.tabLoader.load(tab, this.appService.selectedWorkspaceId, this.settings.autoRefreshSetting(), options);
   }
 
-  private trySavePlanningDataBundleSnapshot(): void { return this.planningData.trySavePlanningDataBundleSnapshot(); }
-
   private discardPendingPlanningDataBundle(): void { return this.planningData.discardPendingPlanningDataBundle(); }
 
   private loadManualCodingJobRefreshSetting(): void {
@@ -1045,7 +929,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       switchMap((id, index) => this.settings.loadAutoRefreshSetting(id, index > 0).pipe(
         map(enabled => ({ enabled, initial: index === 0 }))
       )),
-      takeUntil(this.destroy$)
+      takeUntilDestroyed(this.destroyRef)
     ).subscribe(({ enabled, initial }) => {
       const tab = this.tabLoader.tabToLoadAfterSettings(enabled, initial, this.activeManualTab);
       if (tab) this.loadManualTabData(tab);
@@ -1068,7 +952,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
     this.userBackendService
       .getUsers(workspaceId)
-      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: users => {
           const activeTab = this.activeManualTab;
@@ -1167,72 +1051,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.exportScope.loadCodersForExport();
   }
 
-  private loadDefaultEmptyResponseMissing(workspaceId: number): void {
-    this.emptyResponseMissing.set(null);
-    this.missingsProfileService
-      .getMissingsProfileDetails(workspaceId, 'IQB-Standard')
-      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
-      .subscribe({
-        next: profile => {
-          if (this.appService.selectedWorkspaceId !== workspaceId) {
-            return;
-          }
-
-          const missing = this.toMissingProfileDto(profile)?.parseMissings()
-            .find(entry => entry.id === 'mir');
-          if (!missing || !Number.isInteger(Number(missing.code)) || !this.hasExplicitScoreProperty(missing) || !this.hasExplicitValidScore(missing.score)) {
-            this.emptyResponseMissing.set(null);
-            return;
-          }
-
-          this.emptyResponseMissing.set({
-            code: Number(missing.code),
-            score: this.normalizeScore(missing.score)
-          });
-        },
-        error: () => {
-          this.emptyResponseMissing.set(null);
-        }
-      });
-  }
-
-  private toMissingProfileDto(profile: MissingsProfilesDto | null): MissingsProfilesDto | null {
-    return profile ? Object.assign(new MissingsProfilesDto(), profile) : null;
-  }
-
-  private hasExplicitScoreProperty(missing: MissingDto): boolean {
-    return Object.prototype.hasOwnProperty.call(missing, 'score');
-  }
-
-  private hasExplicitValidScore(score: unknown): boolean {
-    if (score === null) {
-      return true;
-    }
-
-    if (typeof score === 'number') {
-      return Number.isFinite(score);
-    }
-
-    if (typeof score === 'string') {
-      const trimmedScore = score.trim();
-      return trimmedScore !== '' && Number.isFinite(Number(trimmedScore));
-    }
-
-    return false;
-  }
-
-  private normalizeScore(score: unknown): number | null {
-    if (score === null) {
-      return null;
-    }
-
-    return Number(score);
-  }
-
-  getScoreDisplay(score: number | null): string | number {
-    return score === null ? 'NA' : score;
-  }
-
   private loadCodingFreshness(
     options: { force?: boolean; invalidateCache?: boolean } = {}
   ): void {
@@ -1250,34 +1068,13 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private loadCodingProgressOverview(): void { return this.statistics.loadCodingProgressOverview(); }
 
-  private loadManualFreshnessDecisionData(): void { return this.statistics.loadManualFreshnessDecisionData(); }
-
-  private buildManualFreshnessJobSummary(jobs: CodingJob[]): ManualFreshnessJobSummary { return buildManualFreshnessJobSummary(jobs); }
-
-  private isTrainingCodingJob(job: CodingJob): boolean { return isTrainingCodingJob(job); }
-
-  private isActiveCodingJob(job: CodingJob): boolean { return isActiveCodingJob(job); }
-
-  private isCompletedManualCodingJob(job: CodingJob): boolean { return isCompletedManualCodingJob(job); }
-
   private loadVariableCoverageOverview(): void { return this.statistics.loadVariableCoverageOverview(); }
 
   private loadCaseCoverageOverview(): void { return this.statistics.loadCaseCoverageOverview(); }
 
   private loadCodingIncompleteVariables(): void { return this.statistics.loadCodingIncompleteVariables(); }
 
-  private loadStatusDistribution(): void { return this.statistics.loadStatusDistribution(); }
-
   private loadStatusDistributionV2(): void { return this.statistics.loadStatusDistributionV2(); }
-
-  private hasBlockingCodingIssues(progress?: Record<string, unknown>): boolean { return hasBlockingCodingIssues(progress); }
-
-  private hasCodingIssuesForCompletedJob(
-    job: CodingJob,
-    progress?: Record<string, unknown>
-  ): boolean { return hasCodingIssuesForCompletedJob(job, progress); }
-
-  private isCodingJobReadyForApply(job: CodingJob): boolean { return isCodingJobReadyForApply(job); }
 
   private refreshAfterApplyingCodingResults(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
@@ -1314,7 +1111,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
         data.selectedCoders,
         data.variableConfigs
       )
-      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: packages => {
           const totalResponses = packages.reduce(

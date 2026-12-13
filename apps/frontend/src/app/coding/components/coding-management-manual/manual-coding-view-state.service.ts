@@ -17,6 +17,11 @@ export class ManualCodingViewState {
   // Open job views stay mounted and reload their own data when the workspace changes.
   private readonly revealed = signal<ReadonlySet<ManualCodingTab>>(new Set());
 
+  readonly selectedManualTabIndex = signal(0);
+  readonly showVariableBundlesInfo = signal(false);
+  readonly showCoderTrainingsInfo = signal(false);
+  readonly showCodingJobsInfo = signal(false);
+  readonly showCoderTraining = signal(false);
   readonly showEmptyResponsesDetails = signal(false);
   readonly showDuplicateValuesDetails = signal(false);
   readonly showProgressInfo = signal(false);

@@ -1,6 +1,6 @@
 import {
   Controller, Get, Query, Res, Req, UseGuards, Post, Param, Delete, Logger, BadRequestException, ForbiddenException, NotFoundException,
-  ParseBoolPipe, DefaultValuePipe
+  ParseBoolPipe, DefaultValuePipe, ParseEnumPipe
 } from '@nestjs/common';
 import {
   ApiOkResponse, ApiBadRequestResponse, ApiParam, ApiQuery, ApiTags
@@ -34,6 +34,8 @@ import type { AggregatedExportOptions } from '../../database/services/coding/cod
 import { PsychometricDomainCandidatesDto } from '../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import {
   BackgroundExportRequest,
+  EXPORT_VERSIONS,
+  type ExportVersion,
   ExportJobErrorMetadataDto,
   ExportJobProgressPhaseDto,
   ExportJobResultDto,
@@ -51,6 +53,15 @@ import {
 } from '../../database/services/coding/item-matrix-export-incomplete.error';
 
 type RequestUser = { id?: number | string; userId?: number | string };
+
+const defaultExportVersion: ExportVersion = 'v2';
+const exportVersionQuery = {
+  name: 'version',
+  required: false,
+  description: 'Coding version to export',
+  enum: [...EXPORT_VERSIONS],
+  default: defaultExportVersion
+};
 
 type ByVariableExportEstimateResponse = {
   exportType: 'by-variable' | 'by-variable-compact';
@@ -74,10 +85,7 @@ export class WorkspaceCodingExportController {
     private readonly exportArtifactService: ExportArtifactService
   ) {}
 
-  private parseVersionedExportMissingsProfileId(
-    _version: 'v1' | 'v2' | 'v3',
-    value?: string
-  ): number {
+  private parseVersionedExportMissingsProfileId(value?: string): number {
     if (value === undefined || value === '') {
       throw new BadRequestException(
         'Versioned exports require missingsProfileId to be a positive integer'
@@ -391,12 +399,8 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'version',
-    required: true,
-    description: 'Coding version to export: v1, v2, or v3',
-    enum: ['v1', 'v2', 'v3']
-  })
+  @ApiQuery(exportVersionQuery)
+  @ApiBadRequestResponse({ description: 'Invalid coding version or export parameters' })
   @ApiQuery({
     name: 'authToken',
     required: true,
@@ -447,7 +451,7 @@ export class WorkspaceCodingExportController {
   })
   async getCodingResultsByVersion(
     @WorkspaceId() workspace_id: number,
-    @Query('version') version: 'v1' | 'v2' | 'v3',
+    @Query('version', new DefaultValuePipe(defaultExportVersion), new ParseEnumPipe(EXPORT_VERSIONS)) version: ExportVersion,
     @Query('authToken') authToken: string,
     @Query('serverUrl') serverUrl: string,
     @Query('includeReplayUrls', new DefaultValuePipe(false), ParseBoolPipe)
@@ -460,10 +464,7 @@ export class WorkspaceCodingExportController {
                    @Query('missingsProfileId') missingsProfileId?: string
   ): Promise<void> {
     try {
-      const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(
-        version,
-        missingsProfileId
-      );
+      const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(missingsProfileId);
       const csvStream =
         await this.codingExportOrchestratorService.exportResultsByVersionAsCsv({
           workspaceId: workspace_id,
@@ -513,12 +514,8 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'version',
-    required: true,
-    description: 'Coding version to export: v1, v2, or v3',
-    enum: ['v1', 'v2', 'v3']
-  })
+  @ApiQuery(exportVersionQuery)
+  @ApiBadRequestResponse({ description: 'Invalid coding version or export parameters' })
   @ApiQuery({
     name: 'authToken',
     required: true,
@@ -583,7 +580,7 @@ export class WorkspaceCodingExportController {
   })
   async getCodingResultsByVersionAsExcel(
     @WorkspaceId() workspace_id: number,
-    @Query('version') version: 'v1' | 'v2' | 'v3',
+    @Query('version', new DefaultValuePipe(defaultExportVersion), new ParseEnumPipe(EXPORT_VERSIONS)) version: ExportVersion,
     @Query('authToken') authToken: string,
     @Query('serverUrl') serverUrl: string,
     @Query('includeReplayUrls', new DefaultValuePipe(false), ParseBoolPipe)
@@ -603,10 +600,7 @@ export class WorkspaceCodingExportController {
       );
     }
 
-    const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(
-      version,
-      missingsProfileId
-    );
+    const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(missingsProfileId);
     const buffer =
       await this.codingExportOrchestratorService.exportResultsByVersionAsExcel({
         workspaceId: workspace_id,

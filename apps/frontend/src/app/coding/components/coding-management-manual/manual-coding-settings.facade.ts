@@ -21,6 +21,23 @@ import { AppService } from '../../../core/services/app.service';
 import { ResponseMatchingFlag, WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
+import { MissingsProfileService } from '../../services/missings-profile.service';
+import { MissingsProfilesDto } from '../../../../../../../api-dto/coding/missings-profiles.dto';
+
+type EmptyResponseMissing = { code: number; score: number | null };
+
+function emptyResponseValue(profile: MissingsProfilesDto | null): EmptyResponseMissing | null {
+  if (!profile) return null;
+  const entry = Object.assign(new MissingsProfilesDto(), profile).parseMissings().find(item => item.id === 'mir');
+  if (!entry || !Object.prototype.hasOwnProperty.call(entry, 'score')) return null;
+  const code: unknown = entry.code;
+  if (typeof code !== 'number' && !(typeof code === 'string' && code.trim())) return null;
+  if (!Number.isInteger(Number(code))) return null;
+  const score: unknown = entry.score;
+  if (score === null) return { code: Number(code), score: null };
+  if (typeof score !== 'number' && !(typeof score === 'string' && score.trim())) return null;
+  return Number.isFinite(Number(score)) ? { code: Number(code), score: Number(score) } : null;
+}
 
 interface AggregationThresholdChange {
   threshold: number;
@@ -37,6 +54,9 @@ export class ManualCodingSettingsFacade {
   private readonly destroyRef = inject(DestroyRef);
   private readonly appService = inject(AppService);
   private readonly testPersonCodingService = inject(TestPersonCodingService);
+  private readonly profiles = inject(MissingsProfileService);
+  private readonly missingState = signal<EmptyResponseMissing | null>(null);
+  readonly emptyResponseMissing = this.missingState.asReadonly();
   private readonly workspaceSettings = inject(WorkspaceSettingsService);
   private readonly autoRefreshState = signal<boolean | null>(null);
   readonly autoRefreshSetting = this.autoRefreshState.asReadonly();
@@ -104,6 +124,7 @@ export class ManualCodingSettingsFacade {
     this.appService.selectedWorkspaceId$?.pipe(takeUntilDestroyed()).subscribe(id => {
       if (id !== observedWorkspaceId) {
         this.workspaceGeneration += 1;
+        this.loadEmptyResponseValue(id);
         this.setThresholdSaving(false);
         observedWorkspaceId = id;
       }
@@ -182,8 +203,20 @@ export class ManualCodingSettingsFacade {
     return ready$.pipe(tap(enabled => this.autoRefreshState.set(enabled)));
   }
 
+  private loadEmptyResponseValue(workspaceId: number): void {
+    this.missingState.set(null);
+    if (!workspaceId) return;
+    this.profiles.getMissingsProfileDetails(workspaceId, 'IQB-Standard').pipe(
+      map(emptyResponseValue),
+      catchError(() => of(null)),
+      takeUntilWorkspaceChanged(this.appService, workspaceId),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(missing => this.missingState.set(missing));
+  }
+
   loadInitialSettings(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
+    this.loadEmptyResponseValue(workspaceId);
     if (!workspaceId) {
       this.initialSettingsLoadedSubject.next();
       return;

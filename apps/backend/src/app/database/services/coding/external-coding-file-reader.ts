@@ -2,7 +2,7 @@ import type { Logger } from '@nestjs/common';
 import * as fastCsv from 'fast-csv';
 import ExcelJS from 'exceljs';
 import { statusStringToNumber, statusNumberToString } from '../../utils/response-status-converter';
-import type { ExternalCodingImportDto } from '../../../../../../../api-dto/coding/external-coding-import.dto';
+import { type ExternalCodingImportDto, getExternalCodingFileType } from '../../../../../../../api-dto/coding/external-coding-import.dto';
 
 export interface ExternalCodingRow {
   unit_key?: string;
@@ -48,8 +48,9 @@ export class ExternalCodingFileReader {
 
   async parseImportFile(body: ImportFile) {
     const fileName = body.fileName || 'external-coding.csv';
-    if (fileName.endsWith('.csv')) return this.parseCSVFile(body.file);
-    if (fileName.endsWith('.xlsx') || fileName.endsWith('.xls')) return this.parseExcelFile(body.file);
+    const type = getExternalCodingFileType(fileName);
+    if (type === 'csv') return this.parseCSVFile(body.file);
+    if (type === 'excel') return this.parseExcelFile(body.file);
     this.logger.error(`Unsupported file format: ${fileName}. Please use CSV or Excel files.`);
     return null;
   }
