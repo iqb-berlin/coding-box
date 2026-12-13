@@ -1005,17 +1005,9 @@
     },
     "apps/frontend/src/app/coding/components/coding-management-manual/coding-management-manual.component.ts": {
       "file": {
-        "max-lines": 1116
+        "max-lines": 956
       },
       "functions": {}
-    },
-    "apps/frontend/src/app/coding/components/coding-management-manual/manual-coding-import.facade.ts": {
-      "file": {},
-      "functions": {
-        "class ManualCodingImportFacade#1/method importFile#1": {
-          "max-lines-per-function": 129
-        }
-      }
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
@@ -1059,14 +1051,9 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1289
+        "max-lines": 1247
       },
-      "functions": {
-        "class TestPersonCodingService#1/method importExternalCodingWithProgress#1": {
-          "complexity": 24,
-          "max-depth": 7
-        }
-      }
+      "functions": {}
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {

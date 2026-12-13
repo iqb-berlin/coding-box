@@ -12,6 +12,7 @@ import {
   of,
   throwError
 } from 'rxjs';
+import { readCodingPreview } from './coding-import-stream';
 import type { AutocodingSelection } from '../../../../../../api-dto/request-contracts';
 import { injectUiTranslator } from '../../shared/utils/ui-translator';
 import { SERVER_URL } from '../../injection-tokens';
@@ -731,16 +732,13 @@ export class TestPersonCodingService {
     workspaceId: number,
     data: ExternalCodingImportWithPreviewDto,
     onProgress: (progress: number, message: string) => void,
-    onComplete: (result: ExternalCodingImportResultDto) => void,
-    onError: (error: string) => void,
-    signal?: AbortSignal
-  ): Promise<void> {
+    signal: AbortSignal
+  ): Promise<ExternalCodingImportResultDto | undefined> {
     try {
       const token = await this.getValidAuthToken();
-      if (signal?.aborted) return;
+      if (signal.aborted) return undefined;
       const response = await fetch(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/external-coding-import/stream`,
-        {
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/external-coding-import/stream`, {
           method: 'POST',
           signal,
           headers: {
@@ -750,66 +748,16 @@ export class TestPersonCodingService {
           body: JSON.stringify(data)
         }
       );
-
-      if (signal?.aborted) return;
-      if (!response.ok) {
-        onError(`HTTP ${response.status}: ${response.statusText}`);
-        return;
+      if (signal.aborted) return undefined;
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      if (response.body) {
+        const result = await readCodingPreview(response.body, onProgress, signal);
+        if (result || signal.aborted) return result;
       }
-
-      if (!response.body) {
-        onError('No response body available for streaming');
-        return;
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      try {
-        let done = false;
-        while (!done) {
-          const result = await reader.read();
-          if (signal?.aborted) return;
-          done = result.done;
-          const value = result.value;
-
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || ''; // Keep incomplete line in buffer
-
-          for (const line of lines) {
-            if (signal?.aborted) return;
-            if (line.startsWith('data: ')) {
-              try {
-                const progressData = JSON.parse(line.substring(6));
-
-                if (progressData.error) {
-                  onError(progressData.message);
-                  return;
-                }
-                if (progressData.result) {
-                  onComplete(progressData.result);
-                  return;
-                }
-                onProgress(progressData.progress, progressData.message);
-              } catch (parseError) {
-                // Skip invalid SSE data lines silently
-              }
-            }
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-    } catch (error: unknown) {
-      if (signal?.aborted) return;
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error occurred';
-      onError(`Failed to start import: ${errorMessage}`);
+      throw new Error(this.uiTranslate('ui-text.manual-coding-import.incomplete'));
+    } catch (error) {
+      if (signal.aborted) return undefined;
+      throw error;
     }
   }
 

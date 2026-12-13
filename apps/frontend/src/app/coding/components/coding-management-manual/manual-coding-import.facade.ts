@@ -1,19 +1,23 @@
 import {
-  DestroyRef, Injectable, inject, signal
+  DestroyRef, Injectable, computed, inject, signal
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { TranslateService } from '@ngx-translate/core';
 import { firstValueFrom } from 'rxjs';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { AppService } from '../../../core/services/app.service';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
-import { ValidationStateService } from '../../services/validation-state.service';
+import { getExternalCodingFileType } from '../../../../../../../api-dto/coding/external-coding-import.dto';
 import { ExternalCodingImportResultDto } from '../../../../../../../api-dto/coding/external-coding-import-result.dto';
 import { ImportComparisonDialogComponent, ImportComparisonData } from '../import-comparison-dialog/import-comparison-dialog.component';
 import { CodingImportFormatDialogComponent, CodingImportFormatDialogData, CodingImportFormatDialogResult } from './coding-import-format-dialog.component';
 import { detectCodingImportFormat } from './coding-import-file';
+
+type ImportState =
+  | { status: 'idle' | 'selecting' }
+  | { status: 'processing'; progress: number; message: string }
+  | { status: 'error'; message: string; error: string };
 
 /** One import attempt, scoped to the manual coding view and its workspace. */
 @Injectable()
@@ -23,14 +27,12 @@ export class ManualCodingImportFacade {
   private readonly destroyRef = inject(DestroyRef);
   private readonly appService = inject(AppService);
   private readonly testPersonCodingService = inject(TestPersonCodingService);
-  private readonly validationStateService = inject(ValidationStateService);
   private readonly dialog = inject(MatDialog);
   private readonly snackBar = inject(MatSnackBar);
-  private readonly translateService = inject(TranslateService);
-  private readonly isImportingState = signal(false);
-  readonly isImporting = this.isImportingState.asReadonly();
+  private readonly state = signal<ImportState>({ status: 'idle' });
+  readonly progress = this.state.asReadonly();
+  readonly isImporting = computed(() => ['selecting', 'processing'].includes(this.state().status));
   private controller?: AbortController;
-  private ownsValidation = false;
 
   constructor() {
     this.destroyRef.onDestroy(() => this.cancel());
@@ -41,154 +43,107 @@ export class ManualCodingImportFacade {
   }
 
   cancel(): void {
-    if (this.controller && !this.controller.signal.aborted) {
-      this.controller.abort();
-      if (this.ownsValidation) this.validationStateService.resetValidation();
-      this.ownsValidation = false;
-    }
+    this.controller?.abort();
     this.controller = undefined;
-    this.isImportingState.set(false);
+    this.state.set({ status: 'idle' });
+  }
+
+  async selectFile(input: HTMLInputElement): Promise<void> {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) {
+      this.showError(this.uiTranslate('coding-management-manual.errors.no-file-selected'));
+    } else if (!getExternalCodingFileType(file.name)) {
+      this.showError(this.uiTranslate('coding-management-manual.errors.invalid-file-type'));
+    } else {
+      await this.importFile(file);
+    }
   }
 
   async importFile(file: File): Promise<void> {
     this.cancel();
-    const controller = new AbortController();
-    this.controller = controller;
     const workspaceId = this.appService.selectedWorkspaceId;
-    const isCurrent = (): boolean => !controller.signal.aborted && !this.destroyRef.destroyed &&
+    if (!workspaceId) {
+      this.showError(this.uiTranslate('coding-management-manual.errors.no-workspace-selected'));
+      return;
+    }
+    const controller = new AbortController();
+    const abortSignal = controller.signal;
+    this.controller = controller;
+    const isCurrent = () => this.controller === controller && !abortSignal.aborted && !this.destroyRef.destroyed &&
       workspaceId === this.appService.selectedWorkspaceId;
-    this.isImportingState.set(true);
+    this.state.set({ status: 'selecting' });
 
     try {
-      if (!workspaceId) {
-        const errorMsg = this.translateService.instant(
-          'coding-management-manual.errors.no-workspace-selected'
-        );
-        this.showError(errorMsg);
-        this.isImportingState.set(false);
-        return;
-      }
-
       const detection = await detectCodingImportFormat(this.uiTranslate, file);
       if (!isCurrent()) return;
-      const dialogRef = this.dialog.open<CodingImportFormatDialogComponent, CodingImportFormatDialogData, CodingImportFormatDialogResult | undefined>(CodingImportFormatDialogComponent, { width: '720px', maxWidth: '95vw', data: detection });
-      controller.signal.addEventListener('abort', () => dialogRef.close(), { once: true });
-      const dialogResult = await firstValueFrom(
-        dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef))
-      );
+      const options = await this.selectFormat(detection, abortSignal);
+      if (!options || !isCurrent()) return;
 
+      this.state.set({
+        status: 'processing',
+        progress: 10,
+        message: this.uiTranslate('coding-management-manual.progress.file-processing')
+      });
+      const fileData = await this.fileToBase64(file, abortSignal);
       if (!isCurrent()) return;
-      if (!dialogResult) {
-        this.isImportingState.set(false);
-        return;
-      }
-
-      this.ownsValidation = true;
-      this.validationStateService.startValidation();
-      this.validationStateService.updateProgress(
-        10,
-        this.translateService.instant(
-          'coding-management-manual.progress.file-processing'
-        )
-      );
-      const fileData = await this.fileToBase64(file, controller.signal);
-      if (!isCurrent()) return;
-
-      await this.testPersonCodingService.importExternalCodingWithProgress(
+      const result = await this.testPersonCodingService.importExternalCodingWithProgress(
         workspaceId,
         {
-          file: fileData,
-          fileName: file.name,
-          previewOnly: true,
-          sourceFormat: dialogResult.sourceFormat,
-          sourceVersion: dialogResult.sourceVersion,
-          scoreMode: dialogResult.scoreMode,
-          existingCodingMode: dialogResult.existingCodingMode
+          ...options, file: fileData, fileName: file.name, previewOnly: true
         },
-        (progress: number, message: string) => {
-          if (!isCurrent()) return;
-          this.validationStateService.updateProgress(progress, message);
+        (progress, message) => {
+          if (isCurrent()) this.state.set({ status: 'processing', progress, message });
         },
-        // onComplete callback
-        (result: ExternalCodingImportResultDto) => {
-          if (!isCurrent()) return;
-          this.ownsValidation = false;
-          this.validationStateService.resetValidation();
-
-          // Open the preview dialog with confirmation options
-          this.dialog.open(ImportComparisonDialogComponent, {
-            width: '95vw',
-            maxWidth: '95vw',
-            height: '90vh',
-            data: {
-              message: result.message,
-              processedRows: result.processedRows,
-              updatedRows: result.updatedRows,
-              errors: result.errors,
-              affectedRows: result.affectedRows,
-              isPreview: true,
-              workspaceId: workspaceId,
-              fileData: fileData,
-              fileName: file.name,
-              sourceFormat: dialogResult.sourceFormat,
-              sourceVersion: dialogResult.sourceVersion,
-              scoreMode: dialogResult.scoreMode,
-              existingCodingMode: dialogResult.existingCodingMode
-            } as ImportComparisonData
-          });
-
-          this.showSuccess(
-            this.translateService.instant(
-              'coding-management-manual.success.preview-completed',
-              {
-                updatedRows: result.updatedRows,
-                processedRows: result.processedRows
-              }
-            )
-          );
-
-          if (result.errors && result.errors.length > 0) {
-            this.showError(
-              this.translateService.instant('error.general', {
-                error: `${result.errors.length} Warnungen aufgetreten. Details in der Konsole.`
-              })
-            );
-          }
-
-          this.isImportingState.set(false);
-        },
-        // onError callback
-        (error: string) => {
-          if (!isCurrent()) return;
-          this.ownsValidation = false;
-          this.validationStateService.setValidationError(
-            this.uiTranslate('ui-text.manual-coding-import.failed', { error: error })
-          );
-          this.showError(
-            this.translateService.instant(
-              'coding-management-manual.errors.import-failed'
-            )
-          );
-          this.isImportingState.set(false);
-        },
-        controller.signal
+        abortSignal
       );
+      if (!isCurrent()) return;
+      if (!result) throw new Error(this.uiTranslate('ui-text.manual-coding-import.incomplete'));
+      this.showPreview(result, {
+        ...options, workspaceId, fileData, fileName: file.name
+      });
     } catch (error) {
       if (!isCurrent()) return;
-      this.ownsValidation = false;
-      this.validationStateService.setValidationError(
-        this.translateService.instant(
-          'coding-management-manual.errors.import-failed'
-        )
-      );
-      this.showError(
-        this.translateService.instant(
-          'coding-management-manual.errors.import-failed'
-        )
-      );
-      this.isImportingState.set(false);
+      const message = this.uiTranslate('coding-management-manual.errors.import-failed');
+      const detail = error instanceof Error ? error.message : message;
+      this.state.set({ status: 'error', message, error: detail });
+      this.showError(this.uiTranslate('ui-text.manual-coding-import.failed', { error: detail }));
     } finally {
-      if (isCurrent()) { this.isImportingState.set(false); this.controller = undefined; }
+      if (this.controller === controller) {
+        this.controller = undefined;
+        if (this.isImporting()) this.state.set({ status: 'idle' });
+      }
+    }
+  }
+
+  private async selectFormat(data: CodingImportFormatDialogData, abortSignal: AbortSignal) {
+    const dialog = this.dialog.open<CodingImportFormatDialogComponent, CodingImportFormatDialogData, CodingImportFormatDialogResult | undefined>(
+      CodingImportFormatDialogComponent, { width: '720px', maxWidth: '95vw', data }
+    );
+    const close = () => dialog.close();
+    abortSignal.addEventListener('abort', close, { once: true });
+    try {
+      return await firstValueFrom(dialog.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)));
+    } finally {
+      abortSignal.removeEventListener('abort', close);
+    }
+  }
+
+  private showPreview(
+    result: ExternalCodingImportResultDto,
+    source: CodingImportFormatDialogResult & { workspaceId: number; fileData: string; fileName: string }
+  ): void {
+    this.dialog.open<ImportComparisonDialogComponent, ImportComparisonData>(ImportComparisonDialogComponent, {
+      width: '95vw',
+      maxWidth: '95vw',
+      height: '90vh',
+      data: { ...result, ...source, isPreview: true }
+    });
+    this.showSuccess(this.uiTranslate('coding-management-manual.success.preview-completed', {
+      updatedRows: result.updatedRows, processedRows: result.processedRows
+    }));
+    if (result.errors?.length) {
+      this.showError(this.uiTranslate('ui-text.manual-coding-import.warnings', { count: result.errors.length }));
     }
   }
 

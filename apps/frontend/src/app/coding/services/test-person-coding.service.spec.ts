@@ -169,15 +169,12 @@ describe('TestPersonCodingService', () => {
         statusText: 'Unauthorized'
       });
       globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
-      const onError = jest.fn();
-
-      await service.importExternalCodingWithProgress(
+      await expect(service.importExternalCodingWithProgress(
         mockWorkspaceId,
         { file: 'content', fileName: 'coding.csv' },
         jest.fn(),
-        jest.fn(),
-        onError
-      );
+        new AbortController().signal
+      )).rejects.toThrow('HTTP 401: Unauthorized');
 
       expect(fetchMock).toHaveBeenCalledWith(
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/external-coding-import/stream`,
@@ -190,7 +187,6 @@ describe('TestPersonCodingService', () => {
         })
       );
       expect(authService.getValidToken).toHaveBeenCalled();
-      expect(onError).toHaveBeenCalledWith('HTTP 401: Unauthorized');
     });
   });
 

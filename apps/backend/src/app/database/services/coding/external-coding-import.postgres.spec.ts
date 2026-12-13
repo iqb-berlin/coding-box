@@ -1,4 +1,5 @@
 import { ForbiddenException } from '@nestjs/common';
+import ExcelJS from 'exceljs';
 import { DataSource } from 'typeorm';
 import User from '../../entities/user.entity';
 import Workspace from '../../entities/workspace.entity';
@@ -103,6 +104,28 @@ describePostgres('External coding import permissions with PostgreSQL', () => {
     await expect(service.importExternalCoding(workspaceId, { ...body, previewOnly: true }, undefined, coderManager.id))
       .resolves.toMatchObject({ updatedRows: 1 });
     await expectUnchanged();
+  });
+
+  it.each(['CSV', 'Xlsx'])('previews and applies the same .%s file with its original name', async extension => {
+    const request = { ...body, fileName: `coding.${extension}` };
+    if (extension === 'Xlsx') {
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet('Codes').addRows([
+        ['unit_key', 'variable_id', 'code', 'score'],
+        ['UNIT-IMPORT', 'VAR', 1, 1]
+      ]);
+      request.file = Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64');
+    }
+
+    const preview = await service.importExternalCoding(workspaceId, { ...request, previewOnly: true }, undefined, manager.id);
+    expect(preview).toMatchObject({ processedRows: 1, updatedRows: 1, errors: [] });
+    await expectUnchanged();
+
+    const result = await service.importExternalCoding(workspaceId, request, undefined, manager.id);
+    expect(result).toMatchObject({ processedRows: 1, updatedRows: 1, errors: [] });
+    const saved = await db.getRepository(ResponseEntity).findOneByOrFail({ id: responseId });
+    expect(String(saved.code_v2)).toBe('1');
+    expect(String(saved.score_v2)).toBe('1');
   });
 
   it('rejects Level-2 writes without changing persisted results', async () => {

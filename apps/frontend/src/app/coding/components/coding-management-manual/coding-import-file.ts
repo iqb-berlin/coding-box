@@ -1,4 +1,5 @@
 import { UiTranslator } from '../../../shared/utils/ui-translator';
+import { getExternalCodingFileType } from '../../../../../../../api-dto/coding/external-coding-import.dto';
 import type { CodingImportDetectedFormat, CodingImportFormatDialogData } from './coding-import-format-dialog.component';
 
 export async function detectCodingImportFormat(translate: UiTranslator, file: File): Promise<CodingImportFormatDialogData> {
@@ -24,7 +25,9 @@ export async function detectCodingImportFormat(translate: UiTranslator, file: Fi
 }
 
 export async function readImportHeaders(file: File): Promise<string[]> {
-  if (file.name.endsWith('.xlsx') || file.name.endsWith('.xls')) {
+  const type = getExternalCodingFileType(file.name);
+  if (!type) return [];
+  if (type === 'excel') {
     const { default: ExcelJS } = await import('exceljs');
     const workbook = new ExcelJS.Workbook();
     const buffer = await file.arrayBuffer();
