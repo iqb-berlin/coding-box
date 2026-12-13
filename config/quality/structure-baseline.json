@@ -67,7 +67,7 @@
     },
     "apps/backend/src/app/admin/workspace/workspace-coding-export.controller.ts": {
       "file": {
-        "max-lines": 1758
+        "max-lines": 1751
       },
       "functions": {
         "class WorkspaceCodingExportController#1/method cancelExportJob#1": {
@@ -80,10 +80,10 @@
           "max-lines-per-function": 125
         },
         "class WorkspaceCodingExportController#1/method getCodingResultsByVersion#1": {
-          "max-lines-per-function": 117
+          "max-lines-per-function": 110
         },
         "class WorkspaceCodingExportController#1/method getCodingResultsByVersionAsExcel#1": {
-          "max-lines-per-function": 123
+          "max-lines-per-function": 116
         },
         "class WorkspaceCodingExportController#1/method getExportJobStatus#1": {
           "max-lines-per-function": 103
@@ -322,17 +322,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-item-builder.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingItemBuilderService#1/method buildCodingItemWithVersionRow#1": {
-          "complexity": 62
-        },
-        "class CodingItemBuilderService#1/method buildCodingItemWithVersions#1": {
-          "complexity": 36
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-item-matrix-export.service.ts": {
       "file": {
         "max-lines": 891
@@ -446,7 +435,7 @@
     },
     "apps/backend/src/app/database/services/coding/coding-list-stream.service.ts": {
       "file": {
-        "max-lines": 1370
+        "max-lines": 1188
       },
       "functions": {
         "class CodingListStreamService#1/method getCodingListCsvStream#1": {
@@ -457,16 +446,11 @@
           "max-depth": 5
         },
         "class CodingListStreamService#1/method getCodingResultsByVersionCsvStream#1": {
-          "max-lines-per-function": 115
+          "max-lines-per-function": 105
         },
         "class CodingListStreamService#1/method processJsonExport#1": {
           "complexity": 25,
           "max-depth": 5
-        },
-        "class CodingListStreamService#1/method writeCodingResultsByVersionGeoGebraZipToStream#1": {
-          "complexity": 27,
-          "max-depth": 6,
-          "max-lines-per-function": 191
         }
       }
     },

@@ -119,7 +119,6 @@ describe('CodingListStreamService', () => {
     mockItemBuilderService = {
       buildCodingItem: jest.fn(),
       buildCodingItemFromRow: jest.fn(),
-      buildCodingItemWithVersions: jest.fn(),
       buildCodingItemWithVersionRow: jest.fn(),
       getHeadersForVersion: jest.fn().mockReturnValue([
         'unit_key',
@@ -508,17 +507,18 @@ describe('CodingListStreamService', () => {
         'http://server/#/replay/user1@code1@group1@booklet1/unit1/1/var1?auth=token'
       );
       expect(mockItemBuilderService.buildCodingItemWithVersionRow).toHaveBeenCalledWith(
-        versionRow,
-        'v1',
-        'token',
-        'http://server',
-        1,
-        true,
-        true,
-        false,
-        expect.any(Map),
-        { v1: { code: '', score: '' } },
-        '1'
+        versionRow, {
+          version: 'v1',
+          authToken: 'token',
+          serverUrl: 'http://server',
+          workspaceId: 1,
+          includeReplayUrls: true,
+          includeResponseValues: true,
+          includeGeoGebraResponseValues: false,
+          variableAnchorMaps: expect.any(Map),
+          exportProfile: expect.objectContaining({ id: 7 }),
+          snapshotPage: '1'
+        }
       );
     });
 
@@ -573,17 +573,18 @@ describe('CodingListStreamService', () => {
         false
       );
       expect(mockItemBuilderService.buildCodingItemWithVersionRow).toHaveBeenCalledWith(
-        row,
-        'v1',
-        'token',
-        'http://server',
-        1,
-        false,
-        false,
-        false,
-        expect.any(Map),
-        { v1: { code: '', score: '' } },
-        '1'
+        row, {
+          version: 'v1',
+          authToken: 'token',
+          serverUrl: 'http://server',
+          workspaceId: 1,
+          includeReplayUrls: false,
+          includeResponseValues: false,
+          includeGeoGebraResponseValues: false,
+          variableAnchorMaps: expect.any(Map),
+          exportProfile: expect.objectContaining({ id: 7 }),
+          snapshotPage: '1'
+        }
       );
     });
 

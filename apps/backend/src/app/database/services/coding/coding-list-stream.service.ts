@@ -18,19 +18,16 @@ import {
 } from './coding-response-filter.service';
 import {
   CodingItemBuilderService,
+  VersionedItemOptions,
   CodingItem,
   CodingVariableAnchorMaps,
   CodingItemVersionRow,
-  CodingListResponseRow,
-  CodingItemVersionExportValues
+  CodingListResponseRow
 } from './coding-item-builder.service';
 import { CodingFileCacheService } from './coding-file-cache.service';
 
 import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
-import {
-  buildGeoGebraFileName,
-  decodeGeoGebraValue
-} from './geogebra-export.util';
+import { GeoGebraArchiveRows } from './geogebra-archive-rows';
 import { ResponseEntity } from '../../entities/response.entity';
 import { Setting } from '../../entities/setting.entity';
 import { CodingReplayAnchorService } from './coding-replay-anchor.service';
@@ -38,7 +35,6 @@ import {
   MissingsProfilesService,
   ResolvedMissingsProfile
 } from './missings-profiles.service';
-import { resolveVersionedExportValues } from './versioned-results-missing-resolver';
 import { getDeriveErrorCodingListPairKeys } from '../../utils/manual-coding-candidate.util';
 import { isDeriveErrorInManualCodingEnabled } from '../../utils/manual-coding-setting.util';
 
@@ -57,12 +53,7 @@ type ExportProgressCallback = (
   }
 ) => Promise<void>;
 
-interface VersionedExcelRowsOptions {
-  workspaceId: number;
-  version: 'v1' | 'v2' | 'v3';
-  exportProfile: ResolvedMissingsProfile;
-  authToken?: string;
-  serverUrl?: string;
+interface VersionedExcelRowsOptions extends VersionedItemOptions {
   includeReplayUrls: boolean;
   includeResponseValues: boolean;
   includeGeoGebraResponseValues: boolean;
@@ -125,36 +116,6 @@ export class CodingListStreamService {
       workspaceId,
       Number(missingsProfileId),
       ['mir', 'mci', 'mbi_mbo', 'mnr', 'mbd']
-    );
-  }
-
-  private buildVersionedExportItem(
-    row: CodingItemVersionRow,
-    version: 'v1' | 'v2' | 'v3',
-    authToken: string,
-    serverUrl: string,
-    workspaceId: number,
-    includeReplayUrls: boolean,
-    includeResponseValues: boolean,
-    includeGeoGebraResponseValues: boolean,
-    variableAnchorMaps: CodingVariableAnchorMaps,
-    exportProfile: ResolvedMissingsProfile,
-    variablePage?: string
-  ): Promise<CodingItem | null> {
-    const resolvedValues: CodingItemVersionExportValues =
-      resolveVersionedExportValues(row, version, exportProfile);
-    return this.itemBuilderService.buildCodingItemWithVersionRow(
-      row,
-      version,
-      authToken,
-      serverUrl,
-      workspaceId,
-      includeReplayUrls,
-      includeResponseValues,
-      includeGeoGebraResponseValues,
-      variableAnchorMaps,
-      resolvedValues,
-      variablePage
     );
   }
 
@@ -930,22 +891,12 @@ export class CodingListStreamService {
         const variableAnchorMaps = await this.replayAnchorService?.getWorkspaceVariableAnchorMaps(workspace_id) ?? new Map();
         let totalWritten = 0;
         const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-        await progressCallback?.(0, { phase: 'counting' });
-        const totalRows = await this.countVersionedResponseRows(
-          workspace_id,
+        const { totalRows, progressState } = await this.startVersionedExportProgress({
+          workspaceId: workspace_id,
           version,
-          checkTransfer
-        );
-        await progressCallback?.(totalRows > 0 ? 1 : 0, {
-          phase: 'writing',
-          processedRows: 0,
-          totalRows
+          checkCancellation: checkTransfer,
+          progressCallback
         });
-        const progressState: VersionedExportProgressState = {
-          lastReportedRows: 0,
-          lastReportedAt: Date.now()
-        };
-
         const reportProgress = (endOfBatch = false) => this.reportRowBasedProgress(
           progressCallback, totalWritten, totalRows, progressState, endOfBatch
         );
@@ -961,19 +912,18 @@ export class CodingListStreamService {
             }
 
             const row = rows[rowIndex];
-            const item = await this.buildVersionedExportItem(
-              row,
+            const item = await this.itemBuilderService.buildCodingItemWithVersionRow(row, {
+              workspaceId: workspace_id,
               version,
               authToken,
-              serverUrl!,
-              workspace_id,
+              serverUrl,
               includeReplayUrls,
               includeResponseValues,
               includeGeoGebraResponseValues,
               variableAnchorMaps,
               exportProfile,
-              await resolvePage(row.unitKey, row.variableId)
-            );
+              snapshotPage: await resolvePage(row.unitKey, row.variableId)
+            });
 
             if (item === null) continue;
             transfer.signal.throwIfAborted();
@@ -1167,9 +1117,9 @@ export class CodingListStreamService {
     }
   }
 
-  private async startVersionedExcelProgress({
+  private async startVersionedExportProgress({
     workspaceId, version, progressCallback, checkCancellation
-  }: VersionedExcelRowsOptions): Promise<{ totalRows: number; progressState: VersionedExportProgressState }> {
+  }: Pick<VersionedExcelRowsOptions, 'workspaceId' | 'version' | 'progressCallback' | 'checkCancellation'>): Promise<{ totalRows: number; progressState: VersionedExportProgressState }> {
     await checkCancellation?.();
     await progressCallback?.(0, { phase: 'counting' });
     const totalRows = await this.countVersionedResponseRows(workspaceId, version, checkCancellation);
@@ -1179,15 +1129,18 @@ export class CodingListStreamService {
 
   private async writeVersionedExcelRows(
     worksheet: ExcelJS.Worksheet,
-    options: VersionedExcelRowsOptions
+    options: VersionedExcelRowsOptions,
+    attachments?: GeoGebraArchiveRows
   ): Promise<number> {
+    const { progressCallback, checkCancellation, ...itemOptions } = options;
     const {
-      workspaceId, version, exportProfile, authToken, serverUrl, includeReplayUrls,
-      includeResponseValues, includeGeoGebraResponseValues, progressCallback, checkCancellation
-    } = options;
+      workspaceId, version, includeResponseValues, includeReplayUrls
+    } = itemOptions;
     const headers = this.itemBuilderService.getHeadersForVersion(version, includeResponseValues);
     const columns = includeReplayUrls ? [...headers, 'url'] : headers;
-    worksheet.columns = columns.map(header => ({ header, key: header, width: 20 }));
+    worksheet.columns = columns.map(header => ({
+      header, key: header, width: attachments && header === 'value' ? 35 : 20
+    }));
 
     const batchSize = this.getVersionedExportBatchSize();
     const knownAnchors: CodingVariableAnchorMaps = new Map();
@@ -1195,7 +1148,7 @@ export class CodingListStreamService {
     let totalWritten = 0;
 
     const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-    const { totalRows, progressState } = await this.startVersionedExcelProgress(options);
+    const { totalRows, progressState } = await this.startVersionedExportProgress(options);
 
     while (true) {
       await checkCancellation?.();
@@ -1224,21 +1177,13 @@ export class CodingListStreamService {
         }
 
         const row = rows[rowIndex];
-        const item = await this.buildVersionedExportItem(
-          row,
-          version,
-          authToken || '',
-          serverUrl || '',
-          workspaceId,
-          includeReplayUrls,
-          includeResponseValues,
-          includeGeoGebraResponseValues,
-          variableAnchorMaps,
-          exportProfile
-        );
+        const item = await this.itemBuilderService.buildCodingItemWithVersionRow(row, {
+          ...itemOptions,
+          variableAnchorMaps
+        });
 
         if (item !== null) {
-          worksheet.addRow(item).commit();
+          worksheet.addRow(attachments ? attachments.toWorksheetRow(item, row.id) : item).commit();
           totalWritten += 1;
           await this.reportRowBasedProgress(
             progressCallback,
@@ -1269,6 +1214,9 @@ export class CodingListStreamService {
       await this.yieldToEventLoop();
     }
 
+    if (attachments?.count === 0) {
+      throw new Error('GeoGebra-ZIP-Export abgebrochen: Im exportierten Datenbestand wurden keine GeoGebra-Antworten gefunden.');
+    }
     await checkCancellation?.();
     await progressCallback?.(100, {
       phase: 'finalizing',
@@ -1391,151 +1339,23 @@ export class CodingListStreamService {
     });
     const worksheet = workbook.addWorksheet('Coding Results');
 
-    let headers = this.itemBuilderService.getHeadersForVersion(version, true);
-    if (includeReplayUrls) {
-      headers = [...headers, 'url'];
-    }
-    worksheet.columns = headers.map(h => ({ header: h, key: h, width: h === 'value' ? 35 : 20 }));
-
-    const usedRelativePaths = new Set<string>();
-    let geoGebraBytes = 0;
-    let geoGebraFileCount = 0;
-    const geoGebraExportLimits = this.getGeoGebraExportLimits();
-    const batchSize = this.getVersionedExportBatchSize();
-    const knownAnchors: CodingVariableAnchorMaps = new Map();
-    let lastId = 0;
-    let totalWritten = 0;
-
+    const attachments = new GeoGebraArchiveRows(
+      this.getGeoGebraExportLimits(),
+      (buffer, name) => zipArchive.append(buffer, { name })
+    );
     try {
-      await checkCancellation?.();
-      const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-      await progressCallback?.(0, { phase: 'counting' });
-      const totalRows = await this.countVersionedResponseRows(
-        workspace_id,
+      const totalWritten = await this.writeVersionedExcelRows(worksheet, {
+        workspaceId: workspace_id,
         version,
+        exportProfile,
+        authToken,
+        serverUrl,
+        includeReplayUrls,
+        includeResponseValues: true,
+        includeGeoGebraResponseValues: true,
+        progressCallback,
         checkCancellation
-      );
-      await progressCallback?.(totalRows > 0 ? 1 : 0, {
-        phase: 'writing',
-        processedRows: 0,
-        totalRows
-      });
-      const progressState: VersionedExportProgressState = {
-        lastReportedRows: 0,
-        lastReportedAt: Date.now()
-      };
-
-      while (true) {
-        await checkCancellation?.();
-        const rows = await this.responseFilterService.getVersionedResponsesBatchRaw(
-          workspace_id,
-          lastId,
-          batchSize,
-          versionExportOptions
-        );
-        await checkCancellation?.();
-
-        if (!rows.length) break;
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForVersionRows(
-          rows,
-          workspace_id,
-          knownAnchors,
-          checkCancellation
-        );
-
-        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-          if (this.shouldYieldExportRow(rowIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const row = rows[rowIndex];
-          const item = await this.buildVersionedExportItem(
-            row,
-            version,
-            authToken || '',
-            serverUrl || '',
-            workspace_id,
-            includeReplayUrls,
-            true,
-            true,
-            variableAnchorMaps,
-            exportProfile
-          );
-
-          if (item !== null) {
-            const rowData = { ...item } as Record<string, unknown>;
-            const geoGebraBuffer = decodeGeoGebraValue(item.value);
-
-            if (geoGebraBuffer) {
-              const nextFileCount = geoGebraFileCount + 1;
-              if (nextFileCount > geoGebraExportLimits.maxFileCount) {
-                throw new Error(
-                  `GeoGebra-ZIP-Export abgebrochen: ${nextFileCount} GeoGebra-Dateien überschreiten das Limit von ${geoGebraExportLimits.maxFileCount}.`
-                );
-              }
-              geoGebraBytes += geoGebraBuffer.length;
-              if (geoGebraBytes > geoGebraExportLimits.maxBytes) {
-                throw new Error(
-                  `GeoGebra-ZIP-Export abgebrochen: ${geoGebraBytes} Bytes GeoGebra-Daten überschreiten das Limit von ${geoGebraExportLimits.maxBytes} Bytes.`
-                );
-              }
-
-              const relativePath = this.createUniqueGeoGebraRelativePath(
-                {
-                  responseId: row.id,
-                  personLogin: item.person_login,
-                  personCode: item.person_code,
-                  bookletName: item.booklet_name,
-                  unitKey: item.unit_key,
-                  variableId: item.variable_id
-                },
-                usedRelativePaths
-              );
-
-              rowData.value = {
-                text: relativePath.split('/').pop() || relativePath,
-                hyperlink: relativePath
-              };
-              geoGebraFileCount += 1;
-              zipArchive.append(geoGebraBuffer, { name: relativePath });
-            }
-
-            worksheet.addRow(rowData).commit();
-            totalWritten += 1;
-            await this.reportRowBasedProgress(
-              progressCallback,
-              totalWritten,
-              totalRows,
-              progressState
-            );
-          }
-        }
-
-        lastId = rows[rows.length - 1].id;
-
-        await this.reportRowBasedProgress(
-          progressCallback,
-          totalWritten,
-          totalRows,
-          progressState,
-          true
-        );
-
-        await this.yieldToEventLoop();
-      }
-
-      if (geoGebraFileCount === 0) {
-        throw new Error('GeoGebra-ZIP-Export abgebrochen: Im exportierten Datenbestand wurden keine GeoGebra-Antworten gefunden.');
-      }
-
-      await checkCancellation?.();
-      await progressCallback?.(100, {
-        phase: 'finalizing',
-        processedRows: totalWritten,
-        totalRows
-      });
+      }, attachments);
       await worksheet.commit();
       await workbook.commit();
       await checkCancellation?.();
@@ -1544,7 +1364,7 @@ export class CodingListStreamService {
       await checkCancellation?.();
 
       this.logger.log(
-        `GeoGebra ZIP export completed for version ${version}. Rows written: ${totalWritten}, GeoGebra files: ${geoGebraFileCount}`
+        `GeoGebra ZIP export completed for version ${version}. Rows written: ${totalWritten}, GeoGebra files: ${attachments.count}`
       );
     } catch (error) {
       zipArchive.abort();
@@ -1557,29 +1377,5 @@ export class CodingListStreamService {
     } finally {
       this.fileCacheService.clearCaches();
     }
-  }
-
-  private createUniqueGeoGebraRelativePath(
-    parts: {
-      responseId: number;
-      personLogin?: string;
-      personCode?: string;
-      bookletName?: string;
-      unitKey?: string;
-      variableId?: string;
-    },
-    usedRelativePaths: Set<string>
-  ): string {
-    const baseFileName = buildGeoGebraFileName(parts);
-    let relativePath = `geogebra/${baseFileName}`;
-    let suffix = 2;
-
-    while (usedRelativePaths.has(relativePath)) {
-      relativePath = `geogebra/${baseFileName.replace(/\.ggb$/, `-${suffix}.ggb`)}`;
-      suffix += 1;
-    }
-
-    usedRelativePaths.add(relativePath);
-    return relativePath;
   }
 }

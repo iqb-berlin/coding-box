@@ -293,7 +293,8 @@ describe('Boolean query contracts over HTTP', () => {
   let baseUrl: string;
   const exports = {
     exportDetailed: jest.fn().mockResolvedValue(Buffer.from('detailed-results')),
-    exportResultsByVersionAsCsv: jest.fn(async () => Readable.from(['versioned-results']))
+    exportResultsByVersionAsCsv: jest.fn(async () => Readable.from(['versioned-results'])),
+    exportResultsByVersionAsExcel: jest.fn().mockResolvedValue(Buffer.from('excel-results'))
   };
   const lists = {
     exportCodingListAsCsv: jest.fn(async (_workspace, _token, _url, response, trainingRequired) => {
@@ -374,6 +375,26 @@ describe('Boolean query contracts over HTTP', () => {
     expect(exports.exportResultsByVersionAsCsv).toHaveBeenCalledWith(expect.objectContaining({
       includeReplayUrl: replay, includeResponseValues: responses, includeGeoGebraResponseValues: geogebra
     }));
+  });
+
+  it.each(['', '/excel'])('validates the version before starting a results-by-version%s download', async suffix => {
+    const url = `${baseUrl}/api/admin/workspace/7/coding/results-by-version${suffix}?missingsProfileId=7`;
+    for (const version of ['V2', 'v4', '', 'v1&version=v2']) {
+      const response = await fetch(`${url}&version=${version}`);
+      expect(response.status).toBe(400);
+      expect(response.headers.has('content-disposition')).toBe(false);
+    }
+    expect(exports.exportResultsByVersionAsCsv).not.toHaveBeenCalled();
+    expect(exports.exportResultsByVersionAsExcel).not.toHaveBeenCalled();
+
+    const exportResults = suffix ? exports.exportResultsByVersionAsExcel : exports.exportResultsByVersionAsCsv;
+    for (const version of [undefined, 'v1', 'v2', 'v3']) {
+      const response = await fetch(version ? `${url}&version=${version}` : url);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-disposition')).toContain(`coding-results-${version ?? 'v2'}-`);
+      expect(exportResults).toHaveBeenLastCalledWith(expect.objectContaining({ version: version ?? 'v2' }));
+      await response.arrayBuffer();
+    }
   });
 
   it.each([undefined, true, false])('retains the three-way training filter %s', async trainingRequired => {
