@@ -190,6 +190,24 @@ export class CodingJobReplayService {
     });
   }
 
+  // The replay reads scalar columns only. Keep the same property names without
+  // constructing thousands of entities or fetching unused comments and dates.
+  private readReplayUnits(jobId: number, view: 'start' | 'openStart' | 'session') {
+    const columns: (keyof CodingJobUnit)[] = [
+      'id', 'response_id', 'unit_name', 'unit_alias', 'variable_id', 'variable_anchor',
+      'booklet_name', 'person_login', 'person_code', 'person_group', 'variable_bundle_id'
+    ];
+    if (view === 'session') {
+      // Open-only sessions still need all cases for progress, notes and bundle context.
+      columns.push('code', 'score', 'coding_issue_option', 'is_open', 'notes');
+    }
+
+    return this.codingJobUnitRepository.createQueryBuilder('unit')
+      .select(columns.map(column => `unit.${column} AS ${column}`))
+      .where({ coding_job_id: jobId, ...(view === 'openStart' ? { is_open: true } : {}) })
+      .getRawMany<CodingJobUnit>();
+  }
+
   /** Start needs one URL. Keep the same locale comparison and bundle order as
    * navigation, without sorting the whole job or resolving peers and contexts. */
   async getCodingJobStart(job: CodingJob, onlyOpen: boolean) {
@@ -197,22 +215,7 @@ export class CodingJobReplayService {
       this.codingJobVariableBundleRepository.find({
         where: { coding_job_id: job.id }, order: { id: 'ASC' }
       }),
-      this.codingJobUnitRepository.find({
-        where: { coding_job_id: job.id, ...(onlyOpen ? { is_open: true } : {}) },
-        select: {
-          id: true,
-          response_id: true,
-          unit_name: true,
-          unit_alias: true,
-          variable_id: true,
-          variable_anchor: true,
-          booklet_name: true,
-          person_login: true,
-          person_code: true,
-          person_group: true,
-          variable_bundle_id: true
-        }
-      }),
+      this.readReplayUnits(job.id, onlyOpen ? 'openStart' : 'start'),
       this.workspaceExclusionService.resolveExclusionsForQueries(job.workspace_id)
     ]);
     const visible = units.filter(unit => !isExcludedByResolvedExclusions(
@@ -320,9 +323,7 @@ export class CodingJobReplayService {
         where: { coding_job_id: codingJobId },
         order: { id: 'ASC' }
       }),
-      this.codingJobUnitRepository.find({
-        where: { coding_job_id: codingJobId }
-      }),
+      this.readReplayUnits(codingJobId, 'session'),
       this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId)
     ]);
     const contextLoadedAt = Date.now();
