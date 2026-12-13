@@ -14,6 +14,7 @@ import { from, of, throwError } from 'rxjs';
 import { TestGroupsInfoDto } from '../../../../../../../api-dto/files/test-groups-info.dto';
 import { ImportOptionsDto } from '../../../../../../../api-dto/files/import-options.dto';
 import { TestcenterService } from './testcenter.service';
+import { responseImportCases } from './response-import-test.factory';
 import { PersonService } from './person.service';
 import { WorkspaceFilesService } from '../workspace/workspace-files.service';
 import { Person, Response, Log } from '../shared';
@@ -729,6 +730,27 @@ describe('TestCenterService', () => {
         expect(result.issues).toContainEqual(expect.objectContaining({ level: 'warning', message: expect.stringContaining('audit journal') }));
         expect(httpService.axiosRef.get).toHaveBeenCalledTimes(1);
       });
+    });
+
+    it.each(responseImportCases())('updates all coding caches consistently for $name', async ({ mode, summary, invalidate }) => {
+      const person = {
+        workspace_id: 123, group: 'g1', login: 'p1', code: 'c', booklets: []
+      };
+      httpService.axiosRef.get.mockResolvedValue({ data: [{ groupname: 'g1', loginname: 'p1', code: 'c' }] });
+      personService.createPersonList.mockResolvedValue([person]);
+      personService.assignBookletsToPerson.mockResolvedValue(person);
+      personService.assignUnitsToBookletAndPerson.mockResolvedValue(person);
+      personService.processPersonBooklets.mockResolvedValue(summary);
+      personService.getImportStatistics.mockResolvedValue({ persons: 1, booklets: 1, units: 1 });
+
+      const result = await service.importWorkspaceFiles('123', 'tc', '1', '', 'token', mockImportOptions, 'g1', true, undefined, undefined, mode);
+
+      expect(result.success).toBe(true);
+      expect(personService.processPersonBooklets).toHaveBeenCalledTimes(1);
+      const expected = invalidate ? 1 : 0;
+      expect(codingAnalysisService.invalidateCache).toHaveBeenCalledTimes(expected);
+      expect(workspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledTimes(expected);
+      expect(workspaceTestResultsService.invalidateCodingAvailabilityCache).toHaveBeenCalledTimes(expected);
     });
 
     it('updates freshness and caches for committed batches when a later audit fails', async () => {

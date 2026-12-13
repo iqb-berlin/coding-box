@@ -1,4 +1,3 @@
-import { once } from 'node:events';
 import {
   Inject, BadRequestException, Injectable, Logger, Optional
 } from '@nestjs/common';
@@ -10,6 +9,7 @@ import * as fs from 'fs';
 import archiver from 'archiver';
 import { PassThrough, Writable } from 'stream';
 import { Repository } from 'typeorm';
+import { CsvTransfer } from './csv-transfer';
 import { getErrorMessage, toError } from '../../../utils/error.util';
 
 import {
@@ -378,120 +378,12 @@ export class CodingListStreamService {
     this.fileCacheService.clearCaches();
     const csvStream = fastCsv.format({ headers: true, delimiter: ';' });
 
-    (async () => {
-      try {
-        await checkCancellation?.();
-        const { filterOptions, trainingRequiredMap } =
-          await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
-        await checkCancellation?.();
-        const totalRows = await this.responseFilterService.countResponses(
-          workspace_id,
-          filterOptions
-        );
-        await checkCancellation?.();
-        const batchSize = this.getCodingListExportBatchSize();
-        let lastId = 0;
-        let totalWritten = 0;
-
-        let hasMoreRows = true;
-        while (hasMoreRows) {
-          await checkCancellation?.();
-          const responses = await this.responseFilterService.getResponsesBatch(
-            workspace_id,
-            lastId,
-            batchSize,
-            filterOptions
-          );
-          await checkCancellation?.();
-
-          if (!responses.length) {
-            hasMoreRows = false;
-            continue;
-          }
-
-          const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
-            responses,
-            workspace_id,
-            checkCancellation
-          );
-
-          // Process responses
-          const items: CodingItem[] = [];
-
-          for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
-            if (this.shouldYieldExportRow(responseIndex)) {
-              await checkCancellation?.();
-              await this.yieldToEventLoop();
-            }
-
-            const response = responses[responseIndex];
-            // Apply trainingRequired filter here
-            if (trainingRequired !== undefined && trainingRequiredMap) {
-              const unitKey = response.unit?.name || '';
-              const variableId = response.variableid || '';
-              const isRequired = trainingRequiredMap.get(unitKey.toUpperCase())?.has(variableId) || false;
-              if (isRequired !== trainingRequired) {
-                continue;
-              }
-            }
-
-            const item = await this.itemBuilderService.buildCodingItem(
-              response,
-              authToken,
-              serverUrl!,
-              workspace_id,
-              variableAnchorMaps
-            );
-            if (item) {
-              items.push(item);
-            }
-          }
-
-          // Write items to CSV stream
-          for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-            if (this.shouldYieldExportRow(itemIndex)) {
-              await checkCancellation?.();
-              await this.yieldToEventLoop();
-            }
-
-            const item = items[itemIndex];
-            const ok = csvStream.write(item);
-            totalWritten += 1;
-
-            if (!ok) {
-              await new Promise(resolve => {
-                csvStream.once('drain', resolve);
-              });
-              await checkCancellation?.();
-            }
-          }
-
-          // Force garbage collection hint after each batch
-          if (global.gc) {
-            global.gc();
-          }
-
-          lastId = responses[responses.length - 1].id;
-
-          if (progressCallback && totalRows > 0) {
-            const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
-            await progressCallback(percentage);
-          }
-
-          await this.yieldToEventLoop();
-        }
-
-        await checkCancellation?.();
-        this.logger.log(`CSV stream finished. Rows written: ${totalWritten}`);
-        csvStream.end();
-      } catch (error) {
-        this.logger.error(`Error streaming CSV export: ${getErrorMessage(error)}`);
-        csvStream.emit('error', error);
-      } finally {
-        // Clear caches after export to free memory
-        this.fileCacheService.clearCaches();
-      }
-    })();
+    const transfer = new CsvTransfer(csvStream, checkCancellation);
+    transfer.run(async () => {
+      await this.streamCodingListItems(
+        workspace_id, authToken, serverUrl!, item => transfer.write(item), progressCallback, trainingRequired, transfer.check
+      );
+    }, () => this.fileCacheService.clearCaches());
 
     return csvStream;
   }
@@ -607,7 +499,7 @@ export class CodingListStreamService {
   }
 
   private matchesTrainingRequirement(
-    response: CodingListResponseRow,
+    response: Pick<CodingListResponseRow, 'unitKey' | 'variableId'>,
     trainingRequired: boolean | undefined,
     trainingRequiredMap: Map<string, Set<string>> | null
   ): boolean {
@@ -756,95 +648,93 @@ export class CodingListStreamService {
     checkCancellation?: () => Promise<void>
   ) {
     try {
-      await checkCancellation?.();
-      const { filterOptions, trainingRequiredMap } =
-        await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
-      await checkCancellation?.();
-      const totalRows = await this.responseFilterService.countResponses(
-        workspace_id,
-        filterOptions
+      await this.streamCodingListItems(
+        workspace_id, authToken, serverUrl, dataListener, progressCallback, trainingRequired, checkCancellation
       );
-      await checkCancellation?.();
-      const batchSize = this.getCodingListExportBatchSize();
-      let lastId = 0;
-      let totalWritten = 0;
-
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const responses = await this.responseFilterService.getResponsesBatch(
-          workspace_id,
-          lastId,
-          batchSize,
-          filterOptions
-        );
-        await checkCancellation?.();
-
-        if (!responses.length) {
-          hasMoreRows = false;
-          continue;
-        }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
-          responses,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
-          if (this.shouldYieldExportRow(responseIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const response = responses[responseIndex];
-          // Apply trainingRequired filter here
-          if (trainingRequired !== undefined && trainingRequiredMap) {
-            const unitKey = response.unit?.name || '';
-            const variableId = response.variableid || '';
-            const isRequired = trainingRequiredMap.get(unitKey.toUpperCase())?.has(variableId) || false;
-            if (isRequired !== trainingRequired) {
-              continue;
-            }
-          }
-
-          const item = await this.itemBuilderService.buildCodingItem(
-            response,
-            authToken,
-            serverUrl,
-            workspace_id,
-            variableAnchorMaps
-          );
-          if (item) {
-            dataListener(item);
-            totalWritten += 1;
-          }
-        }
-
-        // Force garbage collection hint after each batch
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = responses[responses.length - 1].id;
-
-        if (progressCallback && totalRows > 0) {
-          const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
-          await progressCallback(percentage);
-        }
-
-        await this.yieldToEventLoop();
-      }
-
-      await checkCancellation?.();
-      // Signal end of stream
       onEnd();
-
-      this.fileCacheService.clearCaches();
     } catch (error) {
       this.logger.error(`Error during JSON stream export: ${getErrorMessage(error)}`);
       onError(toError(error));
+    } finally {
+      this.fileCacheService.clearCaches();
     }
+  }
+
+  private async streamCodingListItems(
+    workspace_id: number,
+    authToken: string,
+    serverUrl: string,
+    consume: (item: CodingItem) => void | Promise<void>,
+    progressCallback?: (percentage: number) => Promise<void>,
+    trainingRequired?: boolean,
+    checkCancellation?: () => Promise<void>
+  ): Promise<void> {
+    await checkCancellation?.();
+    const { filterOptions, trainingRequiredMap } =
+      await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
+    await checkCancellation?.();
+    const totalRows = await this.responseFilterService.countResponses(
+      workspace_id,
+      filterOptions
+    );
+    await checkCancellation?.();
+    const batchSize = this.getCodingListExportBatchSize();
+    let lastId = 0;
+    let totalWritten = 0;
+
+    for (;;) {
+      await checkCancellation?.();
+      const responses = await this.responseFilterService.getResponsesBatch(
+        workspace_id,
+        lastId,
+        batchSize,
+        filterOptions
+      );
+      await checkCancellation?.();
+
+      if (!responses.length) break;
+
+      const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
+        responses,
+        workspace_id,
+        checkCancellation
+      );
+
+      for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
+        if (this.shouldYieldExportRow(responseIndex)) {
+          await checkCancellation?.();
+          await this.yieldToEventLoop();
+        }
+
+        const response = responses[responseIndex];
+        if (!this.matchesTrainingRequirement({
+          unitKey: response.unit?.name || '', variableId: response.variableid
+        }, trainingRequired, trainingRequiredMap)) continue;
+
+        const item = await this.itemBuilderService.buildCodingItem(
+          response,
+          authToken,
+          serverUrl,
+          workspace_id,
+          variableAnchorMaps
+        );
+        if (item) {
+          await consume(item);
+          totalWritten += 1;
+        }
+      }
+
+      lastId = responses[responses.length - 1].id;
+
+      if (progressCallback && totalRows > 0) {
+        const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
+        await progressCallback(percentage);
+      }
+
+      await this.yieldToEventLoop();
+    }
+
+    await checkCancellation?.();
   }
 
   /**
@@ -877,90 +767,68 @@ export class CodingListStreamService {
       alwaysWriteHeaders: true
     });
 
-    const transfer = new AbortController();
-    csvStream.once('close', () => transfer.abort());
-    const checkTransfer = async () => {
-      await checkCancellation?.();
-      transfer.signal.throwIfAborted();
-    };
+    const transfer = new CsvTransfer(csvStream, checkCancellation);
+    transfer.run(async () => {
+      await transfer.check();
+      const batchSize = this.getVersionedExportBatchSize();
+      const variableAnchorMaps = await this.replayAnchorService?.getWorkspaceVariableAnchorMaps(workspace_id) ?? new Map();
+      let totalWritten = 0;
+      const versionExportOptions = this.getVersionedResponseFilterOptions(version);
+      const { totalRows, progressState } = await this.startVersionedExportProgress({
+        workspaceId: workspace_id,
+        version,
+        checkCancellation: transfer.check,
+        progressCallback
+      });
+      const reportProgress = (endOfBatch = false) => this.reportRowBasedProgress(
+        progressCallback, totalWritten, totalRows, progressState, endOfBatch
+      );
+      for await (const { rows, resolvePage } of this.responseFilterService.readVersionedResponseBatches(
+        workspace_id, batchSize, versionExportOptions, includeResponseValues
+      )) {
+        await transfer.check();
 
-    (async () => {
-      try {
-        await checkTransfer();
-        const batchSize = this.getVersionedExportBatchSize();
-        const variableAnchorMaps = await this.replayAnchorService?.getWorkspaceVariableAnchorMaps(workspace_id) ?? new Map();
-        let totalWritten = 0;
-        const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-        const { totalRows, progressState } = await this.startVersionedExportProgress({
-          workspaceId: workspace_id,
-          version,
-          checkCancellation: checkTransfer,
-          progressCallback
-        });
-        const reportProgress = (endOfBatch = false) => this.reportRowBasedProgress(
-          progressCallback, totalWritten, totalRows, progressState, endOfBatch
-        );
-        for await (const { rows, resolvePage } of this.responseFilterService.readVersionedResponseBatches(
-          workspace_id, batchSize, versionExportOptions, includeResponseValues
-        )) {
-          await checkTransfer();
-
-          for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-            if (this.shouldYieldExportRow(rowIndex)) {
-              await checkTransfer();
-              await this.yieldToEventLoop();
-            }
-
-            const row = rows[rowIndex];
-            const item = await this.itemBuilderService.buildCodingItemWithVersionRow(row, {
-              workspaceId: workspace_id,
-              version,
-              authToken,
-              serverUrl,
-              includeReplayUrls,
-              includeResponseValues,
-              includeGeoGebraResponseValues,
-              variableAnchorMaps,
-              exportProfile,
-              snapshotPage: await resolvePage(row.unitKey, row.variableId)
-            });
-
-            if (item === null) continue;
-            transfer.signal.throwIfAborted();
-            if (!csvStream.write(item)) {
-              await once(csvStream, 'drain', { signal: transfer.signal });
-              await checkTransfer();
-            }
-            totalWritten += 1;
-            await reportProgress();
+        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+          if (this.shouldYieldExportRow(rowIndex)) {
+            await transfer.check();
+            await this.yieldToEventLoop();
           }
 
-          await reportProgress(true);
-          await this.yieldToEventLoop();
-          await checkTransfer();
+          const row = rows[rowIndex];
+          const item = await this.itemBuilderService.buildCodingItemWithVersionRow(row, {
+            workspaceId: workspace_id,
+            version,
+            authToken,
+            serverUrl,
+            includeReplayUrls,
+            includeResponseValues,
+            includeGeoGebraResponseValues,
+            variableAnchorMaps,
+            exportProfile,
+            snapshotPage: await resolvePage(row.unitKey, row.variableId)
+          });
+
+          if (item === null) continue;
+          await transfer.write(item);
+          totalWritten += 1;
+          await reportProgress();
         }
 
-        await checkTransfer();
-        await progressCallback?.(100, {
-          phase: 'finalizing',
-          processedRows: totalWritten,
-          totalRows
-        });
-        this.logger.log(
-          `CSV stream finished for version ${version}. Rows written: ${totalWritten}`
-        );
-        csvStream.end();
-      } catch (error) {
-        if (csvStream.destroyed) return;
-        this.logger.error(
-          `Error streaming CSV export for version ${version}: ${getErrorMessage(error)}`
-        );
-        csvStream.destroy(toError(error));
-      } finally {
-        // Clear caches after export to free memory
-        this.fileCacheService.clearCaches();
+        await reportProgress(true);
+        await this.yieldToEventLoop();
+        await transfer.check();
       }
-    })();
+
+      await transfer.check();
+      await progressCallback?.(100, {
+        phase: 'finalizing',
+        processedRows: totalWritten,
+        totalRows
+      });
+      this.logger.log(
+        `CSV stream finished for version ${version}. Rows written: ${totalWritten}`
+      );
+    }, () => this.fileCacheService.clearCaches());
 
     return csvStream;
   }

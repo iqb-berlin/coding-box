@@ -4,7 +4,7 @@ import {
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { DataSource, EntityManager } from 'typeorm';
 import { randomUUID } from 'crypto';
-import { createReadStream, createWriteStream, promises as fs } from 'fs';
+import { createReadStream, promises as fs } from 'fs';
 import * as path from 'path';
 import { pipeline } from 'stream/promises';
 import { CacheService } from '../../cache/cache.service';
@@ -77,7 +77,13 @@ export class ResultUploadStagingService {
     const legacyFile = path.join(session.tempDir, 'merged.csv');
     const legacyDirectory = session.tempDir !== path.join(RESULT_UPLOAD_ROOT, session.uploadId);
     const hasLegacyFile = legacyDirectory && await this.fileSize(legacyFile) === session.fileSize;
-    await pipeline(hasLegacyFile ? createReadStream(legacyFile) : readParts(), createWriteStream(candidate, { flags: 'wx' }));
+    // Open before reading. An early read error must not race a pending file creation during cleanup.
+    const file = await fs.open(candidate, 'wx');
+    try {
+      await pipeline(hasLegacyFile ? createReadStream(legacyFile) : readParts(), file.createWriteStream());
+    } finally {
+      await file.close();
+    }
     if ((await fs.stat(candidate)).size !== session.fileSize) throw new BadRequestException('Incomplete upload');
   }
 

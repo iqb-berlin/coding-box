@@ -435,24 +435,9 @@
     },
     "apps/backend/src/app/database/services/coding/coding-list-stream.service.ts": {
       "file": {
-        "max-lines": 1188
+        "max-lines": 1082
       },
-      "functions": {
-        "class CodingListStreamService#1/method getCodingListCsvStream#1": {
-          "max-lines-per-function": 109
-        },
-        "class CodingListStreamService#1/method getCodingListCsvStream#1/anonymous:dbcef9d16a51eac2#1": {
-          "complexity": 30,
-          "max-depth": 5
-        },
-        "class CodingListStreamService#1/method getCodingResultsByVersionCsvStream#1": {
-          "max-lines-per-function": 105
-        },
-        "class CodingListStreamService#1/method processJsonExport#1": {
-          "complexity": 25,
-          "max-depth": 5
-        }
-      }
+      "functions": {}
     },
     "apps/backend/src/app/database/services/coding/coding-progress.service.ts": {
       "file": {
@@ -497,14 +482,11 @@
     },
     "apps/backend/src/app/database/services/coding/coding-validation.service.ts": {
       "file": {
-        "max-lines": 1766
+        "max-lines": 1516
       },
       "functions": {
         "class CodingValidationService#1/method computeVariableCaseInfo#1": {
           "max-lines-per-function": 126
-        },
-        "class CodingValidationService#1/method fetchManualCodingScopeFromDb#1": {
-          "max-lines-per-function": 251
         },
         "class CodingValidationService#1/method getCodingIncompleteVariables#1": {
           "complexity": 26,
@@ -638,7 +620,7 @@
     },
     "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
       "file": {
-        "max-lines": 1058
+        "max-lines": 1020
       },
       "functions": {
         "class PersonPersistenceService#1/method processBookletWithTransaction#1": {
@@ -753,14 +735,11 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 1040
+        "max-lines": 900
       },
       "functions": {
         "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
           "max-lines-per-function": 118
-        },
-        "class TestResultsQueryService#1/method findPersonTestResults#1": {
-          "max-lines-per-function": 216
         },
         "class TestResultsQueryService#1/method findUnitsByName#1": {
           "max-lines-per-function": 127
@@ -795,7 +774,7 @@
     },
     "apps/backend/src/app/database/services/test-results/testcenter.service.ts": {
       "file": {
-        "max-lines": 1419
+        "max-lines": 1363
       },
       "functions": {
         "class TestcenterService#1/method executeWorkspaceImport#1": {
@@ -813,7 +792,7 @@
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
-        "max-lines": 937
+        "max-lines": 870
       },
       "functions": {}
     },
@@ -897,11 +876,11 @@
     },
     "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
       "file": {
-        "max-lines": 1060
+        "max-lines": 985
       },
       "functions": {
         "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
-          "max-lines-per-function": 193
+          "max-lines-per-function": 190
         },
         "class VariableAnalysisProcessor#1/method recalculateMultipleVariableFrequencies#1": {
           "max-lines-per-function": 113
@@ -1002,12 +981,6 @@
           "complexity": 21
         }
       }
-    },
-    "apps/frontend/src/app/coding/components/coding-management-manual/coding-management-manual.component.ts": {
-      "file": {
-        "max-lines": 956
-      },
-      "functions": {}
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {

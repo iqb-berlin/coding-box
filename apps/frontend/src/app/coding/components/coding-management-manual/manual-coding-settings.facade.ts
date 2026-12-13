@@ -11,9 +11,12 @@ import {
   combineLatest,
   concatMap,
   debounceTime,
+  distinctUntilChanged,
   finalize,
   map,
   of,
+  startWith,
+  switchMap,
   tap
 } from 'rxjs';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -62,7 +65,6 @@ export class ManualCodingSettingsFacade {
   readonly autoRefreshSetting = this.autoRefreshState.asReadonly();
   private readonly snackBar = inject(MatSnackBar);
   private readonly translateService = inject(TranslateService);
-  private readonly initialSettingsLoadedSubject = new Subject<void>();
   private readonly settledSubject = new Subject<void>();
 
   private readonly thresholdSavedSubject = new Subject<void>();
@@ -87,7 +89,6 @@ export class ManualCodingSettingsFacade {
 
   private readonly duplicateAggregationThresholdState = signal(2);
 
-  readonly initialSettingsLoaded$ = this.initialSettingsLoadedSubject.asObservable();
   readonly settled$ = this.settledSubject.asObservable();
   readonly thresholdSaved$ = this.thresholdSavedSubject.asObservable();
   readonly thresholdSaving$ = this.thresholdSavingSubject.asObservable();
@@ -163,7 +164,6 @@ export class ManualCodingSettingsFacade {
       this.thresholdChanges.complete();
       this.thresholdSavedSubject.complete();
       this.thresholdSavingSubject.complete();
-      this.initialSettingsLoadedSubject.complete();
       this.settledSubject.complete();
     });
   }
@@ -189,18 +189,26 @@ export class ManualCodingSettingsFacade {
     this.thresholdSavingSubject.next(saving);
   }
 
-  loadAutoRefreshSetting(workspaceId: number, workspaceChanged: boolean): Observable<boolean> {
-    if (!workspaceId) {
-      this.autoRefreshState.set(true);
-      return EMPTY;
-    }
-    this.autoRefreshState.set(null);
-    const refresh$ = this.workspaceSettings.getAutoRefreshManualCodingJobs(workspaceId).pipe(catchError(() => of(true)));
-    // On first entry loadInitialSettings already owns the aggregation request.
-    const ready$ = workspaceChanged ?
-      combineLatest([refresh$, this.readAggregationSettings(workspaceId)]).pipe(map(([enabled]) => enabled)) :
-      refresh$;
-    return ready$.pipe(tap(enabled => this.autoRefreshState.set(enabled)));
+  /** A tab can load once both settings belong to the same workspace. */
+  watchWorkspaceSettings(): Observable<{ enabled: boolean; initial: boolean }> {
+    return this.appService.selectedWorkspaceId$.pipe(
+      startWith(this.appService.selectedWorkspaceId),
+      distinctUntilChanged(),
+      switchMap((workspaceId, index) => {
+        const initial = index === 0;
+        if (initial) this.loadEmptyResponseValue(workspaceId);
+        if (!workspaceId) {
+          this.autoRefreshState.set(true);
+          return of({ enabled: false, initial });
+        }
+        this.autoRefreshState.set(null);
+        const refresh = this.workspaceSettings.getAutoRefreshManualCodingJobs(workspaceId).pipe(catchError(() => of(true)));
+        return combineLatest([refresh, this.readAggregationSettings(workspaceId)]).pipe(
+          tap(([enabled]) => this.autoRefreshState.set(enabled)),
+          map(([enabled]) => ({ enabled, initial }))
+        );
+      })
+    );
   }
 
   private loadEmptyResponseValue(workspaceId: number): void {
@@ -212,18 +220,6 @@ export class ManualCodingSettingsFacade {
       takeUntilWorkspaceChanged(this.appService, workspaceId),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(missing => this.missingState.set(missing));
-  }
-
-  loadInitialSettings(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    this.loadEmptyResponseValue(workspaceId);
-    if (!workspaceId) {
-      this.initialSettingsLoadedSubject.next();
-      return;
-    }
-    this.readAggregationSettings(workspaceId).pipe(
-      takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntilDestroyed(this.destroyRef)
-    ).subscribe(() => this.initialSettingsLoadedSubject.next());
   }
 
   private readAggregationSettings(workspaceId: number): Observable<void> {

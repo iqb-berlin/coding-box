@@ -1749,6 +1749,50 @@ describe('WorkspaceTestResultsService', () => {
   });
 
   describe('findPersonTestResults', () => {
+    it('matches booklet search for global and booklet-specific exclusions without losing aliases or response IDs', async () => {
+      jest.mocked(workspaceExclusionService.resolveExclusionsForQueries).mockResolvedValue({
+        ignoredBooklets: [],
+        globalIgnoredUnits: [' global.XML '],
+        testletIgnoredUnits: [{ bookletId: ' a ', unitId: 'LOCAL.xml' }]
+      });
+      const response = {
+        id: 11, unitid: 3, variableid: 'v', status: 3, value: 'answer'
+      };
+      const units = [
+        { id: 1, name: 'Global', bookletid: 10 },
+        { id: 2, name: ' Local ', bookletid: 10 },
+        {
+          id: 3, name: 'Local.XML', bookletid: 20, alias: 'A', responses: [response, response]
+        },
+        { id: 4, name: ' Global.xml ', bookletid: 20 }
+      ];
+      const person = {
+        id: 7, login: 'user', group: 'group', code: 'code'
+      };
+      const booklets = [
+        {
+          id: 10, bookletinfo: { name: 'A' }, person, units: units.slice(0, 2)
+        },
+        {
+          id: 20, bookletinfo: { name: 'B' }, person, units: units.slice(2)
+        }
+      ];
+      const bookletQuery = mockQueryBuilder();
+      bookletQuery.getMany.mockResolvedValue(booklets);
+      bookletQuery.getCount.mockResolvedValue(2);
+      (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(bookletQuery);
+      const unitQuery = mockQueryBuilder();
+      unitQuery.getMany.mockResolvedValue(units);
+      (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQuery);
+      jest.mocked(unitTagService.findAllByUnitIds).mockResolvedValue([]);
+
+      const results = await service.findPersonTestResults(7, 1);
+      const search = await service.findBookletsByName(1, 'a');
+      expect(results.map(b => b.units.map(u => u.id))).toEqual([[], [3]]);
+      expect(search.data.map(b => b.units.map(u => u.unitId))).toEqual([[], [3]]);
+      expect(results[1].units[0]).toMatchObject({ alias: 'A', results: [{ id: 11, value: 'answer' }] });
+    });
+
     it('should aggregate test results correctly', async () => {
       const personId = 123;
       const workspaceId = 1;
@@ -1790,6 +1834,9 @@ describe('WorkspaceTestResultsService', () => {
       bookletLogQb.getMany.mockResolvedValue([
         {
           id: 50, bookletid: 10, ts: 1000, parameter: 'p', key: 'k'
+        },
+        {
+          id: 51, bookletid: 10, ts: null, parameter: null, key: 'missing-time'
         }
       ]);
 
@@ -1802,8 +1849,10 @@ describe('WorkspaceTestResultsService', () => {
       expect(result).toHaveLength(1);
       expect(result[0].name).toBe('Booklet 1');
 
-      expect(result[0].logs).toHaveLength(1);
-      expect(result[0].logs[0].key).toBe('k');
+      expect(result[0].logs).toMatchObject([
+        { key: 'k', ts: '1000', parameter: 'p' },
+        { key: 'missing-time', ts: '', parameter: '' }
+      ]);
 
       expect(result[0].units).toHaveLength(1);
       expect(result[0].units[0].name).toBe('Unit 1');

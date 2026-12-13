@@ -21,7 +21,6 @@ export class ManualCodingViewState {
   readonly showVariableBundlesInfo = signal(false);
   readonly showCoderTrainingsInfo = signal(false);
   readonly showCodingJobsInfo = signal(false);
-  readonly showCoderTraining = signal(false);
   readonly showEmptyResponsesDetails = signal(false);
   readonly showDuplicateValuesDetails = signal(false);
   readonly showProgressInfo = signal(false);

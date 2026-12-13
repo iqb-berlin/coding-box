@@ -54,11 +54,14 @@ describe('chunked result upload completion', () => {
     expect(uploads.uploadTestResults).toHaveBeenCalledTimes(2);
   });
 
-  it('does not publish a partial file and can assemble again after a failed read', async () => {
-    await fs.unlink(path.join(directory, 'chunk_000001'));
+  it.each([0, 1])('cleans up a missing chunk %i and accepts a retry', async index => {
+    const parts = ['chunk_000000', 'chunk_000001'];
+    const missing = path.join(directory, parts[index]);
+    await fs.unlink(missing);
     await expect(controller.completeChunkedUpload(7, uploadId)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await fs.readdir(directory)).toEqual(['chunk_000000']);
-    await fs.writeFile(path.join(directory, 'chunk_000001'), 'def');
+    expect(await fs.readdir(directory)).toEqual([parts[1 - index]]);
+    expect(uploads.uploadTestResults).not.toHaveBeenCalled();
+    await fs.writeFile(missing, index === 0 ? 'abc' : 'def');
     await controller.completeChunkedUpload(7, uploadId);
     expect(await fs.readFile(path.join(directory, 'merged.csv'), 'utf8')).toBe('abcdef');
   });

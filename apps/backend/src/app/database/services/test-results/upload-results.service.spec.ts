@@ -6,6 +6,7 @@ import * as path from 'path';
 import * as os from 'os';
 import { DataSource, Repository } from 'typeorm';
 import { UploadResultsService } from './upload-results.service';
+import { responseImportCases } from './response-import-test.factory';
 import { PersonService } from './person.service';
 import { PersonQueryService } from './person-query.service';
 import { PersonPersistenceService } from './person-persistence.service';
@@ -153,16 +154,6 @@ describe('UploadResultsService', () => {
       details: expect.objectContaining({ source: 'upload', savedResponses: 0, savedLogs: 0 })
     }));
     expect(JSON.stringify(jest.mocked(JournalService.recordEventInTransaction).mock.calls)).not.toContain('private-person.csv');
-  });
-
-  it('treats saved responses as response import mutations', () => {
-    const responseImportMutatedTestResults = (
-      service as unknown as {
-        responseImportMutatedTestResults(summary: { savedResponseCount?: number }): boolean;
-      }
-    ).responseImportMutatedTestResults.bind(service);
-
-    expect(responseImportMutatedTestResults({ savedResponseCount: 1 })).toBe(true);
   });
 
   describe('uploadTestResults', () => {
@@ -1419,6 +1410,40 @@ test-group;test-user;code;booklet1;unit1;[];""`;
         (workspaceTestResultsService.invalidateCodingStatisticsCache as jest.Mock)
           .mock.invocationCallOrder[0]
       ).toBeLessThan(statisticsRepository.query.mock.invocationCallOrder[0]);
+    });
+
+    it.each(responseImportCases())('updates all coding caches consistently for $name', async ({ mode, summary, invalidate }) => {
+      const content = 'groupname;loginname;code;bookletname;unitname;responses;laststate\ng1;p1;c;b;u;[];""';
+      const filePath = path.join(fixtureDirectory, 'responses.csv');
+      fs.writeFileSync(filePath, content, { flag: 'wx', mode: 0o600 });
+      const person = {
+        workspace_id: 1, group: 'g1', login: 'p1', code: 'c', booklets: []
+      };
+      jest.mocked(personService.createPersonList).mockResolvedValue([person]);
+      jest.mocked(personService.assignBookletsToPerson).mockResolvedValue(person);
+      jest.mocked(personService.assignUnitsToBookletAndPerson).mockResolvedValue(person);
+      jest.mocked(personService.processPersonBooklets).mockResolvedValue(summary);
+      const file = {
+        path: filePath,
+        originalname: 'responses.csv',
+        size: content.length,
+        mimetype: 'text/csv',
+        fieldname: 'file',
+        encoding: 'utf-8',
+        buffer: Buffer.from(content)
+      };
+      await service.processUpload(createMock<Job<TestResultsUploadJobData>>({
+        id: '1',
+        data: {
+          workspaceId: 1, file, resultType: 'responses', overwriteMode: mode, scope: 'person'
+        }
+      }));
+
+      expect(personService.processPersonBooklets).toHaveBeenCalledTimes(1);
+      const expected = invalidate ? 1 : 0;
+      expect(codingAnalysisService.invalidateCache).toHaveBeenCalledTimes(expected);
+      expect(workspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledTimes(expected);
+      expect(workspaceTestResultsService.invalidateCodingAvailabilityCache).toHaveBeenCalledTimes(expected);
     });
 
     it('should report response skip mode counts without treating skipped units as mutations', async () => {
