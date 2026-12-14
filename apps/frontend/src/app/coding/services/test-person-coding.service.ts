@@ -12,6 +12,7 @@ import {
   of,
   throwError
 } from 'rxjs';
+import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../api-dto/coding/coding-coverage.dto';
 import { readCodingPreview } from './coding-import-stream';
 import type { AutocodingSelection } from '../../../../../../api-dto/request-contracts';
 import { injectUiTranslator } from '../../shared/utils/ui-translator';
@@ -140,25 +141,7 @@ export interface WorkspaceGroupCodingStats {
   responsesToCode: number;
 }
 
-export interface CaseCoverageOverview {
-  totalCasesToCode: number;
-  effectiveTotalCasesToCode: number;
-  casesInJobs: number;
-  effectiveCasesInJobs: number;
-  doubleCodedCases: number;
-  singleCodedCases: number;
-  unassignedCases: number;
-  effectiveUnassignedCases: number;
-  coveragePercentage: number;
-  rawCoveragePercentage: number;
-  aggregationActive: boolean;
-  aggregationThreshold: number | null;
-  aggregatedDuplicateCases: number;
-  statusTotalCasesToCode?: number;
-  responseAnalysisRawCases?: number;
-  coveredSourceVariableCount?: number;
-  coveredSourceResponseCount?: number;
-}
+export type { CaseCoverageOverview } from './manual-coding-planning-snapshot.model';
 
 export interface CodingProgressOverview {
   totalCasesToCode: number;
@@ -909,132 +892,19 @@ export class TestPersonCodingService {
       .pipe(catchError(() => of([])));
   }
 
-  getVariableCoverageOverview(workspaceId: number): Observable<{
-    totalVariables: number;
-    coveredVariables: number;
-    coveredByDraft: number;
-    coveredByPendingReview: number;
-    coveredByApproved: number;
-    conflictedVariables: number;
-    missingVariables: number;
-    partiallyAbgedeckteVariablen?: number;
-    fullyAbgedeckteVariablen?: number;
-    coveragePercentage: number;
-    variableCaseCounts: {
-      unitName: string;
-      variableId: string;
-      caseCount: number;
-    }[];
-    coverageByStatus: {
-      draft: string[];
-      pending_review: string[];
-      approved: string[];
-      conflicted: Array<{
-        variableKey: string;
-        conflictingDefinitions: Array<{
-          id: number;
-          name?: string;
-          status: string;
-        }>;
-      }>;
-    };
-    statusTotalVariables?: number;
-    coveredSourceVariableCount?: number;
-    coveredSourceResponseCount?: number;
-  }> {
-    return this.http
-      .get<{
-      totalVariables: number;
-      coveredVariables: number;
-      coveredByDraft: number;
-      coveredByPendingReview: number;
-      coveredByApproved: number;
-      conflictedVariables: number;
-      missingVariables: number;
-      partiallyAbgedeckteVariablen?: number;
-      fullyAbgedeckteVariablen?: number;
-      coveragePercentage: number;
-      variableCaseCounts: {
-        unitName: string;
-        variableId: string;
-        caseCount: number;
-      }[];
-      coverageByStatus: {
-        draft: string[];
-        pending_review: string[];
-        approved: string[];
-        conflicted: Array<{
-          variableKey: string;
-          conflictingDefinitions: Array<{
-            id: number;
-            name?: string;
-            status: string;
-          }>;
-        }>;
-      };
-      statusTotalVariables?: number;
-      coveredSourceVariableCount?: number;
-      coveredSourceResponseCount?: number;
-    }>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/variable-coverage-overview`,
-        { headers: this.authHeader }
-      )
-      .pipe(
-        catchError(() => of({
-          totalVariables: 0,
-          coveredVariables: 0,
-          coveredByDraft: 0,
-          coveredByPendingReview: 0,
-          coveredByApproved: 0,
-          conflictedVariables: 0,
-          missingVariables: 0,
-          partiallyAbgedeckteVariablen: 0,
-          fullyAbgedeckteVariablen: 0,
-          coveragePercentage: 0,
-          variableCaseCounts: [],
-          coverageByStatus: {
-            draft: [],
-            pending_review: [],
-            approved: [],
-            conflicted: []
-          },
-          statusTotalVariables: 0,
-          coveredSourceVariableCount: 0,
-          coveredSourceResponseCount: 0
-        })
-        )
-      );
+  // A failed read must reach the planning facade. Only a successful response can represent zero cases.
+  getVariableCoverageOverview(workspaceId: number): Observable<VariableCoverageOverviewDto> {
+    return this.http.get<VariableCoverageOverviewDto>(
+      `${this.serverUrl}admin/workspace/${workspaceId}/coding/variable-coverage-overview`,
+      { headers: this.authHeader }
+    );
   }
 
-  getCaseCoverageOverview(
-    workspaceId: number
-  ): Observable<CaseCoverageOverview> {
-    return this.http
-      .get<CaseCoverageOverview>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/case-coverage-overview`,
-        { headers: this.authHeader }
-      )
-      .pipe(
-        catchError(() => of({
-          totalCasesToCode: 0,
-          effectiveTotalCasesToCode: 0,
-          casesInJobs: 0,
-          effectiveCasesInJobs: 0,
-          doubleCodedCases: 0,
-          singleCodedCases: 0,
-          unassignedCases: 0,
-          effectiveUnassignedCases: 0,
-          coveragePercentage: 0,
-          rawCoveragePercentage: 0,
-          aggregationActive: false,
-          aggregationThreshold: null,
-          aggregatedDuplicateCases: 0,
-          statusTotalCasesToCode: 0,
-          coveredSourceVariableCount: 0,
-          coveredSourceResponseCount: 0
-        })
-        )
-      );
+  getCaseCoverageOverview(workspaceId: number): Observable<CaseCoverageOverviewDto> {
+    return this.http.get<CaseCoverageOverviewDto>(
+      `${this.serverUrl}admin/workspace/${workspaceId}/coding/case-coverage-overview`,
+      { headers: this.authHeader }
+    );
   }
 
   setResponseAnalysisGuardRunning(

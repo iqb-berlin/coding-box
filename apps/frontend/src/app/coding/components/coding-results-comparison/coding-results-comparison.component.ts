@@ -20,7 +20,7 @@ import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { FormsModule, FormControl } from '@angular/forms';
+import { FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { SelectionModel } from '@angular/cdk/collections';
 
@@ -28,6 +28,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import {
   debounceTime, distinctUntilChanged, filter as filterWorkspace, Subject, take, takeUntil
 } from 'rxjs';
+import { TrainingComparisonCoders } from './training-comparison-coders';
 import { ComparisonWarning, trainingComparisonWarnings } from './training-comparison-warnings';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { variableKey } from '../../utils/variable-key.util';
@@ -197,8 +198,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
   private discussionContextId = 0;
   private tableFilterChanges$ = new Subject<string>();
   private coderTrainingsRequestId = 0;
-  private hasInitializedBetweenCoderSelection = false;
-  private hasInitializedWithinCoderSelection = false;
   private unregisterRecoveryProvider: (() => void) | null = null;
   private readonly discussionRecovery = inject(TrainingDiscussionRecovery);
   private readonly discussionEditor = inject(TrainingDiscussionEditorFacade);
@@ -270,14 +269,9 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
 
   selectedTrainingForWithin: number | null = null;
 
-  availableCoders: Array<{ jobId: number; coderName: string }> = [];
-  codersFormControl = new FormControl<number[]>([]);
-  selectedCoderIds = new SelectionModel<number>(true, []);
-
-  // For Between Trainings Mode
-  availableCodersFromTrainings: Array<{ trainingId: number; trainingLabel: string; coderId: number; coderName: string }> = [];
-  codersFromTrainingsFormControl = new FormControl<string[]>([]); // Storing composite keys like "trainingId_coderId"
-  selectedCodersFromTrainings = new Set<string>();
+  readonly coderSelection = new TrainingComparisonCoders();
+  readonly codersFormControl = this.coderSelection.within;
+  readonly codersFromTrainingsFormControl = this.coderSelection.between;
 
   private readonly withinCoderSelection = toSignal(this.codersFormControl.valueChanges, { initialValue: this.codersFormControl.value });
   private readonly betweenCoderSelection = toSignal(this.codersFromTrainingsFormControl.valueChanges, { initialValue: this.codersFromTrainingsFormControl.value });
@@ -659,8 +653,8 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
 
   protected hasNoSelectedCodersState(): boolean {
     const hasAvailableCoders = this.comparisonMode === 'between-trainings' ?
-      this.availableCodersFromTrainings.length > 0 :
-      this.availableCoders.length > 0;
+      this.coderSelection.betweenOptions.length > 0 :
+      this.coderSelection.withinOptions.length > 0;
     return hasAvailableCoders && this.getSelectedComparisonSourceCount() === 0;
   }
 
@@ -1079,91 +1073,39 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
     this.selectedTrainings.clear();
     this.trainingFilter.set('');
     this.selectedTrainingForWithin = null;
-    this.comparisonData = [];
-    this.withinTrainingData = [];
-    this.availableCoders = [];
-    this.availableCodersFromTrainings = [];
-    this.codersFormControl.setValue([]);
-    this.codersFromTrainingsFormControl.setValue([]);
-    this.hasInitializedBetweenCoderSelection = false;
-    this.hasInitializedWithinCoderSelection = false;
-    this.selectedCodersFromTrainings.clear();
-    this.selectedCoderIds.clear();
-    this.dataSource.data = [];
+    this.coderSelection.reset();
     this.resetTableFilters();
     this.updateDisplayedColumns();
   }
 
   protected onTrainingSelectionChange(): void {
-    this.invalidateDiscussionContext();
-    this.reliability.reset();
-    this.hasInitializedBetweenCoderSelection = false;
-    this.codersFromTrainingsFormControl.setValue([]);
-    this.selectedCodersFromTrainings.clear();
-    if (this.comparisonMode === 'between-trainings' && this.selectedTrainings.selected.length >= 2) {
-      this.clearComparisonRows();
-      this.reloadComparisonFirstPage();
-    } else {
-      this.cancelComparisonRequest();
-      this.hasInitializedBetweenCoderSelection = false;
-      this.clearComparisonRows();
-      this.availableCodersFromTrainings = [];
-      this.updateDisplayedColumns();
-    }
+    this.changeComparisonSource();
   }
 
   protected onTrainingForWithinChange(): void {
+    this.changeComparisonSource();
+  }
+
+  private changeComparisonSource(): void {
     this.invalidateDiscussionContext();
     this.reliability.reset();
-    this.hasInitializedWithinCoderSelection = false;
-    if (this.comparisonMode === 'within-training' && this.selectedTrainingForWithin) {
-      this.availableCoders = [];
-      this.codersFormControl.setValue([]);
-      this.selectedCoderIds.clear();
-      this.updateDisplayedColumns();
-      this.clearComparisonRows();
-      this.reloadComparisonFirstPage();
-    } else {
-      this.cancelComparisonRequest();
-      this.clearComparisonRows();
-      this.availableCoders = [];
-      this.codersFormControl.setValue([]);
-      this.selectedCoderIds.clear();
-      this.updateDisplayedColumns();
-    }
+    this.coderSelection.reset();
+    this.clearComparisonRows();
+    this.updateDisplayedColumns();
+    if (this.canLoadCurrentComparison()) this.reloadComparisonFirstPage();
+    else this.cancelComparisonRequest();
   }
 
   private updateDisplayedColumns(): void {
-    const baseColumns = ['index', 'unitVariable', 'personInfo', 'replay', 'givenAnswer'];
-    this.dynamicCoderColumns = [];
-
-    if (this.comparisonMode === 'between-trainings') {
-      // Generate columns for selected coders
-      this.availableCodersFromTrainings.forEach(coder => {
-        const key = `${coder.trainingId}_${coder.coderId}`;
-        if (this.selectedCodersFromTrainings.has(key)) {
-          this.dynamicCoderColumns.push(`coder_${key}`);
-        }
-      });
-
-      this.displayedColumns = [...baseColumns, 'match', ...this.dynamicCoderColumns];
-    } else if (this.comparisonMode === 'within-training') {
-      if (this.selectedTrainingForWithin && this.withinTrainingData.length > 0) {
-        // Filter columns based on selected coders
-        const selectedCoderIds = this.codersFormControl.value || [];
-        this.dynamicCoderColumns = selectedCoderIds.map(jobId => `coder_${jobId}`);
-        this.displayedColumns = [...baseColumns, 'match', 'modalValue', ...this.dynamicCoderColumns, 'discussion'];
-      } else {
-        this.displayedColumns = [...baseColumns, 'match', 'modalValue', 'discussion'];
-      }
-    }
+    const columns = this.coderSelection.columns(
+      this.comparisonMode, !!this.selectedTrainingForWithin && this.withinTrainingData.length > 0
+    );
+    this.dynamicCoderColumns = columns.dynamic;
+    this.displayedColumns = columns.displayed;
   }
 
   protected onCodersFromTrainingsSelectionChange(): void {
     this.invalidateDiscussionContext();
-    const selectedKeys = this.codersFromTrainingsFormControl.value || [];
-    this.hasInitializedBetweenCoderSelection = true;
-    this.selectedCodersFromTrainings = new Set(selectedKeys);
     this.updateDisplayedColumns();
     this.reloadComparisonFirstPage();
   }
@@ -1173,12 +1115,12 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
     if (parts.length !== 2) return key;
     const trainingId = parseInt(parts[0], 10);
     const coderId = parseInt(parts[1], 10);
-    const coder = this.availableCodersFromTrainings.find(c => c.trainingId === trainingId && c.coderId === coderId);
+    const coder = this.coderSelection.betweenOptions.find(c => c.trainingId === trainingId && c.coderId === coderId);
     return coder ? `${coder.trainingLabel} - ${coder.coderName}` : key;
   }
 
   protected getCoderName(jobId: number): string {
-    const coder = this.availableCoders.find(c => c.jobId === jobId);
+    const coder = this.coderSelection.withinOptions.find(c => c.jobId === jobId);
     return coder ? coder.coderName : this.translate.instant('coding.trainings.compare.coder-number', { id: jobId });
   }
 
@@ -1288,21 +1230,7 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
       }
     };
 
-    if (this.comparisonMode === 'between-trainings') {
-      return {
-        ...baseOptions,
-        selectedCoderKeys: this.hasInitializedBetweenCoderSelection ?
-          (this.codersFromTrainingsFormControl.value || []) :
-          undefined
-      };
-    }
-
-    return {
-      ...baseOptions,
-      selectedJobIds: this.hasInitializedWithinCoderSelection ?
-        (this.codersFormControl.value || []) :
-        undefined
-    };
+    return { ...baseOptions, ...this.coderSelection.query(this.comparisonMode) };
   }
 
   private clearComparisonRows(): void {
@@ -1378,47 +1306,16 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
 
   private acceptBetweenComparison(response: TrainingCodingComparisonPageDto): void {
     this.comparisonData = response.data;
-    this.availableCodersFromTrainings = response.availableCoders;
+    this.coderSelection.acceptBetween(response.availableCoders);
     this.applyComparisonSummary(response.summary, response.total);
-    const previousSelection = this.codersFromTrainingsFormControl.value || [];
-    const allKeys = this.availableCodersFromTrainings.map(c => `${c.trainingId}_${c.coderId}`);
-    let newSelection: string[];
-    if (!this.hasInitializedBetweenCoderSelection) {
-      newSelection = allKeys;
-      this.hasInitializedBetweenCoderSelection = true;
-    } else {
-      const currentlySelectedTrainings = new Set(previousSelection.map(key => key.split('_')[0]));
-      newSelection = allKeys.filter(key => {
-        const [trainingId] = key.split('_');
-        return previousSelection.includes(key) || !currentlySelectedTrainings.has(trainingId);
-      });
-    }
-    this.codersFromTrainingsFormControl.setValue(newSelection);
-    this.selectedCodersFromTrainings = new Set(newSelection);
     this.updateDisplayedColumns();
     this.refreshDisplayedRows();
   }
 
   private acceptWithinComparison(response: WithinTrainingCodingComparisonPageDto): void {
-    this.availableCoders = response.availableCoders;
+    this.coderSelection.acceptWithin(response.availableCoders);
     this.applyComparisonSummary(response.summary, response.total);
-    const data = response.data;
-    const mappedData: WithinTrainingComparison[] = data.map(item => ({ ...item, testperson: item.testPerson }));
-
-    if (this.availableCoders.length > 0) {
-      const allCoderIds = this.availableCoders.map(c => c.jobId);
-      const currentSelection = this.codersFormControl.value || [];
-      const selectedIds = this.hasInitializedWithinCoderSelection ?
-        currentSelection.filter(jobId => allCoderIds.includes(jobId)) :
-        allCoderIds;
-      this.hasInitializedWithinCoderSelection = true;
-      this.codersFormControl.setValue(selectedIds);
-      this.selectedCoderIds.setSelection(...selectedIds);
-    } else {
-      this.codersFormControl.setValue([]);
-      this.selectedCoderIds.clear();
-      this.hasInitializedWithinCoderSelection = true;
-    }
+    const mappedData = response.data.map(item => ({ ...item, testperson: item.testPerson }));
     this.withinTrainingData = mappedData;
     this.initDiscussionValues(mappedData);
     this.updateDisplayedColumns();
@@ -1432,10 +1329,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
   protected onCoderSelectionChange(): void {
     this.invalidateDiscussionContext();
     this.reliability.reset();
-    const selectedIds = this.codersFormControl.value || [];
-    this.hasInitializedWithinCoderSelection = true;
-    this.selectedCoderIds.clear();
-    this.selectedCoderIds.select(...selectedIds);
     this.updateDisplayedColumns();
     this.reloadComparisonFirstPage();
   }

@@ -1,3 +1,5 @@
+import type { VariableCoverageOverviewDto } from '../../api-dto/coding/coding-coverage.dto';
+
 const variables = [
   { unitName: 'UNIT_A', variableId: 'VAR_1' },
   { unitName: 'UNIT_A', variableId: 'VAR_2' },
@@ -205,6 +207,52 @@ describe('Zoneless manual preparation workflows', () => {
       });
     }
   }
+
+  it('offers a retry instead of displaying zero coverage after a failed planning request', () => {
+    setup();
+    const coverageUrl = '**/api/admin/workspace/5/coding/variable-coverage-overview';
+    const recoveredCoverage = {
+      totalVariables: 3,
+      statusTotalVariables: 3,
+      coveredVariables: 2,
+      coveredByDraft: 1,
+      coveredByPendingReview: 0,
+      coveredByApproved: 1,
+      conflictedVariables: 0,
+      missingVariables: 1,
+      partiallyAbgedeckteVariablen: 0,
+      fullyAbgedeckteVariablen: 0,
+      coveragePercentage: 66.67,
+      variableCaseCounts: variables.map(({ unitName, variableId, responseCount }) => ({
+        unitName, variableId, caseCount: responseCount
+      })),
+      coverageByStatus: {
+        draft: ['UNIT_A:VAR_2'], pending_review: [], approved: ['UNIT_A:VAR_1'], conflicted: []
+      },
+      coveredSourceVariableCount: 0,
+      coveredSourceResponseCount: 0
+    } satisfies VariableCoverageOverviewDto;
+    cy.intercept('GET', coverageUrl, { body: recoveredCoverage }).as('recoveredCoverage');
+    cy.intercept({ method: 'GET', url: coverageUrl, times: 1 }, { statusCode: 503, body: {} }).as('failedCoverage');
+    cy.intercept('GET', '**/api/wsg-admin/workspace/5/coding-job?*', {
+      body: { data: [], total: 0, page: 1, limit: 50 }
+    });
+
+    openManual();
+    cy.contains('.manual-coding-tabs [role="tab"]', 'Planung').click();
+    cy.contains('#manual-planning button', 'Aktualisieren').click();
+    cy.wait('@failedCoverage');
+    const message = 'Abdeckung konnte nicht geladen werden';
+    cy.contains('.planning-status-banner', message).should('be.visible');
+    cy.get('.planning-overview-grid').should('not.exist');
+    cy.window().then(win => { cy.spy(win.console, 'error').as('retryErrors'); });
+    cy.contains('.planning-next-step button', 'Aktualisieren').click();
+    cy.wait('@recoveredCoverage');
+    cy.get('.planning-status-banner').should('not.contain.text', message);
+    cy.contains('.planning-overview-grid .overview-metric', 'Variablenabdeckung').should('contain.text', '67%');
+    cy.get('#manual-variable-coverage .coverage-fill').should('have.attr', 'style').and('include', '66.67%');
+    cy.get('@retryErrors').should('not.have.been.called');
+  });
 
   it('loads planning on request and restores its warnings only in the same workspace', () => {
     setup();
@@ -1083,7 +1131,7 @@ describe('Zoneless manual preparation workflows', () => {
     cy.intercept({
       method: 'GET', url: '**/api/admin/workspace/5/coding/job-definitions', middleware: true
     }, request => {
-      request.on('before:response', response => response.setDelay(400));
+      request.on('before:response', response => { response.setDelay(400); });
     });
     cy.intercept('GET', '**/api/workspace/5/settings/auto-refresh-manual-coding-jobs', {
       body: { value: '{"enabled":true}' }

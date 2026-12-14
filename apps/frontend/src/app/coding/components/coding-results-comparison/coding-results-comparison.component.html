@@ -30,7 +30,7 @@
         <div mat-dialog-content class="comparison-container">
           <coding-box-training-comparison-selection [mode]="comparisonMode" [trainings]="availableTrainings()"
             [filteredTrainings]="filteredTrainings()" [selectedTrainings]="selectedTrainings.selected"
-            [selectedWithin]="selectedTrainingForWithin" [betweenCoders]="availableCodersFromTrainings" [withinCoders]="availableCoders"
+            [selectedWithin]="selectedTrainingForWithin" [betweenCoders]="coderSelection.betweenOptions" [withinCoders]="coderSelection.withinOptions"
             [betweenControl]="codersFromTrainingsFormControl" [withinControl]="codersFormControl"
             [canApply]="permissions.canApply" [loading]="isLoading()" [applying]="isApplyingDiscussionResults()"
             (filterChanged)="setTrainingFilter($event)" (trainingToggled)="selectedTrainings.toggle($event); onTrainingSelectionChange()"

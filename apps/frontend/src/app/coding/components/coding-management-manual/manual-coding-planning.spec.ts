@@ -5,6 +5,7 @@ const state = (changes: Partial<ManualCodingPlanningState> = {}): ManualCodingPl
   activeManualTab: 'planning',
   hasLoadedPlanningDataBundle: true,
   isPlanningStatusLoading: false,
+  coverageUnavailable: false,
   shouldRequirePlanningDataRefresh: false,
   hasPreparationRefreshTarget: false,
   hasManualCodeAvailabilityWarnings: false,
@@ -34,6 +35,8 @@ describe('manual coding planning decisions', () => {
   it.each([
     [{ activeManualTab: 'preparation', hasLoadedPlanningDataBundle: false }, 'not-checked'],
     [{ isPlanningStatusLoading: true, hasPreparationRefreshTarget: true }, 'loading'],
+    [{ coverageUnavailable: true, isPlanningReady: true, isCompletionComplete: true }, 'coverage-unavailable'],
+    [{ coverageUnavailable: true, isPlanningStatusLoading: true }, 'loading'],
     [{ shouldRequirePlanningDataRefresh: true, hasPreparationRefreshTarget: true }, 'planning-data-required'],
     [{ hasPreparationRefreshTarget: true, hasManualCodeAvailabilityWarnings: true }, 'preparation-required'],
     [{ hasManualCodeAvailabilityWarnings: true, isPlanningReady: true }, 'warning'],

@@ -303,6 +303,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       activeManualTab: this.activeManualTab,
       hasLoadedPlanningDataBundle: this.hasLoadedPlanningDataBundle,
       isPlanningStatusLoading: this.isPlanningStatusLoading(),
+      coverageUnavailable: this.statistics.coverageUnavailable(),
       shouldRequirePlanningDataRefresh: this.shouldRequirePlanningDataRefresh(),
       hasPreparationRefreshTarget: this.hasPreparationRefreshTarget(),
       variableCoverageOverview: this.variableCoverageOverview(),
@@ -482,6 +483,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   shouldShowPlanningOverview(): boolean {
     return this.isManualTab('planning') &&
+      !this.statistics.coverageUnavailable() &&
       this.hasPlanningDataBundleSnapshot();
   }
 

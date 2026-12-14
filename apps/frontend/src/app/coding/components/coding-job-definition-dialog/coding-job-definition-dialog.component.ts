@@ -45,7 +45,6 @@ import { AppService } from '../../../core/services/app.service';
 import { CodingJobService } from '../../services/coding-job.service';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { MissingsProfileService } from '../../services/missings-profile.service';
-import { BulkCreationData } from '../coding-job-bulk-creation-dialog/coding-job-bulk-creation-dialog.component';
 import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { CodingJobForm, createCodingJobForm } from './coding-job-definition-form';
@@ -533,8 +532,7 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     if (
       this.data.mode !== 'definition' ||
       this.hasInvalidDistributionPreviewControls() ||
-      this.selectedCoders.selected.length === 0 ||
-      (this.selectedVariableValues().length === 0 && this.selectedVariableBundles.selected.length === 0)
+      this.selectionError()
     ) {
       return null;
     }
@@ -1208,91 +1206,67 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     }
   }
 
-  async onSubmit(): Promise<void> {
-    if (this.isReadOnly) {
-      this.dialogRef.close();
-      return;
-    }
-
-    if (this.isSaving()) {
-      return;
-    }
-
-    if (this.codingJobForm.invalid) {
-      this.codingJobForm.markAllAsTouched();
-      return;
-    }
-
-    if (this.data.mode === 'definition') {
-      if (this.selectedCoders.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.coder-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.selectedVariableValues().length === 0 && this.selectedVariableBundles.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.variable-or-bundle-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.hasSelectedVariablesRequiringDeriveErrorSelection()) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.derive-error-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.data.isEdit && this.data.jobDefinitionId) {
-        await this.submitDefinitionUpdate();
-      } else {
-        this.submitDefinitionCreate();
-      }
-    } else {
-      // mode === 'job'
-      if (this.data.isEdit && this.data.codingJob?.id) {
-        this.submitEdit();
-        return;
-      }
-
-      if (this.selectedCoders.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.coder-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.selectedVariableValues().length === 0 && this.selectedVariableBundles.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.variable-or-bundle-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.getCodingJobCount() > 1) {
-        await this.openBulkCreationDialog();
-        return;
-      }
-
-      this.submitCreate();
-    }
+  private get editingDirectJob(): boolean {
+    return this.data.mode === 'job' && this.data.isEdit && !!this.data.codingJob?.id;
   }
 
-  private submitEdit(): void { this.submitJob(true); }
+  private selectionError(checkDeriveError = false) {
+    if (this.editingDirectJob) return null;
+    return this.definitionRules.selectionError({
+      hasCoders: this.selectedCoders.selected.length > 0,
+      hasVariablesOrBundles: this.selectedVariableValues().length > 0 || this.selectedVariableBundles.selected.length > 0,
+      requiresDeriveErrorSelection: checkDeriveError && this.hasSelectedVariablesRequiringDeriveErrorSelection()
+    });
+  }
 
-  private submitCreate(): void { this.submitJob(false); }
+  protected isSubmitDisabled(): boolean {
+    // Keep the action available for the explicit DERIVE_ERROR explanation on submit.
+    return this.isSaving() || this.codingJobForm.invalid || !!this.selectionError();
+  }
+
+  private canSubmit(): boolean {
+    if (this.isReadOnly) {
+      this.dialogRef.close();
+      return false;
+    }
+    if (this.isSaving()) return false;
+    if (this.codingJobForm.invalid) {
+      this.codingJobForm.markAllAsTouched();
+      return false;
+    }
+
+    const issue = this.selectionError(this.data.mode === 'definition');
+    if (!issue) return true;
+    const messages = {
+      'coder-required': 'coding-job-definition-dialog.validation.coder-required',
+      'variable-or-bundle-required': 'coding-job-definition-dialog.validation.variable-or-bundle-required',
+      'derive-error-required': 'coding-job-definition-dialog.validation.derive-error-required'
+    };
+    this.snackBar.open(
+      this.translateService.instant(messages[issue]),
+      this.translateService.instant('common.close'),
+      { duration: 5000 }
+    );
+    return false;
+  }
+
+  async onSubmit(): Promise<void> {
+    if (!this.canSubmit()) return;
+    if (this.data.mode === 'definition') {
+      if (this.data.isEdit && this.data.jobDefinitionId) {
+        await this.saveWorkflow.updateDefinition(this.buildDefinitionUpdatePayload(), this.data);
+      } else {
+        this.createDefinition('draft');
+      }
+      return;
+    }
+
+    if (!this.editingDirectJob && this.getCodingJobCount() > 1) {
+      await this.openBulkCreationDialog();
+      return;
+    }
+    this.submitJob(this.editingDirectJob);
+  }
 
   private submitJob(isEdit: boolean): void {
     const workspaceId = this.appService.selectedWorkspaceId;
@@ -1315,26 +1289,13 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     this.saveWorkflow.saveJob(codingJob, selectedCoderIds, isEdit);
   }
 
-  private buildBulkCreationData(): BulkCreationData {
-    return {
+  private async openBulkCreationDialog(): Promise<void> {
+    const data = this.definitionRules.buildBulkCreationData(this.codingJobForm.getRawValue(), {
       selectedVariables: this.selectedVariableValues(),
       selectedVariableBundles: this.selectedVariableBundles.selected,
       selectedCoders: this.coderData.selectedCoders(),
-      doubleCodingAbsolute: this.codingJobForm.getRawValue().doubleCodingAbsolute,
-      doubleCodingPercentage: this.codingJobForm.getRawValue().doubleCodingPercentage,
-      caseOrderingMode: this.codingJobForm.getRawValue().caseOrderingMode,
-      maxCodingCases: this.codingJobForm.getRawValue().maxCodingCases,
-      distributionSeed: this.data.codingJob?.distributionSeed,
-      displayOptions: {
-        showScore: this.codingJobForm.getRawValue().showScore ?? true,
-        allowComments: this.codingJobForm.getRawValue().allowComments ?? true,
-        suppressGeneralInstructions: this.codingJobForm.getRawValue().suppressGeneralInstructions ?? false
-      }
-    };
-  }
-
-  private async openBulkCreationDialog(): Promise<void> {
-    const data = this.buildBulkCreationData();
+      distributionSeed: this.data.codingJob?.distributionSeed
+    });
     await this.saveWorkflow.createBulkJobs(data, this.coderData.distributionCoders(data.selectedCoders));
   }
 
@@ -1420,12 +1381,16 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     return this.translateService.instant('coding-job-definition-dialog.double-coding.placeholders.percentage');
   }
 
-  private submitDefinitionCreate(): void {
+  onSubmitForReview(): void {
+    if (this.canSubmit()) this.createDefinition('pending_review');
+  }
+
+  private createDefinition(status: 'draft' | 'pending_review'): void {
     this.saveWorkflow.createDefinition({
       ...this.buildDefinitionUpdatePayload(),
-      status: 'draft',
+      status,
       distributionSeed: this.getDistributionSeed()
-    });
+    }, status === 'pending_review');
   }
 
   private buildDefinitionUpdatePayload(): Partial<JobDefinition> {
@@ -1445,61 +1410,6 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     }
 
     return jobDefinition;
-  }
-
-  private async submitDefinitionUpdate(): Promise<void> {
-    await this.saveWorkflow.updateDefinition(this.buildDefinitionUpdatePayload(), this.data);
-  }
-
-  onSubmitForReview(): void {
-    if (this.isReadOnly) {
-      this.dialogRef.close();
-      return;
-    }
-
-    if (this.isSaving()) {
-      return;
-    }
-
-    if (this.codingJobForm.invalid) {
-      this.codingJobForm.markAllAsTouched();
-      return;
-    }
-
-    // Validate that at least one coder is selected
-    if (this.selectedCoders.selected.length === 0) {
-      this.snackBar.open(
-        this.translateService.instant('coding-job-definition-dialog.validation.coder-required'),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    // Validate that at least one variable or variable bundle is selected
-    if (this.selectedVariableValues().length === 0 && this.selectedVariableBundles.selected.length === 0) {
-      this.snackBar.open(
-        this.translateService.instant('coding-job-definition-dialog.validation.variable-or-bundle-required'),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    if (this.hasSelectedVariablesRequiringDeriveErrorSelection()) {
-      this.snackBar.open(
-        this.translateService.instant('coding-job-definition-dialog.validation.derive-error-required'),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    this.saveWorkflow.createDefinition({
-      ...this.buildDefinitionUpdatePayload(),
-      status: 'pending_review',
-      distributionSeed: this.getDistributionSeed()
-    }, true);
   }
 
   protected onCancel(): void {

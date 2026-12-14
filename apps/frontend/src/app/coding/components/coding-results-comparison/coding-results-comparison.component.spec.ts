@@ -521,7 +521,7 @@ describe('CodingResultsComparisonComponent', () => {
   it('should keep filter controls visible while comparison data reloads', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.availableCoders = [
+    component.coderSelection.withinOptions = [
       { jobId: 1, coderName: 'Coder 1' },
       { jobId: 2, coderName: 'Coder 2' }
     ];
@@ -951,7 +951,7 @@ describe('CodingResultsComparisonComponent', () => {
   it('should show discussion result as the main header and manager as subordinate info', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 1;
-    component.availableCoders = [{ jobId: 1, coderName: 'Coder1' }];
+    component.coderSelection.withinOptions = [{ jobId: 1, coderName: 'Coder1' }];
     component.codersFormControl.setValue([1]);
     fixture.debugElement.injector.get(TrainingDiscussionEditorFacade).setManagerLabel('manager@example.invalid');
     component.withinTrainingData = [
@@ -985,7 +985,7 @@ describe('CodingResultsComparisonComponent', () => {
   it('should place table filters directly before the comparison table', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 1;
-    component.availableCoders = [
+    component.coderSelection.withinOptions = [
       { jobId: 1, coderName: 'Coder1' },
       { jobId: 2, coderName: 'Coder2' }
     ];
@@ -1030,7 +1030,6 @@ describe('CodingResultsComparisonComponent', () => {
   it('should apply combined table filters for task, variable, person, agreement and notes', () => {
     component.comparisonMode = 'between-trainings';
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 1,
@@ -1132,7 +1131,6 @@ describe('CodingResultsComparisonComponent', () => {
       notesMode: 'with-notes'
     };
     component.selectedTrainings.select(1, 2);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     codingTrainingBackendService.compareTrainingCodingResults.mockReturnValue(of(betweenComparisonPage(
       [component.comparisonData[1]],
       {
@@ -1163,8 +1161,6 @@ describe('CodingResultsComparisonComponent', () => {
     component.comparisonMode = 'between-trainings';
     component.selectedTrainings.select(1, 2);
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     codingTrainingBackendService.compareTrainingCodingResults.mockReturnValue(of(betweenComparisonPage([])));
 
     component.tableFilters.unitName = 'M';
@@ -1193,7 +1189,6 @@ describe('CodingResultsComparisonComponent', () => {
     component.enableRegexSearch.set(true);
     component.comparisonMode = 'between-trainings';
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 1,
@@ -1260,7 +1255,6 @@ describe('CodingResultsComparisonComponent', () => {
     component.tableFilters.variableId = '^VAR_1';
     component.tableFilters.bookletName = 'Booklet-\\d+$';
     component.selectedTrainings.select(1, 2);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     codingTrainingBackendService.compareTrainingCodingResults.mockReturnValue(of(betweenComparisonPage([
       component.comparisonData[0]
     ])));
@@ -1290,7 +1284,6 @@ describe('CodingResultsComparisonComponent', () => {
   it('should distinguish rows without visible coder notes from rows with visible coder notes', () => {
     component.comparisonMode = 'between-trainings';
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 10,
@@ -1362,7 +1355,6 @@ describe('CodingResultsComparisonComponent', () => {
     ];
     component.dataSource.data = component.comparisonData;
     component.selectedTrainings.select(1, 2);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     const originalRows = [...component.comparisonData];
 
     component.tableFilters.notesMode = 'with-notes';
@@ -1390,7 +1382,7 @@ describe('CodingResultsComparisonComponent', () => {
 
   it('should render compact coding issue badges and only real note icons in coder cells', () => {
     component.comparisonMode = 'between-trainings';
-    component.availableCodersFromTrainings = [
+    component.coderSelection.betweenOptions = [
       {
         trainingId: 1,
         trainingLabel: 'Training A',
@@ -1405,7 +1397,6 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 12,
@@ -1440,7 +1431,7 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.selectedTrainings.select(1, 2);
-    component.availableCodersFromTrainings = [
+    component.coderSelection.betweenOptions = [
       {
         trainingId: 1,
         trainingLabel: 'Training A',
@@ -1455,7 +1446,6 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.dataSource.data = component.comparisonData;
     component.calculateStatistics();
 
@@ -1550,7 +1540,7 @@ describe('CodingResultsComparisonComponent', () => {
   it('should mark automatic agreement in the discussion column', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 1;
-    component.availableCoders = [{ jobId: 1, coderName: 'Coder1' }];
+    component.coderSelection.withinOptions = [{ jobId: 1, coderName: 'Coder1' }];
     component.codersFormControl.setValue([1]);
     component.withinTrainingData = [
       {
@@ -2307,7 +2297,6 @@ describe('CodingResultsComparisonComponent', () => {
 
       component.dataSource.data = component.comparisonData;
       component.codersFromTrainingsFormControl.setValue(['1_101', '2_102']);
-      component.selectedCodersFromTrainings = new Set(['1_101', '2_102']);
       component.calculateStatistics();
 
       expect(component.totalComparisons).toBe(3);

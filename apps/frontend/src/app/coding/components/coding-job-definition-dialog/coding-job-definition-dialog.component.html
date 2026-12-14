@@ -244,12 +244,12 @@
 
     @if (data.mode === 'definition' && !isReadOnly) {
     <button mat-raised-button color="primary" (click)="onSubmit()"
-      [disabled]="isSaving() || codingJobForm.invalid || selectedCoders.selected.length === 0 || (selectedVariableValues().length === 0 && selectedVariableBundles.selected.length === 0)">
+      [disabled]="isSubmitDisabled()">
       {{ data.isEdit ? ('coding-job-definition-dialog.job-definition.save' | translate) : ('coding-job-definition-dialog.job-definition.create-btn' | translate) }}
     </button>
     @if (!data.isEdit) {
     <button mat-stroked-button color="primary" (click)="onSubmitForReview()"
-      [disabled]="isSaving() || codingJobForm.invalid || selectedCoders.selected.length === 0 || (selectedVariableValues().length === 0 && selectedVariableBundles.selected.length === 0)">
+      [disabled]="isSubmitDisabled()">
       <mat-icon>send</mat-icon>
       {{ 'coding-job-definition-dialog.job-definition.submit-for-review' | translate }}
     </button>
@@ -258,7 +258,7 @@
 
     @if (data.mode === 'job' && !isReadOnly) {
     <button mat-raised-button color="primary" (click)="onSubmit()"
-      [disabled]="isSaving() || codingJobForm.invalid || (!data.isEdit && (selectedCoders.selected.length === 0 || (selectedVariableValues().length === 0 && selectedVariableBundles.selected.length === 0)))">
+      [disabled]="isSubmitDisabled()">
       {{ data.isEdit ? ('coding-job-definition-dialog.job.save' | translate) : ('coding-job-definition-dialog.job.create-btn' | translate) }}
     </button>
     }
