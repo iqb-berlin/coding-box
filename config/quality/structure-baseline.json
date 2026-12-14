@@ -755,12 +755,6 @@
       },
       "functions": {}
     },
-    "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
-      "file": {
-        "max-lines": 870
-      },
-      "functions": {}
-    },
     "apps/backend/src/app/database/services/validation/export-validation-results.service.ts": {
       "file": {},
       "functions": {
