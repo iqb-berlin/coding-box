@@ -31,6 +31,11 @@ export interface ByVariableCombination {
   bookletName?: string;
 }
 
+export type VariableExportEstimateOptions = Pick<ScopedCodingExportOptions,
+  'workspaceId' | 'excludeAutoCoded' | 'jobDefinitionIds' | 'coderTrainingIds' | 'coderIds'> & {
+    exportType?: ByVariableExportEstimate['exportType'];
+  };
+
 export interface ByVariableExportEstimate {
   exportType: 'by-variable' | 'by-variable-compact';
   unitVariableCount: number;

@@ -814,21 +814,16 @@ export class WorkspaceCodingExportController {
                    @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const outputCommentsParam = outputCommentsInsteadOfCodes === true;
-      const includeReplayUrlParam = includeReplayUrl === true;
-      const anonymizeCodersParam = anonymizeCoders === true;
-      const usePseudoCodersParam = usePseudoCoders === true;
-      const excludeAutoCodedParam = excludeAutoCoded === true;
-      const buffer = await this.codingExportService.exportCodingResultsByCoder(
-        workspace_id,
-        outputCommentsParam,
-        includeReplayUrlParam,
-        anonymizeCodersParam,
-        usePseudoCodersParam,
-        authToken || '',
+      const buffer = await this.codingExportService.exportCodingResultsByCoder({
+        workspaceId: workspace_id,
         req,
-        excludeAutoCodedParam
-      );
+        authToken: authToken || '',
+        outputCommentsInsteadOfCodes: outputCommentsInsteadOfCodes === true,
+        includeReplayUrl: includeReplayUrl === true,
+        anonymizeCoders: anonymizeCoders === true,
+        usePseudoCoders: usePseudoCoders === true,
+        excludeAutoCoded: excludeAutoCoded === true
+      });
 
       res.setHeader(
         'Content-Type',
@@ -934,28 +929,20 @@ export class WorkspaceCodingExportController {
                    @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const includeModal = includeModalValue === true;
-      const includeDouble = includeDoubleCoded === true;
-      const includeCommentsParam = includeComments === true;
-      const outputCommentsParam = outputCommentsInsteadOfCodes === true;
-      const includeReplayUrlParam = includeReplayUrl === true;
-      const anonymizeCodersParam = anonymizeCoders === true;
-      const usePseudoCodersParam = usePseudoCoders === true;
-      const excludeAutoCodedParam = excludeAutoCoded === true;
-      const buffer =
-        await this.codingExportService.exportCodingResultsByVariable(
-          workspace_id,
-          includeModal,
-          includeDouble,
-          includeCommentsParam,
-          outputCommentsParam,
-          includeReplayUrlParam,
-          anonymizeCodersParam,
-          usePseudoCodersParam,
-          authToken || '',
-          req,
-          excludeAutoCodedParam
-        );
+      const buffer = await this.codingExportService.exportCodingResultsByVariable({
+        workspaceId: workspace_id,
+        req,
+        authToken: authToken || '',
+        includeModalValue: includeModalValue === true,
+        includeDoubleCoded: includeDoubleCoded === true,
+        includeComments: includeComments === true,
+        outputCommentsInsteadOfCodes: outputCommentsInsteadOfCodes === true,
+        includeReplayUrl: includeReplayUrl === true,
+        anonymizeCoders: anonymizeCoders === true,
+        usePseudoCoders: usePseudoCoders === true,
+        excludeAutoCoded: excludeAutoCoded === true
+      });
+
       res.setHeader(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1109,15 +1096,12 @@ export class WorkspaceCodingExportController {
     @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
     @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
-    const anonymizeCodersParam = anonymizeCoders === true;
-    const usePseudoCodersParam = usePseudoCoders === true;
-    const excludeAutoCodedParam = excludeAutoCoded === true;
-    const buffer = await this.codingExportService.exportCodingTimesReport(
-      workspace_id,
-      anonymizeCodersParam,
-      usePseudoCodersParam,
-      excludeAutoCodedParam
-    );
+    const buffer = await this.codingExportService.exportCodingTimesReport({
+      workspaceId: workspace_id,
+      anonymizeCoders: anonymizeCoders === true,
+      usePseudoCoders: usePseudoCoders === true,
+      excludeAutoCoded: excludeAutoCoded === true
+    });
 
     res.setHeader(
       'Content-Type',
@@ -1149,15 +1133,14 @@ export class WorkspaceCodingExportController {
       );
     }
 
-    const exportType = body.exportType;
-    return this.codingExportService.estimateCodingResultsByVariableExport(
-      workspace_id,
-      exportType,
-      body.excludeAutoCoded || false,
-      body.jobDefinitionIds,
-      body.coderTrainingIds,
-      body.coderIds
-    );
+    return this.codingExportService.estimateCodingResultsByVariableExport({
+      workspaceId: workspace_id,
+      exportType: body.exportType,
+      excludeAutoCoded: body.excludeAutoCoded ?? false,
+      jobDefinitionIds: body.jobDefinitionIds,
+      coderTrainingIds: body.coderTrainingIds,
+      coderIds: body.coderIds
+    });
   }
 
   @Post(':workspace_id/coding/export/start')

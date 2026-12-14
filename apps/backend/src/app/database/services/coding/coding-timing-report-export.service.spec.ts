@@ -55,14 +55,7 @@ describe('Coding time reports', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    await expect(service.exportCodingTimesReport(
-      1,
-      false,
-      false,
-      false,
-      undefined,
-      [123]
-    )).rejects.toThrow('Keine Kodierergebnisse für den gewählten Job-/Training-/Kodierer-Filter');
+    await expect(service.exportCodingTimesReport({ workspaceId: 1, jobDefinitionIds: [123] })).rejects.toThrow('Keine Kodierergebnisse für den gewählten Job-/Training-/Kodierer-Filter');
     expect(codingTimesQueryBuilder.andWhere).toHaveBeenCalledWith('cj.training_id IS NULL');
   });
 
@@ -172,13 +165,7 @@ describe('Coding time reports', () => {
     );
     const checkCancellation = jest.fn().mockResolvedValue(undefined);
 
-    await service.exportCodingTimesReport(
-      1,
-      false,
-      false,
-      false,
-      checkCancellation
-    );
+    await service.exportCodingTimesReport({ workspaceId: 1, checkCancellation });
 
     expect(codingTimesQueryBuilder.getRawMany).toHaveBeenCalledTimes(1);
     expect(checkCancellation.mock.calls.length).toBeGreaterThan(4);

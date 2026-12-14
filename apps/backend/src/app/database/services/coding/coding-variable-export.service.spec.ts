@@ -111,22 +111,7 @@ describe('Variable and compact exports', () => {
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
 
-    const buffer = await service.exportCodingResultsByVariable(
-      7,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      false,
-      '',
-      undefined,
-      false,
-      undefined,
-      undefined,
-      [5]
-    );
+    const buffer = await service.exportCodingResultsByVariable({ workspaceId: 7, coderTrainingIds: [5] });
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.load(buffer as unknown as Parameters<typeof workbook.xlsx.load>[0]);
@@ -192,7 +177,7 @@ describe('Variable and compact exports', () => {
     );
 
     try {
-      await service.exportCodingResultsByVariable(7);
+      await service.exportCodingResultsByVariable({ workspaceId: 7 });
       throw new Error('Expected oversized by-variable export to fail.');
     } catch (error) {
       expect((error as Error).message).toContain(
