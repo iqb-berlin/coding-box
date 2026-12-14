@@ -7,7 +7,16 @@
     <mat-divider></mat-divider>
 
     <div class="table-section">
-      <div class="flat-filter-bar">
+      <button mat-stroked-button type="button" class="filter-toggle"
+        [attr.aria-expanded]="filtersExpanded()" aria-controls="flat-filters"
+        (click)="filtersExpanded.set(!filtersExpanded())">
+        <mat-icon>{{ filtersExpanded() ? 'expand_less' : 'filter_list' }}</mat-icon>
+        {{ 'test-results-table.toggle-filters' | translate }}
+      </button>
+      @if (showLogAnomaliesInTable()) {
+        <p class="section-description">{{ 'test-results-table.log-explanation' | translate }}</p>
+      }
+      <div class="flat-filter-bar" id="flat-filters" [class.expanded]="filtersExpanded()">
         <mat-form-field appearance="outline" class="flat-filter-field flat-filter-field-sm"
           [class.regex-filter-invalid]="isRegexFilterInvalid('code')">
           <mat-label>{{ 'test-results-table.code' | translate }}</mat-label>
@@ -201,6 +210,10 @@
                 {{ 'test-results-table.log-reloads' | translate }}
               </span>
             </mat-option>
+            <mat-option value="logMissingBooklet">{{ 'ui-text.test-results-summary.missing-logs' | translate }}</mat-option>
+            <mat-option value="logUnclear">{{ 'ui-text.test-results-summary.unclear-run' | translate }}</mat-option>
+            <mat-option value="logDuplicate">{{ 'ui-text.test-results-summary.duplicate-start' | translate }}</mat-option>
+            <mat-option value="logUnitSpan">{{ 'ui-text.test-results-summary.unit-span' | translate }}</mat-option>
             <mat-option value="logSpan">{{ 'ui-text.test-results-summary.long-session' | translate }}</mat-option>
             <mat-option value="logError">{{ 'ui-text.test-results-summary.controller-error' | translate }}</mat-option>
             <mat-option value="logEarlier">{{ 'ui-text.test-results-summary.earlier-error' | translate }}</mat-option>
@@ -290,19 +303,25 @@
           <ng-container matColumnDef="logStatus">
             <th mat-header-cell *matHeaderCellDef>{{ 'test-results-table.log-status' | translate }}</th>
             <td mat-cell *matCellDef="let row">
-              <span
-                class="log-status-chip"
-                [class.critical]="getLogAnomalySeverity(row) === 'critical'"
-                [class.warning]="getLogAnomalySeverity(row) === 'warning'"
-                [class.info]="getLogAnomalySeverity(row) === 'info'"
-                [class.clean]="!hasLogAnomaliesForRow(row)"
-                [matTooltip]="getLogAnomalyTooltip(row)"
-              >
-                {{ getLogAnomalySeverityLabel(row) }}
-                @if (row.logAnomalies?.length) {
-                <span class="log-status-count">{{ row.logAnomalies.length }}</span>
+              @if (row.logAnomalies?.length) {
+              <details class="log-evidence">
+                <summary class="log-status-chip"
+                  [class.critical]="getLogAnomalySeverity(row) === 'critical'"
+                  [class.warning]="getLogAnomalySeverity(row) === 'warning'"
+                  [class.info]="getLogAnomalySeverity(row) === 'info'"
+                  [matTooltip]="getLogAnomalyTooltip(row)">
+                  {{ getLogAnomalySeverityLabel(row) }}
+                  <span class="log-status-count">{{ row.logAnomalies.length }}</span>
+                  <mat-icon aria-hidden="true">expand_more</mat-icon>
+                </summary>
+                <p>{{ 'test-results-table.reason-count' | translate: { count: row.logAnomalies.length } }}</p>
+                @for (reason of row.logAnomalies; track reason.code) {
+                  <p><strong>{{ reason.label }} @if (reason.count > 1) { ({{ reason.count }}×) }</strong><br>{{ reason.evidence }}</p>
                 }
-              </span>
+              </details>
+              } @else {
+                <span class="log-status-chip clean">{{ getLogAnomalySeverityLabel(row) }}</span>
+              }
             </td>
           </ng-container>
 
@@ -341,6 +360,11 @@
           <ng-container matColumnDef="actions">
             <th mat-header-cell *matHeaderCellDef>{{ 'test-results-table.actions' | translate }}</th>
             <td mat-cell *matCellDef="let row">
+              <button mat-icon-button type="button" class="compact-actions"
+                [attr.aria-label]="'test-results-table.actions' | translate"
+                [matMenuTriggerFor]="rowActions" [matMenuTriggerData]="{ row: row }">
+                <mat-icon>more_vert</mat-icon>
+              </button>
               <button mat-icon-button (click)="$event.stopPropagation(); replayFromFlatRow(row)" [matTooltip]="'test-results-table.replay' | translate" [attr.aria-label]="'ws-admin.select-unit-play' | translate">
                 <mat-icon>play_arrow</mat-icon>
               </button>
@@ -386,6 +410,25 @@
           <tr mat-header-row *matHeaderRowDef="flatDisplayedColumns(); sticky: true"></tr>
           <tr mat-row *matRowDef="let row; columns: flatDisplayedColumns()"></tr>
         </table>
+        <mat-menu #rowActions="matMenu">
+          <ng-template matMenuContent let-row="row">
+            <button mat-menu-item type="button" (click)="replayFromFlatRow(row)">
+              <mat-icon>play_arrow</mat-icon>{{ 'test-results-table.replay' | translate }}
+            </button>
+            <button mat-menu-item type="button" (click)="openBookletLogsFromFlatRow(row)">
+              <mat-icon>article</mat-icon>{{ 'test-results-table.booklet-logs' | translate }}
+            </button>
+            <button mat-menu-item type="button" (click)="openUnitLogsFromFlatRow(row)">
+              <mat-icon>fact_check</mat-icon>{{ 'test-results-table.unit-logs' | translate }}
+            </button>
+            <button mat-menu-item type="button" (click)="openNotesFromFlatRow(row)">
+              <mat-icon>note</mat-icon>{{ 'test-results-table.notes' | translate }}
+            </button>
+            <button mat-menu-item type="button" (click)="deleteFromFlatRow(row)">
+              <mat-icon>delete</mat-icon>{{ 'test-results-table.delete-title' | translate }}
+            </button>
+          </ng-template>
+        </mat-menu>
 
         @if (flatData().length === 0) {
         <div class="empty-state-container">

@@ -50,6 +50,13 @@ export interface FlatTestResultResponseRow {
   logAnomalies?: LogAnomalySummary[];
 }
 
+type LogThresholdOptions = {
+  longLoadingThresholdMs?: string;
+  focusLostThresholdMs?: string;
+  sessionSpanThresholdMs?: string;
+  repeatedStartThreshold?: string;
+};
+
 export type LogAnomalySeverity = 'critical' | 'warning' | 'info';
 
 export interface LogAnomalySummary {
@@ -58,11 +65,13 @@ export interface LogAnomalySummary {
   label: string;
   evidence: string;
   count: number;
+  units?: { id: number; name: string; reason?: string }[];
 }
 
 export interface LogAnomalyDashboardSummary {
   totalBooklets: number;
   affectedBooklets: number;
+  reviewWithResponses?: number;
   criticalBooklets: number;
   warningBooklets: number;
   infoBooklets: number;
@@ -78,12 +87,14 @@ export interface LogAnomalyDetailRow {
   code: string;
   group: string;
   login: string;
+  hasResponses: boolean;
   maxSeverity: LogAnomalySeverity;
   anomalies: LogAnomalySummary[];
 }
 
 export interface LogAnomalyDetailsResponse {
   total: number;
+  withResponses: number;
   data: LogAnomalyDetailRow[];
 }
 
@@ -245,64 +256,32 @@ export class TestResultService {
       .pipe(catchError(() => of(null)));
   }
 
+  private logParams(options: Record<string, string | undefined>): HttpParams {
+    let params = new HttpParams();
+    for (const [key, value] of Object.entries(options)) {
+      if (value?.trim()) params = params.set(key, value.trim());
+    }
+    return params;
+  }
+
   getLogAnomalySummary(
     workspaceId: number,
-    options: {
-      longLoadingThresholdMs?: string;
-      focusLostThresholdMs?: string;
-      sessionSpanThresholdMs?: string;
-      repeatedStartThreshold?: string;
-    } = {}
+    options: LogThresholdOptions = {}
   ): Observable<LogAnomalyDashboardSummary> {
-    let params = new HttpParams();
-    const addIf = (key: string, value?: string) => {
-      const v = (value || '').trim();
-      if (v) {
-        params = params.set(key, v);
-      }
-    };
-
-    addIf('longLoadingThresholdMs', options.longLoadingThresholdMs);
-    addIf('focusLostThresholdMs', options.focusLostThresholdMs);
-    addIf('sessionSpanThresholdMs', options.sessionSpanThresholdMs);
-    addIf('repeatedStartThreshold', options.repeatedStartThreshold);
-
-    return this.http
-      .get<LogAnomalyDashboardSummary>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-summary`,
-        { params }
-      );
+    return this.http.get<LogAnomalyDashboardSummary>(
+      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-summary`,
+      { params: this.logParams(options) }
+    );
   }
 
   getLogAnomalyDetails(
     workspaceId: number,
-    options: {
-      longLoadingThresholdMs?: string;
-      focusLostThresholdMs?: string;
-      sessionSpanThresholdMs?: string;
-      repeatedStartThreshold?: string;
-      limit?: string;
-    } = {}
+    options: LogThresholdOptions & { limit?: string; offset?: string; filter?: string } = {}
   ): Observable<LogAnomalyDetailsResponse> {
-    let params = new HttpParams();
-    const addIf = (key: string, value?: string) => {
-      const v = (value || '').trim();
-      if (v) {
-        params = params.set(key, v);
-      }
-    };
-
-    addIf('longLoadingThresholdMs', options.longLoadingThresholdMs);
-    addIf('focusLostThresholdMs', options.focusLostThresholdMs);
-    addIf('sessionSpanThresholdMs', options.sessionSpanThresholdMs);
-    addIf('repeatedStartThreshold', options.repeatedStartThreshold);
-    addIf('limit', options.limit);
-
-    return this.http
-      .get<LogAnomalyDetailsResponse>(
-        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-details`,
-        { params }
-      );
+    return this.http.get<LogAnomalyDetailsResponse>(
+      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-details`,
+      { params: this.logParams(options) }
+    );
   }
 
   requestFlatResponseFilters(
@@ -649,12 +628,21 @@ export class TestResultService {
   }
 
   getUnitLogs(workspaceId: number, unitId: number): Observable<UnitLogRow[]> {
+    return this.requestUnitLogs(workspaceId, unitId).pipe(catchError(() => of([])));
+  }
+
+  requestUnitLogs(workspaceId: number, unitId: number): Observable<UnitLogRow[]> {
     return this.http
       .get<UnitLogRow[]>(
         `${this.serverUrl}admin/workspace/${workspaceId}/units/${unitId}/logs`,
         {}
-      )
-      .pipe(catchError(() => of([])));
+      );
+  }
+
+  getBookletLogs(workspaceId: number, bookletId: number): Observable<BookletLogsForUnitResponse> {
+    return this.http.get<BookletLogsForUnitResponse>(
+      `${this.serverUrl}admin/workspace/${workspaceId}/booklets/${bookletId}/logs`
+    );
   }
 
   getBookletLogsForUnit(

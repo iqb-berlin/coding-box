@@ -1,9 +1,11 @@
 import {
   Inject,
-  Injectable, Logger
+  Injectable, Logger, Optional
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { QueryRunner, Repository } from 'typeorm';
+import { CacheService } from '../../../cache/cache.service';
+import { LOG_DIAGNOSTICS_VERSION_PREFIX } from '../workspace/workspace-constants';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletLog } from '../../entities/bookletLog.entity';
 import { Session } from '../../entities/session.entity';
@@ -15,9 +17,11 @@ import {
   isExcludedByResolvedExclusions,
   normalizeExclusionBookletId
 } from '../workspace/workspace-exclusion.service';
-import { evaluateLogStates, expandLogFilters, matchesLogFilters } from './test-results-log-rules';
-import { findLoadingAnomaly, findSessionTimingAnomalies } from './test-results-log-timing';
-import { applyIgnoredBookletsToQuery } from './test-results.util';
+import {
+  collectUnitStates, evaluateLogStates, expandLogFilters, matchesLogFilters, UnitLogState
+} from './test-results-log-rules';
+import { findLoadingAnomalies, findSessionTimingAnomalies } from './test-results-log-timing';
+import { applyExclusionsToQuery, applyIgnoredBookletsToQuery, excludeAutocoderGeneratedResponses } from './test-results.util';
 import {
   LogAnomalyDashboardSummary, LogAnomalyDetailRow, LogAnomalyDetailsResponse, LogAnomalySessionRow, LogAnomalySeverity, LogAnomalySummary, LogAnomalyThresholds
 } from './workspace-test-results.types';
@@ -26,6 +30,12 @@ import {
 export class TestResultsAnomaliesService {
   private readonly logger = new Logger('WorkspaceTestResultsService');
   private static readonly logAnomalyQueryBatchSize = 1000;
+
+  private readonly snapshots = new Map<string, {
+    expires: number;
+    ids: Set<number>;
+    findings: Map<number, LogAnomalySummary[]>;
+  }>();
 
   constructor(
     @InjectRepository(Unit)
@@ -39,7 +49,8 @@ export class TestResultsAnomaliesService {
     @InjectRepository(UnitLog)
     private unitLogRepository: Repository<UnitLog>,
     @Inject(WorkspaceExclusionService)
-    private readonly workspaceExclusionService: WorkspaceExclusionService
+    private readonly workspaceExclusionService: WorkspaceExclusionService,
+    @Optional() private readonly cacheService?: CacheService
   ) {}
 
   buildLogAnomalyThresholds(options: {
@@ -77,7 +88,9 @@ export class TestResultsAnomaliesService {
     ids: number[],
     rawFilters: string[],
     thresholds: LogAnomalyThresholds,
-    exclusions?: ResolvedWorkspaceExclusions
+    exclusions?: ResolvedWorkspaceExclusions,
+    workspaceId?: number,
+    runner?: QueryRunner
   ): Promise<number[]> {
     const filters = expandLogFilters(rawFilters);
     const matches: number[] = [];
@@ -87,7 +100,7 @@ export class TestResultsAnomaliesService {
       batch.forEach((items, id) => {
         if (matchesLogFilters(items, filters)) matches.push(id);
       });
-    }, timingOnly);
+    }, timingOnly, workspaceId, runner);
     return matches;
   }
 
@@ -146,7 +159,7 @@ export class TestResultsAnomaliesService {
   }
 
   private async getBookletNamesById(
-    bookletIds: number[]
+    bookletIds: number[], runner?: QueryRunner
   ): Promise<Map<number, string>> {
     if (bookletIds.length === 0) {
       return new Map();
@@ -155,7 +168,7 @@ export class TestResultsAnomaliesService {
     const rows = await this.loadLogAnomalyRowsInBatches(
       bookletIds,
       batchIds => this.bookletRepository
-        .createQueryBuilder('bookletEntity')
+        .createQueryBuilder('bookletEntity', runner)
         .innerJoin('bookletEntity.bookletinfo', 'bookletinfo')
         .select('bookletEntity.id', 'id')
         .addSelect('bookletinfo.name', 'name')
@@ -170,11 +183,95 @@ export class TestResultsAnomaliesService {
     );
   }
 
+  private async collectUnitLogs(unitIds: number[], runner?: QueryRunner) {
+    const states = new Map<number, UnitLogState>();
+    const pageSize = 25000;
+    for (const batchIds of this.getLogAnomalyIdBatches(unitIds)) {
+      let cursor: UnitLog | undefined;
+      do {
+        const query = this.unitLogRepository
+          .createQueryBuilder('unitLog', runner)
+          .where('unitLog.unitid IN (:...unitIds)', { unitIds: batchIds })
+          // All keys contribute to the timeline. Only state events need their payloads.
+          .select('unitLog.id', 'id')
+          .addSelect('unitLog.unitid', 'unitid')
+          .addSelect('unitLog.key', 'key')
+          .addSelect("CASE WHEN unitLog.key IN ('PLAYER', 'PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS') THEN unitLog.parameter END", 'parameter')
+          .addSelect('unitLog.ts', 'ts')
+          .orderBy('unitLog.unitid', 'ASC')
+          .addOrderBy('unitLog.id', 'ASC')
+          .limit(pageSize);
+        if (cursor) {
+          query.andWhere('(unitLog.unitid, unitLog.id) > (:lastUnit, :lastId)', {
+            lastUnit: cursor.unitid, lastId: cursor.id
+          });
+        }
+        const page = await query.getRawMany<UnitLog>();
+        collectUnitStates(page, states);
+        cursor = page.length === pageSize ? page[page.length - 1] : undefined;
+      } while (cursor);
+    }
+    return states;
+  }
+
+  private async loadBatchRows(uniqueBookletIds: number[], timingOnly: boolean, runner?: QueryRunner) {
+    const loadLogs = () => this.loadLogAnomalyRowsInBatches(
+      uniqueBookletIds,
+      batchIds => this.bookletLogRepository
+        .createQueryBuilder('bookletLog', runner)
+        .where('bookletLog.bookletid IN (:...bookletIds)', {
+          bookletIds: batchIds
+        })
+        .select('bookletLog.id', 'id')
+        .addSelect('bookletLog.bookletid', 'bookletid')
+        .addSelect('bookletLog.key', 'key')
+        .addSelect('bookletLog.parameter', 'parameter')
+        .addSelect('bookletLog.ts', 'ts')
+        .orderBy('bookletLog.bookletid', 'ASC')
+        .addOrderBy('bookletLog.ts', 'ASC', 'NULLS LAST')
+        .addOrderBy('bookletLog.id', 'ASC')
+        .getRawMany<BookletLog>()
+    );
+    const loadSessions = () => this.loadLogAnomalyRowsInBatches(
+      uniqueBookletIds,
+      batchIds => this.sessionRepository
+        .createQueryBuilder('session', runner)
+        .where('session.bookletid IN (:...bookletIds)', {
+          bookletIds: batchIds
+        })
+        .select('session.id', 'id')
+        .addSelect('session.bookletid', 'bookletid')
+        .addSelect('session.ts', 'ts')
+        .addSelect('session.loadcompletems', 'loadcompletems')
+        .orderBy('session.bookletid', 'ASC')
+        .addOrderBy('session.id', 'ASC')
+        .getRawMany<LogAnomalySessionRow>()
+    );
+    const loadUnits = () => (timingOnly ? [] : this.loadLogAnomalyRowsInBatches(
+      uniqueBookletIds,
+      batchIds => this.unitRepository
+        .createQueryBuilder('unit', runner)
+        .where('unit.bookletid IN (:...bookletIds)', {
+          bookletIds: batchIds
+        })
+        .select(['unit.id', 'unit.bookletid', 'unit.name', 'unit.alias'])
+        .orderBy('unit.bookletid', 'ASC')
+        .addOrderBy('unit.id', 'ASC')
+        .getMany()
+    ));
+
+    // A transactional search already holds its connection. Never queue parallel SQL on it.
+    return runner ?
+      [await loadLogs(), await loadSessions(), await loadUnits()] as const :
+      Promise.all([loadLogs(), loadSessions(), loadUnits()]);
+  }
+
   private async findLogAnomaliesForBookletBatch(
     bookletIds: number[],
     thresholds: LogAnomalyThresholds,
     exclusions?: ResolvedWorkspaceExclusions,
-    timingOnly = false
+    timingOnly = false,
+    runner?: QueryRunner
   ): Promise<Map<number, LogAnomalySummary[]>> {
     let uniqueBookletIds = Array.from(
       new Set(bookletIds.map(id => Number(id)).filter(id => id > 0))
@@ -186,7 +283,7 @@ export class TestResultsAnomaliesService {
 
     const shouldApplyExclusions = this.hasResolvedExclusions(exclusions);
     const bookletNamesById = shouldApplyExclusions ?
-      await this.getBookletNamesById(uniqueBookletIds) :
+      await this.getBookletNamesById(uniqueBookletIds, runner) :
       new Map<number, string>();
 
     if (shouldApplyExclusions) {
@@ -202,56 +299,7 @@ export class TestResultsAnomaliesService {
       }
     }
 
-    const [bookletLogs, sessions, units] = await Promise.all([
-      this.loadLogAnomalyRowsInBatches(
-        uniqueBookletIds,
-        batchIds => this.bookletLogRepository
-          .createQueryBuilder('bookletLog')
-          .where('bookletLog.bookletid IN (:...bookletIds)', {
-            bookletIds: batchIds
-          })
-          .select('bookletLog.id', 'id')
-          .addSelect('bookletLog.bookletid', 'bookletid')
-          .addSelect('bookletLog.key', 'key')
-          .addSelect('bookletLog.parameter', 'parameter')
-          .addSelect('bookletLog.ts', 'ts')
-          .orderBy('bookletLog.bookletid', 'ASC')
-          .addOrderBy('bookletLog.ts', 'ASC', 'NULLS LAST')
-          .addOrderBy('bookletLog.id', 'ASC')
-          .getRawMany<BookletLog>()
-      ),
-      this.loadLogAnomalyRowsInBatches(
-        uniqueBookletIds,
-        batchIds => this.sessionRepository
-          .createQueryBuilder('session')
-          .where('session.bookletid IN (:...bookletIds)', {
-            bookletIds: batchIds
-          })
-          .select('session.id', 'id')
-          .addSelect('session.bookletid', 'bookletid')
-          .addSelect('session.browser', 'browser')
-          .addSelect('session.os', 'os')
-          .addSelect('session.screen', 'screen')
-          .addSelect('session.ts', 'ts')
-          .addSelect('session.loadcompletems', 'loadcompletems')
-          .orderBy('session.bookletid', 'ASC')
-          .addOrderBy('session.id', 'ASC')
-          .getRawMany<LogAnomalySessionRow>()
-      ),
-      timingOnly ? [] : this.loadLogAnomalyRowsInBatches(
-        uniqueBookletIds,
-        batchIds => this.unitRepository
-          .createQueryBuilder('unit')
-          .where('unit.bookletid IN (:...bookletIds)', {
-            bookletIds: batchIds
-          })
-          .select(['unit.id', 'unit.bookletid', 'unit.name', 'unit.alias'])
-          .orderBy('unit.bookletid', 'ASC')
-          .addOrderBy('unit.id', 'ASC')
-          .getMany()
-      )
-    ]);
-
+    const [bookletLogs, sessions, units] = await this.loadBatchRows(uniqueBookletIds, timingOnly, runner);
     const visibleUnits = shouldApplyExclusions ?
       (units || []).filter(unit => (
         !isExcludedByResolvedExclusions(
@@ -262,32 +310,11 @@ export class TestResultsAnomaliesService {
       )) :
       (units || []);
     const unitIds = visibleUnits.map(unit => Number(unit.id)).filter(id => id > 0);
-    const unitLogs = unitIds.length > 0 ?
-      await this.loadLogAnomalyRowsInBatches(
-        unitIds,
-        batchIds => this.unitLogRepository
-          .createQueryBuilder('unitLog')
-          .where('unitLog.unitid IN (:...unitIds)', { unitIds: batchIds })
-          .andWhere(
-            '(unitLog.key IN (:...analysisKeys) OR COALESCE(unitLog.ts, 0) = 0)',
-            { analysisKeys: ['STARTED', 'ENDED', 'PLAYER', 'PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS'] }
-          )
-          .select('unitLog.id', 'id')
-          .addSelect('unitLog.unitid', 'unitid')
-          .addSelect('unitLog.key', 'key')
-          .addSelect('unitLog.parameter', 'parameter')
-          .addSelect('unitLog.ts', 'ts')
-          .orderBy('unitLog.unitid', 'ASC')
-          .addOrderBy('unitLog.ts', 'ASC', 'NULLS LAST')
-          .addOrderBy('unitLog.id', 'ASC')
-          .getRawMany<UnitLog>()
-      ) :
-      [];
+    const unitLogsByUnit = await this.collectUnitLogs(unitIds, runner);
 
     const logsByBooklet = new Map<number, BookletLog[]>();
     const sessionsByBooklet = new Map<number, LogAnomalySessionRow[]>();
     const unitsByBooklet = new Map<number, Unit[]>();
-    const unitLogsByUnit = new Map<number, UnitLog[]>();
 
     (bookletLogs || []).forEach(log => {
       const list = logsByBooklet.get(log.bookletid) || [];
@@ -305,21 +332,15 @@ export class TestResultsAnomaliesService {
       list.push(unit);
       unitsByBooklet.set(unit.bookletid, list);
     });
-    (unitLogs || []).forEach(log => {
-      const list = unitLogsByUnit.get(log.unitid) || [];
-      list.push(log);
-      unitLogsByUnit.set(log.unitid, list);
-    });
 
     uniqueBookletIds.forEach(bookletId => {
       const logs = logsByBooklet.get(bookletId) || [];
       const bookletSessions = sessionsByBooklet.get(bookletId) || [];
       const bookletUnits = unitsByBooklet.get(bookletId) || [];
-      const findings = findSessionTimingAnomalies(logs, bookletSessions, thresholds);
+      const findings = findSessionTimingAnomalies(logs, bookletSessions, thresholds, bookletUnits, unitLogsByUnit);
       if (!timingOnly) {
-        const loading = findLoadingAnomaly(bookletSessions, bookletUnits, unitLogsByUnit, thresholds);
-        if (loading) findings.push(loading);
-        findings.push(...evaluateLogStates(logs, bookletUnits, unitLogsByUnit, thresholds.repeatedStartThreshold));
+        findings.push(...findLoadingAnomalies(bookletSessions, bookletUnits, unitLogsByUnit, thresholds));
+        findings.push(...evaluateLogStates(logs, bookletUnits, unitLogsByUnit, thresholds.repeatedStartThreshold, bookletSessions));
       }
       if (findings.length) result.set(bookletId, findings);
     });
@@ -334,6 +355,31 @@ export class TestResultsAnomaliesService {
     return result;
   }
 
+  // The generation is shared by all workers and changes on result invalidation.
+  private async snapshotKey(workspaceId: number, thresholds: LogAnomalyThresholds, exclusions?: ResolvedWorkspaceExclusions) {
+    if (!this.cacheService) return undefined;
+    try {
+      const version = await this.cacheService.getStrict<number>(LOG_DIAGNOSTICS_VERSION_PREFIX + workspaceId);
+      return JSON.stringify([workspaceId, version, thresholds, exclusions]);
+    } catch {
+      this.snapshots.clear();
+      return undefined;
+    }
+  }
+
+  private coveringSnapshot(key: string, ids: number[]) {
+    const snapshot = this.snapshots.get(key);
+    return snapshot && snapshot.expires > Date.now() && ids.every(id => snapshot.ids.has(id)) ? snapshot : undefined;
+  }
+
+  private selectSnapshot(fullKey: string | undefined, ids: number[], timingOnly: boolean) {
+    if (!fullKey) return {};
+    // A complete snapshot can answer either query. Timing snapshots never supply other rules.
+    const key = timingOnly ? `timing:${fullKey}` : fullKey;
+    const cached = this.coveringSnapshot(fullKey, ids) || (timingOnly ? this.coveringSnapshot(key, ids) : undefined);
+    return { key, cached };
+  }
+
   private async forEachLogAnomalyBatch(
     bookletIds: number[],
     thresholds: LogAnomalyThresholds,
@@ -341,11 +387,26 @@ export class TestResultsAnomaliesService {
     consumeBatch: (
       anomaliesByBooklet: Map<number, LogAnomalySummary[]>
     ) => void | Promise<void>,
-    timingOnly = false
+    timingOnly = false,
+    workspaceId?: number,
+    runner?: QueryRunner
   ): Promise<void> {
     const uniqueBookletIds = Array.from(
       new Set(bookletIds.map(id => Number(id)).filter(id => id > 0))
     );
+    const fullKey = workspaceId && uniqueBookletIds.length <= 10000 ?
+      await this.snapshotKey(workspaceId, thresholds, exclusions) : undefined;
+    const { key, cached } = this.selectSnapshot(fullKey, uniqueBookletIds, timingOnly);
+    if (cached) {
+      const subset = new Map<number, LogAnomalySummary[]>();
+      for (const id of uniqueBookletIds) {
+        const match = cached.findings.get(id);
+        if (match) subset.set(id, match);
+      }
+      await consumeBatch(subset);
+      return;
+    }
+    const findings = key ? new Map<number, LogAnomalySummary[]>() : undefined;
     const batches = this.getLogAnomalyIdBatches(uniqueBookletIds);
 
     for (const [batchIndex, batchIds] of batches.entries()) {
@@ -356,8 +417,10 @@ export class TestResultsAnomaliesService {
             batchIds,
             thresholds,
             exclusions,
-            timingOnly
+            timingOnly,
+            runner
           );
+        if (findings) anomaliesByBooklet.forEach((items, id) => findings.set(id, items));
         phase = 'aggregation';
         await consumeBatch(anomaliesByBooklet);
       } catch (error) {
@@ -369,12 +432,22 @@ export class TestResultsAnomaliesService {
         throw error;
       }
     }
+    if (key && findings) {
+      this.snapshots.delete(key);
+      const oldest = this.snapshots.keys().next().value;
+      if (oldest && this.snapshots.size >= 2) this.snapshots.delete(oldest);
+      this.snapshots.set(key, {
+        ids: new Set(uniqueBookletIds), findings, expires: Date.now() + 60000
+      });
+    }
   }
 
   async findLogAnomaliesForBooklets(
     bookletIds: number[],
     thresholds: LogAnomalyThresholds,
-    exclusions?: ResolvedWorkspaceExclusions
+    exclusions?: ResolvedWorkspaceExclusions,
+    workspaceId?: number,
+    runner?: QueryRunner
   ): Promise<Map<number, LogAnomalySummary[]>> {
     const result = new Map<number, LogAnomalySummary[]>();
     await this.forEachLogAnomalyBatch(
@@ -385,9 +458,27 @@ export class TestResultsAnomaliesService {
         anomaliesByBooklet.forEach((anomalies, bookletId) => {
           result.set(bookletId, anomalies);
         });
-      }
+      },
+      false,
+      workspaceId,
+      runner
     );
     return result;
+  }
+
+  private async withVisibleResponses(ids: number[], exclusions: ResolvedWorkspaceExclusions) {
+    if (!ids.length) return new Set<number>();
+    const query = this.unitRepository.createQueryBuilder('unit')
+      .innerJoin('unit.booklet', 'bookletEntity')
+      .innerJoin('bookletEntity.bookletinfo', 'bookletinfo')
+      .innerJoin('unit.responses', 'response')
+      .select('unit.bookletid', 'id')
+      .distinct(true)
+      .where('unit.bookletid = ANY(CAST(:ids AS int[]))', { ids });
+    applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
+    excludeAutocoderGeneratedResponses(query);
+    const rows = await query.getRawMany<{ id: number }>();
+    return new Set(rows.map(row => Number(row.id)));
   }
 
   async getLogAnomalySummary(
@@ -406,6 +497,7 @@ export class TestResultsAnomaliesService {
     const emptySummary: LogAnomalyDashboardSummary = {
       totalBooklets: 0,
       affectedBooklets: 0,
+      reviewWithResponses: 0,
       criticalBooklets: 0,
       warningBooklets: 0,
       infoBooklets: 0,
@@ -437,6 +529,7 @@ export class TestResultsAnomaliesService {
       return emptySummary;
     }
 
+    const reviewIds: number[] = [];
     const summary: LogAnomalyDashboardSummary = {
       ...emptySummary,
       totalBooklets: bookletIds.length,
@@ -448,7 +541,7 @@ export class TestResultsAnomaliesService {
       this.buildLogAnomalyThresholds(options),
       exclusions,
       anomaliesByBooklet => {
-        anomaliesByBooklet.forEach(anomalies => {
+        anomaliesByBooklet.forEach((anomalies, id) => {
           if (anomalies.length === 0) {
             return;
           }
@@ -457,7 +550,7 @@ export class TestResultsAnomaliesService {
           if (highest === 'critical') summary.criticalBooklets += 1;
           if (highest === 'warning') summary.warningBooklets += 1;
           if (highest === 'info') summary.infoBooklets += 1;
-          if (highest !== 'info') summary.affectedBooklets += 1;
+          if (highest !== 'info') reviewIds.push(id);
 
           anomalies.forEach(anomaly => {
             summary.totalAnomalyEvents += anomaly.count;
@@ -465,28 +558,25 @@ export class TestResultsAnomaliesService {
               (summary.byCode[anomaly.code] || 0) + 1;
           });
         });
-      });
-
+      },
+      false,
+      workspaceId);
+    summary.affectedBooklets = reviewIds.length;
+    summary.reviewWithResponses = (await this.withVisibleResponses(reviewIds, exclusions)).size;
     return summary;
   }
 
   async getLogAnomalyDetails(
     workspaceId: number,
-    options: {
-      longLoadingThresholdMs?: number | string;
-      focusLostThresholdMs?: number | string;
-      sessionSpanThresholdMs?: number | string;
-      repeatedStartThreshold?: number | string;
-      limit?: number | string;
-    } = {}
+    options: Partial<Record<keyof LogAnomalyThresholds | 'limit' | 'offset', number | string>> & { filter?: string } = {}
   ): Promise<LogAnomalyDetailsResponse> {
     if (!workspaceId || workspaceId <= 0) {
       throw new Error('Invalid workspaceId provided');
     }
 
-    const parsedLimit = Number(String(options.limit ?? '').trim() || 200);
+    const parsedLimit = Number(options.limit);
     const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ?
-      Math.min(Math.round(parsedLimit), 1000) :
+      Math.min(Math.max(1, Math.floor(parsedLimit)), 1000) :
       200;
 
     const exclusions =
@@ -535,15 +625,18 @@ export class TestResultsAnomaliesService {
     const anomaliesByBooklet = await this.findLogAnomaliesForBooklets(
       bookletIds,
       this.buildLogAnomalyThresholds(options),
-      exclusions
+      exclusions,
+      workspaceId
     );
+    const filters = expandLogFilters([typeof options.filter === 'string' ? options.filter || 'review' : 'review']);
+    const offset = Math.max(0, Math.trunc(Number(options.offset) || 0));
 
     const details = filteredRows
       .map((row): LogAnomalyDetailRow | null => {
         const bookletId = Number(row.bookletId);
         const anomalies = anomaliesByBooklet.get(bookletId) || [];
         const maxSeverity = anomalies[0]?.severity;
-        if (!maxSeverity || maxSeverity === 'info') return null;
+        if (!maxSeverity || !matchesLogFilters(anomalies, filters)) return null;
         return {
           bookletId,
           booklet: String(row.booklet || ''),
@@ -551,6 +644,7 @@ export class TestResultsAnomaliesService {
           code: String(row.code || ''),
           group: String(row.group || ''),
           login: String(row.login || ''),
+          hasResponses: false,
           maxSeverity,
           anomalies
         };
@@ -562,12 +656,15 @@ export class TestResultsAnomaliesService {
           this.getLogAnomalySortValue(b.maxSeverity);
         return severityDelta ||
           a.code.localeCompare(b.code) ||
-          a.booklet.localeCompare(b.booklet);
+          a.booklet.localeCompare(b.booklet) || a.bookletId - b.bookletId;
       });
 
+    const data = details.slice(offset, offset + limit);
+    const visible = await this.withVisibleResponses(details.map(row => row.bookletId), exclusions);
     return {
       total: details.length,
-      data: details.slice(0, limit)
+      withResponses: visible.size,
+      data: data.map(row => ({ ...row, hasResponses: visible.has(row.bookletId) }))
     };
   }
 }

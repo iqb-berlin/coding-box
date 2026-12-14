@@ -65,10 +65,16 @@ export class TestResultsSummaryFacade {
 
   private readonly reviewKeys = new Set(['controller_error', 'player_stuck_loading', 'missing_termination']);
   readonly reviewCodes = computed(() => this.codes().filter(item => this.reviewKeys.has(item.code)));
-  readonly contextCodes = computed(() => this.codes().filter(item => !this.reviewKeys.has(item.code)));
+  readonly contextCodes = computed(() => this.codes().filter(item => (
+    !this.reviewKeys.has(item.code) && !['booklet_logs_missing', 'player_run_unclear'].includes(item.code)
+  )));
 
   getLogAnomalyCodeLabel(code: string): string {
     const labels: Record<string, string> = {
+      booklet_logs_missing: this.uiTranslate('ui-text.test-results-summary.missing-logs'),
+      player_run_unclear: this.uiTranslate('ui-text.test-results-summary.unclear-run'),
+      duplicate_start: this.uiTranslate('ui-text.test-results-summary.duplicate-start'),
+      unit_time_span: this.uiTranslate('ui-text.test-results-summary.unit-span'),
       controller_error: this.uiTranslate('ui-text.test-results-summary.controller-error'),
       missing_termination: this.uiTranslate('ui-text.test-results-summary.no-completion'),
       connection_lost: this.uiTranslate('ui-text.test-results-summary.connection-lost'),

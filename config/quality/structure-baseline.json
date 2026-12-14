@@ -680,14 +680,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
-      "file": {},
-      "functions": {
-        "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
-          "max-lines-per-function": 154
-        }
-      }
-    },
     "apps/backend/src/app/database/services/test-results/test-results-deletion-query.service.ts": {
       "file": {
         "max-lines": 832
@@ -741,12 +733,9 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 1040
+        "max-lines": 1023
       },
       "functions": {
-        "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
-          "max-lines-per-function": 118
-        },
         "class TestResultsQueryService#1/method findPersonTestResults#1": {
           "max-lines-per-function": 216
         },
@@ -1078,7 +1067,7 @@
     },
     "apps/frontend/src/app/shared/services/test-result/test-result.service.ts": {
       "file": {
-        "max-lines": 815
+        "max-lines": 803
       },
       "functions": {}
     },
@@ -1134,7 +1123,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1218
+        "max-lines": 1215
       },
       "functions": {}
     },

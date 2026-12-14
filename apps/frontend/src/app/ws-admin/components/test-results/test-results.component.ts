@@ -51,10 +51,10 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  debounceTime, finalize,
+  debounceTime, finalize, takeUntil,
   Subject, Subscription
 } from 'rxjs';
-import { logThresholdOptions } from './test-results-flat-table-settings.facade';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import {
   calculateBookletProcessingTime, isBookletComplete, hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime
 } from './booklet-result-status';
@@ -115,6 +115,7 @@ import { BookletInfoDialogComponent } from '../booklet-info-dialog/booklet-info-
 import { UnitInfoDialogComponent } from '../unit-info-dialog/unit-info-dialog.component';
 
 import {
+  LOG_DETAILS_PAGE_SIZE,
   TestResultsLogAnomalyDetailsDialogComponent,
   TestResultsLogAnomalyDetailsDialogData,
   TestResultsLogAnomalyDetailsDialogResult
@@ -140,7 +141,7 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
   templateUrl: './test-results.component.html',
   styleUrls: ['./test-results.component.scss'],
   standalone: true,
-  providers: [TestResultsSummaryFacade, TestResultsDeletionFacade, TestResultsDetailsFacade, TestResultsStatisticsFacade, TestResultsImportFacade, TestResultsExportFacade,
+  providers: [TestResultsTablePreferences, TestResultsSummaryFacade, TestResultsDeletionFacade, TestResultsDetailsFacade, TestResultsStatisticsFacade, TestResultsImportFacade, TestResultsExportFacade,
     DatePipe,
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
@@ -916,7 +917,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   protected readonly loadingLogDetails = signal(false);
 
-  protected openLogAnomalyDetailsDialog(): void {
+  protected openLogAnomalyDetailsDialog(filter = 'review'): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId || this.loadingLogDetails()) return;
     this.loadingLogDetails.set(true);
@@ -926,21 +927,19 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       { duration: undefined }
     );
 
-    this.testResultService.getLogAnomalyDetails(workspaceId, {
-      ...logThresholdOptions(), limit: '1000'
-    }).pipe(
-      takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef), finalize(() => {
+    const thresholds = this.statistics.preferences.logThresholds();
+    const loadPage = (offset: number) => this.testResultService.getLogAnomalyDetails(workspaceId, {
+      ...thresholds, limit: String(LOG_DETAILS_PAGE_SIZE), offset: String(offset), filter
+    }).pipe(takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntil(this.statistics.preferences.thresholdsChanged$));
+    loadPage(0).pipe(
+      takeUntilDestroyed(this.destroyRef), finalize(() => {
         this.loadingLogDetails.set(false);
         loadingSnackBar.dismiss();
       })
     ).subscribe({
       next: details => {
         if (!details.data.length) {
-          this.snackBar.open(
-            this.uiTranslate('ui-text.test-results.no-log-anomaly-details'),
-            'OK',
-            { duration: 4000 }
-          );
+          this.snackBar.open(this.uiTranslate('ui-text.test-results.no-log-anomaly-details'), 'OK', { duration: 4000 });
           return;
         }
 
@@ -952,24 +951,22 @@ export class TestResultsComponent implements OnInit, OnDestroy {
           width: '900px',
           maxWidth: '95vw',
           data: {
-            affectedBooklets: details.total,
-            rows: details.data,
-            truncated: details.total > details.data.length
+            initialPage: details,
+            workspaceId,
+            loadPage,
+            label: filter === 'review' ? this.uiTranslate('ui-text.test-results.anomalous-booklets') :
+              this.summary.getLogAnomalyCodeLabel(filter)
           }
         });
 
         dialogRef.afterClosed().pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef)).subscribe(result => {
           if (result?.showTable) {
-            this.showLogAnomaliesInTable();
+            this.showLogAnomaliesInTable(filter);
           }
         });
       },
       error: () => {
-        this.snackBar.open(
-          this.uiTranslate('ui-text.test-results.log-anomalies-load-failed'),
-          'OK',
-          { duration: 4000 }
-        );
+        this.snackBar.open(this.uiTranslate('ui-text.test-results.log-anomalies-load-failed'), 'OK', { duration: 4000 });
       }
     });
   }

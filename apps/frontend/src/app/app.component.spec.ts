@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { signal } from '@angular/core';
 import { LocationStrategy } from '@angular/common';
-import { Router, NavigationEnd } from '@angular/router';
+import { Router, NavigationEnd, NavigationError } from '@angular/router';
 import {
   Observable, Subject, of, throwError
 } from 'rxjs';
@@ -47,7 +47,7 @@ describe('AppComponent', () => {
     loggedUser?: unknown;
   };
   let router: {
-    events: Subject<NavigationEnd>;
+    events: Subject<NavigationEnd | NavigationError>;
     url: string;
     navigateByUrl: jest.Mock;
     initialNavigation: jest.Mock;
@@ -100,7 +100,7 @@ describe('AppComponent', () => {
       isLoggedIn: false
     };
     router = {
-      events: new Subject<NavigationEnd>(),
+      events: new Subject<NavigationEnd | NavigationError>(),
       url: '/home?auth=session-expired&returnUrl=%2Fworkspace-admin%2F1%2Ftest-results',
       navigateByUrl: jest.fn().mockResolvedValue(true),
       initialNavigation: jest.fn()
@@ -131,6 +131,18 @@ describe('AppComponent', () => {
 
   afterEach(() => {
     window.history.replaceState(null, '', '/');
+  });
+
+  it('offers a manual reload only for failed route modules', async () => {
+    const view = TestBed.createComponent(AppComponent);
+    const open = TestBed.inject(MatSnackBar).open as jest.Mock;
+    open.mockReturnValue({ onAction: () => new Subject<void>() });
+    await view.componentInstance.ngOnInit();
+    open.mockClear();
+    router.events.next(new NavigationError(1, '/', new Error('ordinary navigation failure')));
+    expect(open).not.toHaveBeenCalled();
+    router.events.next(new NavigationError(2, '/', new Error('Failed to fetch dynamically imported module')));
+    expect(open).toHaveBeenCalledWith(expect.stringContaining('nicht geladen'), 'Neu laden');
   });
 
   it('uses a neutral background before the first replay navigation completes', () => {

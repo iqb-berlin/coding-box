@@ -314,8 +314,11 @@
     }
 
     button {
-      flex: 0 0 auto;
-      white-space: nowrap;
+      flex: 0 1 auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 40px;
+      white-space: normal;
 
       mat-icon {
         margin-right: 6px;

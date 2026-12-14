@@ -68,6 +68,8 @@ export class WorkspaceTestResultsService {
       sessionSpanThresholdMs?: number | string;
       repeatedStartThreshold?: number | string;
       limit?: number | string;
+      offset?: number | string;
+      filter?: string;
     } = {}
   ): Promise<LogAnomalyDetailsResponse> {
     return this.anomalies.getLogAnomalyDetails(workspaceId, options);
@@ -239,6 +241,10 @@ export class WorkspaceTestResultsService {
     { id: number; unitid: number; ts: string; key: string; parameter: string }[]
   > {
     return this.query.findUnitLogs(workspaceId, unitId);
+  }
+
+  async findBookletLogs(workspaceId: number, bookletId: number) {
+    return this.query.findBookletLogs(workspaceId, bookletId);
   }
 
   async findBookletLogsByUnitId(

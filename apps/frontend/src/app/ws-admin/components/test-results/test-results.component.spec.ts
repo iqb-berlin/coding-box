@@ -14,6 +14,7 @@ import {
 import { MatDialog } from '@angular/material/dialog';
 import { provideRouter } from '@angular/router';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import { TestResultsDeletionFacade } from './test-results-deletion.facade';
 import { TestResultsStatisticsFacade } from './test-results-statistics.facade';
 import { environment } from '../../../../environments/environment';
@@ -1041,6 +1042,46 @@ describe('TestResultsComponent', () => {
     expect(component.logAnomalySummaryRequested()).toBe(false);
   });
 
+  it('keeps thresholds in sync without storage and cancels outdated summary and detail requests', () => {
+    const stats = statisticsFacade();
+    const service = jest.mocked(TestBed.inject(TestResultService));
+    const prefs = fixture.debugElement.injector.get(TestResultsTablePreferences);
+    const save = (ms: number) => prefs.save({
+      ...prefs.value(),
+      focusLostThresholdMs: ms,
+      sessionBrowsersAllowlist: [],
+      sessionOsAllowlist: [],
+      sessionScreensAllowlist: []
+    });
+    const storage = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('unavailable'); });
+    try {
+      stats.setShowTestResultsLogAnomalies(true);
+      save(400000);
+      expect(service.getLogAnomalySummary).not.toHaveBeenCalled();
+      const pending = new Subject<never>();
+      service.getLogAnomalySummary.mockReturnValueOnce(pending);
+      stats.loadLogAnomalySummary();
+      expect(pending.observed).toBe(true);
+      save(600000);
+      expect(pending.observed).toBe(false);
+      expect(service.getLogAnomalySummary).toHaveBeenLastCalledWith(1, expect.objectContaining({ focusLostThresholdMs: '600000' }));
+      save(600000);
+      expect(service.getLogAnomalySummary).toHaveBeenCalledTimes(2);
+      const detail = new Subject<never>();
+      service.getLogAnomalyDetails.mockReturnValueOnce(detail);
+      (component as unknown as { openLogAnomalyDetailsDialog(filter: string): void }).openLogAnomalyDetailsDialog('focus_lost_long');
+      expect(service.getLogAnomalyDetails).toHaveBeenCalledWith(1, expect.objectContaining({ focusLostThresholdMs: '600000' }));
+      expect(detail.observed).toBe(true);
+      save(300000);
+      expect(detail.observed).toBe(false);
+      stats.setShowTestResultsLogAnomalies(false);
+      save(400000);
+      expect(service.getLogAnomalySummary).toHaveBeenCalledTimes(3);
+    } finally {
+      storage.mockRestore();
+    }
+  });
+
   it('should hide log quality when disabled by workspace setting', () => {
     expect(component.showTestResultsLogAnomalies()).toBe(false);
     expect(fixture.nativeElement.querySelector('.log-quality-card')).toBeNull();
@@ -1432,10 +1473,12 @@ describe('TestResultsComponent', () => {
     expect(root.querySelector('.log-quality-actions')).toBeNull();
     context.querySelector('summary')!.click();
     context.querySelector('button')!.click();
-    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'session_span_long' });
+    expect(TestBed.inject(TestResultService).getLogAnomalyDetails).toHaveBeenCalledWith(
+      1, expect.objectContaining({ filter: 'session_span_long' })
+    );
   });
 
-  it('requests the full review list up to the API limit with the configured thresholds', () => {
+  it('requests the first review page with the configured thresholds', () => {
     const stats = statisticsFacade();
     stats.setShowTestResultsLogAnomalies(true);
     stats.acceptLogAnomalySummary({
@@ -1446,15 +1489,20 @@ describe('TestResultsComponent', () => {
       infoBooklets: 1,
       totalAnomalyRules: 2,
       totalAnomalyEvents: 2,
-      byCode: { controller_error: 1, connection_lost: 1 }
+      reviewWithResponses: 0,
+      byCode: { controller_error: 1, connection_lost: 1, booklet_logs_missing: 1 }
     });
     fixture.detectChanges();
     const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('1 von 2 Testheften mit Heftprotokoll');
+    expect(root.querySelector<HTMLButtonElement>('.log-quality-actions button:last-child')!.disabled).toBe(true);
     expect(root.querySelectorAll('.log-quality-details .log-anomaly-chip')).toHaveLength(1);
     expect(root.querySelectorAll('.log-context .log-anomaly-chip')).toHaveLength(1);
     root.querySelector<HTMLButtonElement>('.log-quality-actions button')!.click();
     expect(TestBed.inject(TestResultService).getLogAnomalyDetails).toHaveBeenCalledWith(
-      1, expect.objectContaining({ limit: '1000', sessionSpanThresholdMs: '86400000' })
+      1, expect.objectContaining({
+        limit: '50', offset: '0', filter: 'review', sessionSpanThresholdMs: '86400000'
+      })
     );
   });
 

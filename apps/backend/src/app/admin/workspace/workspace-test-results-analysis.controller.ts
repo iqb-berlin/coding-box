@@ -171,7 +171,7 @@ export class WorkspaceTestResultsAnalysisController {
 
   @Get(':workspace_id/test-results/log-anomaly-details')
   @ApiOperation({
-    summary: 'Get unresolved test booklets with their associated technical context'
+    summary: 'Page test booklets by review priority or a diagnostic filter, including booklets without responses'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -190,14 +190,18 @@ export class WorkspaceTestResultsAnalysisController {
     @Query('focusLostThresholdMs', new DefaultValuePipe(300000), ParseIntPipe) focusLostThresholdMs?: number,
     @Query('sessionSpanThresholdMs', new DefaultValuePipe(86400000), ParseIntPipe) sessionSpanThresholdMs?: number,
     @Query('repeatedStartThreshold', new DefaultValuePipe(3), ParseIntPipe) repeatedStartThreshold?: number,
-    @Query('limit', new DefaultValuePipe(200), ParseIntPipe) limit?: number
+    @Query('limit', new DefaultValuePipe(200), ParseIntPipe) limit?: number,
+    @Query('offset', new DefaultValuePipe(0), ParseIntPipe) offset?: number,
+    @Query('filter') filter?: string
   ): Promise<unknown> {
     return this.workspaceTestResultsService.getLogAnomalyDetails(workspace_id, {
       longLoadingThresholdMs,
       focusLostThresholdMs,
       sessionSpanThresholdMs,
       repeatedStartThreshold,
-      limit
+      limit,
+      offset,
+      filter
     });
   }
 

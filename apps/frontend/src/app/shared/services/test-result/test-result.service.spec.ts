@@ -187,13 +187,15 @@ describe('TestResultService', () => {
       };
 
       service.getLogAnomalyDetails(mockWorkspaceId, {
-        limit: '20'
+        limit: '20', offset: '1000', filter: 'booklet_logs_missing'
       }).subscribe(res => {
         expect(res).toEqual(mockResponse);
       });
 
       const req = httpMock.expectOne(request => request.url === `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/log-anomaly-details` &&
-        request.params.get('limit') === '20'
+        request.params.get('limit') === '20' &&
+        request.params.get('offset') === '1000' &&
+        request.params.get('filter') === 'booklet_logs_missing'
       );
       expect(req.request.method).toBe('GET');
       req.flush(mockResponse);

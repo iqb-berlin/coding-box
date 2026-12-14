@@ -25,85 +25,201 @@ function isServerEvent(log: BookletLog): boolean {
   return log.key === 'CONNECTION' && ['LOST', 'POLLING'].includes(log.parameter);
 }
 
-function collectBookletState(logs: BookletLog[]) {
+function isStart(value: string) {
+  return value === 'LOADING' || value === 'RUNNING';
+}
+
+function isTermination(value?: string) {
+  return value === 'TERMINATED' || value === 'TERMINATED_PAUSED';
+}
+
+function collectControllerState(logs: BookletLog[]) {
   let controller: BookletLog | undefined;
+  let lastBoundary: BookletLog | undefined;
+  let lastTermination = 0;
+  let lastStart = 0;
+  let undatedTermination = false;
+  let started = false;
+  const starts = new Set<number>();
+  let duplicateStarts = 0;
+  let errors = 0;
+  for (const log of logs) {
+    if (log.key !== 'CONTROLLER') continue;
+    const time = Number(log.ts);
+    const start = isStart(log.parameter);
+    const end = isTermination(log.parameter);
+    if (start) started = true;
+    if (!(time > 0)) {
+      if (end) undatedTermination = true;
+      continue;
+    }
+    controller = latest(controller, log);
+    // Controller status and run boundaries must use the same ordering for equal timestamps.
+    if (start || end) lastBoundary = latest(lastBoundary, log);
+    if (log.parameter === 'ERROR') errors += 1;
+    if (log.parameter === 'LOADING') {
+      if (starts.has(time)) duplicateStarts += 1;
+      starts.add(time);
+    }
+    if (start) lastStart = Math.max(lastStart, time);
+    if (end) lastTermination = Math.max(lastTermination, time);
+  }
+  return {
+    controller,
+    lastTermination,
+    undatedTermination,
+    ended: isTermination(lastBoundary?.parameter),
+    started,
+    lastStart,
+    loads: starts.size,
+    duplicateStarts,
+    errors
+  };
+}
+
+function collectBookletState(logs: BookletLog[], lastSession: number) {
   let timer: BookletLog | undefined;
   let lastVisit = 0;
-  let lastTermination = 0;
-  let started = false;
-  let loads = 0;
-  let errors = 0;
+  let lastAlias = '';
   let lost = 0;
   let invalidTime = 0;
-  const debug = logs.filter(log => log.key === 'command executed' && log.parameter?.toLowerCase().includes('debug')).length;
+  let debug = 0;
   const visits = new Set<string>();
   for (const log of logs) {
     const value = log.parameter;
     const time = Number(log.ts || 0);
     // Testcenter writes server-side connection state changes with a synthetic zero.
-    if (!time && !isServerEvent(log)) invalidTime += 1;
-    if (log.key === 'CONTROLLER') {
-      controller = latest(controller, log);
-      if (value === 'ERROR') errors += 1;
-      if (value === 'LOADING') loads += 1;
-      if (['LOADING', 'RUNNING'].includes(value)) started = true;
-      if (['TERMINATED', 'TERMINATED_PAUSED'].includes(value)) {
-        lastTermination = Math.max(lastTermination, time);
-      }
-    }
+    if (!(time > 0) && !isServerEvent(log)) invalidTime += 1;
+    if (log.key === 'command executed' && value?.toLowerCase().includes('debug')) debug += 1;
     if (log.key === 'CONNECTION' && value === 'LOST') lost += 1;
     if (log.key === 'CURRENT_UNIT_ID' && value?.trim()) {
       visits.add(value.trim());
-      lastVisit = Math.max(lastVisit, time);
+      if (time >= lastVisit) {
+        lastVisit = time;
+        lastAlias = value.trim();
+      }
     }
     if (log.key === 'TESTLETS_TIMELEFT') timer = latest(timer, log);
   }
-
   return {
-    controller, timer, lastVisit, lastTermination, started, loads, errors, lost, invalidTime, debug, visits
+    ...collectControllerState(logs),
+    timer,
+    lastVisit,
+    lastAlias,
+    lastSession,
+    lost,
+    invalidTime,
+    debug,
+    visits
   };
 }
 
-function collectUnitState(logs: UnitLog[]) {
-  let invalidTime = 0;
-  let player: UnitLog | undefined;
-  let shown: UnitLog | undefined;
-  let answered: UnitLog | undefined;
+export interface UnitLogState {
+  player?: UnitLog;
+  lastRunning?: number;
+  undatedActivity?: boolean;
+  shown?: UnitLog;
+  answered?: UnitLog;
+  invalidTime: number;
+  firstStart: number;
+  lastEnd: number;
+  firstTime: number;
+  lastTime: number;
+}
+
+// Reduce each page immediately. Only the last states and time bounds are needed per unit.
+export function collectUnitStates(logs: UnitLog[], states = new Map<number, UnitLogState>()) {
   for (const log of logs) {
-    if (!Number(log.ts)) invalidTime += 1;
-    if (log.key === 'PLAYER' && (log.parameter === 'LOADING' || log.parameter === 'RUNNING')) {
-      player = latest(player, log);
+    let state = states.get(log.unitid);
+    if (!state) {
+      state = {
+        invalidTime: 0, firstStart: Infinity, lastEnd: -Infinity, firstTime: Infinity, lastTime: -Infinity
+      };
+      states.set(log.unitid, state);
     }
-    if (log.key === 'PRESENTATION_PROGRESS') shown = latest(shown, log);
-    if (log.key === 'RESPONSE_PROGRESS') answered = latest(answered, log);
+    const time = Number(log.ts);
+    if (time > 0) {
+      state.firstTime = Math.min(state.firstTime, time);
+      state.lastTime = Math.max(state.lastTime, time);
+      if (log.key === 'STARTED') state.firstStart = Math.min(state.firstStart, time);
+      if (log.key === 'ENDED') state.lastEnd = Math.max(state.lastEnd, time);
+    } else {
+      state.invalidTime += 1;
+      if ((log.key === 'PLAYER' && log.parameter === 'RUNNING') ||
+        log.key === 'PRESENTATION_PROGRESS' || log.key === 'RESPONSE_PROGRESS') {
+        state.undatedActivity = true;
+      }
+      continue;
+    }
+    if (log.key === 'PLAYER' && (log.parameter === 'LOADING' || log.parameter === 'RUNNING')) {
+      state.player = latest(state.player, log);
+      if (log.parameter === 'RUNNING') state.lastRunning = Math.max(state.lastRunning || 0, time);
+    }
+    if (log.key === 'PRESENTATION_PROGRESS') state.shown = latest(state.shown, log);
+    if (log.key === 'RESPONSE_PROGRESS') state.answered = latest(state.answered, log);
   }
-  return {
-    player, shown, answered, invalidTime
-  };
+  return states;
 }
 
-function collectUnitCounts(units: Unit[], unitLogs: Map<number, UnitLog[]>, state: ReturnType<typeof collectBookletState>) {
+type BookletState = ReturnType<typeof collectBookletState>;
+type UnitRef = NonNullable<LogAnomalySummary['units']>[number];
+
+function progressTime(state?: UnitLogState) {
+  return Math.max(Number(state?.shown?.ts || 0), Number(state?.answered?.ts || 0));
+}
+
+function loadConflict(alias: string | undefined, state: BookletState, time: number, lastProgress: number) {
+  if (!state.lastStart) return 'Ein zeitlich zuordenbarer Start des Hefts fehlt.';
+  if (state.lastTermination === time || lastProgress === time) return 'Zeitgleich wurde ein Abschluss oder Fortschritt gemeldet.';
+  if (state.undatedTermination) return 'Ein Abschluss ohne gültige Zeit lässt sich dem Durchlauf nicht sicher zuordnen.';
+  if (state.ended) return 'Das Heft war bereits beendet. Danach ist kein neuer Start belegt.';
+  if (state.lastStart > time) return 'Nach der Lademeldung wurde das Heft erneut gestartet.';
+  if (lastProgress > time) return 'Eine andere Aufgabe meldet danach noch Fortschritt.';
+  if (state.lastSession > Math.max(state.lastStart, state.lastVisit)) return 'Die letzte Sitzung beginnt nach dem letzten Start und Aufgabenaufruf.';
+  if (alias && state.lastAlias && state.lastVisit >= state.lastStart && alias !== state.lastAlias) {
+    return 'Der letzte Aufgabenaufruf gehört zu einer anderen Aufgabe.';
+  }
+  return undefined;
+}
+
+function classifyLoad(ref: UnitRef, alias: string | undefined, current: UnitLogState | undefined, state: BookletState, lastProgress: number) {
+  const time = Number(current?.player?.ts);
+  if (current?.player?.parameter !== 'LOADING' || !(time > 0)) return undefined;
+  if (Math.max(state.lastTermination, state.lastVisit, progressTime(current)) > time) return undefined;
+  if (current.undatedActivity) return { ...ref, reason: 'Eine Lauf- oder Fortschrittsmeldung hat keine gültige Zeit.' };
+  // A visit and its own player start commonly share a timestamp. Cross-source
+  // events at that instant cannot be ordered reliably.
+  const reason = current.lastRunning === time ? 'Der Player meldet zeitgleich einen laufenden Zustand.' :
+    loadConflict(alias, state, time, lastProgress);
+  return reason ? { ...ref, reason } : ref;
+}
+
+function collectUnitCounts(units: Unit[], states: Map<number, UnitLogState>, state: BookletState) {
   let invalidTime = state.invalidTime;
-  let missingAlias = 0;
-  let missingProgress = 0;
-  let presentation = 0;
-  let response = 0;
-  let pending = 0;
+  const missingAlias: UnitRef[] = [];
+  const missingProgress: UnitRef[] = [];
+  const presentation: UnitRef[] = [];
+  const response: UnitRef[] = [];
+  const pending: UnitRef[] = [];
+  const unclear: UnitRef[] = [];
+  const lastProgress = units.reduce((max, unit) => Math.max(max, progressTime(states.get(unit.id))), 0);
   for (const unit of units) {
     const alias = unit.alias?.trim();
-    if (alias && !state.visits.has(alias)) missingAlias += 1;
-    const {
-      player, shown, answered, invalidTime: missingTime
-    } = collectUnitState(unitLogs.get(unit.id) || []);
-    invalidTime += missingTime;
-    if (shown && shown.parameter !== 'complete') presentation += 1;
-    if (answered && answered.parameter !== 'complete') response += 1;
-    if (!shown || !answered) missingProgress += 1;
-    const lastActivity = Math.max(state.lastVisit, state.lastTermination, Number(shown?.ts || 0), Number(answered?.ts || 0));
-    if (player?.parameter === 'LOADING' && Number(player.ts) > 0 && lastActivity <= Number(player.ts)) pending += 1;
+    const ref = { id: unit.id, name: alias || unit.name || String(unit.id) };
+    if (alias && !state.visits.has(alias)) missingAlias.push(ref);
+    const current = states.get(unit.id);
+    const shown = current?.shown;
+    const answered = current?.answered;
+    invalidTime += current?.invalidTime || 0;
+    if (shown && shown.parameter !== 'complete') presentation.push(ref);
+    if (answered && answered.parameter !== 'complete') response.push(ref);
+    if (!shown || !answered) missingProgress.push(ref);
+    const load = classifyLoad(ref, alias, current, state, lastProgress);
+    if (load?.reason) unclear.push(load);
+    else if (load) pending.push(load);
   }
   return {
-    pending, invalidTime, missingAlias, presentation, response, missingProgress
+    pending, unclear, invalidTime, missingAlias, presentation, response, missingProgress
   };
 }
 
@@ -111,18 +227,26 @@ function collectUnitCounts(units: Unit[], unitLogs: Map<number, UnitLog[]>, stat
 export function evaluateLogStates(
   logs: BookletLog[],
   units: Unit[],
-  unitLogs: Map<number, UnitLog[]>,
-  startThreshold: number
+  unitLogs: Map<number, UnitLogState>,
+  startThreshold: number,
+  sessions: { ts: number | null }[] = []
 ): LogAnomalySummary[] {
   const findings: LogAnomalySummary[] = [];
-  const info = (code: LogAnomalyCode, label: string, evidence: string, count = 1) => {
+  const info = (code: LogAnomalyCode, label: string, evidence: string, occurrences: number | UnitRef[] = 1) => {
+    const count = Array.isArray(occurrences) ? occurrences.length : occurrences;
     if (count > 0) {
       findings.push({
-        code, severity: 'info', label, evidence, count
+        code,
+        severity: 'info',
+        label,
+        evidence,
+        count,
+        units: Array.isArray(occurrences) ? occurrences : undefined
       });
     }
   };
-  const state = collectBookletState(logs);
+  const lastSession = sessions.reduce((last, item) => Math.max(last, Number(item.ts || 0)), 0);
+  const state = collectBookletState(logs, lastSession);
   const {
     controller, timer, started, loads, errors, lost, debug
   } = state;
@@ -136,7 +260,7 @@ export function evaluateLogStates(
     });
   } else {
     info('controller_error_earlier', 'Früherer Controller-Fehler', 'Nach ERROR wurde ein weiterer Controller-Status protokolliert.', errors);
-    if (controller?.parameter === 'RUNNING' || controller?.parameter === 'LOADING') {
+    if (controller && isStart(controller.parameter) && !state.undatedTermination) {
       findings.push({
         code: 'missing_termination',
         severity: 'warning',
@@ -146,8 +270,12 @@ export function evaluateLogStates(
       });
     }
   }
+  if (!logs.length) {
+    info('booklet_logs_missing', 'Heftprotokoll fehlt', 'Kein Heftprotokoll vorhanden. Import und Zuordnung prüfen. Der Abschluss ist nicht beurteilbar.');
+  }
   if (logs.length && !started) info('orphan_logs', 'Protokoll ohne Start', 'Kein Controller-Start im Testheftprotokoll.');
-  if (loads >= startThreshold) info('repeated_start', 'Mehrfach gestartet', `${loads} Startmeldungen des Controllers.`, loads);
+  info('duplicate_start', 'Zeitgleiche Startmeldungen', 'Weitere Startmeldungen zum selben Zeitpunkt zählen nicht als eigener Start.', state.duplicateStarts);
+  if (loads >= startThreshold) info('repeated_start', 'Mehrere Startmeldungen', `${loads} Startmeldungen zu unterschiedlichen Zeitpunkten.`, loads);
   if (timer && hasRemainingTime(timer.parameter)) {
     info('timer_left_on_exit', 'Restzeit beim letzten Stand', 'Mindestens ein Timer hat zuletzt noch Restzeit.');
   }
@@ -155,20 +283,34 @@ export function evaluateLogStates(
   info('debug_command', 'Debug-Befehl', 'Debug-Befehl ausgeführt.', debug);
 
   const {
-    pending, invalidTime, missingAlias, presentation, response, missingProgress
+    pending, unclear, invalidTime, missingAlias, presentation, response, missingProgress
   } =
     collectUnitCounts(units, unitLogs, state);
-  if (pending) {
+  if (pending.length) {
     findings.push({
       code: 'player_stuck_loading',
       severity: 'critical',
       label: 'Player-Start offen',
-      evidence: 'Zuletzt LOADING ohne späteren Fortschritt, weiteren Aufgabenaufruf oder Abschluss.',
-      count: pending
+      evidence: 'Die Aufgabe meldet Laden. Fortschritt, ein weiterer Aufgabenaufruf oder ein Abschluss danach fehlen. Aufgabenprotokoll prüfen.',
+      count: pending.length,
+      units: pending
     });
   }
-  info('timestamp_zero', 'Zeitstempel fehlt', 'Einträge ohne verwertbare Clientzeit.', invalidTime);
-  info('unit_progress_incomplete', 'Aufgabenaufruf fehlt', 'Kein passender Eintrag CURRENT_UNIT_ID.', missingAlias);
+  if (unclear.length) {
+    findings.push({
+      code: 'player_run_unclear',
+      severity: 'info',
+      label: 'Zuordnung zum Durchlauf prüfen',
+      evidence: 'Lademeldung ohne eindeutigen Durchlauf. Sitzung, Aufgabenaufruf, Fortschritt und Abschluss zeitlich vergleichen.',
+      count: unclear.length,
+      units: unclear
+    });
+  }
+  info('timestamp_zero', 'Zeitstempel fehlt', state.undatedTermination ?
+    'Ein Abschluss hat keine gültige Zeit. Die Reihenfolge von Start und Abschluss ist unklar.' :
+    'Einträge ohne verwertbare Clientzeit.', invalidTime);
+  if (!logs.length && !units.some(unit => unitLogs.has(unit.id))) return findings;
+  if (logs.length) info('unit_progress_incomplete', 'Aufgabenaufruf fehlt', 'Kein passender Eintrag CURRENT_UNIT_ID.', missingAlias);
   info('presentation_incomplete', 'Darstellung unvollständig', 'Letzter Darstellungsfortschritt ist nicht vollständig.', presentation);
   info('response_incomplete', 'Antwortfortschritt unvollständig', 'Letzter Antwortfortschritt ist nicht vollständig.', response);
   info('progress_missing', 'Fortschrittsangabe fehlt', 'Darstellungs- oder Antwortfortschritt fehlt im Protokoll.', missingProgress);

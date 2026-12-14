@@ -156,7 +156,7 @@
   &.warning {
     border-color: rgba(245, 124, 0, 0.36);
     background: rgba(245, 124, 0, 0.10);
-    color: #bf5f00;
+    color: #914400;
   }
 
   &.info {
@@ -195,7 +195,39 @@
   row-gap: 8px;
 }
 
+.log-evidence {
+  width: 185px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+
+  summary {
+    cursor: pointer;
+    white-space: normal;
+  }
+
+  &[open] mat-icon {
+    transform: rotate(180deg);
+  }
+}
+
+.filter-toggle, .compact-actions {
+  display: none;
+}
+
 @media (max-width: 768px) {
+  .flat-filter-bar:not(.expanded),
+  .mat-column-actions button:not(.compact-actions) {
+    display: none;
+  }
+
+  .filter-toggle, .compact-actions {
+    display: inline-flex;
+  }
+
+  .filter-toggle {
+    margin: 8px 0;
+  }
+
   .flat-filter-field-xl {
     flex-basis: 150px;
   }
@@ -209,7 +241,15 @@
     }
 
     .mat-column-actions {
-      min-width: 200px;
+      min-width: 48px;
+      padding: 0 4px !important;
+      font-size: 11px;
+      white-space: normal;
+      background: var(--mat-table-background-color, #fff);
+    }
+
+    .mat-column-logStatus {
+      white-space: normal;
     }
   }
 }

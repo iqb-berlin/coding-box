@@ -2440,6 +2440,7 @@ describe('WorkspaceTestResultsService', () => {
       await expect(service.getLogAnomalySummary(1)).resolves.toEqual({
         totalBooklets: 2001,
         affectedBooklets: 2,
+        reviewWithResponses: 0,
         criticalBooklets: 2,
         warningBooklets: 0,
         infoBooklets: 1,
@@ -2453,6 +2454,36 @@ describe('WorkspaceTestResultsService', () => {
       });
       expect(batchService.findLogAnomaliesForBookletBatch)
         .toHaveBeenCalledTimes(3);
+    });
+
+    it('loads one scoped booklet without a unit or visible answers', async () => {
+      const query = mockQueryBuilder();
+      (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(query);
+      await expect(service.findBookletLogs(7, 42)).rejects.toThrow('Booklet not found.');
+      expect(query.where).toHaveBeenCalledWith('person.workspace_id = :workspaceId', { workspaceId: 7 });
+      expect(query.andWhere).toHaveBeenCalledWith('person.consider = TRUE');
+      expect(bookletLogRepository.createQueryBuilder).not.toHaveBeenCalled();
+      query.getExists.mockResolvedValue(true);
+      await expect(service.findBookletLogs(7, 42)).resolves.toEqual({
+        bookletId: 42, logs: [], sessions: [], units: []
+      });
+    });
+
+    it('pages a dense unit and resolves tied events across pages', async () => {
+      const qb = mockQueryBuilder();
+      const unitQb = mockQueryBuilder();
+      (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
+      unitQb.getMany.mockResolvedValue([{ id: 11, bookletid: 1 }]);
+      (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValueOnce(Array.from({ length: 25000 }, (_, i) => ({
+        unitid: 11, id: i + 1, key: 'PLAYER', parameter: 'LOADING', ts: 1
+      }))).mockResolvedValueOnce([{
+        unitid: 11, id: 25001, key: 'PLAYER', parameter: 'RUNNING', ts: 1
+      }]);
+      const result = await fixture.anomalies.findLogAnomaliesForBooklets([1], thresholds);
+      expect(qb.limit).toHaveBeenCalledWith(25000);
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('lastUnit'), { lastUnit: 11, lastId: 25000 });
+      expect(result.get(1)?.map(item => item.code)).not.toContain('player_run_unclear');
     });
 
     it('should split unit log lookups into batches', async () => {
@@ -2654,7 +2685,7 @@ describe('WorkspaceTestResultsService', () => {
           }
         );
 
-      expect(anomaliesByBooklet.get(1) || []).toEqual([]);
+      expect(anomaliesByBooklet.get(1)).toEqual([expect.objectContaining({ code: 'booklet_logs_missing' })]);
       expect(unitLogRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
 

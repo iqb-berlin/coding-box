@@ -193,17 +193,46 @@
       </div>
     </div>
 
+    @let missing = summary.byCode['booklet_logs_missing'] || 0;
+    <p class="section-description">
+      {{ 'ui-text.test-results.coverage' | translate: { present: summary.totalBooklets - missing, total: summary.totalBooklets, missing: missing } }}
+    </p>
+    @if (missing || summary.byCode['player_run_unclear']) {
+    <div class="log-quality-note neutral">
+      <mat-icon aria-hidden="true">info</mat-icon>
+      <span>{{ 'ui-text.test-results.assignment-hint' | translate }}</span>
+      @if (missing) {
+      <button mat-stroked-button type="button" [disabled]="loadingLogDetails()"
+        (click)="openLogAnomalyDetailsDialog('booklet_logs_missing')">
+        {{ 'ui-text.test-results-summary.missing-logs' | translate }} ({{ missing }})
+      </button>
+      }
+      @if (summary.byCode['player_run_unclear']; as unclear) {
+      <button mat-stroked-button type="button" [disabled]="loadingLogDetails()"
+        (click)="openLogAnomalyDetailsDialog('player_run_unclear')">
+        {{ 'ui-text.test-results-summary.unclear-run' | translate }} ({{ unclear }})
+      </button>
+      }
+    </div>
+    }
     @if (summary.affectedBooklets === 0) {
-    <div class="log-quality-note clean">
-      <mat-icon>check_circle</mat-icon>
+    @if (summary.totalBooklets > missing && !summary.byCode['player_run_unclear']) {
+    <div class="log-quality-note" [class.clean]="!missing" [class.neutral]="missing > 0">
+      <mat-icon>{{ missing ? 'info' : 'check_circle' }}</mat-icon>
       <span>{{ 'ui-text.test-results.no-log-anomalies' | translate }}</span>
     </div>
+    }
     } @else {
     <p class="section-description">{{ 'ui-text.test-results.log-quality-counts' | translate }}</p>
+    @if (summary.reviewWithResponses !== undefined) {
+    <p class="section-description">
+      {{ 'ui-text.test-results.visible-booklets' | translate: { visible: summary.reviewWithResponses, missing: summary.affectedBooklets - summary.reviewWithResponses } }}
+    </p>
+    }
     <div class="log-quality-details">
       <div class="log-quality-top-codes">
         @for (item of reviewCodes(); track item.code) {
-        <button type="button" class="log-anomaly-chip" (click)="showLogAnomaliesInTable(item.code)">
+        <button type="button" class="log-anomaly-chip" [disabled]="loadingLogDetails()" (click)="openLogAnomalyDetailsDialog(item.code)">
           {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
         </button>
         }
@@ -213,7 +242,7 @@
           <mat-icon>troubleshoot</mat-icon>
           {{ 'ws-admin.export-options.item-dataset-diagnostics-show-details' | translate }}
         </button>
-        <button mat-stroked-button type="button" (click)="showLogAnomaliesInTable()">
+        <button mat-stroked-button type="button" [disabled]="summary.reviewWithResponses === 0" (click)="showLogAnomaliesInTable()">
           <mat-icon>table_chart</mat-icon>
           {{ 'ui-text.test-results.show-in-table' | translate }}
         </button>
@@ -227,7 +256,7 @@
       <div class="log-quality-top-codes">
         @for (item of contextCodes(); track item.code) {
         <button type="button" class="log-anomaly-chip" [class.slow]="item.code === 'very_long_loading'"
-          (click)="showLogAnomaliesInTable(item.code)">
+          [disabled]="loadingLogDetails()" (click)="openLogAnomalyDetailsDialog(item.code)">
           {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
         </button>
         }

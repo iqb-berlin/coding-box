@@ -100,7 +100,11 @@ export type LogAnomalyCode =
   | 'progress_missing'
   | 'debug_command'
   | 'session_span_long'
-  | 'orphan_logs';
+  | 'orphan_logs'
+  | 'booklet_logs_missing'
+  | 'player_run_unclear'
+  | 'duplicate_start'
+  | 'unit_time_span';
 
 export interface LogAnomalySummary {
   code: LogAnomalyCode;
@@ -108,6 +112,7 @@ export interface LogAnomalySummary {
   label: string;
   evidence: string;
   count: number;
+  units?: { id: number; name: string; reason?: string }[];
 }
 
 export interface LogAnomalyThresholds {
@@ -125,6 +130,7 @@ export interface TextSearchFilter {
 export interface LogAnomalyDashboardSummary {
   totalBooklets: number;
   affectedBooklets: number;
+  reviewWithResponses: number;
   criticalBooklets: number;
   warningBooklets: number;
   infoBooklets: number;
@@ -140,12 +146,14 @@ export interface LogAnomalyDetailRow {
   code: string;
   group: string;
   login: string;
+  hasResponses: boolean;
   maxSeverity: LogAnomalySeverity;
   anomalies: LogAnomalySummary[];
 }
 
 export interface LogAnomalyDetailsResponse {
   total: number;
+  withResponses: number;
   data: LogAnomalyDetailRow[];
 }
 
@@ -217,9 +225,6 @@ export interface LogDeleteCounts {
 export type LogAnomalySessionRow = {
   id: number;
   bookletid: number;
-  browser: string | null;
-  os: string | null;
-  screen: string | null;
   ts: number | null;
   loadcompletems: number | null;
 };

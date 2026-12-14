@@ -20,6 +20,7 @@ import {
   FlatTestResultResponsesResponse,
   TestResultService
 } from '../../../shared/services/test-result/test-result.service';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
 import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
 
@@ -74,6 +75,7 @@ describe('TestResultsFlatTableComponent', () => {
         TranslateModule.forRoot()
       ],
       providers: [
+        TestResultsTablePreferences,
         provideZonelessChangeDetection(),
         { provide: FileService, useValue: { getBookletInfo: jest.fn().mockReturnValue(of({})), getUnitInfo: jest.fn().mockReturnValue(of({})) } },
         {
@@ -329,6 +331,8 @@ describe('TestResultsFlatTableComponent', () => {
   });
 
   it.each([
+    ['booklet_logs_missing', 'logMissingBooklet'], ['player_run_unclear', 'logUnclear'],
+    ['duplicate_start', 'logDuplicate'], ['unit_time_span', 'logUnitSpan'],
     ['review', 'logReview'], ['focus_lost_long', 'logFocus'], ['session_span_long', 'logSpan'],
     ['player_stuck_loading', 'logPlayer'], ['response_incomplete', 'logResponse']
   ])('round-trips the dashboard filter %s', (code, option) => {

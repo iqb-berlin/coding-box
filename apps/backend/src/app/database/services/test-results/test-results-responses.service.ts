@@ -117,7 +117,7 @@ export class TestResultsResponsesService {
     queryRunner?: QueryRunner
   ): Promise<FlatResponseResult> {
     const filters = normalizeFlatResponseFilters(options);
-    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId, queryRunner?.manager);
     const logAnomalyThresholds = this.anomalies.buildLogAnomalyThresholds({
       longLoadingThresholdMs: filters.longLoadingThresholdMs,
       focusLostThresholdMs: options.focusLostThresholdMs,
@@ -198,10 +198,18 @@ export class TestResultsResponsesService {
       await this.anomalies.findLogAnomaliesForBooklets(
         mapped.map(row => row.bookletId),
         logAnomalyThresholds,
-        exclusions
+        exclusions,
+        workspaceId,
+        queryRunner
       ) :
       new Map<number, LogAnomalySummary[]>();
 
+    // A row carries the booklet status only. Unit links belong to the details dialog.
+    anomaliesByBooklet.forEach((items, id) => {
+      if (items.some(item => item.units)) {
+        anomaliesByBooklet.set(id, items.map(item => ({ ...item, units: undefined })));
+      }
+    });
     return [
       mapped.map(row => ({
         ...row,
@@ -242,7 +250,7 @@ export class TestResultsResponsesService {
     applyFlatResponseTextFilters(query, { ...filters, response: '' });
     applyIgnoredBookletsToQuery(query, exclusions.ignoredBooklets, 'bookletinfo');
     const rows = await query.getRawMany<{ id: number }>();
-    return this.anomalies.filterBookletIds(rows.map(row => row.id), codes, thresholds, exclusions);
+    return this.anomalies.filterBookletIds(rows.map(row => row.id), codes, thresholds, exclusions, workspaceId, runner);
   }
 
   private createFlatResponseQuery(

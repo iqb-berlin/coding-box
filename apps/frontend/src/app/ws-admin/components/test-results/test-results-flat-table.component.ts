@@ -8,6 +8,7 @@ import { FormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
+import { MatMenuModule } from '@angular/material/menu';
 import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
@@ -44,6 +45,7 @@ export { FlatResponseFilters } from './test-results-flat-table.models';
     MatFormFieldModule,
     MatInputModule,
     MatIconModule,
+    MatMenuModule,
     MatButtonModule,
     MatPaginatorModule,
     MatDividerModule,
@@ -78,10 +80,6 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   protected readonly isLoadingFlat = this.data.loading;
   readonly audioLowThreshold = computed(() => this.settings.value().audioLowThreshold);
   readonly shortProcessingThresholdMs = computed(() => this.settings.value().shortProcessingThresholdMs);
-  readonly longLoadingThresholdMs = computed(() => this.settings.value().longLoadingThresholdMs);
-  readonly focusLostThresholdMs = computed(() => this.settings.value().focusLostThresholdMs);
-  readonly sessionSpanThresholdMs = computed(() => this.settings.value().sessionSpanThresholdMs);
-  readonly repeatedStartThreshold = computed(() => this.settings.value().repeatedStartThreshold);
   readonly processingDurationMin = computed(() => this.settings.value().processingDurationMin);
   readonly processingDurationMax = computed(() => this.settings.value().processingDurationMax);
   readonly sessionBrowsersAllowlist = computed(() => this.settings.value().sessionBrowsersAllowlist);
@@ -105,6 +103,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   readonly flatDisplayedColumns = signal<string[]>([...this.baseFlatDisplayedColumns]);
 
   readonly showLogAnomaliesInTable = signal(false);
+  protected readonly filtersExpanded = signal(false);
 
   private logAnomalyTableSettingLoaded = false;
 
@@ -515,10 +514,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
         String(this.shortProcessingThresholdMs()) :
         '',
       longLoading: this.flatFilters().longLoading ? 'true' : '',
-      longLoadingThresholdMs: String(this.longLoadingThresholdMs()),
-      focusLostThresholdMs: String(this.focusLostThresholdMs()),
-      sessionSpanThresholdMs: String(this.sessionSpanThresholdMs()),
-      repeatedStartThreshold: String(this.repeatedStartThreshold()),
+      ...this.settings.logThresholds(),
       processingDurations: '',
       processingDurationMin: this.processingDurationEnabled() ?
         String(this.processingDurationMin()) :
@@ -583,10 +579,6 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
     return REGEX_FLAT_RESPONSE_FILTER_FIELDS.includes(
       field as RegexFlatResponseFilterField
     );
-  }
-
-  protected hasLogAnomaliesForRow(row: FlatResponseRow): boolean {
-    return (row.logAnomalies || []).length > 0;
   }
 
   protected getLogAnomalySeverity(row: FlatResponseRow): LogAnomalySummary['severity'] | '' {

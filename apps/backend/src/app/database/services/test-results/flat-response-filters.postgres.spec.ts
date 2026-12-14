@@ -183,6 +183,31 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     await expectResponses(filters, ids);
   });
 
+  it('reuses one transaction connection for combined searches, exclusions and row details', async () => {
+    const single = await new DataSource({
+      ...db.options,
+      extra: { ...db.options.extra, max: 1, connectionTimeoutMillis: 1500 }
+    }).initialize();
+    try {
+      const exclusions = createMock<WorkspaceExclusionService>({
+        resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: ['IGNORED'], ignoredBooklets: [], testletIgnoredUnits: [] })
+      });
+      const diagnostics = new TestResultsAnomaliesService(
+        single.getRepository(Unit), single.getRepository(Booklet), single.getRepository(BookletLog), single.getRepository(Session), single.getRepository(UnitLog), exclusions
+      );
+      const responses = new TestResultsResponsesService(single.getRepository(ResponseEntity), single, exclusions, diagnostics);
+      const opts = { page: 1, limit: 50, logAnomalies: 'connection_lost' };
+      const [matches] = await responses.findFlatResponses(42, { ...opts, regexSearch: true, code: '^A$' });
+      expect(matches.map(row => row.responseId)).toEqual([1, 2, 3, 4]);
+      const [rows] = await responses.findFlatResponses(42, { ...opts, responseValue: 'answer', includeLogAnomalies: 'true' });
+      expect(rows.map(row => row.responseId)).toEqual([4]);
+      expect(rows[0].logAnomalies).toContainEqual(expect.objectContaining({ code: 'connection_lost' }));
+      expect(exclusions.resolveExclusionsForQueries).toHaveBeenCalledWith(42, expect.objectContaining({ connection: single }));
+    } finally {
+      await single.destroy();
+    }
+  });
+
   it('keeps booklet anomaly counts independent of the page and other filters', async () => {
     await expectResponses({ logAnomalies: 'connection_lost', limit: 2, page: 2 }, [3, 4], 4);
     await expectResponses({ logAnomalies: 'connection_lost', response: 'D' }, [4]);
@@ -233,6 +258,45 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     }
   });
 
+  it('ignores undated starts in both SQL paths and in the diagnostic filters', async () => {
+    await db.query(`INSERT INTO unitlog (id, unitid, key, ts) VALUES
+      (81, 4, 'STARTED', 0), (82, 4, 'ENDED', 65000), (83, 4, 'STARTED', -1)`);
+    try {
+      await expectResponses({ longLoading: 'true' }, []);
+      await expectResponses({ longLoading: 'true', unit: 'UNIT_D' }, []);
+      await expectResponses({ logAnomalies: 'long_loading,very_long_loading' }, []);
+      await expectResponses({ logAnomalies: 'timestamp_zero' }, [7]);
+      await db.query("INSERT INTO unitlog (id, unitid, key, ts) VALUES (84, 4, 'STARTED', 5000)");
+      await expectResponses({ longLoading: 'true' }, [7]);
+      await expectResponses({ longLoading: 'true', unit: 'UNIT_D' }, [7]);
+      await expectResponses({ logAnomalies: 'very_long_loading' }, [7]);
+    } finally {
+      await db.query('DELETE FROM unitlog WHERE id BETWEEN 81 AND 84');
+    }
+  });
+
+  it('counts mixed session and unit durations only in their respective categories', async () => {
+    await db.query(`INSERT INTO unitlog (id, unitid, key, ts) VALUES (81, 1, 'STARTED', 1000), (82, 1, 'ENDED', 36000);
+      UPDATE session SET loadcompletems = 70000 WHERE id = 101`);
+    try {
+      const summary = await anomalies.getLogAnomalySummary(42);
+      expect(summary.byCode).toMatchObject({ long_loading: 1, very_long_loading: 1 });
+      const details = await anomalies.getLogAnomalyDetails(42, { filter: 'very_long_loading' });
+      const findings = details.data[0].anomalies;
+      expect(findings.find(item => item.code === 'long_loading')).toMatchObject({
+        count: 1, units: [{ id: 1 }], evidence: expect.stringContaining('35000 ms')
+      });
+      const veryLong = findings.find(item => item.code === 'very_long_loading');
+      expect(veryLong).toMatchObject({ count: 1, evidence: expect.stringContaining('70000 ms') });
+      expect(veryLong?.units).toBeUndefined();
+      await expectResponses({ logAnomalies: 'long_loading' }, [1, 2, 3, 4]);
+      await expectResponses({ logAnomalies: 'very_long_loading' }, [1, 2, 3, 4]);
+      await expectResponses({ logAnomalies: 'long_loading', longLoadingThresholdMs: 35001 }, []);
+    } finally {
+      await db.query('DELETE FROM unitlog WHERE id IN (81, 82); UPDATE session SET loadcompletems = 100 WHERE id = 101');
+    }
+  });
+
   it('uses the earliest start and latest end on the same visible unit for log anomalies', async () => {
     await db.query(`INSERT INTO "${schema}".unitlog (id, unitid, key, ts) VALUES
       (71, 2, 'STARTED', 2100), (72, 2, 'ENDED', 4000), (73, 1, 'STARTED', 0),
@@ -260,17 +324,110 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     }
   });
 
+  it('separates the extended timeline including other event types from the booklet span', async () => {
+    await db.query("INSERT INTO unitlog VALUES (91, 2, 'OTHER', NULL, 86401000), (92, 8, 'OTHER', NULL, 90000000)");
+    try {
+      await expectResponses({ logAnomalies: 'unit_time_span' }, [5]);
+      await expectResponses({ logAnomalies: 'session_span_long' }, []);
+      expect((await anomalies.getLogAnomalySummary(42)).byCode.unit_time_span).toBe(1);
+    } finally {
+      await db.query('DELETE FROM unitlog WHERE id IN (91, 92)');
+    }
+  });
+
   it('selects only unresolved player starts on visible units', async () => {
     await db.query(`INSERT INTO "${schema}".unitlog (id, unitid, key, parameter) VALUES
       (71, 2, 'PLAYER', 'LOADING'), (72, 2, 'PLAYER', 'RUNNING'), (73, 2, 'OTHER', 'LOADING'),
       (74, 1, 'PLAYER', 'LOADING'), (75, 8, 'PLAYER', 'LOADING');
       UPDATE unitlog SET ts = 62000 + id WHERE id BETWEEN 71 AND 75`);
     try {
+      await expectResponses({ logAnomalies: 'player_run_unclear' }, [1, 2, 3, 4]);
+      await expectResponses({ logAnomalies: 'player_stuck_loading' }, []);
+      const details = await anomalies.getLogAnomalyDetails(42, { filter: 'player_run_unclear' });
+      expect(details.data).toMatchObject([{ bookletId: 1, hasResponses: true }]);
+      await db.query("INSERT INTO bookletlog VALUES (95, 1, 'CONTROLLER', 'RUNNING', 62000)");
       await expectResponses({ logAnomalies: 'player_stuck_loading' }, [1, 2, 3, 4]);
       await db.query('UPDATE unitlog SET ts = 60000 WHERE id = 74');
       await expectResponses({ logAnomalies: 'player_stuck_loading' }, []);
     } finally {
+      await db.query('DELETE FROM bookletlog WHERE id = 95');
       await db.query(`DELETE FROM "${schema}".unitlog WHERE id BETWEEN 71 AND 75`);
+    }
+  });
+
+  it('reuses both timing filters across pages without passing a partial snapshot to other rules', async () => {
+    const getStrict = jest.fn().mockResolvedValue(1);
+    const repo = db.getRepository(BookletLog);
+    const reads = jest.spyOn(repo, 'createQueryBuilder');
+    const exclusions = createMock<WorkspaceExclusionService>({
+      resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: ['IGNORED'], ignoredBooklets: [], testletIgnoredUnits: [] })
+    });
+    const cached = new TestResultsAnomaliesService(
+      db.getRepository(Unit), db.getRepository(Booklet), repo, db.getRepository(Session), db.getRepository(UnitLog), exclusions, { getStrict } as never
+    );
+    const responses = new TestResultsResponsesService(db.getRepository(ResponseEntity), db, exclusions, cached);
+    const page = async (logAnomalies: string, index = 1) => {
+      const [rows] = await responses.findFlatResponses(42, { page: index, limit: 1, logAnomalies });
+      return rows.map(row => row.responseId);
+    };
+    try {
+      await db.query(`INSERT INTO bookletlog VALUES
+        (81, 1, 'FOCUS', 'HAS_NOT', 1000), (82, 1, 'FOCUS', 'HAS', 86401000)`);
+      expect(await page('focus')).toEqual([1]);
+      expect(await page('focus', 2)).toEqual([2]);
+      expect(await page('span')).toEqual([1]);
+      expect(reads).toHaveBeenCalledTimes(1);
+      expect(await page('connection')).toEqual([1]);
+      expect(reads).toHaveBeenCalledTimes(2);
+      getStrict.mockResolvedValue(2);
+      expect(await page('span')).toEqual([1]);
+      expect(reads).toHaveBeenCalledTimes(3);
+    } finally {
+      reads.mockRestore();
+      await db.query('DELETE FROM bookletlog WHERE id IN (81, 82)');
+    }
+  });
+
+  it('shares completed results and invalidates on imports, exclusions, thresholds and cache failures', async () => {
+    const getStrict = jest.fn().mockResolvedValue(null);
+    const repo = db.getRepository(UnitLog);
+    const reads = jest.spyOn(repo, 'createQueryBuilder');
+    const exclusions = { globalIgnoredUnits: ['IGNORED'], ignoredBooklets: [], testletIgnoredUnits: [] };
+    const cached = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), repo, createMock<WorkspaceExclusionService>({ resolveExclusionsForQueries: async () => exclusions }), { getStrict } as never);
+    try {
+      await cached.getLogAnomalySummary(42);
+      const thresholds = cached.buildLogAnomalyThresholds({});
+      await cached.getLogAnomalyDetails(42, { filter: 'connection_lost' });
+      await expect(cached.filterBookletIds([1, 2], ['connection'], thresholds, exclusions, 42)).resolves.toEqual([1]);
+      expect(reads).toHaveBeenCalledTimes(1);
+      getStrict.mockResolvedValue(1);
+      await cached.getLogAnomalySummary(42);
+      await cached.getLogAnomalySummary(42, { repeatedStartThreshold: 4 });
+      exclusions.globalIgnoredUnits.push('UNIT_B');
+      await cached.getLogAnomalySummary(42);
+      getStrict.mockRejectedValue(new Error('offline'));
+      await cached.getLogAnomalySummary(42);
+      expect(reads).toHaveBeenCalledTimes(5);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it('pages past 1000 and counts only booklets with visible responses', async () => {
+    await db.query('INSERT INTO booklet SELECT id, 1, 1 FROM generate_series(1001, 2001) id');
+    try {
+      await db.query("INSERT INTO bookletlog SELECT id, id, 'CONTROLLER', 'ERROR', 1 FROM generate_series(1001, 2001) id");
+      await db.query("INSERT INTO bookletlog VALUES (99, 2, 'CONTROLLER', 'ERROR', 90000)");
+      expect(await anomalies.getLogAnomalySummary(42)).toMatchObject({
+        affectedBooklets: 1002, reviewWithResponses: 1
+      });
+      const tail = await anomalies.getLogAnomalyDetails(42, { offset: 1000, limit: 50 });
+      expect(tail.total).toBe(1002);
+      expect(tail.withResponses).toBe(1);
+      expect(tail.data.map(row => [row.bookletId, row.hasResponses])).toEqual([[2001, false], [2, true]]);
+      await expectResponses({ logAnomalies: 'booklet_logs_missing' }, [8]);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id >= 1001 OR id = 99; DELETE FROM booklet WHERE id >= 1001');
     }
   });
 
@@ -461,8 +618,8 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
 
   it('scopes slow units to the workspace and skips persons excluded from consideration', async () => {
     await db.query(`INSERT INTO unitlog (id, unitid, key, ts) VALUES
-      (10, 6, 'STARTED', 0), (11, 6, 'ENDED', 5000),
-      (12, 7, 'STARTED', 0), (13, 7, 'ENDED', 5000)`);
+      (10, 6, 'STARTED', 1000), (11, 6, 'ENDED', 6000),
+      (12, 7, 'STARTED', 1000), (13, 7, 'ENDED', 6000)`);
     try {
       await expect(findLongLoadingUnitIds(db, 43, 5000)).resolves.toEqual([6]);
       await expect(findLongLoadingUnitIds(db, 42, 5000)).resolves.toEqual([]);

@@ -3,7 +3,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
-  Router, RouterLink, RouterOutlet, NavigationEnd
+  Router, RouterLink, RouterOutlet, NavigationEnd, NavigationError
 } from '@angular/router';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
@@ -134,7 +134,20 @@ export class AppComponent implements OnInit, OnDestroy {
     }
   }
 
+  private watchModuleLoadErrors(): void {
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+      if (!(event instanceof NavigationError)) return;
+      const message = String(event.error?.message || event.error || '');
+      if (!/Loading chunk .+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(message)) return;
+      this.snackBar.open(
+        this.uiTranslate('ui-text.app.module-load-failed'),
+        this.uiTranslate('ui-text.app.reload-page')
+      ).onAction().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => window.location.reload());
+    });
+  }
+
   async ngOnInit(): Promise<void> {
+    this.watchModuleLoadErrors();
     this.authService.authenticationRecovered$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {

@@ -21,6 +21,7 @@ import {
 import { UnitTagService } from '../workspace/unit-tag.service';
 import { OVERVIEW_STATS_CACHE_PREFIX } from '../workspace/workspace-constants';
 import {
+  ResolvedWorkspaceExclusions,
   WorkspaceExclusionService,
   isExcludedByResolvedExclusions,
   normalizeExclusionBookletId
@@ -772,39 +773,7 @@ export class TestResultsQueryService {
     }));
   }
 
-  async findBookletLogsByUnitId(
-    workspaceId: number,
-    unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  async findBookletLogsByUnitId(workspaceId: number, unitId: number) {
     if (!workspaceId || workspaceId <= 0) {
       throw new Error('Invalid workspaceId provided');
     }
@@ -829,7 +798,23 @@ export class TestResultsQueryService {
       throw new Error('Unit not found.');
     }
 
-    const bookletId = Number(unitRow.bookletid);
+    return this.loadBookletLogs(workspaceId, Number(unitRow.bookletid), exclusions);
+  }
+
+  async findBookletLogs(workspaceId: number, bookletId: number) {
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const query = this.bookletRepository.createQueryBuilder('booklet')
+      .innerJoin('booklet.person', 'person')
+      .innerJoin('booklet.bookletinfo', 'bookletinfo')
+      .where('person.workspace_id = :workspaceId', { workspaceId })
+      .andWhere('person.consider = TRUE')
+      .andWhere('booklet.id = :bookletId', { bookletId });
+    applyIgnoredBookletsToQuery(query, exclusions.ignoredBooklets, 'bookletinfo');
+    if (!await query.getExists()) throw new BadRequestException('Booklet not found.');
+    return this.loadBookletLogs(workspaceId, bookletId, exclusions);
+  }
+
+  private async loadBookletLogs(workspaceId: number, bookletId: number, exclusions: ResolvedWorkspaceExclusions) {
     const unitsInBookletQuery = this.unitRepository
       .createQueryBuilder('unit')
       .innerJoin('unit.booklet', 'booklet')

@@ -303,7 +303,7 @@ export async function findLongLoadingUnitIds(
      JOIN unit u ON u.id = ul.unitid
      JOIN booklet b ON b.id = u.bookletid
      JOIN persons p ON p.id = b.personid
-     WHERE p.workspace_id = $1 AND p.consider AND ul.key IN ('STARTED', 'ENDED')
+     WHERE p.workspace_id = $1 AND p.consider AND ul.key IN ('STARTED', 'ENDED') AND ul.ts > 0
      GROUP BY ul.unitid
      HAVING ${unitLoadingDuration} >= $2`,
     [workspaceId, thresholdMs]
@@ -326,7 +326,7 @@ export async function buildLongLoadingFilter(
   if (textFilters.some(Boolean)) {
     // With candidate units already narrowed, use the unitlog(unitid) index.
     unitCondition = `EXISTS (
-      SELECT 1 FROM unitlog ul WHERE ul.unitid = unit.id AND ul.key IN ('STARTED', 'ENDED')
+      SELECT 1 FROM unitlog ul WHERE ul.unitid = unit.id AND ul.key IN ('STARTED', 'ENDED') AND ul.ts > 0
       HAVING ${unitLoadingDuration} >= :longLoadingThresholdMs
     )`;
   } else {

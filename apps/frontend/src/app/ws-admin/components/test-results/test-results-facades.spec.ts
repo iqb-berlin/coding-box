@@ -16,6 +16,7 @@ import { CodingStatisticsService } from '../../../coding/services/coding-statist
 import { ValidationService } from '../../../shared/services/validation/validation.service';
 import { ValidationTaskStateService } from '../../../shared/services/validation/validation-task-state.service';
 import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import { TestResultsExportFacade } from './test-results-export.facade';
 import type { TestResultsExportDialogData } from './test-results-export-dialog.component';
 import { TestResultsDeletionFacade } from './test-results-deletion.facade';
@@ -24,7 +25,7 @@ import { TestResultsStatisticsFacade } from './test-results-statistics.facade';
 @Component({
   standalone: true,
   template: '<span class="progress">{{exports.exportJobProgress()}}</span><span class="persons">{{statistics.overview()?.testPersons}}</span>',
-  providers: [TestResultsExportFacade, TestResultsDeletionFacade, TestResultsStatisticsFacade]
+  providers: [TestResultsTablePreferences, TestResultsExportFacade, TestResultsDeletionFacade, TestResultsStatisticsFacade]
 })
 class ResultsFacadeHost {
   readonly exports = inject(TestResultsExportFacade);

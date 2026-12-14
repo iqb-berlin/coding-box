@@ -9,6 +9,7 @@ import { SERVER_URL } from '../../apps/frontend/src/app/injection-tokens';
 import { AppService } from '../../apps/frontend/src/app/core/services/app.service';
 import { BackendService } from '../../apps/frontend/src/app/core/services/backend.service';
 import { TestResultService } from '../../apps/frontend/src/app/shared/services/test-result/test-result.service';
+import { TestResultsTablePreferences } from '../../apps/frontend/src/app/ws-admin/components/test-results/test-results-table-preferences.service';
 import { TestResultsFlatTableComponent } from '../../apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table.component';
 import translations from '../../apps/frontend/src/assets/i18n/de.json';
 
@@ -19,14 +20,20 @@ class AppServiceMock {
 
 describe('TestResultsFlatTableComponent', () => {
   it('requests flat responses via /test-results/flat-responses', () => {
+    cy.viewport(600, 800);
     cy.window().then(win => {
       win.localStorage.setItem('id_token', 'ct-dummy-token');
     });
 
+    cy.intercept('GET', '**/admin/workspace/9/test-results/flat-responses/filter-options*', {
+      body: {
+        codes: [], logins: [], groups: [], booklets: [], units: [], responses: [], responseStatuses: [], tags: []
+      }
+    });
     let callIndex = 0;
     cy.intercept(
       'GET',
-      '**/admin/workspace/**/test-results/flat-responses*',
+      /\/admin\/workspace\/9\/test-results\/flat-responses(?:\?|$)/,
       req => {
         callIndex += 1;
         expect(req.url).to.contain(
@@ -65,6 +72,7 @@ describe('TestResultsFlatTableComponent', () => {
     cy.mount(TestResultsFlatTableComponent, {
       imports: [GermanTranslationsTestingModule],
       providers: [
+        TestResultsTablePreferences,
         provideHttpClient(),
         TestResultService,
         { provide: SERVER_URL, useValue: '/api/' },
@@ -94,6 +102,9 @@ describe('TestResultsFlatTableComponent', () => {
     cy.contains('P001');
     cy.contains('VAR_1');
 
+    cy.get('#flat-filters').should('not.be.visible');
+    cy.get('.filter-toggle').click().should('have.attr', 'aria-expanded', 'true');
+    cy.get('#flat-filters').should('be.visible');
     cy.contains('mat-label', 'Antwortstatus').click();
     cy.contains('mat-label', 'Antwortstatus')
       .parents('mat-form-field')
