@@ -6,10 +6,16 @@ import {
   Brackets, Repository,
   SelectQueryBuilder
 } from 'typeorm';
+import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../../api-dto/coding/coding-coverage.dto';
 import {
   CoverageResponse, countCoverageStatuses, CoverageResponseRow, filterCoverageCandidates, mapCoverageRow
 } from './coding-coverage-row.util';
-import { getDefinitionVariables, loadDefinitionBundles } from './coding-definition-variables.util';
+import {
+  EffectiveVariableCaseCoverage, getCoverageVariableKey, ManualCodingVariableLookups,
+  planVariableCoverage, selectManualCoverage, summarizeVariableCoverage, toUppercaseVariableSetMap, VariableCaseCount,
+  VariableCoverageRow, VariableDefinitionReference
+} from './variable-coverage.util';
+import { loadDefinitionBundles } from './coding-definition-variables.util';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -33,10 +39,7 @@ import {
 } from './aggregation-metrics.util';
 import { IQB_STANDARD_MISSING_CODES, MissingsProfilesService } from './missings-profiles.service';
 import {
-  getCoveredSourceKeysForManualDerivedVariables,
-  isCoveredSourceVariable,
   ManualCodingExcludedSourceSummary,
-  summarizeCoveredSourceVariables,
   UnitVariableReference
 } from '../../utils/manual-coding-scope.util';
 import {
@@ -80,11 +83,6 @@ interface EffectiveCaseProgress {
   aggregationActive: boolean;
   aggregationThreshold: number | null;
   aggregatedDuplicateCases: number;
-}
-
-interface EffectiveVariableCaseCoverage {
-  effectiveTotalCasesToCode: number;
-  effectiveCasesInJobs: number;
 }
 
 interface DeriveErrorManualProgress {
@@ -131,27 +129,9 @@ interface VariableReferenceFilterQuery {
   andWhere: (condition: string | Brackets, parameters?: Record<string, unknown>) => unknown;
 }
 
-interface VariableDefinitionReference {
-  id: number;
-  name?: string;
-  status: string;
-}
-
-interface VariableCaseCount extends UnitVariableReference {
-  caseCount: number;
-  unitNameAliases: string[];
-}
-
 type UnitVariableReferenceWithAliases = UnitVariableReference & {
   unitNameAliases?: string[];
 };
-
-function getCoverageVariableKey(
-  unitName: string,
-  variableId: string
-): string {
-  return `${unitName.toUpperCase()}:${variableId}`;
-}
 
 function expandUnitNameAliases(
   variables: UnitVariableReferenceWithAliases[]
@@ -178,12 +158,6 @@ interface CrossDefinitionCaseRow {
   definitionId: number | string;
   definitionName?: string;
   definitionStatus: string;
-}
-
-interface ManualCodingVariableLookups {
-  validVariableSets: Map<string, Set<string>>;
-  manualInstructionSets: Map<string, Set<string>>;
-  derivedVariablesBySourceMap: Map<string, Set<string>>;
 }
 
 @Injectable()
@@ -402,25 +376,7 @@ export class CodingProgressService {
     };
   }
 
-  async getCaseCoverageOverview(workspaceId: number): Promise<{
-    totalCasesToCode: number;
-    effectiveTotalCasesToCode: number;
-    casesInJobs: number;
-    effectiveCasesInJobs: number;
-    doubleCodedCases: number;
-    singleCodedCases: number;
-    unassignedCases: number;
-    effectiveUnassignedCases: number;
-    coveragePercentage: number;
-    rawCoveragePercentage: number;
-    aggregationActive: boolean;
-    aggregationThreshold: number | null;
-    aggregatedDuplicateCases: number;
-    statusTotalCasesToCode: number;
-    responseAnalysisRawCases: number;
-    coveredSourceVariableCount: number;
-    coveredSourceResponseCount: number;
-  }> {
+  async getCaseCoverageOverview(workspaceId: number): Promise<CaseCoverageOverviewDto> {
     const responseScope = await this.getSharedCoverageScope(workspaceId);
     const totalCasesToCode = responseScope.manualResponses.length;
     const manualResponseIds = new Set(
@@ -525,57 +481,9 @@ export class CodingProgressService {
       this.getCoverageQuery(workspaceId, false).then(countCoverageStatuses),
       this.getCoverageResponses(workspaceId, needsValues, lookups.validVariableSets)
     ]);
-    const codingIncompleteStatus = statusStringToNumber('CODING_INCOMPLETE');
-    const intendedIncompleteStatus = statusStringToNumber('INTENDED_INCOMPLETE');
-    const {
-      validVariableSets,
-      manualInstructionSets,
-      derivedVariablesBySourceMap
-    } = lookups;
-    const coveredSourceKeys = getCoveredSourceKeysForManualDerivedVariables(
-      manualPoolResponses
-        .filter(response => response.statusV1 === codingIncompleteStatus)
-        .filter(response => this.isValidManualVariable(response, validVariableSets))
-        .map(response => ({
-          unitName: response.unitName,
-          variableId: response.variableId
-        })),
-      derivedVariablesBySourceMap
-    );
-    const intendedIncompleteBeforeSourceExclusion = manualPoolResponses.filter(response => (
-      response.statusV1 === intendedIncompleteStatus &&
-      this.isValidManualVariable(response, validVariableSets) &&
-      this.hasManualInstruction(response, manualInstructionSets)
-    ));
-    const manualResponses = manualPoolResponses.filter(response => {
-      if (response.statusV1 === codingIncompleteStatus) {
-        return this.isValidManualVariable(response, validVariableSets);
-      }
-
-      if (response.statusV1 === intendedIncompleteStatus) {
-        return this.isValidManualVariable(response, validVariableSets) &&
-          this.hasManualInstruction(response, manualInstructionSets) &&
-          !isCoveredSourceVariable(response, coveredSourceKeys);
-      }
-
-      return !isCoveredSourceVariable(response, coveredSourceKeys);
-    });
-    const excludedSourceSummary = summarizeCoveredSourceVariables(
-      intendedIncompleteBeforeSourceExclusion
-        .map(response => ({
-          unitName: response.unitName,
-          variableId: response.variableId,
-          responseCount: 1
-        })),
-      coveredSourceKeys,
-      derivedVariablesBySourceMap
-    );
-
+    const { selected, excludedSourceSummary } = selectManualCoverage(manualPoolResponses, lookups, () => 1);
     return {
-      aggregation,
-      ...statusCounts,
-      manualResponses,
-      excludedSourceSummary
+      aggregation, ...statusCounts, manualResponses: selected, excludedSourceSummary
     };
   }
 
@@ -925,349 +833,76 @@ export class CodingProgressService {
     ]);
 
     return {
-      validVariableSets: this.toUppercaseVariableSetMap(unitVariableMap),
-      manualInstructionSets: this.toUppercaseVariableSetMap(manualInstructionMap),
+      validVariableSets: toUppercaseVariableSetMap(unitVariableMap),
+      manualInstructionSets: toUppercaseVariableSetMap(manualInstructionMap),
       derivedVariablesBySourceMap
     };
   }
 
-  private toUppercaseVariableSetMap(
-    variableMap: Map<string, Set<string>>
-  ): Map<string, Set<string>> {
-    const normalized = new Map<string, Set<string>>();
-    variableMap.forEach((variables: Set<string>, unitNameKey: string) => {
-      normalized.set(unitNameKey.toUpperCase(), variables);
-    });
-    return normalized;
-  }
-
-  private isValidManualVariable(
-    row: UnitVariableReference,
-    validVariableSets: Map<string, Set<string>>
-  ): boolean {
-    const validVars = validVariableSets.get(row.unitName?.toUpperCase());
-    return validVars?.has(row.variableId) || false;
-  }
-
-  private hasManualInstruction(
-    row: UnitVariableReference,
-    manualInstructionSets: Map<string, Set<string>>
-  ): boolean {
-    const manualVars = manualInstructionSets.get(row.unitName?.toUpperCase());
-    return manualVars?.has(row.variableId) || false;
-  }
-
-  async getVariableCoverageOverview(workspaceId: number): Promise<{
-    totalVariables: number;
-    coveredVariables: number;
-    coveredByDraft: number;
-    coveredByPendingReview: number;
-    coveredByApproved: number;
-    conflictedVariables: number;
-    missingVariables: number;
-    partiallyAbgedeckteVariablen: number;
-    fullyAbgedeckteVariablen: number;
-    coveragePercentage: number;
-    variableCaseCounts: {
-      unitName: string;
-      variableId: string;
-      caseCount: number;
-    }[];
-    coverageByStatus: {
-      draft: string[];
-      pending_review: string[];
-      approved: string[];
-      conflicted: Array<{
-        variableKey: string;
-        conflictingDefinitions: Array<{
-          id: number;
-          name?: string;
-          status: string;
-        }>;
-      }>;
-    };
-    statusTotalVariables: number;
-    coveredSourceVariableCount: number;
-    coveredSourceResponseCount: number;
-  }> {
-    try {
-      this.logger.log(
-        `Getting variable coverage overview for workspace ${workspaceId} (manual coding variables)`
-      );
-
-      const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-      const incompleteVariablesQuery = this.responseRepository
-        .createQueryBuilder('response')
-        .select('unit.name', 'unitName')
-        .addSelect('response.variableid', 'variableId')
-        .addSelect('response.status_v1', 'statusV1')
-        .addSelect('COUNT(response.id)', 'caseCount')
-        .leftJoin('response.unit', 'unit')
-        .leftJoin('unit.booklet', 'booklet')
-        .leftJoin('booklet.bookletinfo', 'bookletinfo')
-        .leftJoin('booklet.person', 'person')
-        .where('response.status_v1 IN (:...statuses)', {
-          statuses: [
-            statusStringToNumber('CODING_INCOMPLETE'),
-            statusStringToNumber('INTENDED_INCOMPLETE')
-          ]
-        })
-        .andWhere('person.workspace_id = :workspaceId', { workspaceId })
-        .andWhere('person.consider = :consider', { consider: true })
-        .andWhere('(response.status_v2 IS NULL OR response.status_v2 != :completedV2Status)', {
-          completedV2Status: statusStringToNumber('CODING_COMPLETE')
-        })
-        // Exclude pre-processed responses (not in manual coding pool)
-        .andWhere(new Brackets(qb => {
-          qb.where('response.code_v2 IS NULL')
-            .orWhere((subQuery: SelectQueryBuilder<ResponseEntity>) => {
-              const exists = subQuery
-                .subQuery()
-                .select('1')
-                .from('coding_job_unit', 'manual_cju')
-                .innerJoin('coding_job', 'manual_cj', 'manual_cj.id = manual_cju.coding_job_id')
-                .where('manual_cju.response_id = response.id')
-                .andWhere('manual_cj.training_id IS NULL')
-                .andWhere(getNonCodingIssueReviewJobSqlCondition('manual_cj'))
-                .getQuery();
-              return `EXISTS (${exists})`;
-            });
-        }))
-        .groupBy('unit.name')
-        .addGroupBy('response.variableid')
-        .addGroupBy('response.status_v1');
-      applyResolvedExclusionsToQuery(incompleteVariablesQuery, exclusions, { parameterPrefix: 'variableCoverage' });
-      const incompleteVariablesResult = await incompleteVariablesQuery.getRawMany();
-
-      const codingIncompleteStatus = statusStringToNumber('CODING_INCOMPLETE');
-      const {
-        validVariableSets,
-        manualInstructionSets,
-        derivedVariablesBySourceMap
-      } = await this.getManualCodingVariableLookups(workspaceId);
-      const coveredSourceKeys = getCoveredSourceKeysForManualDerivedVariables(
-        incompleteVariablesResult
-          .filter(row => Number(row.statusV1) === codingIncompleteStatus)
-          .filter(row => this.isValidManualVariable(row, validVariableSets))
-          .map(row => ({
-            unitName: row.unitName,
-            variableId: row.variableId
-          })),
-        derivedVariablesBySourceMap
-      );
-      const filteredIntendedIncompleteBeforeSourceExclusion =
-        incompleteVariablesResult.filter(row => (
-          Number(row.statusV1) !== codingIncompleteStatus &&
-          this.isValidManualVariable(row, validVariableSets) &&
-          this.hasManualInstruction(row, manualInstructionSets)
-        ));
-      const filteredIncompleteVariablesResult = incompleteVariablesResult.filter(row => {
-        if (!this.isValidManualVariable(row, validVariableSets)) {
-          return false;
-        }
-
-        if (Number(row.statusV1) === codingIncompleteStatus) {
-          return true;
-        }
-
-        return this.hasManualInstruction(row, manualInstructionSets) &&
-          !isCoveredSourceVariable(row, coveredSourceKeys);
-      });
-      const excludedSourceSummary = summarizeCoveredSourceVariables(
-        filteredIntendedIncompleteBeforeSourceExclusion
-          .map(row => ({
-            unitName: row.unitName,
-            variableId: row.variableId,
-            responseCount: row.caseCount
-          })),
-        coveredSourceKeys,
-        derivedVariablesBySourceMap
-      );
-
-      const variablesNeedingCoding = new Set<string>();
-      const variableCaseCounts: VariableCaseCount[] = [];
-      const variableCaseCountMap = new Map<string, VariableCaseCount>();
-
-      filteredIncompleteVariablesResult.forEach(row => {
-        const variableKey = getCoverageVariableKey(row.unitName, row.variableId);
-        const existing = variableCaseCountMap.get(variableKey);
-        if (existing) {
-          existing.caseCount += parseInt(row.caseCount, 10);
-          if (!existing.unitNameAliases.includes(row.unitName)) {
-            existing.unitNameAliases.push(row.unitName);
-          }
-          return;
-        }
-        variableCaseCountMap.set(variableKey, {
-          unitName: row.unitName,
-          variableId: row.variableId,
-          caseCount: parseInt(row.caseCount, 10),
-          unitNameAliases: [row.unitName]
-        });
-      });
-
-      variableCaseCountMap.forEach(row => {
-        const variableKey = getCoverageVariableKey(row.unitName, row.variableId);
-        variablesNeedingCoding.add(variableKey);
-        variableCaseCounts.push(row);
-      });
-
-      const jobDefinitions = await this.jobDefinitionRepository.find({
-        where: { workspace_id: workspaceId }
-      });
-
-      const bundlesById = await loadDefinitionBundles(this.variableBundleRepository, jobDefinitions, workspaceId);
-
-      const coveredVariables = new Set<string>();
-      const coverageByStatus = {
-        draft: new Set<string>(),
-        pending_review: new Set<string>(),
-        approved: new Set<string>()
-      };
-
-      const variableToDefinitions = new Map<
-        string,
-        Array<{ id: number; name?: string; status: string }>
-      >();
-
-      for (const definition of jobDefinitions) {
-        const definitionVariables = new Set<string>();
-
-        getDefinitionVariables(definition, bundlesById).forEach(variable => {
-          const variableKey = getCoverageVariableKey(variable.unitName, variable.variableId);
-          if (variablesNeedingCoding.has(variableKey)) definitionVariables.add(variableKey);
-        });
-
-        definitionVariables.forEach(variableKey => {
-          coveredVariables.add(variableKey);
-          coverageByStatus[definition.status].add(variableKey);
-
-          if (!variableToDefinitions.has(variableKey)) {
-            variableToDefinitions.set(variableKey, []);
-          }
-          variableToDefinitions.get(variableKey)!.push({
-            id: definition.id,
-            ...(definition.name ? { name: definition.name } : {}),
-            status: definition.status
+  private async loadVariableCoverageRows(workspaceId: number): Promise<VariableCoverageRow[]> {
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const incompleteVariablesQuery = this.responseRepository
+      .createQueryBuilder('response')
+      .select('unit.name', 'unitName')
+      .addSelect('response.variableid', 'variableId')
+      .addSelect('response.status_v1', 'statusV1')
+      .addSelect('COUNT(response.id)', 'caseCount')
+      .leftJoin('response.unit', 'unit')
+      .leftJoin('unit.booklet', 'booklet')
+      .leftJoin('booklet.bookletinfo', 'bookletinfo')
+      .leftJoin('booklet.person', 'person')
+      .where('response.status_v1 IN (:...statuses)', {
+        statuses: [
+          statusStringToNumber('CODING_INCOMPLETE'),
+          statusStringToNumber('INTENDED_INCOMPLETE')
+        ]
+      })
+      .andWhere('person.workspace_id = :workspaceId', { workspaceId })
+      .andWhere('person.consider = :consider', { consider: true })
+      .andWhere('(response.status_v2 IS NULL OR response.status_v2 != :completedV2Status)', {
+        completedV2Status: statusStringToNumber('CODING_COMPLETE')
+      })
+      // Exclude pre-processed responses (not in manual coding pool)
+      .andWhere(new Brackets(qb => {
+        qb.where('response.code_v2 IS NULL')
+          .orWhere((subQuery: SelectQueryBuilder<ResponseEntity>) => {
+            const exists = subQuery
+              .subQuery()
+              .select('1')
+              .from('coding_job_unit', 'manual_cju')
+              .innerJoin('coding_job', 'manual_cj', 'manual_cj.id = manual_cju.coding_job_id')
+              .where('manual_cju.response_id = response.id')
+              .andWhere('manual_cj.training_id IS NULL')
+              .andWhere(getNonCodingIssueReviewJobSqlCondition('manual_cj'))
+              .getQuery();
+            return `EXISTS (${exists})`;
           });
-        });
-      }
+      }))
+      .groupBy('unit.name')
+      .addGroupBy('response.variableid')
+      .addGroupBy('response.status_v1');
+    applyResolvedExclusionsToQuery(incompleteVariablesQuery, exclusions, { parameterPrefix: 'variableCoverage' });
+    return incompleteVariablesQuery.getRawMany<VariableCoverageRow>();
+  }
 
-      const coveredVariableCaseCounts = variableCaseCounts.filter(
-        variable => coveredVariables.has(getCoverageVariableKey(
-          variable.unitName,
-          variable.variableId
-        ))
-      );
-      const effectiveVariableCaseCoverageMap =
-        await this.getEffectiveVariableCasesInJobs(workspaceId, coveredVariableCaseCounts);
-
-      const crossDefinitionCaseConflicts = await this.getCrossDefinitionCaseConflicts(workspaceId);
-      const conflictedVariables = new Map<string, VariableDefinitionReference[]>();
-      variableToDefinitions.forEach((definitions, variableKey) => {
-        if (definitions.length <= 1) {
-          return;
-        }
-
-        const crossDefinitionConflicts = crossDefinitionCaseConflicts.get(variableKey);
-        if (crossDefinitionConflicts && crossDefinitionConflicts.length > 1) {
-          conflictedVariables.set(variableKey, crossDefinitionConflicts);
-        }
-      });
-
-      const missingVariables = new Set<string>();
-      const partiallyAbgedeckteVariablen = new Set<string>();
-      const fullyAbgedeckteVariablen = new Set<string>();
-
-      variablesNeedingCoding.forEach(variableKey => {
-        if (!coveredVariables.has(variableKey)) {
-          missingVariables.add(variableKey);
-          return;
-        }
-
-        // Check if variable is fully or partially covered on the effective case level.
-        const variableCaseInfo = variableCaseCounts.find(
-          v => getCoverageVariableKey(v.unitName, v.variableId) === variableKey
-        );
-
-        if (variableCaseInfo) {
-          const effectiveCoverage = effectiveVariableCaseCoverageMap.get(
-            getAggregationVariableKey(
-              variableCaseInfo.unitName,
-              variableCaseInfo.variableId
-            )
-          ) || {
-            effectiveTotalCasesToCode: variableCaseInfo.caseCount,
-            effectiveCasesInJobs: 0
-          };
-
-          if (
-            effectiveCoverage.effectiveTotalCasesToCode > 0 &&
-            effectiveCoverage.effectiveCasesInJobs >= effectiveCoverage.effectiveTotalCasesToCode
-          ) {
-            fullyAbgedeckteVariablen.add(variableKey);
-          } else if (effectiveCoverage.effectiveCasesInJobs > 0) {
-            partiallyAbgedeckteVariablen.add(variableKey);
-          }
-        }
-      });
-
-      const totalVariables = variablesNeedingCoding.size;
-      const coveredCount = coveredVariables.size;
-      const draftCount = coverageByStatus.draft.size;
-      const pendingReviewCount = coverageByStatus.pending_review.size;
-      const approvedCount = coverageByStatus.approved.size;
-      const conflictCount = conflictedVariables.size;
-      const missingCount = missingVariables.size;
-      const partiallyAbgedeckteCount = partiallyAbgedeckteVariablen.size;
-      const fullyAbgedeckteCount = fullyAbgedeckteVariablen.size;
-      const coveragePercentage =
-        totalVariables > 0 ? (coveredCount / totalVariables) * 100 : 0;
-
+  async getVariableCoverageOverview(workspaceId: number): Promise<VariableCoverageOverviewDto> {
+    try {
+      const rows = await this.loadVariableCoverageRows(workspaceId);
+      const lookups = await this.getManualCodingVariableLookups(workspaceId);
+      const definitions = await this.jobDefinitionRepository.find({ where: { workspace_id: workspaceId } });
+      const bundles = await loadDefinitionBundles(this.variableBundleRepository, definitions, workspaceId);
+      const plan = planVariableCoverage(rows, lookups, definitions, bundles);
+      const effective = await this.getEffectiveVariableCasesInJobs(workspaceId, plan.covered);
+      const conflicts = await this.getCrossDefinitionCaseConflicts(workspaceId);
+      const result = summarizeVariableCoverage(plan, effective, conflicts);
       this.logger.log(
-        `Variable coverage for workspace ${workspaceId}: ${coveredCount}/${totalVariables} manual coding variables covered (${coveragePercentage.toFixed(
-          1
-        )}%) - Draft: ${draftCount}, Pending: ${pendingReviewCount}, Approved: ${approvedCount}, Conflicted: ${conflictCount}, Fully covered: ${fullyAbgedeckteCount}, Partially covered: ${partiallyAbgedeckteCount}`
+        `Variable coverage for workspace ${workspaceId}: ${result.coveredVariables}/${result.totalVariables} ` +
+        `manual coding variables covered (${result.coveragePercentage.toFixed(1)}%) - ` +
+        `Draft: ${result.coveredByDraft}, Pending: ${result.coveredByPendingReview}, Approved: ${result.coveredByApproved}, ` +
+        `Conflicted: ${result.conflictedVariables}, Fully covered: ${result.fullyAbgedeckteVariablen}, ` +
+        `Partially covered: ${result.partiallyAbgedeckteVariablen}`
       );
-
-      return {
-        totalVariables,
-        coveredVariables: coveredCount,
-        coveredByDraft: draftCount,
-        coveredByPendingReview: pendingReviewCount,
-        coveredByApproved: approvedCount,
-        conflictedVariables: conflictCount,
-        missingVariables: missingCount,
-        partiallyAbgedeckteVariablen: partiallyAbgedeckteCount,
-        fullyAbgedeckteVariablen: fullyAbgedeckteCount,
-        coveragePercentage,
-        variableCaseCounts: variableCaseCounts.map(({
-          unitName,
-          variableId,
-          caseCount
-        }) => ({ unitName, variableId, caseCount })),
-        coverageByStatus: {
-          draft: Array.from(coverageByStatus.draft),
-          pending_review: Array.from(coverageByStatus.pending_review),
-          approved: Array.from(coverageByStatus.approved),
-          conflicted: Array.from(conflictedVariables.entries()).map(
-            ([variableKey, definitions]) => ({
-              variableKey,
-              conflictingDefinitions: definitions
-            })
-          )
-        },
-        statusTotalVariables: new Set(
-          incompleteVariablesResult.map(row => getCoverageVariableKey(
-            row.unitName,
-            row.variableId
-          ))
-        ).size,
-        coveredSourceVariableCount:
-          excludedSourceSummary.coveredSourceVariableCount,
-        coveredSourceResponseCount:
-          excludedSourceSummary.coveredSourceResponseCount
-      };
+      return result;
     } catch (error) {
       this.logger.error(
         `Error getting variable coverage overview: ${getErrorMessage(error)}`,

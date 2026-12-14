@@ -6,6 +6,8 @@ import {
   ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiParam, ApiQuery, ApiTags, SchemaObject
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
+import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../api-dto/coding/coding-coverage.dto';
+import { CASE_COVERAGE_PROPERTIES, VARIABLE_COVERAGE_PROPERTIES } from './coding-coverage.schema';
 import { getErrorMessage, getErrorStack } from '../../utils/error.util';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { ValidatedBody } from '../../http/validated-body.decorator';
@@ -872,102 +874,10 @@ export class WorkspaceCodingStatisticsController {
     description: 'Case coverage overview retrieved successfully.',
     schema: {
       type: 'object',
-      properties: {
-        totalCasesToCode: {
-          type: 'number',
-          description: 'Raw total number of cases that need to be coded'
-        },
-        statusTotalCasesToCode: {
-          type: 'number',
-          description:
-            'Raw status total before covered source variables are excluded'
-        },
-        responseAnalysisRawCases: {
-          type: 'number',
-          description:
-            'Raw response count covered by response analysis statuses'
-        },
-        coveredSourceVariableCount: {
-          type: 'number',
-          description:
-            'Number of source variables represented by derived manual variables'
-        },
-        coveredSourceResponseCount: {
-          type: 'number',
-          description:
-            'Number of source responses excluded because their derived variables are coded manually'
-        },
-        effectiveTotalCasesToCode: {
-          type: 'number',
-          description: 'Total number of cases after duplicate aggregation is applied'
-        },
-        casesInJobs: {
-          type: 'number',
-          description: 'Number of cases assigned to coding jobs'
-        },
-        effectiveCasesInJobs: {
-          type: 'number',
-          description: 'Number of aggregation-adjusted cases covered by coding jobs'
-        },
-        doubleCodedCases: {
-          type: 'number',
-          description: 'Number of cases that are double-coded'
-        },
-        singleCodedCases: {
-          type: 'number',
-          description: 'Number of cases that are single-coded'
-        },
-        unassignedCases: {
-          type: 'number',
-          description: 'Raw number of cases not assigned to any coding job'
-        },
-        effectiveUnassignedCases: {
-          type: 'number',
-          description: 'Number of aggregation-adjusted cases not assigned to any coding job'
-        },
-        coveragePercentage: {
-          type: 'number',
-          description: 'Percentage of aggregation-adjusted cases covered by coding jobs'
-        },
-        rawCoveragePercentage: {
-          type: 'number',
-          description: 'Percentage of raw cases covered by coding jobs'
-        },
-        aggregationActive: {
-          type: 'boolean',
-          description: 'Whether duplicate aggregation is active for this workspace'
-        },
-        aggregationThreshold: {
-          type: 'number',
-          nullable: true,
-          description: 'Duplicate aggregation threshold, or null when disabled'
-        },
-        aggregatedDuplicateCases: {
-          type: 'number',
-          description: 'Number of raw cases collapsed by duplicate aggregation'
-        }
-      }
+      properties: CASE_COVERAGE_PROPERTIES
     }
   })
-  async getCaseCoverageOverview(@WorkspaceId() workspace_id: number): Promise<{
-    totalCasesToCode: number;
-    statusTotalCasesToCode: number;
-    responseAnalysisRawCases: number;
-    coveredSourceVariableCount: number;
-    coveredSourceResponseCount: number;
-    effectiveTotalCasesToCode: number;
-    casesInJobs: number;
-    effectiveCasesInJobs: number;
-    doubleCodedCases: number;
-    singleCodedCases: number;
-    unassignedCases: number;
-    effectiveUnassignedCases: number;
-    coveragePercentage: number;
-    rawCoveragePercentage: number;
-    aggregationActive: boolean;
-    aggregationThreshold: number | null;
-    aggregatedDuplicateCases: number;
-  }> {
+  async getCaseCoverageOverview(@WorkspaceId() workspace_id: number): Promise<CaseCoverageOverviewDto> {
     return this.codingProgressService.getCaseCoverageOverview(workspace_id);
   }
 
@@ -979,172 +889,12 @@ export class WorkspaceCodingStatisticsController {
     description: 'Variable coverage overview retrieved successfully.',
     schema: {
       type: 'object',
-      properties: {
-        totalVariables: {
-          type: 'number',
-          description: 'Total number of potential variables from unit XML files'
-        },
-        statusTotalVariables: {
-          type: 'number',
-          description:
-            'Raw status variable total before covered source variables are excluded'
-        },
-        coveredSourceVariableCount: {
-          type: 'number',
-          description:
-            'Number of source variables represented by derived manual variables'
-        },
-        coveredSourceResponseCount: {
-          type: 'number',
-          description:
-            'Number of source responses excluded because their derived variables are coded manually'
-        },
-        coveredVariables: {
-          type: 'number',
-          description: 'Total number of variables covered by job definitions'
-        },
-        coveredByDraft: {
-          type: 'number',
-          description: 'Number of variables covered by draft job definitions'
-        },
-        coveredByPendingReview: {
-          type: 'number',
-          description:
-            'Number of variables covered by pending review job definitions'
-        },
-        coveredByApproved: {
-          type: 'number',
-          description: 'Number of variables covered by approved job definitions'
-        },
-        conflictedVariables: {
-          type: 'number',
-          description:
-            'Number of variables assigned to multiple job definitions'
-        },
-        missingVariables: {
-          type: 'number',
-          description: 'Number of variables not covered by job definitions'
-        },
-        partiallyAbgedeckteVariablen: {
-          type: 'number',
-          description: 'Number of variables with partial case coverage'
-        },
-        fullyAbgedeckteVariablen: {
-          type: 'number',
-          description: 'Number of variables with full case coverage'
-        },
-        coveragePercentage: {
-          type: 'number',
-          description: 'Percentage of variables covered by job definitions'
-        },
-        variableCaseCounts: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              unitName: { type: 'string', description: 'Unit name' },
-              variableId: { type: 'string', description: 'Variable ID' },
-              caseCount: {
-                type: 'number',
-                description: 'Number of coding cases for this variable'
-              }
-            }
-          },
-          description: 'List of all variables with their case counts'
-        },
-        coverageByStatus: {
-          type: 'object',
-          properties: {
-            draft: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Variables covered by draft definitions'
-            },
-            pending_review: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Variables covered by pending review definitions'
-            },
-            approved: {
-              type: 'array',
-              items: { type: 'string' },
-              description: 'Variables covered by approved definitions'
-            },
-            conflicted: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  variableKey: {
-                    type: 'string',
-                    description: 'Variable key in format unitName:variableId'
-                  },
-                  conflictingDefinitions: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        id: {
-                          type: 'number',
-                          description: 'Job definition ID'
-                        },
-                        name: {
-                          type: 'string',
-                          description: 'User-facing job definition name'
-                        },
-                        status: {
-                          type: 'string',
-                          description: 'Job definition status'
-                        }
-                      }
-                    }
-                  }
-                }
-              },
-              description:
-                'Variables assigned to multiple definitions with conflict details'
-            }
-          },
-          description: 'Coverage breakdown by job definition status'
-        }
-      }
+      properties: VARIABLE_COVERAGE_PROPERTIES
     }
   })
   async getVariableCoverageOverview(
     @WorkspaceId() workspace_id: number
-  ): Promise<{
-    totalVariables: number;
-    statusTotalVariables: number;
-    coveredSourceVariableCount: number;
-    coveredSourceResponseCount: number;
-    coveredVariables: number;
-    coveredByDraft: number;
-    coveredByPendingReview: number;
-    coveredByApproved: number;
-    conflictedVariables: number;
-    missingVariables: number;
-    partiallyAbgedeckteVariablen: number;
-    fullyAbgedeckteVariablen: number;
-    coveragePercentage: number;
-    variableCaseCounts: {
-      unitName: string;
-      variableId: string;
-      caseCount: number;
-    }[];
-    coverageByStatus: {
-      draft: string[];
-      pending_review: string[];
-      approved: string[];
-      conflicted: Array<{
-        variableKey: string;
-        conflictingDefinitions: Array<{
-          id: number;
-          name?: string;
-          status: string;
-        }>;
-      }>;
-    };
-  }> {
+  ): Promise<VariableCoverageOverviewDto> {
     return this.codingProgressService.getVariableCoverageOverview(
       workspace_id
     );

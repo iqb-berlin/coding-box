@@ -1031,6 +1031,37 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(component.isAllSelected()).toBe(true);
   });
 
+  it.each(['definition', 'job'] as const)('enables every %s action only with both required selections', mode => {
+    createComponent({ mode });
+    const disabled = () => {
+      fixture.detectChanges();
+      const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.dialog-actions button[color="primary"]');
+      return Array.from(buttons, button => button.disabled);
+    };
+    const expected = (value: boolean) => (mode === 'definition' ? [value, value] : [value]);
+    expect(disabled()).toEqual(expected(true));
+    component.selectedCoders.select(mockCoders[0]);
+    expect(disabled()).toEqual(expected(true));
+    component.selectedVariables().select(mockVariables[0]);
+    expect(disabled()).toEqual(expected(false));
+    component.selectedCoders.clear();
+    expect(disabled()).toEqual(expected(true));
+  });
+
+  it.each(['onSubmit', 'onSubmitForReview'] as const)('uses the same selection checks in %s', async action => {
+    createComponent();
+    await component[action]();
+    expect(mockSnackBar.open).toHaveBeenLastCalledWith(
+      'coding-job-definition-dialog.validation.coder-required', 'common.close', { duration: 5000 }
+    );
+    component.selectedCoders.select(mockCoders[0]);
+    await component[action]();
+    expect(mockSnackBar.open).toHaveBeenLastCalledWith(
+      'coding-job-definition-dialog.validation.variable-or-bundle-required', 'common.close', { duration: 5000 }
+    );
+    expect(mockCodingJobBackendService.createJobDefinition).not.toHaveBeenCalled();
+  });
+
   it('should not submit DERIVE_ERROR-only variables before explicit opt-in', async () => {
     (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock)
       .mockReturnValue(of([

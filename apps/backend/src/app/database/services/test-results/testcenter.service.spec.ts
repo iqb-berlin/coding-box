@@ -13,6 +13,7 @@ import { AddressInfo } from 'net';
 import { from, of, throwError } from 'rxjs';
 import { TestGroupsInfoDto } from '../../../../../../../api-dto/files/test-groups-info.dto';
 import { ImportOptionsDto } from '../../../../../../../api-dto/files/import-options.dto';
+import type { ImportWorkspaceFilesProgressDto } from '../../../../../../../api-dto/files/import-workspace-progress.dto';
 import { TestcenterService } from './testcenter.service';
 import { responseImportCases } from './response-import-test.factory';
 import { PersonService } from './person.service';
@@ -464,6 +465,161 @@ describe('TestCenterService', () => {
     });
 
     describe('importWorkspaceFiles', () => {
+      const fileOptions: ImportOptionsDto = {
+        responses: 'false',
+        logs: 'false',
+        definitions: 'true',
+        units: 'false',
+        player: 'false',
+        codings: 'false',
+        testTakers: 'false',
+        booklets: 'false',
+        metadata: 'false'
+      };
+
+      it('continues a selective retry after a failed write and completes progress exactly once per file', async () => {
+        const cache = new Map<string, unknown>();
+        cacheService.get.mockImplementation(async key => cache.get(key) as never || null);
+        cacheService.set.mockImplementation(async (key, value) => {
+          cache.set(key, structuredClone(value));
+          return true;
+        });
+        const resources = ['skip', 'bad', 'ok'].map(id => ({
+          id, name: `${id}.voud`, size: 12, type: 'Resource'
+        }));
+        httpService.axiosRef.get
+          .mockResolvedValueOnce({ data: { Resource: resources } })
+          .mockResolvedValueOnce({ data: 'first' })
+          .mockResolvedValueOnce({ data: 'second' });
+        workspaceFilesService.testCenterImport
+          .mockRejectedValueOnce(new Error('write failed'))
+          .mockResolvedValueOnce({ total: 1, uploaded: 1, failed: 0 });
+
+        const result = await service.importWorkspaceFiles(
+          '123', 'tc', '1', '', 'test-token', fileOptions, 'g1', true, ['bad', 'ok'], 'files-1'
+        );
+
+        expect(httpService.axiosRef.get).toHaveBeenCalledTimes(3);
+        expect(workspaceFilesService.testCenterImport).toHaveBeenNthCalledWith(
+          2, [expect.objectContaining({ file_id: 'ok', workspace_id: '123', data: 'second' })], ['bad', 'ok']
+        );
+        expect(result).toMatchObject({
+          filesDefinitions: 3,
+          testFiles: 1,
+          testFilesUploadResult: {
+            total: 2,
+            uploaded: 1,
+            failed: 1,
+            failedFiles: [{ filename: 'bad.voud', reason: 'write failed' }],
+            uploadedFiles: [{ filename: 'ok.voud' }]
+          }
+        });
+        const progress = await service.getImportWorkspaceFilesProgress('123', 'files-1');
+        expect(progress).toMatchObject({
+          status: 'completed', totalPlanned: 2, totalProcessed: 2, totalUploaded: 1, totalFailed: 1
+        });
+        expect(progress.options.find(option => option.optionKey === 'definitions')).toMatchObject({
+          planned: 2, processed: 2, uploaded: 1, failed: 1, status: 'completed'
+        });
+      });
+
+      describe('file progress outages', () => {
+        let cached: ImportWorkspaceFilesProgressDto | null;
+
+        beforeEach(() => {
+          cached = null;
+          cacheService.get.mockImplementation(async () => structuredClone(cached) as never);
+          cacheService.set.mockImplementation(async (key, value) => {
+            cached = structuredClone(value) as ImportWorkspaceFilesProgressDto;
+            return true;
+          });
+          const resources = ['a', 'b'].map(id => ({
+            id, name: `${id}.voud`, size: 2, type: 'Resource'
+          }));
+          httpService.axiosRef.get
+            .mockResolvedValueOnce({ data: { Resource: resources } })
+            .mockResolvedValue({ data: '{}' });
+          workspaceFilesService.testCenterImport.mockResolvedValue({ total: 1, uploaded: 1, failed: 0 });
+        });
+
+        async function expectBothFilesOnce() {
+          const result = await service.importWorkspaceFiles(
+            '123', 'tc', '1', '', 'test-token', fileOptions, [], false, undefined, 'files-2'
+          );
+          expect(workspaceFilesService.testCenterImport.mock.calls.map(([files]) => files[0].filename))
+            .toEqual(['a.voud', 'b.voud']);
+          expect(result).toMatchObject({
+            success: true,
+            testFiles: 2,
+            testFilesUploadResult: {
+              total: 2,
+              uploaded: 2,
+              failed: 0,
+              failedFiles: [],
+              uploadedFiles: [{ filename: 'a.voud' }, { filename: 'b.voud' }]
+            }
+          });
+        }
+
+        function expectCompletedProgress() {
+          expect(cached).toMatchObject({
+            importRunId: 'files-2',
+            status: 'completed',
+            totalPlanned: 2,
+            totalProcessed: 2,
+            totalUploaded: 2,
+            totalFailed: 0,
+            options: expect.arrayContaining([expect.objectContaining({
+              optionKey: 'definitions', planned: 2, processed: 2, uploaded: 2, failed: 0, status: 'completed'
+            })])
+          });
+        }
+
+        it('keeps importing when progress reads become unavailable after the first write', async () => {
+          workspaceFilesService.testCenterImport.mockImplementationOnce(async () => {
+            importRunRepository.findOneBy.mockRejectedValueOnce(new Error('progress read timed out'));
+            return { total: 1, uploaded: 1, failed: 0 };
+          });
+          await expectBothFilesOnce();
+          expect(importRunRepository.findOneBy).not.toHaveBeenCalled();
+          expect(cacheService.get).not.toHaveBeenCalled();
+          expectCompletedProgress();
+        });
+
+        it.each(['intermediate', 'terminal'])('recovers a lost %s snapshot without replaying files', async phase => {
+          const save = cacheService.set.getMockImplementation();
+          let lost = false;
+          cacheService.set.mockImplementation(async (key, value, ttl) => {
+            const progress = value as ImportWorkspaceFilesProgressDto;
+            if (!lost && (phase === 'terminal' ? progress.status === 'completed' : progress.totalProcessed === 1)) {
+              lost = true;
+              if (phase === 'terminal') return false;
+              throw new Error('progress write timed out');
+            }
+            return save(key, value, ttl);
+          });
+          await expectBothFilesOnce();
+          expect(lost).toBe(true);
+          expectCompletedProgress();
+        });
+
+        it('keeps the import result even if the cache is unavailable throughout', async () => {
+          cacheService.set.mockRejectedValue(new Error('cache offline'));
+          await expectBothFilesOnce();
+          expect(cached).toBeNull();
+        });
+
+        it('reports an actual listing error even if no file progress has been published yet', async () => {
+          httpService.axiosRef.get.mockReset().mockRejectedValue(new Error('listing failed'));
+          const result = await service.importWorkspaceFiles(
+            '123', 'tc', '1', '', 'test-token', fileOptions, [], false, undefined, 'files-2'
+          );
+          expect(result.success).toBe(false);
+          expect(workspaceFilesService.testCenterImport).not.toHaveBeenCalled();
+          expect(cached).toMatchObject({ status: 'failed', totalProcessed: 0, error: 'listing failed' });
+        });
+      });
+
       it('should forward test file upload issues from Testcenter imports', async () => {
         const codingFreshnessIssue = {
           level: 'warning' as const,
@@ -573,6 +729,38 @@ describe('TestCenterService', () => {
         const recovered = await service.importWorkspaceFiles('123', 'tc', '1', '', 'token', mockImportOptions, 'g1', true, undefined, 'run-1');
         expect(recovered).toEqual(result);
         expect(httpService.axiosRef.get).toHaveBeenCalledTimes(1);
+      });
+
+      it.each([
+        ['response', 'fetching-responses', 'Antwortliste'],
+        ['log', 'fetching-logs', 'Logliste']
+      ] as const)('rejects a malformed %s report before starting the next step', async (report, phase, message) => {
+        httpService.axiosRef.get.mockResolvedValueOnce({ data: {} });
+        const options = { ...mockImportOptions, responses: report === 'response' ? 'true' : 'false', logs: 'true' };
+        const result = await service.importWorkspaceFiles('123', 'tc', '1', '', 'token', options, ['A&B', 'C'], true, undefined, 'bad-report');
+        expect(result).toMatchObject({ success: false, completedSteps: [], importedGroups: [] });
+        expect(result.issues).toContainEqual(expect.objectContaining({ level: 'error', message: expect.stringContaining(message) }));
+        expect(httpService.axiosRef.get).toHaveBeenCalledTimes(1);
+        expect(httpService.axiosRef.get).toHaveBeenCalledWith(
+          expect.stringContaining(`/report/${report}?dataIds=A%26B`), expect.anything()
+        );
+        expect(personService.createPersonList).not.toHaveBeenCalled();
+        expect(await service.getImportWorkspaceFilesProgress('123', 'bad-report')).toMatchObject({ status: 'failed', phase });
+      });
+
+      it('finishes every response group before fetching logs and keeps report counts independent of group count', async () => {
+        const options = { ...mockImportOptions, logs: 'true' };
+        const result = await service.importWorkspaceFiles('123', 'tc', '1', '', 'token', options, ['A', 'B']);
+        expect(httpService.axiosRef.get.mock.calls.map(([url]) => url.split('/report/')[1])).toEqual([
+          'response?dataIds=A', 'response?dataIds=B', 'log?dataIds=A', 'log?dataIds=B'
+        ]);
+        expect(result).toMatchObject({
+          success: true,
+          responses: 1,
+          logs: 1,
+          completedSteps: ['responses', 'logs'],
+          importedGroups: ['A', 'B']
+        });
       });
 
       it('preserves completed responses when the log persistence reports failure', async () => {

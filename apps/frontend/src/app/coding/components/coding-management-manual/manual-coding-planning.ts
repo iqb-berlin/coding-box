@@ -4,6 +4,7 @@ import type { ManualCodingPlanningSnapshot } from '../../services/manual-coding-
 export type PlanningStatusState =
   'not-checked' |
   'loading' |
+  'coverage-unavailable' |
   'planning-data-required' |
   'preparation-required' |
   'warning' |
@@ -31,6 +32,7 @@ export interface ManualCodingPlanningState {
   activeManualTab: ManualCodingTab;
   hasLoadedPlanningDataBundle: boolean;
   isPlanningStatusLoading: boolean;
+  coverageUnavailable: boolean;
   shouldRequirePlanningDataRefresh: boolean;
   hasPreparationRefreshTarget: boolean;
   variableCoverageOverview: ManualCodingPlanningSnapshot['variableCoverageOverview'];
@@ -122,6 +124,22 @@ const presenters: Record<PlanningStatusState, Presenter> = {
       icon: 'sync',
       title: translate('ui-text.manual-coding-planning.loading-plan'),
       description: translate('ui-text.manual-coding-planning.hint-loading'),
+      actionLabel: translate('process-overview.refresh'),
+      target: navigate('planning', 'manual-planning'),
+      refreshesPlanning: true
+    }
+  }),
+  'coverage-unavailable': translate => ({
+    status: {
+      className: 'status-attention',
+      icon: 'sync_problem',
+      title: translate('ui-text.manual-coding-planning.status-coverage-unavailable'),
+      description: translate('ui-text.manual-coding-planning.description-coverage-unavailable')
+    },
+    nextStep: {
+      icon: 'refresh',
+      title: translate('coding-management-manual.buttons.refresh-planning-aria'),
+      description: translate('ui-text.manual-coding-planning.hint-retry'),
       actionLabel: translate('process-overview.refresh'),
       target: navigate('planning', 'manual-planning'),
       refreshesPlanning: true
@@ -376,6 +394,10 @@ export class ManualCodingPlanning {
 
     if (this.state.isPlanningStatusLoading) {
       return 'loading';
+    }
+
+    if (this.state.coverageUnavailable) {
+      return 'coverage-unavailable';
     }
 
     if (this.state.shouldRequirePlanningDataRefresh) {
