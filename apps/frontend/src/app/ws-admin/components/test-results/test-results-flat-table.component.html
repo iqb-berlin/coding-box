@@ -155,6 +155,7 @@
                 {{ 'test-results-table.completed' | translate }}
               </span>
             </mat-option>
+            <mat-option value="logReview">{{ 'ui-text.test-results.review-list' | translate }}</mat-option>
             <mat-option value="logAny">
               <span [matTooltip]="'test-results-table.log-anomalies-help' | translate">
                 {{ 'test-results-table.log-anomalies' | translate }}
@@ -200,6 +201,19 @@
                 {{ 'test-results-table.log-reloads' | translate }}
               </span>
             </mat-option>
+            <mat-option value="logSpan">{{ 'ui-text.test-results-summary.long-session' | translate }}</mat-option>
+            <mat-option value="logError">{{ 'ui-text.test-results-summary.controller-error' | translate }}</mat-option>
+            <mat-option value="logEarlier">{{ 'ui-text.test-results-summary.earlier-error' | translate }}</mat-option>
+            <mat-option value="logPlayer">{{ 'ui-text.test-results-summary.player-stuck' | translate }}</mat-option>
+            <mat-option value="logOpen">{{ 'ui-text.test-results-summary.no-completion' | translate }}</mat-option>
+            <mat-option value="logMissingTime">{{ 'ui-text.test-results-summary.zero-timestamp' | translate }}</mat-option>
+            <mat-option value="logLongLoad">{{ 'ui-text.test-results-summary.long-loading' | translate }}</mat-option>
+            <mat-option value="logVeryLongLoad">{{ 'ui-text.test-results-summary.loading-warning' | translate }}</mat-option>
+            <mat-option value="logNavigation">{{ 'ui-text.test-results-summary.missing-units' | translate }}</mat-option>
+            <mat-option value="logPresentation">{{ 'ui-text.test-results-summary.presentation-incomplete' | translate }}</mat-option>
+            <mat-option value="logResponse">{{ 'ui-text.test-results-summary.response-incomplete' | translate }}</mat-option>
+            <mat-option value="logProgressMissing">{{ 'ui-text.test-results-summary.progress-missing' | translate }}</mat-option>
+            <mat-option value="logNoStart">{{ 'ui-text.test-results-summary.logs-without-start' | translate }}</mat-option>
           </mat-select>
         </mat-form-field>
         <div class="flat-filter-actions">

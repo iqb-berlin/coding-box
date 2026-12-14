@@ -113,7 +113,7 @@
 }
 
 .coding-freshness-icon {
-  color: #ef6c00;
+  color: #894600;
   display: flex;
   padding-top: 2px;
 }
@@ -236,22 +236,17 @@
     padding: 5px 10px;
     white-space: nowrap;
 
-    &.critical {
-      background-color: rgba(211, 47, 47, 0.09);
-      border-color: rgba(211, 47, 47, 0.3);
-      color: #b71c1c;
-    }
+  }
 
-    &.warning {
-      background-color: rgba(245, 124, 0, 0.1);
-      border-color: rgba(245, 124, 0, 0.34);
-      color: #894600;
-    }
+  .log-context {
+    margin-top: 16px;
+    border-top: 1px solid rgba(0, 0, 0, 0.1);
 
-    &.clean {
-      background-color: rgba(46, 125, 50, 0.08);
-      border-color: rgba(46, 125, 50, 0.24);
-      color: #1b5e20;
+    summary {
+      cursor: pointer;
+      padding: 14px 0;
+      color: #006064;
+      font-weight: 500;
     }
   }
 
@@ -300,7 +295,7 @@
     }
 
     &.warning .value {
-      color: #ef6c00;
+      color: #894600;
     }
   }
 
@@ -360,6 +355,22 @@
   }
 
   .log-anomaly-chip {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+    font-family: inherit;
+
+    &:hover,
+    &:focus-visible {
+      border-color: #006064;
+      text-decoration: underline;
+    }
+
+    &.slow {
+      background-color: #fff7e6;
+      color: #854d0e;
+    }
+
     align-items: center;
     background-color: #f9fafc;
     border: 1px solid rgba(0, 0, 0, 0.08);

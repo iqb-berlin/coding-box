@@ -936,7 +936,7 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       expect(qb.andWhere).toHaveBeenCalledWith('(unit.alias ILIKE :unit OR unit.name ILIKE :unit)', { unit: '%"quoted"%' });
-      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('ul.unitid = unit.id'), { longLoadingThresholdMs: 5000 });
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('ul.unitid = unit.id'), { longLoadingThresholdMs: 30000 });
       const filterSql = qb.andWhere.mock.calls.map(([condition]) => condition).join('\n');
       expect(filterSql).not.toContain('s.loadcompletems');
       expect(filterSql).not.toContain('s.id IN (:...sessionIds)');
@@ -2439,7 +2439,7 @@ describe('WorkspaceTestResultsService', () => {
 
       await expect(service.getLogAnomalySummary(1)).resolves.toEqual({
         totalBooklets: 2001,
-        affectedBooklets: 3,
+        affectedBooklets: 2,
         criticalBooklets: 2,
         warningBooklets: 0,
         infoBooklets: 1,
@@ -2658,53 +2658,54 @@ describe('WorkspaceTestResultsService', () => {
       expect(unitLogRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
 
-    it('should apply unit exclusions to SQL log anomaly filters', () => {
-      const qb = mockQueryBuilder();
-      const privateService = fixture.anomalies as unknown as {
-        applyLogAnomalyFilters: (
-          queryBuilder: ReturnType<typeof mockQueryBuilder>,
-          codes: string[],
-          logThresholds: typeof thresholds,
-          exclusions?: {
-            globalIgnoredUnits: string[];
-            ignoredBooklets: string[];
-            testletIgnoredUnits: Array<{ bookletId: string; unitId: string }>;
-          }
-        ) => void;
-      };
-
-      privateService.applyLogAnomalyFilters(
-        qb,
-        ['long_loading', 'unit_progress_incomplete'],
-        thresholds,
+    it('applies the same exclusions to filtered IDs as to the summary', async () => {
+      const names = mockQueryBuilder();
+      const units = mockQueryBuilder();
+      names.getRawMany.mockResolvedValue([{ id: 1, name: 'BOOKLET-A' }]);
+      units.getMany.mockResolvedValue([
         {
-          globalIgnoredUnits: ['ignored-unit.xml'],
-          ignoredBooklets: [],
-          testletIgnoredUnits: [{
-            bookletId: 'booklet-a',
-            unitId: 'testlet-unit.xml'
-          }]
+          id: 1, bookletid: 1, name: 'ignored-unit.xml', alias: 'A'
+        },
+        {
+          id: 2, bookletid: 1, name: 'testlet-unit.xml', alias: 'B'
         }
-      );
+      ]);
+      (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(names);
+      (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(units);
+      (bookletLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      await expect(fixture.anomalies.filterBookletIds([1], ['unit_progress_incomplete'], thresholds, {
+        globalIgnoredUnits: ['IGNORED-UNIT'],
+        ignoredBooklets: [],
+        testletIgnoredUnits: [{ bookletId: 'BOOKLET-A', unitId: 'TESTLET-UNIT' }]
+      })).resolves.toEqual([]);
+      expect(unitLogRepository.createQueryBuilder).not.toHaveBeenCalled();
+    });
 
-      const [sql, params] = qb.andWhere.mock.calls[0];
-
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).not.toContain('FROM unit u2');
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).toContain(
-        'UPPER(bookletinfo.name) = :logAnomaly0LongLoadingBooklet0'
-      );
-      expect(params).toMatchObject({
-        logAnomaly0LongLoadingIgnoredUnits: ['IGNORED-UNIT'],
-        logAnomaly0LongLoadingBooklet0: 'BOOKLET-A',
-        logAnomaly0LongLoadingUnit0: 'TESTLET-UNIT',
-        logAnomaly1UnitProgressMissingIgnoredUnits: ['IGNORED-UNIT']
-      });
+    it('uses the last session for an open focus interval and the full log span in table filters', async () => {
+      const logs = mockQueryBuilder();
+      const sessions = mockQueryBuilder();
+      (bookletLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(logs);
+      (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(sessions);
+      logs.getRawMany.mockResolvedValue([
+        {
+          bookletid: 1, ts: 1000, key: 'FOCUS', parameter: 'HAS_NOT'
+        },
+        {
+          bookletid: 2, ts: 0, key: 'FOCUS', parameter: 'HAS_NOT'
+        },
+        {
+          bookletid: 3, ts: 1000, key: 'FOCUS', parameter: 'HAS_NOT'
+        },
+        {
+          bookletid: 3, ts: 2000, key: 'FOCUS', parameter: 'HAS'
+        }
+      ]);
+      sessions.getRawMany.mockResolvedValue([1, 2, 3].map(bookletid => ({ bookletid, ts: 86401000 })));
+      const filter = (key: string) => fixture.anomalies.filterBookletIds([1, 2, 3], [key], thresholds);
+      await expect(filter('focus')).resolves.toEqual([1]);
+      await expect(filter('span')).resolves.toEqual([1, 3]);
+      expect(unitRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
   });
 

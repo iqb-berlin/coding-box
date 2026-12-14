@@ -1022,7 +1022,9 @@ describe('TestResultsComponent', () => {
 
     panel.querySelector<HTMLButtonElement>('.log-quality-note button')!.click();
     fixture.detectChanges();
-    expect(service.getLogAnomalySummary).toHaveBeenCalledWith(1);
+    expect(service.getLogAnomalySummary).toHaveBeenCalledWith(1, expect.objectContaining({
+      longLoadingThresholdMs: '30000', repeatedStartThreshold: '3'
+    }));
     header.click();
     expect(panel.open).toBe(false);
     header.click();
@@ -1112,7 +1114,7 @@ describe('TestResultsComponent', () => {
     statisticsFacade().setShowTestResultsLogAnomalies(true);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Log-Qualität');
+    expect(fixture.nativeElement.textContent).toContain('Technische Auffälligkeiten');
   });
 
   it('should reload workspace overview after deleting a unit', () => {
@@ -1410,13 +1412,59 @@ describe('TestResultsComponent', () => {
     expect(component.logAnomalySummaryRequested()).toBe(true);
   });
 
+  it('shows technical context separately even without review items and opens the corresponding filter', () => {
+    const stats = statisticsFacade();
+    stats.setShowTestResultsLogAnomalies(true);
+    stats.acceptLogAnomalySummary({
+      totalBooklets: 2,
+      affectedBooklets: 0,
+      criticalBooklets: 0,
+      warningBooklets: 0,
+      infoBooklets: 1,
+      totalAnomalyRules: 1,
+      totalAnomalyEvents: 1,
+      byCode: { session_span_long: 1 }
+    });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const context = root.querySelector<HTMLDetailsElement>('.log-context')!;
+    expect(context.open).toBe(false);
+    expect(root.querySelector('.log-quality-actions')).toBeNull();
+    context.querySelector('summary')!.click();
+    context.querySelector('button')!.click();
+    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'session_span_long' });
+  });
+
+  it('requests the full review list up to the API limit with the configured thresholds', () => {
+    const stats = statisticsFacade();
+    stats.setShowTestResultsLogAnomalies(true);
+    stats.acceptLogAnomalySummary({
+      totalBooklets: 2,
+      affectedBooklets: 1,
+      criticalBooklets: 1,
+      warningBooklets: 0,
+      infoBooklets: 1,
+      totalAnomalyRules: 2,
+      totalAnomalyEvents: 2,
+      byCode: { controller_error: 1, connection_lost: 1 }
+    });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelectorAll('.log-quality-details .log-anomaly-chip')).toHaveLength(1);
+    expect(root.querySelectorAll('.log-context .log-anomaly-chip')).toHaveLength(1);
+    root.querySelector<HTMLButtonElement>('.log-quality-actions button')!.click();
+    expect(TestBed.inject(TestResultService).getLogAnomalyDetails).toHaveBeenCalledWith(
+      1, expect.objectContaining({ limit: '1000', sessionSpanThresholdMs: '86400000' })
+    );
+  });
+
   it('should force the log anomaly table column for the dashboard table action', () => {
     statisticsFacade().setShowTestResultsLogAnomalies(true);
     component.forceShowLogAnomalyTableColumn.set(false);
 
     component.showLogAnomaliesInTable();
 
-    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'any' });
+    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'review' });
     expect(component.forceShowLogAnomalyTableColumn()).toBe(true);
     expect(component.isTableView()).toBe(true);
   });
@@ -1427,7 +1475,7 @@ describe('TestResultsComponent', () => {
 
     component.showLogAnomaliesInTable();
 
-    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'any' });
+    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'review' });
     expect(component.forceShowLogAnomalyTableColumn()).toBe(false);
     expect(component.isTableView()).toBe(true);
   });

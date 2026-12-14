@@ -62,9 +62,9 @@ export function findLoadingAnomaly(
       `Maximale Unit-Ladezeit ${Math.round(maxUnitLoadTime)} ms` :
       `Maximale LOADCOMPLETE-Ladezeit ${Math.round(maxSessionLoadTime)} ms`;
     return {
-      code: 'long_loading',
-      severity: 'warning',
-      label: 'Lange Ladezeit',
+      code: maxLoadTime >= 60000 ? 'very_long_loading' : 'long_loading',
+      severity: 'info',
+      label: maxLoadTime >= 60000 ? 'Ladezeit ab 60 s' : 'Lange Ladezeit',
       evidence,
       count: longLoadingSessions.length + longLoadingUnits.length
     };
@@ -117,7 +117,7 @@ export function findSessionTimingAnomalies(
   if (maxFocusLostMs >= thresholds.focusLostThresholdMs) {
     anomalies.push({
       code: 'focus_lost_long',
-      severity: 'warning',
+      severity: 'info',
       label: 'Langer Fokusverlust',
       evidence: `Längste Fokus-Abwesenheit ${formatDurationForEvidence(maxFocusLostMs)}`,
       count: 1

@@ -71,14 +71,32 @@ export type FlatTableMediaFilter =
   | 'processingDuration'
   | 'unitProgressComplete'
   | 'logAny'
-  | 'logCritical'
-  | 'logTechnical'
-  | 'logIncomplete'
-  | 'logConnectionLost'
-  | 'logTimer'
-  | 'logFocus'
-  | 'logDebug'
-  | 'logReloads';
+  | keyof typeof LOG_FILTERS;
+
+export const LOG_FILTERS = {
+  logReview: 'review',
+  logCritical: 'critical',
+  logTechnical: 'technical',
+  logIncomplete: 'incomplete',
+  logConnectionLost: 'connection_lost',
+  logTimer: 'timer_left_on_exit',
+  logFocus: 'focus_lost_long',
+  logDebug: 'debug_command',
+  logReloads: 'repeated_start',
+  logSpan: 'session_span_long',
+  logError: 'controller_error',
+  logEarlier: 'controller_error_earlier',
+  logPlayer: 'player_stuck_loading',
+  logOpen: 'missing_termination',
+  logMissingTime: 'timestamp_zero',
+  logLongLoad: 'long_loading',
+  logVeryLongLoad: 'very_long_loading',
+  logNavigation: 'unit_progress_incomplete',
+  logPresentation: 'presentation_incomplete',
+  logResponse: 'response_incomplete',
+  logProgressMissing: 'progress_missing',
+  logNoStart: 'orphan_logs'
+} as const;
 
 export type RegexFlatResponseFilterField =
   | 'code'
@@ -97,13 +115,4 @@ export const REGEX_FLAT_RESPONSE_FILTER_FIELDS: RegexFlatResponseFilterField[] =
   'response'
 ];
 
-export const SPECIFIC_LOG_MEDIA_FILTERS: FlatTableMediaFilter[] = [
-  'logCritical',
-  'logTechnical',
-  'logIncomplete',
-  'logConnectionLost',
-  'logTimer',
-  'logFocus',
-  'logDebug',
-  'logReloads'
-];
+export const SPECIFIC_LOG_MEDIA_FILTERS = Object.keys(LOG_FILTERS) as Array<keyof typeof LOG_FILTERS>;

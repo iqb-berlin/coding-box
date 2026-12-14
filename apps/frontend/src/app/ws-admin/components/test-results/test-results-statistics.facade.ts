@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   catchError, finalize, firstValueFrom, forkJoin, of, Subscription, timeout
 } from 'rxjs';
+import { logThresholdOptions } from './test-results-flat-table-settings.facade';
 import { AppService } from '../../../core/services/app.service';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestResultService, TestResultsOverviewResponse, LogAnomalyDashboardSummary } from '../../../shared/services/test-result/test-result.service';
@@ -201,7 +202,7 @@ export class TestResultsStatisticsFacade {
     this.logAnomalySummaryRequestedState.set(true);
     this.isLoadingLogAnomalySummaryState.set(true);
     this.logAnomalySummaryLoadFailedState.set(false);
-    this.anomalyRequest = getLogAnomalySummary.call(this.testResultService, workspaceId)
+    this.anomalyRequest = getLogAnomalySummary.call(this.testResultService, workspaceId, logThresholdOptions())
       .pipe(finalize(() => {
         this.isLoadingLogAnomalySummaryState.set(false);
       })).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))

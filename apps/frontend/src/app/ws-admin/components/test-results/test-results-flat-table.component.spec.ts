@@ -328,6 +328,17 @@ describe('TestResultsFlatTableComponent', () => {
     );
   });
 
+  it.each([
+    ['review', 'logReview'], ['focus_lost_long', 'logFocus'], ['session_span_long', 'logSpan'],
+    ['player_stuck_loading', 'logPlayer'], ['response_incomplete', 'logResponse']
+  ])('round-trips the dashboard filter %s', (code, option) => {
+    fixture.componentRef.setInput('initialFilters', { logAnomalies: code });
+    fixture.detectChanges();
+    expect(component.mediaFilters()).toContain(option);
+    component.onMediaFiltersChanged();
+    expect(component.flatFilters().logAnomalies).toBe(code);
+  });
+
   it('should expose the dashboard all-anomalies filter in the media filter UI', () => {
     fixture.componentRef.setInput('initialFilters', { logAnomalies: 'any' });
 
