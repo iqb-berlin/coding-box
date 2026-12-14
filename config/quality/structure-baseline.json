@@ -962,7 +962,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1240
+        "max-lines": 1238
       },
       "functions": {}
     },
