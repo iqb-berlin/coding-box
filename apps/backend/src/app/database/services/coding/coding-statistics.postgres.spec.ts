@@ -2,6 +2,7 @@ import { createMock } from '@golevelup/ts-jest';
 import { DataSource, Repository } from 'typeorm';
 import { getEffectiveCodingStatusExpression } from '../../utils/effective-coding-status-expression.util';
 import { CodingStatisticsService } from './coding-statistics.service';
+import { filterCoverageCandidates } from './coding-coverage-row.util';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CacheService } from '../../../cache/cache.service';
 import { JobQueueService } from '../../../job-queue/job-queue.service';
@@ -84,6 +85,27 @@ describePostgres('Coding statistics unit scope against PostgreSQL', () => {
       })
     );
   }
+
+  it('prefilters exact pairs without dropping derive errors or non-ASCII names', async () => {
+    await db.transaction(async manager => {
+      await manager.query(`INSERT INTO unit VALUES (91,1,'Straße');
+        INSERT INTO response (id, unitid, variableid, status_v1) VALUES
+          (91,1,'A',8), (92,2,'A',8), (93,1,'a',12), (94,1,'unknown',4),
+          (95,91,'A',8), (96,2,'B',12), (97,5,'A',8)`);
+      try {
+        const query = manager.createQueryBuilder()
+          .select('response.id', 'id').from<ResponseEntity>('response', 'response')
+          .innerJoin('unit', 'unit', 'unit.id = response.unitid')
+          .where('response.id BETWEEN 91 AND 97')
+          .orderBy('response.id');
+        const pairs = new Map([['CASE.UNIT.XML', new Set(['A'])], ['OTHER', new Set(['B'])]]);
+        filterCoverageCandidates(query, pairs);
+        expect((await query.getRawMany()).map(row => row.id)).toEqual([91, 94, 95, 96, 97]);
+      } finally {
+        await manager.query('DELETE FROM response WHERE id BETWEEN 91 AND 97; DELETE FROM unit WHERE id = 91');
+      }
+    });
+  });
 
   it('matches individual job lookups for open, applied, mixed and missing assignments', async () => {
     await db.transaction(async manager => {
