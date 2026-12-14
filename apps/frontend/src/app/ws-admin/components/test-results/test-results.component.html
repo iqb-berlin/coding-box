@@ -122,25 +122,17 @@
   }
 
   @if (showTestResultsLogAnomalies()) {
-  <div class="log-quality-card">
-    <div class="log-quality-header">
-      <div>
-        <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
-        <p class="section-description">
-          {{ 'ui-text.test-results.log-quality-hint' | translate }}
-        </p>
-      </div>
+  <details #logQualityPanel class="log-quality-card">
+    <summary class="log-quality-header">
+      <mat-icon aria-hidden="true">expand_more</mat-icon>
+      <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
       @if (logAnomalySummaryValue; as summary) {
-      <span
-        class="log-quality-pill"
-        [class.critical]="summary.criticalBooklets > 0"
-        [class.warning]="summary.criticalBooklets === 0 && summary.warningBooklets > 0"
-        [class.clean]="summary.affectedBooklets === 0"
-      >
-        {{ summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
+      <span class="log-quality-pill">
+        {{ 'ui-text.test-results.review-count' | translate: { count: summary.affectedBooklets } }}
       </span>
       }
-    </div>
+    </summary>
+    <p class="section-description">{{ 'ui-text.test-results.log-quality-hint' | translate }}</p>
     <mat-divider></mat-divider>
 
     @if (isLoadingLogAnomalySummary()) {
@@ -184,24 +176,20 @@
     <div class="log-quality-grid">
       <div class="log-quality-metric">
         <div class="label">{{ 'ui-text.test-results.checked-booklets' | translate }}</div>
-        <div class="value">{{ summary.totalBooklets }}</div>
+        <div class="value">{{ summary.totalBooklets | number:'1.0-0' }}</div>
       </div>
       <div class="log-quality-metric affected">
         <div class="label">{{ 'ui-text.test-results.anomalous-booklets' | translate }}</div>
-        <div class="value">{{ summary.affectedBooklets }}</div>
-        <div class="hint">{{ logAnomalyAffectedPercent() }}%</div>
+        <div class="value">{{ summary.affectedBooklets | number:'1.0-0' }}</div>
+        <div class="hint">{{ logAnomalyAffectedPercent() | number:'1.0-1' }}&nbsp;%</div>
       </div>
       <div class="log-quality-metric critical">
-        <div class="label">{{ 'system-notifications.severities.critical' | translate }}</div>
-        <div class="value">{{ summary.criticalBooklets }}</div>
+        <div class="label">{{ 'ui-text.test-results.priority' | translate }}</div>
+        <div class="value">{{ summary.criticalBooklets | number:'1.0-0' }}</div>
       </div>
       <div class="log-quality-metric warning">
-        <div class="label">{{ 'warning' | translate }}</div>
-        <div class="value">{{ summary.warningBooklets }}</div>
-      </div>
-      <div class="log-quality-metric">
-        <div class="label">{{ 'ui-text.test-results.events' | translate }}</div>
-        <div class="value">{{ summary.totalAnomalyEvents }}</div>
+        <div class="label">{{ 'ui-text.test-results.incomplete' | translate }}</div>
+        <div class="value">{{ summary.warningBooklets | number:'1.0-0' }}</div>
       </div>
     </div>
 
@@ -210,40 +198,44 @@
       <mat-icon>check_circle</mat-icon>
       <span>{{ 'ui-text.test-results.no-log-anomalies' | translate }}</span>
     </div>
-    }
-
-    @if (summary.affectedBooklets > 0) {
+    } @else {
+    <p class="section-description">{{ 'ui-text.test-results.log-quality-counts' | translate }}</p>
     <div class="log-quality-details">
       <div class="log-quality-top-codes">
-        @for (item of logAnomalyTopCodes; track item.code) {
-        <span class="log-anomaly-chip">
-          {{ item.label }}
-          <span>{{ item.count }}</span>
-        </span>
+        @for (item of reviewCodes(); track item.code) {
+        <button type="button" class="log-anomaly-chip" (click)="showLogAnomaliesInTable(item.code)">
+          {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
+        </button>
         }
       </div>
       <div class="log-quality-actions">
-        <button
-          mat-stroked-button
-          type="button"
-          (click)="openLogAnomalyDetailsDialog()"
-        >
+        <button mat-stroked-button type="button" [disabled]="loadingLogDetails()" (click)="openLogAnomalyDetailsDialog()">
           <mat-icon>troubleshoot</mat-icon>
           {{ 'ws-admin.export-options.item-dataset-diagnostics-show-details' | translate }}
         </button>
-        <button
-          mat-stroked-button
-          type="button"
-          (click)="showLogAnomaliesInTable()"
-        >
+        <button mat-stroked-button type="button" (click)="showLogAnomaliesInTable()">
           <mat-icon>table_chart</mat-icon>
           {{ 'ui-text.test-results.show-in-table' | translate }}
         </button>
       </div>
     </div>
     }
+    @if (contextCodes().length) {
+    <details class="log-context">
+      <summary>{{ 'ui-text.test-results.context' | translate }}</summary>
+      <p class="section-description">{{ 'ui-text.test-results.context-hint' | translate }}</p>
+      <div class="log-quality-top-codes">
+        @for (item of contextCodes(); track item.code) {
+        <button type="button" class="log-anomaly-chip" [class.slow]="item.code === 'very_long_loading'"
+          (click)="showLogAnomaliesInTable(item.code)">
+          {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
+        </button>
+        }
+      </div>
+    </details>
     }
-  </div>
+    }
+  </details>
   }
 
   <coding-box-test-results-overview

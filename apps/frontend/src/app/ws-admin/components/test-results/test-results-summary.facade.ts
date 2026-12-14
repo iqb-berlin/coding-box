@@ -51,7 +51,7 @@ export class TestResultsSummaryFacade {
     ) / 10;
   });
 
-  readonly logAnomalyTopCodes = computed<Array<{ code: string; label: string; count: number }>>(() => {
+  private readonly codes = computed<Array<{ code: string; label: string; count: number }>>(() => {
     const byCode = this.logAnomalySummary()?.byCode || {};
     return Object.entries(byCode)
       .map(([code, count]) => ({
@@ -60,9 +60,12 @@ export class TestResultsSummaryFacade {
         count: Number(count) || 0
       }))
       .filter(item => item.count > 0)
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label))
-      .slice(0, 6);
+      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
   });
+
+  private readonly reviewKeys = new Set(['controller_error', 'player_stuck_loading', 'missing_termination']);
+  readonly reviewCodes = computed(() => this.codes().filter(item => this.reviewKeys.has(item.code)));
+  readonly contextCodes = computed(() => this.codes().filter(item => !this.reviewKeys.has(item.code)));
 
   getLogAnomalyCodeLabel(code: string): string {
     const labels: Record<string, string> = {
@@ -72,12 +75,15 @@ export class TestResultsSummaryFacade {
       timestamp_zero: this.uiTranslate('ui-text.test-results-summary.zero-timestamp'),
       player_stuck_loading: this.uiTranslate('ui-text.test-results-summary.player-stuck'),
       repeated_start: this.uiTranslate('ui-text.test-results-summary.repeated-start'),
-      long_loading: this.uiTranslate('test-results-table.long-loading'),
+      long_loading: this.uiTranslate('ui-text.test-results-summary.long-loading'),
       timer_left_on_exit: this.uiTranslate('ui-text.test-results-summary.remaining-time'),
-      timer_never_finished: this.uiTranslate('ui-text.test-results-summary.timer-not-ended'),
+      controller_error_earlier: this.uiTranslate('ui-text.test-results-summary.earlier-error'),
+      very_long_loading: this.uiTranslate('ui-text.test-results-summary.loading-warning'),
       focus_lost_long: this.uiTranslate('ui-text.test-results-summary.focus-loss'),
       unit_progress_incomplete: this.uiTranslate('ui-text.test-results-summary.missing-units'),
-      progress_incomplete: this.uiTranslate('ui-text.test-results-summary.progress-incomplete'),
+      presentation_incomplete: this.uiTranslate('ui-text.test-results-summary.presentation-incomplete'),
+      response_incomplete: this.uiTranslate('ui-text.test-results-summary.response-incomplete'),
+      progress_missing: this.uiTranslate('ui-text.test-results-summary.progress-missing'),
       debug_command: this.uiTranslate('ui-text.test-results-summary.debug-command'),
       session_span_long: this.uiTranslate('ui-text.test-results-summary.long-session'),
       orphan_logs: this.uiTranslate('ui-text.test-results-summary.logs-without-start')

@@ -18,10 +18,10 @@ export type FlatTableSettings = Omit<TestResultsFlatTableSettingsDialogResult, L
 const DEFAULT_SETTINGS: FlatTableSettings = {
   audioLowThreshold: 0.9,
   shortProcessingThresholdMs: 60000,
-  longLoadingThresholdMs: 5000,
+  longLoadingThresholdMs: 30000,
   focusLostThresholdMs: 300000,
   sessionSpanThresholdMs: 86400000,
-  repeatedStartThreshold: 2,
+  repeatedStartThreshold: 3,
   processingDurationMin: '00:00',
   processingDurationMax: '99:59',
   sessionBrowsersAllowlist: '',
@@ -59,6 +59,16 @@ function loadSettings(): FlatTableSettings {
     }
   });
   return settings;
+}
+
+export function logThresholdOptions() {
+  const values = loadSettings();
+  return {
+    longLoadingThresholdMs: String(values.longLoadingThresholdMs),
+    focusLostThresholdMs: String(values.focusLostThresholdMs),
+    sessionSpanThresholdMs: String(values.sessionSpanThresholdMs),
+    repeatedStartThreshold: String(values.repeatedStartThreshold)
+  };
 }
 
 /** Owns preferences and the lifetime of the table's settings workflow. */

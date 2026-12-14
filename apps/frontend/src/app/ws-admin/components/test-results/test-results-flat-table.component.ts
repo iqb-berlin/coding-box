@@ -25,7 +25,7 @@ import { hasInvalidPostgresRegexFilter } from '../../../shared/utils/regex-filte
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import {
   FlatResponseRow, FlatResponseFilters, FlatTableMediaFilter, RegexFlatResponseFilterField,
-  REGEX_FLAT_RESPONSE_FILTER_FIELDS, SPECIFIC_LOG_MEDIA_FILTERS
+  LOG_FILTERS, REGEX_FLAT_RESPONSE_FILTER_FIELDS, SPECIFIC_LOG_MEDIA_FILTERS
 } from './test-results-flat-table.models';
 import { TestResultsFlatTableDataFacade } from './test-results-flat-table-data.facade';
 import { TestResultsFlatTableSettingsFacade } from './test-results-flat-table-settings.facade';
@@ -272,33 +272,9 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
     if (selectedAnomalyGroups.has('any') || selectedAnomalyGroups.has('all')) {
       next.push('logAny');
     }
-    if (selectedAnomalyGroups.has('critical')) {
-      next.push('logCritical');
-    }
-    if (selectedAnomalyGroups.has('technical')) {
-      next.push('logTechnical');
-    }
-    if (selectedAnomalyGroups.has('incomplete')) {
-      next.push('logIncomplete');
-    }
-    if (
-      selectedAnomalyGroups.has('connection_lost') ||
-      selectedAnomalyGroups.has('connection')
-    ) {
-      next.push('logConnectionLost');
-    }
-    if (selectedAnomalyGroups.has('timer')) {
-      next.push('logTimer');
-    }
-    if (selectedAnomalyGroups.has('focus')) {
-      next.push('logFocus');
-    }
-    if (selectedAnomalyGroups.has('debug')) {
-      next.push('logDebug');
-    }
-    if (selectedAnomalyGroups.has('reloads')) {
-      next.push('logReloads');
-    }
+    SPECIFIC_LOG_MEDIA_FILTERS.forEach(key => {
+      if (selectedAnomalyGroups.has(LOG_FILTERS[key])) next.push(key);
+    });
     this.mediaFilters.set(next);
   }
 
@@ -326,35 +302,9 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       this.unitProgressFilters.set(this.unitProgressFilters().filter(f => f !== 'Vollständig'));
     }
 
-    const anomalyGroups: string[] = [];
-    if (selected.has('logAny')) {
-      anomalyGroups.push('any');
-    } else {
-      if (selected.has('logCritical')) {
-        anomalyGroups.push('critical');
-      }
-      if (selected.has('logTechnical')) {
-        anomalyGroups.push('technical');
-      }
-      if (selected.has('logIncomplete')) {
-        anomalyGroups.push('incomplete');
-      }
-      if (selected.has('logConnectionLost')) {
-        anomalyGroups.push('connection_lost');
-      }
-      if (selected.has('logTimer')) {
-        anomalyGroups.push('timer');
-      }
-      if (selected.has('logFocus')) {
-        anomalyGroups.push('focus');
-      }
-      if (selected.has('logDebug')) {
-        anomalyGroups.push('debug');
-      }
-      if (selected.has('logReloads')) {
-        anomalyGroups.push('reloads');
-      }
-    }
+    const anomalyGroups = selected.has('logAny') ?
+      ['any'] :
+      SPECIFIC_LOG_MEDIA_FILTERS.filter(key => selected.has(key)).map(key => LOG_FILTERS[key]);
     this.flatFilters.update(value => ({ ...value, logAnomalies: anomalyGroups.join(',') }));
 
     this.onFlatFilterChanged();

@@ -28,6 +28,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
   const schema = `flat_response_filters_${process.pid}_${Date.now()}`;
   let db: DataSource;
   let service: TestResultsResponsesService;
+  let anomalies: TestResultsAnomaliesService;
   let optionsService: TestResultsFilterOptionsService;
   let searchService: TestResultsSearchService;
 
@@ -64,7 +65,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
       CREATE UNLOGGED TABLE "${schema}".unit_tag (id INT PRIMARY KEY, "unitId" INT, tag TEXT);
       CREATE UNLOGGED TABLE "${schema}".bookletlog (id INT PRIMARY KEY, bookletid INT, key TEXT, parameter TEXT, ts BIGINT);
       CREATE UNLOGGED TABLE "${schema}".session (
-        id INT PRIMARY KEY, bookletid INT, browser TEXT, os TEXT, screen TEXT, loadcompletems BIGINT);
+        id INT PRIMARY KEY, bookletid INT, browser TEXT, os TEXT, screen TEXT, loadcompletems BIGINT, ts BIGINT);
       CREATE UNLOGGED TABLE "${schema}".unitlog (id INT PRIMARY KEY, unitid INT, key TEXT, parameter TEXT, ts BIGINT);
 
       INSERT INTO "${schema}".persons VALUES
@@ -103,7 +104,7 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     const exclusions = createMock<WorkspaceExclusionService>({
       resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: ['IGNORED'], ignoredBooklets: [], testletIgnoredUnits: [] })
     });
-    const anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
+    anomalies = new TestResultsAnomaliesService(db.getRepository(Unit), db.getRepository(Booklet), db.getRepository(BookletLog), db.getRepository(Session), db.getRepository(UnitLog), exclusions);
     service = new TestResultsResponsesService(db.getRepository(ResponseEntity), db, exclusions, anomalies);
     optionsService = new TestResultsFilterOptionsService(db.getRepository(ResponseEntity), db, exclusions);
     searchService = new TestResultsSearchService(
@@ -244,13 +245,29 @@ describePostgres('Flat response IDs and totals against PostgreSQL', () => {
     }
   });
 
-  it('counts only player starts and runs on visible units when checking stuck players', async () => {
+  it('selects the same time spans and open focus intervals in the summary and the table', async () => {
+    await db.query(`INSERT INTO bookletlog VALUES (91, 2, 'FOCUS', 'HAS_NOT', 60001);
+      UPDATE session SET ts = 86401000 WHERE id = 201`);
+    try {
+      const summary = await anomalies.getLogAnomalySummary(42);
+      expect(summary.byCode).toMatchObject({ focus_lost_long: 1, session_span_long: 1 });
+      await expectResponses({ logAnomalies: 'focus' }, [5]);
+      await expectResponses({ logAnomalies: 'span' }, [5]);
+      await expectResponses({ logAnomalies: 'span', sessionSpanThresholdMs: 86400001 }, []);
+      await expectResponses({ logAnomalies: 'review' }, []);
+    } finally {
+      await db.query('DELETE FROM bookletlog WHERE id = 91; UPDATE session SET ts = NULL WHERE id = 201');
+    }
+  });
+
+  it('selects only unresolved player starts on visible units', async () => {
     await db.query(`INSERT INTO "${schema}".unitlog (id, unitid, key, parameter) VALUES
       (71, 2, 'PLAYER', 'LOADING'), (72, 2, 'PLAYER', 'RUNNING'), (73, 2, 'OTHER', 'LOADING'),
-      (74, 1, 'PLAYER', 'LOADING'), (75, 8, 'PLAYER', 'LOADING')`);
+      (74, 1, 'PLAYER', 'LOADING'), (75, 8, 'PLAYER', 'LOADING');
+      UPDATE unitlog SET ts = 62000 + id WHERE id BETWEEN 71 AND 75`);
     try {
       await expectResponses({ logAnomalies: 'player_stuck_loading' }, [1, 2, 3, 4]);
-      await db.query(`DELETE FROM "${schema}".unitlog WHERE id = 74`);
+      await db.query('UPDATE unitlog SET ts = 60000 WHERE id = 74');
       await expectResponses({ logAnomalies: 'player_stuck_loading' }, []);
     } finally {
       await db.query(`DELETE FROM "${schema}".unitlog WHERE id BETWEEN 71 AND 75`);

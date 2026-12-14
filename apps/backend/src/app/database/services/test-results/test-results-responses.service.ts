@@ -29,7 +29,7 @@ import {
   applyExclusionsToQuery, applyFlatResponseTextFilters, applyIgnoredBookletsToQuery, excludeAutocoderGeneratedResponses
 } from './test-results.util';
 import {
-  FlatResponseOptions, FlatResponseResult, LogAnomalyCode, LogAnomalySummary, LogAnomalyThresholds
+  FlatResponseOptions, FlatResponseResult, LogAnomalySummary, LogAnomalyThresholds
 } from './workspace-test-results.types';
 import {
   applyFlatResponseFilters, buildLongLoadingFilter, FlatResponseFilters, normalizeFlatResponseFilters, RESPONSE_VALUE_SEARCH_PREFIX_LENGTH
@@ -124,7 +124,7 @@ export class TestResultsResponsesService {
       sessionSpanThresholdMs: options.sessionSpanThresholdMs,
       repeatedStartThreshold: options.repeatedStartThreshold
     });
-    const logAnomalyCodes = this.anomalies.expandLogAnomalyCodes(filters.logAnomalies);
+    const logAnomalyCodes = filters.logAnomalies;
     const matchingBooklets = logAnomalyCodes.length ?
       await this.findMatchingBookletIds(workspaceId, logAnomalyCodes, logAnomalyThresholds, exclusions, filters, queryRunner) :
       undefined;
@@ -226,7 +226,7 @@ export class TestResultsResponsesService {
 
   private async findMatchingBookletIds(
     workspaceId: number,
-    codes: LogAnomalyCode[],
+    codes: string[],
     thresholds: LogAnomalyThresholds,
     exclusions: ResolvedWorkspaceExclusions,
     filters: FlatResponseFilters,
@@ -241,9 +241,8 @@ export class TestResultsResponsesService {
     if (filters.unit) query.innerJoin('bookletEntity.units', 'unit').distinct(true);
     applyFlatResponseTextFilters(query, { ...filters, response: '' });
     applyIgnoredBookletsToQuery(query, exclusions.ignoredBooklets, 'bookletinfo');
-    this.anomalies.applyLogAnomalyFilters(query, codes, thresholds, exclusions);
     const rows = await query.getRawMany<{ id: number }>();
-    return rows.map(row => row.id);
+    return this.anomalies.filterBookletIds(rows.map(row => row.id), codes, thresholds, exclusions);
   }
 
   private createFlatResponseQuery(

@@ -11,10 +11,6 @@ import {
 import { injectUiTranslator } from '../../shared/utils/ui-translator';
 import { TestResultsUploadResultDialogComponent } from '../components/test-results/test-results-upload-result-dialog.component';
 import {
-  TestResultsLogAnomalyDetailsDialogComponent,
-  TestResultsLogAnomalyDetailsDialogResult
-} from '../components/test-results/test-results-log-anomaly-details-dialog.component';
-import {
   TestResultsImportProgressHandle,
   TestResultsImportProgressDialogComponent,
   TestResultsImportProgressState
@@ -460,7 +456,7 @@ export class TestResultsUploadStateService {
       });
 
       if (batch.resultType === 'logs') {
-        this.showLogUploadAnomalyFeedback(batch.workspaceId);
+        this.snackBar.open(this.uiTranslate('ui-text.test-results-upload-state.logs-imported'), 'OK', { duration: 5000 });
       } else {
         const { delta, overviewPending } = uploadResult;
         this.snackBar.open(
@@ -478,95 +474,6 @@ export class TestResultsUploadStateService {
       const remainingBatches = this.batches$.value.filter(b => this.getBatchKey(b) !== batchKey);
       this.batches$.next(remainingBatches);
       localStorage.removeItem(this.getStorageKey(batch.workspaceId));
-    });
-  }
-
-  private showLogUploadAnomalyFeedback(workspaceId: number): void {
-    this.testResultService.getLogAnomalySummary(workspaceId).subscribe({
-      next: summary => {
-        const affectedBooklets = Number(summary?.affectedBooklets || 0);
-        const snackBarRef = this.snackBar.open(
-          affectedBooklets > 0 ?
-            this.uiTranslate('ui-text.test-results-upload-state.log-anomalies-found', { affectedBooklets: affectedBooklets }) :
-            this.uiTranslate('ui-text.test-results-upload-state.no-log-anomalies'),
-          affectedBooklets > 0 ? 'anzeigen' : 'OK',
-          { duration: affectedBooklets > 0 ? 8000 : 5000 }
-        );
-
-        if (affectedBooklets > 0) {
-          snackBarRef.onAction().subscribe(() => {
-            this.openLogAnomalyDetailsDialog(workspaceId, affectedBooklets);
-          });
-        }
-      },
-      error: () => {
-        this.snackBar.open(
-          this.uiTranslate('ui-text.test-results-upload-state.log-quality-unavailable'),
-          'OK',
-          { duration: 6000 }
-        );
-      }
-    });
-  }
-
-  private openLogAnomalyDetailsDialog(
-    workspaceId: number,
-    affectedBooklets: number
-  ): void {
-    const loadingSnackBar = this.snackBar.open(
-      this.uiTranslate('ui-text.test-results.loading-log-anomalies'),
-      '',
-      { duration: undefined }
-    );
-
-    this.testResultService.getLogAnomalyDetails(workspaceId).subscribe({
-      next: details => {
-        loadingSnackBar.dismiss();
-        if (!details.data.length) {
-          this.snackBar.open(
-            this.uiTranslate('ui-text.test-results.no-log-anomaly-details'),
-            'OK',
-            { duration: 4000 }
-          );
-          return;
-        }
-
-        const dialogRef = this.dialog.open<
-          TestResultsLogAnomalyDetailsDialogComponent,
-          {
-            affectedBooklets: number;
-            rows: typeof details.data;
-            truncated: boolean;
-          },
-        TestResultsLogAnomalyDetailsDialogResult | undefined
-        >(TestResultsLogAnomalyDetailsDialogComponent, {
-          width: '900px',
-          maxWidth: '95vw',
-          data: {
-            affectedBooklets,
-            rows: details.data,
-            truncated: details.total > details.data.length
-          }
-        });
-
-        dialogRef.afterClosed().subscribe(result => {
-          if (result?.showTable) {
-            this.testResultService.requestFlatResponseFilters(
-              workspaceId,
-              { logAnomalies: 'any' },
-              { forceShowLogAnomalies: true }
-            );
-          }
-        });
-      },
-      error: () => {
-        loadingSnackBar.dismiss();
-        this.snackBar.open(
-          this.uiTranslate('ui-text.test-results.log-anomalies-load-failed'),
-          'OK',
-          { duration: 4000 }
-        );
-      }
     });
   }
 

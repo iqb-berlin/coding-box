@@ -75,7 +75,7 @@ export class WorkspaceTestResultsAnalysisController {
     @Query('shortProcessing') shortProcessing?: string,
     @Query('shortProcessingThresholdMs', new DefaultValuePipe(60000), ParseIntPipe) shortProcessingThresholdMs?: number,
     @Query('longLoading') longLoading?: string,
-    @Query('longLoadingThresholdMs', new DefaultValuePipe(5000), ParseIntPipe) longLoadingThresholdMs?: number,
+    @Query('longLoadingThresholdMs', new DefaultValuePipe(30000), ParseIntPipe) longLoadingThresholdMs?: number,
     @Query('processingDurations') processingDurations?: string,
     @Query('processingDurationThresholdMs', new DefaultValuePipe(60000), ParseIntPipe)
                                          processingDurationThresholdMs?: number,
@@ -90,7 +90,7 @@ export class WorkspaceTestResultsAnalysisController {
                                          @Query('includeLogAnomalies') includeLogAnomalies?: string,
                                          @Query('focusLostThresholdMs', new DefaultValuePipe(300000), ParseIntPipe) focusLostThresholdMs?: number,
                                          @Query('sessionSpanThresholdMs', new DefaultValuePipe(86400000), ParseIntPipe) sessionSpanThresholdMs?: number,
-                                         @Query('repeatedStartThreshold', new DefaultValuePipe(2), ParseIntPipe) repeatedStartThreshold?: number
+                                         @Query('repeatedStartThreshold', new DefaultValuePipe(3), ParseIntPipe) repeatedStartThreshold?: number
   ): Promise<{ data: unknown[]; total: number; page: number; limit: number }> {
     const effectiveRegexSearch = regexSearch === true &&
       await this.workspaceSettings.isRegexSearchEnabled(workspace_id);
@@ -141,7 +141,7 @@ export class WorkspaceTestResultsAnalysisController {
 
   @Get(':workspace_id/test-results/log-anomaly-summary')
   @ApiOperation({
-    summary: 'Get compact log anomaly summary for a workspace'
+    summary: 'Count test booklets by highest review priority and individual diagnostic signals'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -156,10 +156,10 @@ export class WorkspaceTestResultsAnalysisController {
   @RequireAccessLevel(3)
   async getLogAnomalySummary(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-    @Query('longLoadingThresholdMs', new DefaultValuePipe(5000), ParseIntPipe) longLoadingThresholdMs?: number,
+    @Query('longLoadingThresholdMs', new DefaultValuePipe(30000), ParseIntPipe) longLoadingThresholdMs?: number,
     @Query('focusLostThresholdMs', new DefaultValuePipe(300000), ParseIntPipe) focusLostThresholdMs?: number,
     @Query('sessionSpanThresholdMs', new DefaultValuePipe(86400000), ParseIntPipe) sessionSpanThresholdMs?: number,
-    @Query('repeatedStartThreshold', new DefaultValuePipe(2), ParseIntPipe) repeatedStartThreshold?: number
+    @Query('repeatedStartThreshold', new DefaultValuePipe(3), ParseIntPipe) repeatedStartThreshold?: number
   ): Promise<unknown> {
     return this.workspaceTestResultsService.getLogAnomalySummary(workspace_id, {
       longLoadingThresholdMs,
@@ -171,7 +171,7 @@ export class WorkspaceTestResultsAnalysisController {
 
   @Get(':workspace_id/test-results/log-anomaly-details')
   @ApiOperation({
-    summary: 'Get log anomaly details for affected booklets'
+    summary: 'Get unresolved test booklets with their associated technical context'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -186,10 +186,10 @@ export class WorkspaceTestResultsAnalysisController {
   @RequireAccessLevel(3)
   async getLogAnomalyDetails(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-    @Query('longLoadingThresholdMs', new DefaultValuePipe(5000), ParseIntPipe) longLoadingThresholdMs?: number,
+    @Query('longLoadingThresholdMs', new DefaultValuePipe(30000), ParseIntPipe) longLoadingThresholdMs?: number,
     @Query('focusLostThresholdMs', new DefaultValuePipe(300000), ParseIntPipe) focusLostThresholdMs?: number,
     @Query('sessionSpanThresholdMs', new DefaultValuePipe(86400000), ParseIntPipe) sessionSpanThresholdMs?: number,
-    @Query('repeatedStartThreshold', new DefaultValuePipe(2), ParseIntPipe) repeatedStartThreshold?: number,
+    @Query('repeatedStartThreshold', new DefaultValuePipe(3), ParseIntPipe) repeatedStartThreshold?: number,
     @Query('limit', new DefaultValuePipe(200), ParseIntPipe) limit?: number
   ): Promise<unknown> {
     return this.workspaceTestResultsService.getLogAnomalyDetails(workspace_id, {
@@ -254,7 +254,7 @@ export class WorkspaceTestResultsAnalysisController {
     @Query('shortProcessing') shortProcessing?: string,
     @Query('shortProcessingThresholdMs', new DefaultValuePipe(60000), ParseIntPipe) shortProcessingThresholdMs?: number,
     @Query('longLoading') longLoading?: string,
-    @Query('longLoadingThresholdMs', new DefaultValuePipe(5000), ParseIntPipe) longLoadingThresholdMs?: number,
+    @Query('longLoadingThresholdMs', new DefaultValuePipe(30000), ParseIntPipe) longLoadingThresholdMs?: number,
     @Query('processingDurations') processingDurations?: string,
     @Query('processingDurationThresholdMs', new DefaultValuePipe(60000), ParseIntPipe)
                                          processingDurationThresholdMs?: number,

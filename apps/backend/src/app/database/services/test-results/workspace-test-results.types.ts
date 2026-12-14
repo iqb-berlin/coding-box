@@ -91,10 +91,13 @@ export type LogAnomalyCode =
   | 'repeated_start'
   | 'long_loading'
   | 'timer_left_on_exit'
-  | 'timer_never_finished'
+  | 'controller_error_earlier'
+  | 'very_long_loading'
   | 'focus_lost_long'
   | 'unit_progress_incomplete'
-  | 'progress_incomplete'
+  | 'presentation_incomplete'
+  | 'response_incomplete'
+  | 'progress_missing'
   | 'debug_command'
   | 'session_span_long'
   | 'orphan_logs';
@@ -112,11 +115,6 @@ export interface LogAnomalyThresholds {
   focusLostThresholdMs: number;
   sessionSpanThresholdMs: number;
   repeatedStartThreshold: number;
-}
-
-export interface LogAnomalySqlFragment {
-  sql: string;
-  params: Record<string, string | string[]>;
 }
 
 export interface TextSearchFilter {

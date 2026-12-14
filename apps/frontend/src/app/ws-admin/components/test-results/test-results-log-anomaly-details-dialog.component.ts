@@ -1,5 +1,8 @@
 import { TranslateModule } from '@ngx-translate/core';
-import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+import { MatPaginatorIntl, MatPaginatorModule } from '@angular/material/paginator';
+import {
+  Component, ChangeDetectionStrategy, computed, inject, signal
+} from '@angular/core';
 import {
   MAT_DIALOG_DATA,
   MatDialogModule,
@@ -8,6 +11,7 @@ import {
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { GermanPaginatorIntl } from '../../../shared/services/german-paginator-intl.service';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import {
   LogAnomalyDetailRow,
@@ -28,11 +32,13 @@ export interface TestResultsLogAnomalyDetailsDialogResult {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-log-anomaly-details-dialog',
   standalone: true,
+  providers: [{ provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [TranslateModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
-    MatTooltipModule
+    MatTooltipModule,
+    MatPaginatorModule
   ],
   template: `
     <h2 mat-dialog-title>
@@ -55,8 +61,14 @@ export interface TestResultsLogAnomalyDetailsDialogResult {
         </div>
       }
 
+      @if (data.rows.length > pageSize) {
+        <mat-paginator [length]="data.rows.length" [pageSize]="pageSize" [pageIndex]="pageIndex()"
+          [hidePageSize]="true" [showFirstLastButtons]="true" (page)="pageIndex.set($event.pageIndex)"
+          [attr.aria-label]="'ui-text.test-results-log-anomaly-details-dialog.title' | translate">
+        </mat-paginator>
+      }
       <div class="anomaly-list">
-        @for (row of data.rows; track row.bookletId) {
+        @for (row of pageRows(); track row.bookletId) {
           <section class="anomaly-row">
             <div class="row-header">
               <div class="identity">
@@ -221,6 +233,13 @@ export class TestResultsLogAnomalyDetailsDialogComponent {
   private dialogRef = inject<MatDialogRef<TestResultsLogAnomalyDetailsDialogComponent, TestResultsLogAnomalyDetailsDialogResult | undefined>>(MatDialogRef);
   protected data = inject<TestResultsLogAnomalyDetailsDialogData>(MAT_DIALOG_DATA);
 
+  protected readonly pageSize = 50;
+  protected readonly pageIndex = signal(0);
+  protected readonly pageRows = computed(() => {
+    const start = this.pageIndex() * this.pageSize;
+    return this.data.rows.slice(start, start + this.pageSize);
+  });
+
   protected close(): void {
     this.dialogRef.close(undefined);
   }
@@ -228,9 +247,9 @@ export class TestResultsLogAnomalyDetailsDialogComponent {
   protected getSeverityLabel(severity: LogAnomalySummary['severity']): string {
     switch (severity) {
       case 'critical':
-        return 'kritisch';
+        return this.uiTranslate('test-results-table.severity-critical');
       case 'warning':
-        return this.uiTranslate('warning');
+        return this.uiTranslate('test-results-table.severity-warning');
       case 'info':
         return 'Info';
       default:

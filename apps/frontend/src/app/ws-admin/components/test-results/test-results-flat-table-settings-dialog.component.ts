@@ -82,12 +82,12 @@ export class TestResultsFlatTableSettingsDialogComponent {
     this.shortProcessingThresholdMs = Number(
       data.shortProcessingThresholdMs ?? 60000
     );
-    this.longLoadingThresholdMs = Number(data.longLoadingThresholdMs ?? 5000);
+    this.longLoadingThresholdMs = Number(data.longLoadingThresholdMs ?? 30000);
     this.focusLostThresholdMs = Number(data.focusLostThresholdMs ?? 300000);
     this.sessionSpanThresholdMs = Number(
       data.sessionSpanThresholdMs ?? 86400000
     );
-    this.repeatedStartThreshold = Number(data.repeatedStartThreshold ?? 2);
+    this.repeatedStartThreshold = Number(data.repeatedStartThreshold ?? 3);
     this.processingDurationMin = String(data.processingDurationMin ?? '00:00');
     this.processingDurationMax = String(data.processingDurationMax ?? '99:59');
     this.sessionBrowsersAllowlist = Array.isArray(data.sessionBrowsersAllowlist) ?
@@ -126,7 +126,7 @@ export class TestResultsFlatTableSettingsDialogComponent {
       shortProcessingThresholdMs: Number.isFinite(shortParsed) ?
         shortParsed :
         60000,
-      longLoadingThresholdMs: Number.isFinite(longParsed) ? longParsed : 5000,
+      longLoadingThresholdMs: Number.isFinite(longParsed) ? longParsed : 30000,
       focusLostThresholdMs: Number.isFinite(focusParsed) ?
         focusParsed :
         300000,
@@ -135,7 +135,7 @@ export class TestResultsFlatTableSettingsDialogComponent {
         86400000,
       repeatedStartThreshold: Number.isFinite(repeatedStartParsed) ?
         Math.max(2, Math.round(repeatedStartParsed)) :
-        2,
+        3,
       processingDurationMin: String(this.processingDurationMin ?? ''),
       processingDurationMax: String(this.processingDurationMax ?? ''),
       sessionBrowsersAllowlist: Array.isArray(this.sessionBrowsersAllowlist) ?
