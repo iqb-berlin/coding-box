@@ -1,5 +1,5 @@
 import { TranslateModule } from '@ngx-translate/core';
-import { MatPaginatorModule } from '@angular/material/paginator';
+import { MatPaginatorIntl, MatPaginatorModule } from '@angular/material/paginator';
 import {
   Component, ChangeDetectionStrategy, computed, inject, signal
 } from '@angular/core';
@@ -11,6 +11,7 @@ import {
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
+import { GermanPaginatorIntl } from '../../../shared/services/german-paginator-intl.service';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import {
   LogAnomalyDetailRow,
@@ -31,6 +32,7 @@ export interface TestResultsLogAnomalyDetailsDialogResult {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-log-anomaly-details-dialog',
   standalone: true,
+  providers: [{ provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [TranslateModule,
     MatDialogModule,
     MatButtonModule,

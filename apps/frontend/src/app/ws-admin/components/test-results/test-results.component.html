@@ -176,20 +176,20 @@
     <div class="log-quality-grid">
       <div class="log-quality-metric">
         <div class="label">{{ 'ui-text.test-results.checked-booklets' | translate }}</div>
-        <div class="value">{{ summary.totalBooklets }}</div>
+        <div class="value">{{ summary.totalBooklets | number:'1.0-0' }}</div>
       </div>
       <div class="log-quality-metric affected">
         <div class="label">{{ 'ui-text.test-results.anomalous-booklets' | translate }}</div>
-        <div class="value">{{ summary.affectedBooklets }}</div>
-        <div class="hint">{{ logAnomalyAffectedPercent() }}%</div>
+        <div class="value">{{ summary.affectedBooklets | number:'1.0-0' }}</div>
+        <div class="hint">{{ logAnomalyAffectedPercent() | number:'1.0-1' }}&nbsp;%</div>
       </div>
       <div class="log-quality-metric critical">
         <div class="label">{{ 'ui-text.test-results.priority' | translate }}</div>
-        <div class="value">{{ summary.criticalBooklets }}</div>
+        <div class="value">{{ summary.criticalBooklets | number:'1.0-0' }}</div>
       </div>
       <div class="log-quality-metric warning">
         <div class="label">{{ 'ui-text.test-results.incomplete' | translate }}</div>
-        <div class="value">{{ summary.warningBooklets }}</div>
+        <div class="value">{{ summary.warningBooklets | number:'1.0-0' }}</div>
       </div>
     </div>
 
@@ -204,7 +204,7 @@
       <div class="log-quality-top-codes">
         @for (item of reviewCodes(); track item.code) {
         <button type="button" class="log-anomaly-chip" (click)="showLogAnomaliesInTable(item.code)">
-          {{ item.label }} <span>{{ item.count }}</span>
+          {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
         </button>
         }
       </div>
@@ -228,7 +228,7 @@
         @for (item of contextCodes(); track item.code) {
         <button type="button" class="log-anomaly-chip" [class.slow]="item.code === 'very_long_loading'"
           (click)="showLogAnomaliesInTable(item.code)">
-          {{ item.label }} <span>{{ item.count }}</span>
+          {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
         </button>
         }
       </div>
