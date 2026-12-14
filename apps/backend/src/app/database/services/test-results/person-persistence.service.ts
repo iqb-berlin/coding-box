@@ -27,20 +27,14 @@ import { statusStringToNumber } from '../../utils/response-status-converter';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import { JournalService, RecordAuditJournalEventInput } from '../shared/journal.service';
 
+import {
+  createMutationSummary, mergeMutationSummary, TestResultsMutationSummary
+} from './response-import-mutations';
+
 export type TestResultsImportAuditContext = Pick<RecordAuditJournalEventInput,
 'workspaceId' | 'actorUserId' | 'actorType' | 'jobId' | 'correlationId'> & { source: 'upload' | 'testcenter' };
 
-export interface TestResultsMutationSummary {
-  addedUnitIds: number[];
-  changedUnitIds: number[];
-  skippedExistingUnitIds?: number[];
-  addedResponseIds?: number[];
-  addedResponseCount: number;
-  changedResponseCount: number;
-  savedResponseCount?: number;
-  deletedResponseCount?: number;
-  skippedExistingResponseCount?: number;
-}
+export type { TestResultsMutationSummary } from './response-import-mutations';
 
 type ResponseProcessingResult = {
   success: boolean;
@@ -229,7 +223,7 @@ export class PersonPersistenceService {
         return result;
       });
     }
-    const mutationSummary = this.createMutationSummary();
+    const mutationSummary = createMutationSummary();
     try {
       if (!Array.isArray(personList) || personList.length === 0) {
         this.logger.warn('Person list is empty or invalid');
@@ -306,7 +300,7 @@ export class PersonPersistenceService {
 
           try {
             const bookletSummary = await this.processBookletWithTransaction(booklet, person, overwriteMode, issues);
-            this.mergeMutationSummary(mutationSummary, bookletSummary);
+            mergeMutationSummary(mutationSummary, bookletSummary);
             totalBookletsProcessed += 1;
           } catch (bookletError) {
             if (this.importTransaction) throw bookletError;
@@ -346,7 +340,7 @@ export class PersonPersistenceService {
     overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
     issues: TestResultsUploadIssueDto[] = []
   ): Promise<TestResultsMutationSummary> {
-    const mutationSummary = this.createMutationSummary();
+    const mutationSummary = createMutationSummary();
     const bookletInfo = await this.resolveBookletInfo(booklet.id);
 
     const existingBooklet = await this.bookletRepository.findOne({
@@ -387,7 +381,7 @@ export class PersonPersistenceService {
             try {
               const persistUnit = async (manager: EntityManager) => {
                 if (!this.importTransaction) await manager.query("SET LOCAL statement_timeout = '120s'");
-                const summary = this.createMutationSummary();
+                const summary = createMutationSummary();
                 const unitRepository = manager.getRepository(Unit);
                 const existingUnit = await unitRepository.findOne({
                   where: { alias: unit.alias, name: unit.id, bookletid: targetBooklet.id }
@@ -442,7 +436,7 @@ export class PersonPersistenceService {
               const unitSummary = this.importTransaction ?
                 await persistUnit(this.unitRepository.manager) :
                 await this.unitRepository.manager.transaction(persistUnit);
-              this.mergeMutationSummary(mutationSummary, unitSummary);
+              mergeMutationSummary(mutationSummary, unitSummary);
             } catch (unitError) {
               if (this.importTransaction) throw unitError;
               const msg = `Failed to process unit ${unit.id} in booklet ${booklet.id} for person ${person.id}: ${getErrorMessage(unitError)}`;
@@ -776,39 +770,6 @@ export class PersonPersistenceService {
 
   private responseEntryKey(entry: Pick<ResponseEntity, 'unitid' | 'variableid' | 'subform'>): string {
     return `${Number(entry.unitid)}@@${entry.variableid}@@${entry.subform || ''}`;
-  }
-
-  private createMutationSummary(): TestResultsMutationSummary {
-    return {
-      addedUnitIds: [],
-      changedUnitIds: [],
-      skippedExistingUnitIds: [],
-      addedResponseIds: [],
-      addedResponseCount: 0,
-      changedResponseCount: 0,
-      savedResponseCount: 0,
-      deletedResponseCount: 0,
-      skippedExistingResponseCount: 0
-    };
-  }
-
-  private mergeMutationSummary(
-    target: TestResultsMutationSummary,
-    source: TestResultsMutationSummary
-  ): void {
-    target.addedUnitIds.push(...source.addedUnitIds);
-    target.changedUnitIds.push(...source.changedUnitIds);
-    target.skippedExistingUnitIds?.push(...(source.skippedExistingUnitIds || []));
-    target.addedResponseIds?.push(...(source.addedResponseIds || []));
-    target.addedResponseCount += source.addedResponseCount;
-    target.changedResponseCount += source.changedResponseCount;
-    target.savedResponseCount =
-      (target.savedResponseCount || 0) + (source.savedResponseCount || 0);
-    target.deletedResponseCount =
-      (target.deletedResponseCount || 0) + (source.deletedResponseCount || 0);
-    target.skippedExistingResponseCount =
-      (target.skippedExistingResponseCount || 0) +
-      (source.skippedExistingResponseCount || 0);
   }
 
   private dedupeMutationSummaryUnitIds(summary: TestResultsMutationSummary): void {

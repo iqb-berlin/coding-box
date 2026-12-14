@@ -325,6 +325,42 @@ describe('CodingListStreamService', () => {
       expect(mockResponseFilterService.readVersionedResponseBatches).not.toHaveBeenCalled();
     });
 
+    it('releases the coding list CSV writer when closed while waiting for drain', async () => {
+      const responses = Array.from({ length: 250 }, (_, i) => createMockResponse(i + 1));
+      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce(responses).mockResolvedValueOnce([]);
+      mockItemBuilderService.buildCodingItem.mockResolvedValue({
+        unit_key: 'unit1',
+        unit_alias: 'Unit 1',
+        person_login: 'user1',
+        person_code: 'code1',
+        person_group: 'group1',
+        booklet_name: 'booklet1',
+        variable_id: 'var1',
+        variable_page: '1',
+        variable_anchor: 'var1',
+        url: 'x'.repeat(4096)
+      });
+      const stream = await service.getCodingListCsvStream(1, '', '');
+      const cleaned = new Promise<void>(resolve => {
+        mockFileCacheService.clearCaches.mockImplementationOnce(() => resolve());
+      });
+      const tick = () => new Promise<void>(resolve => { setImmediate(resolve); });
+      for (let i = 0; i < 100 && !stream.writableNeedDrain; i += 1) await tick();
+      expect(stream.writableNeedDrain).toBe(true);
+      expect(stream.listenerCount('drain')).toBeGreaterThan(0);
+      const closed = new Promise<void>(resolve => { stream.once('close', resolve); });
+      const built = mockItemBuilderService.buildCodingItem.mock.calls.length;
+      stream.destroy();
+      await closed;
+      await cleaned;
+      expect(mockItemBuilderService.buildCodingItem).toHaveBeenCalledTimes(built);
+      expect(mockResponseFilterService.getResponsesBatch).toHaveBeenCalledTimes(1);
+      expect({
+        drainListeners: stream.listenerCount('drain'),
+        cacheClears: mockFileCacheService.clearCaches.mock.calls.length
+      }).toEqual({ drainListeners: 0, cacheClears: 2 });
+    });
+
     it('closes the batch iterator when the CSV stream closes during backpressure', async () => {
       let closeBatches!: () => void;
       const batchesClosed = new Promise<void>(resolve => { closeBatches = resolve; });
@@ -346,8 +382,10 @@ describe('CodingListStreamService', () => {
       }
       expect(stream.writableNeedDrain).toBe(true);
       expect(stream.listenerCount('drain')).toBeGreaterThan(0);
+      const built = mockItemBuilderService.buildCodingItemWithVersionRow.mock.calls.length;
       stream.destroy();
       await batchesClosed;
+      expect(mockItemBuilderService.buildCodingItemWithVersionRow).toHaveBeenCalledTimes(built);
       expect(stream.listenerCount('drain')).toBe(0);
     });
 

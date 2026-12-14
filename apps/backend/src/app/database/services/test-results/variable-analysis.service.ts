@@ -7,7 +7,7 @@ import {
 import { randomUUID } from 'crypto';
 import ExcelJS from 'exceljs';
 import * as fastCsv from 'fast-csv';
-import { getVariableComboChunkKey, getFrequencyChunkKey } from '../../../job-queue/variable-analysis-cache-keys';
+import { isVariableAnalysisResult, VariableAnalysisResultStore } from '../../../job-queue/variable-analysis-result-store';
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import type { VariableFrequencyDto } from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
 import {
@@ -53,6 +53,7 @@ interface NormalizedVariableAnalysisFilter {
 @Injectable()
 export class VariableAnalysisService {
   private readonly logger = new Logger(VariableAnalysisService.name);
+  private readonly results: VariableAnalysisResultStore;
   private readonly RESULT_CACHE_KEY_PREFIX = 'variable-analysis';
   private readonly DEFAULT_PAGE = 1;
   private readonly DEFAULT_PAGE_SIZE = 50;
@@ -61,8 +62,10 @@ export class VariableAnalysisService {
 
   constructor(
     private jobQueueService: JobQueueService,
-    private cacheService: CacheService
-  ) {}
+    cacheService: CacheService
+  ) {
+    this.results = new VariableAnalysisResultStore(cacheService);
+  }
 
   async createAnalysisJob(
     workspaceId: number,
@@ -157,7 +160,7 @@ export class VariableAnalysisService {
       throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
-    if (!this.isVariableAnalysisResult(job.returnvalue)) {
+    if (!isVariableAnalysisResult(job.returnvalue)) {
       throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
@@ -190,7 +193,7 @@ export class VariableAnalysisService {
       throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
-    if (!this.isVariableAnalysisResult(job.returnvalue)) {
+    if (!isVariableAnalysisResult(job.returnvalue)) {
       throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
@@ -417,76 +420,36 @@ export class VariableAnalysisService {
     return undefined;
   }
 
-  private isVariableAnalysisResult(
-    value: unknown
-  ): value is VariableAnalysisResultDto {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      Array.isArray((value as VariableAnalysisResultDto).variableCombos) &&
-      typeof (value as VariableAnalysisResultDto).frequencies === 'object' &&
-      typeof (value as VariableAnalysisResultDto).total === 'number'
-    );
-  }
-
-  private isChunkedResultManifest(
-    value: unknown
-  ): value is VariableAnalysisResultCacheManifest {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      (value as VariableAnalysisResultCacheManifest).storage === 'chunked' &&
-      Number.isInteger(
-        (value as VariableAnalysisResultCacheManifest).variableComboChunks
-      ) &&
-      Number.isInteger(
-        (value as VariableAnalysisResultCacheManifest).frequencyChunks
-      )
-    );
-  }
-
   private async getCachedResult(
     cacheKey: string
   ): Promise<VariableAnalysisResultDto | null> {
-    const cachedValue = await this.cacheService.get<
-    VariableAnalysisResultDto | VariableAnalysisResultCacheManifest
-    >(cacheKey);
+    const cachedValue = await this.results.read(cacheKey);
 
     if (!cachedValue) {
       return null;
     }
 
-    if (this.isVariableAnalysisResult(cachedValue)) {
+    if (isVariableAnalysisResult(cachedValue)) {
       return cachedValue;
     }
 
-    if (this.isChunkedResultManifest(cachedValue)) {
-      throw new BadRequestException(
-        'Variable analysis result is stored in chunks; use the paginated results endpoint'
-      );
-    }
-
-    return null;
+    throw new BadRequestException(
+      'Variable analysis result is stored in chunks; use the paginated results endpoint'
+    );
   }
 
   private async getCachedResultPage(
     cacheKey: string,
     paging: NormalizedVariableAnalysisPaging
   ): Promise<VariableAnalysisResultPageDto | null> {
-    const cachedValue = await this.cacheService.get<
-    VariableAnalysisResultDto | VariableAnalysisResultCacheManifest
-    >(cacheKey);
+    const cachedValue = await this.results.read(cacheKey);
 
     if (!cachedValue) {
       return null;
     }
 
-    if (this.isVariableAnalysisResult(cachedValue)) {
+    if (isVariableAnalysisResult(cachedValue)) {
       return this.getResultPage(cachedValue, paging);
-    }
-
-    if (!this.isChunkedResultManifest(cachedValue)) {
-      return null;
     }
 
     return this.getChunkedResultPage(cacheKey, cachedValue, paging);
@@ -514,7 +477,7 @@ export class VariableAnalysisService {
       throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
-    if (!this.isVariableAnalysisResult(job.returnvalue)) {
+    if (!isVariableAnalysisResult(job.returnvalue)) {
       throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
@@ -528,20 +491,14 @@ export class VariableAnalysisService {
     cacheKey: string,
     filter: NormalizedVariableAnalysisFilter
   ): Promise<VariableAnalysisResultDto | null> {
-    const cachedValue = await this.cacheService.get<
-    VariableAnalysisResultDto | VariableAnalysisResultCacheManifest
-    >(cacheKey);
+    const cachedValue = await this.results.read(cacheKey);
 
     if (!cachedValue) {
       return null;
     }
 
-    if (this.isVariableAnalysisResult(cachedValue)) {
+    if (isVariableAnalysisResult(cachedValue)) {
       return this.getFilteredResultForExport(cachedValue, filter);
-    }
-
-    if (!this.isChunkedResultManifest(cachedValue)) {
-      return null;
     }
 
     return this.getChunkedResultForExport(cacheKey, cachedValue, filter);
@@ -553,14 +510,10 @@ export class VariableAnalysisService {
     filter: NormalizedVariableAnalysisFilter
   ): Promise<Map<string, VariableCombo> | null> {
     const matches = new Map<string, VariableCombo>();
-    for (let index = 0; index < manifest.variableComboChunks; index += 1) {
-      const chunk = await this.cacheService.get<VariableCombo[]>(getVariableComboChunkKey(cacheKey, index));
-      if (!chunk) return null;
-      for (const combo of chunk) {
-        if (matchesVariableCombo(combo, filter)) matches.set(variableComboKey(combo), combo);
-      }
-    }
-    return matches;
+    const complete = await this.results.visitCombos(cacheKey, manifest, combo => {
+      if (matchesVariableCombo(combo, filter)) matches.set(variableComboKey(combo), combo);
+    });
+    return complete ? matches : null;
   }
 
   // Consume one block at a time. A missing block invalidates even a partially read result.
@@ -572,17 +525,10 @@ export class VariableAnalysisService {
     consume: (combo: VariableCombo, rows: VariableFrequencyDto[]) => void
   ): Promise<boolean> {
     if (!matches.size) return true;
-    for (let index = 0; index < manifest.frequencyChunks; index += 1) {
-      const chunk = await this.cacheService.get<Array<[string, VariableFrequencyDto[]]>>(
-        getFrequencyChunkKey(cacheKey, index)
-      );
-      if (!chunk) return false;
-      for (const [key, values] of chunk) {
-        const combo = matches.get(key);
-        if (combo) consume(combo, this.getVisibleFrequencyRows(values, includeSchemaCodes));
-      }
-    }
-    return true;
+    return this.results.visitFrequencies(cacheKey, manifest, ([key, values]) => {
+      const combo = matches.get(key);
+      if (combo) consume(combo, this.getVisibleFrequencyRows(values, includeSchemaCodes));
+    });
   }
 
   private async getChunkedResultForExport(
@@ -1038,26 +984,6 @@ export class VariableAnalysisService {
     returnvalue?: unknown
   ): Promise<void> {
     const cacheKey = this.getResultCacheKey(returnvalue, dataCacheKey);
-    if (cacheKey) {
-      await this.deleteChunkedCachedResult(cacheKey);
-      await this.cacheService.delete(cacheKey);
-    }
-  }
-
-  private async deleteChunkedCachedResult(cacheKey: string): Promise<void> {
-    const cachedValue =
-      await this.cacheService.get<VariableAnalysisResultCacheManifest>(
-        cacheKey
-      );
-    if (!this.isChunkedResultManifest(cachedValue)) {
-      return;
-    }
-
-    await Promise.all([
-      ...Array.from({ length: cachedValue.variableComboChunks }, (_, index) => this.cacheService.delete(getVariableComboChunkKey(cacheKey, index))
-      ),
-      ...Array.from({ length: cachedValue.frequencyChunks }, (_, index) => this.cacheService.delete(getFrequencyChunkKey(cacheKey, index))
-      )
-    ]);
+    if (cacheKey) await this.results.delete(cacheKey);
   }
 }

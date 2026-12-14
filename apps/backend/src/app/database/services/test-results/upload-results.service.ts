@@ -11,6 +11,9 @@ import { DataSource } from 'typeorm';
 import { requireJobId } from '../../../job-queue/job-queue.util';
 import { getErrorMessage, toError } from '../../../utils/error.util';
 import { filterImportedPersons } from './upload-scope';
+import {
+  createMutationSummary, hasResponseChanges, invalidateResponseCaches, updateResponseFreshness
+} from './response-import-mutations';
 import { UploadSummary } from './upload-summary';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
 import { Log, Person, Response } from '../shared';
@@ -110,11 +113,7 @@ export class UploadResultsService {
     issues: TestResultsUploadIssueDto[]
   ): Promise<void> {
     try {
-      await Promise.all([
-        this.codingAnalysisService?.invalidateCache(workspaceId),
-        this.workspaceTestResultsService.invalidateCodingStatisticsCache(workspaceId),
-        this.workspaceTestResultsService.invalidateCodingAvailabilityCache(workspaceId)
-      ]);
+      await invalidateResponseCaches(workspaceId, this.workspaceTestResultsService, this.codingAnalysisService);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Could not invalidate coding caches after responses import: ${detail}`);
@@ -125,22 +124,6 @@ export class UploadResultsService {
           'Die Ergebnisdaten wurden verarbeitet, aber Kodierstatistiken, Antwort-Analyse oder verfügbare Fälle konnten nicht zuverlässig aktualisiert werden. Die Werte können sich nach Aktualisierung noch ändern.'
       });
     }
-  }
-
-  private responseImportMutatedTestResults(mutationSummary: {
-    addedUnitIds?: number[];
-    changedUnitIds?: number[];
-    addedResponseIds?: number[];
-    addedResponseCount?: number;
-    changedResponseCount?: number;
-    savedResponseCount?: number;
-  }): boolean {
-    return (mutationSummary.addedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.changedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseCount || 0) > 0 ||
-      (mutationSummary.changedResponseCount || 0) > 0 ||
-      (mutationSummary.savedResponseCount || 0) > 0;
   }
 
   private normalizeCsvHeader(header: string): string {
@@ -335,15 +318,8 @@ export class UploadResultsService {
         {
           workspaceId, actorUserId: job.data.requestedByUserId, actorType: 'job', jobId: job.id, source: 'upload'
         }
-      ) || {
-        addedUnitIds: [],
-        changedUnitIds: [],
-        addedResponseIds: [],
-        addedResponseCount: 0,
-        changedResponseCount: 0
-      };
-      mutation.changed = mutation.changed ||
-        this.responseImportMutatedTestResults(mutationSummary);
+      ) || createMutationSummary();
+      mutation.changed ||= hasResponseChanges(mutationSummary);
       counts.savedResponses += mutationSummary.savedResponseCount || 0;
       counts.deletedResponses += mutationSummary.deletedResponseCount || 0;
       counts.skippedExistingResponses += mutationSummary.skippedExistingResponseCount || 0;
@@ -353,22 +329,7 @@ export class UploadResultsService {
         .forEach(unitId => counts.addedUnitIds.add(unitId));
       (mutationSummary.changedUnitIds || [])
         .forEach(unitId => counts.changedUnitIds.add(unitId));
-      await this.codingFreshnessService?.markUnitsPendingAfterImport(
-        workspaceId,
-        mutationSummary.addedUnitIds,
-        mutationSummary.addedResponseCount
-      );
-      if ((mutationSummary.addedResponseIds?.length || 0) > 0) {
-        await this.codingFreshnessService?.markResponsesPendingAfterImport?.(
-          workspaceId,
-          mutationSummary.addedResponseIds || []
-        );
-      }
-      await this.codingFreshnessService?.markUnitsStaleAfterResultChange(
-        workspaceId,
-        mutationSummary.changedUnitIds,
-        'RESULT_UPDATED'
-      );
+      await updateResponseFreshness(workspaceId, mutationSummary, this.codingFreshnessService);
     });
   }
 

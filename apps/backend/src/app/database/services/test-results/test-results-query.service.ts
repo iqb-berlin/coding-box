@@ -18,11 +18,12 @@ import { UnitLog } from '../../entities/unitLog.entity';
 import {
   statusNumberToString
 } from '../../utils/response-status-converter';
+import { createExclusionMatcher } from '../workspace/workspace-exclusion-query.util';
+import { buildPersonResults, PersonBookletResult } from './person-results';
 import { UnitTagService } from '../workspace/unit-tag.service';
 import { OVERVIEW_STATS_CACHE_PREFIX } from '../workspace/workspace-constants';
 import {
   WorkspaceExclusionService,
-  isExcludedByResolvedExclusions,
   normalizeExclusionBookletId
 } from '../workspace/workspace-exclusion.service';
 import {
@@ -212,42 +213,7 @@ export class TestResultsQueryService {
   async findPersonTestResults(
     personId: number,
     workspaceId: number
-  ): Promise<
-    {
-      id: number;
-      name: string;
-      logs: {
-        id: number;
-        bookletid: number;
-        ts: string;
-        parameter: string;
-        key: string;
-      }[];
-      units: {
-        id: number;
-        name: string;
-        alias: string | null;
-        results: {
-          id: number;
-          unitid: number;
-          variableid: string;
-          status: string;
-          value: string;
-          subform: string;
-          code?: number | null;
-          score?: number | null;
-          codedstatus?: string;
-        }[];
-        tags: {
-          id: number;
-          unitId: number;
-          tag: string;
-          color?: string;
-          createdAt: Date;
-        }[];
-      }[];
-    }[]
-  > {
+  ): Promise<PersonBookletResult[]> {
     if (!personId || !workspaceId) {
       throw new Error('Both personId and workspaceId are required.');
     }
@@ -262,9 +228,6 @@ export class TestResultsQueryService {
       );
 
       const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-      const globalIgnoredSet = new Set(exclusions.globalIgnoredUnits.map(u => u.toUpperCase().replace(/\.XML$/i, '')));
-      const ignoredBookletsSet = new Set(exclusions.ignoredBooklets.map(b => b.toUpperCase()));
-
       const bookletsQuery = this.bookletRepository
         .createQueryBuilder('booklet')
         .innerJoinAndSelect('booklet.bookletinfo', 'bookletinfo')
@@ -310,41 +273,6 @@ export class TestResultsQueryService {
 
       const unitIds = units.map(unit => unit.id);
 
-      const unitResultMap = new Map<
-        number,
-        {
-          id: number;
-          unitid: number;
-          variableid: string;
-          status: string;
-          value: string;
-          subform: string;
-          code?: number | null;
-          score?: number | null;
-          codedstatus?: string;
-        }[]
-      >();
-      units.forEach(unit => {
-        if (unit.responses) {
-          const uniqueResponses = Array.from(
-            new Map(
-              unit.responses.map(response => [response.id, response])
-            ).values()
-          ).map(response => ({
-            id: response.id,
-            unitid: response.unitid,
-            variableid: response.variableid,
-            status: statusNumberToString(response.status) || 'UNSET',
-            value: response.value || '',
-            subform: response.subform || '',
-            code: response.code_v1,
-            score: response.score_v1,
-            codedstatus: statusNumberToString(response.status_v1) || 'UNSET'
-          }));
-          unitResultMap.set(unit.id, uniqueResponses);
-        }
-      });
-
       const bookletLogs = await this.bookletLogRepository
         .createQueryBuilder('bookletLog')
         .where('bookletLog.bookletid IN (:...bookletIds)', { bookletIds })
@@ -357,80 +285,8 @@ export class TestResultsQueryService {
         ])
         .getMany();
 
-      const unitTagsMap = new Map<
-        number,
-        {
-          id: number;
-          unitId: number;
-          tag: string;
-          color?: string;
-          createdAt: Date;
-        }[]
-      >();
-
-      if (unitIds.length > 0) {
-        const allTags = await this.unitTagService.findAllByUnitIds(workspaceId, unitIds);
-
-        allTags.forEach(tag => {
-          if (!unitTagsMap.has(tag.unitId)) {
-            unitTagsMap.set(tag.unitId, []);
-          }
-          unitTagsMap.get(tag.unitId)?.push(tag);
-        });
-      }
-
-      const bookletLogsMap = new Map<
-        number,
-        {
-          id: number;
-          bookletid: number;
-          ts: string;
-          key: string;
-          parameter: string;
-        }[]
-      >();
-      bookletLogs.forEach(log => {
-        if (!bookletLogsMap.has(log.bookletid)) {
-          bookletLogsMap.set(log.bookletid, []);
-        }
-        bookletLogsMap.get(log.bookletid)?.push({
-          id: log.id,
-          bookletid: log.bookletid,
-          ts: log.ts.toString(),
-          key: log.key,
-          parameter: log.parameter
-        });
-      });
-
-      const unitsMap = new Map<number, Unit[]>();
-      units.forEach(unit => {
-        if (!unitsMap.has(unit.bookletid)) {
-          unitsMap.set(unit.bookletid, []);
-        }
-        unitsMap.get(unit.bookletid)?.push(unit);
-      });
-
-      return booklets.map(booklet => ({
-        id: booklet.id,
-        name: booklet.bookletinfo.name,
-        logs: bookletLogsMap.get(booklet.id) || [],
-        units: (unitsMap.get(booklet.id) || [])
-          .filter(unit => {
-            const uName = unit.name.toUpperCase().replace(/\.XML$/i, '');
-            const bName = booklet.bookletinfo.name.toUpperCase();
-            if (globalIgnoredSet.has(uName)) return false;
-            if (ignoredBookletsSet.has(bName)) return false;
-            return !exclusions.testletIgnoredUnits.some(t => t.bookletId.toUpperCase() === bName && t.unitId.toUpperCase()
-              .replace(/\.XML$/i, '') === uName);
-          })
-          .map(unit => ({
-            id: unit.id,
-            name: unit.name,
-            alias: unit.alias,
-            results: unitResultMap.get(unit.id) || [],
-            tags: unitTagsMap.get(unit.id) || []
-          }))
-      }));
+      const tags = unitIds.length ? await this.unitTagService.findAllByUnitIds(workspaceId, unitIds) : [];
+      return buildPersonResults(booklets, units, bookletLogs, tags, exclusions);
     } catch (error) {
       this.logger.error(
         `Failed to fetch booklets, bookletInfo, units, and results for personId: ${personId} and workspaceId: ${workspaceId}`,
@@ -1093,6 +949,7 @@ export class TestResultsQueryService {
         `Found ${total} booklets with name: ${bookletName} in workspace: ${workspaceId}, returning ${booklets.length} for page ${page}`
       );
 
+      const excluded = createExclusionMatcher(exclusions);
       const data = booklets.map(booklet => ({
         bookletId: booklet.id,
         bookletName: booklet.bookletinfo.name,
@@ -1101,11 +958,7 @@ export class TestResultsQueryService {
         personCode: booklet.person.code,
         personGroup: booklet.person.group,
         units: booklet.units ?
-          booklet.units.filter(unit => !isExcludedByResolvedExclusions(
-            exclusions,
-            booklet.bookletinfo.name,
-            unit.name
-          )).map(unit => ({
+          booklet.units.filter(unit => !excluded(booklet.bookletinfo.name, unit.name)).map(unit => ({
             unitId: unit.id,
             unitName: unit.name,
             unitAlias: unit.alias

@@ -37,12 +37,10 @@ import {
   getCodingIncompleteVariablesCacheVersionKey,
   getCodingIncompleteVariablesScopeCacheKey
 } from './coding-incomplete-variables-cache-key.util';
+import type { ManualCodingExcludedSourceSummary } from '../../utils/manual-coding-scope.util';
 import {
-  getCoveredSourceKeysForManualDerivedVariables,
-  isCoveredSourceVariable,
-  ManualCodingExcludedSourceSummary,
-  summarizeCoveredSourceVariables
-} from '../../utils/manual-coding-scope.util';
+  buildManualCodingScope, ManualCodingScopeFromDb, ManualCodingVariableCaseCounts, ScopeCountRow
+} from './manual-coding-scope';
 import {
   createManualCodingVariableReferences,
   DERIVE_ERROR_STATUS
@@ -65,16 +63,6 @@ interface NormalizedExpectedCombination {
   variableAnchor: string;
 }
 
-type ManualCodingVariableCaseCounts = {
-  unitName: string;
-  unitNameAliases?: string[];
-  variableId: string;
-  responseCount: number;
-  deriveErrorResponseCount: number;
-  isDerived: boolean;
-  coderTrainingRequired: boolean;
-};
-
 type SlimCodingResponse = {
   id: number;
   unitName: string;
@@ -94,11 +82,6 @@ type VariableCaseInfo = {
   uniqueCasesAfterAggregation: number;
   availableCasesWithDeriveError?: number;
   uniqueCasesAfterAggregationWithDeriveError?: number;
-};
-
-type ManualCodingScopeFromDb = {
-  variables: ManualCodingVariableCaseCounts[];
-  excludedSourceSummary: ManualCodingExcludedSourceSummary;
 };
 
 export type ManualCodingScopeSummary = ManualCodingExcludedSourceSummary & {
@@ -1384,8 +1367,7 @@ export class CodingValidationService {
         exclusions
       ) :
       [];
-    // Helper to build the base query for a given status
-    const buildQuery = (status: number) => {
+    const countByStatus = (status: number) => {
       const qb = this.responseRepository
         .createQueryBuilder('response')
         .select('unit.name', 'unitName')
@@ -1409,295 +1391,28 @@ export class CodingValidationService {
         });
       }
       applyResolvedExclusionsToQuery(qb, exclusions);
-      return qb;
+      return qb.getRawMany<ScopeCountRow>();
     };
 
-    // Run both queries in parallel
-    const [codingIncompleteRaw, intendedIncompleteRaw, deriveErrorCountsByKey] = await Promise.all([
-      buildQuery(statusStringToNumber('CODING_INCOMPLETE')).getRawMany(),
-      buildQuery(statusStringToNumber('INTENDED_INCOMPLETE')).getRawMany(),
-      this.getDeriveErrorResponseCountsByVariable(
-        workspaceId,
-        scopedUnitNames
-      )
+    const [incomplete, intended, errors] = await Promise.all([
+      countByStatus(statusStringToNumber('CODING_INCOMPLETE')),
+      countByStatus(statusStringToNumber('INTENDED_INCOMPLETE')),
+      countByStatus(statusStringToNumber('DERIVE_ERROR'))
     ]);
-
-    this.logger.debug(
-      `[DEBUG] CODING_INCOMPLETE raw results (${codingIncompleteRaw.length}): ${
-        codingIncompleteRaw.map((r: { unitName: string; variableId: string; responseCount: string }) => `${r.unitName}::${r.variableId}(${r.responseCount})`).join(', ')}`
-    );
-    this.logger.debug(
-      `[DEBUG] INTENDED_INCOMPLETE raw results (${intendedIncompleteRaw.length}): ${
-        intendedIncompleteRaw.map((r: { unitName: string; variableId: string; responseCount: string }) => `${r.unitName}::${r.variableId}(${r.responseCount})`).join(', ')}`
-    );
-
-    // Load both lookup maps from the file service
-    const [
-      unitVariableMap,
-      derivedVariableMap,
-      trainingRequiredMap,
-      derivedVariablesBySourceMap,
-      manualInstructionMap
-    ] = await Promise.all([
+    const [variables, derived, training, sources, instructions] = await Promise.all([
       this.workspaceFilesService.getUnitVariableMap(workspaceId),
       this.workspaceFilesService.getDerivedVariableMap(workspaceId),
       this.workspaceFilesService.getCoderTrainingRequiredVariableMap(workspaceId),
       this.workspaceFilesService.getDerivedVariablesBySourceMap(workspaceId),
       this.workspaceFilesService.getManualInstructionVariableMap(workspaceId)
     ]);
-
-    // Build case-insensitive lookup structures
-    const validVariableSets = new Map<string, Set<string>>();
-    unitVariableMap.forEach((variables: Set<string>, unitNameKey: string) => {
-      validVariableSets.set(unitNameKey.toUpperCase(), variables);
-    });
-
-    const derivedVariableSets = new Map<string, Set<string>>();
-    derivedVariableMap.forEach((variables: Set<string>, unitNameKey: string) => {
-      derivedVariableSets.set(unitNameKey.toUpperCase(), variables);
-    });
-
-    const trainingRequiredSets = new Map<string, Set<string>>();
-    trainingRequiredMap.forEach((variables: Set<string>, unitNameKey: string) => {
-      trainingRequiredSets.set(unitNameKey.toUpperCase(), variables);
-    });
-
-    const manualInstructionSets = new Map<string, Set<string>>();
-    manualInstructionMap.forEach((variables: Set<string>, unitNameKey: string) => {
-      manualInstructionSets.set(unitNameKey.toUpperCase(), variables);
-    });
-
-    this.logger.debug(
-      `[DEBUG] unitVariableMap units: [${Array.from(validVariableSets.keys()).join(', ')}]`
+    return buildManualCodingScope(
+      { incomplete, intended, errors },
+      {
+        variables, derived, training, sources, instructions
+      },
+      { trainingRequired, includeDeriveErrorOnly }
     );
-    // Filter results, applying trainingRequired filter if provided
-    const filterFn = (row: { unitName: string; variableId: string; responseCount: string }) => {
-      const unitKey = row.unitName?.toUpperCase();
-      const variableId = row.variableId;
-
-      // Basic validation
-      const validVars = validVariableSets.get(unitKey);
-      if (!validVars?.has(variableId)) return false;
-
-      // Filter by trainingRequired
-      const isRequired = trainingRequiredSets.get(unitKey)?.has(variableId) || false;
-      if (trainingRequired !== undefined) {
-        if (isRequired !== trainingRequired) {
-          return false;
-        }
-      }
-      return true;
-    };
-
-    const filteredCodingIncomplete = codingIncompleteRaw.filter(filterFn);
-    const coveredSourceKeys = getCoveredSourceKeysForManualDerivedVariables(
-      filteredCodingIncomplete,
-      derivedVariablesBySourceMap
-    );
-    const filteredIntendedIncompleteBeforeSourceExclusion =
-      intendedIncompleteRaw.filter(row => {
-        if (!filterFn(row)) {
-          return false;
-        }
-
-        const unitKey = row.unitName?.toUpperCase();
-        return manualInstructionSets.get(unitKey)?.has(row.variableId) || false;
-      });
-    const filteredIntendedIncomplete =
-      filteredIntendedIncompleteBeforeSourceExclusion.filter(
-        row => !isCoveredSourceVariable(row, coveredSourceKeys)
-      );
-    const excludedSourceSummary = summarizeCoveredSourceVariables(
-      filteredIntendedIncompleteBeforeSourceExclusion,
-      coveredSourceKeys,
-      derivedVariablesBySourceMap
-    );
-    const deriveErrorCoveredSourceKeys = includeDeriveErrorOnly ?
-      getCoveredSourceKeysForManualDerivedVariables(
-        Array.from(manualInstructionSets.entries()).flatMap(([manualUnitName, variables]) => (
-          Array.from(variables)
-            .map(variableId => ({ unitName: manualUnitName, variableId }))
-            .filter(row => filterFn({
-              unitName: row.unitName,
-              variableId: row.variableId,
-              responseCount: '0'
-            }))
-        )),
-        derivedVariablesBySourceMap
-      ) :
-      new Set<string>();
-    const normalizedDeriveErrorCounts = new Map<string, number>();
-    const deriveErrorUnitNames = new Map<string, string[]>();
-    deriveErrorCountsByKey.forEach((count, exactKey) => {
-      const [deriveUnitName, variableId] = exactKey.split('::');
-      const key = getAggregationVariableKey(deriveUnitName, variableId);
-      normalizedDeriveErrorCounts.set(
-        key,
-        (normalizedDeriveErrorCounts.get(key) || 0) + count
-      );
-      const aliases = deriveErrorUnitNames.get(key) || [];
-      if (!aliases.includes(deriveUnitName)) {
-        aliases.push(deriveUnitName);
-      }
-      deriveErrorUnitNames.set(key, aliases);
-    });
-    const getScopedDeriveErrorResponseCount = (
-      responseUnitName: string,
-      variableId: string
-    ): number => (
-      includeDeriveErrorOnly &&
-      isCoveredSourceVariable(
-        { unitName: responseUnitName, variableId },
-        deriveErrorCoveredSourceKeys
-      ) ?
-        0 :
-        normalizedDeriveErrorCounts.get(
-          getAggregationVariableKey(responseUnitName, variableId)
-        ) || 0
-    );
-
-    // Merge results, summing response counts for variables that appear in both
-    const mergedMap = new Map<string, {
-      unitName: string;
-      unitNameAliases: string[];
-      variableId: string;
-      responseCount: number;
-      deriveErrorResponseCount: number;
-      isDerived: boolean;
-      coderTrainingRequired: boolean;
-    }>();
-
-    for (const row of [...filteredCodingIncomplete, ...filteredIntendedIncomplete]) {
-      const key = getAggregationVariableKey(row.unitName, row.variableId);
-      const existing = mergedMap.get(key);
-      const count = parseInt(row.responseCount, 10);
-      const deriveErrorResponseCount =
-        getScopedDeriveErrorResponseCount(row.unitName, row.variableId);
-      const isDerived = derivedVariableSets.get(row.unitName?.toUpperCase())?.has(row.variableId) ?? false;
-      const coderTrainingRequired = trainingRequiredSets.get(row.unitName?.toUpperCase())?.has(row.variableId) ?? false;
-
-      if (existing) {
-        existing.responseCount += count;
-        if (!existing.unitNameAliases.includes(row.unitName)) {
-          existing.unitNameAliases.push(row.unitName);
-        }
-      } else {
-        mergedMap.set(key, {
-          unitName: row.unitName,
-          unitNameAliases: [row.unitName],
-          variableId: row.variableId,
-          responseCount: count,
-          deriveErrorResponseCount,
-          isDerived,
-          coderTrainingRequired
-        });
-      }
-    }
-
-    if (includeDeriveErrorOnly) {
-      normalizedDeriveErrorCounts.forEach((deriveErrorResponseCount, key) => {
-        const existing = mergedMap.get(key);
-        const aliases = deriveErrorUnitNames.get(key) || [];
-        if (existing) {
-          aliases.forEach(alias => {
-            if (!existing.unitNameAliases.includes(alias)) {
-              existing.unitNameAliases.push(alias);
-            }
-          });
-          return;
-        }
-
-        const [, variableId] = key.split('::');
-        const deriveUnitName = aliases[0];
-        if (!deriveUnitName) {
-          return;
-        }
-        if (
-          isCoveredSourceVariable(
-            { unitName: deriveUnitName, variableId },
-            deriveErrorCoveredSourceKeys
-          )
-        ) {
-          return;
-        }
-        if (!filterFn({
-          unitName: deriveUnitName,
-          variableId,
-          responseCount: String(deriveErrorResponseCount)
-        })) {
-          return;
-        }
-
-        mergedMap.set(key, {
-          unitName: deriveUnitName,
-          unitNameAliases: aliases,
-          variableId,
-          responseCount: 0,
-          deriveErrorResponseCount,
-          isDerived: derivedVariableSets.get(deriveUnitName?.toUpperCase())?.has(variableId) ?? false,
-          coderTrainingRequired: trainingRequiredSets.get(deriveUnitName?.toUpperCase())?.has(variableId) ?? false
-        });
-      });
-    }
-
-    const result = Array.from(mergedMap.values());
-
-    this.logger.log(
-      `Found ${codingIncompleteRaw.length} CODING_INCOMPLETE + ${intendedIncompleteRaw.length} INTENDED_INCOMPLETE variable groups, ` +
-      `filtered to ${result.length} valid variables${unitName ? ` for unit ${unitName}` : ''}`
-    );
-
-    return {
-      variables: result,
-      excludedSourceSummary
-    };
-  }
-
-  private async getDeriveErrorResponseCountsByVariable(
-    workspaceId: number,
-    scopedUnitNames: string[] = []
-  ): Promise<Map<string, number>> {
-    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    const query = this.responseRepository
-      .createQueryBuilder('response')
-      .select('unit.name', 'unitName')
-      .addSelect('response.variableid', 'variableId')
-      .addSelect('COUNT(response.id)', 'responseCount')
-      .leftJoin('response.unit', 'unit')
-      .leftJoin('unit.booklet', 'booklet')
-      .leftJoin('booklet.bookletinfo', 'bookletinfo')
-      .leftJoin('booklet.person', 'person')
-      .where('response.status_v1 = :status', {
-        status: statusStringToNumber('DERIVE_ERROR')
-      })
-      .andWhere('person.workspace_id = :workspace_id', { workspace_id: workspaceId })
-      .andWhere('person.consider = :consider', { consider: true })
-      .andWhere('(response.code_v2 IS NULL OR response.code_v2 >= 0)')
-      .groupBy('unit.name')
-      .addGroupBy('response.variableid');
-
-    if (scopedUnitNames.length > 0) {
-      query.andWhere('unit.name IN (:...scopedUnitNames)', {
-        scopedUnitNames
-      });
-    }
-
-    applyResolvedExclusionsToQuery(query, exclusions, {
-      parameterPrefix: 'deriveErrorResponseCounts'
-    });
-
-    const rawResults = await query.getRawMany<{
-      unitName: string;
-      variableId: string;
-      responseCount: string;
-    }>();
-
-    return rawResults.reduce((counts, row) => {
-      if (row.unitName && row.variableId) {
-        counts.set(`${row.unitName}::${row.variableId}`, parseInt(row.responseCount, 10) || 0);
-      }
-      return counts;
-    }, new Map<string, number>());
   }
 
   private async resolveUnitNameCaseAliases(
