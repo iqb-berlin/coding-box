@@ -2,7 +2,7 @@
 @let variableCoverageOverviewValue = variableCoverageOverview();
 @let caseCoverageOverviewValue = caseCoverageOverview();
 @let appliedResultsOverviewValue = appliedResultsOverview();
-@let editTrainingValue = editTraining();
+@let editTrainingValue = training.editTraining();
 <div class="fx-column-start-stretch fx-gap-10 coding-container">
   <mat-tab-group
     class="manual-coding-tabs"
@@ -629,7 +629,7 @@
                 mat-raised-button
                 color="primary"
                 type="button"
-                (click)="openCoderTraining()"
+                (click)="training.open()"
               >
                 <mat-icon>add</mat-icon>
                 {{ 'ui-text.coding-management-manual.create-training' | translate }}
@@ -710,8 +710,8 @@
                   #coderTrainings
                   [showCreateButton]="false"
                   [workspaceId]="workspaceId"
-                  (trainingCreationRequested)="openCoderTraining()"
-                  (trainingEditRequested)="openTrainingEdit($event)"
+                  (trainingCreationRequested)="training.open()"
+                  (trainingEditRequested)="training.open($event)"
                 >
                 </coding-box-coder-trainings-list>
               } @loading (after 100ms) {
@@ -819,23 +819,23 @@
     />
 
     <!-- Coder Training Component -->
-    @if (showCoderTraining()) {
+    @if (training.visible()) {
       <div class="coder-training-overlay">
         <div class="coder-training-modal">
           @defer (on immediate) {
             <coding-box-coder-training
               [editTraining]="editTrainingValue"
-              (trainingClosed)="closeCoderTraining()"
-              (startTraining)="onTrainingStart($event)"
+              (trainingClosed)="training.close()"
+              (startTraining)="training.start($event)"
             />
           } @loading (after 100ms) {
             <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-            <button mat-button type="button" (click)="closeCoderTraining()">
+            <button mat-button type="button" (click)="training.close()">
               {{ 'deferred-view.close' | translate }}
             </button>
           } @error {
             <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-            <button mat-button type="button" (click)="closeCoderTraining()">
+            <button mat-button type="button" (click)="training.close()">
               {{ 'deferred-view.close' | translate }}
             </button>
           }

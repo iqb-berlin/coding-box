@@ -15,26 +15,15 @@ function setup() {
 }
 
 describe('ManualCodingTabLoader', () => {
-  it('remembers only the last tab while workspace settings load', () => {
+  it('leaves automatic loads to the active tab once the workspace settings are ready', () => {
     const { loader, actions } = setup();
     loader.load('training', 4, null);
     loader.load('execution', 4, null);
+    loader.load('training', 5, false);
     expect(actions.markLoaded).not.toHaveBeenCalled();
-    expect(loader.tabToLoadAfterSettings(true, true, 'preparation')).toBe('execution');
-    expect(loader.tabToLoadAfterSettings(true, true, 'preparation')).toBeNull();
-    loader.load('execution', 4, true);
-    expect(actions.loadJobs).toHaveBeenCalledWith('execution', {});
+    loader.load('execution', 5, true);
+    expect(actions.loadJobs.mock.calls).toEqual([['execution', {}]]);
     expect(actions.loadExecutionStatistics).toHaveBeenCalledTimes(1);
-  });
-
-  it('discards deferred loads on workspace change or when refresh is disabled', () => {
-    const { loader } = setup();
-    loader.load('training', 4, null);
-    loader.resetWorkspace();
-    expect(loader.tabToLoadAfterSettings(true, false, 'execution')).toBe('execution');
-    loader.load('training', 5, null);
-    expect(loader.tabToLoadAfterSettings(false, true, 'execution')).toBeNull();
-    expect(loader.tabToLoadAfterSettings(true, true, 'execution')).toBeNull();
   });
 
   it.each(['preparation', 'planning'] as const)('shows restored %s with automatic refresh disabled', tab => {

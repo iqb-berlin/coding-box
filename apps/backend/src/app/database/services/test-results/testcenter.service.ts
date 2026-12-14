@@ -36,7 +36,11 @@ import { CacheService } from '../../../cache/cache.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingAnalysisService } from '../coding/coding-analysis.service';
-import { TestResultsImportAuditContext, TestResultsMutationSummary } from './person-persistence.service';
+import {
+  createMutationSummary, hasResponseChanges, invalidateResponseCaches, mergeMutationSummary,
+  TestResultsMutationSummary, updateResponseFreshness
+} from './response-import-mutations';
+import { TestResultsImportAuditContext } from './person-persistence.service';
 import { JournalService } from '../shared/journal.service';
 import { withWorkspaceTestcenterImportLock, WorkspaceTestcenterImportBusyError } from '../shared/workspace-test-results-lock.util';
 import { TestcenterImportRun } from '../../entities/testcenter-import-run.entity';
@@ -417,13 +421,13 @@ export class TestcenterService {
             if (personBatches.length === 0) continue;
 
             await this.updateResultImportPhase(workspace_id, importRunId, 'saving-responses');
-            const mutationSummary = this.createMutationSummary();
+            const mutationSummary = createMutationSummary();
             try {
               for (const personBatch of personBatches) {
                 const batchSummary = await this.personService.processPersonBooklets(
                   personBatch, Number(workspace_id), responseOverwriteMode, 'person', issues, audit
                 );
-                this.mergeMutationSummary(mutationSummary, batchSummary);
+                mergeMutationSummary(mutationSummary, batchSummary);
               }
             } finally {
               await this.finalizeResponseImport(Number(workspace_id), mutationSummary, issues);
@@ -1323,11 +1327,7 @@ export class TestcenterService {
     issues: TestResultsUploadIssueDto[]
   ): Promise<void> {
     try {
-      await Promise.all([
-        this.codingAnalysisService?.invalidateCache(workspaceId),
-        this.workspaceTestResultsService.invalidateCodingStatisticsCache(workspaceId),
-        this.workspaceTestResultsService.invalidateCodingAvailabilityCache(workspaceId)
-      ]);
+      await invalidateResponseCaches(workspaceId, this.workspaceTestResultsService, this.codingAnalysisService);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Could not invalidate coding caches after Testcenter response import: ${detail}`);
@@ -1338,52 +1338,6 @@ export class TestcenterService {
           'Der Testcenter-Import wurde verarbeitet, aber Kodierstatistiken, Antwort-Analyse oder verfügbare Fälle konnten nicht zuverlässig aktualisiert werden. Die Werte können sich nach Aktualisierung noch ändern.'
       });
     }
-  }
-
-  private responseImportMutatedTestResults(
-    mutationSummary: Partial<TestResultsMutationSummary>
-  ): boolean {
-    return (mutationSummary.addedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.changedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseCount || 0) > 0 ||
-      (mutationSummary.changedResponseCount || 0) > 0 ||
-      (mutationSummary.savedResponseCount || 0) > 0 ||
-      (mutationSummary.deletedResponseCount || 0) > 0;
-  }
-
-  private createMutationSummary(): TestResultsMutationSummary {
-    return {
-      addedUnitIds: [],
-      changedUnitIds: [],
-      addedResponseIds: [],
-      addedResponseCount: 0,
-      changedResponseCount: 0,
-      savedResponseCount: 0,
-      deletedResponseCount: 0,
-      skippedExistingResponseCount: 0
-    };
-  }
-
-  private mergeMutationSummary(
-    target: TestResultsMutationSummary,
-    source?: Partial<TestResultsMutationSummary> | null
-  ): void {
-    if (!source) {
-      return;
-    }
-    target.addedUnitIds.push(...(source.addedUnitIds || []));
-    target.changedUnitIds.push(...(source.changedUnitIds || []));
-    target.addedResponseIds?.push(...(source.addedResponseIds || []));
-    target.addedResponseCount += source.addedResponseCount || 0;
-    target.changedResponseCount += source.changedResponseCount || 0;
-    target.savedResponseCount =
-      (target.savedResponseCount || 0) + (source.savedResponseCount || 0);
-    target.deletedResponseCount =
-      (target.deletedResponseCount || 0) + (source.deletedResponseCount || 0);
-    target.skippedExistingResponseCount =
-      (target.skippedExistingResponseCount || 0) +
-      (source.skippedExistingResponseCount || 0);
   }
 
   private async updateCodingFreshnessAfterResponseImport(
@@ -1403,22 +1357,9 @@ export class TestcenterService {
     }
 
     try {
-      await this.codingFreshnessService.markUnitsPendingAfterImport(
-        workspaceId,
-        addedUnitIds,
-        mutationSummary.addedResponseCount
-      );
-      if (addedResponseIds.length > 0) {
-        await this.codingFreshnessService.markResponsesPendingAfterImport(
-          workspaceId,
-          addedResponseIds
-        );
-      }
-      await this.codingFreshnessService.markUnitsStaleAfterResultChange(
-        workspaceId,
-        changedUnitIds,
-        'RESULT_UPDATED'
-      );
+      await updateResponseFreshness(workspaceId, {
+        ...mutationSummary, addedUnitIds, changedUnitIds, addedResponseIds
+      }, this.codingFreshnessService);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Could not update coding freshness after Testcenter import: ${detail}`);
@@ -1518,7 +1459,7 @@ export class TestcenterService {
   }
 
   private async finalizeResponseImport(workspaceId: number, summary: TestResultsMutationSummary, issues: TestResultsUploadIssueDto[]): Promise<void> {
-    const mutated = this.responseImportMutatedTestResults(summary);
+    const mutated = hasResponseChanges(summary);
     try {
       await this.updateCodingFreshnessAfterResponseImport(workspaceId, summary, issues);
     } finally {

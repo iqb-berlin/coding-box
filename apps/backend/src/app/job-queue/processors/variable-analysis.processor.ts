@@ -4,7 +4,7 @@ import { createHash } from 'crypto';
 import { Job } from 'bullmq';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
-import { getVariableComboChunkKey, getFrequencyChunkKey } from '../variable-analysis-cache-keys';
+import { VariableAnalysisResultStore } from '../variable-analysis-result-store';
 import {
   FrequencyCounts,
   getSchemaFrequencyCounts,
@@ -19,8 +19,7 @@ import { ResponseEntity } from '../../database/entities/response.entity';
 import { CacheService } from '../../cache/cache.service';
 import {
   VariableAnalysisJobData,
-  VariableAnalysisJobResult,
-  VariableAnalysisResultCacheManifest
+  VariableAnalysisJobResult
 } from '../job-queue.service';
 import { VARIABLE_ANALYSIS_RESULT_VERSION, VariableAnalysisResultDto, VariableCombo } from '../../admin/variable-analysis/dto/variable-analysis-result.dto';
 import { variableComboKey } from '../../../../../../api-dto/coding/variable-analysis-rows';
@@ -108,19 +107,19 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
   private readonly MAX_VALUES_PER_VARIABLE = 20;
   private readonly MAX_VALUE_PREVIEW_LENGTH = 500;
   private readonly SCHEMA_VALUE_ROW_BATCH_SIZE = 20;
-  private readonly RESULT_CACHE_TTL_SECONDS = 86400;
-  private readonly RESULT_CACHE_CHUNK_SIZE = 100;
+  private readonly results: VariableAnalysisResultStore;
   private readonly MULTIPLE_RESPONSE_COMBO_CHUNK_SIZE = 100;
   private readonly MULTIPLE_RESPONSE_ROW_BATCH_SIZE = 5000;
 
   constructor(
     @InjectRepository(ResponseEntity)
     private responseRepository: Repository<ResponseEntity>,
-    private cacheService: CacheService,
+    cacheService: CacheService,
     private workspaceExclusionService: WorkspaceExclusionService,
     private workspaceFilesService: WorkspaceFilesService
   ) {
     super();
+    this.results = new VariableAnalysisResultStore(cacheService);
   }
 
   async processWorkspaceJob(job: Job<VariableAnalysisJobData>): Promise<VariableAnalysisJobResult> {
@@ -157,7 +156,6 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       const variableCombos = scopeEntries.map(entry => entry.combo);
 
       if (variableCombos.length === 0) {
-        await job.updateProgress(100);
         return await this.cacheAndReturnMetadata(job, cacheKey, {
           variableCombos: [],
           frequencies: {},
@@ -328,9 +326,6 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
         }
       }
 
-      await job.updateProgress(100);
-      this.logger.log(`Job ${job.id} completed successfully`);
-
       return await this.cacheAndReturnMetadata(job, cacheKey, {
         variableCombos,
         frequencies,
@@ -347,97 +342,19 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     cacheKey: string,
     result: VariableAnalysisResultDto
   ): Promise<VariableAnalysisJobResult> {
-    const manifest = await this.storeResultInChunks(cacheKey, result, job.data.workspaceId);
+    const manifest = await this.results.write(cacheKey, job.data.workspaceId, result);
 
     if (!manifest) {
       throw new Error(`Failed to cache variable analysis result for job ${job.id}`);
     }
 
+    await job.updateProgress(100);
+    this.logger.log(`Job ${job.id} completed successfully`);
     return {
       cacheKey,
       resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION,
       ...manifest
     };
-  }
-
-  private async storeResultInChunks(
-    cacheKey: string,
-    result: VariableAnalysisResultDto,
-    workspaceId: number
-  ): Promise<VariableAnalysisResultCacheManifest | null> {
-    const variableComboChunks = this.chunkArray(result.variableCombos, this.RESULT_CACHE_CHUNK_SIZE);
-    const frequencyChunks = this.chunkArray(Object.entries(result.frequencies), this.RESULT_CACHE_CHUNK_SIZE);
-    const writtenKeys: string[] = [];
-    const manifest: VariableAnalysisResultCacheManifest = {
-      storage: 'chunked',
-      workspaceId,
-      total: result.total,
-      variableComboChunks: variableComboChunks.length,
-      frequencyChunks: frequencyChunks.length,
-      storedAt: new Date().toISOString()
-    };
-
-    try {
-      for (let index = 0; index < variableComboChunks.length; index += 1) {
-        const chunkKey = getVariableComboChunkKey(cacheKey, index);
-        const stored = await this.cacheService.set(
-          chunkKey,
-          variableComboChunks[index],
-          this.RESULT_CACHE_TTL_SECONDS
-        );
-        if (!stored) {
-          return await this.cleanupFailedChunkedWrite(writtenKeys, cacheKey);
-        }
-        writtenKeys.push(chunkKey);
-      }
-
-      for (let index = 0; index < frequencyChunks.length; index += 1) {
-        const chunkKey = getFrequencyChunkKey(cacheKey, index);
-        const stored = await this.cacheService.set(
-          chunkKey,
-          frequencyChunks[index],
-          this.RESULT_CACHE_TTL_SECONDS
-        );
-        if (!stored) {
-          return await this.cleanupFailedChunkedWrite(writtenKeys, cacheKey);
-        }
-        writtenKeys.push(chunkKey);
-      }
-
-      const storedManifest = await this.cacheService.set(
-        cacheKey,
-        manifest,
-        this.RESULT_CACHE_TTL_SECONDS
-      );
-      if (!storedManifest) {
-        return await this.cleanupFailedChunkedWrite(writtenKeys, cacheKey);
-      }
-
-      return manifest;
-    } catch (error) {
-      this.logger.error(
-        `Failed to store variable analysis result chunks for ${cacheKey}: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      await this.cleanupFailedChunkedWrite(writtenKeys, cacheKey);
-      return null;
-    }
-  }
-
-  private async cleanupFailedChunkedWrite(writtenKeys: string[], manifestKey: string): Promise<null> {
-    await Promise.all([
-      ...writtenKeys.map(key => this.cacheService.delete(key)),
-      this.cacheService.delete(manifestKey)
-    ]);
-    return null;
-  }
-
-  private chunkArray<T>(items: T[], size: number): T[][] {
-    const chunks: T[][] = [];
-    for (let index = 0; index < items.length; index += size) {
-      chunks.push(items.slice(index, index + size));
-    }
-    return chunks;
   }
 
   private createResultCacheKey(workspaceId: number, jobId: Job['id']): string {

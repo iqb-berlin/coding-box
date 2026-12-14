@@ -13,20 +13,7 @@ interface TabLoads {
 }
 
 export class ManualCodingTabLoader {
-  private pendingTab: ManualCodingTab | null = null;
-
   constructor(private readonly actions: TabLoads) {}
-
-  resetWorkspace(): void {
-    this.pendingTab = null;
-  }
-
-  tabToLoadAfterSettings(enabled: boolean, initial: boolean, activeTab: ManualCodingTab): ManualCodingTab | null {
-    const pending = this.pendingTab;
-    this.pendingTab = null;
-    if (!enabled) return null;
-    return pending ?? (initial ? null : activeTab);
-  }
 
   load(
     tab: ManualCodingTab,
@@ -63,7 +50,6 @@ export class ManualCodingTabLoader {
   }
 
   private allowAutomaticLoad(tab: ManualCodingTab, autoRefresh: boolean | null, restored: boolean): boolean {
-    if (autoRefresh === null) this.pendingTab = tab;
     return autoRefresh === true || (restored && (tab === 'preparation' || tab === 'planning'));
   }
 }
