@@ -400,7 +400,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
         statusTooltip: this.getComparisonStatusTooltip(source),
         modalValue: (source as WithinTrainingComparison).modalValueDisplay || this.emptyModalValueDisplay,
         discussion: {
-          editable: this.canEditDiscussion,
           code: this.discussionCodeByResponseId()[source.responseId] || '',
           score: this.discussionScoreByResponseId()[source.responseId] ?? null,
           notes: this.discussionNotesByResponseId()[source.responseId] || '',

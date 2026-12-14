@@ -96,7 +96,7 @@ describe('Zoneless training comparison', () => {
   }
 
   it('lets a coding manager read a long comment from another manager’s training by keyboard', () => {
-    const notes = 'First line\nSecond line\nThird line\nFourth line\nFinal line';
+    const notes = 'First line\nSecond line\nThird line\nFourth line\nFifth line\nSixth line\nSeventh line\nFinal line';
     const { Keys } = Cypress.Keyboard;
     cy.mockKeycloakAuthentication('e2e-user', []);
     cy.stubWorkspace({ workspaceId: 5, isAdmin: false, accessLevel: 2 });
@@ -110,7 +110,13 @@ describe('Zoneless training comparison', () => {
       }
     }).as('comparison');
 
-    openComparison();
+    openComparisonDialog();
+    cy.wait('@comparison');
+    cy.get('@dialog').find('.discussion-header').should('contain.text', 'Nur Lesezugriff')
+      .and('not.contain.text', 'Manager:').find('mat-icon').should('have.text', 'lock');
+    cy.get('@dialog').find('.discussion-cell').should('contain.text', 'Code: 1')
+      .and('contain.text', 'Score: 1').and('contain.text', 'Kommentar zur Auflösung');
+    cy.get('@dialog').find('.discussion-cell input, .discussion-cell textarea').should('not.exist');
     cy.get('@dialog').closest('mat-dialog-container')
       .should('have.class', 'mdc-dialog--open')
       .and('not.have.class', 'mdc-dialog--opening');
@@ -119,32 +125,21 @@ describe('Zoneless training comparison', () => {
     });
     cy.get('@dialog').find('td.mat-column-replay button').focus().should('be.focused');
     cy.press(Keys.TAB);
-    cy.get('@dialog').find<HTMLInputElement>('.discussion-input input').should($code => {
-      expect($code).to.be.focused;
-      expect($code[0].readOnly).to.equal(true);
-      expect($code).to.have.css('background-color', 'rgb(238, 238, 238)');
-    });
-    cy.press(Keys.SPACE);
-    cy.focused().should('have.value', '1');
-
-    cy.press(Keys.TAB);
-    cy.get('@dialog').find<HTMLTextAreaElement>('.discussion-notes textarea').as('notes').should($notes => {
+    cy.get('@dialog').find<HTMLElement>('.discussion-comment').as('notes').should($notes => {
       const field = $notes[0];
       expect($notes).to.be.focused;
-      expect(field.readOnly).to.equal(true);
-      expect(field.value).to.equal(notes);
+      expect(field.textContent).to.equal(notes);
       expect(field.scrollHeight).to.be.greaterThan(field.clientHeight);
-      expect($notes).to.have.css('background-color', 'rgb(238, 238, 238)');
     });
     cy.press(Keys.PAGEDOWN);
-    cy.press(Keys.PAGEDOWN);
-    cy.get<HTMLTextAreaElement>('@notes').should($notes => {
+    cy.get<HTMLElement>('@notes').should($notes => {
       const field = $notes[0];
       expect(field.scrollTop + field.clientHeight).to.be.at.least(field.scrollHeight - 1);
     });
-    cy.press(Keys.SPACE);
-    cy.get('@notes').should('have.value', notes);
+    cy.press(Keys.PAGEUP);
+    cy.get('@notes').should('have.prop', 'scrollTop', 0);
     cy.press(Keys.TAB);
+    cy.get('@notes').should('not.be.focused');
   });
 
   it('previews and applies discussion results through the confirmation dialog without another UI interaction', () => {

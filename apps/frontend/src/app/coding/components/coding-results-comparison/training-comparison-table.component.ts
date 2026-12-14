@@ -32,6 +32,7 @@ export class TrainingComparisonTableComponent {
   readonly pageSize = input(50);
   readonly sortBy = input('unitName');
   readonly sortDirection = input<'asc' | 'desc'>('asc');
+  readonly canEditDiscussion = input.required<boolean>();
   readonly managerLabel = input('');
   readonly pageChanged = output<PageEvent>();
   readonly sortChanged = output<Sort>();

@@ -314,9 +314,10 @@ describe('CodingResultsComparisonComponent', () => {
       unitName: 'UNIT',
       variableId: 'VAR',
       testPerson: 'person',
-      discussionCode: 6,
-      discussionScore: 1,
+      discussionCode: 0,
+      discussionScore: 0,
       discussionNotes: 'Saved comment',
+      discussionManagerName: 'Saved manager',
       discussionSource: 'manual' as const,
       coders: [{
         jobId: 1, coderName: 'Coder 1', code: '7', score: 2
@@ -325,22 +326,18 @@ describe('CodingResultsComparisonComponent', () => {
     codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(of(withinComparisonPage([row])));
     component.loadComparison();
 
-    const expectDiscussionFields = (readOnly: boolean) => {
-      fixture.detectChanges();
-      const code: HTMLInputElement = fixture.nativeElement.querySelector('.discussion-input input');
-      const notes: HTMLTextAreaElement = fixture.nativeElement.querySelector('.discussion-notes textarea');
-      expect(code.disabled).toBe(false);
-      expect(notes.disabled).toBe(false);
-      expect(code.readOnly).toBe(readOnly);
-      expect(notes.readOnly).toBe(readOnly);
-      expect(code.value).toBe('6');
-      expect(notes.value).toBe('Saved comment');
-    };
-
+    const root: HTMLElement = fixture.nativeElement;
     for (const creatorUserId of [null, 8]) {
       component.availableTrainings.set([{ id: 5, creatorUserId } as CoderTraining]);
       expect(component.canEditDiscussion).toBe(false);
-      expectDiscussionFields(true);
+      fixture.detectChanges();
+      expect(root.querySelector('.discussion-header')?.textContent).toContain('Nur Lesezugriff');
+      expect(root.querySelector('.discussion-header-manager')).toBeNull();
+      expect(root.querySelector('.discussion-cell input, .discussion-cell textarea')).toBeNull();
+      expect(root.querySelector('.discussion-code')?.textContent).toContain('Code: 0');
+      expect(root.querySelector('.discussion-score')?.textContent).toContain('Score: 0');
+      expect(root.querySelector('.discussion-comment')?.textContent).toBe('Saved comment');
+      expect(root.querySelector('.discussion-source')?.textContent).toContain('Festgelegt');
       component.onDiscussionCodeInput(row, '7');
       component.onDiscussionNotesInput(row, 'Changed');
       component.onDiscussionCodeBlur(row);
@@ -348,13 +345,47 @@ describe('CodingResultsComparisonComponent', () => {
     }
     component.availableTrainings.set([{ id: 5, creatorUserId: 7 } as CoderTraining]);
     expect(component.canEditDiscussion).toBe(true);
-    expectDiscussionFields(false);
+    fixture.detectChanges();
+    expect(root.querySelector('.discussion-read-only')).toBeNull();
+    expect(root.querySelector('.discussion-header-manager')?.textContent).toContain('Saved manager');
+    expect(root.querySelector('.discussion-input input')).toMatchObject({ value: '0', disabled: false, readOnly: false });
+    expect(root.querySelector('.discussion-notes textarea')).toMatchObject({ value: 'Saved comment', disabled: false, readOnly: false });
     component.onDiscussionCodeInput(row, '7');
     component.onDiscussionCodeBlur(row);
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalled();
     component.openApplyTrainingDiscussionResults('manual');
     expect(codingTrainingBackendService.previewApplyDiscussionResults).not.toHaveBeenCalled();
     expect(codingTrainingBackendService.applyDiscussionResults).not.toHaveBeenCalled();
+  });
+
+  it('shows dashes instead of input prompts for missing read-only discussion values', () => {
+    Object.assign(component.permissions, { canApply: false });
+    jest.mocked(component.permissions.canEdit).mockReturnValue(false);
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    component.availableTrainings.set([{ id: 5, creatorUserId: 8 } as CoderTraining]);
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(of(withinComparisonPage([{
+      responseId: 1,
+      unitName: 'UNIT',
+      variableId: 'VAR',
+      testPerson: 'person',
+      discussionCode: null,
+      discussionScore: null,
+      discussionNotes: null,
+      coders: [{
+        jobId: 1, coderName: 'Coder 1', code: '7', score: 2
+      }]
+    }])));
+    component.loadComparison();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.discussion-header')?.textContent).not.toContain('Test User');
+    expect(root.querySelector('.discussion-code')?.textContent).toContain('Code: —');
+    expect(root.querySelector('.discussion-score')?.textContent).toContain('Score: —');
+    expect(root.querySelector('.discussion-comment')?.textContent).toBe('—');
+    expect(root.querySelector('.discussion-comment')?.hasAttribute('tabindex')).toBe(false);
+    expect(root.querySelector('.discussion-cell [placeholder]')).toBeNull();
   });
 
   it('should initialize from the requested comparison mode', () => {
