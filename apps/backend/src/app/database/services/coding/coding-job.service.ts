@@ -23,7 +23,12 @@ import { CodingJobResponsesService } from './coding-job-responses.service';
 import { CodingJobSchemeService } from './coding-job-scheme.service';
 import { CodingJobStatusService } from './coding-job-status.service';
 import {
-  SelectableReviewCode, JobCreationWarning, TransferCodingCasesResult, VariableReference, BundleItem, DistributionCoderInput, DistributionDoubleCodingInfo, DistributionPlanRequest, DistributionVariableUsageRequest, DistributionVariableUsageBatchRequest, DistributionVariableUsageByStatus, DeriveErrorManualCodingRequest, CodingJobNavigationUnit, DistributedCodingJobsResult, DistributedCodingJobsTransactionHook, CodingJobIssueSummary, CodingJobListFilters, RefreshDistributedCodingJobsTransactionHook, JobDefinitionRefreshCodingJobsResult, SlimResponse, CodingJobAggregationSettings
+  SelectableReviewCode, TransferCodingCasesResult, VariableReference, DistributionPreviewRequest,
+  DistributionSummary, DistributionPlanRequest, DistributionVariableUsageRequest,
+  DistributionVariableUsageBatchRequest, DistributionVariableUsageByStatus, DeriveErrorManualCodingRequest,
+  CodingJobNavigationUnit, DistributedCodingJobsResult, DistributedCodingJobsTransactionHook, CodingJobIssueSummary,
+  CodingJobListFilters, RefreshDistributedCodingJobsTransactionHook, JobDefinitionRefreshCodingJobsResult,
+  SlimResponse, CodingJobAggregationSettings
 } from './coding-job.types';
 
 export * from './coding-job.types';
@@ -522,30 +527,8 @@ export class CodingJobService {
 
   async calculateDistribution(
     workspaceId: number,
-    request: {
-      selectedVariables: VariableReference[];
-      selectedVariableBundles?: BundleItem[];
-      selectedCoders: DistributionCoderInput[];
-      doubleCodingAbsolute?: number;
-      doubleCodingPercentage?: number;
-      caseOrderingMode?: 'continuous' | 'alternating';
-      maxCodingCases?: number | null;
-      distributionSeed?: string | number;
-    }
-  ): Promise<{
-    distribution: Record<string, Record<string, number>>;
-    distributionByCoderId: Record<string, Record<string, number>>;
-    doubleCodingInfo: Record<string, DistributionDoubleCodingInfo>;
-    aggregationInfo: Record<
-      string,
-      { uniqueCases: number; totalResponses: number }
-    >;
-    matchingFlags: ResponseMatchingFlag[];
-    warnings: JobCreationWarning[];
-    pairDistribution: Record<string, number>;
-    tasksPerCoder: Record<string, number>;
-    coderWeights: Record<string, number>;
-  }> {
+    request: DistributionPreviewRequest
+  ): Promise<DistributionSummary> {
     return this.distribution.calculateDistribution(workspaceId, request);
   }
 

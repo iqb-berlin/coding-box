@@ -1,6 +1,6 @@
 import type { DistributionAllocation } from './coding-job-distribution-planner';
 import {
-  isSafeKey, type DistributionDoubleCodingInfo, type DistributionPlan, type DistributionPlanItem,
+  isSafeKey, type DistributionDoubleCodingInfo, type DistributionPlan, type DistributionSummary, type DistributionPlanItem,
   type NormalizedDistributionCoder, type SlimResponse
 } from './coding-job.types';
 
@@ -93,4 +93,18 @@ export function projectDistributionPlan(
     }
   }
   return result;
+}
+
+export function summarizeDistribution(plan: DistributionPlan): DistributionSummary {
+  return {
+    distribution: plan.distribution,
+    distributionByCoderId: plan.distributionByCoderId,
+    doubleCodingInfo: plan.doubleCodingInfo,
+    aggregationInfo: plan.aggregationInfo,
+    matchingFlags: plan.matchingFlags,
+    warnings: plan.warnings,
+    pairDistribution: plan.pairDistribution,
+    tasksPerCoder: plan.tasksPerCoder,
+    coderWeights: plan.coderWeights
+  };
 }

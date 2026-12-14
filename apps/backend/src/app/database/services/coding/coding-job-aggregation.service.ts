@@ -5,9 +5,8 @@ import { ResponseMatchingFlag } from '../../../../../../../api-dto/coding/respon
 import { CodingJob } from '../../entities/coding-job.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { Setting } from '../../entities/setting.entity';
-import {
-  buildAggregationGroups, deduplicateManualCodingResponses, getManualCodingDeduplicationKey, ManualCodingDeduplicationResponse
-} from './aggregation-metrics.util';
+import { buildAggregationGroups } from './aggregation-metrics.util';
+import { deduplicateSlimResponsesForManualCoding } from './slim-response-deduplication';
 import { DERIVED_VARIABLE_READER, type DerivedVariableReader } from '../workspace/derived-variable-reader.token';
 import { SlimResponse, CodingJobAggregationSettings } from './coding-job.types';
 
@@ -212,82 +211,6 @@ export class CodingJobAggregationService {
     );
   }
 
-  aggregateResponsesByVariableAndValue(
-    responses: SlimResponse[],
-    flags: ResponseMatchingFlag[],
-    threshold: number | null,
-    isDerivedResponse: (response: SlimResponse) => boolean
-  ): {
-    normalizedValue: string;
-    responses: SlimResponse[];
-    totalResponses: number;
-  }[] {
-    const derivedVariableMap = new Map<string, Set<string>>();
-    responses.forEach(response => {
-      if (!isDerivedResponse(response)) {
-        return;
-      }
-
-      const unitKey = response.unitName.toUpperCase();
-      const derivedVariables =
-        derivedVariableMap.get(unitKey) || new Set<string>();
-      derivedVariables.add(response.variableid);
-      derivedVariableMap.set(unitKey, derivedVariables);
-    });
-
-    return buildAggregationGroups(
-      this.withManualCodingDeduplicationFields(responses),
-      flags,
-      threshold,
-      derivedVariableMap
-    ).map(group => ({
-      normalizedValue: group.key,
-      responses: group.responses,
-      totalResponses: group.responses.length
-    }));
-  }
-
-  private withManualCodingDeduplicationFields(
-    responses: SlimResponse[]
-  ): Array<SlimResponse & ManualCodingDeduplicationResponse> {
-    return responses.map(response => ({
-      ...response,
-      responseId: response.id,
-      variableId: response.variableid
-    }));
-  }
-
-  deduplicateSlimResponsesForManualCoding(
-    responses: SlimResponse[],
-    assignedResponseIds: Set<number>
-  ): {
-    responses: SlimResponse[];
-    assignedResponseIds: Set<number>;
-  } {
-    const responsesWithCaseFields =
-      this.withManualCodingDeduplicationFields(responses);
-    const assignedDeduplicationKeys = new Set(
-      responsesWithCaseFields
-        .filter(response => assignedResponseIds.has(response.responseId))
-        .map(response => getManualCodingDeduplicationKey(response))
-    );
-    const dedupedResponses =
-      deduplicateManualCodingResponses(responsesWithCaseFields);
-    const assignedDedupedResponseIds = new Set(
-      dedupedResponses
-        .filter(response => (
-          assignedResponseIds.has(response.responseId) ||
-          assignedDeduplicationKeys.has(getManualCodingDeduplicationKey(response))
-        ))
-        .map(response => response.responseId)
-    );
-
-    return {
-      responses: dedupedResponses,
-      assignedResponseIds: assignedDedupedResponseIds
-    };
-  }
-
   async filterSlimResponsesForAggregation(
     workspaceId: number,
     responses: SlimResponse[],
@@ -296,12 +219,12 @@ export class CodingJobAggregationService {
   ): Promise<SlimResponse[]> {
     const derivedVariableMap =
       await this.getDerivedVariableMapForAggregation(workspaceId);
-    const dedupedResponses = this.deduplicateSlimResponsesForManualCoding(
+    const dedupedResponses = deduplicateSlimResponsesForManualCoding(
       responses,
       new Set()
     ).responses;
     const groups = buildAggregationGroups(
-      this.withManualCodingDeduplicationFields(dedupedResponses),
+      dedupedResponses,
       matchingFlags,
       aggregationThreshold,
       derivedVariableMap
