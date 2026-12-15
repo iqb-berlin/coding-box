@@ -68,7 +68,7 @@
                 [attr.tabindex]="chip.statusLabel ? 0 : null"
                 [attr.aria-label]="chip.statusLabel ? chip.label + ' ' + chip.statusLabel : null"
                 [attr.role]="chip.statusLabel ? 'group' : null"
-                [matTooltip]="chip.tooltip">
+                [matTooltip]="chip.disabled ? chip.tooltip : ''">
                 <button
                   type="button"
                   class="bundle-variable-chip"
@@ -76,6 +76,7 @@
                   [class.auto-coded]="chip.status === 'auto-coded'"
                   [class.excluded]="chip.statusLabel && chip.status !== 'auto-coded'"
                   [disabled]="chip.disabled"
+                  [matTooltip]="chip.disabled ? '' : chip.tooltip"
                   (click)="selectBundleVariable(chip.key, chip.disabled)">
                   <span class="bundle-variable-name">{{ chip.variableId }}</span>
                   @if (chip.status === 'auto-coded') {

@@ -167,6 +167,11 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
     cy.wait('@renewToken');
     frame().should('contain.text', 'Answer A');
+    cy.contains('.bundle-variable-chip', 'VAR1').should('be.enabled').focus();
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.contains('.bundle-variable-chip', 'VAR2').should('have.focus');
+    cy.get('.mat-mdc-tooltip').should('contain.text', 'Diese Bündelvariable ist offen');
+    cy.focused().blur();
     cy.contains('.bundle-variable-chip', 'aggregiert').should('be.disabled').parent().trigger('mouseenter');
     cy.get('.mat-mdc-tooltip').should('contain.text', 'zusammengefasst');
     cy.contains('.bundle-variable-chip', 'aggregiert').parent().trigger('mouseleave').focus();
