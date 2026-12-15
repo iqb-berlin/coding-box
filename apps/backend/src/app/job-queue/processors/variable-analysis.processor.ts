@@ -41,48 +41,17 @@ import {
   formatMultipleResponseValue, getMultipleResponseCodeMetadata, MultipleResponseCategoryKey, MultipleResponseCodeCache,
   MultipleResponseCodes, ParsedMultipleCategory, parseMultipleResponse, recordMultipleResponseCode, resolveMultipleResponseCode
 } from './variable-analysis-multiple-response.util';
-import { formatAssignedCodeKey } from './variable-analysis-code.util';
-import { getEmptyVariableAnalysisValueSql, getVariableAnalysisColumns } from './variable-analysis-query.util';
-
-interface SchemaValueCountRow {
-  unitName: string;
-  variableId: string;
-  value: string | null;
-  count: string | number;
-  validCount: string | number;
-  nullCount: string | number;
-}
-
-interface MultipleResponseRow {
-  responseId: string | number;
-  unitName: string;
-  variableId: string;
-  value: string | null;
-  status: string | number | null;
-}
+import {
+  AnalysisValueRow, getDedupedAnalysisSql, MultipleResponseRow, VariableAnalysisQueries
+} from './variable-analysis-queries';
+import {
+  calculateFrequencies, parseCount, responseCounts, statusCount
+} from './variable-analysis-counts.util';
 
 interface AnalyzedVariableScopeEntry extends VariableAnalysisMetadata {
   combo: VariableCombo;
   comboKey: string;
   logicalKey: string;
-}
-
-interface AnalysisSql {
-  sql: string;
-  parameters: unknown[];
-}
-
-interface AnalysisValueRow {
-  unitName: string;
-  variableId: string;
-  value: string;
-  isEmptyValue?: boolean;
-  valueLength: string | number;
-  valueHash?: string;
-  responseId: string | number;
-  count: string | number;
-  validCount: string | number;
-  nullCount: string | number;
 }
 
 interface VariableAnalysisScopeOptions extends VariableAnalysisOptions {
@@ -108,8 +77,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
   private readonly MAX_VALUE_PREVIEW_LENGTH = 500;
   private readonly SCHEMA_VALUE_ROW_BATCH_SIZE = 20;
   private readonly results: VariableAnalysisResultStore;
-  private readonly MULTIPLE_RESPONSE_COMBO_CHUNK_SIZE = 100;
-  private readonly MULTIPLE_RESPONSE_ROW_BATCH_SIZE = 5000;
+  private readonly queries: VariableAnalysisQueries;
 
   constructor(
     @InjectRepository(ResponseEntity)
@@ -119,6 +87,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     private workspaceFilesService: WorkspaceFilesService
   ) {
     super();
+    this.queries = new VariableAnalysisQueries(responseRepository);
     this.results = new VariableAnalysisResultStore(cacheService);
   }
 
@@ -166,11 +135,9 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       const total = variableCombos.length;
 
       const frequencies: { [key: string]: VariableFrequencyDto[] } = {};
-      const comboByKey = new Map<string, VariableCombo>();
       const scopeByLogicalKey = new Map<string, AnalyzedVariableScopeEntry>();
       scopeEntries.forEach(entry => {
         const comboKey = entry.comboKey;
-        comboByKey.set(comboKey, entry.combo);
         scopeByLogicalKey.set(entry.logicalKey, entry);
         frequencies[comboKey] = [];
       });
@@ -178,7 +145,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       const categoryDefinitionsByComboKey = this.getCategoryDefinitionsByComboKey(
         metadataByComboKey
       );
-      const analysisSql = this.getDedupedAnalysisSql(
+      const analysisSql = getDedupedAnalysisSql(
         query,
         scopeEntries.map(entry => entry.logicalKey),
         job.data
@@ -186,84 +153,14 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
 
       await job.updateProgress(25);
 
-      const summaryRows = await this.responseRepository.query(
-        `
-          SELECT
-            analysis_rows."unitName" AS "unitName",
-            analysis_rows."variableId" AS "variableId",
-            COUNT(*) AS "totalCount",
-            SUM(CASE WHEN ${this.getValidResponseSql()} THEN 1 ELSE 0 END) AS "validCount",
-            COUNT(*) FILTER (WHERE analysis_rows."rawValueIsEmpty") AS "emptyCount",
-            COUNT(DISTINCT COALESCE(analysis_rows."value", '')) AS "distinctValueCount"
-          FROM (${analysisSql.sql}) analysis_rows
-          GROUP BY analysis_rows."unitName", analysis_rows."variableId"
-        `,
-        analysisSql.parameters
-      );
-
-      for (const row of summaryRows) {
-        const scopeEntry = this.getScopeEntryForRow(
-          scopeByLogicalKey,
-          row.unitName,
-          row.variableId
-        );
-        const combo = scopeEntry ? comboByKey.get(scopeEntry.comboKey) : undefined;
-
-        if (combo) {
-          combo.totalCount = this.parseCount(row.totalCount);
-          combo.validCount = this.parseCount(row.validCount);
-          combo.invalidCount = Math.max(0, combo.totalCount - combo.validCount);
-          combo.emptyCount = this.parseCount(row.emptyCount);
-          combo.distinctValueCount = this.parseCount(row.distinctValueCount);
-        }
+      for (const row of await this.queries.summaries(analysisSql)) {
+        const entry = this.getScopeEntryForRow(scopeByLogicalKey, row.unitName, row.variableId);
+        if (entry) Object.assign(entry.combo, responseCounts(row));
       }
 
       await job.updateProgress(40);
 
-      const maxValuesParameter = `$${analysisSql.parameters.length + 1}`;
-      const maxValuePreviewLengthParameter = `$${analysisSql.parameters.length + 2}`;
-      const valueRows: AnalysisValueRow[] = await this.responseRepository.query(
-        `
-          SELECT
-            ranked_values."unitName",
-            ranked_values."variableId",
-            LEFT(ranked_values."value", ${maxValuePreviewLengthParameter}) AS "value",
-            ${getEmptyVariableAnalysisValueSql('ranked_values."value"')} AS "isEmptyValue",
-            LENGTH(ranked_values."value") AS "valueLength",
-            md5(ranked_values."value") AS "valueHash",
-            ranked_values."responseId",
-            ranked_values."nullCount",
-            ranked_values."count",
-            ranked_values."validCount"
-          FROM (
-            SELECT
-              grouped_values.*,
-              ROW_NUMBER() OVER (
-                PARTITION BY grouped_values."unitName", grouped_values."variableId"
-                ORDER BY grouped_values."count" DESC, grouped_values."value" ASC
-              ) AS "rank"
-            FROM (
-              SELECT
-                analysis_rows."unitName" AS "unitName",
-                analysis_rows."variableId" AS "variableId",
-                COALESCE(analysis_rows."value", '') AS "value",
-                MIN(analysis_rows."responseId") AS "responseId",
-                COUNT(*) FILTER (WHERE analysis_rows."value" IS NULL) AS "nullCount",
-                COUNT(*) AS "count",
-                SUM(CASE WHEN ${this.getValidResponseSql()} THEN 1 ELSE 0 END) AS "validCount"
-              FROM (${analysisSql.sql}) analysis_rows
-              GROUP BY
-                analysis_rows."unitName",
-                analysis_rows."variableId",
-                COALESCE(analysis_rows."value", '')
-            ) grouped_values
-          ) ranked_values
-          WHERE ranked_values."rank" <= ${maxValuesParameter}
-          ORDER BY ranked_values."unitName" ASC, ranked_values."variableId" ASC, ranked_values."count" DESC
-        `,
-        [...analysisSql.parameters, this.MAX_VALUES_PER_VARIABLE, this.MAX_VALUE_PREVIEW_LENGTH]
-      );
-
+      const valueRows = await this.queries.topValues(analysisSql, this.MAX_VALUES_PER_VARIABLE, this.MAX_VALUE_PREVIEW_LENGTH);
       await this.addObservedValueFrequencies(valueRows, scopeByLogicalKey, frequencies);
 
       const multipleObservedCounts = await this.recalculateMultipleVariableFrequencies(
@@ -284,46 +181,11 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
 
       await job.updateProgress(70);
 
-      const statusRows = await this.responseRepository.query(
-        `
-          SELECT
-            analysis_rows."unitName" AS "unitName",
-            analysis_rows."variableId" AS "variableId",
-            analysis_rows."status" AS "status",
-            COUNT(*) AS "count"
-          FROM (${analysisSql.sql}) analysis_rows
-          GROUP BY
-            analysis_rows."unitName",
-            analysis_rows."variableId",
-            analysis_rows."status"
-          ORDER BY
-            analysis_rows."unitName" ASC,
-            analysis_rows."variableId" ASC,
-            COUNT(*) DESC
-        `,
-        analysisSql.parameters
-      );
-
-      for (const row of statusRows) {
-        const scopeEntry = this.getScopeEntryForRow(
-          scopeByLogicalKey,
-          row.unitName,
-          row.variableId
-        );
-        const combo = scopeEntry ? comboByKey.get(scopeEntry.comboKey) : undefined;
-
-        if (combo) {
-          const count = this.parseCount(row.count);
-          const totalResponses = combo.totalCount || 0;
-          combo.statusCounts = [
-            ...(combo.statusCounts || []),
-            {
-              status: Number(row.status ?? 0),
-              count,
-              percentage: totalResponses > 0 ? (count / totalResponses) * 100 : 0
-            }
-          ];
-        }
+      for (const row of await this.queries.statuses(analysisSql)) {
+        const entry = this.getScopeEntryForRow(scopeByLogicalKey, row.unitName, row.variableId);
+        if (!entry) continue;
+        const { combo } = entry;
+        combo.statusCounts = [...(combo.statusCounts || []), statusCount(row, combo.totalCount || 0)];
       }
 
       return await this.cacheAndReturnMetadata(job, cacheKey, {
@@ -378,33 +240,29 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       const batch = valueRows.slice(index, index + this.SCHEMA_VALUE_ROW_BATCH_SIZE);
       const longResponseIds = batch.filter(row => {
         const entry = this.getScopeEntryForRow(scopeByLogicalKey, row.unitName, row.variableId);
-        return this.parseCount(row.valueLength) > this.MAX_VALUE_PREVIEW_LENGTH &&
+        return parseCount(row.valueLength) > this.MAX_VALUE_PREVIEW_LENGTH &&
           entry?.coding?.codes?.length && !entry.multiple && !['json', 'attachment'].includes(entry.type);
       }).map(row => row.responseId);
       // Only fetch complete answers that require coding, then discard them after this batch.
-      const longRows: { responseId: number; value: string | null }[] = longResponseIds.length > 0 ?
-        await this.responseRepository.query(
-          'SELECT id AS "responseId", value FROM response WHERE id = ANY($1::int[])',
-          [longResponseIds]
-        ) : [];
+      const longRows = await this.queries.longValues(longResponseIds);
       const longValues = new Map(longRows.map(row => [String(row.responseId), row.value]));
 
       batch.forEach(row => {
         const entry = this.getScopeEntryForRow(scopeByLogicalKey, row.unitName, row.variableId);
         if (!entry) return;
-        const count = this.parseCount(row.count);
-        const rawValue = this.parseCount(row.valueLength) > this.MAX_VALUE_PREVIEW_LENGTH ?
+        const count = parseCount(row.count);
+        const rawValue = parseCount(row.valueLength) > this.MAX_VALUE_PREVIEW_LENGTH ?
           longValues.get(String(row.responseId)) : row.value;
-        const definition = this.resolveObservedSchemaValue(rawValue, count, this.parseCount(row.nullCount), entry);
+        const definition = this.resolveObservedSchemaValue(rawValue, count, parseCount(row.nullCount), entry);
         frequencies[entry.comboKey].push({
           unitId: entry.combo.unitId,
           unitName: row.unitName,
           variableId: row.variableId,
-          value: this.formatValuePreview(row.value || '', this.parseCount(row.valueLength), row.valueHash),
+          value: this.formatValuePreview(row.value || '', parseCount(row.valueLength), row.valueHash),
           isEmptyValue: row.isEmptyValue ?? isEmptyVariableAnalysisValue(row.value),
           ...getFrequencySchemaMetadata(definition),
           count,
-          validOccurrenceCount: this.parseCount(row.validCount),
+          validOccurrenceCount: parseCount(row.validCount),
           percentage: 0
         });
       });
@@ -437,46 +295,16 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     );
   }
 
-  private parseCount(value: unknown): number {
-    const parsed = parseInt(String(value), 10);
-    return Number.isFinite(parsed) ? parsed : 0;
-  }
-
-  private getValidResponseSql(alias = 'analysis_rows'): string {
-    return `${alias}."analysisValid"`;
-  }
-
   private finalizeFrequencies(
     variableCombos: VariableCombo[],
     frequencies: Record<string, VariableFrequencyDto[]>
   ): void {
     variableCombos.forEach(combo => {
       const comboKey = variableComboKey(combo);
-      const totalResponses = combo.totalCount || 0;
-      const validResponses = combo.validCount || 0;
-      combo.invalidCount = Math.max(0, totalResponses - validResponses);
-      combo.emptyPercentage = totalResponses > 0 ?
-        ((combo.emptyCount || 0) / totalResponses) * 100 :
-        0;
-
-      frequencies[comboKey] = (frequencies[comboKey] || []).map(item => {
-        const validOccurrenceCount = item.validOccurrenceCount ?? item.count;
-        const percentageTotal = totalResponses > 0 ?
-          (item.count / totalResponses) * 100 :
-          0;
-        const percentageValid = validResponses > 0 ?
-          (validOccurrenceCount / validResponses) * 100 :
-          null;
-
-        return {
-          ...item,
-          value: combo.analysisMode === 'codes' ? formatAssignedCodeKey(item.value) : item.value,
-          validOccurrenceCount,
-          percentage: percentageTotal,
-          percentageTotal,
-          percentageValid
-        };
-      });
+      const result = calculateFrequencies(combo, frequencies[comboKey] || []);
+      combo.invalidCount = result.invalidCount;
+      combo.emptyPercentage = result.emptyPercentage;
+      frequencies[comboKey] = result.frequencies;
     });
   }
 
@@ -658,62 +486,6 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
     return !(variable.isDerived === true && variable.sourceType === 'BASE');
   }
 
-  private getDedupedAnalysisSql(
-    query: SelectQueryBuilder<ResponseEntity>,
-    logicalKeys: string[],
-    options: VariableAnalysisOptions = {}
-  ): AnalysisSql {
-    const columns = getVariableAnalysisColumns(options);
-    const analysisRowsQuery = query.clone()
-      .select('response.id', 'responseId')
-      .addSelect('unit.name', 'unitName')
-      .addSelect('response.variableid', 'variableId')
-      .addSelect(columns.value, 'value')
-      .addSelect(getEmptyVariableAnalysisValueSql('response.value'), 'rawValueIsEmpty')
-      .addSelect(columns.status, 'status')
-      .addSelect(`(${columns.valid})`, 'analysisValid')
-      .addSelect(
-        `
-          ROW_NUMBER() OVER (
-            PARTITION BY
-              person.id,
-              booklet.id,
-              unit.name,
-              response.variableid,
-              COALESCE(response.subform, '')
-            ORDER BY
-              CASE WHEN response.value IS NULL OR response.value = '' THEN 1 ELSE 0 END ASC,
-              response.id DESC
-          )
-        `,
-        'analysisRank'
-      );
-    const [sourceSql, sourceParameters] =
-      analysisRowsQuery.getQueryAndParameters();
-
-    if (logicalKeys.length === 0) {
-      return {
-        sql: `SELECT * FROM (${sourceSql}) analysis_source WHERE 1 = 0`,
-        parameters: sourceParameters
-      };
-    }
-
-    const logicalKeysParameter = `$${sourceParameters.length + 1}`;
-    return {
-      sql: `
-        SELECT *
-        FROM (${sourceSql}) analysis_source
-        WHERE analysis_source."analysisRank" = 1
-          AND CONCAT(
-            UPPER(analysis_source."unitName"),
-            CHR(31),
-            analysis_source."variableId"
-          ) = ANY(${logicalKeysParameter})
-      `,
-      parameters: [...sourceParameters, logicalKeys]
-    };
-  }
-
   private getScopeEntryForRow(
     scopeByLogicalKey: Map<string, AnalyzedVariableScopeEntry>,
     unitName: string,
@@ -776,68 +548,15 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
       });
     });
 
-    for (
-      let index = 0;
-      index < multipleEntries.length;
-      index += this.MULTIPLE_RESPONSE_COMBO_CHUNK_SIZE
-    ) {
-      const comboChunk = multipleEntries.slice(
-        index,
-        index + this.MULTIPLE_RESPONSE_COMBO_CHUNK_SIZE
-      );
-      const analysisSql = this.getDedupedAnalysisSql(
-        query,
-        comboChunk.map(entry => entry.logicalKey)
-      );
-      let lastResponseId: string | number = 0;
-      let hasMoreRows = true;
-
-      while (hasMoreRows) {
-        const lastResponseIdParameter =
-          `$${analysisSql.parameters.length + 1}`;
-        const limitParameter = `$${analysisSql.parameters.length + 2}`;
-        const responseRows: MultipleResponseRow[] =
-          await this.responseRepository.query(
-            `
-              SELECT
-                analysis_rows."responseId" AS "responseId",
-                analysis_rows."unitName" AS "unitName",
-                analysis_rows."variableId" AS "variableId",
-                analysis_rows."value" AS "value",
-                analysis_rows."status" AS "status"
-              FROM (${analysisSql.sql}) analysis_rows
-              WHERE analysis_rows."responseId" > ${lastResponseIdParameter}
-              ORDER BY analysis_rows."responseId" ASC
-              LIMIT ${limitParameter}
-            `,
-            [
-              ...analysisSql.parameters,
-              lastResponseId,
-              this.MULTIPLE_RESPONSE_ROW_BATCH_SIZE
-            ]
-          );
-
-        const batchCodeCache: MultipleResponseCodeCache = new Map();
-        responseRows.forEach(row => this.addMultipleResponseRowToSummary(
-          row,
-          scopeByLogicalKey,
-          summariesByComboKey,
-          batchCodeCache
-        ));
-
-        const lastRow = responseRows[responseRows.length - 1];
-        const nextLastResponseId = lastRow?.responseId;
-        const hasNextLastResponseId =
-          nextLastResponseId !== undefined && nextLastResponseId !== null;
-
-        if (hasNextLastResponseId) {
-          lastResponseId = nextLastResponseId;
-        }
-
-        hasMoreRows =
-          responseRows.length === this.MULTIPLE_RESPONSE_ROW_BATCH_SIZE &&
-          hasNextLastResponseId;
-      }
+    const keys = multipleEntries.map(entry => entry.logicalKey);
+    for await (const responseRows of this.queries.multipleResponsePages(query, keys)) {
+      const batchCodeCache: MultipleResponseCodeCache = new Map();
+      responseRows.forEach(row => this.addMultipleResponseRowToSummary(
+        row,
+        scopeByLogicalKey,
+        summariesByComboKey,
+        batchCodeCache
+      ));
     }
 
     multipleEntries.forEach(({ combo, comboKey }) => {
@@ -1039,7 +758,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
 
     for (let index = 0; index < entriesWithSchemaCodes.length; index += chunkSize) {
       const entryChunk = entriesWithSchemaCodes.slice(index, index + chunkSize);
-      const analysisSql = this.getDedupedAnalysisSql(
+      const analysisSql = getDedupedAnalysisSql(
         query,
         entryChunk.map(entry => entry.logicalKey),
         entryChunk[0]?.combo
@@ -1050,36 +769,7 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
           value: schemaCode.value
         }))
       ));
-      const schemaValueFiltersParameter =
-        `$${analysisSql.parameters.length + 1}`;
-      const rows: SchemaValueCountRow[] = await this.responseRepository.query(
-        `
-          SELECT
-            analysis_rows."unitName" AS "unitName",
-            analysis_rows."variableId" AS "variableId",
-            COALESCE(analysis_rows."value", '') AS "value",
-            COUNT(*) FILTER (WHERE analysis_rows."value" IS NULL) AS "nullCount",
-            COUNT(*) AS "count",
-            SUM(CASE WHEN ${this.getValidResponseSql()} THEN 1 ELSE 0 END) AS "validCount"
-          FROM (${analysisSql.sql}) analysis_rows
-          INNER JOIN jsonb_to_recordset(${schemaValueFiltersParameter}::jsonb)
-            AS schema_filter("logicalKey" text, "value" text)
-            ON schema_filter."logicalKey" = CONCAT(
-              UPPER(analysis_rows."unitName"),
-              CHR(31),
-              analysis_rows."variableId"
-            )
-            AND schema_filter."value" = COALESCE(analysis_rows."value", '')
-          GROUP BY
-            analysis_rows."unitName",
-            analysis_rows."variableId",
-            COALESCE(analysis_rows."value", '')
-        `,
-        [
-          ...analysisSql.parameters,
-          JSON.stringify(schemaValueFilters)
-        ]
-      );
+      const rows = await this.queries.schemaCounts(analysisSql, schemaValueFilters);
 
       rows.forEach(row => {
         const entry = scopeByLogicalKey.get(
@@ -1099,9 +789,9 @@ export class VariableAnalysisProcessor extends WorkspaceWorkerHost {
         const valueCounts = countsByComboKey.get(entry.comboKey) ||
           new Map<string, FrequencyCounts>();
         valueCounts.set(value, {
-          count: this.parseCount(row.count),
-          validCount: this.parseCount(row.validCount),
-          nullCount: this.parseCount(row.nullCount)
+          count: parseCount(row.count),
+          validCount: parseCount(row.validCount),
+          nullCount: parseCount(row.nullCount)
         });
         countsByComboKey.set(entry.comboKey, valueCounts);
       });

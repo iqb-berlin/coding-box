@@ -762,19 +762,6 @@
         }
       }
     },
-    "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
-      "file": {
-        "max-lines": 985
-      },
-      "functions": {
-        "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
-          "max-lines-per-function": 190
-        },
-        "class VariableAnalysisProcessor#1/method recalculateMultipleVariableFrequencies#1": {
-          "max-lines-per-function": 113
-        }
-      }
-    },
     "apps/backend/src/app/utils/voud/extractVariableLocation.ts": {
       "file": {},
       "functions": {
