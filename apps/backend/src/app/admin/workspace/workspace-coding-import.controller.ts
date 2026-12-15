@@ -1,5 +1,4 @@
 import {
-  ConflictException,
   Controller,
   Post,
   Get,
@@ -140,15 +139,7 @@ export class WorkspaceCodingImportController {
     await this.jobQueueService.assertNoDependencyConflicts('external-coding-import', workspace_id);
 
     const fileBuffer = Buffer.from(file, 'base64');
-    let tempFilePath: string;
-    try {
-      tempFilePath = createExternalCodingImportFile(fileBuffer, receipt);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        throw new ConflictException('This import is already being submitted.');
-      }
-      throw error;
-    }
+    const tempFilePath = createExternalCodingImportFile(fileBuffer, receipt);
 
     this.logger.log(
       `Wrote temp file for external coding import: ${tempFilePath} (${fileBuffer.length} bytes)`
@@ -171,10 +162,11 @@ export class WorkspaceCodingImportController {
         // A lost enqueue acknowledgement or a failed DB commit does not undo a Redis write.
         const id = externalImportJobId(tempFilePath);
         const accepted = id && await this.jobQueueService.getExternalCodingImportJob(id);
-        if (accepted && accepted.data.tempFilePath === tempFilePath && accepted.data.workspaceId === workspace_id) {
+        // A concurrent retry may own the receipt but never this submission's private file.
+        if (!accepted || accepted.data.tempFilePath !== tempFilePath) removeExternalCodingImportFile(tempFilePath);
+        if (accepted && accepted.data.workspaceId === workspace_id && accepted.data.requestedByUserId === requestedByUserId) {
           return { jobId: requireJobId(accepted) };
         }
-        removeExternalCodingImportFile(tempFilePath);
       } catch (cleanupError) {
         this.logger.warn(`Failed to clean up unqueued import: ${getErrorMessage(cleanupError)}`);
       }

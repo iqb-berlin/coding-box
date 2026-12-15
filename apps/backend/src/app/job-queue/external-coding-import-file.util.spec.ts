@@ -33,7 +33,8 @@ describe('external coding import file lifecycle', () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'coding-import-test-'));
     const cwd = jest.spyOn(process, 'cwd').mockReturnValue(directory);
     try {
-      const [abandoned, running, unknown, fresh] = Array.from({ length: 4 }, () => createExternalCodingImportFile(Buffer.from('coding')));
+      const running = createExternalCodingImportFile(Buffer.from('coding'), 'b'.repeat(64));
+      const [abandoned, unknown, fresh] = Array.from({ length: 3 }, () => createExternalCodingImportFile(Buffer.from('coding')));
       for (const file of [abandoned, running, unknown]) fs.utimesSync(path.dirname(file), 1, 1);
       const warn = jest.fn();
       const canRemove = jest.fn(async id => {
@@ -48,6 +49,23 @@ describe('external coding import file lifecycle', () => {
     } finally {
       cwd.mockRestore();
       fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps retries under the same receipt isolated from late cleanup', () => {
+    const receipt = 'a'.repeat(64);
+    const first = createExternalCodingImportFile(Buffer.from('first'), receipt);
+    let next: string | undefined;
+    try {
+      next = createExternalCodingImportFile(Buffer.from('retry'), receipt);
+      expect(externalImportJobId(first)).toBe(receipt);
+      expect(externalImportJobId(next)).toBe(receipt);
+      removeExternalCodingImportFile(first);
+      expect(fs.existsSync(path.dirname(first))).toBe(false);
+      expect(fs.readFileSync(next, 'utf8')).toBe('retry');
+    } finally {
+      removeExternalCodingImportFile(first);
+      if (next) removeExternalCodingImportFile(next);
     }
   });
 

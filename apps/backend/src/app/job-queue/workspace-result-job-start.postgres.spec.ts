@@ -289,7 +289,7 @@ integration('Workspace result job starts with two API instances', () => {
     } finally { removeExternalCodingImportFile(file); }
   });
 
-  it('never returns a previous import result when a removed receipt is reused and the cache write fails', async () => {
+  it('isolates the replacement file and result when an import receipt is reused during cleanup', async () => {
     const connection = { host: process.env.BULLMQ_TEST_REDIS_HOST, port: Number(process.env.BULLMQ_TEST_REDIS_PORT) };
     const redis = new Redis({ ...connection, keyPrefix: prefix });
     const cache = new CacheService(redis);
@@ -318,12 +318,26 @@ integration('Workspace result job starts with two API instances', () => {
       key = `external-coding-import-result:${receipt.jobId}`;
       const old = await run();
       await expect(controller.getExternalCodingImportResult(17, receipt.jobId)).resolves.toEqual(result);
-      await old.remove();
-      expect(await submit()).toEqual(receipt);
+      // Redis removes the old job before the first API gets its reply. A second API
+      // can already reuse the receipt while the old file cleanup is still pending.
+      const other = apps[1].get(JobQueueService);
+      const queue = apps[1].get<Queue>(getQueueToken('external-coding-import'));
+      const completed = (await queue.getJob(receipt.jobId))!;
+      const remove = completed.remove.bind(completed);
+      let retry: { jobId: string } | undefined;
+      jest.spyOn(completed, 'remove').mockImplementationOnce(async () => {
+        await remove();
+        retry = await submit();
+      });
+      jest.spyOn(queue, 'getJob').mockResolvedValueOnce(completed);
+      expect(await other.cancelWorkspaceJob(17, 'external-coding-import', receipt.jobId)).toBe(true);
+      expect(retry).toEqual(receipt);
       await expect(controller.getExternalCodingImportResult(17, receipt.jobId)).rejects.toMatchObject({ status: 404 });
       jest.spyOn(cache, 'set').mockResolvedValueOnce(false);
       const current = await run();
       expect(current.data.importRunId).not.toEqual(old.data.importRunId);
+      expect(current.data.tempFilePath).not.toEqual(old.data.tempFilePath);
+      expect(importService.importExternalCoding).toHaveBeenCalledTimes(2);
       await expect(controller.getExternalCodingImportResult(17, receipt.jobId)).rejects.toMatchObject({ status: 404 });
     } finally {
       if (key) await cache.delete(key);

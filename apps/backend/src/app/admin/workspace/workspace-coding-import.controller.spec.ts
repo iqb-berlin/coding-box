@@ -76,6 +76,28 @@ describe('WorkspaceCodingImportController', () => {
     }
   });
 
+  it('discards only the losing file when another API accepts the same receipt first', async () => {
+    const { controller, jobQueueService } = createController();
+    const submit = () => controller.applyExternalCodingImport(17, {
+      file: Buffer.from('coding').toString('base64'), fileName: 'coding.csv'
+    }, { user: { id: 7 }, requestId: 'retry' });
+    const enqueue = jobQueueService.addExternalCodingImportJob;
+    enqueue.mockImplementationOnce(async data => {
+      jobQueueService.getExternalCodingImportJob.mockResolvedValue({ id: 'accepted', data });
+      return { id: 'accepted' };
+    }).mockRejectedValueOnce(new Error('Already running'));
+    try {
+      const receipts = await Promise.all([submit(), submit()]);
+      expect(receipts).toEqual([{ jobId: 'accepted' }, { jobId: 'accepted' }]);
+      expect(enqueue).toHaveBeenCalledTimes(2);
+      const [winner, loser] = enqueue.mock.calls.map(([data]) => data.tempFilePath);
+      expect(fs.readFileSync(winner, 'utf8')).toBe('coding');
+      expect(fs.existsSync(path.dirname(loser))).toBe(false);
+    } finally {
+      enqueue.mock.calls.forEach(([data]) => removeExternalCodingImportFile(data.tempFilePath));
+    }
+  });
+
   it('serves completed legacy results only for jobs without a run ID', async () => {
     const { controller, jobQueueService, cacheService } = createController();
     const result = {

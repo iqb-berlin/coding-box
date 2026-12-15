@@ -4,6 +4,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
 import { jobQueueClientProviders } from './job-queue-client.module';
+import { createExternalCodingImportFile, removeExternalCodingImportFile } from './external-coding-import-file.util';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
 import { JobQueueService } from './job-queue.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
@@ -204,6 +205,23 @@ describe('JobQueueService and workspace queue access', () => {
       workspaceId: 1, requestedByUserId: 3, tempFilePath: '/tmp/a', fileName: 'a.csv'
     })).resolves.toHaveProperty('data.fileName', 'a.csv');
     await expect(service.getExternalCodingImportJob('job-1')).resolves.toHaveProperty('id', 'job-1');
+  });
+
+  it('checks for a completed import under the workspace lock before handing a retry to BullMQ', async () => {
+    clearListedJobs();
+    const imports = queue('external-coding-import');
+    const receipt = 'a'.repeat(64);
+    imports.getJob.mockResolvedValue(createJob({ workspaceId: 1 }, 'completed'));
+    const tempFilePath = createExternalCodingImportFile(Buffer.from('coding'), receipt);
+    try {
+      await expect(service.addExternalCodingImportJob({
+        workspaceId: 1, requestedByUserId: 3, tempFilePath, fileName: 'a.csv'
+      })).rejects.toBeInstanceOf(ConflictException);
+      expect(imports.getJob).toHaveBeenCalledWith(receipt);
+      expect(imports.add).not.toHaveBeenCalled();
+    } finally {
+      removeExternalCodingImportFile(tempFilePath);
+    }
   });
 
   it('keeps the workspace projection when delegating result, reset and analysis jobs', async () => {

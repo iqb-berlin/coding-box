@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger } from '@nestjs/common';
+import { ConflictException, Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, JobsOptions, Queue } from 'bullmq';
 import { DataSource, EntityManager } from 'typeorm';
@@ -7,7 +7,7 @@ import { cancelPendingCodingJob } from './cancel-pending-coding-job';
 import {
   startWorkspaceResultJob, QueuedUploadFile, TestResultsUploadJobData, UploadQueueOptions
 } from './workspace-result-job-start';
-import { externalImportJobId } from './external-coding-import-file.util';
+import { externalImportFileIds } from './external-coding-import-file.util';
 import type { BlockingQueue } from './workspace-job-dependencies';
 import { withQueueJobId, jobMatchesWorkspace } from './job-queue.util';
 import { AutoCoderRun, requireAutoCoderRun } from './auto-coder-run.util';
@@ -169,15 +169,22 @@ export class CodingResultsQueueService {
     data: ExternalCodingImportJobData,
     options?: JobsOptions
   ): Promise<Job<ExternalCodingImportJobData>> {
-    return this.startResultJob('external-coding-import', data.workspaceId, () => (
-      this.externalCodingImportQueue.add('external-coding-import', { ...data, importRunId: randomUUID() }, withQueueJobId({
+    const staged = externalImportFileIds(data.tempFilePath);
+    return this.startResultJob('external-coding-import', data.workspaceId, async () => {
+      // A concurrent retry may have completed between the API lookup and the workspace lock.
+      // BullMQ would accept a duplicate ID without taking ownership of this file.
+      if (staged?.importRunId && await this.getExternalCodingImportJob(staged.jobId)) {
+        throw new ConflictException('This import has already been submitted.');
+      }
+      const importRunId = staged?.importRunId ?? randomUUID();
+      return this.externalCodingImportQueue.add('external-coding-import', { ...data, importRunId }, withQueueJobId({
         attempts: 1,
         removeOnComplete: { age: 3600 },
         removeOnFail: { age: 86400 },
         ...options,
-        jobId: externalImportJobId(data.tempFilePath) ?? options?.jobId
-      }, data.workspaceId))
-    ));
+        jobId: staged?.jobId ?? options?.jobId
+      }, data.workspaceId));
+    });
   }
 
   async getExternalCodingImportJob(
