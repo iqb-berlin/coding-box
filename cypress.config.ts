@@ -56,6 +56,16 @@ export default defineConfig({
     experimentalMemoryManagement: true,
     setupNodeEvents(on, config) {
       requireExecutedSpec(on);
+      // Leave space for the largest regression viewport in headless captures.
+      on('before:browser:launch', (browser, options) => {
+        if (browser.isHeadless && browser.name === 'electron') {
+          options.preferences.width = 1500;
+          options.preferences.height = 1150;
+        } else if (browser.isHeadless && browser.family === 'chromium') {
+          options.args.push('--window-size=1500,1150');
+        }
+        return options;
+      });
       const responses = createDeferredResponses();
       on('task', {
         'deferred:create': responses.create,
