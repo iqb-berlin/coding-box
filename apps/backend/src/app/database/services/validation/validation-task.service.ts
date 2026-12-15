@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
+import { validationTaskJobId } from '../../../job-queue/validation-task-queue-state';
 import {
   ValidationTask,
   ValidationType
@@ -99,9 +100,20 @@ export class ValidationTaskService {
     try {
       await this.jobQueueService.addValidationTaskJob({ taskId: savedTask.id }, undefined, workspaceId);
     } catch (error) {
-      savedTask.status = 'failed';
-      savedTask.error = `Failed to queue validation task: ${getErrorMessage(error)}`;
-      await this.taskRepository.save(savedTask);
+      // Redis may have accepted the job before the admission transaction failed to commit.
+      const job = await this.jobQueueService.getValidationTaskJob(validationTaskJobId(savedTask.id))
+        .catch(lookupError => {
+          this.logger.warn(`Could not verify submission of task ${savedTask.id}: ${getErrorMessage(lookupError)}`);
+          return null;
+        });
+      if (job?.data.taskId === savedTask.id) return savedTask;
+
+      // A worker can already have claimed the task while we checked the queue.
+      const failure = await this.taskRepository.update(
+        { id: savedTask.id, status: 'pending' },
+        { status: 'failed', error: `Failed to queue validation task: ${getErrorMessage(error)}` }
+      );
+      if (!failure.affected) return this.getValidationTask(savedTask.id);
       throw error;
     }
 
@@ -268,14 +280,17 @@ export class ValidationTaskService {
   }
 
   async processValidationTask(taskId: number): Promise<void> {
+    // BullMQ may redeliver a stalled job in 'processing'. Never reopen a terminal task.
+    const claim = await this.taskRepository.update(
+      { id: taskId, status: In(['pending', 'processing']) },
+      { status: 'processing', progress: 10, progress_message: 'Validierung wird vorbereitet...' }
+    );
+    const task = await this.getValidationTask(taskId);
+    if (task.status === 'completed') return;
+    if (!claim.affected || task.status !== 'processing') {
+      throw new Error(`Cannot process validation task ${taskId} in state ${task.status}`);
+    }
     try {
-      const task = await this.getValidationTask(taskId);
-
-      task.status = 'processing';
-      task.progress = 10;
-      task.progress_message = 'Validierung wird vorbereitet...';
-      await this.taskRepository.save(task);
-
       const onProgress = async (progress: number, message?: string) => {
         // Update progress in database if it changed significantly (at least 5%)
         // or if it's nearing completion.
@@ -310,14 +325,14 @@ export class ValidationTaskService {
       this.logger.log(`Completed validation task with ID ${taskId}`);
     } catch (error) {
       try {
-        const task = await this.getValidationTask(taskId);
-        task.error = getErrorMessage(error);
-        task.status = 'failed';
-        task.progress = 100;
-        task.progress_message = ValidationTaskService.isDeletionTask(task.validation_type) ?
-          'Löschung fehlgeschlagen.' :
-          'Validierung fehlgeschlagen.';
-        await this.taskRepository.save(task);
+        await this.taskRepository.update({ id: taskId, status: 'processing' }, {
+          error: getErrorMessage(error),
+          status: 'failed',
+          progress: 100,
+          progress_message: ValidationTaskService.isDeletionTask(task.validation_type) ?
+            'Löschung fehlgeschlagen.' :
+            'Validierung fehlgeschlagen.'
+        });
       } catch (innerError) {
         this.logger.error(`Failed to update task ${taskId} with error: ${getErrorMessage(innerError)}`, getErrorStack(innerError));
       }

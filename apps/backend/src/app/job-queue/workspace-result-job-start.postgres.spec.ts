@@ -23,6 +23,9 @@ import { ResultUploadStagingService, RESULT_UPLOAD_ROOT } from '../admin/workspa
 import { UploadResultsService } from '../database/services/test-results';
 import { CacheService } from '../cache/cache.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
+import { Job } from '../database/entities/job.entity';
+import Workspace from '../database/entities/workspace.entity';
+import { ValidationTaskService } from '../database/services/validation/validation-task.service';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
 import { createExternalCodingImportFile, externalImportJobId, removeExternalCodingImportFile } from './external-coding-import-file.util';
 import { JobQueueService } from './job-queue.service';
@@ -48,6 +51,7 @@ integration('Workspace result job starts with two API instances', () => {
         username: process.env.POSTGRES_USER,
         password: process.env.POSTGRES_PASSWORD,
         database: process.env.POSTGRES_DB,
+        entities: [Workspace, Job, ValidationTask],
         extra: { max: 1, connectionTimeoutMillis: 5000 }
       }).initialize();
       sources.push(database);
@@ -64,7 +68,7 @@ integration('Workspace result job starts with two API instances', () => {
         providers: [
           ...jobQueueClientProviders,
           { provide: getDataSourceToken(), useValue: database },
-          { provide: getRepositoryToken(ValidationTask), useValue: {} }
+          { provide: getRepositoryToken(ValidationTask), useValue: database.getRepository(ValidationTask) }
         ]
       }).compile();
       apps.push(app);
@@ -73,7 +77,7 @@ integration('Workspace result job starts with two API instances', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks();
-    for (const name of ['test-results-upload', 'test-person-coding', 'external-coding-import', 'reset-coding-version']) {
+    for (const name of ['test-results-upload', 'test-person-coding', 'external-coding-import', 'reset-coding-version', 'validation-task']) {
       await apps[0].get<Queue>(getQueueToken(name)).obliterate({ force: true });
     }
   });
@@ -81,6 +85,36 @@ integration('Workspace result job starts with two API instances', () => {
   afterAll(async () => {
     await Promise.all(apps.map(app => app.close()));
     await Promise.all(sources.map(source => source.destroy()));
+  });
+
+  it('recovers a queued deletion when the admission commit fails and executes it only once', async () => {
+    const database = sources[0];
+    const [workspace] = await database.query('INSERT INTO workspace (name) VALUES ($1) RETURNING id', [randomUUID()]);
+    const remove = jest.fn().mockResolvedValue({ deletedTargetCount: 1 });
+    const tasks = new ValidationTaskService(
+      database.getRepository(ValidationTask), {} as never, { deleteTestResultsByRequest: remove } as never, apps[0].get(JobQueueService)
+    );
+    try {
+      const transaction = database.transaction.bind(database);
+      jest.spyOn(database, 'transaction').mockImplementationOnce((async (run: Parameters<typeof database.transaction>[1]) => (
+        transaction(async manager => {
+          jest.spyOn(manager.queryRunner!, 'commitTransaction').mockRejectedValueOnce(new Error('commit failed after enqueue'));
+          return run(manager);
+        })
+      )) as typeof database.transaction);
+      const task = await tasks.createValidationTask(
+        workspace.id, 'deleteTestResults', undefined, undefined, { scope: 'persons', personIds: [1], userId: 1 }
+      );
+      const queue = apps[1].get<Queue>(getQueueToken('validation-task'));
+      expect((await queue.getWaiting()).map(job => job.data.taskId)).toEqual([task.id]);
+      expect((await tasks.getValidationTask(task.id)).status).toBe('pending');
+      await tasks.processValidationTask(task.id);
+      await tasks.processValidationTask(task.id);
+      expect(remove).toHaveBeenCalledTimes(1);
+      expect((await tasks.getValidationTask(task.id)).status).toBe('completed');
+    } finally {
+      await database.query('DELETE FROM workspace WHERE id = $1', [workspace.id]);
+    }
   });
 
   it('returns one receipt across two API instances while the first file read is delayed', async () => {

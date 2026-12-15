@@ -19,6 +19,7 @@ describe('ValidationTaskService', () => {
   let jobQueueService: {
     assertNoDependencyConflicts: jest.Mock;
     addValidationTaskJob: jest.Mock;
+    getValidationTaskJob: jest.Mock;
     getValidationTaskRecovery: jest.Mock;
   };
   let workspaceTestResultsService: {
@@ -43,6 +44,7 @@ describe('ValidationTaskService', () => {
     jobQueueService = {
       assertNoDependencyConflicts: jest.fn(),
       addValidationTaskJob: jest.fn(),
+      getValidationTaskJob: jest.fn().mockResolvedValue(null),
       getValidationTaskRecovery: jest.fn().mockResolvedValue(new Map())
     };
     workspaceTestResultsService = {
@@ -81,6 +83,56 @@ describe('ValidationTaskService', () => {
     expect(jobQueueService.assertNoDependencyConflicts).toHaveBeenCalledWith('validation-task', 7);
     expect(taskRepository.save).not.toHaveBeenCalled();
     expect(jobQueueService.addValidationTaskJob).not.toHaveBeenCalled();
+  });
+
+  function prepareFailedSubmission() {
+    const task = {
+      id: 8, workspace_id: 7, validation_type: 'deleteTestResults', status: 'pending'
+    };
+    taskRepository.create?.mockReturnValue(task);
+    taskRepository.save?.mockResolvedValue(task);
+    jobQueueService.addValidationTaskJob.mockRejectedValue(new Error('enqueue failed'));
+    return task;
+  }
+
+  it('rejects a mismatched receipt and prevents the worker from executing a rejected deletion', async () => {
+    const task = prepareFailedSubmission();
+    jobQueueService.getValidationTaskJob.mockResolvedValue({ data: { taskId: 9 } });
+    taskRepository.update?.mockResolvedValueOnce({ affected: 1 }).mockResolvedValueOnce({ affected: 0 });
+    await expect(service.createValidationTask(7, 'deleteTestResults')).rejects.toThrow('enqueue failed');
+    expect(jobQueueService.getValidationTaskJob).toHaveBeenCalledWith('validation-task-8');
+    expect(taskRepository.update).toHaveBeenCalledWith(
+      { id: 8, status: 'pending' }, expect.objectContaining({ status: 'failed' })
+    );
+    taskRepository.findOne?.mockResolvedValue({ ...task, status: 'failed', result: '{"scope":"persons"}' });
+    await expect(service.processValidationTask(8)).rejects.toThrow('in state failed');
+    expect(workspaceTestResultsService.deleteTestResultsByRequest).not.toHaveBeenCalled();
+    expect(taskRepository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves a worker claim when the acknowledgement and receipt lookup both fail', async () => {
+    const task = prepareFailedSubmission();
+    jobQueueService.getValidationTaskJob.mockRejectedValue(new Error('Redis unavailable'));
+    taskRepository.update?.mockResolvedValue({ affected: 0 });
+    taskRepository.findOne?.mockResolvedValue({ ...task, status: 'processing', progress: 50 });
+    await expect(service.createValidationTask(7, 'deleteTestResults')).resolves.toMatchObject({
+      id: 8, status: 'processing', progress: 50
+    });
+    expect(taskRepository.save).toHaveBeenCalledTimes(1);
+  });
+
+  it('only marks a processing task failed when deletion throws', async () => {
+    taskRepository.update?.mockResolvedValue({ affected: 1 });
+    taskRepository.findOne?.mockResolvedValue({
+      id: 8, workspace_id: 7, validation_type: 'deleteTestResults', status: 'processing', result: '{"scope":"persons","userId":1}'
+    });
+    workspaceTestResultsService.deleteTestResultsByRequest.mockRejectedValue(new Error('deletion interrupted'));
+    await service.processValidationTask(8);
+    expect(taskRepository.update).toHaveBeenLastCalledWith(
+      { id: 8, status: 'processing' },
+      expect.objectContaining({ status: 'failed', error: 'deletion interrupted', progress: 100 })
+    );
+    expect(taskRepository.save).not.toHaveBeenCalled();
   });
 
   it('returns a waiting state for an interrupted validation without persisting stale progress', async () => {
@@ -185,7 +237,7 @@ describe('ValidationTaskService', () => {
       id: 3,
       workspace_id: 7,
       validation_type: 'deleteTestLogs',
-      status: 'pending',
+      status: 'processing',
       result: JSON.stringify({
         scope: 'filteredPersons',
         userId: 'user-1'
@@ -214,6 +266,7 @@ describe('ValidationTaskService', () => {
       deletedTargetCount: 6
     });
 
+    taskRepository.update?.mockResolvedValue({ affected: 1 });
     await service.processValidationTask(3);
 
     expect(
@@ -233,7 +286,7 @@ describe('ValidationTaskService', () => {
       id: 4,
       workspace_id: 7,
       validation_type: 'deleteResponses',
-      status: 'pending',
+      status: 'processing',
       result: JSON.stringify({
         responseIds: '1, 2, invalid, 3', userId: 7
       })
@@ -245,6 +298,7 @@ describe('ValidationTaskService', () => {
     );
     workspaceFilesService.deleteInvalidResponses.mockResolvedValue(3);
 
+    taskRepository.update?.mockResolvedValue({ affected: 1 });
     await service.processValidationTask(4);
 
     expect(workspaceFilesService.deleteInvalidResponses).toHaveBeenCalledWith(
