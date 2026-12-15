@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import type { CreateCoderTrainingRequest } from '../../../../../../api-dto/request-contracts';
 import type {
   ExportJobStatusResponseDto
 } from '../../../../../../api-dto/coding/export-request.dto';
@@ -121,12 +122,6 @@ interface DistributedCodingCoderSelection {
   capacityPercent?: number;
 }
 
-interface CoderTrainingDisplayOptions {
-  showScore?: boolean;
-  allowComments?: boolean;
-  suppressGeneralInstructions?: boolean;
-}
-
 @Injectable({
   providedIn: 'root'
 })
@@ -243,23 +238,8 @@ export class CodingFacadeService {
     return this.codingJobBackendService.getCodingIncompleteVariables(workspaceId, unitName);
   }
 
-  createCoderTrainingJobs(workspaceId: number, selectedCoders: { id: number; name: string }[], variableConfigs: { variableId: string; unitId: string; sampleCount: number }[], trainingLabel: string, missingsProfileId?: number, displayOptions?: CoderTrainingDisplayOptions): Observable<CreateCoderTrainingJobsResponse> {
-    return this.codingTrainingBackendService.createCoderTrainingJobs(
-      workspaceId,
-      selectedCoders,
-      variableConfigs,
-      trainingLabel,
-      missingsProfileId,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      displayOptions?.showScore,
-      displayOptions?.allowComments,
-      displayOptions?.suppressGeneralInstructions
-    );
+  createCoderTrainingJobs(workspaceId: number, request: CreateCoderTrainingRequest): Observable<CreateCoderTrainingJobsResponse> {
+    return this.codingTrainingBackendService.createCoderTrainingJobs(workspaceId, request);
   }
 
   getCoderTrainings(workspaceId: number): Observable<CoderTraining[]> {

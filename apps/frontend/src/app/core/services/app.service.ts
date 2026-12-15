@@ -1,22 +1,27 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   BehaviorSubject,
+  defer,
   Observable,
   Subject,
   catchError,
   map,
   of,
   retry,
+  shareReplay,
   throwError,
   timer
 } from 'rxjs';
-import { KeycloakProfile, KeycloakTokenParsed } from 'keycloak-js';
+import { DecodedToken } from './auth.models';
 import { AppLogoDto } from '../../../../../../api-dto/app-logo-dto';
 import { AuthDataDto } from '../../../../../../api-dto/auth-data-dto';
+import { AuthErrorCode } from '../../../../../../api-dto/auth-error-dto';
+import { CreateUserDto } from '../../../../../../api-dto/user/create-user-dto';
 import {
   AppHttpError,
-  BACKEND_CONNECTIVITY_ERROR_MESSAGE,
+  BACKEND_CONNECTIVITY_ERROR_MESSAGE_KEY,
   isBackendConnectivityStatus
 } from '../interceptors/app-http-error.class';
 import { LogoService } from './logo.service';
@@ -24,6 +29,7 @@ import { SERVER_URL } from '../../injection-tokens';
 import { suppressGlobalHttpErrorContext } from '../interceptors/http-error-context';
 import { WorkspaceTokenScope } from './auth-session.config';
 import { SessionRecoveryService } from './session-recovery.service';
+import { AuthSessionState, DEFAULT_AUTH_DATA } from './auth-session-state.service';
 
 export interface WorkspaceTokenPolicy {
   scopes: Record<WorkspaceTokenScope, {
@@ -36,7 +42,14 @@ export type AuthBootstrapStatus =
   | 'backend-login-running'
   | 'ready'
   | 'session-expired'
+  | 'refresh-unavailable'
   | 'auth-data-failed';
+
+export type AuthDataRefreshOutcome =
+  'updated'
+  | 'superseded'
+  | 'failed'
+  | 'invalidated';
 
 const AUTH_BOOTSTRAP_RETRY_DELAYS_MS = [500, 1000, 2000];
 const RETRYABLE_AUTH_BOOTSTRAP_ERROR_STATUSES = new Set([0, 408, 429, 500, 502, 503, 504]);
@@ -49,42 +62,131 @@ export class AppService {
   private http = inject(HttpClient);
   private logoService = inject(LogoService);
   private sessionRecoveryService = inject(SessionRecoveryService);
+  private readonly session = inject(AuthSessionState);
 
-  static defaultAuthData = <AuthDataDto>{
-    userId: 0,
-    userName: '',
-    email: '',
-    firstName: '',
-    lastName: '',
-    workspaces: []
-  };
+  static defaultAuthData = DEFAULT_AUTH_DATA;
 
-  keycloakIdentity?: string;
-  userProfile: KeycloakProfile = {};
-  isLoggedInKeycloak = false;
-  errorMessagesDisabled = false;
-  dataLoading: boolean | number = false;
-  appLogo: AppLogoDto = standardLogo;
+  user?: CreateUserDto;
+  get userProfile(): Partial<CreateUserDto> {
+    return this.session.userProfile();
+  }
+
+  set userProfile(value: Partial<CreateUserDto>) {
+    this.session.setProfile(value);
+  }
+
+  get isLoggedIn(): boolean {
+    return this.session.isLoggedIn();
+  }
+
+  set isLoggedIn(value: boolean) {
+    this.session.setLoggedIn(value);
+  }
+
+  private readonly errorMessagesDisabledState = signal<boolean>(false);
+
+  get errorMessagesDisabled(): boolean {
+    return this.errorMessagesDisabledState();
+  }
+
+  set errorMessagesDisabled(value: boolean) {
+    this.errorMessagesDisabledState.set(value);
+  }
+
+  private readonly dataLoadingState = signal<boolean | number>(false);
+
+  get dataLoading(): boolean | number {
+    return this.dataLoadingState();
+  }
+
+  set dataLoading(value: boolean | number) {
+    this.dataLoadingState.set(value);
+  }
+
+  private readonly appLogoState = signal<AppLogoDto>(standardLogo);
+
+  get appLogo(): AppLogoDto {
+    return this.appLogoState();
+  }
+
+  set appLogo(value: AppLogoDto) {
+    this.appLogoState.set(value);
+  }
+
   postMessage$ = new Subject<MessageEvent>();
-  loggedUser: KeycloakTokenParsed | undefined;
-  errorMessages: AppHttpError[] = [];
-  errorMessageCounter = 0;
-  backendUnavailable = false;
-  needsReAuthentication = false;
-  sessionExpiryWarning = false;
+  get loggedUser(): DecodedToken | undefined {
+    return this.session.loggedUser();
+  }
+
+  set loggedUser(value: DecodedToken | undefined) {
+    this.session.setClaims(value);
+  }
+
+  private readonly errorMessagesState = signal<AppHttpError[]>([]);
+
+  get errorMessages(): AppHttpError[] {
+    return this.errorMessagesState();
+  }
+
+  set errorMessages(value: AppHttpError[]) {
+    this.errorMessagesState.set(value);
+  }
+
+  private readonly errorMessageCounterState = signal<number>(0);
+
+  get errorMessageCounter(): number {
+    return this.errorMessageCounterState();
+  }
+
+  set errorMessageCounter(value: number) {
+    this.errorMessageCounterState.set(value);
+  }
+
+  private readonly backendUnavailableState = signal<boolean>(false);
+
+  get backendUnavailable(): boolean {
+    return this.backendUnavailableState();
+  }
+
+  set backendUnavailable(value: boolean) {
+    this.backendUnavailableState.set(value);
+  }
+
+  private readonly reAuthenticationRequired = signal(false);
+
+  get needsReAuthentication(): boolean {
+    return this.reAuthenticationRequired();
+  }
+
+  set needsReAuthentication(value: boolean) {
+    this.reAuthenticationRequired.set(value);
+  }
+
+  private readonly sessionExpiryWarningVisible = signal(false);
+
+  get sessionExpiryWarning(): boolean {
+    return this.sessionExpiryWarningVisible();
+  }
+
+  set sessionExpiryWarning(value: boolean) {
+    this.sessionExpiryWarningVisible.set(value);
+  }
+
   reAuthenticationReturnUrl?: string;
-  private selectedWorkspaceIdValue = 0;
+  private readonly selectedWorkspaceIdValue = signal(0);
+  // A changes-only event stream; selectedWorkspaceIdValue owns the state.
   private readonly selectedWorkspaceIdSubject = new Subject<number>();
   readonly selectedWorkspaceId$ = this.selectedWorkspaceIdSubject.asObservable();
   private explicitLogoutInProgress = false;
-  private authBootstrapStatusSubject = new BehaviorSubject<AuthBootstrapStatus>('checking');
-
-  constructor() {
-    this.loadLogoSettings();
-  }
+  // Guards consume synchronous auth notifications; signals are readonly views of that state.
+  private readonly authBootstrapStatusSubject = new BehaviorSubject<AuthBootstrapStatus>('checking');
+  private readonly authBootstrapStatusState = toSignal(this.authBootstrapStatusSubject, { requireSync: true });
+  private authDataSessionGeneration = 0;
+  private authDataRefreshRequestId = 0;
+  private latestAppliedAuthDataRefreshRequestId = 0;
 
   get selectedWorkspaceId(): number {
-    return this.selectedWorkspaceIdValue;
+    return this.selectedWorkspaceIdValue();
   }
 
   set selectedWorkspaceId(workspaceId: number | null | undefined) {
@@ -92,34 +194,34 @@ export class AppService {
     const nextWorkspaceId = Number.isFinite(numericWorkspaceId) ?
       numericWorkspaceId :
       0;
-    if (nextWorkspaceId === this.selectedWorkspaceIdValue) {
+    if (nextWorkspaceId === this.selectedWorkspaceIdValue()) {
       return;
     }
 
-    this.selectedWorkspaceIdValue = nextWorkspaceId;
+    this.selectedWorkspaceIdValue.set(nextWorkspaceId);
     this.selectedWorkspaceIdSubject.next(nextWorkspaceId);
   }
 
   createOwnToken(
-    workspace_id: number,
+    workspaceId: number,
     duration: number,
     scopes: WorkspaceTokenScope[]
   ): Observable<string> {
     return this.http.get<string>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/token/${duration}`,
+      `${this.serverUrl}admin/workspace/${workspaceId}/token/${duration}`,
       { params: this.createTokenScopeParams(scopes) }
     );
   }
 
   createTokenForIdentity(
-    workspace_id: number,
+    workspaceId: number,
     identity: string,
     duration: number,
     scopes: WorkspaceTokenScope[]
   ): Observable<string> {
     const encodedIdentity = encodeURIComponent(identity);
     return this.http.get<string>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/${encodedIdentity}/token/${duration}`,
+      `${this.serverUrl}admin/workspace/${workspaceId}/${encodedIdentity}/token/${duration}`,
       { params: this.createTokenScopeParams(scopes) }
     );
   }
@@ -131,8 +233,8 @@ export class AppService {
   }
 
   loadAuthenticatedUser(identity: string): Observable<boolean> {
+    this.invalidatePendingAuthDataRefreshes();
     this.setAuthBootstrapStatus('backend-login-running');
-    this.keycloakIdentity = identity;
     this.sessionRecoveryService.setOwnerId(identity);
 
     return this.getAuthDataWithRetry(identity)
@@ -141,68 +243,97 @@ export class AppService {
           this.updateAuthData(authData);
           return true;
         }),
-        catchError(() => of(false)),
+        catchError(error => {
+          this.markAuthDataFailed(error?.status, error?.error?.code);
+          return of(false);
+        }),
         map(success => {
           if (success) {
             this.completeBackendLogin();
-          } else {
-            this.markAuthDataFailed();
           }
           return success;
         })
       );
   }
 
-  getAuthData(id: string): Observable<AuthDataDto> {
+  getAuthData(identity: string): Observable<AuthDataDto> {
     return this.http.get<AuthDataDto>(
-      this.createAuthDataUrl(id)
+      `${this.serverUrl}auth-data?identity=${encodeURIComponent(identity)}`
     );
   }
 
   retryAuthDataLoad(): Observable<boolean> {
-    const identity = this.loggedUser?.sub || this.keycloakIdentity || '';
-    if (!identity) {
+    this.invalidatePendingAuthDataRefreshes();
+    const identity = this.loggedUser?.sub || '';
+    if (!identity || !this.hasStoredAuthToken()) {
       this.markAuthDataFailed();
       return of(false);
     }
+
+    const sessionGeneration = this.authDataSessionGeneration;
+    const isCurrentSession = () => sessionGeneration === this.authDataSessionGeneration &&
+      identity === this.loggedUser?.sub;
 
     this.setAuthBootstrapStatus('backend-login-running');
     this.sessionRecoveryService.setOwnerId(identity);
     return this.getAuthDataWithRetry(identity)
       .pipe(
         map(authData => {
+          if (!isCurrentSession()) return false;
           this.updateAuthData(authData);
           this.completeBackendLogin();
           return true;
         }),
-        catchError(() => {
-          this.markAuthDataFailed();
+        catchError(error => {
+          if (isCurrentSession()) this.markAuthDataFailed(error?.status, error?.error?.code);
           return of(false);
-        })
+        }),
+        // Global authentication must finish even if the retrying view is destroyed.
+        shareReplay({ bufferSize: 1, refCount: false })
       );
   }
 
-  refreshAuthData(): void {
-    if (this.authBootstrapStatus !== 'ready') {
-      return;
-    }
+  refreshAuthData(): Observable<AuthDataRefreshOutcome> {
+    return defer(() => {
+      if (this.authBootstrapStatus !== 'ready') {
+        return of<AuthDataRefreshOutcome>('invalidated');
+      }
 
-    if (this.loggedUser?.sub) {
-      this.getAuthDataWithRetry(this.loggedUser.sub).subscribe({
-        next: authData => {
-          this.updateAuthData(authData);
-        },
-        error: () => {
-          this.markAuthDataFailed();
-        }
-      });
-    }
+      const identity = this.loggedUser?.sub;
+      if (!identity) {
+        return of<AuthDataRefreshOutcome>('invalidated');
+      }
+
+      this.authDataRefreshRequestId += 1;
+      const requestId = this.authDataRefreshRequestId;
+      const sessionGeneration = this.authDataSessionGeneration;
+      return this.getAuthDataWithRetry(identity)
+        .pipe(
+          map((authData): AuthDataRefreshOutcome => {
+            const currentIdentity = this.loggedUser?.sub;
+            if (sessionGeneration !== this.authDataSessionGeneration ||
+              identity !== currentIdentity) {
+              return 'invalidated';
+            }
+            if (requestId < this.latestAppliedAuthDataRefreshRequestId) {
+              return 'superseded';
+            }
+            this.latestAppliedAuthDataRefreshRequestId = requestId;
+            this.updateAuthData(authData);
+            return 'updated';
+          }),
+          catchError(() => of<AuthDataRefreshOutcome>('failed'))
+        );
+    }).pipe(
+      // Auth data is global state, so an in-flight refresh must outlive a view subscription.
+      shareReplay({ bufferSize: 1, refCount: false })
+    );
   }
 
-  private getAuthDataWithRetry(id: string): Observable<AuthDataDto> {
+  private getAuthDataWithRetry(identity: string): Observable<AuthDataDto> {
     return this.withAuthBootstrapRetry(
       this.http.get<AuthDataDto>(
-        this.createAuthDataUrl(id),
+        `${this.serverUrl}auth-data?identity=${encodeURIComponent(identity)}`,
         { context: suppressGlobalHttpErrorContext() }
       )
     );
@@ -212,7 +343,7 @@ export class AppService {
     return request$.pipe(
       retry({
         count: AUTH_BOOTSTRAP_RETRY_DELAYS_MS.length,
-        delay: (error: { status?: number }, retryCount: number) => {
+        delay: (error: { status?: number; error?: { code?: unknown } }, retryCount: number) => {
           if (!this.isRetryableAuthBootstrapError(error)) {
             return throwError(() => error);
           }
@@ -222,11 +353,11 @@ export class AppService {
     );
   }
 
-  private isRetryableAuthBootstrapError(error: { status?: number }): boolean {
-    return RETRYABLE_AUTH_BOOTSTRAP_ERROR_STATUSES.has(error.status ?? -1);
+  private isRetryableAuthBootstrapError(error: { status?: number; error?: { code?: unknown } }): boolean {
+    return error.error?.code !== 'configuration-error' && RETRYABLE_AUTH_BOOTSTRAP_ERROR_STATUSES.has(error.status ?? -1);
   }
 
-  private loadLogoSettings(): void {
+  loadLogoSettings(): void {
     this.logoService.getLogoSettings().subscribe({
       next: settings => {
         if (settings) {
@@ -239,10 +370,8 @@ export class AppService {
     });
   }
 
-  private authDataSubject = new BehaviorSubject<AuthDataDto>(AppService.defaultAuthData);
-
   get authData$() {
-    return this.authDataSubject.asObservable();
+    return this.session.authData$;
   }
 
   get authBootstrapStatus$() {
@@ -250,15 +379,15 @@ export class AppService {
   }
 
   get authData(): AuthDataDto {
-    return this.authDataSubject.value;
+    return this.session.authData();
   }
 
   get authBootstrapStatus(): AuthBootstrapStatus {
-    return this.authBootstrapStatusSubject.value;
+    return this.authBootstrapStatusState();
   }
 
   get userId(): number {
-    return this.authDataSubject.value.userId;
+    return this.session.authData().userId;
   }
 
   setAuthBootstrapStatus(status: AuthBootstrapStatus): void {
@@ -266,7 +395,7 @@ export class AppService {
   }
 
   updateAuthData(newAuthData: AuthDataDto): void {
-    this.authDataSubject.next(newAuthData);
+    this.session.updateAuthData(newAuthData);
   }
 
   processMessagePost(postData: MessageEvent): void {
@@ -286,20 +415,30 @@ export class AppService {
     const alikeError = this.errorMessages.find(existingError => this.isSameErrorGroup(existingError, error));
 
     if (alikeError) {
-      this.normalizeError(alikeError);
-      alikeError.requestCount = (alikeError.requestCount || 1) + 1;
-      this.addAffectedRequest(alikeError, error);
-      if (!alikeError.isBackendConnectivityError && !alikeError.message.includes(error.message)) {
-        alikeError.message += `; ${error.message}`;
-        alikeError.userMessage = alikeError.message;
+      const updatedError: AppHttpError = Object.assign(
+        Object.create(Object.getPrototypeOf(alikeError)),
+        alikeError,
+        {
+          affectedRequests: [...(alikeError.affectedRequests || [])],
+          userMessageParts: [...(alikeError.userMessageParts || [])]
+        }
+      );
+      this.normalizeError(updatedError);
+      updatedError.requestCount = (updatedError.requestCount || 1) + 1;
+      this.addAffectedRequest(updatedError, error);
+      if (!updatedError.isBackendConnectivityError && !updatedError.message.includes(error.message)) {
+        updatedError.message += `; ${error.message}`;
+        updatedError.userMessage = updatedError.message;
+        updatedError.userMessageParts.push(...error.userMessageParts);
       }
+      this.errorMessages = this.errorMessages.map(current => (current === alikeError ? updatedError : current));
       return;
     }
 
     this.errorMessageCounter += 1;
     error.id = this.errorMessageCounter;
     this.addAffectedRequest(error, error);
-    this.errorMessages.push(error);
+    this.errorMessages = [...this.errorMessages, error];
   }
 
   setBackendUnavailable(unavailable: boolean): void {
@@ -318,7 +457,7 @@ export class AppService {
   }
 
   hasStoredAuthToken(): boolean {
-    return !!(this.loggedUser?.sub || this.keycloakIdentity || this.isLoggedInKeycloak);
+    return !!localStorage.getItem('auth_token');
   }
 
   isBackendLoginRunning(): boolean {
@@ -330,6 +469,10 @@ export class AppService {
   }
 
   completeBackendLogin(): void {
+    this.authDataFailureStatusState.set(null);
+    this.authDataFailureCodeState.set(null);
+    this.clearLoginFailure();
+    this.authProviderFailureState.set(null);
     this.clearAuthenticationErrorMessages();
     this.setSessionExpiryWarning(false);
     this.setNeedsReAuthentication(false);
@@ -337,8 +480,59 @@ export class AppService {
     this.sessionRecoveryService.notifyRestoredAuthentication();
   }
 
-  markAuthDataFailed(): void {
+  private readonly authDataFailureStatusState = signal<number | null>(null);
+  private readonly authDataFailureCodeState = signal<AuthErrorCode | null>(null);
+  private readonly loginFailureState = signal<{ code: AuthErrorCode; requestId: string } | null>(null);
+  private readonly authProviderFailureState = signal<{ code: Exclude<AuthErrorCode, 'session-invalid'>; requestId: string } | null>(null);
+
+  get authProviderFailure(): { code: Exclude<AuthErrorCode, 'session-invalid'>; requestId: string } | null {
+    return this.authProviderFailureState();
+  }
+
+  recordAuthProviderFailure(code: unknown, requestId?: unknown): void {
+    if (code !== 'provider-unavailable' && code !== 'configuration-error') return;
+    this.sessionRecoveryService.captureRegisteredDrafts();
+    this.authProviderFailureState.set({
+      code,
+      requestId: this.normalizeAuthRequestId(requestId)
+    });
+  }
+
+  get authDataFailureCode(): AuthErrorCode | null {
+    return this.authDataFailureCodeState();
+  }
+
+  get loginFailure(): { code: AuthErrorCode; requestId: string } | null {
+    return this.loginFailureState();
+  }
+
+  markLoginFailed(code: unknown, requestId?: unknown): void {
+    this.loginFailureState.set({
+      code: this.normalizeAuthErrorCode(code) || 'session-invalid',
+      requestId: this.normalizeAuthRequestId(requestId)
+    });
+  }
+
+  clearLoginFailure(): void {
+    this.loginFailureState.set(null);
+  }
+
+  get authDataFailureStatus(): number | null {
+    return this.authDataFailureStatusState();
+  }
+
+  markAuthDataFailed(status?: number, code?: unknown): void {
+    this.authDataFailureStatusState.set(status ?? null);
+    this.authDataFailureCodeState.set(this.normalizeAuthErrorCode(code));
     this.setAuthBootstrapStatus('auth-data-failed');
+  }
+
+  private normalizeAuthErrorCode(code: unknown): AuthErrorCode | null {
+    return code === 'session-invalid' || code === 'configuration-error' || code === 'provider-unavailable' ? code : null;
+  }
+
+  private normalizeAuthRequestId(value: unknown): string {
+    return typeof value === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(value) ? value : '';
   }
 
   normalizeInternalRoute(returnUrl?: string): string | undefined {
@@ -353,10 +547,10 @@ export class AppService {
     return returnUrl;
   }
 
-  createLoginRedirectUri(returnUrl?: string): string | undefined {
+  createLoginRedirectUri(returnUrl?: string): string {
     const normalizedReturnUrl = this.normalizeInternalRoute(returnUrl);
     if (!normalizedReturnUrl) {
-      return undefined;
+      return `${window.location.origin}${window.location.pathname}${window.location.search}`;
     }
 
     return `${window.location.origin}${window.location.pathname}${window.location.search}#${normalizedReturnUrl}`;
@@ -377,12 +571,16 @@ export class AppService {
     clearReturnUrl?: boolean;
     clearRecoveryDrafts?: boolean;
   } = {}): void {
+    this.authDataFailureStatusState.set(null);
+    this.authDataFailureCodeState.set(null);
+    this.clearLoginFailure();
+    this.authProviderFailureState.set(null);
+    this.invalidatePendingAuthDataRefreshes();
+    localStorage.removeItem('auth_token');
     localStorage.removeItem('id_token');
-    this.keycloakIdentity = undefined;
-    this.userProfile = {};
-    this.isLoggedInKeycloak = false;
-    this.loggedUser = undefined;
-    this.updateAuthData(AppService.defaultAuthData);
+    localStorage.removeItem('refresh_token');
+    this.user = undefined;
+    this.session.clear();
     if (options.clearRecoveryDrafts ?? true) {
       this.sessionRecoveryService.clearAllDrafts();
       this.sessionRecoveryService.setOwnerId(undefined);
@@ -404,7 +602,7 @@ export class AppService {
 
   requireReAuthentication(returnUrl?: string): void {
     const normalizedReturnUrl = this.normalizeInternalRoute(returnUrl) || this.reAuthenticationReturnUrl;
-    const recoveryOwnerId = this.loggedUser?.sub || this.keycloakIdentity;
+    const recoveryOwnerId = this.loggedUser?.sub;
     if (recoveryOwnerId) {
       this.sessionRecoveryService.setOwnerId(recoveryOwnerId);
     }
@@ -424,12 +622,16 @@ export class AppService {
     error.requestCount = error.requestCount || 1;
     error.affectedRequests = error.affectedRequests || [];
     error.userMessage = error.userMessage || error.message;
+    if (!error.userMessageParts?.length) {
+      error.userMessageParts = [{ text: error.userMessage || '' }];
+    }
     error.technicalMessage = error.technicalMessage || '';
     error.isBackendConnectivityError = isBackendConnectivityStatus(error.status);
 
     if (error.isBackendConnectivityError) {
-      error.message = BACKEND_CONNECTIVITY_ERROR_MESSAGE;
-      error.userMessage = BACKEND_CONNECTIVITY_ERROR_MESSAGE;
+      error.message = BACKEND_CONNECTIVITY_ERROR_MESSAGE_KEY;
+      error.userMessage = BACKEND_CONNECTIVITY_ERROR_MESSAGE_KEY;
+      error.userMessageParts = [{ key: BACKEND_CONNECTIVITY_ERROR_MESSAGE_KEY }];
     }
   }
 
@@ -468,6 +670,10 @@ export class AppService {
 
   private createAuthDataUrl(identity: string): string {
     return `${this.serverUrl}auth-data?identity=${encodeURIComponent(identity)}`;
+  }
+
+  private invalidatePendingAuthDataRefreshes(): void {
+    this.authDataSessionGeneration += 1;
   }
 
   private createTokenScopeParams(scopes: WorkspaceTokenScope[]): HttpParams {

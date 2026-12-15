@@ -44,6 +44,36 @@ describe('PersonService', () => {
       expect(parse('KEY=VALUE')).toEqual({ key: 'KEY', value: 'VALUE' });
     });
 
+    it('should split before JSON colons and preserve structured payloads', () => {
+      const value = JSON.stringify({
+        synthetic: true,
+        answer: '',
+        url: 'https://example.org/?a=b',
+        path: 'C:\\temp\\file',
+        quoted: 'say "yes"',
+        values: ['', 'A', 'C']
+      });
+      expect(parse(`RESPONSE = ${value}`)).toEqual({ key: 'RESPONSE', value });
+      expect(parse(`RESPONSE : ${value}`)).toEqual({ key: 'RESPONSE', value });
+    });
+
+    it('should retain separators inside values and quoted keys', () => {
+      expect(parse('URL=https://example.org/?a=b')).toEqual({
+        key: 'URL', value: 'https://example.org/?a=b'
+      });
+      expect(parse('"KEY:PART" = a=b:c')).toEqual({
+        key: 'KEY:PART', value: 'a=b:c'
+      });
+    });
+
+    it('should decode JSON and CSV wrappers once without changing inner JSON', () => {
+      const value = JSON.stringify({ empty: '', path: 'a\\b', quote: '"' });
+      const log = `EVENT = ${value}`;
+      expect(parse(JSON.stringify(log))).toEqual({ key: 'EVENT', value });
+      expect(parse(`"${log.replace(/"/g, '""')}"`)).toEqual({ key: 'EVENT', value });
+      expect(parse(`EVENT : ${JSON.stringify(value)}`)).toEqual({ key: 'EVENT', value });
+    });
+
     it('should handle quoted keys', () => {
       expect(parse('"CONNECTION" : LOST')).toEqual({
         key: 'CONNECTION',
@@ -804,14 +834,18 @@ describe('PersonService', () => {
         }
       ];
 
-      await service.processPersonBooklets(personList, 1, 'skip', 'person', []);
+      const audit = {
+        workspaceId: 1, actorUserId: 7, source: 'upload' as const, jobId: 'upload-1'
+      };
+      await service.processPersonBooklets(personList, 1, 'skip', 'person', [], audit);
 
       expect(mockPersistenceService.processPersonBooklets).toHaveBeenCalledWith(
         personList,
         1,
         'skip',
         'person',
-        []
+        [],
+        audit
       );
     });
 
@@ -833,7 +867,8 @@ describe('PersonService', () => {
         1,
         'skip',
         'person',
-        []
+        [],
+        undefined
       );
     });
   });
@@ -889,10 +924,7 @@ describe('PersonService', () => {
       const map = new Map([['group1', true]]);
       mockQueryService.getGroupsWithBookletLogs.mockResolvedValue(map);
       const result = await service.getGroupsWithBookletLogs(1);
-      expect(mockQueryService.getGroupsWithBookletLogs).toHaveBeenCalledWith(
-        1,
-        undefined
-      );
+      expect(mockQueryService.getGroupsWithBookletLogs).toHaveBeenCalledWith(1, undefined);
       expect(result).toEqual(map);
     });
 
@@ -968,19 +1000,24 @@ describe('PersonService', () => {
         totalLogsSkipped: 0
       };
       mockPersistenceService.processPersonLogs.mockResolvedValue(expected);
+      const audit = {
+        workspaceId: 1, actorUserId: 7, source: 'testcenter' as const, correlationId: 'import-1'
+      };
 
       const result = await service.processPersonLogs(
         persons,
         unitLogs,
         bookletLogs,
-        true
+        true,
+        audit
       );
 
       expect(mockPersistenceService.processPersonLogs).toHaveBeenCalledWith(
         persons,
         unitLogs,
         bookletLogs,
-        true
+        true,
+        audit
       );
       expect(result).toEqual(expected);
     });

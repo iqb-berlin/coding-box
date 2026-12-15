@@ -1,20 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
+import { getErrorMessage } from '../../../utils/error.util';
 import FileUpload from '../../entities/file_upload.entity';
 import { resolveVariablePageMap } from '../../../utils/voud/resolveVariablePageMap';
 import { LRUCache } from '../shared';
-
-interface VocsVariableCoding {
-  id?: unknown;
-  alias?: unknown;
-  page?: unknown;
-  sourceType?: unknown;
-}
-
-interface VocsScheme {
-  variableCodings?: VocsVariableCoding[];
-}
+import { codingSchemePageOverrides, parseCodingSchemeVariables } from '../../../utils/voud/coding-scheme-metadata.util';
 
 /**
  * Service responsible for loading, parsing, and caching VOUD and VOCS files.
@@ -73,11 +64,26 @@ export class CodingFileCacheService {
     return request;
   }
 
+  // Cursor metadata must use its transaction's connection, even on a cache miss.
+  createSnapshotPageResolver(workspaceId: number, manager: EntityManager): (unitName: string, variableId: string) => Promise<string> {
+    const pagesByUnit = new LRUCache<Map<string, string>>(1024);
+    const repository = manager.getRepository(FileUpload);
+    return async (unitName: string, variableId: string): Promise<string> => {
+      let pages = pagesByUnit.get(unitName);
+      if (!pages) {
+        pages = await this.loadVoudDataUncached(unitName, workspaceId, repository);
+        pagesByUnit.set(unitName, pages);
+      }
+      return pages.get(variableId) || '0';
+    };
+  }
+
   private async loadVoudDataUncached(
     unitName: string,
-    workspaceId: number
+    workspaceId: number,
+    repository: Repository<FileUpload> = this.fileUploadRepository
   ): Promise<Map<string, string>> {
-    const voudFile = await this.fileUploadRepository.findOne({
+    const voudFile = await repository.findOne({
       where: {
         workspace_id: workspaceId,
         file_type: 'Resource',
@@ -92,14 +98,15 @@ export class CodingFileCacheService {
         variablePageMap = resolveVariablePageMap(voudFile.data as string);
       } catch (error) {
         this.logger.debug(
-          `Error parsing VOUD file for unit ${unitName}: ${error.message}`
+          `Error parsing VOUD file for unit ${unitName}: ${getErrorMessage(error)}`
         );
       }
     }
 
     const vocsPageOverrides = await this.loadVocsPageOverrides(
       unitName,
-      workspaceId
+      workspaceId,
+      repository
     );
     vocsPageOverrides.forEach((page, variableId) => {
       variablePageMap.set(variableId, page);
@@ -110,12 +117,10 @@ export class CodingFileCacheService {
 
   private async loadVocsPageOverrides(
     unitName: string,
-    workspaceId: number
+    workspaceId: number,
+    repository: Repository<FileUpload>
   ): Promise<Map<string, string>> {
-    const idPageOverrides = new Map<string, string>();
-    const aliasPageOverrides = new Map<string, string>();
-
-    const vocsFile = await this.fileUploadRepository.findOne({
+    const vocsFile = await repository.findOne({
       where: {
         workspace_id: workspaceId,
         file_type: 'Resource',
@@ -128,67 +133,14 @@ export class CodingFileCacheService {
     }
 
     try {
-      const scheme = this.parseVocsScheme(vocsFile.data);
-      const vars = Array.isArray(scheme?.variableCodings) ?
-        scheme.variableCodings :
-        [];
-
-      for (const variableCoding of vars) {
-        const normalizedPage = this.toVeronaPageIndex(variableCoding?.page);
-        if (normalizedPage === null) {
-          continue;
-        }
-
-        this.addPageOverride(idPageOverrides, variableCoding?.id, normalizedPage);
-        this.addPageOverride(
-          aliasPageOverrides,
-          variableCoding?.alias,
-          normalizedPage
-        );
-      }
+      return codingSchemePageOverrides(parseCodingSchemeVariables(vocsFile.data));
     } catch (error) {
       this.logger.debug(
-        `Error parsing VOCS page overrides for unit ${unitName}: ${error.message}`
+        `Error parsing VOCS page overrides for unit ${unitName}: ${getErrorMessage(error)}`
       );
     }
 
-    return new Map<string, string>([
-      ...idPageOverrides.entries(),
-      ...aliasPageOverrides.entries()
-    ]);
-  }
-
-  private parseVocsScheme(data: unknown): VocsScheme {
-    return (typeof data === 'string' ? JSON.parse(data) : data) as VocsScheme;
-  }
-
-  private toVeronaPageIndex(page: unknown): string | null {
-    if (page === null || page === undefined) {
-      return null;
-    }
-
-    const pageText = String(page).trim();
-    if (!pageText) {
-      return null;
-    }
-
-    const pageNumber = Number(pageText);
-    if (!Number.isInteger(pageNumber) || pageNumber < 0) {
-      return null;
-    }
-
-    return String(Math.max(0, pageNumber - 1));
-  }
-
-  private addPageOverride(
-    pageOverrides: Map<string, string>,
-    variableId: unknown,
-    page: string
-  ): void {
-    const normalizedVariableId = String(variableId || '').trim();
-    if (normalizedVariableId) {
-      pageOverrides.set(normalizedVariableId, page);
-    }
+    return new Map();
   }
 
   /**
@@ -244,10 +196,7 @@ export class CodingFileCacheService {
 
     if (vocsFile) {
       try {
-        const scheme = this.parseVocsScheme(vocsFile.data);
-        const vars = Array.isArray(scheme?.variableCodings) ?
-          scheme.variableCodings :
-          [];
+        const vars = parseCodingSchemeVariables(vocsFile.data);
 
         for (const vc of vars) {
           const variableId = String(vc?.id || '').trim();
@@ -257,7 +206,7 @@ export class CodingFileCacheService {
         }
       } catch (error) {
         this.logger.debug(
-          `Error parsing VOCS file for unit ${unitName}: ${error.message}`
+          `Error parsing VOCS file for unit ${unitName}: ${getErrorMessage(error)}`
         );
       }
     }

@@ -1,9 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { TranslateModule } from '@ngx-translate/core';
-import { of } from 'rxjs';
+import { EMPTY, of, Subject } from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
 import { TestResultService } from '../../../shared/services/test-result/test-result.service';
 import { BackendMessageTranslatorService } from '../../services/backend-message-translator.service';
@@ -37,7 +36,6 @@ describe('TestPersonCodingComponent', () => {
     await TestBed.configureTestingModule({
       imports: [
         TestPersonCodingComponent,
-        NoopAnimationsModule,
         TranslateModule.forRoot()
       ],
       providers: [
@@ -47,7 +45,7 @@ describe('TestPersonCodingComponent', () => {
         },
         {
           provide: AppService,
-          useValue: { selectedWorkspaceId: 1 }
+          useValue: { selectedWorkspaceId: 1, selectedWorkspaceId$: EMPTY }
         },
         {
           provide: TestResultService,
@@ -89,8 +87,8 @@ describe('TestPersonCodingComponent', () => {
 
       component.startJobStatusPolling('freshness-job-1');
 
-      expect(component.jobStatus).toBeNull();
-      expect(component.activeJobId).toBeNull();
+      expect(component.jobStatus()).toBeNull();
+      expect(component.activeJobId()).toBeNull();
       expect(component.lastObservedJobId).toBe('freshness-job-1');
       expect(component.getLastObservedJobStatus('freshness-job-1')).toBe('failed');
       expect(jest.getTimerCount()).toBe(0);
@@ -99,7 +97,47 @@ describe('TestPersonCodingComponent', () => {
     }
   });
 
+  it('keeps only one slow status request and cancels it when the dialog stops tracking', () => {
+    jest.useFakeTimers();
+    const pending = new Subject<JobStatus>();
+    mockTestPersonCodingService.getJobStatus!.mockReturnValue(pending);
+    try {
+      component.startJobStatusPolling('job');
+      expect(pending.observed).toBe(true);
+      jest.advanceTimersByTime(6000);
+      expect(mockTestPersonCodingService.getJobStatus).toHaveBeenCalledTimes(1);
+      component.stopJobStatusPolling();
+      expect(pending.observed).toBe(false);
+      jest.advanceTimersByTime(6000);
+      expect(mockTestPersonCodingService.getJobStatus).toHaveBeenCalledTimes(1);
+    } finally {
+      component.stopJobStatusPolling();
+      jest.useRealTimers();
+    }
+  });
+
+  it('remembers a 404 for the dialog after observing a running job', () => {
+    const jobId = 'freshness-job-1';
+    fixture.componentRef.setInput('initialJobId', jobId);
+    jest.useFakeTimers();
+    try {
+      mockTestPersonCodingService.getJobStatus!
+        .mockReturnValueOnce(of({ status: 'processing', progress: 10 }))
+        .mockReturnValueOnce(of({ error: 'Job missing', notFound: true }));
+      component.startJobStatusPolling(jobId);
+      expect(component.getLastObservedJobStatus(jobId)).toBe('processing');
+
+      jest.advanceTimersByTime(6000);
+      expect(component.getLastObservedJobStatus(jobId)).toBe('not-found');
+      expect(component.activeJobId()).toBeNull();
+      expect(mockTestPersonCodingService.getJobStatus).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('should keep freshness job polling active after a transient status error', () => {
+    fixture.componentRef.setInput('initialJobId', 'freshness-job-1');
     jest.useFakeTimers();
     try {
       const setJobRunningSpy = jest.spyOn(
@@ -111,7 +149,6 @@ describe('TestPersonCodingComponent', () => {
         progress: 100
       };
 
-      component.initialJobId = 'freshness-job-1';
       codingBackgroundJobsService.setJobRunning(
         1,
         'freshness-coding',
@@ -124,7 +161,7 @@ describe('TestPersonCodingComponent', () => {
 
       component.startJobStatusPolling('freshness-job-1');
 
-      expect(component.activeJobId).toBe('freshness-job-1');
+      expect(component.activeJobId()).toBe('freshness-job-1');
       expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
       expect(jest.getTimerCount()).toBe(1);
       expect(setJobRunningSpy).not.toHaveBeenCalledWith(
@@ -142,7 +179,7 @@ describe('TestPersonCodingComponent', () => {
         false,
         'freshness-job-1'
       );
-      expect(component.activeJobId).toBeNull();
+      expect(component.activeJobId()).toBeNull();
       expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(false);
       expect(jest.getTimerCount()).toBe(0);
       expect(

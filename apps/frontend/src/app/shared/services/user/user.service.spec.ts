@@ -35,10 +35,6 @@ describe('UserService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getUsers', () => {
     it('should fetch users for workspace', () => {
       const mockUsers = [{ id: 1, name: 'User 1' }];
@@ -62,5 +58,53 @@ describe('UserService', () => {
       expect(req.request.method).toBe('DELETE');
       req.flush(true);
     });
+  });
+
+  describe('workspace access mutations', () => {
+    it('should save detailed workspace access rights', () => {
+      const users = [{ id: 7, accessLevel: 3, canCode: false }];
+
+      service.saveUsers(3, users).subscribe(res => {
+        expect(res).toBe(true);
+      });
+
+      const req = httpMock.expectOne(`${mockServerUrl}admin/users/access/3`);
+      expect(req.request.method).toBe('PATCH');
+      expect(req.request.body).toEqual(users);
+      req.flush(true);
+    });
+
+    it('should return false when changing workspace assignments fails', () => {
+      service.setUserWorkspaceAccessRight(7, [3]).subscribe(res => {
+        expect(res).toBe(false);
+      });
+
+      const req = httpMock.expectOne(`${mockServerUrl}admin/users/7/workspaces/`);
+      req.flush('failed', { status: 500, statusText: 'Server Error' });
+    });
+  });
+  describe.each(['addUser', 'changeUserData', 'deleteUsers'] as const)('%s outcome', operation => {
+    it.each([200, 400, 403, 500, 0])('reports the actual outcome for HTTP %s', status => {
+      const operations = {
+        addUser: () => service.addUser({ username: 'new-user' }),
+        changeUserData: () => service.changeUserData(7, { id: 7, username: 'updated' }),
+        deleteUsers: () => service.deleteUsers([7])
+      };
+      const request$ = operations[operation]();
+      const received: boolean[] = [];
+      request$.subscribe(result => received.push(result));
+      const request = httpMock.expectOne(`${mockServerUrl}admin/users${operation === 'addUser' ? '' : '/7'}`);
+      if (status === 0) request.error(new ProgressEvent('error'));
+      else request.flush(null, { status, statusText: status === 200 ? 'OK' : 'Failed' });
+      expect(received).toEqual([status === 200]);
+    });
+  });
+  it('propagates global directory failures instead of returning an empty list', () => {
+    const failed = jest.fn();
+    const received = jest.fn();
+    service.getUsersFull().subscribe({ next: received, error: failed });
+    httpMock.expectOne(`${mockServerUrl}admin/users/full`).flush('failed', { status: 500, statusText: 'Failed' });
+    expect(failed).toHaveBeenCalledWith(expect.objectContaining({ status: 500 }));
+    expect(received).not.toHaveBeenCalled();
   });
 });

@@ -74,6 +74,14 @@ const createQueryBuilder = (rawResults: unknown[] = []) => {
     });
   });
   queryBuilder.getRawMany = jest.fn().mockResolvedValue(rawResults);
+  queryBuilder.setParameter = jest.fn().mockReturnValue(queryBuilder);
+  queryBuilder.getRawOne = jest.fn(() => {
+    const statuses: number[] = queryBuilder.setParameter.mock.calls.find(([name]) => name === 'candidateStatuses')?.[1] ?? [];
+    return Promise.resolve({
+      statusTotal: String(rawResults.length),
+      responseAnalysisRawCases: String(rawResults.filter(row => statuses.includes(Number((row as { statusV1?: number }).statusV1))).length)
+    });
+  });
   queryBuilder.getCount = jest.fn().mockResolvedValue(0);
   return queryBuilder;
 };
@@ -166,6 +174,76 @@ describe('CodingProgressService variable coverage conflicts', () => {
       new CodingAggregationPeerService(responseRepository as never),
       missingsProfilesService as never
     );
+  });
+
+  it('shares only overlapping progress and coverage reads for the same workspace and version', async () => {
+    responseRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    codingJobUnitRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    cacheService.getNumber.mockResolvedValueOnce(1).mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(2).mockResolvedValueOnce(2);
+    await Promise.all([
+      service.getCodingProgressOverview(5),
+      service.getCaseCoverageOverview(5),
+      service.getCodingProgressOverview(5),
+      service.getCaseCoverageOverview(6)
+    ]);
+    expect(workspaceFilesService.getUnitVariableMap.mock.calls).toEqual([[5], [5], [6]]);
+    expect(responseRepository.createQueryBuilder).toHaveBeenCalledTimes(6);
+    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(4);
+    cacheService.getNumber.mockResolvedValue(2);
+    await service.getCodingProgressOverview(5);
+    expect(workspaceFilesService.getUnitVariableMap).toHaveBeenCalledTimes(4);
+  });
+
+  it('releases failed shared reads so a retry can recompute the scope', async () => {
+    workspaceFilesService.getUnitVariableMap.mockRejectedValueOnce(new Error('metadata unavailable'));
+    responseRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    codingJobUnitRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder());
+    const results = await Promise.allSettled([
+      service.getCodingProgressOverview(5), service.getCaseCoverageOverview(5)
+    ]);
+    expect(results.map(result => result.status)).toEqual(['rejected', 'rejected']);
+    await expect(service.getCaseCoverageOverview(5)).resolves.toMatchObject({ casesInJobs: 0 });
+    expect(workspaceFilesService.getUnitVariableMap).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts multiple assignments once for effective coverage and retains double coding', async () => {
+    workspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([['UNIT', new Set(['A'])]]));
+    responseRepository.createQueryBuilder.mockImplementation(() => createQueryBuilder([
+      {
+        responseId: '1', unitName: 'unit', variableId: 'A', statusV1: '8'
+      },
+      {
+        responseId: '2', unitName: 'unit', variableId: 'A', statusV1: '8'
+      }
+    ]));
+    codingJobUnitRepository.createQueryBuilder.mockReturnValue(createQueryBuilder([
+      { responseId: '1' }, { responseId: '1' }, { responseId: '99' }
+    ]));
+    await expect(service.getCaseCoverageOverview(5)).resolves.toMatchObject({
+      casesInJobs: 2, doubleCodedCases: 1, effectiveCasesInJobs: 1, effectiveUnassignedCases: 1
+    });
+    expect(codingJobUnitRepository.createQueryBuilder).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps one aggregation configuration while omitting unused answer values', async () => {
+    const query = createQueryBuilder([]);
+    responseRepository.createQueryBuilder.mockReturnValue(query);
+    codingJobUnitRepository.createQueryBuilder.mockReturnValue(createQueryBuilder([]));
+    let thresholdReads = 0;
+    settingRepository.findOne.mockImplementation(async ({ where }) => {
+      if (where.key.endsWith('duplicate-aggregation-threshold')) {
+        thresholdReads += 1;
+        // A concurrent update must not change interpretation after projecting NULL values.
+        return { content: thresholdReads === 1 ? 'disabled' : '2' };
+      }
+      return { content: '{"flags":[]}' };
+    });
+    const result = await service.getCodingProgressOverview(5);
+    expect(thresholdReads).toBe(1);
+    expect(query.addSelect).toHaveBeenCalledWith('NULL', 'value');
+    expect(query.addSelect).not.toHaveBeenCalledWith('response.value', 'value');
+    expect(result.aggregationActive).toBe(false);
   });
 
   it('keeps covered source responses in status totals but excludes them from progress totals', async () => {
@@ -492,6 +570,8 @@ describe('CodingProgressService variable coverage conflicts', () => {
     await service.getCodingProgressOverview(5);
     await service.getVariableCoverageOverview(5);
 
+    expect(allResponsesQuery.select).toHaveBeenCalledWith('COUNT(*)', 'statusTotal');
+    expect(allResponsesQuery.getRawMany).not.toHaveBeenCalled();
     expectProductiveManualPoolExists(manualPoolQuery);
     expectProductiveManualPoolExists(variableCoverageQuery);
   });

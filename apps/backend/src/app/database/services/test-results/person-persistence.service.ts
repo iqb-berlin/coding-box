@@ -1,8 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
+import { InjectEntityManager } from '@nestjs/typeorm';
 
-import { Brackets, In, Repository } from 'typeorm';
+import {
+  Brackets, EntityManager, In, Repository
+} from 'typeorm';
 import { ResponseStatusType } from '@iqbspecs/response/response.interface';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import {
   Log,
   Person,
@@ -17,23 +20,26 @@ import { UnitLastState } from '../../entities/unitLastState.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { ChunkEntity } from '../../entities/chunk.entity';
-import { BookletLog } from '../../entities/bookletLog.entity';
-import { Session } from '../../entities/session.entity';
-import { UnitLog } from '../../entities/unitLog.entity';
+import { LogImportResult, PersonLogWriter } from './person-log-writer';
 import { statusStringToNumber } from '../../utils/response-status-converter';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
+import { JournalService, RecordAuditJournalEventInput } from '../shared/journal.service';
 
-export interface TestResultsMutationSummary {
-  addedUnitIds: number[];
-  changedUnitIds: number[];
-  skippedExistingUnitIds?: number[];
-  addedResponseIds?: number[];
-  addedResponseCount: number;
-  changedResponseCount: number;
-  savedResponseCount?: number;
-  deletedResponseCount?: number;
-  skippedExistingResponseCount?: number;
-}
+import {
+  createMutationSummary, mergeMutationSummary, TestResultsMutationSummary
+} from './response-import-mutations';
+
+export type TestResultsImportAuditContext = Pick<RecordAuditJournalEventInput,
+'workspaceId' | 'actorUserId' | 'actorType' | 'jobId' | 'correlationId'> & { source: 'upload' | 'testcenter' };
+
+export type { TestResultsMutationSummary } from './response-import-mutations';
+
+type ImportBatch = {
+  manager: EntityManager;
+  bookletInfos: Map<string, BookletInfo>;
+};
+
+type OverwriteMode = 'skip' | 'merge' | 'replace';
 
 type ResponseProcessingResult = {
   success: boolean;
@@ -64,28 +70,41 @@ type ResponseInsertEntry = {
 export class PersonPersistenceService {
   private readonly logger = new Logger(PersonPersistenceService.name);
 
-  constructor(
-    @InjectRepository(Persons)
-    private personsRepository: Repository<Persons>,
-    @InjectRepository(Booklet)
-    private bookletRepository: Repository<Booklet>,
-    @InjectRepository(Unit)
-    private unitRepository: Repository<Unit>,
-    @InjectRepository(UnitLastState)
-    private unitLastStateRepository: Repository<UnitLastState>,
-    @InjectRepository(BookletInfo)
-    private bookletInfoRepository: Repository<BookletInfo>,
-    @InjectRepository(ResponseEntity)
-    private responseRepository: Repository<ResponseEntity>,
-    @InjectRepository(ChunkEntity)
-    private chunkRepository: Repository<ChunkEntity>,
-    @InjectRepository(BookletLog)
-    private bookletLogRepository: Repository<BookletLog>,
-    @InjectRepository(Session)
-    private bookletSessionRepository: Repository<Session>,
-    @InjectRepository(UnitLog)
-    private unitLogRepository: Repository<UnitLog>
-  ) { }
+  constructor(@InjectEntityManager() private readonly manager: EntityManager) {}
+
+  private async completeWrites(writes: Promise<unknown>[]): Promise<void> {
+    // Batch and unit transactions must wait for every write before rolling back.
+    const results = await Promise.allSettled(writes);
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+    }
+  }
+
+  private runAuditedBatch<T>(
+    audit: TestResultsImportAuditContext,
+    persons: Person[],
+    write: (manager: EntityManager) => Promise<T>,
+    describe: (result: T) => { success: boolean; details: Record<string, unknown> }
+  ): Promise<T> {
+    if (persons.some(person => person.workspace_id !== audit.workspaceId)) {
+      throw new Error('Import audit workspace does not match');
+    }
+    return this.manager.transaction(async manager => {
+      const result = await write(manager);
+      const { success, details } = describe(result);
+      const { source, ...provenance } = audit;
+      await JournalService.recordEventInTransaction(manager, {
+        ...provenance,
+        eventType: 'TEST_RESULTS_IMPORTED',
+        entityType: 'workspace',
+        entityId: audit.workspaceId,
+        result: success ? 'success' : 'failure',
+        summary: 'Test results import batch committed',
+        details: { source, ...details }
+      });
+      return result;
+    });
+  }
 
   /**
    * Mark persons as not to be considered
@@ -101,7 +120,7 @@ export class PersonPersistenceService {
         return false;
       }
 
-      const result = await this.personsRepository.update(
+      const result = await this.manager.getRepository(Persons).update(
         {
           workspace_id: workspaceId,
           login: In(logins)
@@ -110,9 +129,9 @@ export class PersonPersistenceService {
       );
 
       this.logger.log(`Marked ${result.affected} persons as not to be considered in workspace ${workspaceId}`);
-      return result.affected > 0;
+      return (result.affected ?? 0) > 0;
     } catch (error) {
-      this.logger.error(`Error marking persons as not considered: ${error.message}`, error.stack);
+      this.logger.error(`Error marking persons as not considered: ${getErrorMessage(error)}`, getErrorStack(error));
       return false;
     }
   }
@@ -131,7 +150,7 @@ export class PersonPersistenceService {
         return false;
       }
 
-      const result = await this.personsRepository.update(
+      const result = await this.manager.getRepository(Persons).update(
         {
           workspace_id: workspaceId,
           login: In(logins)
@@ -140,9 +159,9 @@ export class PersonPersistenceService {
       );
 
       this.logger.log(`Marked ${result.affected} persons as considered in workspace ${workspaceId}`);
-      return result.affected > 0;
+      return (result.affected ?? 0) > 0;
     } catch (error) {
-      this.logger.error(`Error marking persons as considered: ${error.message}`, error.stack);
+      this.logger.error(`Error marking persons as considered: ${getErrorMessage(error)}`, getErrorStack(error));
       return false;
     }
   }
@@ -158,11 +177,38 @@ export class PersonPersistenceService {
   async processPersonBooklets(
     personList: Person[],
     workspace_id: number,
-    overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
+    overwriteMode: OverwriteMode = 'skip',
     scope: 'person' | 'workspace' = 'person',
-    issues: TestResultsUploadIssueDto[] = []
+    issues: TestResultsUploadIssueDto[] = [],
+    audit?: TestResultsImportAuditContext
   ): Promise<TestResultsMutationSummary> {
-    const mutationSummary = this.createMutationSummary();
+    if (!audit) return this.writePersonBooklets(personList, workspace_id, overwriteMode, scope, issues);
+    if (audit.workspaceId !== workspace_id) throw new Error('Import audit workspace does not match');
+    const issueOffset = issues.length;
+    return this.runAuditedBatch(audit, personList, async manager => {
+      await manager.query("SET LOCAL statement_timeout = '120s'");
+      return this.writePersonBooklets(personList, workspace_id, overwriteMode, scope, issues, {
+        manager, bookletInfos: new Map()
+      });
+    }, result => ({
+      success: !issues.slice(issueOffset).some(issue => issue.level === 'error'),
+      details: {
+        phase: 'responses',
+        personCount: personList.length,
+        overwriteMode,
+        savedResponses: result.savedResponseCount || 0,
+        deletedResponses: result.deletedResponseCount || 0,
+        addedUnitCount: result.addedUnitIds.length,
+        changedUnitCount: result.changedUnitIds.length
+      }
+    }));
+  }
+
+  private async writePersonBooklets(
+    personList: Person[], workspace_id: number, overwriteMode: OverwriteMode,
+    scope: 'person' | 'workspace', issues: TestResultsUploadIssueDto[], batch?: ImportBatch
+  ): Promise<TestResultsMutationSummary> {
+    const mutationSummary = createMutationSummary();
     try {
       if (!Array.isArray(personList) || personList.length === 0) {
         this.logger.warn('Person list is empty or invalid');
@@ -175,107 +221,95 @@ export class PersonPersistenceService {
 
       this.logger.log(`Starting to process ${personList.length} persons for workspace ${workspace_id}`);
 
-      const UPSERT_BATCH_SIZE = 25;
-      for (let i = 0; i < personList.length; i += UPSERT_BATCH_SIZE) {
-        const batch = personList.slice(i, i + UPSERT_BATCH_SIZE);
-        await this.personsRepository.upsert(batch, ['group', 'code', 'login', 'workspace_id']);
-      }
-
-      let persons: Persons[] = [];
-      if (scope === 'workspace') {
-        persons = await this.personsRepository.find({ where: { workspace_id } });
-      } else {
-        // Person-scope default: process only persons that were part of the uploaded file.
-        // This avoids unintentionally re-processing all persons in the workspace.
-        const uniqueKeys = Array.from(new Set(
-          personList.map(p => `${p.group}@@${p.login}@@${p.code}`)
-        ));
-
-        const BATCH_SIZE = 200;
-        for (let i = 0; i < uniqueKeys.length; i += BATCH_SIZE) {
-          const batchKeys = uniqueKeys.slice(i, i + BATCH_SIZE)
-            .map(k => {
-              const [group, login, code] = k.split('@@');
-              return { group, login, code };
-            });
-
-          const batchPersons = await this.personsRepository
-            .createQueryBuilder('person')
-            .where('person.workspace_id = :workspaceId', { workspaceId: workspace_id })
-            .andWhere(new Brackets(qb => {
-              batchKeys.forEach((k, idx) => {
-                const clause = `(person.group = :g${idx} AND person.login = :l${idx} AND person.code = :c${idx})`;
-                if (idx === 0) {
-                  qb.where(clause, { [`g${idx}`]: k.group, [`l${idx}`]: k.login, [`c${idx}`]: k.code });
-                } else {
-                  qb.orWhere(clause, { [`g${idx}`]: k.group, [`l${idx}`]: k.login, [`c${idx}`]: k.code });
-                }
-              });
-            }))
-            .getMany();
-
-          persons.push(...batchPersons);
-        }
-      }
+      const persons = await this.upsertPersons((batch?.manager ?? this.manager).getRepository(Persons), personList, workspace_id, scope);
 
       if (!persons || persons.length === 0) {
         this.logger.warn(`No persons found for workspace_id: ${workspace_id}`);
+        issues.push({ level: 'error', category: 'other', message: 'Die importierten Testpersonen konnten nach dem Speichern nicht gelesen werden.' });
         return mutationSummary;
       }
 
       this.logger.log(`Found ${persons.length} persons for workspace ${workspace_id}`);
 
-      let totalBookletsProcessed = 0;
-      let totalUnitsProcessed = 0;
-      let totalResponsesProcessed = 0;
-      const totalResponsesSkipped = 0;
-
-      for (const person of persons) {
-        if (!person.booklets || person.booklets.length === 0) {
-          continue;
-        }
-        for (const booklet of person.booklets) {
-          if (!booklet || !booklet.id) {
-            continue;
-          }
-
-          try {
-            const bookletSummary = await this.processBookletWithTransaction(booklet, person, overwriteMode, issues);
-            this.mergeMutationSummary(mutationSummary, bookletSummary);
-            totalBookletsProcessed += 1;
-
-            if (Array.isArray(booklet.units)) {
-              totalUnitsProcessed += booklet.units.length;
-
-              for (const unit of booklet.units) {
-                if (unit.subforms) {
-                  for (const subform of unit.subforms) {
-                    if (subform.responses) {
-                      totalResponsesProcessed += subform.responses.length;
-                    }
-                  }
-                }
-              }
-            }
-          } catch (bookletError) {
-            this.logger.error(
-              `Failed to process booklet ${booklet.id} for person ${person.id}: ${bookletError.message}`
-            );
-          }
-        }
-      }
-
+      const totalBookletsProcessed = await this.writeBooklets(persons, overwriteMode, issues, mutationSummary, batch);
       this.logger.log(
         `Completed processing for workspace ${workspace_id}: ` +
-        `${totalBookletsProcessed} booklets, ${totalUnitsProcessed} units, ` +
-        `${totalResponsesProcessed} responses processed, ${totalResponsesSkipped} responses skipped.`
+        `${totalBookletsProcessed} booklets, ${mutationSummary.savedResponseCount || 0} responses saved, ` +
+        `${mutationSummary.skippedExistingResponseCount || 0} existing responses skipped.`
       );
     } catch (error) {
-      this.logger.error(`Failed to process person booklets: ${error.message}`);
+      if (batch) throw error;
+      this.logger.error(`Failed to process person booklets: ${getErrorMessage(error)}`);
+      issues.push({ level: 'error', category: 'other', message: `Testdaten konnten nicht vollständig gespeichert werden: ${getErrorMessage(error)}` });
     }
 
     this.dedupeMutationSummaryUnitIds(mutationSummary);
     return mutationSummary;
+  }
+
+  private async writeBooklets(
+    persons: Persons[], overwriteMode: OverwriteMode, issues: TestResultsUploadIssueDto[],
+    mutationSummary: Required<TestResultsMutationSummary>, batch?: ImportBatch
+  ): Promise<number> {
+    let totalBookletsProcessed = 0;
+
+    for (const person of persons) {
+      for (const booklet of person.booklets || []) {
+        if (!booklet?.id) continue;
+        try {
+          const bookletSummary = await this.processBookletWithTransaction(booklet, person, overwriteMode, issues, batch);
+          mergeMutationSummary(mutationSummary, bookletSummary);
+          totalBookletsProcessed += 1;
+        } catch (bookletError) {
+          if (batch) throw bookletError;
+          issues.push({ level: 'error', category: 'other', message: `Testheft ${booklet.id} konnte nicht gespeichert werden: ${getErrorMessage(bookletError)}` });
+          this.logger.error(
+            `Failed to process booklet ${booklet.id} for person ${person.id}: ${getErrorMessage(bookletError)}`
+          );
+        }
+      }
+    }
+
+    return totalBookletsProcessed;
+  }
+
+  private async upsertPersons(
+    repository: Repository<Persons>, personList: Person[], workspace_id: number, scope: 'person' | 'workspace'
+  ): Promise<Persons[]> {
+    const UPSERT_BATCH_SIZE = 25;
+    for (let i = 0; i < personList.length; i += UPSERT_BATCH_SIZE) {
+      const batch = personList.slice(i, i + UPSERT_BATCH_SIZE);
+      await repository.upsert(batch, ['group', 'code', 'login', 'workspace_id']);
+    }
+
+    const persons: Persons[] = [];
+    if (scope === 'workspace') {
+      return repository.find({ where: { workspace_id } });
+    }
+    // Person-scope default: process only persons that were part of the uploaded file.
+    // This avoids unintentionally re-processing all persons in the workspace.
+    const uniqueKeys = Array.from(new Map(personList.map(p => [JSON.stringify([p.group, p.login, p.code]), p])).values());
+    const BATCH_SIZE = 200;
+    for (let i = 0; i < uniqueKeys.length; i += BATCH_SIZE) {
+      const batchKeys = uniqueKeys.slice(i, i + BATCH_SIZE);
+      const batchPersons = await repository
+        .createQueryBuilder('person')
+        .where('person.workspace_id = :workspaceId', { workspaceId: workspace_id })
+        .andWhere(new Brackets(qb => {
+          batchKeys.forEach((k, idx) => {
+            const clause = `(person.group = :g${idx} AND person.login = :l${idx} AND person.code = :c${idx})`;
+            if (idx === 0) {
+              qb.where(clause, { [`g${idx}`]: k.group, [`l${idx}`]: k.login, [`c${idx}`]: k.code });
+            } else {
+              qb.orWhere(clause, { [`g${idx}`]: k.group, [`l${idx}`]: k.login, [`c${idx}`]: k.code });
+            }
+          });
+        }))
+        .getMany();
+
+      persons.push(...batchPersons);
+    }
+    return persons;
   }
 
   /**
@@ -288,21 +322,15 @@ export class PersonPersistenceService {
   async processBookletWithTransaction(
     booklet: TcMergeBooklet,
     person: Persons,
-    overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
-    issues: TestResultsUploadIssueDto[] = []
+    overwriteMode: OverwriteMode = 'skip',
+    issues: TestResultsUploadIssueDto[] = [],
+    batch?: ImportBatch
   ): Promise<TestResultsMutationSummary> {
-    const mutationSummary = this.createMutationSummary();
-    let bookletInfo = await this.bookletInfoRepository.findOne({ where: { name: booklet.id } });
-    if (!bookletInfo) {
-      bookletInfo = await this.bookletInfoRepository.save(
-        this.bookletInfoRepository.create({
-          name: booklet.id,
-          size: 0
-        })
-      );
-    }
+    const mutationSummary = createMutationSummary();
+    const bookletInfo = await this.resolveBookletInfo(booklet.id, batch);
+    const bookletRepository = (batch?.manager ?? this.manager).getRepository(Booklet);
 
-    const existingBooklet = await this.bookletRepository.findOne({
+    const existingBooklet = await bookletRepository.findOne({
       where: {
         personid: person.id,
         infoid: bookletInfo.id
@@ -311,11 +339,12 @@ export class PersonPersistenceService {
 
     if (!person.id) {
       this.logger.error(`Person ID is missing for person: ${person.group}-${person.login}-${person.code}`);
+      issues.push({ level: 'error', category: 'other', message: `Testheft ${booklet.id} konnte keiner gespeicherten Testperson zugeordnet werden.` });
       return mutationSummary;
     }
 
-    const targetBooklet = existingBooklet || await this.bookletRepository.save(
-      this.bookletRepository.create({
+    const targetBooklet = existingBooklet || await bookletRepository.save(
+      bookletRepository.create({
         personid: person.id,
         infoid: bookletInfo.id,
         lastts: Date.now(),
@@ -331,64 +360,29 @@ export class PersonPersistenceService {
       const batchSize = 10;
       for (let i = 0; i < booklet.units.length; i += batchSize) {
         const unitBatch = booklet.units.slice(i, i + batchSize);
-        await Promise.all(
+        await this.completeWrites(
           unitBatch.map(async unit => {
             if (!unit || !unit.id) {
               return;
             }
             try {
-              const existingUnit = await this.unitRepository.findOne({
-                where: { alias: unit.alias, name: unit.id, bookletid: targetBooklet.id }
-              });
-
-              if (existingUnit && overwriteMode === 'skip') {
-                mutationSummary.skippedExistingUnitIds?.push(existingUnit.id);
-                mutationSummary.skippedExistingResponseCount =
-                  (mutationSummary.skippedExistingResponseCount || 0) +
-                  this.countUnitResponses(unit);
-                return;
-              }
-
-              const isNewUnit = !existingUnit;
-              const targetUnit = existingUnit || await this.unitRepository.save(
-                this.unitRepository.create({
-                  alias: unit.alias,
-                  name: unit.id,
-                  bookletid: targetBooklet.id
-                })
-              );
-
-              if (targetUnit) {
-                await Promise.all([
-                  this.saveUnitLastState(unit, targetUnit),
-                  this.processChunks(unit, targetUnit, booklet)
-                ]);
-                const responseResult = await this.processSubforms(unit, targetUnit, overwriteMode);
-                mutationSummary.savedResponseCount =
-                  (mutationSummary.savedResponseCount || 0) + responseResult.saved;
-                mutationSummary.deletedResponseCount =
-                  (mutationSummary.deletedResponseCount || 0) + responseResult.deleted;
-                mutationSummary.skippedExistingResponseCount =
-                  (mutationSummary.skippedExistingResponseCount || 0) + responseResult.skipped;
-                if (isNewUnit) {
-                  mutationSummary.addedUnitIds.push(targetUnit.id);
-                  mutationSummary.addedResponseCount += responseResult.saved;
-                } else if (overwriteMode === 'merge' && responseResult.saved > 0) {
-                  mutationSummary.addedResponseIds?.push(...responseResult.addedResponseIds);
-                } else if (
-                  responseResult.saved > 0 ||
-                  responseResult.deleted > 0 ||
-                  overwriteMode === 'replace'
-                ) {
-                  mutationSummary.changedUnitIds.push(targetUnit.id);
-                  mutationSummary.changedResponseCount +=
-                    responseResult.saved + responseResult.deleted;
-                }
-              }
+              // An audited batch owns one transaction. Concurrent savepoints on a
+              // shared query runner cannot isolate individual units.
+              const unitSummary = batch ?
+                await this.persistUnit(batch.manager, unit, booklet, targetBooklet.id, overwriteMode) :
+                await this.manager.transaction(async manager => {
+                  await manager.query("SET LOCAL statement_timeout = '120s'");
+                  return this.persistUnit(manager, unit, booklet, targetBooklet.id, overwriteMode);
+                });
+              mergeMutationSummary(mutationSummary, unitSummary);
             } catch (unitError) {
-              const msg = `Failed to process unit ${unit.id} in booklet ${booklet.id} for person ${person.id}: ${unitError.message}`;
-              this.logger.error(msg);
-              issues.push({ level: 'error', message: msg, category: 'other' });
+              if (batch) throw unitError;
+              this.logger.error(`Failed to process unit ${unit.id} in booklet ${booklet.id} for person ${person.id}: ${getErrorMessage(unitError)}`);
+              issues.push({
+                level: 'error',
+                category: 'other',
+                message: `Aufgabe ${unit.id} in Testheft ${booklet.id} und die zugehörigen Antworten konnten nicht gespeichert werden.`
+              });
             }
           })
         );
@@ -399,34 +393,101 @@ export class PersonPersistenceService {
     return mutationSummary;
   }
 
+  private async persistUnit(
+    manager: EntityManager, unit: TcMergeUnit, booklet: TcMergeBooklet, bookletId: number, overwriteMode: OverwriteMode
+  ): Promise<TestResultsMutationSummary> {
+    const summary = createMutationSummary();
+    const unitRepository = manager.getRepository(Unit);
+    const existingUnit = await unitRepository.findOne({
+      where: { alias: unit.alias, name: unit.id, bookletid: bookletId }
+    });
+
+    if (existingUnit && overwriteMode === 'skip') {
+      summary.skippedExistingUnitIds?.push(existingUnit.id);
+      summary.skippedExistingResponseCount =
+        (summary.skippedExistingResponseCount || 0) +
+        this.countUnitResponses(unit);
+      return summary;
+    }
+
+    const isNewUnit = !existingUnit;
+    const targetUnit = existingUnit || await unitRepository.save(
+      unitRepository.create({
+        alias: unit.alias,
+        name: unit.id,
+        bookletid: bookletId
+      })
+    );
+
+    if (targetUnit) {
+      await this.completeWrites([
+        this.saveUnitLastState(unit, targetUnit, manager),
+        this.processChunks(unit, targetUnit, booklet, manager, isNewUnit)
+      ]);
+      const responseResult = await this.processSubforms(unit, targetUnit, overwriteMode, manager, isNewUnit);
+      if (!responseResult.success) throw new Error('Antworten konnten nicht gespeichert werden.');
+      summary.savedResponseCount = responseResult.saved;
+      summary.deletedResponseCount = responseResult.deleted;
+      summary.skippedExistingResponseCount = responseResult.skipped;
+      if (isNewUnit) {
+        summary.addedUnitIds.push(targetUnit.id);
+        summary.addedResponseCount += responseResult.saved;
+      } else if (overwriteMode === 'merge' && responseResult.saved > 0) {
+        summary.addedResponseIds?.push(...responseResult.addedResponseIds);
+      } else if (
+        responseResult.saved > 0 ||
+        responseResult.deleted > 0 ||
+        overwriteMode === 'replace'
+      ) {
+        summary.changedUnitIds.push(targetUnit.id);
+        summary.changedResponseCount +=
+          responseResult.saved + responseResult.deleted;
+      }
+    }
+    return summary;
+  }
+
+  private async resolveBookletInfo(name: string, batch?: ImportBatch): Promise<BookletInfo> {
+    const cached = batch?.bookletInfos.get(name);
+    if (cached) return cached;
+    const repository = (batch?.manager ?? this.manager).getRepository(BookletInfo);
+    const info = await repository.findOne({ where: { name } }) ||
+      await repository.save(repository.create({ name, size: 0 }));
+    batch?.bookletInfos.set(name, info);
+    return info;
+  }
+
   /**
    * Save unit last state entries
    *
    * @param unit - The unit data with last state
    * @param savedUnit - The persisted unit entity
    */
-  async saveUnitLastState(unit: TcMergeUnit, savedUnit: Unit): Promise<void> {
+  async saveUnitLastState(unit: TcMergeUnit, savedUnit: Unit, manager?: EntityManager): Promise<void> {
+    if (!unit.laststate || Object.keys(unit.laststate).length === 0) return;
+    const repository = (manager ?? this.manager).getRepository(UnitLastState);
     try {
-      const currentLastState = await this.unitLastStateRepository.find({
+      const currentLastState = await repository.find({
         where: { unitid: savedUnit.id }
       });
 
       if (currentLastState.length === 0 && unit.laststate) {
-        const lastStateEntries = Object.entries(unit.laststate).map(([key]) => ({
+        const lastStateEntries = Object.entries(unit.laststate).map(([, state]) => ({
           unitid: savedUnit.id,
-          key: unit.laststate[key].key,
-          value: unit.laststate[key].value
+          key: state.key,
+          value: state.value
         }));
 
         if (lastStateEntries.length > 0) {
-          await this.unitLastStateRepository.insert(lastStateEntries);
+          await repository.insert(lastStateEntries);
           if (lastStateEntries.length > 10) {
             this.logger.log(`Saved ${lastStateEntries.length} laststate entries for unit ${unit.id}`);
           }
         }
       }
     } catch (error) {
-      this.logger.error(`Failed to save last state for unit ${unit.id}: ${error.message}`);
+      if (manager) throw error;
+      this.logger.error(`Failed to save last state for unit ${unit.id}: ${getErrorMessage(error)}`);
     }
   }
 
@@ -441,18 +502,21 @@ export class PersonPersistenceService {
   async processSubforms(
     unit: TcMergeUnit,
     savedUnit: Unit,
-    overwriteMode: 'skip' | 'merge' | 'replace' = 'skip'
+    overwriteMode: OverwriteMode = 'skip',
+    manager?: EntityManager,
+    isNewUnit = false
   ): Promise<ResponseProcessingResult> {
     try {
       const subforms = unit.subforms;
       if (subforms && subforms.length > 0) {
-        return await this.saveSubformResponsesForUnit(savedUnit, subforms, overwriteMode);
+        return await this.saveSubformResponsesForUnit(savedUnit, subforms, overwriteMode, manager, isNewUnit);
       }
       return {
         success: true, saved: 0, skipped: 0, deleted: 0, addedResponseIds: []
       };
     } catch (error) {
-      this.logger.error(`Failed to process subform responses for unit: ${unit.id}: ${error.message}`);
+      if (manager) throw error;
+      this.logger.error(`Failed to process subform responses for unit: ${unit.id}: ${getErrorMessage(error)}`);
       return {
         success: false, saved: 0, skipped: 0, deleted: 0, addedResponseIds: []
       };
@@ -466,11 +530,14 @@ export class PersonPersistenceService {
    * @param savedUnit - The persisted unit entity
    * @param booklet - The booklet containing the unit
    */
-  async processChunks(unit: TcMergeUnit, savedUnit: Unit, booklet: TcMergeBooklet): Promise<void> {
+  async processChunks(
+    unit: TcMergeUnit, savedUnit: Unit, booklet: TcMergeBooklet, manager?: EntityManager, isNewUnit = false
+  ): Promise<void> {
+    const repository = (manager ?? this.manager).getRepository(ChunkEntity);
     try {
       // Always rewrite chunk rows for a unit to keep uploads idempotent
       // and avoid stale/duplicate chunk mappings in replay.
-      await this.chunkRepository.delete({ unitid: savedUnit.id });
+      if (!isNewUnit) await repository.delete({ unitid: savedUnit.id });
 
       if (!Array.isArray(unit.chunks) || unit.chunks.length === 0) {
         return;
@@ -513,13 +580,14 @@ export class PersonPersistenceService {
 
       const chunkEntries = Array.from(dedupeMap.values());
       if (chunkEntries.length > 0) {
-        await this.chunkRepository.insert(chunkEntries);
+        await repository.insert(chunkEntries);
         if (chunkEntries.length > 5) {
           this.logger.log(`Saved ${chunkEntries.length} chunks for unit ${unit.id}`);
         }
       }
     } catch (error) {
-      this.logger.error(`Failed to save chunks for unit ${unit.id} in booklet ${booklet.id}: ${error.message}`);
+      if (manager) throw error;
+      this.logger.error(`Failed to save chunks for unit ${unit.id} in booklet ${booklet.id}: ${getErrorMessage(error)}`);
     }
   }
 
@@ -534,83 +602,86 @@ export class PersonPersistenceService {
   async saveSubformResponsesForUnit(
     savedUnit: Unit,
     subforms: TcMergeSubForms[],
-    overwriteMode: 'skip' | 'merge' | 'replace' = 'skip'
+    overwriteMode: OverwriteMode = 'skip',
+    manager?: EntityManager,
+    isNewUnit = false
   ): Promise<ResponseProcessingResult> {
+    const repository = (manager ?? this.manager).getRepository(ResponseEntity);
     try {
       let totalResponsesSaved = 0;
       let totalResponsesSkipped = 0;
       let totalResponsesDeleted = 0;
       const addedResponseIds: number[] = [];
+      const writtenSubforms = new Set<string>();
       for (const subform of subforms) {
-        if (subform.responses && subform.responses.length > 0) {
-          const responseEntries: ResponseInsertEntry[] = subform.responses.map(response => {
-            let value: string | null;
-            if (response.value === null) {
-              value = null;
-            } else if (typeof response.value === 'object' || Array.isArray(response.value)) {
-              // For objects and arrays, use JSON.stringify to properly serialize
-              value = JSON.stringify(response.value);
-            } else {
-              // For primitive values (string, number, boolean), convert to string without extra quotes
-              value = String(response.value);
-            }
-
-            return {
-              unitid: Number(savedUnit.id),
-              variableid: response.id,
-              status: statusStringToNumber(response.status as ResponseStatusType) || 0,
-              value: value,
-              subform: subform.id
-            };
-          });
-
-          if (responseEntries.length > 0) {
-            const variables = Array.from(new Set(responseEntries.map(r => r.variableid)));
-
-            if (overwriteMode === 'replace') {
-              const deleteResult = await this.responseRepository
-                .createQueryBuilder()
-                .delete()
-                .from(ResponseEntity)
-                .where('unitid = :unitid', { unitid: savedUnit.id })
-                .andWhere('subform = :subform', { subform: subform.id })
-                .andWhere('variableid IN (:...variables)', { variables })
-                .execute();
-              totalResponsesDeleted += deleteResult.affected || 0;
-            }
-
-            let filteredEntries = responseEntries;
-            if (overwriteMode === 'skip' || overwriteMode === 'merge') {
-              const existing = await this.responseRepository.find({
-                where: {
-                  unitid: Number(savedUnit.id),
-                  subform: subform.id,
-                  variableid: In(variables)
-                },
-                select: ['variableid', 'subform']
-              });
-              const existingKeys = new Set(existing.map(r => `${r.variableid}@@${r.subform || ''}`));
-              filteredEntries = responseEntries.filter(r => {
-                const k = `${r.variableid}@@${r.subform || ''}`;
-                return !existingKeys.has(k);
-              });
-              totalResponsesSkipped += (responseEntries.length - filteredEntries.length);
-            }
-
-            if (filteredEntries.length === 0) {
-              continue;
-            }
-            const BATCH_SIZE = 1000;
-            for (let i = 0; i < filteredEntries.length; i += BATCH_SIZE) {
-              const batch = filteredEntries.slice(i, i + BATCH_SIZE);
-              const savedResponses = await this.responseRepository.save(batch);
-              addedResponseIds.push(
-                ...(await this.collectSavedResponseIds(savedResponses, batch))
-              );
-            }
-            totalResponsesSaved += filteredEntries.length;
+        if (!subform.responses?.length) continue;
+        const responseEntries: ResponseInsertEntry[] = subform.responses.map(response => {
+          let value: string | null;
+          if (response.value === null) {
+            value = null;
+          } else if (typeof response.value === 'object' || Array.isArray(response.value)) {
+            // For objects and arrays, use JSON.stringify to properly serialize
+            value = JSON.stringify(response.value);
+          } else {
+            // For primitive values (string, number, boolean), convert to string without extra quotes
+            value = String(response.value);
           }
+
+          return {
+            unitid: Number(savedUnit.id),
+            variableid: response.id,
+            status: statusStringToNumber(response.status as ResponseStatusType) || 0,
+            value: value,
+            subform: subform.id
+          };
+        });
+
+        const couldContainResponses = !isNewUnit || writtenSubforms.has(subform.id);
+        const variables = Array.from(new Set(responseEntries.map(r => r.variableid)));
+
+        if (couldContainResponses && overwriteMode === 'replace') {
+          const deleteResult = await repository
+            .createQueryBuilder()
+            .delete()
+            .from(ResponseEntity)
+            .where('unitid = :unitid', { unitid: savedUnit.id })
+            .andWhere('subform = :subform', { subform: subform.id })
+            .andWhere('variableid IN (:...variables)', { variables })
+            .execute();
+          totalResponsesDeleted += deleteResult.affected || 0;
         }
+
+        let filteredEntries = responseEntries;
+        if (couldContainResponses && overwriteMode !== 'replace') {
+          const existing = await repository.find({
+            where: {
+              unitid: Number(savedUnit.id),
+              subform: subform.id,
+              variableid: In(variables)
+            },
+            select: { variableid: true, subform: true }
+          });
+          const existingKeys = new Set(existing.map(r => `${r.variableid}@@${r.subform || ''}`));
+          filteredEntries = responseEntries.filter(r => {
+            const k = `${r.variableid}@@${r.subform || ''}`;
+            return !existingKeys.has(k);
+          });
+          totalResponsesSkipped += (responseEntries.length - filteredEntries.length);
+        }
+
+        if (filteredEntries.length === 0) {
+          continue;
+        }
+        const BATCH_SIZE = 1000;
+        for (let i = 0; i < filteredEntries.length; i += BATCH_SIZE) {
+          const batch = filteredEntries.slice(i, i + BATCH_SIZE);
+          const savedResponses = await repository.save(batch);
+          addedResponseIds.push(
+            ...(await this.collectSavedResponseIds(savedResponses, batch, repository, !!manager))
+          );
+        }
+        totalResponsesSaved += filteredEntries.length;
+        writtenSubforms.add(subform.id);
       }
 
       return {
@@ -621,7 +692,8 @@ export class PersonPersistenceService {
         addedResponseIds: Array.from(new Set(addedResponseIds))
       };
     } catch (error) {
-      this.logger.error(`Failed to save responses for unit: ${savedUnit.id}: ${error.message}`);
+      if (manager) throw error;
+      this.logger.error(`Failed to save responses for unit: ${savedUnit.id}: ${getErrorMessage(error)}`);
       return {
         success: false,
         saved: 0,
@@ -633,8 +705,10 @@ export class PersonPersistenceService {
   }
 
   private async collectSavedResponseIds(
-    savedResponses: Array<Partial<ResponseEntity>>,
-    entries: ResponseInsertEntry[]
+    savedResponses: Array<Pick<Partial<ResponseEntity>, 'id'>>,
+    entries: ResponseInsertEntry[],
+    repository = this.manager.getRepository(ResponseEntity),
+    requireIds = false
   ): Promise<number[]> {
     const savedIds = this.uniquePositiveIds(
       (savedResponses || []).map(response => Number(response.id))
@@ -645,16 +719,17 @@ export class PersonPersistenceService {
     }
 
     try {
-      const fallbackIds = await this.findResponseIdsForEntries(entries);
+      const fallbackIds = await this.findResponseIdsForEntries(entries, repository);
       return this.uniquePositiveIds([...savedIds, ...fallbackIds]);
     } catch (error) {
+      if (requireIds) throw error;
       const detail = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Could not resolve saved response ids after import: ${detail}`);
       return savedIds;
     }
   }
 
-  private async findResponseIdsForEntries(entries: ResponseInsertEntry[]): Promise<number[]> {
+  private async findResponseIdsForEntries(entries: ResponseInsertEntry[], repository = this.manager.getRepository(ResponseEntity)): Promise<number[]> {
     const unitIds = this.uniquePositiveIds(entries.map(entry => entry.unitid));
     const variableIds = Array.from(new Set(
       entries
@@ -666,12 +741,11 @@ export class PersonPersistenceService {
     }
 
     const targetKeys = new Set(entries.map(entry => this.responseEntryKey(entry)));
-    const rows = await this.responseRepository.find({
-      where: {
-        unitid: In(unitIds),
-        variableid: In(variableIds)
-      },
-      select: ['id', 'unitid', 'variableid', 'subform']
+    const rows = await repository.find({
+      where: { unitid: In(unitIds), variableid: In(variableIds) },
+      select: {
+        id: true, unitid: true, variableid: true, subform: true
+      }
     });
 
     if (!Array.isArray(rows)) {
@@ -687,39 +761,6 @@ export class PersonPersistenceService {
 
   private responseEntryKey(entry: Pick<ResponseEntity, 'unitid' | 'variableid' | 'subform'>): string {
     return `${Number(entry.unitid)}@@${entry.variableid}@@${entry.subform || ''}`;
-  }
-
-  private createMutationSummary(): TestResultsMutationSummary {
-    return {
-      addedUnitIds: [],
-      changedUnitIds: [],
-      skippedExistingUnitIds: [],
-      addedResponseIds: [],
-      addedResponseCount: 0,
-      changedResponseCount: 0,
-      savedResponseCount: 0,
-      deletedResponseCount: 0,
-      skippedExistingResponseCount: 0
-    };
-  }
-
-  private mergeMutationSummary(
-    target: TestResultsMutationSummary,
-    source: TestResultsMutationSummary
-  ): void {
-    target.addedUnitIds.push(...source.addedUnitIds);
-    target.changedUnitIds.push(...source.changedUnitIds);
-    target.skippedExistingUnitIds?.push(...(source.skippedExistingUnitIds || []));
-    target.addedResponseIds?.push(...(source.addedResponseIds || []));
-    target.addedResponseCount += source.addedResponseCount;
-    target.changedResponseCount += source.changedResponseCount;
-    target.savedResponseCount =
-      (target.savedResponseCount || 0) + (source.savedResponseCount || 0);
-    target.deletedResponseCount =
-      (target.deletedResponseCount || 0) + (source.deletedResponseCount || 0);
-    target.skippedExistingResponseCount =
-      (target.skippedExistingResponseCount || 0) +
-      (source.skippedExistingResponseCount || 0);
   }
 
   private dedupeMutationSummaryUnitIds(summary: TestResultsMutationSummary): void {
@@ -748,428 +789,29 @@ export class PersonPersistenceService {
    * Process and persist logs for persons
    *
    * @param persons - Array of persons
-   * @param unitLogs - Array of unit logs
-   * @param bookletLogs - Array of booklet logs
+   * @param _unitLogs - Logs are already assigned to persons
+   * @param _bookletLogs - Logs are already assigned to persons
    * @param overwriteExistingLogs - Whether to overwrite existing logs
    * @returns Processing result with counts
    */
   async processPersonLogs(
     persons: Person[],
-    unitLogs: Log[],
-    bookletLogs: Log[],
-    overwriteExistingLogs: boolean = true
-  ): Promise<{
-      success: boolean;
-      totalBooklets: number;
-      totalLogsSaved: number;
-      totalLogsSkipped: number;
-      issues?: TestResultsUploadIssueDto[];
-    }> {
-    let totalBooklets = 0;
-    let totalLogsSaved = 0;
-    let totalLogsSkipped = 0;
-    let success = true;
-    const issues: TestResultsUploadIssueDto[] = [];
-
-    try {
-      const keys = persons.map(person => ({
-        group: person.group,
-        code: person.code,
-        login: person.login,
-        workspace_id: person.workspace_id
-      }));
-
-      const existingPersons = await this.personsRepository.find({
-        where: keys,
-        select: ['group', 'code', 'login', 'workspace_id', 'booklets']
-      });
-
-      for (const originalPerson of persons) {
-        const enrichedPerson = existingPersons.find(
-          p => p.group === originalPerson.group &&
-            p.code === originalPerson.code &&
-            p.login === originalPerson.login &&
-            p.workspace_id === originalPerson.workspace_id
-        );
-
-        if (!enrichedPerson) {
-          const message = `Person not found in database: ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}`;
-          this.logger.warn(message);
-          issues.push({
-            level: 'warning',
-            category: 'other',
-            message: `${message}. Logs for this person will be skipped.`
-          });
-          continue;
-        }
-
-        if (!originalPerson.booklets || originalPerson.booklets.length === 0) {
-          this.logger.debug(
-            `No booklets in import data for person ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}`
-          );
-          continue;
-        }
-
-        for (const booklet of originalPerson.booklets) {
-          if (!booklet || !booklet.id) {
-            continue;
-          }
-
-          const existingPerson = await this.personsRepository.findOne({
-            where: {
-              group: originalPerson.group,
-              login: originalPerson.login,
-              code: originalPerson.code,
-              workspace_id: originalPerson.workspace_id
-            }
-          });
-
-          if (!existingPerson) {
-            issues.push({
-              level: 'warning',
-              category: 'other',
-              message: `Person not found in database: ${originalPerson.group}-${originalPerson.login}-${originalPerson.code}. Logs for booklet "${booklet.id}" will be skipped.`
-            });
-            continue;
-          }
-
-          const bookletInfo = await this.bookletInfoRepository.findOne({
-            where: { name: booklet.id }
-          });
-
-          if (!bookletInfo) {
-            const message = `BookletInfo not found for booklet ID: ${booklet.id}`;
-            this.logger.warn(message);
-            issues.push({
-              level: 'warning',
-              category: 'missing_booklet',
-              message: `${message}. Logs for this booklet will be skipped.`
-            });
-            continue;
-          }
-
-          const existingBooklet = await this.bookletRepository.findOne({
-            where: {
-              personid: existingPerson.id,
-              infoid: bookletInfo.id
-            }
-          });
-
-          if (!existingBooklet) {
-            const message = `Booklet not found in the repository: ${booklet.id}. Logs for this booklet will be skipped.`;
-            this.logger.warn(message);
-            issues.push({
-              level: 'warning',
-              category: 'missing_booklet',
-              message
-            });
-            continue;
-          }
-
-          try {
-            totalBooklets += 1;
-            const logsResult = await this.storeBookletLogs(
-              booklet,
-              existingBooklet.id,
-              overwriteExistingLogs
-            );
-
-            if (logsResult.success) {
-              totalLogsSaved += logsResult.saved;
-              totalLogsSkipped += logsResult.skipped;
-            } else {
-              success = false;
-            }
-
-            await this.storeBookletSessions(booklet, existingBooklet, overwriteExistingLogs);
-            await this.processUnits(booklet, existingBooklet, originalPerson, overwriteExistingLogs, issues);
-          } catch (error) {
-            success = false;
-            this.logger.error(
-              `Failed to process booklet ${booklet.id} for person ${originalPerson.code}: ${error.message}`
-            );
-          }
-        }
-      }
-
-      this.logger.log(
-        `Processed logs for ${totalBooklets} booklets: ` +
-        `${totalLogsSaved} logs saved, ${totalLogsSkipped} logs skipped`
-      );
-
-      return {
-        success,
-        totalBooklets,
-        totalLogsSaved,
-        totalLogsSkipped,
-        issues: issues.length > 0 ? issues : undefined
-      };
-    } catch (error) {
-      this.logger.error(
-        `Critical error while processing person logs: ${error.message}`
-      );
-      return {
-        success: false,
-        totalBooklets,
-        totalLogsSaved,
-        totalLogsSkipped
-      };
-    }
-  }
-
-  /**
-   * Store booklet logs
-   *
-   * @param booklet - The booklet with logs
-   * @param bookletId - The booklet database ID
-   * @param overwriteExisting - Whether to overwrite existing logs
-   * @returns Processing result with counts
-   */
-  async storeBookletLogs(
-    booklet: TcMergeBooklet,
-    bookletId: number,
-    overwriteExisting: boolean = true
-  ): Promise<{ success: boolean; saved: number; skipped: number }> {
-    if (!booklet.logs || booklet.logs.length === 0) {
-      return { success: true, saved: 0, skipped: 0 };
-    }
-
-    try {
-      const existingLogsCount = await this.bookletLogRepository.count({
-        where: { bookletid: bookletId }
-      });
-
-      if (existingLogsCount > 0 && !overwriteExisting) {
-        this.logger.log(`Skipping ${booklet.logs.length} logs for booklet ${booklet.id} (logs already exist)`);
-        return { success: true, saved: 0, skipped: booklet.logs.length };
-      }
-
-      if (existingLogsCount > 0 && overwriteExisting) {
-        await this.bookletLogRepository.delete({ bookletid: bookletId });
-        this.logger.log(`Deleted ${existingLogsCount} existing logs for booklet ${booklet.id}`);
-      }
-
-      const bookletLogEntries = booklet.logs.map(log => ({
-        key: log.key,
-        parameter: log.parameter,
-        bookletid: bookletId,
-        ts: Number(log.ts)
-      }));
-
-      await this.bookletLogRepository.save(bookletLogEntries);
-      this.logger.log(`Saved ${booklet.logs.length} logs for booklet ${booklet.id}`);
-
-      return { success: true, saved: booklet.logs.length, skipped: 0 };
-    } catch (error) {
-      this.logger.error(
-        `Failed to save logs for booklet ${booklet.id}: ${error.message}`
-      );
-      return { success: false, saved: 0, skipped: booklet.logs.length };
-    }
-  }
-
-  /**
-   * Store booklet sessions
-   *
-   * @param booklet - The booklet with sessions
-   * @param existingBooklet - The persisted booklet entity
-   */
-  async storeBookletSessions(
-    booklet: TcMergeBooklet,
-    existingBooklet: Booklet,
-    overwriteExisting: boolean = true
-  ): Promise<void> {
-    if (!booklet.sessions || booklet.sessions.length === 0) {
-      return;
-    }
-
-    let sessionEntries = booklet.sessions.map(session => ({
-      browser: session.browser,
-      os: session.os,
-      screen: session.screen,
-      loadcompletems: session.loadCompleteMS,
-      ts: Number(session.ts),
-      booklet: existingBooklet
-    }));
-
-    try {
-      if (overwriteExisting) {
-        await this.bookletSessionRepository.delete({
-          booklet: { id: existingBooklet.id } as Booklet
-        });
-      } else {
-        const existingSessions = await this.bookletSessionRepository.find({
-          where: {
-            booklet: { id: existingBooklet.id } as Booklet
-          },
-          select: ['browser', 'os', 'screen', 'loadcompletems', 'ts']
-        });
-        const existingSessionKeys = new Set(
-          existingSessions.map(session => [
-            session.browser || '',
-            session.os || '',
-            session.screen || '',
-            Number(session.loadcompletems) || 0,
-            Number(session.ts) || 0
-          ].join('@@'))
-        );
-
-        sessionEntries = sessionEntries.filter(session => {
-          const key = [
-            session.browser || '',
-            session.os || '',
-            session.screen || '',
-            Number(session.loadcompletems) || 0,
-            Number(session.ts) || 0
-          ].join('@@');
-          return !existingSessionKeys.has(key);
-        });
-      }
-
-      if (sessionEntries.length === 0) {
-        this.logger.log(`Skipped duplicate sessions for booklet ${booklet.id}`);
-        return;
-      }
-
-      await this.bookletSessionRepository.save(sessionEntries);
-      this.logger.log(
-        `Saved ${sessionEntries.length} sessions for booklet ${booklet.id}`
-      );
-    } catch (error) {
-      this.logger.error(
-        `Failed to save sessions for booklet ${booklet.id}: ${error.message}`
-      );
-      throw error;
-    }
-  }
-
-  /**
-   * Process units and their logs
-   *
-   * @param booklet - The booklet with units
-   * @param existingBooklet - The persisted booklet entity
-   * @param person - The person data
-   * @param overwriteExistingLogs - Whether to overwrite existing logs
-   * @param issues - Array to collect issues
-   */
-  async processUnits(
-    booklet: TcMergeBooklet,
-    existingBooklet: Booklet,
-    person: Person,
+    _unitLogs: Log[],
+    _bookletLogs: Log[],
     overwriteExistingLogs: boolean = true,
-    issues?: TestResultsUploadIssueDto[]
-  ): Promise<void> {
-    let totalLogsSaved = 0;
-    let totalLogsSkipped = 0;
-
-    for (const unit of booklet.units) {
-      if (!unit || !unit.id) {
-        this.logger.warn(
-          `Skipping invalid unit in booklet ${booklet.id} for person ${person.group}-${person.login}-${person.code}`
-        );
-        issues?.push({
-          level: 'warning',
-          category: 'invalid_unit',
-          message: `Skipping invalid unit in booklet "${booklet.id}" for person ${person.group}-${person.login}-${person.code}. Unit has no ID.`
-        });
-        continue;
-      }
-
-      let existingUnit = await this.unitRepository.findOne({
-        where: {
-          alias: unit.alias,
-          name: unit.id,
-          bookletid: existingBooklet.id
+    audit?: TestResultsImportAuditContext
+  ): Promise<LogImportResult> {
+    if (!audit) return new PersonLogWriter(this.manager, 'best-effort').write(persons, overwriteExistingLogs);
+    return this.runAuditedBatch(
+      audit,
+      persons,
+      manager => new PersonLogWriter(manager, 'atomic').write(persons, overwriteExistingLogs),
+      result => ({
+        success: result.success,
+        details: {
+          phase: 'logs', savedLogs: result.totalLogsSaved, skippedLogs: result.totalLogsSkipped, overwriteExistingLogs
         }
-      });
-
-      if (!existingUnit && unit.alias !== unit.id) {
-        existingUnit = await this.unitRepository.findOne({
-          where: {
-            alias: unit.id,
-            name: unit.id,
-            bookletid: existingBooklet.id
-          }
-        });
-      }
-
-      if (!existingUnit) {
-        this.logger.warn(
-          `Unit not found for alias: ${unit.alias}, name: ${unit.id} ${booklet.id} ${existingBooklet.id} ID${unit.id} ALIAS${unit.alias}`
-        );
-        issues?.push({
-          level: 'warning',
-          category: 'unit_not_found',
-          message: `Unit not found in database: "${unit.id}" (alias: "${unit.alias}") in booklet "${booklet.id}". The unit may not have been imported with responses.`
-        });
-        continue;
-      }
-
-      const result = await this.saveUnitLogs(unit, existingUnit, overwriteExistingLogs);
-      if (result.success) {
-        totalLogsSaved += result.saved;
-        totalLogsSkipped += result.skipped;
-      }
-    }
-
-    this.logger.log(
-      `Processed unit logs for booklet ${booklet.id}: ` +
-      `${totalLogsSaved} logs saved, ${totalLogsSkipped} logs skipped`
+      })
     );
-  }
-
-  /**
-   * Save unit logs
-   *
-   * @param unit - The unit with logs
-   * @param existingUnit - The persisted unit entity
-   * @param overwriteExisting - Whether to overwrite existing logs
-   * @returns Processing result with counts
-   */
-  async saveUnitLogs(
-    unit: TcMergeUnit,
-    existingUnit: Unit,
-    overwriteExisting: boolean = true
-  ): Promise<{ success: boolean; saved: number; skipped: number }> {
-    if (!unit.logs || unit.logs.length === 0) {
-      return { success: true, saved: 0, skipped: 0 };
-    }
-
-    try {
-      const existingLogsCount = await this.unitLogRepository.count({
-        where: { unitid: existingUnit.id }
-      });
-
-      if (existingLogsCount > 0 && !overwriteExisting) {
-        this.logger.log(`Skipping ${unit.logs.length} logs for unit ${unit.id} (logs already exist)`);
-        return { success: true, saved: 0, skipped: unit.logs.length };
-      }
-
-      if (existingLogsCount > 0 && overwriteExisting) {
-        await this.unitLogRepository.delete({ unitid: existingUnit.id });
-        this.logger.log(`Deleted ${existingLogsCount} existing logs for unit ${unit.id}`);
-      }
-
-      const unitLogEntries = unit.logs.map(log => ({
-        key: log.key,
-        parameter: log.parameter,
-        unitid: existingUnit.id,
-        ts: Number(log.ts)
-      }));
-
-      const BATCH_SIZE = 1000;
-      for (let i = 0; i < unitLogEntries.length; i += BATCH_SIZE) {
-        const batch = unitLogEntries.slice(i, i + BATCH_SIZE);
-        await this.unitLogRepository.save(batch);
-      }
-
-      this.logger.log(`Saved ${unit.logs.length} logs for unit ${unit.id}`);
-      return { success: true, saved: unit.logs.length, skipped: 0 };
-    } catch (error) {
-      this.logger.error(
-        `Failed to save logs for unit ${unit.id}: ${error.message}`
-      );
-      return { success: false, saved: 0, skipped: unit.logs.length };
-    }
   }
 }

@@ -1,6 +1,7 @@
 import {
-  Component, OnInit, ViewChild, AfterViewInit, inject
+  Component, OnInit, inject, viewChild, effect, signal, DestroyRef, ChangeDetectionStrategy
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatSort, MatSortModule } from '@angular/material/sort';
 import {
@@ -19,16 +20,19 @@ import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatAnchor, MatButton } from '@angular/material/button';
 import {
-  FormBuilder,
+  NonNullableFormBuilder,
   FormGroup,
+  FormControl,
   ReactiveFormsModule,
   Validators
 } from '@angular/forms';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { SearchFilterComponent } from '../../../shared/search-filter/search-filter.component';
 import { CoderService } from '../../services/coder.service';
 import { Coder } from '../../models/coder.model';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coder-list',
   templateUrl: './coder-list.component.html',
   styleUrls: ['./coder-list.component.scss'],
@@ -55,20 +59,28 @@ import { Coder } from '../../models/coder.model';
     MatButton
   ]
 })
-export class CoderListComponent implements OnInit, AfterViewInit {
-  private coderService = inject(CoderService);
-  private snackBar = inject(MatSnackBar);
-  private fb = inject(FormBuilder);
+export class CoderListComponent implements OnInit {
+  private readonly uiTranslate = injectUiTranslator();
 
-  displayedColumns: string[] = ['selectCheckbox', 'name', 'displayName', 'email', 'assignedJobs'];
+  private coderService = inject(CoderService);
+  private readonly destroyRef = inject(DestroyRef);
+  private snackBar = inject(MatSnackBar);
+  private fb = inject(NonNullableFormBuilder);
+
+  protected displayedColumns: string[] = ['selectCheckbox', 'name', 'displayName', 'email', 'assignedJobs'];
   dataSource = new MatTableDataSource<Coder>([]);
-  selection = new SelectionModel<Coder>(true, []);
-  isLoading = false;
-  coderForm: FormGroup;
+  protected selection = new SelectionModel<Coder>(true, []);
+  protected readonly isLoading = signal(false);
+  coderForm: FormGroup<{
+    name: FormControl<string>;
+    displayName: FormControl<string>;
+    email: FormControl<string>;
+  }>;
+
   isEditing = false;
   editingCoderId: number | null = null;
 
-  @ViewChild(MatSort) sort!: MatSort;
+  readonly sort = viewChild(MatSort);
   constructor() {
     this.coderForm = this.fb.group({
       name: ['', Validators.required],
@@ -81,21 +93,21 @@ export class CoderListComponent implements OnInit, AfterViewInit {
     this.loadCoders();
   }
 
-  ngAfterViewInit(): void {
-    this.dataSource.sort = this.sort;
-  }
+  private readonly synchronizeSort = effect(() => {
+    this.dataSource.sort = this.sort() ?? null;
+  });
 
   loadCoders(): void {
-    this.isLoading = true;
+    this.isLoading.set(true);
 
-    this.coderService.getCoders().subscribe({
+    this.coderService.getCoders().pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: coders => {
         this.dataSource.data = coders;
-        this.isLoading = false;
+        this.isLoading.set(false);
       },
       error: () => {
-        this.snackBar.open('Fehler beim Laden der Kodierer', 'Schließen', { duration: 3000 });
-        this.isLoading = false;
+        this.snackBar.open(this.uiTranslate('ui-text.coder-list.load-failed'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
+        this.isLoading.set(false);
       }
     });
   }
@@ -128,20 +140,20 @@ export class CoderListComponent implements OnInit, AfterViewInit {
 
   createCoder(): void {
     if (this.coderForm.invalid) {
-      this.snackBar.open('Bitte füllen Sie alle erforderlichen Felder aus', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coder-list.required-fields'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       return;
     }
 
-    const newCoder = this.coderForm.value;
+    const newCoder = this.coderForm.getRawValue();
 
-    this.coderService.createCoder(newCoder).subscribe({
+    this.coderService.createCoder(newCoder).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
-        this.snackBar.open('Kodierer erfolgreich erstellt', 'Schließen', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.coder-list.create-success'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
         this.loadCoders();
         this.coderForm.reset();
       },
       error: () => {
-        this.snackBar.open('Fehler beim Erstellen des Kodierers', 'Schließen', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.coder-list.create-failed'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       }
     });
   }
@@ -164,46 +176,46 @@ export class CoderListComponent implements OnInit, AfterViewInit {
 
   updateCoder(): void {
     if (this.coderForm.invalid || !this.editingCoderId) {
-      this.snackBar.open('Bitte füllen Sie alle erforderlichen Felder aus', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coder-list.required-fields'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       return;
     }
 
-    const updatedCoder = this.coderForm.value;
+    const updatedCoder = this.coderForm.getRawValue();
 
-    this.coderService.updateCoder(this.editingCoderId, updatedCoder).subscribe({
+    this.coderService.updateCoder(this.editingCoderId, updatedCoder).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
-        this.snackBar.open('Kodierer erfolgreich aktualisiert', 'Schließen', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.coder-list.update-success'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
         this.loadCoders();
         this.isEditing = false;
         this.editingCoderId = null;
         this.coderForm.reset();
       },
       error: () => {
-        this.snackBar.open('Fehler beim Aktualisieren des Kodierers', 'Schließen', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.coder-list.update-failed'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       }
     });
   }
 
   deleteCoders(): void {
     if (this.selection.selected.length === 0) {
-      this.snackBar.open('Bitte wählen Sie mindestens einen Kodierer aus', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coder-list.selection-required'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       return;
     }
 
     const deletePromises = this.selection.selected.map(coder => this.coderService.deleteCoder(coder.id));
 
     Promise.all(deletePromises).then(() => {
-      this.snackBar.open('Kodierer erfolgreich gelöscht', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coder-list.delete-success'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       this.loadCoders();
       this.selection.clear();
     }).catch(() => {
-      this.snackBar.open('Fehler beim Löschen der Kodierer', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coder-list.delete-failed'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
     });
   }
 
   getAssignedJobsText(coder: Coder): string {
     if (!coder.assignedJobs || coder.assignedJobs.length === 0) {
-      return 'Keine';
+      return this.uiTranslate('coding.trainings.compare.none');
     }
     return coder.assignedJobs.join(', ');
   }

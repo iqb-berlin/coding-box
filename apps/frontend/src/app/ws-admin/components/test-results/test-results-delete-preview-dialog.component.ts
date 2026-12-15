@@ -1,13 +1,15 @@
-import { CommonModule } from '@angular/common';
-import { Component, Inject } from '@angular/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxChange, MatCheckboxModule } from '@angular/material/checkbox';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestResultsDeletePreviewDto } from '../../../../../../../api-dto/test-results/test-results-deletion.dto';
 
 export interface TestResultsDeletePreviewDialogData {
   preview: TestResultsDeletePreviewDto;
+  sourcePersonCount?: number;
 }
 
 interface DeleteMetric {
@@ -17,10 +19,11 @@ interface DeleteMetric {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-delete-preview-dialog',
   standalone: true,
   imports: [
-    CommonModule,
+    TranslateModule,
     MatButtonModule,
     MatCheckboxModule,
     MatDialogModule,
@@ -30,14 +33,14 @@ interface DeleteMetric {
   styleUrls: ['./test-results-delete-preview-dialog.component.scss']
 })
 export class TestResultsDeletePreviewDialogComponent {
-  acknowledged = false;
+  private readonly uiTranslate = injectUiTranslator();
 
-  constructor(
-    private dialogRef: MatDialogRef<TestResultsDeletePreviewDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: TestResultsDeletePreviewDialogData
-  ) {}
+  private dialogRef = inject<MatDialogRef<TestResultsDeletePreviewDialogComponent>>(MatDialogRef);
+  data = inject<TestResultsDeletePreviewDialogData>(MAT_DIALOG_DATA);
 
-  get preview(): TestResultsDeletePreviewDto {
+  protected acknowledged = false;
+
+  protected get preview(): TestResultsDeletePreviewDto {
     return this.data.preview;
   }
 
@@ -51,50 +54,50 @@ export class TestResultsDeletePreviewDialogComponent {
 
   get dialogTitle(): string {
     if (this.isLogDelete) {
-      return 'Logs unwiderruflich entfernen';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-logs-title');
     }
 
     if (this.isResponseCleanup) {
-      return 'Antworten unwiderruflich löschen';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-responses-title');
     }
 
-    return 'Testergebnisse unwiderruflich löschen';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-results-title');
   }
 
-  get warningText(): string {
+  protected get warningText(): string {
     if (this.isLogDelete) {
-      return 'Diese Aktion entfernt nur Logs und Sitzungsdaten dauerhaft. Testergebnisse, Antworten, Testhefte und Aufgaben bleiben erhalten.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-logs-description');
     }
 
     if (this.isResponseCleanup) {
-      return 'Diese Aktion entfernt nur die ausgewählten Antwortwerte dauerhaft. Testpersonen, Testhefte, Aufgaben und Logs bleiben erhalten.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-responses-description');
     }
 
-    return 'Diese Aktion entfernt die Daten dauerhaft. Eine Wiederherstellung ist danach nicht möglich.';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-results-description');
   }
 
-  get metricAriaLabel(): string {
+  protected get metricAriaLabel(): string {
     if (this.isLogDelete) {
-      return 'Betroffene Logs';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.affected-logs');
     }
 
     if (this.isResponseCleanup) {
-      return 'Betroffene Antworten';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.affected-responses');
     }
 
-    return 'Betroffene Testergebnisse';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.affected-results');
   }
 
-  get countNote(): string {
+  protected get countNote(): string {
     if (this.isLogDelete) {
-      return 'Gezählt werden vorhandene Log- und Sitzungsdatensätze. Ergebnisdaten und Antworten werden nicht gelöscht.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.logs-count-hint');
     }
 
     if (this.isResponseCleanup) {
-      return 'Gezählt werden Antworten mit passendem Chunk-Zeitstempel. Antworten ohne auswertbaren Zeitstempel werden nicht gelöscht.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.responses-count-hint');
     }
 
-    return 'Die Zählweise entspricht der Arbeitsbereich-Übersicht: Testhefte, Aufgaben und Antworten werden eindeutig gezählt.';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.results-count-hint');
   }
 
   get hasCodingImpact(): boolean {
@@ -111,11 +114,10 @@ export class TestResultsDeletePreviewDialogComponent {
 
   get codingImpactText(): string {
     if (this.isResponseCleanup) {
-      return 'Mit diesen Antworten werden auch vorhandene Antwort-Kodierungen entfernt. Die betroffenen Aufgabenbearbeitungen werden danach als veraltet markiert.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.response-codings-hint');
     }
 
-    return 'Mit diesen Testergebnissen werden auch vorhandene Kodierergebnisse entfernt. ' +
-      'Danach erscheinen diese gelöschten Fälle nicht als veralteter Kodierstand.';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.results-codings-hint', { value1: this.uiTranslate('ui-text.test-results-delete-preview-dialog.freshness-hint') });
   }
 
   get codingImpactMetrics(): DeleteMetric[] {
@@ -128,41 +130,41 @@ export class TestResultsDeletePreviewDialogComponent {
 
     return [
       {
-        label: 'Aufgabenbearbeitungen',
+        label: this.uiTranslate('ui-text.coding-management.task-result-plural'),
         value: impact.affectedUnits || 0,
-        hint: 'mit Kodierung'
+        hint: this.uiTranslate('ui-text.test-results-delete-preview-dialog.with-coding')
       },
       {
-        label: 'Auto-Coding 1',
+        label: this.uiTranslate('ui-text.coding-freshness-text.first-autocoding'),
         value: impact.autoCodingV1 || 0,
         hint: 'Antwort-Kodierungen'
       },
       {
-        label: 'Manuelle Kodierung',
+        label: this.uiTranslate('ws-admin.manual-coding'),
         value: impact.manualCodingV2 || 0,
         hint: 'Antwort-Kodierungen'
       },
       {
-        label: 'Auto-Coding 2',
+        label: this.uiTranslate('ui-text.coding-freshness-text.second-autocoding'),
         value: impact.autoCodingV3 || 0,
         hint: 'Antwort-Kodierungen'
       }
     ];
   }
 
-  get acknowledgementLabel(): string {
+  protected get acknowledgementLabel(): string {
     if (this.isLogDelete) {
-      return 'Ich verstehe, dass diese Logs endgültig entfernt werden.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.confirm-logs');
     }
 
     if (this.isResponseCleanup) {
-      return 'Ich verstehe, dass diese Antworten endgültig gelöscht werden.';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.confirm-responses');
     }
 
-    return 'Ich verstehe, dass diese Testergebnisse endgültig gelöscht werden.';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.confirm-results');
   }
 
-  get confirmButtonIcon(): string {
+  protected get confirmButtonIcon(): string {
     return this.isLogDelete || this.isResponseCleanup ?
       'delete_sweep' :
       'delete_forever';
@@ -170,14 +172,14 @@ export class TestResultsDeletePreviewDialogComponent {
 
   get confirmButtonLabel(): string {
     if (this.isLogDelete) {
-      return 'Logs entfernen';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-logs');
     }
 
     if (this.isResponseCleanup) {
-      return 'Antworten löschen';
+      return this.uiTranslate('ui-text.test-results-delete-preview-dialog.delete-responses');
     }
 
-    return 'Löschung starten';
+    return this.uiTranslate('ui-text.test-results-delete-preview-dialog.start-deletion');
   }
 
   get metrics(): DeleteMetric[] {
@@ -188,15 +190,15 @@ export class TestResultsDeletePreviewDialogComponent {
           value: this.preview.bookletLogs || 0
         },
         {
-          label: 'Aufgaben-Logs',
+          label: this.uiTranslate('ui-text.test-results-delete-preview-dialog.unit-logs'),
           value: this.preview.unitLogs || 0
         },
         {
-          label: 'Sitzungen',
+          label: this.uiTranslate('ui-text.test-results-delete-preview-dialog.sessions'),
           value: this.preview.sessions || 0
         },
         {
-          label: 'Testpersonen',
+          label: this.uiTranslate('ws-admin.test-persons'),
           value: this.preview.persons,
           hint: 'betroffen'
         }
@@ -206,22 +208,22 @@ export class TestResultsDeletePreviewDialogComponent {
     if (this.isResponseCleanup) {
       return [
         {
-          label: 'Antworten',
+          label: this.uiTranslate('variable-analysis.total-cases'),
           value: this.preview.responses,
-          hint: 'mit Chunk-Zeitstempel'
+          hint: this.uiTranslate('ui-text.test-results-delete-preview-dialog.with-chunk-timestamp')
         },
         {
-          label: 'Aufgaben',
+          label: this.uiTranslate('coding.jobs.table.units'),
           value: this.preview.units,
           hint: 'betroffen'
         },
         {
-          label: 'Testhefte',
+          label: this.uiTranslate('ui-text.files-validation.booklets'),
           value: this.preview.booklets,
           hint: 'betroffen'
         },
         {
-          label: 'Testpersonen',
+          label: this.uiTranslate('ws-admin.test-persons'),
           value: this.preview.persons,
           hint: 'betroffen'
         }
@@ -229,19 +231,19 @@ export class TestResultsDeletePreviewDialogComponent {
     }
 
     return [
-      { label: 'Testpersonen', value: this.preview.persons },
+      { label: this.uiTranslate('ws-admin.test-persons'), value: this.preview.persons },
       {
-        label: 'Testhefte',
+        label: this.uiTranslate('ui-text.files-validation.booklets'),
         value: this.preview.booklets,
         hint: 'einzigartig'
       },
       {
-        label: 'Aufgaben',
+        label: this.uiTranslate('coding.jobs.table.units'),
         value: this.preview.units,
         hint: 'einzigartig'
       },
       {
-        label: 'Antworten',
+        label: this.uiTranslate('variable-analysis.total-cases'),
         value: this.preview.responses,
         hint: 'einzigartig'
       }
@@ -266,6 +268,7 @@ export class TestResultsDeletePreviewDialogComponent {
   get requiresAcknowledgement(): boolean {
     if (this.isLogDelete) {
       return this.preview.scope === 'filteredPersons' ||
+        this.preview.scope === 'filteredGroups' ||
         this.preview.scope === 'groups' ||
         this.totalLogRows >= 100;
     }
@@ -275,6 +278,7 @@ export class TestResultsDeletePreviewDialogComponent {
     }
 
     return this.preview.scope === 'filteredPersons' ||
+      this.preview.scope === 'filteredGroups' ||
       this.preview.scope === 'groups' ||
       this.preview.persons > 1 ||
       this.preview.responses >= 100;
@@ -291,29 +295,29 @@ export class TestResultsDeletePreviewDialogComponent {
       (!this.requiresAcknowledgement || this.acknowledged);
   }
 
-  get visibleGroups(): string[] {
+  protected get visibleGroups(): string[] {
     return this.preview.groups.slice(0, 6);
   }
 
-  get visibleBooklets(): string[] {
+  protected get visibleBooklets(): string[] {
     return this.preview.bookletNames.slice(0, 6);
   }
 
-  get visibleUnits(): string[] {
+  protected get visibleUnits(): string[] {
     return this.preview.unitNames.slice(0, 6);
   }
 
-  get hasDetails(): boolean {
+  protected get hasDetails(): boolean {
     return this.preview.groups.length > 0 ||
       this.preview.bookletNames.length > 0 ||
       this.preview.unitNames.length > 0;
   }
 
-  get hasResponseCleanupDetails(): boolean {
+  protected get hasResponseCleanupDetails(): boolean {
     return this.isResponseCleanup && !!this.preview.responseCleanup;
   }
 
-  get responseCleanupTimeText(): string {
+  protected get responseCleanupTimeText(): string {
     const cleanup = this.preview.responseCleanup;
     if (!cleanup) {
       return '';
@@ -331,19 +335,19 @@ export class TestResultsDeletePreviewDialogComponent {
     const variableIds = this.preview.responseCleanup?.variableIds || [];
     return variableIds.length > 0 ?
       variableIds.join(', ') :
-      'Alle Variablen der ausgewählten Aufgaben';
+      this.uiTranslate('ui-text.test-results-delete-preview-dialog.all-unit-variables');
   }
 
   get responseCleanupSubformText(): string {
     const subforms = this.preview.responseCleanup?.subforms || [];
-    return subforms.length > 0 ? subforms.join(', ') : 'Alle Subforms';
+    return subforms.length > 0 ? subforms.join(', ') : this.uiTranslate('ui-text.test-results-delete-preview-dialog.all-subforms');
   }
 
   get responseCleanupUnknownTimestampResponses(): number {
     return this.preview.responseCleanup?.unknownTimestampResponses || 0;
   }
 
-  get responseCleanupSamples() {
+  protected get responseCleanupSamples() {
     return this.preview.responseCleanup?.samples || [];
   }
 
@@ -357,11 +361,11 @@ export class TestResultsDeletePreviewDialogComponent {
     }
   }
 
-  cancel(): void {
+  protected cancel(): void {
     this.dialogRef.close(false);
   }
 
-  formatTimestamp(value: string | number | null | undefined): string {
+  protected formatTimestamp(value: string | number | null | undefined): string {
     if (value === null || value === undefined) {
       return '-';
     }

@@ -1,16 +1,18 @@
+import { TranslateModule } from '@ngx-translate/core';
 import {
-  Component, Inject, OnInit, OnDestroy,
-  ChangeDetectorRef
+  Component, OnInit, OnDestroy, ChangeDetectionStrategy, DestroyRef, inject
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA, MatDialog, MatDialogModule, MatDialogRef
 } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
-import { CommonModule } from '@angular/common';
+
 import { MatIconModule } from '@angular/material/icon';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { Subscription } from 'rxjs';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { AppService } from '../../../core/services/app.service';
 import { ValidationTaskStateService } from '../../../shared/services/validation/validation-task-state.service';
 import { ContentDialogComponent } from '../../../shared/dialogs/content-dialog/content-dialog.component';
@@ -44,17 +46,16 @@ import { ValidationBatchRunnerService } from '../../../shared/services/validatio
  * });
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-validation-dialog',
   templateUrl: './validation-dialog.component.html',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
     MatExpansionModule,
     MatSnackBarModule,
-    // Panel components
     ValidationResultBannerComponent,
     TestTakersValidationPanelComponent,
     VariablesValidationPanelComponent,
@@ -93,36 +94,25 @@ import { ValidationBatchRunnerService } from '../../../shared/services/validatio
   `]
 })
 export class ValidationDialogComponent implements OnInit, OnDestroy {
+  private readonly uiTranslate = injectUiTranslator();
+
+  data = inject<{
+    autoStart?: boolean;
+  }>(MAT_DIALOG_DATA);
+
+  private dialogRef = inject<MatDialogRef<ValidationDialogComponent>>(MatDialogRef);
+  private dialog = inject(MatDialog);
+  private appService = inject(AppService);
+  private validationTaskStateService = inject(ValidationTaskStateService);
+  private batchRunnerService = inject(ValidationBatchRunnerService);
+  private fileService = inject(FileService);
+  private snackBar = inject(MatSnackBar);
+
+  private readonly destroyRef = inject(DestroyRef);
+
   private subscriptions: Subscription[] = [];
 
-  constructor(
-    @Inject(MAT_DIALOG_DATA) public data: { autoStart?: boolean },
-    private dialogRef: MatDialogRef<ValidationDialogComponent>,
-    private dialog: MatDialog,
-    private appService: AppService,
-    private validationTaskStateService: ValidationTaskStateService,
-    private batchRunnerService: ValidationBatchRunnerService,
-    private cdr: ChangeDetectorRef,
-    private fileService: FileService,
-    private snackBar: MatSnackBar
-  ) {}
-
   ngOnInit(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-
-    // Subscribe to state changes to ensure UI updates correctly
-    const sub1 = this.validationTaskStateService.observeValidationResults(workspaceId)
-      .subscribe(() => {
-        this.cdr.markForCheck();
-      });
-    this.subscriptions.push(sub1);
-
-    const sub2 = this.validationTaskStateService.observeTaskIds(workspaceId)
-      .subscribe(() => {
-        this.cdr.markForCheck();
-      });
-    this.subscriptions.push(sub2);
-
     // Auto-start functionality
     if (this.data?.autoStart) {
       this.startAllValidations();
@@ -143,7 +133,7 @@ export class ValidationDialogComponent implements OnInit, OnDestroy {
   /**
    * Check if any validation is currently running
    */
-  isAnyValidationRunning(): boolean {
+  protected isAnyValidationRunning(): boolean {
     const workspaceId = this.appService.selectedWorkspaceId;
     const taskIds = this.validationTaskStateService.getAllTaskIds(workspaceId);
     return Object.values(taskIds).some(id => id !== null && id !== undefined);
@@ -155,11 +145,11 @@ export class ValidationDialogComponent implements OnInit, OnDestroy {
   showUnitXml(fileName: string): void {
     const workspaceId = this.appService.selectedWorkspaceId;
 
-    this.fileService.getUnitContentXml(workspaceId, fileName).subscribe(xmlContent => {
+    const subscription = this.fileService.getUnitContentXml(workspaceId, fileName).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(xmlContent => {
       if (!xmlContent) {
         this.snackBar.open(
-          `Fehler beim Abrufen der Unit-XML für ${fileName}`,
-          'Schließen',
+          this.uiTranslate('ui-text.validation-dialog.unit-xml-load-failed', { fileName: fileName }),
+          this.uiTranslate('deferred-view.close'),
           { duration: 5000 }
         );
         return;
@@ -169,12 +159,13 @@ export class ValidationDialogComponent implements OnInit, OnDestroy {
         maxWidth: '1000px',
         height: '80vh',
         data: {
-          title: `Unit XML: ${fileName}`,
+          title: this.uiTranslate('ui-text.validation-dialog.unit-xml', { fileName: fileName }),
           content: xmlContent,
           isXml: true
         }
       });
     });
+    this.subscriptions.push(subscription);
   }
 
   /**
@@ -213,55 +204,55 @@ export class ValidationDialogComponent implements OnInit, OnDestroy {
   /**
    * Get overall headline text
    */
-  getOverallHeadline(): string {
+  protected getOverallHeadline(): string {
     const status = this.getOverallStatus();
     switch (status) {
       case 'running':
-        return 'Validierungen laufen...';
+        return this.uiTranslate('ui-text.validation-dialog.running');
       case 'failed':
-        return 'Einige Prüfungen sind fehlgeschlagen';
+        return this.uiTranslate('ui-text.validation-dialog.some-failed');
       case 'success':
-        return 'Alle Prüfungen bestanden';
+        return this.uiTranslate('ui-text.validation-dialog.all-passed');
       case 'partial':
-        return 'Einige Prüfungen bestanden';
+        return this.uiTranslate('ui-text.validation-dialog.some-passed');
       default:
-        return 'Bereit zum Prüfen';
+        return this.uiTranslate('ui-text.validation-dialog.ready');
     }
   }
 
   /**
    * Get overall subline text
    */
-  getOverallSubline(): string {
+  protected getOverallSubline(): string {
     const status = this.getOverallStatus();
     if (status === 'running') {
-      return 'Bitte warten Sie, bis alle Validierungen abgeschlossen sind.';
+      return this.uiTranslate('ui-text.validation-dialog.wait-for-validation');
     }
     if (status === 'failed') {
-      return 'Bitte beheben Sie die gefundenen Fehler.';
+      return this.uiTranslate('ui-text.validation-dialog.errors-found');
     }
     if (status === 'success') {
-      return 'Alle Antwortdaten sind gültig.';
+      return this.uiTranslate('ui-text.validation-dialog.all-data-valid');
     }
     if (status === 'partial') {
-      return 'Es liegen noch nicht für alle Prüfungen Ergebnisse vor.';
+      return this.uiTranslate('ui-text.validation-dialog.partial-results');
     }
-    return 'Starten Sie die Prüfungen, um Ihre Antwortdaten zu validieren.';
+    return this.uiTranslate('ui-text.validation-dialog.start-hint');
   }
 
   /**
    * Get recommended next step
    */
-  getRecommendedNextStep(): string {
+  protected getRecommendedNextStep(): string {
     const status = this.getOverallStatus();
     if (status === 'failed') {
-      return 'Beheben Sie die Fehler und führen Sie die Prüfungen erneut durch.';
+      return this.uiTranslate('ui-text.validation-dialog.correct-and-rerun-hint');
     }
     if (status === 'success') {
-      return 'Sie können den Dialog schließen.';
+      return this.uiTranslate('ui-text.validation-dialog.close-hint');
     }
     if (status === 'partial') {
-      return 'Starten Sie die noch offenen Prüfungen.';
+      return this.uiTranslate('ui-text.validation-dialog.run-remaining-hint');
     }
     return '';
   }

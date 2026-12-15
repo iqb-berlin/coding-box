@@ -1,7 +1,10 @@
+@let unitDefValue = unitDef();
+@let unitPlayerValue = unitPlayer();
+@let errorMessageValue = errorMessage();
 <div class="dialog-container">
   <div class="dialog-header">
-    <h2 class="dialog-title">Aufgabendefinition: {{ data.unitId }}</h2>
-    <button mat-icon-button (click)="close()" class="close-button">
+    <h2 class="dialog-title">{{ 'ui-text.unit-definition-player-dialog.title' | translate: { unitId: (data.unitId) } }}</h2>
+    <button mat-icon-button (click)="close()" class="close-button" [attr.aria-label]="'deferred-view.close' | translate">
       <mat-icon>close</mat-icon>
     </button>
   </div>
@@ -9,28 +12,34 @@
   <mat-divider></mat-divider>
 
   <mat-dialog-content>
-    <div *ngIf="isLoading" class="loading-container">
-      <mat-spinner diameter="40"></mat-spinner>
-      <p>Aufgabendefinition wird geladen...</p>
-    </div>
+    @if (isLoading()) {
+      <div class="loading-container">
+        <mat-spinner diameter="40"></mat-spinner>
+        <p>{{ 'ui-text.unit-definition-player-dialog.loading' | translate }}</p>
+      </div>
+    }
 
-    <div *ngIf="!isLoading && errorMessage" class="error-container">
-      <mat-icon color="warn">error</mat-icon>
-      <p>{{ errorMessage }}</p>
-    </div>
+    @if (!isLoading() && errorMessageValue) {
+      <div class="error-container">
+        <mat-icon color="warn">error</mat-icon>
+        <p>{{ errorMessageValue }}</p>
+      </div>
+    }
 
-    <div *ngIf="!isLoading && !errorMessage && unitDef && unitPlayer" class="player-container">
-      <coding-box-unit-player
-        [unitDef]="unitDef"
-        [unitPlayer]="unitPlayer"
-        [printMode]="true">
-      </coding-box-unit-player>
-    </div>
+    @if (!isLoading() && !errorMessageValue && unitDefValue && unitPlayerValue) {
+      <div class="player-container">
+        <coding-box-unit-player
+          [unitDef]="unitDefValue"
+          [unitPlayer]="unitPlayerValue"
+          [printMode]="true">
+        </coding-box-unit-player>
+      </div>
+    }
   </mat-dialog-content>
 
   <mat-divider></mat-divider>
 
   <mat-dialog-actions align="end">
-    <button mat-button (click)="close()">Schließen</button>
+    <button mat-button (click)="close()">{{ 'deferred-view.close' | translate }}</button>
   </mat-dialog-actions>
 </div>

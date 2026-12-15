@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { PassThrough, Writable } from 'stream';
-import * as fs from 'fs';
+import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { BadRequestException } from '@nestjs/common';
@@ -18,6 +18,7 @@ import {
 } from '../../database/services/coding';
 import { JobQueueService } from '../../job-queue/job-queue.service';
 import { CacheService } from '../../cache/cache.service';
+import { ItemMatrixDiagnosticsArchive } from '../../database/services/coding/item-matrix-diagnostics-archive';
 
 jest.mock('../../database/services/workspace/workspace-files.service', () => ({
   WorkspaceFilesService: jest.fn()
@@ -36,7 +37,7 @@ const createController = (
   codingExportOrchestratorService,
   jobQueueService,
   codingPsychometricExportService,
-  new ExportArtifactService(cacheService)
+  new ExportArtifactService(cacheService, {} as never)
 );
 
 const createWritableResponse = () => {
@@ -86,6 +87,39 @@ const createWritableResponse = () => {
 };
 
 describe('WorkspaceCodingExportController', () => {
+  it('serves the saved diagnosis after both queue and Redis entries are removed, with workspace isolation', async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-controller-'));
+    const root = jest.spyOn(ItemMatrixDiagnosticsArchive.prototype, 'getRootDirectory').mockReturnValue(directory);
+    const csvPath = path.join(directory, 'source.csv');
+    fs.writeFileSync(csvPath, 'full cell diagnosis');
+    const queue = { getExportJob: jest.fn().mockResolvedValue(null) };
+    const cache = { get: jest.fn().mockResolvedValue(null) };
+    const controller = createController({} as never, {} as never, {} as never, queue as never, cache as never, {} as never);
+    try {
+      const archive = new ItemMatrixDiagnosticsArchive();
+      const id = await archive.publish(5, {
+        jobId: '214', createdAt: 1000, total: 1, version: 'v2', matrixValue: 'score', missingsProfileId: 4
+      }, { total: 1, sampleLimit: 20, groups: [] }, csvPath);
+      expect(await controller.listArchivedItemMatrixDiagnostics(5)).toHaveLength(1);
+      expect(await controller.listArchivedItemMatrixDiagnostics(6)).toEqual([]);
+      expect(await controller.getArchivedItemMatrixDiagnostics(5, id)).toMatchObject({ total: 1 });
+      await expect(controller.getArchivedItemMatrixDiagnostics(6, id)).rejects.toThrow('not found');
+      const response = createWritableResponse();
+      let body = '';
+      response.on('data', chunk => { body += chunk.toString(); });
+      await controller.downloadArchivedItemMatrixDiagnostics(5, id, response as never);
+      expect(body).toBe('full cell diagnosis');
+      expect(queue.getExportJob).not.toHaveBeenCalled();
+      expect(cache.get).not.toHaveBeenCalled();
+      for (const method of [controller.listArchivedItemMatrixDiagnostics,
+        controller.getArchivedItemMatrixDiagnostics, controller.downloadArchivedItemMatrixDiagnostics]) {
+        expect(Reflect.getMetadata(GUARDS_METADATA, method)).toEqual([JwtAuthGuard, WorkspaceGuard, AccessLevelGuard]);
+      }
+    } finally {
+      root.mockRestore();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
   const codingPsychometricExportServiceMock =
     {} as CodingPsychometricExportService;
 
@@ -266,6 +300,7 @@ describe('WorkspaceCodingExportController', () => {
     await expect(
       controller.startExportJob(5, { user: { id: 2 } } as never, {
         exportType: 'item-matrix',
+        missingsProfileId: 1,
         version: 'v4' as never
       })
     ).rejects.toThrow(BadRequestException);
@@ -394,6 +429,51 @@ describe('WorkspaceCodingExportController', () => {
     });
   });
 
+  it('forwards direct aggregated export options and sends the generated workbook', async () => {
+    const workbook = Buffer.from('xlsx');
+    const codingExportService = { exportCodingResultsAggregated: jest.fn().mockResolvedValue(workbook) };
+    const controller = createController(
+      {} as CodingListExportService,
+      codingExportService as unknown as CodingExportService,
+      {} as CodingExportOrchestratorService,
+      {} as JobQueueService,
+      {} as CacheService,
+      codingPsychometricExportServiceMock
+    );
+    const request = {};
+    const response = { setHeader: jest.fn(), send: jest.fn() };
+
+    await controller.exportCodingResultsAggregated(
+      5,
+      response as never,
+      request as never,
+      false,
+      true,
+      'token',
+      true,
+      false,
+      'new-column-per-coder',
+      true,
+      false,
+      true
+    );
+
+    expect(codingExportService.exportCodingResultsAggregated).toHaveBeenCalledWith({
+      workspaceId: 5,
+      outputCommentsInsteadOfCodes: false,
+      includeReplayUrl: true,
+      authToken: 'token',
+      req: request,
+      anonymizeCoders: true,
+      usePseudoCoders: false,
+      doubleCodingMethod: 'new-column-per-coder',
+      includeComments: true,
+      includeModalValue: false,
+      excludeAutoCoded: true
+    });
+    expect(response.send).toHaveBeenCalledWith(workbook);
+  });
+
   it('uses the streaming-capable export service for direct by-coder exports', async () => {
     const codingExportService = {
       exportCodingResultsByCoder: jest
@@ -420,25 +500,57 @@ describe('WorkspaceCodingExportController', () => {
       5,
       response as never,
       request as never,
-      'true',
-      'true',
+      true,
+      true,
       'token',
-      'true',
-      'false',
-      'true'
-    );
-
-    expect(codingExportService.exportCodingResultsByCoder).toHaveBeenCalledWith(
-      5,
-      true,
-      true,
       true,
       false,
-      'token',
-      request,
       true
     );
+
+    expect(codingExportService.exportCodingResultsByCoder).toHaveBeenCalledWith({
+      workspaceId: 5,
+      outputCommentsInsteadOfCodes: true,
+      includeReplayUrl: true,
+      anonymizeCoders: true,
+      usePseudoCoders: false,
+      authToken: 'token',
+      req: request,
+      excludeAutoCoded: true
+    });
     expect(response.send).toHaveBeenCalledWith(Buffer.from('xlsx'));
+  });
+
+  it('maps each direct variable export flag to its named option', async () => {
+    const workbook = Buffer.from('xlsx');
+    const codingExportService = { exportCodingResultsByVariable: jest.fn().mockResolvedValue(workbook) };
+    const controller = createController(
+      {} as CodingListExportService,
+      codingExportService as unknown as CodingExportService,
+      {} as CodingExportOrchestratorService,
+      {} as JobQueueService,
+      {} as CacheService,
+      codingPsychometricExportServiceMock
+    );
+    const res = { setHeader: jest.fn(), send: jest.fn() };
+    const req = {};
+    await controller.exportCodingResultsByVariable(
+      5, res as never, req as never, true, false, true, false, true, 'token', false, true, false
+    );
+    expect(codingExportService.exportCodingResultsByVariable).toHaveBeenCalledWith({
+      workspaceId: 5,
+      req,
+      authToken: 'token',
+      includeModalValue: true,
+      includeDoubleCoded: false,
+      includeComments: true,
+      outputCommentsInsteadOfCodes: false,
+      includeReplayUrl: true,
+      anonymizeCoders: false,
+      usePseudoCoders: true,
+      excludeAutoCoded: false
+    });
+    expect(res.send).toHaveBeenCalledWith(workbook);
   });
 
   it('uses the streaming-capable export service for direct coding-times exports', async () => {
@@ -461,17 +573,14 @@ describe('WorkspaceCodingExportController', () => {
     await controller.exportCodingTimesReport(
       5,
       response as never,
-      'true',
-      'false',
-      'true'
-    );
-
-    expect(codingExportService.exportCodingTimesReport).toHaveBeenCalledWith(
-      5,
       true,
       false,
       true
     );
+
+    expect(codingExportService.exportCodingTimesReport).toHaveBeenCalledWith({
+      workspaceId: 5, anonymizeCoders: true, usePseudoCoders: false, excludeAutoCoded: true
+    });
     expect(response.send).toHaveBeenCalledWith(Buffer.from('xlsx'));
   });
 
@@ -510,7 +619,14 @@ describe('WorkspaceCodingExportController', () => {
 
     expect(
       codingExportService.estimateCodingResultsByVariableExport
-    ).toHaveBeenCalledWith(5, 'by-variable', true, [1], [2], [3]);
+    ).toHaveBeenCalledWith({
+      workspaceId: 5,
+      exportType: 'by-variable',
+      excludeAutoCoded: true,
+      jobDefinitionIds: [1],
+      coderTrainingIds: [2],
+      coderIds: [3]
+    });
   });
 
   it('does not apply the worksheet limit flag to compact by-variable estimates', async () => {
@@ -544,14 +660,9 @@ describe('WorkspaceCodingExportController', () => {
 
     expect(
       codingExportService.estimateCodingResultsByVariableExport
-    ).toHaveBeenCalledWith(
-      5,
-      'by-variable-compact',
-      false,
-      undefined,
-      undefined,
-      undefined
-    );
+    ).toHaveBeenCalledWith({
+      workspaceId: 5, exportType: 'by-variable-compact', excludeAutoCoded: false
+    });
   });
 
   it('rejects export estimates for unsupported export types', async () => {
@@ -583,7 +694,8 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5 },
         getState: jest.fn().mockResolvedValue('completed'),
-        progress: jest.fn().mockResolvedValue(100),
+        progress: 100,
+        updateProgress: jest.fn().mockResolvedValue(100),
         returnvalue: {
           fileId: 'job-1',
           fileName: 'export_job-1.csv',
@@ -630,7 +742,8 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5 },
         getState: jest.fn().mockResolvedValue('failed'),
-        progress: jest.fn().mockResolvedValue(20),
+        progress: 20,
+        updateProgress: jest.fn().mockResolvedValue(20),
         failedReason
       })
     };
@@ -676,7 +789,8 @@ describe('WorkspaceCodingExportController', () => {
       id: 'job-1',
       data: { workspaceId: 5, exportType: 'item-matrix' },
       getState: jest.fn().mockResolvedValue('failed'),
-      progress: jest.fn().mockResolvedValue(90),
+      progress: 90,
+      updateProgress: jest.fn().mockResolvedValue(90),
       failedReason:
         'ITEM_MATRIX_UNRESOLVED_CELLS:1933 ' +
         'Itemdatensatz enthält 1933 nicht exportierbare Zellen.'
@@ -861,10 +975,7 @@ describe('WorkspaceCodingExportController', () => {
     );
 
     try {
-      await expect(controller.deleteExportJob(5, 'job-1')).resolves.toEqual({
-        success: false,
-        message: 'file is busy'
-      });
+      await expect(controller.deleteExportJob(5, 'job-1')).rejects.toThrow('file is busy');
       expect(cacheService.delete).not.toHaveBeenCalled();
       expect(jobQueueService.deleteExportJob).not.toHaveBeenCalled();
     } finally {
@@ -895,10 +1006,7 @@ describe('WorkspaceCodingExportController', () => {
       codingPsychometricExportServiceMock
     );
 
-    await expect(controller.deleteExportJob(5, 'job-1')).resolves.toEqual({
-      success: false,
-      message: 'Export artifacts could not be deleted completely'
-    });
+    await expect(controller.deleteExportJob(5, 'job-1')).rejects.toThrow('Export artifacts could not be deleted completely');
     expect(cacheService.delete).toHaveBeenCalledTimes(3);
     expect(jobQueueService.deleteExportJob).not.toHaveBeenCalled();
   });
@@ -908,7 +1016,14 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5 },
         getState: jest.fn().mockResolvedValue('active'),
-        progress: jest.fn().mockResolvedValue({
+        progress: {
+          percentage: 57.4,
+          phase: 'writing',
+          processedRows: 5820,
+          totalRows: 10922,
+          message: 'Rows are being written'
+        },
+        updateProgress: jest.fn().mockResolvedValue({
           percentage: 57.4,
           phase: 'writing',
           processedRows: 5820,
@@ -941,7 +1056,8 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5, isCancelled: true },
         getState: jest.fn().mockResolvedValue('active'),
-        progress: jest.fn().mockResolvedValue(55)
+        progress: 55,
+        updateProgress: jest.fn().mockResolvedValue(55)
       })
     };
     const controller = createController(
@@ -964,7 +1080,8 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5 },
         getState: jest.fn().mockResolvedValue('stuck'),
-        progress: jest.fn().mockResolvedValue(0)
+        progress: 0,
+        updateProgress: jest.fn().mockResolvedValue(0)
       })
     };
     const controller = createController(
@@ -987,7 +1104,8 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5, isCancelled: true },
         getState: jest.fn().mockResolvedValue('completed'),
-        progress: jest.fn().mockResolvedValue(21),
+        progress: 21,
+        updateProgress: jest.fn().mockResolvedValue(21),
         returnvalue: {
           fileId: 'job-1',
           fileName: '',
@@ -1020,7 +1138,8 @@ describe('WorkspaceCodingExportController', () => {
       getExportJob: jest.fn().mockResolvedValue({
         data: { workspaceId: 5 },
         getState: jest.fn().mockResolvedValue('failed'),
-        progress: jest.fn().mockResolvedValue(20),
+        progress: 20,
+        updateProgress: jest.fn().mockResolvedValue(20),
         failedReason: 'Export job job-1 was cancelled'
       })
     };
@@ -1051,7 +1170,8 @@ describe('WorkspaceCodingExportController', () => {
           },
           timestamp: 100,
           getState: jest.fn().mockResolvedValue('active'),
-          progress: jest.fn().mockResolvedValue(55)
+          progress: 55,
+          updateProgress: jest.fn().mockResolvedValue(55)
         },
         {
           id: 'failed-cancelled',
@@ -1059,14 +1179,16 @@ describe('WorkspaceCodingExportController', () => {
           timestamp: 101,
           failedReason: 'Export job failed-cancelled was cancelled',
           getState: jest.fn().mockResolvedValue('failed'),
-          progress: jest.fn().mockResolvedValue(20)
+          progress: 20,
+          updateProgress: jest.fn().mockResolvedValue(20)
         },
         {
           id: 'waiting-job',
           data: { workspaceId: 5, exportType: 'by-variable' },
           timestamp: 102,
           getState: jest.fn().mockResolvedValue('waiting'),
-          progress: jest.fn().mockResolvedValue(0)
+          progress: 0,
+          updateProgress: jest.fn().mockResolvedValue(0)
         }
       ])
     };
@@ -1133,9 +1255,8 @@ describe('WorkspaceCodingExportController', () => {
         'Export job cancellation requested (job will stop at next checkpoint)'
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1'
-    );
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1');
+      'job-1', 5);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
     expect(cacheService.get).not.toHaveBeenCalled();
     expect(cacheService.delete).not.toHaveBeenCalled();
   });
@@ -1164,9 +1285,8 @@ describe('WorkspaceCodingExportController', () => {
       message: 'Export job cancelled successfully'
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1'
-    );
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1');
+      'job-1', 5);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
   });
 
   it('does not report coding export cancellation as successful when queue cancellation was not accepted', async () => {
@@ -1193,9 +1313,8 @@ describe('WorkspaceCodingExportController', () => {
       message: 'Export job cancellation could not be requested'
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1'
-    );
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1');
+      'job-1', 5);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
   });
 
   it('reports coding export cancellation as successful when cancellation completes during the request', async () => {
@@ -1226,9 +1345,8 @@ describe('WorkspaceCodingExportController', () => {
         'Export job cancellation requested (job will stop at next checkpoint)'
     });
     expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1'
-    );
-    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1');
+      'job-1', 5);
+    expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
   });
 
   it('rejects export job status access for jobs from another workspace', async () => {

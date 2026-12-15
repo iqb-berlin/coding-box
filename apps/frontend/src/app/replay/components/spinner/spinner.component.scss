@@ -1,6 +1,12 @@
+:host {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+}
+
 .spinner {
   margin: auto;
   position: relative;
-  z-index: 100;
   top: 20%;
 }

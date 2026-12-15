@@ -1,12 +1,13 @@
 import { Injectable, inject } from '@angular/core';
 import {
-  BehaviorSubject, Observable, of, forkJoin, timer, OperatorFunction, Subscription, EMPTY
+  BehaviorSubject, Observable, of, forkJoin, timer, OperatorFunction, Subscription, EMPTY, lastValueFrom
 } from 'rxjs';
 import {
-  catchError, map, switchMap, takeWhile, finalize, filter
+  catchError, switchMap, takeWhile, finalize, filter
 } from 'rxjs/operators';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { downloadInBrowser } from '../../shared/utils/browser-download';
 import { CodingExecutionService } from './coding-execution.service';
 import { CodingStatisticsService } from './coding-statistics.service';
 import {
@@ -25,9 +26,9 @@ import {
 } from '../../models/coding-interfaces';
 import { AppService } from '../../core/services/app.service';
 import { CodingStatistics } from '../../../../../../api-dto/coding/coding-statistics';
-import { ResponseEntity } from '../../shared/models/response-entity.model';
 import { ExportFormat } from '../components/export-dialog/export-dialog.component';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
+import { ActiveStatisticsFetch, pollCodingStatisticsStatus } from './coding-statistics-job-polling';
 
 export type StatisticsVersion = 'v1' | 'v2' | 'v3';
 export type ResponseSource = 'base' | 'derived' | 'all';
@@ -56,7 +57,8 @@ type ActiveDownloadOperation = {
   workspaceId: number;
   jobId: string;
   progressSubject: BehaviorSubject<number | null>;
-  resolve: (value: Blob | PromiseLike<Blob>) => void;
+  nativeCsv: boolean;
+  resolve: (value: Blob | string) => void;
   reject: (reason?: unknown) => void;
   pollingSubscription?: Subscription;
   fileSubscription?: Subscription;
@@ -69,11 +71,6 @@ const DOWNLOAD_CANCELLED_ERROR_CODE = 'download-cancelled';
 
 type DownloadCancelledError = Error & {
   code: typeof DOWNLOAD_CANCELLED_ERROR_CODE;
-};
-
-type ActiveStatisticsFetch = {
-  workspaceId: number;
-  subscription: Subscription;
 };
 
 function createDownloadCancelledError(): DownloadCancelledError {
@@ -258,9 +255,10 @@ export class CodingManagementService {
     activeFetch: ActiveStatisticsFetch
   ): void {
     let waitsForReferenceStatistics = false;
-    const pollingSubscription = timer(0, 2000).pipe(
-      switchMap(() => this.executionService.getCodingStatisticsJobStatus(workspaceId, jobId)),
-      takeWhile(status => ['pending', 'processing'].includes(status.status), true),
+    const pollingSubscription = pollCodingStatisticsStatus(
+      () => this.executionService.getCodingStatisticsJobStatus(workspaceId, jobId),
+      () => this.snackBar.open(this.translateService.instant('ui-text.coding-statistics.status-load-failed'), undefined, { duration: 5000 })
+    ).pipe(
       finalize(() => {
         if (!waitsForReferenceStatistics) {
           this.finishStatisticsFetch(fetchKey, activeFetch);
@@ -279,7 +277,7 @@ export class CodingManagementService {
           activeFetch
         );
       } else if (['failed', 'cancelled', 'paused'].includes(status.status)) {
-        this.snackBar.open(`Statistik-Job ${status.status}`, 'Schließen', { duration: 5000, panelClass: ['error-snackbar'] });
+        this.snackBar.open(`Statistik-Job ${status.status}`, this.translateService.instant('deferred-view.close'), { duration: 5000, panelClass: ['error-snackbar'] });
       }
     });
     activeFetch.subscription.add(pollingSubscription);
@@ -357,35 +355,6 @@ export class CodingManagementService {
     return false;
   }
 
-  fetchResponsesByStatus(
-    status: string,
-    version: StatisticsVersion,
-    page: number,
-    limit: number,
-    sortBy?: CodingResponseSortBy,
-    sortDirection?: CodingResponseSortDirection
-  ): Observable<{ data: ResponseEntity[], total: number }> {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) return of({ data: [], total: 0 });
-
-    return this.statisticsService.getResponsesByStatus(workspaceId, status, version, page, limit, sortBy, sortDirection)
-      .pipe(
-        catchError(() => {
-          this.snackBar.open(`Fehler beim Abrufen der Antworten mit Status ${status}`, 'Schließen', {
-            duration: 5000,
-            panelClass: ['error-snackbar']
-          });
-          return of({
-            data: [], total: 0, page, limit
-          });
-        }),
-        map(response => ({
-          data: response.data,
-          total: response.total
-        }))
-      );
-  }
-
   searchResponses(
     filterParams: FilterParams,
     page: number,
@@ -415,13 +384,7 @@ export class CodingManagementService {
       sortDirection
     };
 
-    return this.responseService.searchResponses(workspaceId, backendParams, page, limit)
-      .pipe(
-        catchError(() => {
-          this.showErrorSnackbar('Fehler beim Filtern der Kodierdaten', false);
-          return of({ data: [], total: 0 });
-        })
-      );
+    return this.responseService.searchResponses(workspaceId, backendParams, page, limit);
   }
 
   hasGeogebraResponses(): Observable<boolean> {
@@ -449,11 +412,11 @@ export class CodingManagementService {
     });
   }
 
-  resetCodingVersion(version: StatisticsVersion): void {
+  resetCodingVersion(version: StatisticsVersion, unitFilters?: string[], variableFilters?: string[]): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) return;
 
-    this.versionService.resetCodingVersion(workspaceId, version).subscribe({
+    this.versionService.resetCodingVersion(workspaceId, version, unitFilters, variableFilters).subscribe({
       next: ({ jobId }) => {
         this.codingBackgroundJobsService.setJobRunning(
           workspaceId,
@@ -508,8 +471,8 @@ export class CodingManagementService {
             cascadeText = ` (+ ${status.result.cascadeResetVersions.join(', ')})`;
           }
           this.snackBar.open(
-            `${status.result.affectedResponseCount} Antworten zurückgesetzt${cascadeText}`,
-            'Schließen',
+            this.translateService.instant('ui-text.coding-management.responses-reset', { affectedResponseCount: status.result.affectedResponseCount, cascadeText: cascadeText }),
+            this.translateService.instant('deferred-view.close'),
             { duration: 5000, panelClass: ['success-snackbar'] }
           );
         }
@@ -597,7 +560,7 @@ export class CodingManagementService {
 
     try {
       // Start the job
-      const jobStartResult = await this.exportService.startExportJob(
+      const jobStartResult = await lastValueFrom(this.exportService.startExportJob(
         workspaceId,
         'results-by-version',
         version,
@@ -608,7 +571,7 @@ export class CodingManagementService {
         includeGeoGebraFiles,
         includeGeoGebraResponseValues,
         missingsProfileId
-      ).toPromise();
+      ), { defaultValue: undefined });
 
       if (!jobStartResult) {
         this.showErrorSnackbar('Failed to start export job', false);
@@ -618,12 +581,11 @@ export class CodingManagementService {
       const { jobId } = jobStartResult;
 
       // Poll for status
-      const blob = await this.pollJobAndProgress('coding-results', workspaceId, jobId, this.downloadProgress$);
-
-      // Handle file download
       const ext = this.getCodingResultsDownloadExtension(format, includeGeoGebraFiles);
-      this.saveBlob(blob, `coding-results-${version}-${this.getDateString()}.${ext}`);
-      this.showSuccessSnackbar(this.translateService.instant('coding-management.download-dialog.download-complete'));
+      const file = await this.pollJobAndProgress('coding-results', workspaceId, jobId, this.downloadProgress$, ext === 'csv' && window.isSecureContext);
+      downloadInBrowser(typeof file === 'string' ? `${file}?version=${version}` : file, `coding-results-${version}-${this.getDateString()}.${ext}`);
+      this.showSuccessSnackbar(this.translateService.instant(typeof file === 'string' ?
+        'coding-management.download-dialog.download-started' : 'coding-management.download-dialog.download-complete'));
     } catch (error) {
       if (isDownloadCancelledError(error)) {
         this.showInfoSnackbar(this.translateService.instant('coding-management.download-dialog.download-cancelled'));
@@ -657,16 +619,16 @@ export class CodingManagementService {
     this.codingListDownloadProgress$.next(0);
 
     try {
-      this.showInfoSnackbar(this.translateService.instant('coding-management.descriptions.job-started', { defaultValue: 'Export-Job gestartet...' }));
+      this.showInfoSnackbar(this.translateService.instant('coding-management.descriptions.job-started', { defaultValue: this.translateService.instant('coding-management.descriptions.job-started') }));
 
-      const jobStartResult = await this.exportService.startExportJob(
+      const jobStartResult = await lastValueFrom(this.exportService.startExportJob(
         workspaceId,
         'coding-list',
         undefined,
         format,
         false,
         trainingRequired
-      ).toPromise();
+      ), { defaultValue: undefined });
 
       if (!jobStartResult) {
         this.showErrorSnackbar('Failed to start export job', false);
@@ -678,7 +640,7 @@ export class CodingManagementService {
       const blob = await this.pollJobAndProgress('coding-list', workspaceId, jobId, this.codingListDownloadProgress$);
 
       const ext = format === 'excel' ? 'xlsx' : format;
-      this.saveBlob(blob, `coding-list-${this.getDateString()}.${ext}`);
+      downloadInBrowser(blob, `coding-list-${this.getDateString()}.${ext}`);
 
       this.showSuccessSnackbar(this.translateService.instant('coding-management.download-dialog.download-complete'));
     } catch (error) {
@@ -697,13 +659,15 @@ export class CodingManagementService {
     kind: DownloadOperationKind,
     workspaceId: number,
     jobId: string,
-    progressSubject: BehaviorSubject<number | null>
-  ): Promise<Blob> {
-    return new Promise<Blob>((resolve, reject) => {
+    progressSubject: BehaviorSubject<number | null>,
+    nativeCsv = false
+  ): Promise<Blob | string> {
+    return new Promise<Blob | string>((resolve, reject) => {
       const operation: ActiveDownloadOperation = {
         workspaceId,
         jobId,
         progressSubject,
+        nativeCsv,
         resolve,
         reject
       };
@@ -829,7 +793,10 @@ export class CodingManagementService {
     operation: ActiveDownloadOperation
   ): void {
     operation.completedWhileCancelPending = false;
-    operation.fileSubscription = this.exportService.downloadExportFile(operation.workspaceId, operation.jobId).subscribe({
+    const transfer: Observable<Blob | string> = operation.nativeCsv ?
+      this.exportService.prepareResultsCsvDownload(operation.workspaceId, operation.jobId) :
+      this.exportService.downloadExportFile(operation.workspaceId, operation.jobId);
+    operation.fileSubscription = transfer.subscribe({
       next: fileBlob => {
         this.activeDownloads.delete(kind);
         operation.resolve(fileBlob);
@@ -881,7 +848,7 @@ export class CodingManagementService {
   }
 
   private showSuccessSnackbar(msg: string): void {
-    this.snackBar.open(msg, 'Schließen', { duration: 5000, panelClass: ['success-snackbar'] });
+    this.snackBar.open(msg, this.translateService.instant('deferred-view.close'), { duration: 5000, panelClass: ['success-snackbar'] });
   }
 
   private showErrorSnackbar(msgKey: string, translate = true): void {
@@ -890,7 +857,7 @@ export class CodingManagementService {
   }
 
   private showInfoSnackbar(msg: string): void {
-    this.snackBar.open(msg, 'Schließen', { duration: 3000 });
+    this.snackBar.open(msg, this.translateService.instant('deferred-view.close'), { duration: 3000 });
   }
 
   private getDownloadFailureMessage(error: unknown): string {
@@ -909,20 +876,5 @@ export class CodingManagementService {
 
   private getDateString(): string {
     return new Date().toISOString().slice(0, 10);
-  }
-
-  private saveBlob(blob: Blob | null, filename: string, errorMsg?: string): void {
-    if (!blob || !(blob instanceof Blob)) {
-      if (errorMsg) this.showErrorSnackbar(errorMsg, false);
-      return;
-    }
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
   }
 }

@@ -1,4 +1,5 @@
 // eslint-disable-next-line max-classes-per-file
+import { WritableSignal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { TranslateModule } from '@ngx-translate/core';
 import {
@@ -9,7 +10,9 @@ import { By } from '@angular/platform-browser';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import * as jwtDecodeModule from 'jwt-decode';
+import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
 import { ReplayComponent } from './replay.component';
+import { ReplayRouteSessionService } from './replay-route-session.service';
 import { environment } from '../../../../environments/environment';
 import { SERVER_URL } from '../../../injection-tokens';
 import { FileService } from '../../../shared/services/file/file.service';
@@ -25,6 +28,7 @@ import { utf8ToBase64 } from '../../../shared/utils/common-utils';
 import { CodingScheme } from '../../../models/coding-interfaces';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
+import { CodeSelectorComponent } from '../../../coding/components/code-selector/code-selector.component';
 import {
   CODING_JOB_WORKSPACE_TOKEN_SCOPES,
   REPLAY_WORKSPACE_TOKEN_SCOPES
@@ -84,7 +88,17 @@ interface AppServiceAuthDataMock {
 }
 
 class AppServiceMock {
-  selectedWorkspaceId = 42;
+  private selectedWorkspace = 42;
+  private readonly workspaceChanges = new Subject<number>();
+  readonly selectedWorkspaceId$ = this.workspaceChanges.asObservable();
+
+  get selectedWorkspaceId(): number { return this.selectedWorkspace; }
+  set selectedWorkspaceId(value: number) {
+    if (value === this.selectedWorkspace) return;
+    this.selectedWorkspace = value;
+    this.workspaceChanges.next(value);
+  }
+
   authData: AppServiceAuthDataMock = {
     userId: 1,
     workspaces: [
@@ -153,6 +167,8 @@ describe('ReplayComponent', () => {
     getCodingJobUnits: jest.Mock;
     getReplayCodingSession: jest.Mock;
     updateCodingJob: jest.Mock;
+    updateCodingJobStatus: jest.Mock;
+    updateCodingJobComment: jest.Mock;
     pauseCodingJob: jest.Mock;
     resumeCodingJob: jest.Mock;
     submitCodingJob: jest.Mock;
@@ -172,6 +188,7 @@ describe('ReplayComponent', () => {
       page: 'page-1', testPerson: 'valid@test@person', unitId: 'unit-123', anchor: undefined
     };
     routeQueryParams = { auth: 'valid-token' };
+    fakeActivatedRoute.snapshot.url[0].path = '';
 
     // Spy on token validation
     jest.spyOn(tokenUtils, 'validateToken').mockReturnValue({ isValid: true });
@@ -188,6 +205,8 @@ describe('ReplayComponent', () => {
         new HttpErrorResponse({ status: 404 })
       ))),
       updateCodingJob: jest.fn().mockReturnValue(of({})),
+      updateCodingJobStatus: jest.fn().mockReturnValue(of({})),
+      updateCodingJobComment: jest.fn().mockReturnValue(of({})),
       pauseCodingJob: jest.fn().mockReturnValue(of({})),
       resumeCodingJob: jest.fn().mockReturnValue(of({})),
       submitCodingJob: jest.fn().mockReturnValue(of({})),
@@ -213,7 +232,7 @@ describe('ReplayComponent', () => {
         { provide: AppService, useClass: AppServiceMock },
         { provide: MatSnackBar, useClass: MatSnackBarMock }
       ],
-      imports: [ReplayComponent, TranslateModule.forRoot()]
+      imports: [GermanTranslationsTestingModule, ReplayComponent, TranslateModule.forRoot()]
     }).compileComponents();
 
     fixture = TestBed.createComponent(ReplayComponent);
@@ -232,15 +251,157 @@ describe('ReplayComponent', () => {
     window.history.pushState({}, '', '/');
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('renders a delayed replacement payload without manual change detection', async () => {
+    const reply = new Subject<unknown>();
+    replayBackendService.getReplayPayload.mockReturnValue(reply);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('UNIT-DELAYED');
+    const pending = (component as unknown as { loadAndApplyUnitData: (workspace: number) => Promise<boolean> })
+      .loadAndApplyUnitData(42);
+    reply.next({
+      unitDef: [{ data: '<Unit />' }], player: [{ data: 'new player' }], response: { responses: [] }, vocs: []
+    });
+    expect(await pending).toBe(true);
+    await fixture.whenStable();
+    const player = fixture.debugElement.query(By.directive(UnitPlayerComponent)).componentInstance as UnitPlayerComponent;
+    expect(player.unitDef()).toBe('<Unit />');
+    expect(player.unitPlayer()).toBe('new player');
+  });
+
+  it('updates watermark truncation when the rendered replay text changes', async () => {
+    component.isBookletReplayMode.set(true);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('UNIT-LONG');
+    await fixture.whenStable();
+    const watermark: HTMLElement = fixture.nativeElement.querySelector('.watermark');
+
+    Object.defineProperties(watermark, {
+      clientWidth: { value: 100 },
+      scrollWidth: { value: 200, configurable: true }
+    });
+    window.dispatchEvent(new Event('resize'));
+    await fixture.whenStable();
+    expect(watermark.classList.contains('truncated')).toBe(true);
+
+    Object.defineProperty(watermark, 'scrollWidth', { value: 100 });
+    component.unitId.set('U');
+    await fixture.whenStable();
+    expect(watermark.textContent).toContain('valid@test@person - U');
+    expect(watermark.classList.contains('truncated')).toBe(false);
+  });
+
+  it('resizes the rendered coding panel from the handle and ends dragging on mouseup', async () => {
+    component.isCodingMode.set(true);
+    component.codingService.codingScheme = { variableCodings: [] } as unknown as CodingScheme;
+    component.codingService.currentVariableId = 'VAR1';
+    await fixture.whenStable();
+    const replay: HTMLElement = fixture.nativeElement.querySelector('.replay-container');
+    const handle: HTMLElement = replay.querySelector('.resize-handle')!;
+    const panel: HTMLElement = replay.querySelector('.code-selector-container')!;
+
+    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 300 }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 350 }));
+    await fixture.whenStable();
+    expect(replay.classList.contains('resizing')).toBe(true);
+    expect(panel.style.width).toBe('300px');
+
+    document.dispatchEvent(new MouseEvent('mouseup'));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 400 }));
+    await fixture.whenStable();
+    expect(replay.classList.contains('resizing')).toBe(false);
+    expect(panel.style.width).toBe('300px');
+  });
+
+  it('cancels the first workspace A request even when returning to A', async () => {
+    const app = TestBed.inject(AppService) as unknown as AppServiceMock;
+    app.selectedWorkspaceId = 47;
+    const reply = new Subject<unknown>();
+    replayBackendService.getReplayPayload.mockReturnValue(reply);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('OLD');
+    const pending = (component as unknown as { loadAndApplyUnitData: (workspace: number) => Promise<boolean> })
+      .loadAndApplyUnitData(47);
+    app.selectedWorkspaceId = 48;
+    app.selectedWorkspaceId = 47;
+    expect(reply.observed).toBe(false);
+    reply.next({
+      unitDef: [{ data: 'stale' }], player: [{ data: 'stale' }], response: { responses: [] }, vocs: []
+    });
+    expect(await pending).toBe(false);
+    await fixture.whenStable();
+    expect(component.player()).toBe('');
+    expect(fixture.debugElement.query(By.directive(UnitPlayerComponent))).toBeNull();
+  });
+
+  it('settles a pending player request when the view is destroyed', async () => {
+    const reply = new Subject<unknown>();
+    replayBackendService.getReplayPayload.mockReturnValue(reply);
+    const pending = (component as unknown as { loadAndApplyUnitData: (workspace: number) => Promise<boolean> })
+      .loadAndApplyUnitData(42);
+    fixture.destroy();
+    expect(reply.observed).toBe(false);
+    expect(await pending).toBe(false);
+  });
+
+  it.each(['loadAndApplyUnitData', 'loadAndApplyReplayResponse'] as const)(
+    'rechecks ownership after the final promise boundary in %s', async method => {
+      const firstReply = new Subject<unknown>();
+      const latestReply = new Subject<unknown>();
+      const backend = method === 'loadAndApplyUnitData' ?
+        replayBackendService.getReplayPayload : replayBackendService.getReplayResponse;
+      backend.mockReturnValueOnce(firstReply).mockReturnValueOnce(latestReply);
+      const owner = component as unknown as Record<typeof method, (workspace: number) => Promise<boolean>>;
+      const first = owner[method](42);
+      const payload = {
+        unitDef: [{ data: 'latest' }], player: [{ data: 'latest' }], response: { responses: [] }, vocs: []
+      };
+      firstReply.next({ ...payload, response: { responses: [{ id: 'stale', content: 'obsolete' }] } });
+      await Promise.resolve();
+      const latest = owner[method](42);
+      expect(await first).toBe(false);
+      latestReply.next(payload);
+      expect(await latest).toBe(true);
+      expect(component.responses()?.responses).toEqual([]);
+    }
+  );
+
+  it('does not notify the opener about an obsolete code save after workspace A → B → A', async () => {
+    const app = TestBed.inject(AppService) as unknown as AppServiceMock;
+    app.selectedWorkspaceId = 47;
+    component.originResponseId.set(99);
+    const postMessage = jest.fn();
+    Object.defineProperty(window, 'opener', { value: { postMessage }, configurable: true });
+    let complete!: (code: { id: number; code: string; label: string }) => void;
+    jest.spyOn(component.codingService, 'handleCodeSelected').mockReturnValue(new Promise(resolve => { complete = resolve; }));
+    const pending = component.onCodeSelected({ variableId: 'VAR1', code: { id: 1, label: 'Code' } });
+    app.selectedWorkspaceId = 48;
+    app.selectedWorkspaceId = 47;
+    complete({ id: 1, code: '1', label: 'Code' });
+    await pending;
+    expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it('drops debounced opener notifications when the workspace changes', () => {
+    jest.useFakeTimers();
+    const app = TestBed.inject(AppService) as unknown as AppServiceMock;
+    app.selectedWorkspaceId = 47;
+    component.originResponseId.set(99);
+    component.codingService.currentVariableId = 'VAR1';
+    const postMessage = jest.fn();
+    Object.defineProperty(window, 'opener', { value: { postMessage }, configurable: true });
+    jest.spyOn(component.codingService, 'saveNotes').mockResolvedValue();
+    component.onNotesChanged('obsolete');
+    app.selectedWorkspaceId = 48;
+    app.selectedWorkspaceId = 47;
+    jest.advanceTimersByTime(750);
+    expect(postMessage).not.toHaveBeenCalled();
   });
 
   it('should initialise observables and default properties', () => {
     expect(component.isLoaded).toBeDefined();
-    expect(component.player).toBe('player data');
-    expect(component.unitDef).toBe('unitDef data');
-    expect(component.responses).toBeDefined();
+    expect(component.player()).toBe('player data');
+    expect(component.unitDef()).toBe('unitDef data');
+    expect(component.responses()).toBeDefined();
   });
 
   it('should recreate the unit player when a new replay payload is applied', () => {
@@ -288,11 +449,11 @@ describe('ReplayComponent', () => {
     const replayComponent = component as unknown as {
       loadAndApplyUnitData: (workspace: number, authToken?: string) => Promise<boolean>;
     };
-    component.testPerson = 'person-1@code@booklet';
-    component.unitId = 'unit-1';
+    component.testPerson.set('person-1@code@booklet');
+    component.unitId.set('unit-1');
 
     const firstLoad = replayComponent.loadAndApplyUnitData(47, 'token');
-    component.testPerson = 'person-2@code@booklet';
+    component.testPerson.set('person-2@code@booklet');
     const secondLoad = replayComponent.loadAndApplyUnitData(47, 'token');
 
     expect(firstRequestFinalized).toHaveBeenCalledTimes(1);
@@ -306,8 +467,8 @@ describe('ReplayComponent', () => {
 
     await expect(firstLoad).resolves.toBe(false);
     await expect(secondLoad).resolves.toBe(true);
-    expect(component.unitDef).toBe('latest unitDef');
-    expect(component.responses).toEqual({
+    expect(component.unitDef()).toBe('latest unitDef');
+    expect(component.responses()).toEqual({
       responses: [{ id: 'chunk', content: 'latest response' }]
     });
   });
@@ -330,9 +491,9 @@ describe('ReplayComponent', () => {
     const replayComponent = component as unknown as {
       loadAndApplyUnitData: (workspace: number, authToken?: string) => Promise<boolean>;
     };
-    component.isCodingMode = true;
-    component.testPerson = 'person-1@code@booklet';
-    component.unitId = 'unit-1';
+    component.isCodingMode.set(true);
+    component.testPerson.set('person-1@code@booklet');
+    component.unitId.set('unit-1');
 
     await expect(replayComponent.loadAndApplyUnitData(47, 'token')).resolves.toBe(true);
 
@@ -367,6 +528,24 @@ describe('ReplayComponent', () => {
     expect(component.codingService.showScore).toBe(true);
     expect(component.codingService.allowComments).toBe(false);
     expect(component.codingService.suppressGeneralInstructions).toBe(true);
+  });
+
+  it.each(['replay', 'print-view'])('blocks payload requests without credentials in %s routes', async path => {
+    fixture.destroy();
+    const appService = TestBed.inject(AppService) as unknown as AppServiceMock;
+    appService.hasStoredAuthToken.mockReturnValue(false);
+    routeQueryParams = { workspaceId: '47' };
+    fakeActivatedRoute.snapshot.url[0].path = path;
+    replayBackendService.getReplayPayload.mockClear();
+
+    fixture = TestBed.createComponent(ReplayComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(replayBackendService.getReplayPayload).not.toHaveBeenCalled();
+    expect(appService.createOwnToken).not.toHaveBeenCalled();
+    expect(component.player()).toBe('');
   });
 
   it('should sync the selected workspace from replay query params', async () => {
@@ -417,7 +596,7 @@ describe('ReplayComponent', () => {
     };
 
     replayBackendService.storeReplayStatistics.mockClear();
-    component.workspaceId = 42;
+    component.workspaceId.set(42);
     const replayAttempt = new ReplayAttemptContext(100, 'attempt-1');
     replayAttempt.startPayloadLoad(300);
     replayAttempt.recordPayloadResponse(500, { responseTotalMs: 5 });
@@ -476,7 +655,7 @@ describe('ReplayComponent', () => {
     );
 
     replayBackendService.storeReplayStatistics.mockClear();
-    component.workspaceId = 42;
+    component.workspaceId.set(42);
     const replayAttempt = new ReplayAttemptContext(100, 'attempt-1');
 
     privateComponent.storeReplayStatistics(
@@ -504,17 +683,17 @@ describe('ReplayComponent', () => {
 
   it('should handle invalid testPerson in setTestPerson', () => {
     // Testperson, die absichtlich ungültig ist
-    expect(() => component.setTestPerson('')).toThrowError('TestPersonError');
+    expect(() => component.setTestPerson('')).toThrow('TestPersonError');
   });
 
   it('should set test person correctly when valid', () => {
     component.setTestPerson('valid@test@person');
-    expect(component.testPerson).toBe('valid@test@person');
+    expect(component.testPerson()).toBe('valid@test@person');
   });
 
   it('should handle page errors correctly', () => {
     snackBar.open.mockClear();
-    component.page = 'page-1';
+    component.page.set('page-1');
     component.checkPageError('notInList');
     expect(snackBar.open).toHaveBeenCalledWith(
       'Keine valide Seite mit der ID "page-1" gefunden',
@@ -525,7 +704,7 @@ describe('ReplayComponent', () => {
 
   it('should finalize replay statistics after an error', () => {
     replayBackendService.storeReplayStatistics.mockClear();
-    component.page = 'page-1';
+    component.page.set('page-1');
 
     component.checkPageError('notInList');
     component.onResponseVisible();
@@ -548,10 +727,10 @@ describe('ReplayComponent', () => {
       value: { postMessage },
       configurable: true
     });
-    component.originResponseId = 99;
-    component.testPerson = 'valid@test@person';
-    component.unitId = 'unit-123';
-    component.workspaceId = 5;
+    component.originResponseId.set(99);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('unit-123');
+    component.workspaceId.set(5);
     jest.spyOn(component.codingService, 'getNotes').mockReturnValue('Replay note');
     jest.spyOn(component.codingService, 'handleCodeSelected').mockResolvedValue({
       id: 7,
@@ -587,9 +766,9 @@ describe('ReplayComponent', () => {
       value: { postMessage },
       configurable: true
     });
-    component.originResponseId = 99;
-    component.testPerson = 'valid@test@person';
-    component.unitId = 'unit-123';
+    component.originResponseId.set(99);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('unit-123');
     component.codingService.currentVariableId = 'VAR1';
 
     component.onNotesCommitted('Late replay note');
@@ -612,10 +791,10 @@ describe('ReplayComponent', () => {
       configurable: true
     });
     jest.spyOn(component.codingService, 'saveNotes').mockResolvedValue();
-    component.originResponseId = 99;
-    component.workspaceId = 5;
-    component.testPerson = 'valid@test@person';
-    component.unitId = 'unit-123';
+    component.originResponseId.set(99);
+    component.workspaceId.set(5);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('unit-123');
     component.codingService.currentVariableId = 'VAR1';
 
     component.onNotesChanged('Late replay note');
@@ -641,9 +820,9 @@ describe('ReplayComponent', () => {
       value: { postMessage },
       configurable: true
     });
-    component.originResponseId = 99;
-    component.testPerson = 'valid@test@person';
-    component.unitId = 'unit-123';
+    component.originResponseId.set(99);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('unit-123');
     component.codingService.currentVariableId = 'VAR1';
 
     component.onNotesCommitted('Retry note');
@@ -660,9 +839,9 @@ describe('ReplayComponent', () => {
   it('should handle rejected note saves in the component boundary', async () => {
     const saveNotesSpy = jest.spyOn(component.codingService, 'saveNotes')
       .mockRejectedValue(new Error('save failed'));
-    component.workspaceId = 5;
-    component.testPerson = 'valid@test@person';
-    component.unitId = 'unit-123';
+    component.workspaceId.set(5);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('unit-123');
     component.codingService.currentVariableId = 'VAR1';
 
     component.onNotesChanged('note');
@@ -684,11 +863,11 @@ describe('ReplayComponent', () => {
     const saveNotesSpy = jest.spyOn(component.codingService, 'saveNotes');
     const submitSpy = jest.spyOn(component.codingService, 'submitCodingJob').mockResolvedValue();
 
-    component.isCodingMode = true;
-    component.workspaceId = 5;
-    component.page = '0';
-    component.unitId = 'UNIT_1';
-    component.testPerson = 'valid@test@person';
+    component.isCodingMode.set(true);
+    component.workspaceId.set(5);
+    component.page.set('0');
+    component.unitId.set('UNIT_1');
+    component.testPerson.set('valid@test@person');
     component.codingService.codingJobId = 77;
     component.codingService.currentVariableId = 'VAR1';
     appService.needsReAuthentication = true;
@@ -719,11 +898,11 @@ describe('ReplayComponent', () => {
     expect(handleCodeSelectedSpy).not.toHaveBeenCalled();
     expect(saveNotesSpy).not.toHaveBeenCalled();
     expect(submitSpy).not.toHaveBeenCalled();
-    expect(component.unitId).toBe('UNIT_1');
-    expect(component.page).toBe('0');
+    expect(component.unitId()).toBe('UNIT_1');
+    expect(component.page()).toBe('0');
     expect(snackBar.open).toHaveBeenCalledWith(
-      'replay.reauthentication-required',
-      'close',
+      translateGerman('replay.reauthentication-required'),
+      translateGerman('close'),
       { duration: 4000, panelClass: ['snackbar-error'] }
     );
   });
@@ -749,15 +928,15 @@ describe('ReplayComponent', () => {
 
     component.setUnitParams(params);
 
-    expect(component.page).toBe('test-page');
-    expect(component.anchor).toBe('test-anchor');
-    expect(component.unitId).toBe('test-unit');
-    expect(component.testPerson).toBe('valid@test@person');
+    expect(component.page()).toBe('test-page');
+    expect(component.anchor()).toBe('test-anchor');
+    expect(component.unitId()).toBe('test-unit');
+    expect(component.testPerson()).toBe('valid@test@person');
   });
 
   it('should update the requested page when changing coding units', async () => {
-    component.isCodingMode = true;
-    component.page = '0';
+    component.isCodingMode.set(true);
+    component.page.set('0');
 
     await component.handleUnitChanged({
       id: 1,
@@ -769,8 +948,8 @@ describe('ReplayComponent', () => {
       variablePage: '1'
     });
 
-    expect(component.page).toBe('1');
-    expect(component.anchor).toBe('ANCHOR_2');
+    expect(component.page()).toBe('1');
+    expect(component.anchor()).toBe('ANCHOR_2');
     expect(component.codingService.currentVariableId).toBe('VAR_2');
   });
 
@@ -781,9 +960,9 @@ describe('ReplayComponent', () => {
       replayAttempt: ReplayAttemptContext;
     };
     const previousAttempt = replayState.replayAttempt;
-    component.unitPlayerComponent = {
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
       navigateToPage
-    } as unknown as UnitPlayerComponent;
+    } as unknown as UnitPlayerComponent);
 
     await component.handleUnitChanged({
       id: 1,
@@ -822,10 +1001,10 @@ describe('ReplayComponent', () => {
       }
     }));
     const replayComponent = component as unknown as {
-      reloadKey: number;
+      reloadKey: WritableSignal<number>;
       replayAttempt: ReplayAttemptContext;
     };
-    const initialReloadKey = replayComponent.reloadKey;
+    const initialReloadKey = replayComponent.reloadKey();
     const initialAttempt = replayComponent.replayAttempt;
     initialAttempt.recordCodingSession({
       requestStartedAt: 100,
@@ -852,8 +1031,8 @@ describe('ReplayComponent', () => {
       expect.any(String)
     );
     expect(replayBackendService.getReplayPayload).not.toHaveBeenCalled();
-    expect(replayComponent.reloadKey).toBe(initialReloadKey);
-    expect(component.responses).toEqual({
+    expect(replayComponent.reloadKey()).toBe(initialReloadKey);
+    expect(component.responses()).toEqual({
       responses: [{ id: 'chunk', content: 'new person response' }]
     });
     expect(replayComponent.replayAttempt).not.toBe(initialAttempt);
@@ -868,9 +1047,9 @@ describe('ReplayComponent', () => {
 
   it('should fall back to a full payload when the loaded player is not ready to navigate', async () => {
     replayBackendService.getReplayPayload.mockClear();
-    component.unitPlayerComponent = {
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
       navigateToPage: jest.fn().mockReturnValue(false)
-    } as unknown as UnitPlayerComponent;
+    } as unknown as UnitPlayerComponent);
 
     await component.handleUnitChanged({
       id: 1,
@@ -888,15 +1067,12 @@ describe('ReplayComponent', () => {
 
   it('should not change coding units when the code selector blocks leaving the current case', async () => {
     const canLeaveCurrentUnit = jest.fn().mockReturnValue(false);
-    const privateComponent = component as unknown as {
-      codeSelectorComponent: { canLeaveCurrentUnit: jest.Mock };
-    };
 
-    component.isCodingMode = true;
-    component.unitId = 'UNIT_1';
-    component.page = '0';
+    component.isCodingMode.set(true);
+    component.unitId.set('UNIT_1');
+    component.page.set('0');
     component.codingService.currentVariableId = 'VAR_1';
-    privateComponent.codeSelectorComponent = { canLeaveCurrentUnit };
+    jest.spyOn(component, 'codeSelectorComponent').mockReturnValue({ canLeaveCurrentUnit } as unknown as CodeSelectorComponent);
 
     await component.handleUnitChanged({
       id: 2,
@@ -909,8 +1085,8 @@ describe('ReplayComponent', () => {
     });
 
     expect(canLeaveCurrentUnit).toHaveBeenCalled();
-    expect(component.unitId).toBe('UNIT_1');
-    expect(component.page).toBe('0');
+    expect(component.unitId()).toBe('UNIT_1');
+    expect(component.page()).toBe('0');
     expect(component.codingService.currentVariableId).toBe('VAR_1');
   });
 
@@ -922,12 +1098,10 @@ describe('ReplayComponent', () => {
       .mockReturnValueOnce([])
       .mockReturnValueOnce([highlightedSection]);
     const scrollSpy = jest.spyOn(domUtils, 'scrollToElementByAlias').mockReturnValue(true);
-    component.anchor = 'VAR1';
-    component.unitPlayerComponent = {
-      hostingIframe: {
-        nativeElement: iframe
-      }
-    } as unknown as typeof component.unitPlayerComponent;
+    component.anchor.set('VAR1');
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
+      hostingIframe: () => ({ nativeElement: iframe })
+    } as unknown as ReturnType<typeof component.unitPlayerComponent>);
 
     component.onResponseVisible();
 
@@ -950,19 +1124,17 @@ describe('ReplayComponent', () => {
     jest.spyOn(domUtils, 'scrollToElementByAlias').mockReturnValue(true);
     const bundleMarkerSpy = jest.spyOn(domUtils, 'highlightBundleVariableMarkers')
       .mockReturnValue([]);
-    component.anchor = 'VAR1';
-    component.page = '0';
-    component.unitPlayerComponent = {
-      hostingIframe: {
-        nativeElement: iframe
-      }
-    } as unknown as typeof component.unitPlayerComponent;
+    component.anchor.set('VAR1');
+    component.page.set('0');
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
+      hostingIframe: () => ({ nativeElement: iframe })
+    } as unknown as ReturnType<typeof component.unitPlayerComponent>);
     (component as unknown as {
-      unitsData: {
+      unitsData: WritableSignal<{
         currentUnitIndex: number;
         units: unknown[];
-      };
-    }).unitsData = {
+      }>;
+    }).unitsData.set({
       currentUnitIndex: 0,
       units: [{
         id: 1,
@@ -1012,7 +1184,7 @@ describe('ReplayComponent', () => {
           ]
         }
       }]
-    };
+    });
 
     component.onResponseVisible();
 
@@ -1026,12 +1198,10 @@ describe('ReplayComponent', () => {
     const iframe = document.createElement('iframe');
     const highlightSpy = jest.spyOn(domUtils, 'highlightAspectSectionWithAnchor')
       .mockReturnValue([]);
-    component.anchor = 'VAR1';
-    component.unitPlayerComponent = {
-      hostingIframe: {
-        nativeElement: iframe
-      }
-    } as unknown as typeof component.unitPlayerComponent;
+    component.anchor.set('VAR1');
+    jest.spyOn(component, 'unitPlayerComponent').mockReturnValue({
+      hostingIframe: () => ({ nativeElement: iframe })
+    } as unknown as ReturnType<typeof component.unitPlayerComponent>);
 
     component.onResponseVisible();
     (component as unknown as { resetUnitData: () => void }).resetUnitData();
@@ -1039,6 +1209,44 @@ describe('ReplayComponent', () => {
 
     expect(highlightSpy).toHaveBeenCalledTimes(1);
     jest.useRealTimers();
+  });
+
+  it('does not mark a failed progress load as loaded and allows a later retry', async () => {
+    const unitsData = {
+      id: 77,
+      name: 'Coding job',
+      currentUnitIndex: 0,
+      units: [{
+        id: 1, name: 'unit-123', alias: 'Unit 123', bookletId: 0, variableId: 'VAR1'
+      }]
+    };
+    routeQueryParams = {
+      auth: 'valid-token',
+      workspaceId: '47',
+      mode: 'coding',
+      unitsData: utf8ToBase64(JSON.stringify(unitsData))
+    };
+    codingJobBackendServiceMock.getCodingProgress.mockReturnValue(of({ saved: { id: 7, label: 'SAVED' } }));
+    codingJobBackendServiceMock.getCodingNotes
+      .mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 503 })))
+      .mockReturnValue(of({}));
+    const updateStatus = jest.spyOn(component.codingService, 'updateCodingJobStatus');
+    const privateComponent = component as unknown as {
+      unitsData: WritableSignal<typeof unitsData | null>;
+    };
+
+    component.subscribeRouter();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    expect(privateComponent.unitsData()).toBeNull();
+    expect(fixture.debugElement.injector.get(ReplayRouteSessionService).hasLoadedProgress(47, 77)).toBe(false);
+    expect(updateStatus).not.toHaveBeenCalled();
+    expect(snackBar.open).toHaveBeenCalled();
+
+    component.subscribeRouter();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    expect(codingJobBackendServiceMock.getCodingNotes).toHaveBeenCalledTimes(2);
+    expect(fixture.debugElement.injector.get(ReplayRouteSessionService).hasLoadedProgress(47, 77)).toBe(true);
+    expect(component.codingService.selectedCodes.get('saved')?.label).toBe('SAVED');
   });
 
   it('should load units data for booklet-view mode without coding job side effects', async () => {
@@ -1074,11 +1282,11 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
-    const replayComponent = component as unknown as { unitsData: typeof unitsData | null };
-    expect(component.isBookletReplayMode).toBe(true);
-    expect(component.isCodingMode).toBe(false);
-    expect(replayComponent.unitsData?.units).toHaveLength(2);
-    expect(component.totalUnits).toBe(2);
+    const replayComponent = component as unknown as { unitsData: WritableSignal<typeof unitsData | null> };
+    expect(component.isBookletReplayMode()).toBe(true);
+    expect(component.isCodingMode()).toBe(false);
+    expect(replayComponent.unitsData()?.units).toHaveLength(2);
+    expect(component.totalUnits()).toBe(2);
     expect(updateStatusSpy).not.toHaveBeenCalled();
   });
 
@@ -1335,8 +1543,8 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
-    expect(component.unitId).toBe('unit-2');
-    expect(component.page).toBe('1');
+    expect(component.unitId()).toBe('unit-2');
+    expect(component.page()).toBe('1');
     expect(component.codingService.currentVariableId).toBe('VAR2');
   });
 
@@ -1422,7 +1630,7 @@ describe('ReplayComponent', () => {
     firstSessionResponse.complete();
     await Promise.resolve();
 
-    expect(component.unitId).not.toBe('unit-1');
+    expect(component.unitId()).not.toBe('unit-1');
 
     secondSessionResponse.next({
       units: [{
@@ -1459,7 +1667,7 @@ describe('ReplayComponent', () => {
     expect(
       codingJobBackendServiceMock.getReplayCodingSession
     ).toHaveBeenCalledTimes(2);
-    expect(component.unitId).toBe('unit-2');
+    expect(component.unitId()).toBe('unit-2');
     expect(component.codingService.currentVariableId).toBe('VAR2');
   });
 
@@ -1554,8 +1762,8 @@ describe('ReplayComponent', () => {
     expect(
       codingJobBackendServiceMock.getReplayCodingSession
     ).toHaveBeenCalledWith(47, 77, 'fresh-token', false, expect.any(String));
-    expect(component.unitId).toBe('unit-2');
-    expect(component.page).toBe('1');
+    expect(component.unitId()).toBe('unit-2');
+    expect(component.page()).toBe('1');
     expect(component.codingService.currentVariableId).toBe('VAR2');
   });
 
@@ -1679,7 +1887,7 @@ describe('ReplayComponent', () => {
     expect(
       codingJobBackendServiceMock.getReplayCodingSession
     ).toHaveBeenCalledWith(47, 77, 'coding-token', false, expect.any(String));
-    expect(component.unitId).toBe('unit-2');
+    expect(component.unitId()).toBe('unit-2');
     expect(component.codingService.currentVariableId).toBe('VAR2');
   });
 
@@ -1695,7 +1903,6 @@ describe('ReplayComponent', () => {
     const privateComponent = component as unknown as {
       authToken: string;
       routerRunId: number;
-      replayTokenRefreshRequests: Map<string, unknown>;
       refreshExpiredReplayAuthToken: (
         workspaceId: number,
         routerRunId: number,
@@ -1734,9 +1941,8 @@ describe('ReplayComponent', () => {
     await Promise.resolve();
 
     expect(appService.createOwnToken).toHaveBeenCalledTimes(2);
-    expect([...privateComponent.replayTokenRefreshRequests.keys()]).toEqual([
-      '47:coding-job:operate,replay-statistics:write,replay:read'
-    ]);
+    expect(firstReplayTokenSubject.observed).toBe(false);
+    expect(codingTokenSubject.observed).toBe(true);
 
     firstReplayTokenSubject.error(new Error('temporary refresh failure'));
     await firstRefresh;
@@ -1763,7 +1969,8 @@ describe('ReplayComponent', () => {
     await codingRefresh;
 
     expect(privateComponent.authToken).toBe('fresh-replay-token');
-    expect(privateComponent.replayTokenRefreshRequests.size).toBe(0);
+    expect(codingTokenSubject.observed).toBe(false);
+    expect(retryReplayTokenSubject.observed).toBe(false);
   });
 
   it('should not apply an abandoned reauthentication token after a newer scoped refresh', async () => {
@@ -1951,7 +2158,7 @@ describe('ReplayComponent', () => {
       true,
       expect.any(String)
     );
-    expect(component.unitId).toBe('unit-new');
+    expect(component.unitId()).toBe('unit-new');
     expect(component.codingService.currentVariableId).toBe('NEW_VAR');
     expect(sessionRecoveryService.peekDraft('replay-active-coding-state')).toBeNull();
   });
@@ -2163,8 +2370,8 @@ describe('ReplayComponent', () => {
       `/#/replay/valid%40test%40person/unit-123/0/VAR1?auth=${oldToken}&mode=coding&codingJobId=77&workspaceId=47`
     );
 
-    component.isCodingMode = true;
-    component.workspaceId = 47;
+    component.isCodingMode.set(true);
+    component.workspaceId.set(47);
     privateComponent.authToken = oldToken;
     component.codingService.setAuthToken(oldToken);
     (jwtDecodeModule.jwtDecode as jest.Mock).mockReturnValue({ workspace: '47' });
@@ -2177,7 +2384,10 @@ describe('ReplayComponent', () => {
 
     appService.emitAuthBootstrapStatus('session-expired');
     appService.emitAuthBootstrapStatus('ready');
-    await Promise.resolve();
+    await fixture.whenStable();
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, 0);
+    });
 
     expect(appService.createOwnToken).toHaveBeenCalledWith(
       47,
@@ -2206,8 +2416,8 @@ describe('ReplayComponent', () => {
       `/#/replay/valid%40test%40person/unit-123/0/VAR1?auth=${oldToken}&mode=coding&codingJobId=77&workspaceId=47`
     );
 
-    component.isCodingMode = true;
-    component.workspaceId = 47;
+    component.isCodingMode.set(true);
+    component.workspaceId.set(47);
     privateComponent.authToken = oldToken;
     component.codingService.setAuthToken(oldToken);
     (jwtDecodeModule.jwtDecode as jest.Mock).mockReturnValue({ workspace: '47' });
@@ -2238,8 +2448,8 @@ describe('ReplayComponent', () => {
       '/#/replay/valid%40test%40person/unit-123/0/VAR1?auth=invalid-token&mode=coding&codingJobId=77&workspaceId=47'
     );
 
-    component.isCodingMode = true;
-    component.workspaceId = 47;
+    component.isCodingMode.set(true);
+    component.workspaceId.set(47);
     privateComponent.authToken = 'invalid-token';
     component.codingService.setAuthToken('invalid-token');
     await fixture.whenStable();
@@ -2282,8 +2492,8 @@ describe('ReplayComponent', () => {
       }
     };
     sessionRecoveryService.saveDraft('replay-active-coding-state', draft);
-    component.isCodingMode = true;
-    component.workspaceId = 0;
+    component.isCodingMode.set(true);
+    component.workspaceId.set(0);
     component.codingService.codingJobId = 77;
     codingJobBackendServiceMock.saveCodingProgress.mockClear();
 
@@ -2297,11 +2507,11 @@ describe('ReplayComponent', () => {
     const sessionRecoveryService = TestBed.inject(SessionRecoveryService);
     const privateComponent = component as unknown as {
       restoreReplayRecoveryDraft: () => Promise<boolean>;
-      unitsData: unknown;
+      unitsData: WritableSignal<unknown>;
     };
-    component.isCodingMode = true;
-    component.workspaceId = 47;
-    privateComponent.unitsData = {
+    component.isCodingMode.set(true);
+    component.workspaceId.set(47);
+    privateComponent.unitsData.set({
       id: 77,
       name: 'Coding Job 77',
       currentUnitIndex: 0,
@@ -2315,7 +2525,7 @@ describe('ReplayComponent', () => {
         variableAnchor: 'VAR1',
         variablePage: '0'
       }]
-    };
+    });
     component.codingService.codingJobId = 77;
     const compositeKey = component.codingService.generateCompositeKey(
       'valid@test@person',
@@ -2374,12 +2584,12 @@ describe('ReplayComponent', () => {
     const sessionRecoveryService = TestBed.inject(SessionRecoveryService);
     const privateComponent = component as unknown as {
       restoreReplayRecoveryDraft: () => Promise<boolean>;
-      unitsData: unknown;
+      unitsData: WritableSignal<unknown>;
     };
-    component.isCodingMode = true;
-    component.isCodingIssueReviewMode = true;
-    component.workspaceId = 47;
-    privateComponent.unitsData = {
+    component.isCodingMode.set(true);
+    component.isCodingIssueReviewMode.set(true);
+    component.workspaceId.set(47);
+    privateComponent.unitsData.set({
       id: 77,
       name: 'Coding Job 77',
       currentUnitIndex: 0,
@@ -2393,7 +2603,7 @@ describe('ReplayComponent', () => {
         variableAnchor: 'VAR1',
         variablePage: '0'
       }]
-    };
+    });
     component.codingService.codingJobId = 77;
     component.codingService.isCodingIssueReviewMode = true;
     const compositeKey = component.codingService.generateCompositeKey(
@@ -2444,12 +2654,12 @@ describe('ReplayComponent', () => {
     const privateComponent = component as unknown as {
       restoreReplayRecoveryDraft: () => Promise<boolean>;
     };
-    component.isCodingMode = true;
-    component.isCodingDecisionMode = true;
-    component.workspaceId = 47;
-    component.originResponseId = 501;
-    component.testPerson = 'valid@test@person';
-    component.unitId = 'unit-123';
+    component.isCodingMode.set(true);
+    component.isCodingDecisionMode.set(true);
+    component.workspaceId.set(47);
+    component.originResponseId.set(501);
+    component.testPerson.set('valid@test@person');
+    component.unitId.set('unit-123');
     component.codingService.currentVariableId = 'VAR1';
     const compositeKey = component.codingService.generateCompositeKey(
       'valid@test@person',
@@ -2541,8 +2751,8 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
-    expect(component.isCodingMode).toBe(true);
-    expect(component.isReviewMode).toBe(true);
+    expect(component.isCodingMode()).toBe(true);
+    expect(component.isReviewMode()).toBe(true);
     expect(component.codingService.isReviewMode).toBe(true);
     expect(component.isCodingReadOnly()).toBe(true);
     expect(codingJobBackendServiceMock.getCodingJobUnits)
@@ -2590,9 +2800,9 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
-    expect(component.isCodingMode).toBe(true);
-    expect(component.isReviewMode).toBe(false);
-    expect(component.isCodingIssueReviewMode).toBe(true);
+    expect(component.isCodingMode()).toBe(true);
+    expect(component.isReviewMode()).toBe(false);
+    expect(component.isCodingIssueReviewMode()).toBe(true);
     expect(component.codingService.isReviewMode).toBe(false);
     expect(component.codingService.isCompletedJobReview).toBe(false);
     expect(component.isCodingReadOnly()).toBe(false);
@@ -2635,12 +2845,12 @@ describe('ReplayComponent', () => {
       setTimeout(resolve, 0);
     });
 
-    expect(component.isCodingMode).toBe(true);
-    expect(component.isCodingDecisionMode).toBe(true);
-    expect(component.isReviewMode).toBe(false);
-    expect(component.isCodingIssueReviewMode).toBe(false);
-    expect(component.originResponseId).toBe(77);
-    expect((component as unknown as { reviewCodeSelections: unknown }).reviewCodeSelections).toEqual([
+    expect(component.isCodingMode()).toBe(true);
+    expect(component.isCodingDecisionMode()).toBe(true);
+    expect(component.isReviewMode()).toBe(false);
+    expect(component.isCodingIssueReviewMode()).toBe(false);
+    expect(component.originResponseId()).toBe(77);
+    expect((component as unknown as { reviewCodeSelections: WritableSignal<unknown> }).reviewCodeSelections()).toEqual([
       { code: 1, coderNames: ['Coder A', 'Coder B'] },
       { code: 2, coderNames: ['Coder C'] }
     ]);
@@ -2783,27 +2993,29 @@ describe('ReplayComponent', () => {
 
   it('should reset unit data correctly', () => {
     // Set some data first
-    component.unitId = 'test-unit';
-    component.player = 'test-player';
-    component.unitDef = 'test-unitDef';
-    component.page = 'test-page';
-    component.responses = [{ id: 1 }];
+    // Set some data first
+    component.unitId.set('test-unit');
+    component.player.set('test-player');
+    component.unitDef.set('test-unitDef');
+    component.page.set('test-page');
+    component.responses.set([{ id: 1 }]);
 
     // Call the private method using type assertion
     (component as unknown as { resetUnitData: () => void }).resetUnitData();
 
     // Check if data was reset
-    expect(component.unitId).toBe('');
-    expect(component.player).toBe('');
-    expect(component.unitDef).toBe('');
-    expect(component.page).toBeUndefined();
-    expect(component.responses).toBeUndefined();
+    expect(component.unitId()).toBe('');
+    expect(component.player()).toBe('');
+    expect(component.unitDef()).toBe('');
+    expect(component.page()).toBeUndefined();
+    expect(component.responses()).toBeUndefined();
   });
 
   it('catchError should reset unit data', () => {
     // Set some data first
-    component.unitId = 'test-unit';
-    component.player = 'test-player';
+    // Set some data first
+    component.unitId.set('test-unit');
+    component.player.set('test-player');
 
     // Access private members safely
     const privateComponent = component as unknown as {
@@ -2821,16 +3033,47 @@ describe('ReplayComponent', () => {
     privateComponent.catchError(error);
 
     expect(resetSpy).toHaveBeenCalled();
-    expect(component.unitId).toBe('');
-    expect(component.player).toBe('');
+    expect(component.unitId()).toBe('');
+    expect(component.player()).toBe('');
+  });
+
+  it.each([401, 403])('preserves central auth diagnostics and clears stale replay state for HTTP %s', status => {
+    replayBackendService.storeReplayStatistics.mockClear();
+    snackBar.open.mockClear();
+    component.unitId.set('stale-unit');
+    component.player.set('stale-player');
+    component.unitDef.set('stale-unit-definition');
+    component.responses.set([{ id: 'chunk', content: 'stale-response' }]);
+
+    const privateComponent = component as unknown as {
+      catchError: (error: HttpErrorResponse) => void;
+    };
+    privateComponent.catchError(new HttpErrorResponse({ status }));
+    component.onResponseVisible();
+
+    expect(snackBar.open).not.toHaveBeenCalled();
+    expect(component.unitId()).toBe('');
+    expect(component.player()).toBe('');
+    expect(component.unitDef()).toBe('');
+    expect(component.responses()).toBeUndefined();
+    expect(replayBackendService.storeReplayStatistics).toHaveBeenCalledTimes(1);
+    expect(replayBackendService.storeReplayStatistics).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.objectContaining({
+        success: false,
+        ...(status === 403 ? { errorMessage: translateGerman('error-forbidden') } : {})
+      }),
+      'valid-token',
+      expect.any(String)
+    );
   });
 
   it('should clear stale replay state and finalize statistics once for a 404', () => {
     replayBackendService.storeReplayStatistics.mockClear();
-    component.unitId = 'stale-unit';
-    component.player = 'stale-player';
-    component.unitDef = 'stale-unit-definition';
-    component.responses = [{ id: 'chunk', content: 'stale-response' }];
+    component.unitId.set('stale-unit');
+    component.player.set('stale-player');
+    component.unitDef.set('stale-unit-definition');
+    component.responses.set([{ id: 'chunk', content: 'stale-response' }]);
 
     const privateComponent = component as unknown as {
       catchError: (error: HttpErrorResponse) => void;
@@ -2845,10 +3088,10 @@ describe('ReplayComponent', () => {
     }));
     component.onResponseVisible();
 
-    expect(component.unitId).toBe('');
-    expect(component.player).toBe('');
-    expect(component.unitDef).toBe('');
-    expect(component.responses).toBeUndefined();
+    expect(component.unitId()).toBe('');
+    expect(component.player()).toBe('');
+    expect(component.unitDef()).toBe('');
+    expect(component.responses()).toBeUndefined();
     expect(replayBackendService.storeReplayStatistics).toHaveBeenCalledTimes(1);
     expect(replayBackendService.storeReplayStatistics).toHaveBeenCalledWith(
       expect.any(Number),
@@ -2873,17 +3116,17 @@ describe('ReplayComponent', () => {
     privateComponent.openErrorSnackBar('old replay error', 'Schließen');
 
     privateComponent.routerRunId = 2;
-    component.unitId = 'latest-unit';
-    component.player = 'latest-player';
-    component.unitDef = 'latest-unit-definition';
-    component.responses = [{ id: 'chunk', content: 'latest-response' }];
+    component.unitId.set('latest-unit');
+    component.player.set('latest-player');
+    component.unitDef.set('latest-unit-definition');
+    component.responses.set([{ id: 'chunk', content: 'latest-response' }]);
     dismissed.next();
     dismissed.complete();
 
-    expect(component.unitId).toBe('latest-unit');
-    expect(component.player).toBe('latest-player');
-    expect(component.unitDef).toBe('latest-unit-definition');
-    expect(component.responses).toEqual([
+    expect(component.unitId()).toBe('latest-unit');
+    expect(component.player()).toBe('latest-player');
+    expect(component.unitDef()).toBe('latest-unit-definition');
+    expect(component.responses()).toEqual([
       { id: 'chunk', content: 'latest-response' }
     ]);
   });
@@ -2966,7 +3209,7 @@ describe('ReplayComponent', () => {
     });
 
     it('should navigate to immediate next unit on ArrowRight for interleaved variables', () => {
-      component.isCodingMode = true;
+      component.isCodingMode.set(true);
       const unitsData = {
         id: 123,
         name: 'job',
@@ -2992,13 +3235,13 @@ describe('ReplayComponent', () => {
           }
         ]
       };
-      const replayComponent = component as ReplayComponent & { unitsData: typeof unitsData };
-      replayComponent.unitsData = unitsData;
-      component.testPerson = 'tp1@code1@grp@booklet';
-      component.unitId = 'UNIT1';
+      const replayComponent = component as ReplayComponent & { unitsData: WritableSignal<typeof unitsData> };
+      replayComponent.unitsData.set(unitsData);
+      component.testPerson.set('tp1@code1@grp@booklet');
+      component.unitId.set('UNIT1');
       component.codingService.currentVariableId = 'V1';
 
-      const compositeKey = component.codingService.generateCompositeKey(component.testPerson, 'UNIT1', 'V1');
+      const compositeKey = component.codingService.generateCompositeKey(component.testPerson(), 'UNIT1', 'V1');
       component.codingService.selectedCodes.set(compositeKey, {
         id: 1,
         label: 'coded'
@@ -3013,7 +3256,7 @@ describe('ReplayComponent', () => {
     });
 
     it('should ignore digit shortcuts for regular codes without manual instructions', () => {
-      component.isCodingMode = true;
+      component.isCodingMode.set(true);
       const unitsData = {
         id: 123,
         name: 'job',
@@ -3030,8 +3273,8 @@ describe('ReplayComponent', () => {
           }
         ]
       };
-      const replayComponent = component as ReplayComponent & { unitsData: typeof unitsData };
-      replayComponent.unitsData = unitsData;
+      const replayComponent = component as ReplayComponent & { unitsData: WritableSignal<typeof unitsData> };
+      replayComponent.unitsData.set(unitsData);
       component.codingService.currentVariableId = 'V1';
       component.codingService.codingScheme = digitShortcutCodingScheme;
       const onCodeSelectedSpy = jest.spyOn(component, 'onCodeSelected').mockResolvedValue();
@@ -3045,7 +3288,7 @@ describe('ReplayComponent', () => {
     });
 
     it('should ignore digit shortcuts for regular codes with visually empty HTML manual instructions', () => {
-      component.isCodingMode = true;
+      component.isCodingMode.set(true);
       const unitsData = {
         id: 123,
         name: 'job',
@@ -3062,8 +3305,8 @@ describe('ReplayComponent', () => {
           }
         ]
       };
-      const replayComponent = component as ReplayComponent & { unitsData: typeof unitsData };
-      replayComponent.unitsData = unitsData;
+      const replayComponent = component as ReplayComponent & { unitsData: WritableSignal<typeof unitsData> };
+      replayComponent.unitsData.set(unitsData);
       component.codingService.currentVariableId = 'V1';
       component.codingService.codingScheme = digitShortcutCodingScheme;
       const onCodeSelectedSpy = jest.spyOn(component, 'onCodeSelected').mockResolvedValue();
@@ -3077,7 +3320,7 @@ describe('ReplayComponent', () => {
     });
 
     it('should keep digit shortcuts for regular codes with manual instructions', () => {
-      component.isCodingMode = true;
+      component.isCodingMode.set(true);
       const unitsData = {
         id: 123,
         name: 'job',
@@ -3094,8 +3337,8 @@ describe('ReplayComponent', () => {
           }
         ]
       };
-      const replayComponent = component as ReplayComponent & { unitsData: typeof unitsData };
-      replayComponent.unitsData = unitsData;
+      const replayComponent = component as ReplayComponent & { unitsData: WritableSignal<typeof unitsData> };
+      replayComponent.unitsData.set(unitsData);
       component.codingService.currentVariableId = 'V1';
       component.codingService.codingScheme = digitShortcutCodingScheme;
       const onCodeSelectedSpy = jest.spyOn(component, 'onCodeSelected').mockResolvedValue();
@@ -3110,8 +3353,8 @@ describe('ReplayComponent', () => {
     });
 
     it('should ignore digit shortcuts in coding review mode', () => {
-      component.isCodingMode = true;
-      component.isReviewMode = true;
+      component.isCodingMode.set(true);
+      component.isReviewMode.set(true);
       const unitsData = {
         id: 123,
         name: 'job',
@@ -3128,8 +3371,8 @@ describe('ReplayComponent', () => {
           }
         ]
       };
-      const replayComponent = component as ReplayComponent & { unitsData: typeof unitsData };
-      replayComponent.unitsData = unitsData;
+      const replayComponent = component as ReplayComponent & { unitsData: WritableSignal<typeof unitsData> };
+      replayComponent.unitsData.set(unitsData);
       component.codingService.currentVariableId = 'V1';
       component.codingService.codingScheme = digitShortcutCodingScheme;
       const onCodeSelectedSpy = jest.spyOn(component, 'onCodeSelected').mockResolvedValue();
@@ -3147,14 +3390,15 @@ describe('ReplayComponent', () => {
       jest.spyOn(component.codingService, 'loadSavedCodingProgress').mockReturnValue(Promise.resolve());
 
       // Simulate coding mode but NOT review mode
-      component.isCodingMode = true;
-      component.isReviewMode = false;
-      component.workspaceId = 42;
+      // Simulate coding mode but NOT review mode
+      component.isCodingMode.set(true);
+      component.isReviewMode.set(false);
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
 
       // Re-trigger the logic that would be in subscribeRouter (simplified for test)
       // In a real scenario, this is called inside subscribeRouter
-      if (component.isCodingMode && !component.isReviewMode) {
+      if (component.isCodingMode() && !component.isReviewMode()) {
         await component.codingService.updateCodingJobStatus(42, 123, 'active');
       }
 
@@ -3165,14 +3409,15 @@ describe('ReplayComponent', () => {
       const updateStatusSpy = jest.spyOn(component.codingService, 'updateCodingJobStatus').mockReturnValue(Promise.resolve({} as CodingJob));
 
       // Simulate review mode
-      component.isCodingMode = true;
-      component.isReviewMode = true;
-      component.workspaceId = 42;
+      // Simulate review mode
+      component.isCodingMode.set(true);
+      component.isReviewMode.set(true);
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
 
       // This mimics the logic in subscribeRouter:
       // if (this.isCodingMode) { ... if (!this.isReviewMode) { updateCodingJobStatus(...) } }
-      if (component.isCodingMode && !component.isReviewMode) {
+      if (component.isCodingMode() && !component.isReviewMode()) {
         await component.codingService.updateCodingJobStatus(42, 123, 'active');
       }
 
@@ -3182,10 +3427,10 @@ describe('ReplayComponent', () => {
     it('should NOT pause job on unload if in review mode', () => {
       const pauseOnUnloadSpy = jest.spyOn(component.codingService, 'pauseCodingJobOnUnload');
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.isCodingJobCompleted = false;
-      component.isReviewMode = true;
+      component.isReviewMode.set(true);
 
       component.onBeforeUnload();
 
@@ -3195,11 +3440,11 @@ describe('ReplayComponent', () => {
     it('should NOT pause completed review jobs on unload', () => {
       const pauseOnUnloadSpy = jest.spyOn(component.codingService, 'pauseCodingJobOnUnload');
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.isCodingJobCompleted = false;
       component.codingService.isCompletedJobReview = true;
-      component.isReviewMode = false;
+      component.isReviewMode.set(false);
 
       component.onBeforeUnload();
 
@@ -3209,10 +3454,10 @@ describe('ReplayComponent', () => {
     it('should pause job on unload if NOT in review mode', () => {
       const pauseOnUnloadSpy = jest.spyOn(component.codingService, 'pauseCodingJobOnUnload');
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.isCodingJobCompleted = false;
-      component.isReviewMode = false;
+      component.isReviewMode.set(false);
 
       component.onBeforeUnload();
 
@@ -3226,11 +3471,11 @@ describe('ReplayComponent', () => {
         'navigate'
       ).mockResolvedValue(true);
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.isCompletedJobReview = false;
       component.codingService.isCodingJobFinalized = false;
-      component.isReviewMode = false;
+      component.isReviewMode.set(false);
 
       component.openCodingJobs();
 
@@ -3244,7 +3489,7 @@ describe('ReplayComponent', () => {
         'navigate'
       ).mockResolvedValue(true);
 
-      component.workspaceId = 0;
+      component.workspaceId.set(0);
 
       component.openCodingJobs();
 
@@ -3258,7 +3503,7 @@ describe('ReplayComponent', () => {
       const flushSpy = jest.spyOn(component.codingService, 'flushPendingRowMutations').mockResolvedValue();
       const submitSpy = jest.spyOn(component.codingService, 'submitCodingJob').mockResolvedValue();
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.hasSaveError = false;
 
@@ -3276,7 +3521,7 @@ describe('ReplayComponent', () => {
         .mockRejectedValue(new Error('pending save failed'));
       const submitSpy = jest.spyOn(component.codingService, 'submitCodingJob').mockResolvedValue();
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.hasSaveError = false;
 
@@ -3292,7 +3537,7 @@ describe('ReplayComponent', () => {
       const flushSpy = jest.spyOn(component.codingService, 'flushPendingRowMutations').mockResolvedValue();
       const submitSpy = jest.spyOn(component.codingService, 'submitCodingJob').mockResolvedValue();
 
-      component.workspaceId = 42;
+      component.workspaceId.set(42);
       component.codingService.codingJobId = 123;
       component.codingService.hasSaveError = true;
 

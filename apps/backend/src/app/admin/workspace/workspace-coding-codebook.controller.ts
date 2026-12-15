@@ -20,12 +20,15 @@ import {
 } from '@nestjs/swagger';
 import { Response } from 'express';
 import * as fs from 'fs';
+import { requireJobId } from '../../job-queue/job-queue.util';
+import { getErrorMessage, getErrorStack } from '../../utils/error.util';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceId } from './workspace.decorator';
 import { CodebookGenerationService } from '../../database/services/coding/codebook-generation.service';
 import { JobQueueService, CodebookJobResult } from '../../job-queue/job-queue.service';
 import { CacheService } from '../../cache/cache.service';
+import { rethrowDownloadError } from '../../http/download-error';
 import {
   CodeBookContentSetting,
   CodebookExportFormat,
@@ -137,8 +140,8 @@ export class WorkspaceCodingCodebookController {
   })
   async generateCodebook(
     @WorkspaceId() workspace_id: number,
-      @Body() body: CodebookRequestBody,
-      @Res() res: Response
+    @Body() body: CodebookRequestBody,
+    @Res() res: Response
   ): Promise<void> {
     const { missingsProfile, contentOptions, unitList } =
       this.normalizeCodebookRequest(body);
@@ -225,7 +228,7 @@ export class WorkspaceCodingCodebookController {
   })
   async startCodebookJob(
     @WorkspaceId() workspace_id: number,
-      @Body() body: CodebookRequestBody
+    @Body() body: CodebookRequestBody
   ): Promise<{ jobId: string; message: string }> {
     const { missingsProfile, contentOptions, unitList } =
       this.normalizeCodebookRequest(body);
@@ -243,13 +246,13 @@ export class WorkspaceCodingCodebookController {
       );
 
       return {
-        jobId: job.id.toString(),
+        jobId: requireJobId(job),
         message: `Codebook generation job created successfully. Job ID: ${job.id}`
       };
     } catch (error) {
       this.logger.error(
-        `Error creating codebook generation job: ${error.message}`,
-        error.stack
+        `Error creating codebook generation job: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw error;
     }
@@ -274,7 +277,7 @@ export class WorkspaceCodingCodebookController {
   })
   async getCodebookJobStatus(
     @WorkspaceId() workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<CodebookJobStatusResponse> {
     try {
       const job = await this.jobQueueService.getCodebookGenerationJob(jobId);
@@ -288,7 +291,7 @@ export class WorkspaceCodingCodebookController {
       }
 
       const state = await job.getState();
-      const progress = await job.progress();
+      const progress = job.progress;
       const failedReason = job.failedReason;
 
       let status: string;
@@ -335,10 +338,10 @@ export class WorkspaceCodingCodebookController {
         throw error;
       }
       this.logger.error(
-        `Error getting codebook job status: ${error.message}`,
-        error.stack
+        `Error getting codebook job status: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      return { error: error.message };
+      throw error;
     }
   }
 
@@ -352,8 +355,8 @@ export class WorkspaceCodingCodebookController {
   })
   async downloadCodebook(
     @Param('jobId') jobId: string,
-      @WorkspaceId() workspace_id: number,
-      @Res() res: Response
+    @WorkspaceId() workspace_id: number,
+    @Res() res: Response
   ): Promise<void> {
     try {
       const metadata = await this.cacheService.get<CodebookJobResult>(
@@ -396,19 +399,10 @@ export class WorkspaceCodingCodebookController {
       await this.cleanupCodebookResult(filePath, cacheKey);
     } catch (error) {
       this.logger.error(
-        `Error downloading codebook: ${error.message}`,
-        error.stack
+        `Error downloading codebook: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      if (res.headersSent || res.destroyed || res.writableEnded) {
-        if (!res.destroyed) {
-          res.destroy(error);
-        }
-        return;
-      }
-      res.removeHeader('Content-Disposition');
-      res.removeHeader('Content-Length');
-      res.setHeader('Content-Type', 'application/json');
-      res.status(500).json({ error: error.message });
+      rethrowDownloadError(error, res);
     }
   }
 
@@ -464,14 +458,14 @@ export class WorkspaceCodingCodebookController {
     return {
       exportFormat,
       missingsProfile: `${missingsProfile}`,
-      hasOnlyManualCoding: contentOptions.hasOnlyManualCoding,
-      hasGeneralInstructions: contentOptions.hasGeneralInstructions,
-      hasDerivedVars: contentOptions.hasDerivedVars,
-      hasOnlyVarsWithCodes: contentOptions.hasOnlyVarsWithCodes,
-      hasClosedVars: contentOptions.hasClosedVars,
-      codeLabelToUpper: contentOptions.codeLabelToUpper,
-      showScore: contentOptions.showScore,
-      hideItemVarRelation: contentOptions.hideItemVarRelation,
+      hasOnlyManualCoding: contentOptions.hasOnlyManualCoding === true,
+      hasGeneralInstructions: contentOptions.hasGeneralInstructions === true,
+      hasDerivedVars: contentOptions.hasDerivedVars === true,
+      hasOnlyVarsWithCodes: contentOptions.hasOnlyVarsWithCodes === true,
+      hasClosedVars: contentOptions.hasClosedVars === true,
+      codeLabelToUpper: contentOptions.codeLabelToUpper === true,
+      showScore: contentOptions.showScore === true,
+      hideItemVarRelation: contentOptions.hideItemVarRelation === true,
       trainingRequirement: this.normalizeTrainingRequirement(
         contentOptions.trainingRequirement
       ),
@@ -676,7 +670,7 @@ export class WorkspaceCodingCodebookController {
       }
       await this.cacheService.delete(cacheKey);
     } catch (error) {
-      this.logger.warn(`Failed to clean up codebook result: ${error.message}`);
+      this.logger.warn(`Failed to clean up codebook result: ${getErrorMessage(error)}`);
     }
   }
 }

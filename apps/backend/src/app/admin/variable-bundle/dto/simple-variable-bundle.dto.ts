@@ -1,7 +1,10 @@
 import { ApiProperty } from '@nestjs/swagger';
 import {
   IsArray,
-  IsNumber,
+  IsInt,
+  IsIn,
+  Min,
+  Max,
   IsOptional,
   IsString,
   ValidateNested
@@ -16,12 +19,17 @@ import { VariableDto } from './variable.dto';
 export class SimpleVariableBundleDto {
   @ApiProperty({
     description: 'The ID of the variable bundle',
+    type: 'integer',
+    minimum: 1,
+    maximum: 2147483647,
     example: 1,
     required: false
   })
-  @IsNumber()
+  @IsInt()
+  @Min(1)
+  @Max(2147483647)
   @IsOptional()
-    id?: number;
+  id?: number;
 
   @ApiProperty({
     description: 'The name of the variable bundle',
@@ -30,7 +38,7 @@ export class SimpleVariableBundleDto {
   })
   @IsString()
   @IsOptional()
-    name?: string;
+  name?: string;
 
   @ApiProperty({
     description: 'The description of the variable bundle',
@@ -39,7 +47,7 @@ export class SimpleVariableBundleDto {
   })
   @IsString()
   @IsOptional()
-    description?: string;
+  description?: string;
 
   @ApiProperty({
     description: 'Case ordering mode for the bundle',
@@ -47,9 +55,9 @@ export class SimpleVariableBundleDto {
     enum: ['continuous', 'alternating'],
     required: false
   })
-  @IsString()
+  @IsIn(['continuous', 'alternating'])
   @IsOptional()
-    caseOrderingMode?: 'continuous' | 'alternating';
+  caseOrderingMode?: 'continuous' | 'alternating';
 
   @ApiProperty({
     description: 'The variables in the bundle',
@@ -58,5 +66,5 @@ export class SimpleVariableBundleDto {
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => VariableDto)
-    variables: VariableDto[];
+  variables: VariableDto[];
 }

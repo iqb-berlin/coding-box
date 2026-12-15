@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { JournalEntry } from '../../entities/journal-entry.entity';
+import { sanitizeCsvText } from '../../../utils/csv.util';
 import {
   AuditActorType,
   AuditEventResult,
@@ -41,11 +43,57 @@ export interface RecordAuditJournalEventInput {
   jobId?: string | number | null;
 }
 
+interface WorkspaceAccessState {
+  userId: number;
+  accessLevel: number | null;
+  canCode?: boolean;
+}
+
 /**
  * Service for managing journal entries
  */
 @Injectable()
 export class JournalService {
+  static recordEventInTransaction(
+    manager: EntityManager,
+    event: RecordAuditJournalEventInput
+  ): Promise<JournalEntry> {
+    return new JournalService(manager.getRepository(JournalEntry)).recordEvent(event);
+  }
+
+  static async recordAccessChangesInTransaction(
+    manager: EntityManager,
+    workspaceId: number,
+    previous: WorkspaceAccessState[],
+    next: WorkspaceAccessState[],
+    actorUserId?: number
+  ): Promise<void> {
+    const beforeByUser = new Map(previous.map(entry => [entry.userId, entry]));
+    const afterByUser = new Map(next.map(entry => [entry.userId, entry]));
+    for (const userId of new Set([...beforeByUser.keys(), ...afterByUser.keys()])) {
+      const before = beforeByUser.get(userId);
+      const after = afterByUser.get(userId);
+      const previousAccessLevel = before?.accessLevel ?? 0;
+      const accessLevel = after?.accessLevel ?? 0;
+      const previousCanCode = before?.canCode ?? (previousAccessLevel === 1);
+      const canCode = after?.canCode ?? (accessLevel === 1);
+      if (previousAccessLevel === accessLevel && previousCanCode === canCode) continue;
+      await JournalService.recordEventInTransaction(manager, {
+        workspaceId,
+        actorUserId,
+        actorType: actorUserId ? 'user' : 'system',
+        eventType: 'ACCESS_LEVEL_CHANGED',
+        entityType: 'workspace-user',
+        entityId: userId,
+        result: 'success',
+        summary: 'Workspace access changed',
+        details: {
+          previousAccessLevel, accessLevel, previousCanCode, canCode
+        }
+      });
+    }
+  }
+
   private readonly logger = new Logger(JournalService.name);
   private readonly sensitiveDetailKeys = new Set([
     'auth',
@@ -148,10 +196,10 @@ export class JournalService {
       return await repository.save(entry);
     } catch (error) {
       this.logger.error(
-        `Failed to record audit journal event: ${error.message}`,
-        error.stack
+        `Failed to record audit journal event: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      throw new Error(`Failed to record audit journal event: ${error.message}`);
+      throw new Error(`Failed to record audit journal event: ${getErrorMessage(error)}`);
     }
   }
 
@@ -194,10 +242,10 @@ export class JournalService {
       return await this.searchLegacyUserId(userId, options);
     } catch (error) {
       this.logger.error(
-        `Failed to find journal entries for user ${userId}: ${error.message}`,
-        error.stack
+        `Failed to find journal entries for user ${userId}: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      throw new Error(`Failed to find journal entries: ${error.message}`);
+      throw new Error(`Failed to find journal entries: ${getErrorMessage(error)}`);
     }
   }
 
@@ -245,10 +293,10 @@ export class JournalService {
       ]);
     } catch (error) {
       this.logger.error(
-        `Failed to generate CSV for workspace ${workspaceId}: ${error.message}`,
-        error.stack
+        `Failed to generate CSV for workspace ${workspaceId}: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      throw new Error(`Failed to generate CSV: ${error.message}`);
+      throw new Error(`Failed to generate CSV: ${getErrorMessage(error)}`);
     }
   }
 
@@ -321,10 +369,10 @@ export class JournalService {
       };
     } catch (error) {
       this.logger.error(
-        `Failed to search journal entries: ${error.message}`,
-        error.stack
+        `Failed to search journal entries: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      throw new Error(`Failed to search journal entries: ${error.message}`);
+      throw new Error(`Failed to search journal entries: ${getErrorMessage(error)}`);
     }
   }
 
@@ -619,11 +667,11 @@ export class JournalService {
   }
 
   private escapeCsvValue(value: string): string {
-    const normalized = value.replace(/\r?\n/g, ' ');
-    if (!/[",\n\r]/.test(normalized)) {
-      return normalized;
+    const safeValue = sanitizeCsvText(value);
+    if (!/[",\n\r]/.test(safeValue)) {
+      return safeValue;
     }
-    return `"${normalized.replace(/"/g, '""')}"`;
+    return `"${safeValue.replace(/"/g, '""')}"`;
   }
 
   private normalizeActorId(

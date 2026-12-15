@@ -2,11 +2,11 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class WorkspaceSettingsDto {
   @ApiProperty({ type: [String], required: false })
-    ignoredUnits?: string[];
+  ignoredUnits?: string[];
 
   @ApiProperty({ type: [String], required: false })
-    ignoredBooklets?: string[];
+  ignoredBooklets?: string[];
 
   @ApiProperty({ type: [Object], required: false })
-    ignoredTestlets?: { bookletId: string; testletId: string }[];
+  ignoredTestlets?: { bookletId: string; testletId: string }[];
 }

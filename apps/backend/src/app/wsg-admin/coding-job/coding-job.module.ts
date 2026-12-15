@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { PersonalCodingJobsController } from './personal-coding-jobs.controller';
 import { WsgCodingJobController } from './coding-job.controller';
 import { AuthModule } from '../../auth/auth.module';
 import { CodingModule } from '../../coding/coding.module';
@@ -12,6 +13,6 @@ import { CacheModule } from '../../cache/cache.module';
     WorkspaceModule,
     CacheModule
   ],
-  controllers: [WsgCodingJobController]
+  controllers: [WsgCodingJobController, PersonalCodingJobsController]
 })
 export class WsgCodingJobModule { }

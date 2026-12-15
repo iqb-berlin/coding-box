@@ -1,6 +1,7 @@
 import {
-  Component, OnInit, OnDestroy, effect, inject
+  Component, OnInit, OnDestroy, DestroyRef, computed, effect, inject, signal, untracked, ChangeDetectionStrategy
 } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import {
   Router, RouterLink, RouterOutlet, NavigationEnd
 } from '@angular/router';
@@ -10,95 +11,108 @@ import { TranslateModule } from '@ngx-translate/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatButton } from '@angular/material/button';
 import { LocationStrategy } from '@angular/common';
-import { KeycloakProfile } from 'keycloak-js';
-import { KEYCLOAK_EVENT_SIGNAL } from 'keycloak-angular';
-import { Subscription, filter, firstValueFrom } from 'rxjs';
-import { MatSnackBar } from '@angular/material/snack-bar';
-import { AppService } from './core/services/app.service';
+import { HttpErrorResponse } from '@angular/common/http';
+import { filter, firstValueFrom } from 'rxjs';
+import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
+import { injectUiTranslator } from './shared/utils/ui-translator';
+import { AppService, standardLogo } from './core/services/app.service';
 import { AuthService } from './core/services/auth.service';
+import { AuthRefreshUnavailableError } from './core/interceptors/auth-refresh-unavailable.error';
+import { AuthSessionState } from './core/services/auth-session-state.service';
 
 import { WrappedIconComponent } from './shared/wrapped-icon/wrapped-icon.component';
 import { UserMenuComponent } from './sys-admin/components/user-menu/user-menu.component';
-import { AuthDataDto } from '../../../../api-dto/auth-data-dto';
 import { ExportToastComponent } from './components/export-toast/export-toast.component';
 import { ErrorMessageDisplayComponent } from './shared/components/error-message-display/error-message-display.component';
-import { handleKeycloakSessionEvent } from './core/services/keycloak-session-events';
 import { hasAdminBypass } from './core/guards/admin-access';
 import { AuthSessionActivityService } from './core/services/auth-session-activity.service';
 import { SystemNotificationBannerComponent } from './components/system-notification-banner/system-notification-banner.component';
 import { SystemNotificationService } from './core/services/system-notification.service';
 
 @Component({
-  selector: 'app-root',
-  imports: [RouterOutlet, MatSlideToggleModule, MatProgressSpinner, RouterLink, TranslateModule, MatTooltip, MatButton, UserMenuComponent, WrappedIconComponent, ExportToastComponent, ErrorMessageDisplayComponent, SystemNotificationBannerComponent],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-root',
+  imports: [
+    RouterOutlet,
+    MatSlideToggleModule,
+    MatProgressSpinner,
+    RouterLink,
+    TranslateModule,
+    MatTooltip,
+    MatButton,
+    UserMenuComponent,
+    WrappedIconComponent,
+    ExportToastComponent,
+    ErrorMessageDisplayComponent,
+    SystemNotificationBannerComponent
+  ],
   templateUrl: './app.component.html',
-  styleUrl: './app.component.scss',
-  providers: [AuthService]
+  styleUrl: './app.component.scss'
 })
 export class AppComponent implements OnInit, OnDestroy {
-  appService = inject(AppService);
-  authService = inject(AuthService);
+  private readonly uiTranslate = injectUiTranslator();
 
-  url = inject(LocationStrategy);
+  protected appService = inject(AppService);
+  protected authService = inject(AuthService);
+  protected readonly isStandardLogo = computed(() => this.appService.appLogo.data === standardLogo.data);
+  protected readonly logoAltText = computed(() => (this.appService.appLogo === standardLogo ?
+    this.uiTranslate('home.home-page') : this.appService.appLogo.alt));
+
+  protected url = inject(LocationStrategy);
   private router = inject(Router);
-  private keycloakEvent = inject(KEYCLOAK_EVENT_SIGNAL);
-  private snackBar = inject(MatSnackBar);
   private authSessionActivity = inject(AuthSessionActivityService);
   private systemNotifications = inject(SystemNotificationService);
+  private readonly session = inject(AuthSessionState);
 
   title = 'IQB-Kodierbox';
-  loggedInKeycloak: boolean = false;
-  errorMessage = '';
-  authData: AuthDataDto = AppService.defaultAuthData;
-  currentWorkspaceName = '';
-  private routerSubscription: Subscription | null = null;
+  readonly isLoggedIn = this.session.isLoggedIn;
+  readonly errorMessage = signal('');
+  readonly authData = toSignal(this.appService.authData$, { initialValue: AppService.defaultAuthData });
+  private readonly navigationEnd = toSignal(this.router.events.pipe(filter(event => event instanceof NavigationEnd)));
+  protected readonly homeLayout = computed(() => {
+    this.navigationEnd();
+    return this.router.routerState.root.firstChild?.snapshot.data.homeLayout === true;
+  });
+
+  protected readonly appBackground = computed(() => {
+    this.navigationEnd();
+    if (/^\/(?:replay|print-view)(?:[/?#]|$)/.test(this.url.path())) return 'white';
+    const background = this.appService.appLogo.bodyBackground;
+    return this.homeLayout() && background === standardLogo.bodyBackground ? undefined : background;
+  });
+
+  protected readonly currentWorkspaceName = computed(() => {
+    this.navigationEnd();
+    const workspaceId = this.getWorkspaceIdFromUrl();
+    return workspaceId > 0 ? this.authData().workspaces?.find(workspace => workspace.id === workspaceId)?.name || '' : '';
+  });
+
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly snackBar = inject(MatSnackBar);
+  private authDataFailureSnackBar?: MatSnackBarRef<TextOnlySnackBar>;
 
   constructor() {
     effect(() => {
-      handleKeycloakSessionEvent(this.keycloakEvent(), this.appService, this.router);
-      if (this.authService.isLoggedIn() && !this.appService.needsReAuthentication) {
-        this.authSessionActivity.start();
-      } else {
-        this.authSessionActivity.restart();
+      if (this.appService.authBootstrapStatus === 'ready') {
+        this.authDataFailureSnackBar?.dismiss();
+        this.authDataFailureSnackBar = undefined;
       }
     });
 
-    this.appService.authData$.subscribe(authData => {
-      this.authData = authData;
-      this.updateCurrentWorkspaceName();
-    });
-
-    this.routerSubscription = this.router.events
-      .pipe(filter(event => event instanceof NavigationEnd))
-      .subscribe(() => {
-        this.updateCurrentWorkspaceName();
+    effect(() => {
+      const sessionActive = this.authService.isLoggedIn() && !this.appService.needsReAuthentication;
+      untracked(() => {
+        if (sessionActive) {
+          this.authSessionActivity.start();
+        } else {
+          this.authSessionActivity.restart();
+        }
       });
-  }
-
-  private updateCurrentWorkspaceName(): void {
-    const workspaceId = this.getWorkspaceIdFromUrl();
-    if (workspaceId > 0 && this.authData.workspaces) {
-      const workspace = this.authData.workspaces.find(ws => ws.id === workspaceId);
-      this.currentWorkspaceName = workspace?.name || '';
-    } else {
-      this.currentWorkspaceName = '';
-    }
-  }
-
-  private getWorkspaceIdFromUrl(): number {
-    const url = this.router.url;
-    const match = url.match(/workspace-admin\/(\d+)/);
-    return match ? parseInt(match[1], 10) : 0;
-  }
-
-  ngOnDestroy(): void {
-    this.routerSubscription?.unsubscribe();
-    this.authSessionActivity.stop();
-    this.systemNotifications.stopPolling();
+    });
   }
 
   async loadAuthData(identity: string): Promise<boolean> {
-    this.errorMessage = '';
+    this.errorMessage.set('');
     this.appService.errorMessagesDisabled = true;
 
     try {
@@ -106,9 +120,9 @@ export class AppComponent implements OnInit, OnDestroy {
       if (success) {
         this.snackBar.dismiss();
       } else {
-        this.snackBar.open(
-          'Ihre Anmeldung wurde erkannt, aber die Sitzungsdaten konnten nicht geladen werden. Bitte laden Sie die Seite neu oder melden Sie sich erneut an.',
-          'Schließen',
+        this.authDataFailureSnackBar = this.snackBar.open(
+          this.uiTranslate('ui-text.app.session-data-load-failed'),
+          this.uiTranslate('deferred-view.close'),
           {
             duration: 8000,
             panelClass: ['snackbar-error']
@@ -122,44 +136,138 @@ export class AppComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
+    this.authService.authenticationRecovered$
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(() => {
+        if (this.appService.authBootstrapStatus === 'checking' || this.appService.authBootstrapStatus === 'backend-login-running') return;
+        this.handleAuthenticationRestored().catch(() => undefined);
+      });
     this.systemNotifications.startPolling();
-    if (this.authService.isLoggedIn()) {
+    await this.handleAuthCallback();
+    let refreshUnavailable = false;
+    const activeToken = await this.authService.getValidToken(0).catch(error => {
+      if (!(error instanceof AuthRefreshUnavailableError)) throw error;
+      refreshUnavailable = true;
+      this.appService.setAuthBootstrapStatus('refresh-unavailable');
+      return undefined;
+    });
+
+    if (activeToken) {
       this.setAuthState();
-
-      try {
-        const keycloakUserProfile = await this.authService.loadUserProfile();
-        this.appService.userProfile = keycloakUserProfile;
-        const identity = this.authService.getIdentity();
-
-        if (this.isValidUserProfile(keycloakUserProfile) && identity) {
-          this.appService.keycloakIdentity = identity;
-          await this.loadAuthData(identity);
-        } else {
-          this.appService.markAuthDataFailed();
-        }
-      } catch {
-        this.appService.requireReAuthentication(this.router.url);
-      }
-    } else {
+      await this.loadAuthData(this.session.loggedUser()?.sub || '');
+    } else if (!refreshUnavailable) {
       this.appService.setAuthBootstrapStatus('ready');
     }
+
+    // The callback has already replaced the URL with the validated return
+    // route. Starting earlier races replay requests against the token exchange.
+    this.router.initialNavigation();
 
     window.addEventListener('message', event => {
       this.appService.processMessagePost(event);
     }, false);
   }
 
+  ngOnDestroy(): void {
+    this.authSessionActivity.stop();
+    this.systemNotifications.stopPolling();
+  }
+
+  protected async handleAuthenticationRestored(): Promise<void> {
+    if (this.isLoggedIn() && (this.appService.authProviderFailure || this.appService.authBootstrapStatus === 'auth-data-failed')) {
+      this.setAuthState();
+      await firstValueFrom(this.appService.retryAuthDataLoad());
+      return;
+    }
+    if (this.isLoggedIn() && this.appService.authBootstrapStatus === 'ready') {
+      this.appService.completeBackendLogin();
+      return;
+    }
+    this.setAuthState();
+    await this.loadAuthData(this.session.loggedUser()?.sub || '');
+  }
+
+  private getWorkspaceIdFromUrl(): number {
+    const url = this.router.url;
+    const match = url.match(/workspace-admin\/(\d+)/);
+    return match ? parseInt(match[1], 10) : 0;
+  }
+
   private setAuthState(): void {
-    this.loggedInKeycloak = true;
-    this.appService.isLoggedInKeycloak = true;
-    this.appService.loggedUser = this.authService.getLoggedUser();
+    this.session.establish(this.authService.getLoggedUser());
+    this.appService.loadLogoSettings();
   }
 
-  private isValidUserProfile(userProfile: KeycloakProfile): boolean {
-    return !!userProfile?.id && !!userProfile?.username;
+  private async handleAuthCallback(): Promise<string | undefined> {
+    try {
+      const urlParams = new URLSearchParams(window.location.search);
+      const authCode = urlParams.get('auth_code');
+
+      if (urlParams.get('error') === 'authentication_failed') {
+        this.appService.markLoginFailed(urlParams.get('auth_error'), urlParams.get('request_id'));
+        this.removeAuthCallbackParams();
+        return undefined;
+      }
+
+      const hasLegacyTokenParams = urlParams.has('token') || urlParams.has('id_token') || urlParams.has('refresh_token');
+
+      if (authCode) {
+        const tokenResponse = await firstValueFrom(this.authService.exchangeLoginCode(authCode));
+        this.authService.setToken(tokenResponse.access_token);
+
+        if (tokenResponse.id_token) {
+          this.authService.setIdToken(tokenResponse.id_token);
+        }
+
+        if (tokenResponse.refresh_token) {
+          this.authService.setRefreshToken(tokenResponse.refresh_token);
+        }
+
+        const postLoginReturnUrl = this.getPostLoginReturnUrl();
+        this.removeAuthCallbackParams(postLoginReturnUrl);
+        return postLoginReturnUrl;
+      }
+      if (hasLegacyTokenParams) {
+        this.removeAuthCallbackParams();
+      }
+    } catch (error) {
+      let code: unknown;
+      if (error instanceof HttpErrorResponse) {
+        const unavailable = [0, 408, 429, 500, 502, 503, 504].includes(error.status);
+        code = error.error?.code || (unavailable ? 'provider-unavailable' : 'session-invalid');
+      }
+      this.appService.markLoginFailed(code, error instanceof HttpErrorResponse ? error.headers.get('X-Request-Id') : undefined);
+      this.removeAuthCallbackParams();
+    }
+    return undefined;
   }
 
-  isAdminUser(): boolean {
-    return hasAdminBypass(this.authService.getRoles(), this.authData.isAdmin);
+  private getPostLoginReturnUrl(): string | undefined {
+    const hash = window.location.hash.startsWith('#') ? window.location.hash.slice(1) : window.location.hash;
+    const queryStart = hash.indexOf('?');
+    if (queryStart < 0) {
+      return undefined;
+    }
+
+    const hashParams = new URLSearchParams(hash.slice(queryStart + 1));
+    return this.appService.normalizeInternalRoute(hashParams.get('returnUrl') || undefined);
+  }
+
+  private removeAuthCallbackParams(postLoginReturnUrl?: string): void {
+    const url = new URL(window.location.href);
+    ['auth_code', 'token', 'id_token', 'refresh_token', 'error', 'auth_error', 'request_id'].forEach(param => url.searchParams.delete(param));
+    if (postLoginReturnUrl) {
+      url.hash = postLoginReturnUrl;
+    }
+
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${url.pathname}${url.search}${url.hash}`
+    );
+  }
+
+  protected isAdminUser(): boolean {
+    return hasAdminBypass(this.authService.getRoles(), this.authData().isAdmin);
   }
 }

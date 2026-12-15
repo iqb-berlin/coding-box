@@ -18,6 +18,7 @@ import {
 import { Express } from 'express';
 import 'multer';
 import { ResourcePackageService } from '../../database/services/workspace';
+import { RESOURCE_PACKAGE_LIMITS } from '../../database/services/workspace/resource-package-limits';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard, RequireAccessLevel } from '../workspace/access-level.guard';
 import { WorkspaceGuard } from '../workspace/workspace.guard';
@@ -79,7 +80,7 @@ export class ResourcePackageController {
   @ApiTags('admin resource-packages')
   async removeResourcePackage(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @Param('id', ParseIntPipe) id: number
+    @Param('id', ParseIntPipe) id: number
   ): Promise<void> {
     return this.resourcePackageService.removeResourcePackage(workspaceId, id);
   }
@@ -104,7 +105,7 @@ export class ResourcePackageController {
   @ApiOkResponse({ description: 'Admin resource-packages deleted successfully.' })
   async removeIds(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @Query('id', new ParseArrayPipe({ items: Number, separator: ',' })) id: number[]
+    @Query('id', new ParseArrayPipe({ items: Number, separator: ',' })) id: number[]
   ): Promise<void> {
     return this.resourcePackageService.removeResourcePackages(workspaceId, id);
   }
@@ -131,10 +132,10 @@ export class ResourcePackageController {
   })
   async getZippedResourcePackage(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @Param('name') name: string
+    @Param('name') name: string
   ): Promise<StreamableFile> {
-    const file = await this.resourcePackageService.getZippedResourcePackage(workspaceId, name);
-    return new StreamableFile(file);
+    const { stream, size } = await this.resourcePackageService.getZippedResourcePackage(workspaceId, name);
+    return new StreamableFile(stream, { length: size });
   }
 
   @Post(':workspace_id/resource-packages')
@@ -148,7 +149,13 @@ export class ResourcePackageController {
     required: true
   })
   @ApiFile('resourcePackage', true, {
-    fileFilter: fileMimetypeFilter('application/zip')
+    fileFilter: fileMimetypeFilter('application/zip'),
+    limits: {
+      fileSize: RESOURCE_PACKAGE_LIMITS.maxArchiveBytes,
+      files: 1,
+      fields: 0,
+      parts: 1
+    }
   })
   @ApiCreatedResponse({
     description: 'Sends back the id of the new resource package in database',
@@ -157,7 +164,7 @@ export class ResourcePackageController {
   @ApiTags('admin resource-packages')
   async create(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @UploadedFile(ParseFile) zippedResourcePackage: Express.Multer.File
+    @UploadedFile(ParseFile) zippedResourcePackage: Express.Multer.File
   ): Promise<number> {
     return this.resourcePackageService.create(workspaceId, zippedResourcePackage);
   }

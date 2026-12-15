@@ -1,4 +1,8 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  ChangeDetectorRef, Component, OnInit, inject, ChangeDetectionStrategy, DestroyRef
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA,
   MatDialogActions,
@@ -6,7 +10,6 @@ import {
   MatDialogRef,
   MatDialogTitle
 } from '@angular/material/dialog';
-import { NgStyle } from '@angular/common';
 import { MatButton, MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
@@ -14,35 +17,37 @@ import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitTagDto } from '../../../../../../../api-dto/unit-tags/unit-tag.dto';
 import { UnitTagService } from '../../../shared/services/unit/unit-tag.service';
 import { AppService } from '../../../core/services/app.service';
 import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-unit-tag.dto';
 
 @Component({
-  selector: 'app-tag-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-tag-dialog',
   template: `
     <div class="dialog-header">
       <h1 mat-dialog-title>{{ data.title || 'Unit Tags' }}</h1>
       <div class="header-info">
-        <span class="tag-count">{{ tags.length }} Tags</span>
+        <span class="tag-count">{{ 'ui-text.tag-dialog.count' | translate: { length: (tags.length) } }}</span>
       </div>
     </div>
 
     <div mat-dialog-content>
       <div class="tags-section">
         <div class="section-header">
-          <h2>Tags</h2>
+          <h2>{{ 'test-results-search.table-headers.tags' | translate }}</h2>
         </div>
 
         <div class="tags-container">
           <div class="tags-list">
             @for (tag of tags; track tag) {
-              <div class="tag-item" [ngStyle]="{'background-color': tag.color || '#e3f2fd'}">
-                <span class="tag-text" [ngStyle]="{'color': getContrastColor(tag.color)}">{{ tag.tag }}</span>
+              <div class="tag-item" [style.background-color]="tag.color || '#e3f2fd'">
+                <span class="tag-text" [style.color]="getContrastColor(tag.color)">{{ tag.tag }}</span>
                 <div class="tag-actions">
-                  <button mat-icon-button (click)="deleteTag(tag.id)" class="tag-action-button" matTooltip="Tag löschen">
-                    <mat-icon [ngStyle]="{'color': getContrastColor(tag.color)}">close</mat-icon>
+                  <button mat-icon-button (click)="deleteTag(tag.id)" class="tag-action-button" [matTooltip]="'accessibility.actions.delete-tag' | translate" [attr.aria-label]="'accessibility.actions.delete-tag' | translate">
+                    <mat-icon [style.color]="getContrastColor(tag.color)">close</mat-icon>
                   </button>
                 </div>
               </div>
@@ -50,12 +55,12 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
           </div>
           <div class="add-tag-form">
             <mat-form-field appearance="outline" class="tag-input">
-              <mat-label>Neuer Tag</mat-label>
-              <input matInput [(ngModel)]="newTagText" placeholder="Tag eingeben">
+              <mat-label>{{ 'ui-text.tag-dialog.new-tag' | translate }}</mat-label>
+              <input matInput [(ngModel)]="newTagText" [placeholder]="'ui-text.tag-dialog.placeholder' | translate">
             </mat-form-field>
             <button mat-raised-button color="primary" (click)="addTag()" class="add-tag-button">
               <mat-icon>add</mat-icon>
-              Hinzufügen
+              {{ 'ui-text.note-dialog.add' | translate }}
             </button>
           </div>
         </div>
@@ -63,7 +68,7 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
     </div>
 
     <div mat-dialog-actions align="end">
-      <button mat-stroked-button (click)="closeDialog()">Schließen</button>
+      <button mat-stroked-button (click)="closeDialog()">{{ 'deferred-view.close' | translate }}</button>
     </div>
     `,
   styles: [`
@@ -206,14 +211,13 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
       min-width: 100px;
     }
   `],
-  imports: [
+  imports: [TranslateModule,
     MatDialogContent,
     MatDialogTitle,
     MatDialogActions,
     MatButton,
     MatIconButton,
     MatIcon,
-    NgStyle,
     MatFormField,
     MatLabel,
     MatInput,
@@ -223,8 +227,12 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
   standalone: true
 })
 export class TagDialogComponent implements OnInit {
+  private readonly uiTranslate = injectUiTranslator();
+
+  private readonly destroyRef = inject(DestroyRef);
+
   dialogRef = inject<MatDialogRef<TagDialogComponent>>(MatDialogRef);
-  data = inject<{
+  protected data = inject<{
     unitId: number;
     tags: UnitTagDto[];
     title?: string;
@@ -233,9 +241,10 @@ export class TagDialogComponent implements OnInit {
   private unitTagService = inject(UnitTagService);
   private appService = inject(AppService);
   private snackBar = inject(MatSnackBar);
+  private cdr = inject(ChangeDetectorRef);
 
   tags: UnitTagDto[] = [];
-  newTagText: string = '';
+  protected newTagText: string = '';
 
   ngOnInit(): void {
     this.tags = [...this.data.tags];
@@ -244,11 +253,11 @@ export class TagDialogComponent implements OnInit {
   /**
    * Add a new tag to the unit
    */
-  addTag(): void {
+  protected addTag(): void {
     if (!this.newTagText.trim()) {
       this.snackBar.open(
-        'Bitte geben Sie einen Tag-Text ein',
-        'Fehler',
+        this.uiTranslate('ui-text.tag-dialog.text-required'),
+        this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
         { duration: 3000 }
       );
       return;
@@ -262,21 +271,22 @@ export class TagDialogComponent implements OnInit {
     this.unitTagService.createUnitTag(
       this.appService.selectedWorkspaceId,
       createTagDto
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: tag => {
         this.tags.push(tag);
         this.newTagText = ''; // Clear the input field
+        this.cdr.markForCheck();
 
         this.snackBar.open(
-          'Tag erfolgreich hinzugefügt',
+          this.uiTranslate('ui-text.tag-dialog.add-success'),
           'Erfolg',
           { duration: 3000 }
         );
       },
       error: () => {
         this.snackBar.open(
-          'Fehler beim Hinzufügen des Tags',
-          'Fehler',
+          this.uiTranslate('ui-text.tag-dialog.add-failed'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
@@ -287,32 +297,33 @@ export class TagDialogComponent implements OnInit {
    * Delete a tag from the unit
    * @param tagId The ID of the tag to delete
    */
-  deleteTag(tagId: number): void {
+  protected deleteTag(tagId: number): void {
     this.unitTagService.deleteUnitTag(
       this.appService.selectedWorkspaceId,
       tagId
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: success => {
         if (success) {
           this.tags = this.tags.filter(tag => tag.id !== tagId);
+          this.cdr.markForCheck();
 
           this.snackBar.open(
-            'Tag erfolgreich gelöscht',
+            this.uiTranslate('ui-text.tag-dialog.delete-success'),
             'Erfolg',
             { duration: 3000 }
           );
         } else {
           this.snackBar.open(
-            'Fehler beim Löschen des Tags',
-            'Fehler',
+            this.uiTranslate('ui-text.tag-dialog.delete-failed'),
+            this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
             { duration: 3000 }
           );
         }
       },
       error: () => {
         this.snackBar.open(
-          'Fehler beim Löschen des Tags',
-          'Fehler',
+          this.uiTranslate('ui-text.tag-dialog.delete-failed'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
@@ -324,16 +335,16 @@ export class TagDialogComponent implements OnInit {
    * @param backgroundColor The background color in any valid CSS format (hex, rgb, etc.)
    * @returns Either 'black' or 'white' depending on the background brightness
    */
-  getContrastColor(backgroundColor?: string): string {
+  protected getContrastColor(backgroundColor?: string): string {
     // If no color is provided, return black (for default light backgrounds)
     if (!backgroundColor) {
       return '#000000';
     }
 
     // Convert the color to RGB
-    let r = 0;
-    let g = 0;
-    let b = 0;
+    let r: number;
+    let g: number;
+    let b: number;
 
     // Handle hex colors
     if (backgroundColor.startsWith('#')) {
@@ -380,7 +391,7 @@ export class TagDialogComponent implements OnInit {
   /**
    * Closes the dialog and returns the updated tags
    */
-  closeDialog(): void {
+  protected closeDialog(): void {
     this.dialogRef.close(this.tags);
   }
 }

@@ -1,79 +1,111 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
-import { VariableAnalysisService } from './variable-analysis.service';
+import { VARIABLE_ANALYSIS_RESULT_VERSION } from '../../../admin/variable-analysis/dto/variable-analysis-result.dto';
+import { createAnalysisFixture, createJob } from './variable-analysis-test.factory';
 
-const createJob = (
-  overrides: Partial<{
-    id: string;
-    data: {
-      workspaceId: number;
-      unitId?: number;
-      variableId?: string;
-      cacheKey?: string;
-    };
-    state: string;
-    progress: number;
-    returnvalue: unknown;
-  }> = {}
-) => ({
-  id: overrides.id || 'job-1',
-  data: overrides.data || {
-    workspaceId: 1,
-    unitId: 2,
-    variableId: 'VAR',
-    cacheKey: 'variable-analysis:1:job-1'
-  },
-  getState: jest.fn().mockResolvedValue(overrides.state || 'completed'),
-  progress: jest.fn().mockResolvedValue(overrides.progress ?? 100),
-  failedReason: undefined,
-  timestamp: 1000,
-  finishedOn: 2000,
-  returnvalue: Object.prototype.hasOwnProperty.call(overrides, 'returnvalue') ?
-    overrides.returnvalue :
-    {
-      cacheKey: 'variable-analysis:1:job-1',
-      workspaceId: 1,
-      total: 1,
-      storedAt: '2026-05-26T00:00:00.000Z'
-    }
-});
+describe('VariableAnalysisService jobs and cache', () => {
+  it.each(['active', 'waiting', 'failed'])('rejects results of a %s job with a client error', async state => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({ state }));
+    await expect(service.getAnalysisResults('job-1', 1)).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.getAnalysisResultsPage('job-1', 1)).rejects.toBeInstanceOf(BadRequestException);
+    expect(cacheService.get).not.toHaveBeenCalled();
+  });
 
-describe('VariableAnalysisService', () => {
-  let jobQueueService: Record<string, jest.Mock>;
-  let cacheService: Record<string, jest.Mock>;
-  let service: VariableAnalysisService;
+  it('serves the result when the job completes between loading the job and checking its state', async () => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    const data = { workspaceId: 1 };
+    const activeJob = { ...createJob({ data, state: 'active' }), returnvalue: null };
+    const completedJob = createJob({ data });
+    let completed = false;
+    activeJob.getState.mockImplementationOnce(async () => {
+      completed = true;
+      return 'completed';
+    });
+    jobQueueService.getVariableAnalysisJob.mockImplementation(async () => (
+      completed ? completedJob : activeJob
+    ));
+    cacheService.get.mockResolvedValue({
+      variableCombos: [{ unitId: 2, unitName: 'UNIT', variableId: 'VAR' }],
+      frequencies: {
+        '2:VAR': [{
+          value: '', count: 2, isEmptyValue: true, percentage: 100
+        }]
+      },
+      total: 1
+    });
 
-  beforeEach(() => {
-    jobQueueService = {
-      addVariableAnalysisJob: jest.fn(),
-      getVariableAnalysisJob: jest.fn(),
-      getVariableAnalysisJobs: jest.fn(),
-      deleteVariableAnalysisJob: jest.fn(),
-      cancelVariableAnalysisJob: jest.fn(),
-      deleteVariableAnalysisJobs: jest.fn()
-    };
-    cacheService = {
-      get: jest.fn(),
-      delete: jest.fn()
-    };
-    service = new VariableAnalysisService(
-      jobQueueService as never,
-      cacheService as never
-    );
-    jest
-      .spyOn(
-        (service as unknown as { logger: { log: jest.Mock } }).logger,
-        'log'
-      )
-      .mockImplementation(jest.fn());
+    await expect(service.getAnalysisResultsPage('job-1', 1)).resolves.toMatchObject({
+      rows: [expect.objectContaining({
+        variableId: 'VAR', value: '', count: 2, isEmptyValue: true
+      })]
+    });
+  });
+
+  it.each([
+    ...[undefined, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].map(resultVersion => ({ resultVersion, analysisMode: undefined })),
+    { resultVersion: 12, analysisMode: 'values' as const },
+    { resultVersion: 13, analysisMode: 'values' as const },
+    { resultVersion: 14, analysisMode: 'values' as const },
+    { resultVersion: 15, analysisMode: 'values' as const },
+    { resultVersion: 16, analysisMode: 'values' as const },
+    { resultVersion: 11, analysisMode: 'codes' as const }
+  ].flatMap(({ resultVersion, analysisMode }) => ([
+    'getAnalysisResults', 'getAnalysisResultsPage', 'exportAnalysisResultsAsCsv', 'exportAnalysisResultsAsXlsx'
+  ] as const).map(method => ({ method, resultVersion, analysisMode }))))('$method requires recalculation of version $resultVersion in mode $analysisMode', async ({
+    method, resultVersion, analysisMode
+  }) => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({
+      data: { workspaceId: 1, analysisMode, resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION },
+      returnvalue: { resultVersion }
+    }));
+    await expect(service[method]('job-1', 1)).rejects.toMatchObject({
+      response: expect.objectContaining({ code: 'VARIABLE_ANALYSIS_OUTDATED' })
+    });
+    expect(cacheService.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'getAnalysisResults',
+    'getAnalysisResultsPage',
+    'exportAnalysisResultsAsCsv',
+    'exportAnalysisResultsAsXlsx'
+  ] as const)('%s rejects expired cached results with a client error', async method => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
+    cacheService.get.mockResolvedValue(null);
+    await expect(service[method]('job-1', 1)).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it.each([
+    'getAnalysisResults',
+    'getAnalysisResultsPage',
+    'exportAnalysisResultsAsCsv',
+    'exportAnalysisResultsAsXlsx'
+  ] as const)('%s rejects completed jobs without results with a client error', async method => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({
+      data: { workspaceId: 1 },
+      returnvalue: undefined
+    }));
+    await expect(service[method]('job-1', 1)).rejects.toBeInstanceOf(BadRequestException);
+    expect(cacheService.get).not.toHaveBeenCalled();
+  });
+
+  it.each(['waiting', 'prioritized', 'delayed'])('exposes %s jobs as waiting in list and detail', async state => {
+    const { jobQueueService, service } = createAnalysisFixture();
+    const job = createJob({ state });
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(job);
+    jobQueueService.getVariableAnalysisJobs.mockResolvedValue([job]);
+    await expect(service.getAnalysisJob(job.id, 1)).resolves.toMatchObject({ status: 'waiting' });
+    await expect(service.getAnalysisJobs(1)).resolves.toEqual([expect.objectContaining({ status: 'waiting' })]);
   });
 
   it('creates jobs unless one is already active', async () => {
-    jest
-      .spyOn(service, 'getAnalysisJobs')
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ status: 'processing' } as never]);
-    jobQueueService.addVariableAnalysisJob.mockResolvedValue({ id: 'job-1' });
+    const { jobQueueService, service } = createAnalysisFixture();
+    jobQueueService.addVariableAnalysisJob.mockResolvedValueOnce({ id: 'job-1' })
+      .mockRejectedValueOnce(new ConflictException());
 
     await expect(service.createAnalysisJob(1, 2, 'VAR')).resolves.toMatchObject(
       {
@@ -89,12 +121,14 @@ describe('VariableAnalysisService', () => {
         )
       })
     );
+    expect(jobQueueService.addVariableAnalysisJob.mock.calls[0][0]).not.toHaveProperty('resultVersion');
     await expect(service.createAnalysisJob(1)).rejects.toBeInstanceOf(
       ConflictException
     );
   });
 
   it('loads jobs, results and validates workspace ownership', async () => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
     const cachedResult = {
       variableCombos: [],
       frequencies: {},
@@ -136,6 +170,7 @@ describe('VariableAnalysisService', () => {
   });
 
   it('rejects full result loading for chunked cached results', async () => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
     jobQueueService.getVariableAnalysisJob.mockResolvedValue(
       createJob({
         returnvalue: {
@@ -164,944 +199,45 @@ describe('VariableAnalysisService', () => {
     );
   });
 
-  it('returns one filtered page from chunked cached results', async () => {
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        returnvalue: {
-          cacheKey: 'variable-analysis:1:job-1',
-          workspaceId: 1,
-          total: 3,
-          storage: 'chunked',
-          variableComboChunks: 1,
-          frequencyChunks: 1,
-          storedAt: '2026-05-26T00:00:00.000Z'
-        }
-      })
-    );
-    cacheService.get
-      .mockResolvedValueOnce({
-        storage: 'chunked',
-        workspaceId: 1,
-        total: 3,
-        variableComboChunks: 1,
-        frequencyChunks: 1,
-        storedAt: '2026-05-26T00:00:00.000Z'
-      })
-      .mockResolvedValueOnce([
-        {
-          unitId: 1,
-          unitName: 'UNIT_A',
-          variableId: 'VAR_EMPTY',
-          totalCount: 10,
-          emptyCount: 2,
-          emptyPercentage: 20,
-          distinctValueCount: 2,
-          statusCounts: []
-        },
-        {
-          unitId: 2,
-          unitName: 'UNIT_B',
-          variableId: 'VAR_FULL',
-          totalCount: 10,
-          emptyCount: 0,
-          emptyPercentage: 0,
-          distinctValueCount: 1,
-          statusCounts: []
-        },
-        {
-          unitId: 3,
-          unitName: 'OTHER',
-          variableId: 'VAR_EMPTY_2',
-          totalCount: 10,
-          emptyCount: 1,
-          emptyPercentage: 10,
-          distinctValueCount: 2,
-          statusCounts: []
-        }
-      ])
-      .mockResolvedValueOnce([
-        [
-          '1:VAR_EMPTY',
-          [
-            {
-              unitId: 1,
-              unitName: 'UNIT_A',
-              variableId: 'VAR_EMPTY',
-              value: '',
-              count: 2,
-              percentage: 20
-            }
-          ]
-        ],
-        [
-          '2:VAR_FULL',
-          [
-            {
-              unitId: 2,
-              unitName: 'UNIT_B',
-              variableId: 'VAR_FULL',
-              value: 'x',
-              count: 10,
-              percentage: 100
-            }
-          ]
-        ],
-        [
-          '3:VAR_EMPTY_2',
-          [
-            {
-              unitId: 3,
-              unitName: 'OTHER',
-              variableId: 'VAR_EMPTY_2',
-              value: '',
-              count: 1,
-              percentage: 10
-            }
-          ]
-        ]
-      ]);
-
-    await expect(
-      service.getAnalysisResultsPage('job-1', 1, {
-        page: 1,
-        pageSize: 1,
-        search: 'UNIT',
-        onlyEmpty: true
-      })
-    ).resolves.toMatchObject({
-      variableCombos: [expect.objectContaining({ unitName: 'UNIT_A' })],
-      frequencies: {
-        '1:VAR_EMPTY': [expect.objectContaining({ value: '' })]
-      },
-      total: 1,
-      rowTotal: 1,
-      rows: [expect.objectContaining({ unitName: 'UNIT_A', value: '' })],
-      unfilteredTotal: 3,
-      page: 1,
-      pageSize: 1,
-      totalPages: 1
-    });
-  });
-
-  it('sorts flattened result rows before paginating', async () => {
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        data: { workspaceId: 1 },
-        returnvalue: {
-          variableCombos: [
-            {
-              unitId: 1,
-              unitName: 'UNIT',
-              variableId: 'VAR',
-              totalCount: 10,
-              emptyCount: 0,
-              emptyPercentage: 0,
-              distinctValueCount: 2,
-              statusCounts: []
-            }
-          ],
-          frequencies: {
-            '1:VAR': [
-              {
-                unitId: 1,
-                unitName: 'UNIT',
-                variableId: 'VAR',
-                value: 'low',
-                count: 2,
-                percentage: 20
-              },
-              {
-                unitId: 1,
-                unitName: 'UNIT',
-                variableId: 'VAR',
-                value: 'high',
-                count: 8,
-                percentage: 80
-              }
-            ]
-          },
-          total: 1
-        }
-      })
-    );
-
-    await expect(
-      service.getAnalysisResultsPage('job-1', 1, {
-        page: 1,
-        pageSize: 1,
-        sortBy: 'count',
-        sortDirection: 'desc'
-      })
-    ).resolves.toMatchObject({
-      rows: [expect.objectContaining({ value: 'high', count: 8 })],
-      rowTotal: 2,
-      totalPages: 2
-    });
-  });
-
-  it('keeps missing sort values last when sorting rows descending', async () => {
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        data: { workspaceId: 1 },
-        returnvalue: {
-          variableCombos: [
-            {
-              unitId: 1,
-              unitName: 'UNIT',
-              variableId: 'VAR',
-              totalCount: 3,
-              emptyCount: 0,
-              emptyPercentage: 0,
-              distinctValueCount: 3,
-              statusCounts: []
-            }
-          ],
-          frequencies: {
-            '1:VAR': [
-              {
-                unitId: 1,
-                unitName: 'UNIT',
-                variableId: 'VAR',
-                value: 'missing',
-                count: 1,
-                percentage: 33.3
-              },
-              {
-                unitId: 1,
-                unitName: 'UNIT',
-                variableId: 'VAR',
-                value: 'alpha',
-                label: 'Alpha',
-                count: 1,
-                percentage: 33.3
-              },
-              {
-                unitId: 1,
-                unitName: 'UNIT',
-                variableId: 'VAR',
-                value: 'beta',
-                label: 'Beta',
-                count: 1,
-                percentage: 33.3
-              }
-            ]
-          },
-          total: 1
-        }
-      })
-    );
-
-    const page = await service.getAnalysisResultsPage('job-1', 1, {
-      sortBy: 'label',
-      sortDirection: 'desc'
-    });
-
-    expect(page.rows?.map(row => row.value)).toEqual([
-      'beta',
-      'alpha',
-      'missing'
-    ]);
-  });
-
-  it('sorts chunked rows before returning a bounded result page', async () => {
-    const manifest = {
-      storage: 'chunked',
-      workspaceId: 1,
-      total: 2,
-      variableComboChunks: 1,
-      frequencyChunks: 1,
-      storedAt: '2026-05-26T00:00:00.000Z'
-    };
-    const variableCombos = [
-      {
-        unitId: 1,
-        unitName: 'UNIT_A',
-        variableId: 'VAR_A',
-        totalCount: 10,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 2,
-        statusCounts: []
-      },
-      {
-        unitId: 2,
-        unitName: 'UNIT_B',
-        variableId: 'VAR_B',
-        totalCount: 10,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 2,
-        statusCounts: []
-      }
-    ];
-    const frequencyChunks = [
-      [
-        '1:VAR_A',
-        [
-          {
-            unitId: 1,
-            unitName: 'UNIT_A',
-            variableId: 'VAR_A',
-            value: 'middle',
-            count: 5,
-            percentage: 50
-          },
-          {
-            unitId: 1,
-            unitName: 'UNIT_A',
-            variableId: 'VAR_A',
-            value: 'low',
-            count: 1,
-            percentage: 10
-          }
-        ]
-      ],
-      [
-        '2:VAR_B',
-        [
-          {
-            unitId: 2,
-            unitName: 'UNIT_B',
-            variableId: 'VAR_B',
-            value: 'high',
-            count: 8,
-            percentage: 80
-          },
-          {
-            unitId: 2,
-            unitName: 'UNIT_B',
-            variableId: 'VAR_B',
-            value: 'lowest',
-            count: 0,
-            percentage: 0
-          }
-        ]
-      ]
-    ];
+  it.each(['variable-combos', 'frequencies'])('rejects partial pages and exports when a later %s block expires', async kind => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
     jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
-    cacheService.get
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(variableCombos)
-      .mockResolvedValueOnce(frequencyChunks);
-
-    const page = await service.getAnalysisResultsPage('job-1', 1, {
-      page: 1,
-      pageSize: 2,
-      sortBy: 'count',
-      sortDirection: 'desc'
+    cacheService.get.mockImplementation(async (key: string) => {
+      if (key.endsWith(`:${kind}:1`)) return null;
+      if (key.endsWith(':variable-combos:0')) return [{ unitId: 1, unitName: 'U', variableId: 'v' }];
+      if (key.endsWith(':variable-combos:1')) return [];
+      if (key.endsWith(':frequencies:0')) return [['1:v', [{ value: 'A', count: 1 }]]];
+      return {
+        storage: 'chunked', workspaceId: 1, total: 1, variableComboChunks: 2, frequencyChunks: 2
+      };
     });
 
-    expect(page.rows?.map(row => row.value)).toEqual(['high', 'middle']);
-    expect(page.rowTotal).toBe(4);
-    expect(page.totalPages).toBe(2);
-    expect(Object.values(page.frequencies).flat()).toHaveLength(2);
+    const expired = { response: expect.objectContaining({ code: 'VARIABLE_ANALYSIS_EXPIRED' }) };
+    await expect(service.getAnalysisResultsPage('job-1', 1, {})).rejects.toMatchObject(expired);
+    await expect(service.exportAnalysisResultsAsCsv('job-1', 1)).rejects.toMatchObject(expired);
   });
 
-  it('caps the pageable chunked row window for deep sorted pages', async () => {
-    Object.defineProperty(service, 'MAX_SORTED_PAGE_WINDOW_ROWS', {
-      value: 2
-    });
-    const manifest = {
-      storage: 'chunked',
-      workspaceId: 1,
-      total: 2,
-      variableComboChunks: 1,
-      frequencyChunks: 1,
-      storedAt: '2026-05-26T00:00:00.000Z'
-    };
-    const variableCombos = [
-      {
-        unitId: 1,
-        unitName: 'UNIT_A',
-        variableId: 'VAR_A',
-        totalCount: 10,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 2,
-        statusCounts: []
-      },
-      {
-        unitId: 2,
-        unitName: 'UNIT_B',
-        variableId: 'VAR_B',
-        totalCount: 10,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 2,
-        statusCounts: []
-      }
-    ];
-    const frequencyChunks = [
-      [
-        '1:VAR_A',
-        [
-          {
-            unitId: 1,
-            unitName: 'UNIT_A',
-            variableId: 'VAR_A',
-            value: 'middle',
-            count: 5,
-            percentage: 50
-          },
-          {
-            unitId: 1,
-            unitName: 'UNIT_A',
-            variableId: 'VAR_A',
-            value: 'low',
-            count: 1,
-            percentage: 10
-          }
-        ]
-      ],
-      [
-        '2:VAR_B',
-        [
-          {
-            unitId: 2,
-            unitName: 'UNIT_B',
-            variableId: 'VAR_B',
-            value: 'high',
-            count: 8,
-            percentage: 80
-          },
-          {
-            unitId: 2,
-            unitName: 'UNIT_B',
-            variableId: 'VAR_B',
-            value: 'lowest',
-            count: 0,
-            percentage: 0
-          }
-        ]
-      ]
-    ];
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
-    cacheService.get
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(variableCombos)
-      .mockResolvedValueOnce(frequencyChunks);
+  it('does not delete a foreign variable analysis job or its cached results', async () => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    const job = createJob();
+    job.data.workspaceId = 2;
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(job);
 
-    const page = await service.getAnalysisResultsPage('job-1', 1, {
-      page: 3,
-      pageSize: 2,
-      sortBy: 'count',
-      sortDirection: 'desc'
-    });
-
-    expect(page.page).toBe(1);
-    expect(page.maxPage).toBe(1);
-    expect(page.rowTotal).toBe(4);
-    expect(page.pageableRowTotal).toBe(2);
-    expect(page.totalPages).toBe(1);
-    expect(page.rows?.map(row => row.value)).toEqual(['high', 'middle']);
+    await expect(service.deleteJob(1, 'job-1')).resolves.toBe(false);
+    expect(jobQueueService.deleteVariableAnalysisJob).not.toHaveBeenCalled();
+    expect(cacheService.delete).not.toHaveBeenCalled();
   });
 
-  it('applies schema code visibility to chunked cached result pages', async () => {
-    const manifest = {
-      storage: 'chunked',
-      workspaceId: 1,
-      total: 1,
-      variableComboChunks: 1,
-      frequencyChunks: 1,
-      storedAt: '2026-05-26T00:00:00.000Z'
-    };
-    const variableCombos = [
-      {
-        unitId: 1,
-        unitName: 'UNIT',
-        variableId: 'VAR',
-        totalCount: 4,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 3,
-        statusCounts: []
-      }
-    ];
-    const frequencyChunks = [
-      [
-        '1:VAR',
-        [
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'VAR',
-            value: 'Z',
-            count: 2,
-            percentage: 50
-          },
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'VAR',
-            value: 'A',
-            label: 'Alpha',
-            schemaOrder: 0,
-            count: 1,
-            percentage: 25
-          },
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'VAR',
-            value: 'B',
-            label: 'Beta',
-            schemaOrder: 1,
-            isSchemaOnly: true,
-            isSchemaSupplemental: true,
-            count: 0,
-            percentage: 0
-          }
-        ]
-      ]
-    ];
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        returnvalue: manifest
-      })
-    );
-    cacheService.get
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(variableCombos)
-      .mockResolvedValueOnce(frequencyChunks)
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(variableCombos)
-      .mockResolvedValueOnce(frequencyChunks);
+  it('passes workspace ownership to variable analysis cancellation', async () => {
+    const { jobQueueService, service } = createAnalysisFixture();
+    jobQueueService.cancelVariableAnalysisJob.mockResolvedValue(false);
 
-    await expect(
-      service.getAnalysisResultsPage('job-1', 1, {
-        page: 1,
-        pageSize: 10
-      })
-    ).resolves.toMatchObject({
-      frequencies: {
-        '1:VAR': [
-          { value: 'A' },
-          { value: 'Z' }
-        ]
-      }
-    });
-
-    await expect(
-      service.getAnalysisResultsPage('job-1', 1, {
-        page: 1,
-        pageSize: 10,
-        includeSchemaCodes: true
-      })
-    ).resolves.toMatchObject({
-      frequencies: {
-        '1:VAR': [
-          { value: 'A' },
-          { value: 'B', count: 0 },
-          { value: 'Z' }
-        ]
-      }
-    });
-  });
-
-  it('keeps chunked variables visible when default schema filtering leaves no frequency rows', async () => {
-    const manifest = {
-      storage: 'chunked',
-      workspaceId: 1,
-      total: 1,
-      variableComboChunks: 1,
-      frequencyChunks: 1,
-      storedAt: '2026-05-26T00:00:00.000Z'
-    };
-    const variableCombos = [
-      {
-        unitId: 1,
-        unitName: 'UNIT',
-        variableId: 'MISSING',
-        totalCount: 0,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 0,
-        statusCounts: []
-      }
-    ];
-    const frequencyChunks = [
-      [
-        '1:MISSING',
-        [
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'MISSING',
-            value: 'Z',
-            label: 'Zed',
-            schemaOrder: 0,
-            isSchemaOnly: true,
-            isSchemaSupplemental: true,
-            count: 0,
-            percentage: 0
-          }
-        ]
-      ]
-    ];
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        returnvalue: manifest
-      })
-    );
-    cacheService.get
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(variableCombos)
-      .mockResolvedValueOnce(frequencyChunks);
-
-    const page = await service.getAnalysisResultsPage('job-1', 1, {
-      page: 1,
-      pageSize: 10
-    });
-
-    expect(page).toMatchObject({
-      variableCombos: [expect.objectContaining({ variableId: 'MISSING' })],
-      frequencies: {
-        '1:MISSING': [
-          expect.objectContaining({
-            value: '',
-            count: 0,
-            percentage: 0,
-            isSchemaOnly: true
-          })
-        ]
-      },
-      total: 1,
-      rowTotal: 1,
-      rows: [
-        expect.objectContaining({
-          unitName: 'UNIT',
-          variableId: 'MISSING',
-          value: '',
-          count: 0,
-          totalCount: 0
-        })
-      ]
-    });
-  });
-
-  it('exports filtered chunked cached results as formula-safe CSV', async () => {
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        returnvalue: {
-          cacheKey: 'variable-analysis:1:job-1',
-          workspaceId: 1,
-          total: 2,
-          storage: 'chunked',
-          variableComboChunks: 1,
-          frequencyChunks: 1,
-          storedAt: '2026-05-26T00:00:00.000Z'
-        }
-      })
-    );
-    cacheService.get
-      .mockResolvedValueOnce({
-        storage: 'chunked',
-        workspaceId: 1,
-        total: 2,
-        variableComboChunks: 1,
-        frequencyChunks: 1,
-        storedAt: '2026-05-26T00:00:00.000Z'
-      })
-      .mockResolvedValueOnce([
-        {
-          unitId: 1,
-          unitName: '=UNIT',
-          variableId: '+VAR',
-          totalCount: 10,
-          emptyCount: 2,
-          emptyPercentage: 20,
-          distinctValueCount: 2,
-          statusCounts: [
-            { status: 3, count: 8, percentage: 80 },
-            { status: 8, count: 2, percentage: 20 }
-          ]
-        },
-        {
-          unitId: 2,
-          unitName: 'OTHER',
-          variableId: 'VAR_FULL',
-          totalCount: 5,
-          emptyCount: 0,
-          emptyPercentage: 0,
-          distinctValueCount: 1,
-          statusCounts: []
-        }
-      ])
-      .mockResolvedValueOnce([
-        [
-          '1:+VAR',
-          [
-            {
-              unitId: 1,
-              unitName: '=UNIT',
-              variableId: '+VAR',
-              value: '@value',
-              count: 8,
-              percentage: 80,
-              pointBiserial: 0.42,
-              codePbc: 0.5,
-              categoryPbc: 0.25
-            },
-            {
-              unitId: 1,
-              unitName: '=UNIT',
-              variableId: '+VAR',
-              value: '',
-              count: 2,
-              percentage: 20
-            }
-          ]
-        ],
-        [
-          '2:VAR_FULL',
-          [
-            {
-              unitId: 2,
-              unitName: 'OTHER',
-              variableId: 'VAR_FULL',
-              value: 'x',
-              count: 5,
-              percentage: 100
-            }
-          ]
-        ]
-      ]);
-
-    const csv = await service.exportAnalysisResultsAsCsv('job-1', 1, {
-      search: '=UNIT',
-      onlyEmpty: true
-    });
-
-    expect(csv).toContain('Unit-ID;Unit-Name;Variablen-ID');
-    expect(csv).toContain(
-      'Punktbiseriale Korrelation;Code-PBC;Kategorie-PBC'
-    );
-    expect(csv).toContain(";'=UNIT;'+VAR;'@value;");
-    expect(csv).toContain(';0.42;0.5;0.25');
-    expect(csv).toContain('VALUE_CHANGED: 8 (80%)');
-    expect(csv).toContain('CODING_INCOMPLETE: 2 (20%)');
-    expect(csv).not.toContain('OTHER');
-  });
-
-  it('exports variables without visible frequency rows as zero-count rows', async () => {
-    const manifest = {
-      storage: 'chunked',
-      workspaceId: 1,
-      total: 1,
-      variableComboChunks: 1,
-      frequencyChunks: 1,
-      storedAt: '2026-05-26T00:00:00.000Z'
-    };
-    const variableCombos = [
-      {
-        unitId: 1,
-        unitName: 'UNIT',
-        variableId: 'MISSING',
-        totalCount: 0,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 0,
-        statusCounts: []
-      }
-    ];
-    const frequencyChunks = [
-      [
-        '1:MISSING',
-        [
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'MISSING',
-            value: 'Z',
-            label: 'Zed',
-            schemaOrder: 0,
-            isSchemaOnly: true,
-            isSchemaSupplemental: true,
-            count: 0,
-            percentage: 0
-          }
-        ]
-      ]
-    ];
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        returnvalue: manifest
-      })
-    );
-    cacheService.get
-      .mockResolvedValueOnce(manifest)
-      .mockResolvedValueOnce(variableCombos)
-      .mockResolvedValueOnce(frequencyChunks);
-
-    const csv = await service.exportAnalysisResultsAsCsv('job-1', 1);
-    const dataLine = csv.split(/\r?\n/).find(line => line.includes('MISSING'));
-
-    expect(dataLine).toBeDefined();
-    expect(dataLine).toContain('1;UNIT;MISSING;');
-    expect(dataLine?.split(';').slice(5, 13)).toEqual([
-      'ja',
-      '0',
-      '0',
-      '0',
-      '',
-      '0',
-      '0',
-      '0'
-    ]);
-  });
-
-  it('exports direct cached results as XLSX with typed numeric columns', async () => {
-    jobQueueService.getVariableAnalysisJob.mockResolvedValue(
-      createJob({
-        data: { workspaceId: 1 },
-        returnvalue: {
-          variableCombos: [
-            {
-              unitId: 1,
-              unitName: 'UNIT',
-              variableId: 'VAR',
-              totalCount: 10,
-              validCount: 10,
-              invalidCount: 0,
-              emptyCount: 0,
-              emptyPercentage: 0,
-              distinctValueCount: 1,
-              statusCounts: [{ status: 5, count: 10, percentage: 100 }]
-            }
-          ],
-          frequencies: {
-            '1:VAR': [
-              {
-                unitId: 1,
-                unitName: 'UNIT',
-                variableId: 'VAR',
-                value: '=kept-as-text',
-                count: 10,
-                validOccurrenceCount: 10,
-                percentage: 100,
-                percentageTotal: 100,
-                percentageValid: 100,
-                pointBiserial: -0.2,
-                codePbc: 0.3,
-                categoryPbc: 0.4
-              }
-            ]
-          },
-          total: 1
-        }
-      })
-    );
-
-    const xlsx = await service.exportAnalysisResultsAsXlsx('job-1', 1);
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(xlsx);
-    const worksheet = workbook.getWorksheet('Antwortwerte');
-
-    expect(worksheet).toBeDefined();
-    expect(worksheet?.getRow(1).getCell(1).value).toBe('Unit-ID');
-    expect(worksheet?.getRow(2).getCell(2).value).toBe('UNIT');
-    expect(worksheet?.getRow(2).getCell(4).value).toBe('=kept-as-text');
-    expect(worksheet?.getRow(2).getCell(7).value).toBe(10);
-    expect(worksheet?.getRow(2).getCell(8).value).toBe(10);
-    expect(worksheet?.getRow(2).getCell(9).value).toBe(100);
-    expect(worksheet?.getRow(2).getCell(10).value).toBe(100);
-    expect(worksheet?.getRow(2).getCell(11).value).toBe(10);
-    expect(worksheet?.getRow(2).getCell(12).value).toBe(10);
-    expect(worksheet?.getRow(2).getCell(13).value).toBe(0);
-    expect(worksheet?.getRow(2).getCell(19).value).toBe(-0.2);
-    expect(worksheet?.getRow(2).getCell(20).value).toBe(0.3);
-    expect(worksheet?.getRow(2).getCell(21).value).toBe(0.4);
-    expect(worksheet?.getColumn(9).numFmt).toBe('0.0');
-    expect(worksheet?.getColumn(10).numFmt).toBe('0.0');
-  });
-
-  it('hides supplemental schema code rows by default and includes them on request', async () => {
-    const result = {
-      variableCombos: [
-        {
-          unitId: 1,
-          unitName: 'UNIT',
-          variableId: 'VAR',
-          totalCount: 4,
-          emptyCount: 0,
-          emptyPercentage: 0,
-          distinctValueCount: 3,
-          statusCounts: []
-        }
-      ],
-      frequencies: {
-        '1:VAR': [
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'VAR',
-            value: 'Z',
-            count: 2,
-            percentage: 50
-          },
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'VAR',
-            value: 'A',
-            label: 'Alpha',
-            schemaOrder: 0,
-            count: 1,
-            percentage: 25
-          },
-          {
-            unitId: 1,
-            unitName: 'UNIT',
-            variableId: 'VAR',
-            value: 'B',
-            label: 'Beta',
-            schemaOrder: 1,
-            isSchemaOnly: true,
-            isSchemaSupplemental: true,
-            count: 0,
-            percentage: 0
-          }
-        ]
-      },
-      total: 1
-    };
-    jobQueueService.getVariableAnalysisJob
-      .mockResolvedValueOnce(createJob({
-        data: { workspaceId: 1 },
-        returnvalue: result
-      }))
-      .mockResolvedValueOnce(createJob({
-        data: { workspaceId: 1 },
-        returnvalue: result
-      }));
-
-    await expect(
-      service.getAnalysisResultsPage('job-1', 1)
-    ).resolves.toMatchObject({
-      frequencies: {
-        '1:VAR': [
-          { value: 'A' },
-          { value: 'Z' }
-        ]
-      }
-    });
-
-    await expect(
-      service.getAnalysisResultsPage('job-1', 1, {
-        includeSchemaCodes: true
-      })
-    ).resolves.toMatchObject({
-      frequencies: {
-        '1:VAR': [
-          { value: 'A' },
-          { value: 'B' },
-          { value: 'Z' }
-        ]
-      }
-    });
+    await expect(service.cancelJob(1, 'job-1')).resolves.toBe(false);
+    expect(jobQueueService.cancelVariableAnalysisJob).toHaveBeenCalledWith('job-1', 1);
   });
 
   it('lists, deletes and cancels jobs', async () => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
     jobQueueService.getVariableAnalysisJobs.mockResolvedValue([
       createJob({ id: 'newer', state: 'active' }),
       createJob({ id: 'older', state: 'completed' })
@@ -1115,10 +251,91 @@ describe('VariableAnalysisService', () => {
     expect(jobs).toHaveLength(2);
     expect(jobs[0].status).toBe('processing');
     await expect(service.deleteJob(1, 'job-1')).resolves.toBe(true);
+    expect(jobQueueService.deleteVariableAnalysisJob).toHaveBeenCalledWith('job-1', 1);
     expect(cacheService.delete).toHaveBeenCalledWith(
       'variable-analysis:1:job-1'
     );
     await expect(service.cancelJob(1, 'job-1')).resolves.toBe(true);
     await expect(service.deleteAllJobs(1)).resolves.toBeUndefined();
+  });
+  it('persists analysis mode and coding run on creation and job listing', async () => {
+    const { jobQueueService, service } = createAnalysisFixture();
+    jobQueueService.getVariableAnalysisJobs.mockResolvedValue([]);
+    jobQueueService.addVariableAnalysisJob.mockResolvedValue({ id: 'code-job' });
+    const result = await service.createAnalysisJob(1, undefined, undefined, { analysisMode: 'codes', codingVersion: 'v3' });
+    expect(result).toMatchObject({ analysisMode: 'codes', codingVersion: 'v3' });
+    expect(jobQueueService.addVariableAnalysisJob).toHaveBeenCalledWith(expect.objectContaining({ analysisMode: 'codes', codingVersion: 'v3' }));
+    jobQueueService.getVariableAnalysisJobs.mockResolvedValue([createJob({ data: { workspaceId: 1, analysisMode: 'codes', codingVersion: 'v3' } as never })]);
+    expect(await service.getAnalysisJobs(1)).toEqual([expect.objectContaining({ analysisMode: 'codes', codingVersion: 'v3' })]);
+  });
+
+  it.each([{ analysisMode: 'other' }, { analysisMode: 'codes', codingVersion: 'v4' }])('rejects invalid analysis options before queuing a job', async options => {
+    const { jobQueueService, service } = createAnalysisFixture();
+    await expect(service.createAnalysisJob(1, undefined, undefined, options as never)).rejects.toBeInstanceOf(BadRequestException);
+    expect(jobQueueService.addVariableAnalysisJob).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { resultVersion: VARIABLE_ANALYSIS_RESULT_VERSION, storage: 'inline' },
+    { resultVersion: 12, storage: 'inline' },
+    { resultVersion: 12, storage: 'chunked' },
+    { resultVersion: 13, storage: 'inline' },
+    { resultVersion: 13, storage: 'chunked' },
+    { resultVersion: 14, storage: 'inline' },
+    { resultVersion: 14, storage: 'chunked' },
+    { resultVersion: 15, storage: 'inline' },
+    { resultVersion: 15, storage: 'chunked' },
+    { resultVersion: 16, storage: 'inline' },
+    { resultVersion: 16, storage: 'chunked' }
+  ])('opens and exports $storage code results from version $resultVersion', async ({ resultVersion, storage }) => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    const result = {
+      total: 1,
+      variableCombos: [{
+        unitId: 1, unitName: 'UNIT', variableId: 'VAR', analysisMode: 'codes', codingVersion: 'v2', totalCount: 2, validCount: 1, invalidCount: 1, emptyCount: 0
+      }],
+      frequencies: {
+        '1:VAR': [{
+          unitId: 1, unitName: 'UNIT', variableId: 'VAR', value: '0', label: 'Incorrect', score: 0, count: 1, validOccurrenceCount: 1, percentage: 50, percentageTotal: 50, percentageValid: 100
+        }]
+      }
+    };
+    const cacheKey = 'variable-analysis:1:job-1';
+    const manifest = {
+      storage: 'chunked', workspaceId: 1, total: 1, variableComboChunks: 1, frequencyChunks: 1
+    };
+    const returnvalue = storage === 'chunked' ? { ...manifest, cacheKey } : result;
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob({
+      data: { workspaceId: 1, analysisMode: 'codes', codingVersion: 'v2' },
+      returnvalue: { ...returnvalue, resultVersion }
+    }));
+    if (storage === 'chunked') {
+      cacheService.get.mockImplementation(async (key: string) => {
+        if (key === cacheKey) return manifest;
+        if (key === `${cacheKey}:variable-combos:0`) return result.variableCombos;
+        if (key === `${cacheKey}:frequencies:0`) return Object.entries(result.frequencies);
+        return undefined;
+      });
+    } else {
+      await expect(service.getAnalysisResults('job-1', 1)).resolves.toMatchObject(result);
+    }
+    const page = await service.getAnalysisResultsPage('job-1', 1);
+    expect(page.rows?.[0]).toMatchObject({
+      analysisMode: 'codes', codingVersion: 'v2', value: '0', score: 0, count: 1, invalidCount: 1
+    });
+    const csv = await service.exportAnalysisResultsAsCsv('job-1', 1);
+    expect(csv).toContain(';Codes;v2;');
+    const [csvHeaders, csvRow] = csv.split(/\r?\n/).map(row => row.split(';'));
+    expect(csvRow[csvHeaders.indexOf('Antwortwert/Kategorie oder Code')]).toBe('0');
+    expect(csvRow[csvHeaders.indexOf('Score')]).toBe('0');
+    expect(csvRow[csvHeaders.indexOf('Art der Schema-Zuordnung')]).toBe('');
+    const workbook = new ExcelJS.Workbook();
+    const bytes = await service.exportAnalysisResultsAsXlsx('job-1', 1);
+    await workbook.xlsx.load(bytes as unknown as Parameters<typeof workbook.xlsx.load>[0]);
+    const sheet = workbook.getWorksheet('Antwortwerte')!;
+    const headers = sheet.getRow(1).values as string[];
+    expect(sheet.getRow(2).getCell(headers.indexOf('Score')).value).toBe(0);
+    expect(sheet.getRow(2).getCell(headers.indexOf('Kodierlauf')).value).toBe('v2');
+    expect(sheet.getRow(2).getCell(headers.indexOf('Art der Schema-Zuordnung')).value).toBe('');
   });
 });

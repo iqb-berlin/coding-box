@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { getErrorMessage } from '../../../utils/error.util';
 import { Setting } from '../../entities/setting.entity';
 
 export interface CodingReplayAnchorOverride {
@@ -52,6 +53,18 @@ export class CodingReplayAnchorService {
       return result;
     }
 
+    const overridesByUnit = await this.getWorkspaceVariableAnchorMaps(workspaceId);
+    normalizedUnitNames.forEach((normalizedUnitName, unitName) => {
+      result.set(
+        unitName,
+        overridesByUnit.get(normalizedUnitName) ?? new Map<string, string>()
+      );
+    });
+
+    return result;
+  }
+
+  async getWorkspaceVariableAnchorMaps(workspaceId: number): Promise<Map<string, Map<string, string>>> {
     const overrides = await this.getOverrides(workspaceId);
     const overridesByUnit = new Map<string, Map<string, string>>();
 
@@ -64,15 +77,7 @@ export class CodingReplayAnchorService {
         override.replayAnchor
       );
     });
-
-    normalizedUnitNames.forEach((normalizedUnitName, unitName) => {
-      result.set(
-        unitName,
-        overridesByUnit.get(normalizedUnitName) ?? new Map<string, string>()
-      );
-    });
-
-    return result;
+    return overridesByUnit;
   }
 
   async resolveVariableAnchor(
@@ -139,7 +144,7 @@ export class CodingReplayAnchorService {
         .map(entry => this.tryNormalizeOverride(entry))
         .filter((entry): entry is CodingReplayAnchorOverride => entry !== null);
     } catch (error) {
-      this.logger.warn(`Failed to parse replay anchor overrides: ${error.message}`);
+      this.logger.warn(`Failed to parse replay anchor overrides: ${getErrorMessage(error)}`);
       return [];
     }
   }
@@ -164,7 +169,7 @@ export class CodingReplayAnchorService {
     const replayAnchor = this.normalizeValue(override.replayAnchor);
 
     if (!unitName || !variableId || !replayAnchor) {
-      throw new Error('unitName, variableId and replayAnchor are required');
+      throw new BadRequestException('unitName, variableId and replayAnchor are required');
     }
 
     return { unitName, variableId, replayAnchor };

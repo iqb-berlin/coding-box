@@ -1,4 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
+import type { SlimResponse, VariableReference } from '../coding/coding-job.types';
+import { createCodingJobFixture } from '../coding/coding-job-test.factory';
+import User from '../../entities/user.entity';
 import { CodingJobService } from '../coding/coding-job.service';
 import { CodingAggregationPeerService } from '../coding/coding-aggregation-peer.service';
 import {
@@ -6,30 +9,10 @@ import {
   JobDefinitionVariable
 } from '../../entities/job-definition.entity';
 import { JobDefinitionService } from './job-definition.service';
-
-type ScenarioResponse = {
-  id: number;
-  variableid: string;
-  value: string | null;
-  statusV1?: number | null;
-  unitName: string;
-  unitAlias: string | null;
-  bookletName: string;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-};
+import { JournalService } from '../shared/journal.service';
 
 type ScenarioJobDefinition = Partial<JobDefinition> &
 Pick<JobDefinition, 'id' | 'workspace_id' | 'status' | 'assigned_variables' | 'assigned_variable_bundles'>;
-
-type AssignedResponseIdsOwner = {
-  getAssignedResponseIdsForVariables: (
-    workspaceId: number,
-    variables: JobDefinitionVariable[],
-    excludeJobDefinitionId?: number
-  ) => Promise<Set<number>>;
-};
 
 const createRepo = () => {
   const repo = {
@@ -39,9 +22,12 @@ const createRepo = () => {
     save: jest.fn(value => Promise.resolve(value)),
     remove: jest.fn(),
     manager: {
+      findOne: jest.fn(async (entity: unknown) => (entity === User ? { id: 7, isAdmin: true } : repo.findOne())),
       transaction: jest.fn(async (callback: (manager: {
+        query: jest.Mock;
         getRepository: jest.Mock;
       }) => Promise<unknown>) => callback({
+        query: jest.fn().mockResolvedValue([]),
         getRepository: jest.fn(() => repo)
       }))
     },
@@ -56,7 +42,7 @@ const manualCodingResponse = (
   variable: JobDefinitionVariable,
   personCase: number,
   value: string
-): ScenarioResponse => ({
+): SlimResponse => ({
   id,
   variableid: variable.variableId,
   value,
@@ -92,7 +78,7 @@ describe('JobDefinitionService realistic manual-coding edit scenarios', () => {
   const mv14868 = { unitName: 'MV14868', variableId: '01' };
   const mv15484 = { unitName: 'MV15484', variableId: '01' };
 
-  const scenarioResponses: ScenarioResponse[] = [
+  const scenarioResponses: SlimResponse[] = [
     manualCodingResponse(1, mv14828, 1, 'same-value'),
     manualCodingResponse(2, mv14828, 1, 'same-value'),
     manualCodingResponse(3, mv14828, 2, 'same-value'),
@@ -119,6 +105,7 @@ describe('JobDefinitionService realistic manual-coding edit scenarios', () => {
   const changedVariables = [mv14828, mv14855, mv15484];
 
   beforeEach(() => {
+    jest.spyOn(JournalService, 'recordEventInTransaction').mockResolvedValue({} as never);
     const codingJobRepository = createRepo();
     const codingJobCoderRepository = createRepo();
     const codingJobVariableRepository = createRepo();
@@ -148,7 +135,7 @@ describe('JobDefinitionService realistic manual-coding edit scenarios', () => {
 
     existingDefinition = createExistingDefinition();
 
-    codingJobService = new CodingJobService(
+    const fixture = createCodingJobFixture(
       codingJobRepository as never,
       codingJobCoderRepository as never,
       codingJobVariableRepository as never,
@@ -166,29 +153,22 @@ describe('JobDefinitionService realistic manual-coding edit scenarios', () => {
       new CodingAggregationPeerService(responseRepository as never)
     );
 
-    jest.spyOn(codingJobService, 'getSlimResponsesForVariables').mockImplementation(
-      async (_workspaceId, variables) => scenarioResponses.filter(response => variables.some(
-        variable => variable.unitName === response.unitName &&
-          variable.variableId === response.variableid
-      )) as never
+    codingJobService = fixture.facade;
+    const matchingResponses = async (_workspaceId: number, variables: VariableReference[]) => (
+      scenarioResponses.filter(response => variables.some(
+        variable => variable.unitName === response.unitName && variable.variableId === response.variableid
+      ))
     );
-    jest.spyOn(codingJobService, 'getSlimResponsesForVariableCoverage').mockImplementation(
-      async (_workspaceId, variables) => scenarioResponses.filter(response => variables.some(
-        variable => variable.unitName === response.unitName &&
-          variable.variableId === response.variableid
-      )) as never
-    );
-    jest.spyOn(codingJobService, 'getResponseMatchingMode').mockResolvedValue([]);
-    jest.spyOn(codingJobService, 'getAggregationThreshold').mockResolvedValue(2);
-    jest.spyOn(
-      codingJobService as unknown as AssignedResponseIdsOwner,
-      'getAssignedResponseIdsForVariables'
-    ).mockResolvedValue(new Set());
-    jest.spyOn(codingJobService, 'getCodingJobCountsByDefinitionIds')
+    jest.spyOn(fixture.responses, 'getSlimResponsesForVariables').mockImplementation(matchingResponses);
+    jest.spyOn(fixture.responses, 'getSlimResponsesForVariableCoverage').mockImplementation(matchingResponses);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
+    jest.spyOn(fixture.responses, 'getAssignedResponseIdsForVariables').mockResolvedValue(new Set());
+    jest.spyOn(fixture.query, 'getCodingJobCountsByDefinitionIds')
       .mockResolvedValue(new Map());
-    jest.spyOn(codingJobService, 'assertDeriveErrorManualCodingEnabled')
+    jest.spyOn(fixture.access, 'assertDeriveErrorManualCodingEnabled')
       .mockResolvedValue(undefined);
-    jest.spyOn(codingJobService, 'assertCodersCanCodeInWorkspace')
+    jest.spyOn(fixture.access, 'assertCodersCanCodeInWorkspace')
       .mockResolvedValue(undefined);
     jest.spyOn(codingJobService, 'calculateDistributionVariableUsageByStatusBatch');
 
@@ -226,7 +206,7 @@ describe('JobDefinitionService realistic manual-coding edit scenarios', () => {
       assignedVariableBundles: [],
       maxCodingCases: null,
       caseOrderingMode: 'continuous'
-    })).resolves.toMatchObject({
+    }, 7)).resolves.toMatchObject({
       id: 74,
       assigned_variables: changedVariables
     });
@@ -272,7 +252,7 @@ describe('JobDefinitionService realistic manual-coding edit scenarios', () => {
         assignedVariableBundles: [],
         maxCodingCases: null,
         caseOrderingMode: 'continuous'
-      });
+      }, 7);
     } catch (error) {
       thrownError = error;
     }

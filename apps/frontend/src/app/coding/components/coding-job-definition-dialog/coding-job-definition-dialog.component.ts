@@ -1,219 +1,125 @@
 import {
-  Component, Inject, OnInit, OnDestroy, inject
+  Component, OnInit, OnDestroy, computed, inject, signal, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import {
-  FormsModule, ReactiveFormsModule, FormBuilder, FormGroup, FormControl, Validators, ValidatorFn
-} from '@angular/forms';
-import {
-  MatDialogRef, MAT_DIALOG_DATA, MatDialogModule, MatDialog
-} from '@angular/material/dialog';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { ReactiveFormsModule, FormControl } from '@angular/forms';
+import { MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
 import { MatSelectModule } from '@angular/material/select';
 import { MatIconModule } from '@angular/material/icon';
-import { MatChipsModule } from '@angular/material/chips';
-import { MatTableModule, MatTableDataSource } from '@angular/material/table';
+import { MatTableDataSource } from '@angular/material/table';
 import { MatCheckboxModule } from '@angular/material/checkbox';
-import { MatPaginatorModule } from '@angular/material/paginator';
-import { MatSortModule } from '@angular/material/sort';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatTabsModule } from '@angular/material/tabs';
-import { MatExpansionModule } from '@angular/material/expansion';
 import { MatButtonToggleModule } from '@angular/material/button-toggle';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
-import { SelectionModel } from '@angular/cdk/collections';
-import { MatTooltip } from '@angular/material/tooltip';
+import { SelectionChange, SelectionModel } from '@angular/cdk/collections';
 import {
-  catchError, firstValueFrom, forkJoin, merge, Observable, of, Subject, Subscription,
-  switchMap, takeUntil, timer
+  merge, Subject, Subscription, takeUntil
 } from 'rxjs';
+import { filterJobDefinitionVariables } from './job-variable-filter';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
+import { JobCoderCapacityComponent } from './job-coder-capacity.component';
+import { JobVariableSelectionComponent, JobVariableFilters, JobVariableRow } from './job-variable-selection.component';
+import { JobBundleSelectionComponent, JobBundleRow } from './job-bundle-selection.component';
+import { JobDistributionPreviewComponent } from './job-distribution-preview.component';
+import {
+  CodingWorkload, CodingWorkloadInput, DistributionPreviewSummary, WorkloadVariable
+} from './coding-workload';
+import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
 import {
   CodingJob,
-  DistributionVariableUsageByStatus,
   JobDefinitionCoderConfig,
   VariableBundle,
   Variable
 } from '../../models/coding-job.model';
 import { Coder } from '../../models/coder.model';
 import {
-  CodingJobBackendService,
-  ManualCodingScopeSummary
+  CodingJobBackendService
 } from '../../services/coding-job-backend.service';
-import {
-  DistributedCodingService,
-  DistributionCalculationResponse
-} from '../../services/distributed-coding.service';
 import { AppService } from '../../../core/services/app.service';
-import { CoderService } from '../../services/coder.service';
 import { CodingJobService } from '../../services/coding-job.service';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { MissingsProfileService } from '../../services/missings-profile.service';
-import { CodingJobBulkCreationDialogComponent, BulkCreationData, BulkCreationResult } from '../coding-job-bulk-creation-dialog/coding-job-bulk-creation-dialog.component';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
-import { JobDefinitionRefreshDialogComponent } from '../coding-job-definitions/job-definition-refresh-dialog.component';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
-import { getJobDefinitionDisplayLabel } from '../../utils/job-definition-display.util';
+import { CodingJobForm, createCodingJobForm } from './coding-job-definition-form';
 
-export interface CodingJobDefinitionDialogData {
-  codingJob?: CodingJob;
-  isEdit: boolean;
-  mode: 'definition' | 'job';
-  jobDefinitionId?: number;
-  preloadedVariables?: Variable[];
-  readOnly?: boolean;
-  createdJobsCount?: number;
-}
+import {
+  CODING_JOB_DEFINITION_RECOVERY_KEY, CodingJobDefinitionDialogData, CodingJobDefinitionRecoveryDraft,
+  CodingJobDefinitionRecoveryVariable, CodingJobDefinitionRecoveryBundle, JobDefinition
+} from './coding-job-definition.models';
+import {
+  hasRecoverableDefinitionState, matchesDefinitionRecoveryContext, recoverBundle, recoverVariable
+} from './job-definition-recovery';
+import { JobVariableDataFacade } from './job-variable-data.facade';
+import { JobDefinitionCodersFacade } from './job-definition-coders.facade';
+import { JobDistributionPreviewFacade, JobDistributionPreviewRequest } from './job-distribution-preview.facade';
+import { JobVariableAvailability } from './job-variable-availability';
+import { JobVariableCasePolicy } from './job-variable-case-policy';
+import { reconcileVariableSelection, variableSelectionKey, variableUsageKey } from './job-variable-selection';
+import { CodingJobDefinitionRules } from './coding-job-definition-rules';
+import { CodingJobDefinitionPersistence } from './coding-job-definition-persistence.service';
+import { JobDefinitionSaveFacade } from './job-definition-save.facade';
 
-export interface JobDefinition {
-  id?: number;
-  name?: string;
-  description?: string | null;
-  status?: 'draft' | 'pending_review' | 'approved';
-  assignedVariables?: Variable[];
-  assignedVariableBundles?: VariableBundle[];
-  assignedCoders?: number[];
-  assignedCoderConfigs?: JobDefinitionCoderConfig[];
-  missingsProfileId?: number | null;
-  distributionSeed?: string;
-  plannedVariableUsage?: Record<string, number>;
-  plannedVariableUsageByStatus?: Record<string, DistributionVariableUsageByStatus>;
-  durationSeconds?: number;
-  maxCodingCases?: number | null;
-  doubleCodingAbsolute?: number;
-  doubleCodingPercentage?: number;
-  caseOrderingMode?: 'continuous' | 'alternating';
-  showScore?: boolean;
-  allowComments?: boolean;
-  suppressGeneralInstructions?: boolean;
-  createdJobsCount?: number;
-  created_at?: Date;
-  updated_at?: Date;
-}
-
-export const CODING_JOB_DEFINITION_RECOVERY_KEY = 'coding-job-definition-active-state';
-
-interface CodingJobDefinitionRecoveryVariable {
-  unitName: string;
-  variableId: string;
-  includeDeriveError?: boolean;
-}
-
-interface CodingJobDefinitionRecoveryBundle {
-  id: number;
-  name: string;
-  caseOrderingMode?: 'continuous' | 'alternating';
-  variables: CodingJobDefinitionRecoveryVariable[];
-}
-
-export interface CodingJobDefinitionRecoveryDraft {
-  workspaceId?: number;
-  mode: 'definition';
-  isEdit: boolean;
-  jobDefinitionId?: number;
-  codingJob?: CodingJob;
-  readOnly?: boolean;
-  createdJobsCount?: number;
-  formValue: Record<string, unknown>;
-  doubleCodingMode: 'absolute' | 'percentage';
-  selectedVariables: CodingJobDefinitionRecoveryVariable[];
-  selectedVariableBundles: CodingJobDefinitionRecoveryBundle[];
-  selectedCoderConfigs: JobDefinitionCoderConfig[];
-  unitNameFilter: string;
-  variableIdFilter: string;
-  bundleNameFilter: string;
-  availabilityFilter: 'all' | 'full' | 'partial' | 'none';
-  trainingRequiredFilter: 'all' | 'true' | 'false';
-  distributionSeed?: string;
-}
-
-interface CreationResults {
-  doubleCodingInfo: Record<string, {
-    totalCases: number;
-    distinctCases?: number;
-    codingTasksTotal?: number;
-    doubleCodedCases: number;
-    singleCodedCasesAssigned: number;
-    doubleCodedCasesPerCoder: Record<string, number>;
-  }>;
-  distributionByCoderId?: Record<string, Record<string, number>>;
-  jobs: {
-    itemKey?: string;
-    coderId: number;
-    coderName: string;
-    variable: { unitName: string; variableId: string };
-    jobId: number;
-    jobName: string;
-    caseCount: number;
-  }[];
-}
-
-interface EstimatedDistributionGroup {
-  variableKey: string;
-  remaining: number;
-}
-
-interface EstimatedDistributionItem {
-  groups: EstimatedDistributionGroup[];
-  nextGroupIndex: number;
-  remaining: number;
-}
-
-interface DistributionPreviewSummary {
-  totalCases: number;
-  doubleCodedCases: number;
-  totalCodingTasks: number;
-  tasksPerCoder?: Record<string, number>;
-}
+export {
+  CODING_JOB_DEFINITION_RECOVERY_KEY, CodingJobDefinitionDialogData, CodingJobDefinitionRecoveryDraft, JobDefinition
+} from './coding-job-definition.models';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coding-job-definition-dialog',
   templateUrl: './coding-job-definition-dialog.component.html',
   styleUrls: ['./coding-job-definition-dialog.component.scss'],
   standalone: true,
+  providers: [JobDefinitionSaveFacade, CodingJobDefinitionPersistence, JobVariableDataFacade, JobDefinitionCodersFacade, JobDistributionPreviewFacade],
   imports: [
-    CommonModule,
-    FormsModule,
+    JobDistributionPreviewComponent,
+    JobBundleSelectionComponent,
+    JobVariableSelectionComponent,
+    JobCoderCapacityComponent,
     ReactiveFormsModule,
-    MatDialogModule,
     MatFormFieldModule,
     MatInputModule,
     MatButtonModule,
     MatButtonToggleModule,
     MatSelectModule,
     MatIconModule,
-    MatChipsModule,
-    MatTableModule,
     MatCheckboxModule,
-    MatPaginatorModule,
-    MatSortModule,
-    MatProgressSpinnerModule,
     MatDividerModule,
     MatTabsModule,
-    MatExpansionModule,
     MatRadioModule,
-    TranslateModule,
-    MatTooltip
-  ]
+    TranslateModule]
 })
 export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
-  private fb = inject(FormBuilder);
+  private readonly uiTranslate = injectUiTranslator();
+
+  dialogRef = inject<MatDialogRef<CodingJobDefinitionDialogComponent>>(MatDialogRef);
+  data = inject<CodingJobDefinitionDialogData>(MAT_DIALOG_DATA);
+
+  protected readonly onActionKeydown = activateOnKeyboard;
+
+  private readonly destroyRef = inject(DestroyRef);
+
   private codingJobBackendService = inject(CodingJobBackendService);
-  private distributedCodingService = inject(DistributedCodingService);
   private appService = inject(AppService);
-  private coderService = inject(CoderService);
   private snackBar = inject(MatSnackBar);
-  private codingJobService = inject(CodingJobService);
+  private readonly codingJobService = inject(CodingJobService);
+  private readonly saveWorkflow = inject(JobDefinitionSaveFacade);
+  private readonly variableData = inject(JobVariableDataFacade);
+  private readonly coderData = inject(JobDefinitionCodersFacade);
+  private readonly distributionPreview = inject(JobDistributionPreviewFacade);
+  private readonly definitionRules = new CodingJobDefinitionRules();
   private testPersonCodingService = inject(TestPersonCodingService);
   private missingsProfileService = inject(MissingsProfileService);
   private workspaceSettingsService = inject(WorkspaceSettingsService);
-  private matDialog = inject(MatDialog);
   private translateService = inject(TranslateService);
   private sessionRecoveryService = inject(SessionRecoveryService);
+
   private destroy$ = new Subject<void>();
   private unregisterRecoveryProvider?: () => void;
   private hasRestoredRecoveryDraft = false;
@@ -223,9 +129,9 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   private existingJobDefinitionsLoadedForRecovery = false;
   private missingsProfilesLoadedForRecovery = false;
 
-  codingJobForm!: FormGroup;
-  isLoading = false;
-  isSaving = false;
+  codingJobForm!: CodingJobForm;
+  readonly isLoading = signal(false);
+  protected readonly isSaving = this.saveWorkflow.isSaving;
 
   get isReadOnly(): boolean {
     return this.data.readOnly === true;
@@ -238,69 +144,151 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   // Double coding configuration
-  doubleCodingMode: 'absolute' | 'percentage' = 'absolute';
+  readonly doubleCodingMode = signal<'absolute' | 'percentage'>('absolute');
 
   // Variables
-  variables: Variable[] = [];
-  selectedVariables = this.createVariableSelectionModel();
+  readonly variables = signal<Variable[]>([]);
+  readonly selectedVariables = signal(this.createVariableSelectionModel());
+  private readonly variableSelectionChanges = new Subject<SelectionChange<Variable>>();
+  private readonly variableSelectionChange = toSignal(this.variableSelectionChanges, { initialValue: null });
+  // SelectionModel changes its collection in place. Bridge those changes before
+  // reading the collection lazily so computed consumers and templates stay current.
+  readonly selectedVariableValues = computed(() => {
+    this.variableSelectionChange();
+    return [...this.selectedVariables().selected];
+  });
+
   displayedColumns: string[] = ['select', 'unitName', 'variableId'];
   dataSource = new MatTableDataSource<Variable>([]);
+  private readonly visibleVariables = toSignal(this.dataSource.connect(), { requireSync: true });
 
   // Coders
-  coders: Coder[] = [];
-  isLoadingCoders = false;
-  availableCoders: Coder[] = [];
-  selectedCoders = new SelectionModel<Coder>(true, []);
-  isLoadingAvailableCoders = false;
-  private readonly defaultCoderCapacityPercent = 100;
-  private readonly minCoderCapacityPercent = 10;
-  private readonly maxCoderCapacityPercent = 300;
+  readonly coders = this.coderData.assigned;
+  readonly isLoadingCoders = this.coderData.isLoadingAssigned;
+  readonly availableCoders = this.coderData.available;
+  protected readonly isLoadingAvailableCoders = this.coderData.isLoadingAvailable;
+
+  get selectedCoders(): SelectionModel<Coder> { return this.coderData.selection(); }
 
   // Variable bundles
-  variableBundles: VariableBundle[] = [];
-  selectedVariableBundles = new SelectionModel<VariableBundle>(true, []);
-  bundlesDataSource = new MatTableDataSource<VariableBundle>([]);
-  isLoadingBundles = false;
+  readonly variableBundles = signal<VariableBundle[]>([]);
+  selectedVariableBundles = this.createBundleSelectionModel();
+  protected bundlesDataSource = new MatTableDataSource<VariableBundle>([]);
+  private readonly visibleBundles = toSignal(this.bundlesDataSource.connect(), { requireSync: true });
+  private readonly bundleSelectionRevision = signal(0);
+  protected readonly isLoadingBundles = signal(false);
 
   // Variable analysis items
-  isLoadingVariableAnalysis = false;
-  totalVariableAnalysisRecords = 0;
+  protected readonly isLoadingVariableAnalysis = this.variableData.isLoading;
+  readonly totalVariableAnalysisRecords = signal(0);
 
   // Missing profiles
-  missingsProfiles: { label: string; id: number }[] = [{ id: 0, label: 'IQB-Standard' }];
-  isLoadingMissingsProfiles = false;
+  protected readonly missingsProfiles = signal<{
+    label: string;
+    id: number;
+  }[]>([{ id: 0, label: 'IQB-Standard' }]);
+
+  protected readonly isLoadingMissingsProfiles = signal(false);
 
   // Filters
-  unitNameFilter = '';
-  variableIdFilter = '';
-  bundleNameFilter = '';
-  availabilityFilter: 'all' | 'full' | 'partial' | 'none' = 'all';
-  trainingRequiredFilter: 'all' | 'true' | 'false' = 'all';
+  readonly unitNameFilter = signal('');
+  readonly variableIdFilter = signal('');
+  readonly bundleNameFilter = signal('');
+  readonly availabilityFilter = signal<'all' | 'full' | 'partial' | 'none'>('all');
+  readonly trainingRequiredFilter = signal<'all' | 'true' | 'false'>('all');
 
   private disabledVariableKeys = new Set<string>();
-  private baseAvailableCasesByVariable = new Map<string, number>();
-  private baseAvailableCasesWithDeriveErrorByVariable = new Map<string, number>();
+  private readonly variableAvailability = new JobVariableAvailability();
+  private readonly variableCasePolicy = computed(() => new JobVariableCasePolicy(this.includeDeriveErrorInManualCoding()));
   private definitionDistributionSeed?: string;
-  private distributionPreviewSummary: DistributionPreviewSummary | null = null;
-  private readonly distributionPreviewRefresh$ = new Subject<void>();
-  private readonly distributionPreviewDebounceMs = 300;
-  private selectionPreviewSubscription = new Subscription();
-  existingJobDefinitions: JobDefinition[] = [];
-  manualCodingScopeSummary: ManualCodingScopeSummary | null = null;
-  includeDeriveErrorInManualCoding = false;
+  private readonly distributionPreviewSummary = this.distributionPreview.summary;
+  // Form and SelectionModel events invalidate one shared, memoized calculation.
+  private readonly workloadRevision = signal(0);
+  private readonly durationRevision = signal(0);
+  private readonly estimatedVariableCaseCounts = computed(() => {
+    this.workloadRevision();
+    return this.getSelectedDistributionVariableCaseCountsAfterLimit();
+  });
 
-  constructor(
-    public dialogRef: MatDialogRef<CodingJobDefinitionDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: CodingJobDefinitionDialogData
-  ) { }
+  protected readonly workloadSummary = computed(() => {
+    this.workloadRevision();
+    this.durationRevision();
+    return new CodingWorkload(this.workloadInput(this.distributionPreviewSummary())).summarize(() => this.estimatedVariableCaseCounts());
+  });
+
+  private selectionPreviewSubscription = new Subscription();
+  readonly existingJobDefinitions = signal<JobDefinition[]>([]);
+  protected readonly manualCodingScopeSummary = this.variableData.summary;
+  readonly includeDeriveErrorInManualCoding = signal(false);
+
+  protected readonly variableSelectionFilters = computed<JobVariableFilters>(() => ({
+    unitName: this.unitNameFilter(),
+    variableId: this.variableIdFilter(),
+    trainingRequired: this.trainingRequiredFilter(),
+    availability: this.availabilityFilter()
+  }));
+
+  protected updateVariableSelectionFilters(filters: Partial<JobVariableFilters>): void {
+    if (filters.unitName !== undefined) this.unitNameFilter.set(filters.unitName);
+    if (filters.variableId !== undefined) this.variableIdFilter.set(filters.variableId);
+    if (filters.trainingRequired !== undefined) this.trainingRequiredFilter.set(filters.trainingRequired);
+  }
+
+  protected readonly variableSelectionRows = computed<JobVariableRow[]>(() => (
+    this.visibleVariables().map(variable => ({
+      variable,
+      selected: this.isVariableSelected(variable),
+      disabled: this.isVariableDisabled(variable),
+      disabledReason: this.getVariableDisabledReason(variable),
+      availabilityClass: this.getAvailabilityClass(variable),
+      availabilityText: this.getAvailabilityText(variable),
+      hasDeriveError: this.hasDeriveErrorResponses(variable),
+      includeDeriveError: this.isDeriveErrorIncluded(variable)
+    }))
+  ));
+
+  protected readonly bundleSelectionRows = computed<JobBundleRow[]>(() => {
+    this.bundleSelectionRevision();
+    return this.visibleBundles().map(bundle => ({
+      bundle,
+      selected: this.selectedVariableBundles.isSelected(bundle),
+      variables: this.getBundlePreviewVariables(bundle).map(variable => ({
+        variable,
+        hasDeriveError: this.hasDeriveErrorResponses(variable),
+        includeDeriveError: this.isBundleVariableDeriveErrorIncluded(variable)
+      }))
+    }));
+  });
+
+  constructor() {
+    this.coderData.changed$.pipe(takeUntilDestroyed()).subscribe(() => this.queueDistributionPreviewRefresh());
+    this.coderData.availableFinished$.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.availableCodersLoadedForRecovery = true;
+      this.restoreDefinitionRecoveryDraft();
+    });
+    this.variableData.loaded$.pipe(takeUntilDestroyed()).subscribe(value => {
+      this.variables.set(value);
+      this.snapshotBaseAvailability(value);
+      this.applyJobDefinitionUsage();
+      this.applyAvailabilityFilter();
+      this.processVariableSelection();
+      this.totalVariableAnalysisRecords.set(value.length);
+    });
+    this.variableData.finished$.pipe(takeUntilDestroyed()).subscribe(() => this.finishVariableLoad());
+  }
+
+  private finishVariableLoad(): void {
+    this.variablesLoadedForRecovery = true;
+    this.restoreDefinitionRecoveryDraft();
+  }
 
   ngOnInit(): void {
     if (this.data.codingJob?.doubleCodingAbsolute !== null && this.data.codingJob?.doubleCodingAbsolute !== undefined && this.data.codingJob.doubleCodingAbsolute > 0) {
-      this.doubleCodingMode = 'absolute';
+      this.doubleCodingMode.set('absolute');
     } else if (this.data.codingJob?.doubleCodingPercentage !== null && this.data.codingJob?.doubleCodingPercentage !== undefined && this.data.codingJob.doubleCodingPercentage > 0) {
-      this.doubleCodingMode = 'percentage';
+      this.doubleCodingMode.set('percentage');
     } else {
-      this.doubleCodingMode = 'absolute'; // default
+      this.doubleCodingMode.set('absolute'); // default
     }
 
     this.initForm();
@@ -309,6 +297,9 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => this.restoreDefinitionRecoveryDraft());
     this.bindSelectionPreviewRefresh();
+    this.codingJobForm.controls.durationSeconds.valueChanges
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(() => this.durationRevision.update(revision => revision + 1));
     merge(
       this.codingJobForm.get('doubleCodingAbsolute')!.valueChanges,
       this.codingJobForm.get('doubleCodingPercentage')!.valueChanges,
@@ -317,18 +308,6 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     )
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => this.queueDistributionPreviewRefresh());
-    this.distributionPreviewRefresh$
-      .pipe(
-        switchMap(() => timer(this.distributionPreviewDebounceMs).pipe(
-          switchMap(() => this.loadDistributionPreview())
-        )),
-        takeUntil(this.destroy$)
-      )
-      .subscribe(preview => {
-        this.distributionPreviewSummary = preview ?
-          this.buildDistributionPreviewSummary(preview) :
-          null;
-      });
     this.loadIncludeDeriveErrorSetting();
     this.loadVariableBundles();
     this.loadAvailableCoders();
@@ -366,11 +345,13 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     this.testPersonCodingService.autoCodingCompleted$
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => {
-        this.loadCodingIncompleteVariables(this.unitNameFilter || undefined, true);
+        this.loadCodingIncompleteVariables(this.unitNameFilter() || undefined, true);
       });
   }
 
   ngOnDestroy(): void {
+    this.dataSource.disconnect();
+    this.bundlesDataSource.disconnect();
     this.unregisterRecoveryProvider?.();
     this.unregisterRecoveryProvider = undefined;
     this.selectionPreviewSubscription.unsubscribe();
@@ -408,7 +389,7 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       readOnly: this.data.readOnly,
       createdJobsCount: this.data.createdJobsCount,
       formValue: this.codingJobForm.getRawValue(),
-      doubleCodingMode: this.doubleCodingMode,
+      doubleCodingMode: this.doubleCodingMode(),
       selectedVariables: this.getSelectedDefinitionVariables(),
       selectedVariableBundles: this.getSelectedDefinitionVariableBundles().map(bundle => ({
         id: bundle.id,
@@ -421,44 +402,26 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
         }))
       })),
       selectedCoderConfigs: this.getSelectedCoderConfigs(),
-      unitNameFilter: this.unitNameFilter,
-      variableIdFilter: this.variableIdFilter,
-      bundleNameFilter: this.bundleNameFilter,
-      availabilityFilter: this.availabilityFilter,
-      trainingRequiredFilter: this.trainingRequiredFilter,
+      unitNameFilter: this.unitNameFilter(),
+      variableIdFilter: this.variableIdFilter(),
+      bundleNameFilter: this.bundleNameFilter(),
+      availabilityFilter: this.availabilityFilter(),
+      trainingRequiredFilter: this.trainingRequiredFilter(),
       distributionSeed: this.getDistributionSeed()
     };
   }
 
   private hasRecoverableDefinitionState(): boolean {
-    if (this.data.isEdit) {
-      return true;
-    }
-
-    const formValue = this.codingJobForm.getRawValue();
-    const hasFormChanges = this.codingJobForm.dirty && (
-      ((formValue.name as string | undefined)?.trim().length ?? 0) > 0 ||
-      ((formValue.description as string | undefined)?.trim().length ?? 0) > 0 ||
-      formValue.durationSeconds !== 1 ||
-      formValue.maxCodingCases !== null ||
-      (formValue.doubleCodingAbsolute ?? 0) !== 0 ||
-      (formValue.doubleCodingPercentage ?? 0) !== 0 ||
-      formValue.caseOrderingMode !== 'continuous' ||
-      formValue.showScore !== false ||
-      formValue.allowComments !== true ||
-      formValue.suppressGeneralInstructions === true ||
-      (formValue.missingsProfileId ?? 0) !== 0
-    );
-
-    return this.selectedVariables.selected.length > 0 ||
-      this.selectedVariableBundles.selected.length > 0 ||
-      this.selectedCoders.selected.length > 0 ||
-      this.unitNameFilter.trim().length > 0 ||
-      this.variableIdFilter.trim().length > 0 ||
-      this.bundleNameFilter.trim().length > 0 ||
-      this.availabilityFilter !== 'all' ||
-      this.trainingRequiredFilter !== 'all' ||
-      hasFormChanges;
+    return hasRecoverableDefinitionState(this.data, this.codingJobForm, {
+      variables: this.selectedVariableValues(),
+      bundles: this.selectedVariableBundles.selected,
+      coderCount: this.selectedCoders.selected.length,
+      unitNameFilter: this.unitNameFilter(),
+      variableIdFilter: this.variableIdFilter(),
+      bundleNameFilter: this.bundleNameFilter(),
+      availabilityFilter: this.availabilityFilter(),
+      trainingRequiredFilter: this.trainingRequiredFilter()
+    });
   }
 
   private restoreDefinitionRecoveryDraft(): boolean {
@@ -486,47 +449,29 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       this.missingsProfilesLoadedForRecovery;
   }
 
-  private isDefinitionRecoveryDraftForCurrentContext(
-    draft: CodingJobDefinitionRecoveryDraft
-  ): boolean {
-    if (this.data.mode !== 'definition' || this.isReadOnly) {
-      return false;
-    }
-    if (draft.workspaceId !== this.appService.selectedWorkspaceId) {
-      return false;
-    }
-    if (draft.mode !== this.data.mode || draft.isEdit !== this.data.isEdit) {
-      return false;
-    }
-    if (draft.isEdit) {
-      return draft.jobDefinitionId === this.data.jobDefinitionId;
-    }
-
-    return true;
+  private isDefinitionRecoveryDraftForCurrentContext(draft: CodingJobDefinitionRecoveryDraft): boolean {
+    return matchesDefinitionRecoveryContext(draft, this.data, this.appService.selectedWorkspaceId);
   }
 
   private applyDefinitionRecoveryDraft(draft: CodingJobDefinitionRecoveryDraft): void {
     this.codingJobForm.patchValue(draft.formValue, { emitEvent: false });
-    this.doubleCodingMode = draft.doubleCodingMode;
+    this.doubleCodingMode.set(draft.doubleCodingMode);
     this.definitionDistributionSeed = draft.distributionSeed;
-    this.unitNameFilter = draft.unitNameFilter;
-    this.variableIdFilter = draft.variableIdFilter;
-    this.bundleNameFilter = draft.bundleNameFilter;
-    this.availabilityFilter = draft.availabilityFilter;
-    this.trainingRequiredFilter = draft.trainingRequiredFilter;
+    this.unitNameFilter.set(draft.unitNameFilter);
+    this.variableIdFilter.set(draft.variableIdFilter);
+    this.bundleNameFilter.set(draft.bundleNameFilter);
+    this.availabilityFilter.set(draft.availabilityFilter);
+    this.trainingRequiredFilter.set(draft.trainingRequiredFilter);
 
     this.restoreRecoveredCoders(draft.selectedCoderConfigs);
-    this.selectedVariables = this.createVariableSelectionModel(
-      draft.selectedVariables.map(variable => this.findRecoveredVariable(variable))
-    );
-    this.selectedVariableBundles = new SelectionModel<VariableBundle>(
-      true,
+    this.selectedVariables.set(this.createVariableSelectionModel(draft.selectedVariables.map(variable => this.findRecoveredVariable(variable))));
+    this.selectedVariableBundles = this.createBundleSelectionModel(
       draft.selectedVariableBundles.map(bundle => this.findRecoveredBundle(bundle))
     );
     this.bindSelectionPreviewRefresh();
     this.applyBundleFilter();
-    if (this.unitNameFilter.trim().length > 0 || this.trainingRequiredFilter !== 'all') {
-      this.loadCodingIncompleteVariables(this.unitNameFilter || undefined, true);
+    if (this.unitNameFilter().trim().length > 0 || this.trainingRequiredFilter() !== 'all') {
+      this.loadCodingIncompleteVariables(this.unitNameFilter() || undefined, true);
     } else {
       this.applyAvailabilityFilter();
     }
@@ -534,60 +479,21 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   private restoreRecoveredCoders(coderConfigs: JobDefinitionCoderConfig[]): void {
-    const configByCoderId = new Map(
-      coderConfigs.map(config => [config.coderId, this.normalizeCoderCapacityPercent(config.capacityPercent)])
-    );
-    this.availableCoders = this.availableCoders.map(coder => ({
-      ...coder,
-      capacityPercent: configByCoderId.get(coder.id) ?? this.getCoderCapacityPercent(coder)
-    }));
-    this.selectedCoders = new SelectionModel<Coder>(
-      true,
-      this.availableCoders.filter(coder => configByCoderId.has(coder.id))
-    );
+    this.coderData.restore(coderConfigs);
   }
 
   private findRecoveredVariable(savedVariable: CodingJobDefinitionRecoveryVariable): Variable {
-    const variable = this.variables.find(candidate => (
-      candidate.unitName === savedVariable.unitName &&
-      candidate.variableId === savedVariable.variableId
-    ));
-    if (variable) {
-      variable.includeDeriveError = savedVariable.includeDeriveError === true;
-      return variable;
-    }
-
-    return {
-      unitName: savedVariable.unitName,
-      variableId: savedVariable.variableId,
-      includeDeriveError: savedVariable.includeDeriveError === true
-    };
+    const recovered = recoverVariable(savedVariable, this.variables());
+    this.variables.update(variables => variables.map(candidate => (
+      candidate.unitName === savedVariable.unitName && candidate.variableId === savedVariable.variableId ? recovered : candidate
+    )));
+    this.applyAvailabilityFilter();
+    return recovered;
   }
 
   private findRecoveredBundle(savedBundle: CodingJobDefinitionRecoveryBundle): VariableBundle {
-    const bundle = this.variableBundles.find(candidate => candidate.id === savedBundle.id);
-    if (!bundle) {
-      return {
-        ...savedBundle,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      };
-    }
-
-    bundle.caseOrderingMode = savedBundle.caseOrderingMode;
-    const savedVariablesByKey = new Map(
-      savedBundle.variables.map(variable => [
-        this.getVariableUsageKey(variable.unitName, variable.variableId),
-        variable
-      ])
-    );
-    bundle.variables.forEach(variable => {
-      const savedVariable = savedVariablesByKey.get(
-        this.getVariableUsageKey(variable.unitName, variable.variableId)
-      );
-      variable.includeDeriveError = savedVariable?.includeDeriveError === true;
-    });
-    return bundle;
+    const recovered = recoverBundle(savedBundle, this.variableBundles());
+    return this.variableBundles().some(bundle => bundle.id === savedBundle.id) ? this.replaceBundleRow(recovered) : recovered;
   }
 
   private clearDefinitionRecoveryDraft(): void {
@@ -597,57 +503,51 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   private bindSelectionPreviewRefresh(): void {
     this.selectionPreviewSubscription.unsubscribe();
     this.selectionPreviewSubscription = new Subscription();
+    this.bundleSelectionRevision.update(revision => revision + 1);
 
     this.selectionPreviewSubscription.add(
-      this.selectedVariables.changed.subscribe(() => this.queueDistributionPreviewRefresh())
+      this.selectedVariables().changed.subscribe(change => {
+        this.variableSelectionChanges.next(change);
+        this.queueDistributionPreviewRefresh();
+      })
     );
     this.selectionPreviewSubscription.add(
-      this.selectedVariableBundles.changed.subscribe(() => this.queueDistributionPreviewRefresh())
-    );
-    this.selectionPreviewSubscription.add(
-      this.selectedCoders.changed.subscribe(() => this.queueDistributionPreviewRefresh())
+      this.selectedVariableBundles.changed.subscribe(() => {
+        this.bundleSelectionRevision.update(revision => revision + 1);
+        this.queueDistributionPreviewRefresh();
+      })
     );
   }
 
   private queueDistributionPreviewRefresh(): void {
+    this.workloadRevision.update(revision => revision + 1);
     if (this.data.mode !== 'definition' || this.isReadOnly) {
       return;
     }
 
-    this.distributionPreviewSummary = null;
-    this.distributionPreviewRefresh$.next();
+    this.distributionPreview.refresh(this.appService.selectedWorkspaceId, () => this.distributionPreviewRequest());
   }
 
-  private loadDistributionPreview(): Observable<DistributionCalculationResponse | null> {
+  private distributionPreviewRequest(): JobDistributionPreviewRequest | null {
     if (
       this.data.mode !== 'definition' ||
       this.hasInvalidDistributionPreviewControls() ||
-      this.selectedCoders.selected.length === 0 ||
-      (
-        this.selectedVariables.selected.length === 0 &&
-        this.selectedVariableBundles.selected.length === 0
-      )
+      this.selectionError()
     ) {
-      return of(null);
+      return null;
     }
 
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return of(null);
-    }
-
-    return this.distributedCodingService.calculateDistribution(
-      workspaceId,
-      this.getSelectedDefinitionVariables(),
-      this.mapCodersForDistribution(this.getSelectedCodersForDistribution()),
-      this.sanitizeNumber(this.codingJobForm.value.doubleCodingAbsolute),
-      this.sanitizeNumber(this.codingJobForm.value.doubleCodingPercentage),
-      this.getSelectedDefinitionVariableBundles(),
-      this.codingJobForm.value.caseOrderingMode,
-      this.sanitizeNumber(this.codingJobForm.value.maxCodingCases),
-      this.getDistributionSeed()
-    )
-      .pipe(catchError(() => of(null)));
+    const value = this.codingJobForm.getRawValue();
+    return {
+      variables: this.getSelectedDefinitionVariables(),
+      coders: this.coderData.distributionCoders(),
+      doubleCodingAbsolute: this.definitionRules.sanitizeNumber(value.doubleCodingAbsolute),
+      doubleCodingPercentage: this.definitionRules.sanitizeNumber(value.doubleCodingPercentage),
+      bundles: this.getSelectedDefinitionVariableBundles(),
+      caseOrderingMode: value.caseOrderingMode,
+      maxCodingCases: this.definitionRules.sanitizeNumber(value.maxCodingCases),
+      distributionSeed: this.getDistributionSeed()
+    };
   }
 
   private hasInvalidDistributionPreviewControls(): boolean {
@@ -659,40 +559,10 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     ].some(controlName => this.codingJobForm.get(controlName)?.invalid);
   }
 
-  private buildDistributionPreviewSummary(
-    preview: DistributionCalculationResponse
-  ): DistributionPreviewSummary {
-    return Object.values(preview.doubleCodingInfo || {}).reduce(
-      (summary, info) => {
-        const distinctCases = Number(info.distinctCases);
-        const doubleCodedCases = Number(info.doubleCodedCases || 0);
-        const singleCodedCasesAssigned = Number(info.singleCodedCasesAssigned);
-        const totalCases = Number.isFinite(distinctCases) ?
-          distinctCases :
-          doubleCodedCases + (Number.isFinite(singleCodedCasesAssigned) ? singleCodedCasesAssigned : 0);
-        const codingTasksTotal = Number(info.codingTasksTotal);
-
-        summary.totalCases += totalCases;
-        summary.doubleCodedCases += doubleCodedCases;
-        summary.totalCodingTasks += Number.isFinite(codingTasksTotal) ?
-          codingTasksTotal :
-          totalCases + doubleCodedCases;
-
-        return summary;
-      },
-      {
-        totalCases: 0,
-        doubleCodedCases: 0,
-        totalCodingTasks: 0,
-        tasksPerCoder: preview.tasksPerCoder
-      } as DistributionPreviewSummary
-    );
-  }
-
   private loadIncludeDeriveErrorSetting(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId || this.data.mode !== 'definition') {
-      this.includeDeriveErrorInManualCoding = false;
+      this.includeDeriveErrorInManualCoding.set(false);
       this.loadCodingIncompleteVariables();
       return;
     }
@@ -702,113 +572,25 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: enabled => {
-          this.includeDeriveErrorInManualCoding = enabled;
+          this.includeDeriveErrorInManualCoding.set(enabled);
           this.loadCodingIncompleteVariables();
         },
         error: () => {
-          this.includeDeriveErrorInManualCoding = false;
+          this.includeDeriveErrorInManualCoding.set(false);
           this.loadCodingIncompleteVariables();
         }
       });
   }
 
-  loadAvailableCoders(): void {
-    this.isLoadingAvailableCoders = true;
+  loadAvailableCoders(): void { this.coderData.loadAvailable(this.data); }
 
-    this.coderService.getCoders().subscribe({
-      next: coders => {
-        this.availableCoders = coders.map(coder => ({
-          ...coder,
-          capacityPercent: this.getInitialCoderCapacityPercent(coder.id)
-        }));
-        this.isLoadingAvailableCoders = false;
-        let assignedIds: number[] = [];
-        if (this.data.isEdit && this.data.codingJob?.assignedCoders) {
-          assignedIds = this.data.codingJob.assignedCoders;
-        } else if (this.coders && this.coders.length > 0) {
-          assignedIds = this.coders.map(c => c.id);
-        }
-
-        if (assignedIds.length > 0) {
-          const preSelectedCoders = this.availableCoders.filter(c => assignedIds.includes(c.id));
-          this.selectedCoders = new SelectionModel<Coder>(true, preSelectedCoders);
-        } else {
-          this.selectedCoders = new SelectionModel<Coder>(true, []);
-        }
-        this.bindSelectionPreviewRefresh();
-        this.queueDistributionPreviewRefresh();
-        this.availableCodersLoadedForRecovery = true;
-        this.restoreDefinitionRecoveryDraft();
-      },
-      error: () => {
-        this.isLoadingAvailableCoders = false;
-        this.availableCodersLoadedForRecovery = true;
-        this.restoreDefinitionRecoveryDraft();
-      }
-    });
-  }
-
-  private getInitialCoderCapacityPercent(coderId: number): number {
-    const configuredCapacity = this.data.codingJob?.assignedCoderConfigs
-      ?.find(config => config.coderId === coderId)
-      ?.capacityPercent;
-
-    return this.normalizeCoderCapacityPercent(configuredCapacity);
-  }
-
-  private normalizeCoderCapacityPercent(value: unknown): number {
-    const numericValue = Number(value);
-
-    if (!Number.isFinite(numericValue)) {
-      return this.defaultCoderCapacityPercent;
-    }
-
-    return Math.min(
-      this.maxCoderCapacityPercent,
-      Math.max(this.minCoderCapacityPercent, numericValue)
-    );
-  }
-
-  getCoderCapacityPercent(coder: Coder): number {
-    return this.normalizeCoderCapacityPercent(coder.capacityPercent);
-  }
+  getCoderCapacityPercent(coder: Coder): number { return this.coderData.capacityPercent(coder); }
 
   updateCoderCapacityPercent(coder: Coder, value: unknown): void {
-    if (this.isReadOnly) {
-      return;
-    }
-
-    coder.capacityPercent = this.normalizeCoderCapacityPercent(value);
-    this.queueDistributionPreviewRefresh();
+    if (!this.isReadOnly) this.coderData.updateCapacity(coder, value);
   }
 
-  getSelectedCoderConfigs(): JobDefinitionCoderConfig[] {
-    return this.selectedCoders.selected.map(coder => ({
-      coderId: coder.id,
-      capacityPercent: this.getCoderCapacityPercent(coder)
-    }));
-  }
-
-  private getSelectedCodersForDistribution(): Coder[] {
-    return this.selectedCoders.selected.map(coder => ({
-      ...coder,
-      capacityPercent: this.getCoderCapacityPercent(coder)
-    }));
-  }
-
-  private mapCodersForDistribution(coders: Coder[]): {
-    id: number;
-    name: string;
-    username: string;
-    capacityPercent: number;
-  }[] {
-    return coders.map(coder => ({
-      id: coder.id,
-      name: coder.name,
-      username: coder.name,
-      capacityPercent: this.normalizeCoderCapacityPercent(coder.capacityPercent)
-    }));
-  }
+  getSelectedCoderConfigs(): JobDefinitionCoderConfig[] { return this.coderData.selectedConfigs(); }
 
   loadExistingJobDefinitions(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
@@ -821,14 +603,14 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     this.codingJobBackendService.getJobDefinitions(
       workspaceId,
       { includePlannedUsage: true }
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: definitions => {
         // When editing an existing job definition, exclude the current job definition
         // from the list to prevent its variables from being incorrectly disabled
         if (this.data.isEdit && this.data.jobDefinitionId) {
-          this.existingJobDefinitions = definitions.filter(def => def.id !== this.data.jobDefinitionId);
+          this.existingJobDefinitions.set(definitions.filter(def => def.id !== this.data.jobDefinitionId));
         } else {
-          this.existingJobDefinitions = definitions;
+          this.existingJobDefinitions.set(definitions);
         }
         this.buildDisabledVariablesSet();
         this.applyJobDefinitionUsage();
@@ -848,72 +630,21 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     this.disabledVariableKeys.clear();
   }
 
-  loadCoders(jobId: number): void {
-    this.isLoadingCoders = true;
-
-    this.coderService.getCodersByJobId(jobId).subscribe({
-      next: coders => {
-        this.coders = coders;
-        this.isLoadingCoders = false;
-        const assignedIds = coders.map(c => c.id);
-        const preSelectedCoders = this.availableCoders.filter(c => assignedIds.includes(c.id));
-        this.selectedCoders = new SelectionModel<Coder>(true, preSelectedCoders);
-        this.bindSelectionPreviewRefresh();
-        this.queueDistributionPreviewRefresh();
-      },
-      error: () => {
-        this.isLoadingCoders = false;
-      }
-    });
-  }
+  loadCoders(jobId: number): void { this.coderData.loadAssigned(jobId); }
 
   initForm(): void {
-    const formFields: Record<string, [string | number | boolean | null | undefined, ValidatorFn[]]> = {
-      durationSeconds: [this.data.codingJob?.durationSeconds || 1, [Validators.min(1)]],
-      maxCodingCases: [this.data.codingJob?.maxCodingCases || null, [Validators.min(1)]],
-      doubleCodingAbsolute: [this.data.codingJob?.doubleCodingAbsolute ?? 0, [Validators.min(0)]],
-      doubleCodingPercentage: [this.data.codingJob?.doubleCodingPercentage ?? 0, [Validators.min(0), Validators.max(100)]],
-      caseOrderingMode: [this.data.codingJob?.caseOrderingMode || 'continuous', [Validators.required]],
-      showScore: [this.data.codingJob?.showScore ?? this.data.mode !== 'definition', []],
-      allowComments: [this.data.codingJob?.allowComments ?? true, []],
-      suppressGeneralInstructions: [this.data.codingJob?.suppressGeneralInstructions ?? false, []]
-    };
-
-    if (this.data.mode === 'definition') {
-      formFields.name = [
-        this.data.codingJob?.name || '',
-        [Validators.required, Validators.pattern(/\S/), Validators.maxLength(255)]
-      ];
-      formFields.description = [this.data.codingJob?.description || '', []];
-      formFields.missingsProfileId = [
-        this.data.codingJob?.missingsProfileId ?? this.data.codingJob?.missings_profile_id ?? 0,
-        [Validators.min(0)]
-      ];
-    }
-
-    if (this.data.mode === 'job') {
-      formFields.suppressGeneralInstructions = [this.data.codingJob?.suppressGeneralInstructions ?? false, []];
-    }
-
-    if (this.data.isEdit) {
-      const defaultStatus = this.data.mode === 'definition' ? 'draft' : 'pending';
-      formFields.status = [this.data.codingJob?.status || defaultStatus, [Validators.required]];
-    }
-
-    this.codingJobForm = this.fb.group(formFields);
-
-    if (this.hasExistingDefinitionJobs) {
-      this.codingJobForm.get('status')?.disable({ emitEvent: false });
-    }
-
-    if (this.isReadOnly) {
-      this.codingJobForm.disable({ emitEvent: false });
-    }
+    this.codingJobForm = createCodingJobForm({
+      mode: this.data.mode,
+      isEdit: this.data.isEdit,
+      job: this.data.codingJob,
+      readOnly: this.isReadOnly,
+      lockStatus: this.hasExistingDefinitionJobs
+    });
 
     const originallyAssigned = this.data.codingJob?.assignedVariables ?? this.data.codingJob?.variables;
 
     if (originallyAssigned && originallyAssigned.length > 0) {
-      this.selectedVariables = this.createVariableSelectionModel([...originallyAssigned]);
+      this.selectedVariables.set(this.createVariableSelectionModel([...originallyAssigned]));
       this.bindSelectionPreviewRefresh();
     }
   }
@@ -926,13 +657,13 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.isLoadingMissingsProfiles = true;
+    this.isLoadingMissingsProfiles.set(true);
     this.missingsProfileService.getMissingsProfiles(workspaceId)
       .pipe(takeUntil(this.destroy$))
       .subscribe({
         next: profiles => {
-          this.missingsProfiles = profiles.length > 0 ? profiles : [{ id: 0, label: 'IQB-Standard' }];
-          this.isLoadingMissingsProfiles = false;
+          this.missingsProfiles.set(profiles.length > 0 ? profiles : [{ id: 0, label: 'IQB-Standard' }]);
+          this.isLoadingMissingsProfiles.set(false);
 
           const control = this.codingJobForm.get('missingsProfileId');
           const currentValue = control?.value;
@@ -948,128 +679,33 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
           this.restoreDefinitionRecoveryDraft();
         },
         error: () => {
-          this.isLoadingMissingsProfiles = false;
+          this.isLoadingMissingsProfiles.set(false);
           this.missingsProfilesLoadedForRecovery = true;
           this.restoreDefinitionRecoveryDraft();
         }
       });
   }
 
-  loadCodingIncompleteVariables(unitNameFilter?: string, forceReload: boolean = false): void {
-    this.isLoadingVariableAnalysis = true;
-    const trainingRequired = this.trainingRequiredFilter === 'all' ? undefined : this.trainingRequiredFilter === 'true';
-
-    if (this.data.preloadedVariables && !forceReload && !unitNameFilter && trainingRequired === undefined) {
-      this.variables = this.data.preloadedVariables;
-      this.loadManualCodingScopeSummary(undefined, undefined);
-      this.snapshotBaseAvailability(this.variables);
-      this.applyJobDefinitionUsage();
-      this.applyAvailabilityFilter();
-      this.processVariableSelection();
-      this.totalVariableAnalysisRecords = this.variables.length;
-      this.isLoadingVariableAnalysis = false;
-      this.variablesLoadedForRecovery = true;
-      this.restoreDefinitionRecoveryDraft();
-      return;
-    }
-
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.isLoadingVariableAnalysis = false;
-      this.variablesLoadedForRecovery = true;
-      this.restoreDefinitionRecoveryDraft();
-      return;
-    }
-
-    this.loadManualCodingScopeSummary(unitNameFilter || undefined, trainingRequired);
-    const excludeJobDefinitionId = this.data.mode === 'definition' &&
-      this.data.isEdit ?
-      this.data.jobDefinitionId :
-      undefined;
-    this.codingJobBackendService.getCodingIncompleteVariables(
-      workspaceId,
-      unitNameFilter || undefined,
+  loadCodingIncompleteVariables(unitNameFilter?: string, forceReload = false): void {
+    const trainingRequired = this.trainingRequiredFilter() === 'all' ? undefined : this.trainingRequiredFilter() === 'true';
+    this.variableData.load({
+      editingDefinitionId: this.data.mode === 'definition' && this.data.isEdit ? this.data.jobDefinitionId : undefined,
+      workspaceId: this.appService.selectedWorkspaceId,
+      unitName: unitNameFilter || undefined,
       trainingRequired,
-      this.includeDeriveErrorInManualCoding ? true : undefined,
-      excludeJobDefinitionId
-    ).subscribe({
-      next: variables => {
-        this.variables = variables;
-        this.snapshotBaseAvailability(this.variables);
-        this.applyJobDefinitionUsage();
-        this.applyAvailabilityFilter();
-        this.processVariableSelection();
-        this.totalVariableAnalysisRecords = variables.length;
-        this.isLoadingVariableAnalysis = false;
-        this.variablesLoadedForRecovery = true;
-        this.restoreDefinitionRecoveryDraft();
-      },
-      error: () => {
-        this.isLoadingVariableAnalysis = false;
-        this.variablesLoadedForRecovery = true;
-        this.restoreDefinitionRecoveryDraft();
-      }
-    });
-  }
-
-  private loadManualCodingScopeSummary(
-    unitNameFilter?: string,
-    trainingRequired?: boolean
-  ): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.manualCodingScopeSummary = null;
-      return;
-    }
-
-    this.codingJobBackendService.getManualCodingScopeSummary(
-      workspaceId,
-      unitNameFilter,
-      trainingRequired
-    ).subscribe({
-      next: summary => {
-        this.manualCodingScopeSummary = summary;
-      },
-      error: () => {
-        this.manualCodingScopeSummary = null;
-      }
+      includeDeriveError: this.includeDeriveErrorInManualCoding() ? true : undefined,
+      preloadedVariables: !forceReload && !unitNameFilter && trainingRequired === undefined ?
+        this.data.preloadedVariables : undefined
     });
   }
 
   private processVariableSelection(): void {
-    const originallyAssigned = this.data.codingJob?.assignedVariables ?? this.data.codingJob?.variables;
-
-    const selectedByKey = new Map(this.selectedVariables.selected.map(variable => [
-      this.getVariableSelectionKey(variable),
-      variable
-    ]));
-    const assignedByKey = new Map((originallyAssigned ?? []).map(variable => [
-      this.getVariableSelectionKey(variable),
-      variable
-    ]));
-    const selectedKeys = new Set([...selectedByKey.keys(), ...assignedByKey.keys()]);
-    const currentVariableKeys = new Set(
-      this.variables.map(variable => this.getVariableSelectionKey(variable))
+    const result = reconcileVariableSelection(
+      this.variables(), this.selectedVariableValues(), this.data.codingJob?.assignedVariables ?? this.data.codingJob?.variables, this.includeDeriveErrorInManualCoding()
     );
-    const nextSelectedVariables = this.selectedVariables.selected.filter(
-      variable => !currentVariableKeys.has(this.getVariableSelectionKey(variable))
-    );
-
-    this.variables.forEach(rowVar => {
-      const rowKey = this.getVariableSelectionKey(rowVar);
-      const selectedVariable = selectedByKey.get(rowKey);
-      const assignedVariable = assignedByKey.get(rowKey);
-
-      rowVar.includeDeriveError =
-        this.includeDeriveErrorInManualCoding &&
-        (selectedVariable?.includeDeriveError === true || assignedVariable?.includeDeriveError === true);
-
-      if (selectedKeys.has(rowKey)) {
-        nextSelectedVariables.push(rowVar);
-      }
-    });
-
-    this.selectedVariables = this.createVariableSelectionModel(nextSelectedVariables);
+    this.variables.set(result.variables);
+    this.applyAvailabilityFilter();
+    this.selectedVariables.set(this.createVariableSelectionModel(result.selected));
     this.bindSelectionPreviewRefresh();
     this.syncSelectionWithAvailability();
     this.queueDistributionPreviewRefresh();
@@ -1084,184 +720,110 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     );
   }
 
+  private createBundleSelectionModel(initiallySelectedValues: VariableBundle[] = []): SelectionModel<VariableBundle> {
+    return new SelectionModel<VariableBundle>(true, initiallySelectedValues, true, (first, second) => first.id === second.id);
+  }
+
   private getVariableSelectionKey(variable: unknown): string {
-    if (variable && typeof variable === 'object') {
-      const record = variable as Record<string, unknown>;
-      const unitName = typeof record.unitName === 'string' ? record.unitName : '';
-      const variableIdCandidate = record.variableId ?? record.variableid ?? record.variableID;
-      const variableId = typeof variableIdCandidate === 'string' ? variableIdCandidate : '';
-
-      return this.getVariableUsageKey(unitName, variableId);
-    }
-
-    return this.getVariableUsageKey('', '');
+    return variableSelectionKey(variable);
   }
 
   loadVariableBundles(): void {
-    this.isLoadingBundles = true;
+    this.isLoadingBundles.set(true);
     const workspaceId = this.appService.selectedWorkspaceId;
 
     if (workspaceId) {
-      this.codingJobBackendService.getVariableBundles(workspaceId).subscribe({
+      this.codingJobBackendService.getVariableBundles(workspaceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: bundles => {
-          const enrichedBundles = bundles.map(bundle => ({
-            ...bundle,
-            variables: bundle.variables.map((bundleVar: Variable) => {
-              const metrics = this.getVariableMetrics(bundleVar);
-              return { ...bundleVar, ...metrics };
-            })
-          }));
+          const assignedBundles = this.data.isEdit && this.data.codingJob ?
+            this.data.codingJob.variableBundles || this.data.codingJob.assignedVariableBundles || [] : [];
+          const selectedBundlesById = new Map(this.selectedVariableBundles.selected.map(bundle => [bundle.id, bundle]));
+          const enrichedBundles = bundles.map(bundle => {
+            const savedBundle = selectedBundlesById.get(bundle.id) || assignedBundles.find(assigned => assigned.id === bundle.id);
+            const savedVariablesByKey = new Map((savedBundle?.variables || []).map(variable => [
+              this.getVariableSelectionKey(variable), variable
+            ]));
+            return {
+              ...bundle,
+              ...(savedBundle?.caseOrderingMode ? { caseOrderingMode: savedBundle.caseOrderingMode } : {}),
+              variables: bundle.variables.map((bundleVar: Variable) => ({
+                ...bundleVar,
+                ...this.getVariableMetrics(bundleVar),
+                ...(savedBundle ? { includeDeriveError: savedVariablesByKey.get(this.getVariableSelectionKey(bundleVar))?.includeDeriveError === true } : {})
+              }))
+            };
+          });
 
-          this.variableBundles = enrichedBundles;
-          this.bundlesDataSource.data = enrichedBundles;
-          this.isLoadingBundles = false;
-          if (this.data.isEdit && this.data.codingJob) {
-            const assignedBundles = this.data.codingJob.variableBundles || this.data.codingJob.assignedVariableBundles;
-            if (assignedBundles && assignedBundles.length > 0) {
-              const ids = assignedBundles.map(b => b.id);
-              const preSelected = this.variableBundles.filter(b => ids.includes(b.id));
-              preSelected.forEach(bundle => {
-                const savedBundle = assignedBundles.find(ab => ab.id === bundle.id);
-                if (savedBundle?.caseOrderingMode) {
-                  bundle.caseOrderingMode = savedBundle.caseOrderingMode;
-                }
-                const savedVariablesByKey = new Map(
-                  (savedBundle?.variables || []).map(variable => [
-                    this.getVariableUsageKey(variable.unitName, variable.variableId),
-                    variable
-                  ])
-                );
-                bundle.variables.forEach(variable => {
-                  const savedVariable = savedVariablesByKey.get(
-                    this.getVariableUsageKey(variable.unitName, variable.variableId)
-                  );
-                  variable.includeDeriveError = savedVariable?.includeDeriveError === true;
-                });
-              });
-              this.selectedVariableBundles.select(...preSelected);
-            }
+          this.replaceBundleRows(enrichedBundles);
+          this.isLoadingBundles.set(false);
+          if (assignedBundles.length > 0) {
+            const ids = assignedBundles.map(bundle => bundle.id);
+            this.selectedVariableBundles.select(...enrichedBundles.filter(bundle => ids.includes(bundle.id)));
           }
           this.variableBundlesLoadedForRecovery = true;
           this.restoreDefinitionRecoveryDraft();
         },
         error: () => {
-          this.isLoadingBundles = false;
+          this.isLoadingBundles.set(false);
           this.variableBundlesLoadedForRecovery = true;
           this.restoreDefinitionRecoveryDraft();
         }
       });
     } else {
-      this.isLoadingBundles = false;
+      this.isLoadingBundles.set(false);
       this.variableBundlesLoadedForRecovery = true;
       this.restoreDefinitionRecoveryDraft();
     }
   }
 
   private getVariableUsageKey(unitName?: string | null, variableId?: string | null): string {
-    return `${(unitName || '').trim().toLowerCase()}::${(variableId || '').trim().toLowerCase()}`;
+    return variableUsageKey(unitName, variableId);
   }
 
   private snapshotBaseAvailability(variables: Variable[]): void {
-    this.baseAvailableCasesByVariable = new Map(
-      variables.map(variable => [
-        this.getVariableUsageKey(variable.unitName, variable.variableId),
-        variable.availableCases ?? variable.uniqueCasesAfterAggregation ?? variable.responseCount ?? 0
-      ])
-    );
-    this.baseAvailableCasesWithDeriveErrorByVariable = new Map(
-      variables.map(variable => [
-        this.getVariableUsageKey(variable.unitName, variable.variableId),
-        variable.availableCasesWithDeriveError ??
-          variable.uniqueCasesAfterAggregationWithDeriveError ??
-          variable.availableCases ??
-          variable.uniqueCasesAfterAggregation ??
-          variable.responseCount ??
-          0
-      ])
-    );
+    this.variableAvailability.snapshotBaseAvailability(variables);
   }
 
   applyJobDefinitionUsage(): void {
-    if (!this.variables || this.variables.length === 0) return;
-
-    const regularCasesUsedInDefinitions = new Map<string, number>();
-    const totalCasesUsedInDefinitions = new Map<string, number>();
-    const makeKey = (u?: string | null, v?: string | null) => this.getVariableUsageKey(u, v);
-    const makeKeyFromUsageKey = (variableKey: string): string => {
-      const [unitName, variableId] = variableKey.split('::');
-      return variableId === undefined ?
-        variableKey.trim().toLowerCase() :
-        makeKey(unitName, variableId);
-    };
-    const addUsage = (
-      target: Map<string, number>,
-      variableKey: string,
-      usage: number
-    ): void => {
-      if (!Number.isFinite(usage) || usage <= 0) {
-        return;
-      }
-
-      target.set(variableKey, (target.get(variableKey) || 0) + usage);
-    };
-
-    // Count cases used in each job definition (excluding the current one being edited)
-    if (this.existingJobDefinitions && this.existingJobDefinitions.length > 0) {
-      this.existingJobDefinitions.forEach(def => {
-        // Skip the current definition being edited
-        if (this.data.isEdit && this.data.jobDefinitionId && def.id === this.data.jobDefinitionId) {
-          return;
-        }
-
-        if ((def.createdJobsCount ?? 0) > 0) {
-          return;
-        }
-
-        const plannedUsageByStatus = def.plannedVariableUsageByStatus || {};
-        Object.entries(plannedUsageByStatus).forEach(([variableKey, usage]) => {
-          const normalizedKey = makeKeyFromUsageKey(variableKey);
-          addUsage(regularCasesUsedInDefinitions, normalizedKey, usage.regular);
-          addUsage(totalCasesUsedInDefinitions, normalizedKey, usage.total);
-        });
-
-        if (Object.keys(plannedUsageByStatus).length === 0) {
-          Object.entries(def.plannedVariableUsage || {}).forEach(([variableKey, usage]) => {
-            const normalizedKey = makeKeyFromUsageKey(variableKey);
-            addUsage(regularCasesUsedInDefinitions, normalizedKey, usage);
-            addUsage(totalCasesUsedInDefinitions, normalizedKey, usage);
-          });
-        }
-      });
-    }
-
-    // Adjust available cases based on cases used in definitions.
-    // Start with backend availability so already created coding jobs remain reserved.
-    this.variables.forEach(v => {
-      const key = makeKey(v.unitName, v.variableId);
-      const regularCasesUsed = regularCasesUsedInDefinitions.get(key) || 0;
-      const totalCasesUsed = totalCasesUsedInDefinitions.get(key) || 0;
-      const originalAvailable = this.baseAvailableCasesByVariable.get(key) ??
-        v.availableCases ??
-        v.uniqueCasesAfterAggregation ??
-        v.responseCount ??
-        0;
-      const originalAvailableWithDeriveError =
-        this.baseAvailableCasesWithDeriveErrorByVariable.get(key) ??
-        v.availableCasesWithDeriveError ??
-        originalAvailable;
-      v.availableCases = Math.max(0, originalAvailable - regularCasesUsed);
-      v.availableCasesWithDeriveError = Math.max(
-        0,
-        originalAvailableWithDeriveError - totalCasesUsed
-      );
-    });
-
+    if (this.variables().length === 0) return;
+    this.replaceVariableRows(this.variableAvailability.reserve(
+      this.variables(), this.existingJobDefinitions(), this.data.isEdit ? this.data.jobDefinitionId : undefined
+    ));
     this.syncBundleVariablesWithAvailability();
     this.syncSelectionWithAvailability();
   }
 
+  private replaceVariableRows(variables: Variable[]): void {
+    const selectedByKey = new Map(this.selectedVariableValues().map(variable => [this.getVariableSelectionKey(variable), variable]));
+    const nextRows = variables.map(variable => (variable.includeDeriveError === undefined &&
+      selectedByKey.get(this.getVariableSelectionKey(variable))?.includeDeriveError === true ?
+      { ...variable, includeDeriveError: true } : variable));
+    const variablesByKey = new Map(nextRows.map(variable => [this.getVariableSelectionKey(variable), variable]));
+    const selected = this.selectedVariableValues().map(variable => variablesByKey.get(this.getVariableSelectionKey(variable)) || variable);
+    this.variables.set(nextRows);
+    this.selectedVariables.set(this.createVariableSelectionModel(selected));
+    this.bindSelectionPreviewRefresh();
+    this.applyAvailabilityFilter();
+  }
+
+  private replaceBundleRow(bundle: VariableBundle): VariableBundle {
+    this.replaceBundleRows(this.variableBundles().map(candidate => (candidate.id === bundle.id ? bundle : candidate)));
+    return bundle;
+  }
+
+  private replaceBundleRows(bundles: VariableBundle[]): void {
+    const bundlesById = new Map(bundles.map(bundle => [bundle.id, bundle]));
+    this.variableBundles.set(bundles);
+    this.bundlesDataSource.data = bundles;
+    this.selectedVariableBundles = this.createBundleSelectionModel(
+      this.selectedVariableBundles.selected.map(bundle => bundlesById.get(bundle.id) || bundle)
+    );
+    this.bindSelectionPreviewRefresh();
+    this.queueDistributionPreviewRefresh();
+  }
+
   private getVariableMetrics(variable: Pick<Variable, 'unitName' | 'variableId'>): Pick<Variable, 'responseCount' | 'deriveErrorResponseCount' | 'availableCases' | 'uniqueCasesAfterAggregation' | 'availableCasesWithDeriveError' | 'uniqueCasesAfterAggregationWithDeriveError' | 'casesInJobs' | 'isDerived' | 'coderTrainingRequired'> {
-    const matchingVar = this.variables.find(
+    const matchingVar = this.variables().find(
       v => v.unitName === variable.unitName && v.variableId === variable.variableId
     );
 
@@ -1279,27 +841,25 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   private syncBundleVariablesWithAvailability(): void {
-    if (!this.variableBundles || this.variableBundles.length === 0) {
+    if (!this.variableBundles() || this.variableBundles().length === 0) {
       return;
     }
 
-    this.variableBundles = this.variableBundles.map(bundle => ({
+    this.replaceBundleRows(this.variableBundles().map(bundle => ({
       ...bundle,
       variables: bundle.variables.map(bundleVar => {
         const metrics = this.getVariableMetrics(bundleVar);
         return { ...bundleVar, ...metrics };
       })
-    }));
-
-    this.bundlesDataSource.data = this.variableBundles;
+    })));
   }
 
   private syncSelectionWithAvailability(): void {
-    const toDeselect = this.selectedVariables.selected.filter(v => this.getVariableSelectableAvailableCases(v) === 0 &&
+    const toDeselect = this.selectedVariableValues().filter(v => this.variableCasePolicy().getVariableSelectableAvailableCases(v) === 0 &&
       !(this.data.isEdit && this.isVariableOriginallyAssigned(v))
     );
 
-    toDeselect.forEach(v => this.selectedVariables.deselect(v));
+    toDeselect.forEach(v => this.selectedVariables().deselect(v));
 
     if (toDeselect.length > 0) {
       this.queueDistributionPreviewRefresh();
@@ -1307,76 +867,30 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   applyFilter(): void {
-    this.loadCodingIncompleteVariables(this.unitNameFilter);
+    this.loadCodingIncompleteVariables(this.unitNameFilter());
     this.applyAvailabilityFilter();
   }
 
-  applyAvailabilityFilter(): void {
-    let filteredData = this.variables;
-    if (this.unitNameFilter || this.variableIdFilter) {
-      filteredData = filteredData.filter(v => {
-        const matchesUnit = !this.unitNameFilter ||
-          v.unitName?.toLowerCase().includes(this.unitNameFilter.toLowerCase());
-        const matchesVariable = !this.variableIdFilter ||
-          v.variableId?.toLowerCase().includes(this.variableIdFilter.toLowerCase());
-        return matchesUnit && matchesVariable;
-      });
-    }
+  applyAvailabilityFilter(): void { this.dataSource.data = filterJobDefinitionVariables(this.variables(), { unitName: this.unitNameFilter(), variableId: this.variableIdFilter(), availability: this.availabilityFilter() }, this.variableCasePolicy()); }
 
-    if (this.availabilityFilter !== 'all') {
-      filteredData = filteredData.filter(v => {
-        const effectiveTotal = this.getVariableSelectableEffectiveCases(v);
-        const availableRaw = this.getVariableSelectableAvailableCases(v);
-        const totalRaw = effectiveTotal !== undefined ?
-          effectiveTotal :
-          availableRaw;
-
-        const available = Number(availableRaw ?? 0);
-        const total = Number(totalRaw ?? 0);
-
-        if (total <= 0) {
-          // No cases at all => treat as none
-          return this.availabilityFilter === 'none';
-        }
-
-        const isFull = available >= total;
-        const isNone = available <= 0;
-        const isPartial = !isFull && !isNone;
-
-        switch (this.availabilityFilter) {
-          case 'full':
-            return isFull;
-          case 'partial':
-            return isPartial;
-          case 'none':
-            return isNone;
-          default:
-            return true;
-        }
-      });
-    }
-
-    this.dataSource.data = filteredData;
-  }
-
-  applyBundleFilter(): void {
-    if (this.bundleNameFilter) {
-      this.bundlesDataSource.filter = this.bundleNameFilter.trim().toLowerCase();
+  protected applyBundleFilter(): void {
+    if (this.bundleNameFilter()) {
+      this.bundlesDataSource.filter = this.bundleNameFilter().trim().toLowerCase();
     } else {
       this.bundlesDataSource.filter = '';
     }
   }
 
   clearFilters(): void {
-    this.unitNameFilter = '';
-    this.variableIdFilter = '';
-    this.availabilityFilter = 'all';
-    this.trainingRequiredFilter = 'all';
+    this.unitNameFilter.set('');
+    this.variableIdFilter.set('');
+    this.availabilityFilter.set('all');
+    this.trainingRequiredFilter.set('all');
     this.loadCodingIncompleteVariables();
   }
 
-  clearBundleFilter(): void {
-    this.bundleNameFilter = '';
+  protected clearBundleFilter(): void {
+    this.bundleNameFilter.set('');
     this.bundlesDataSource.filter = '';
   }
 
@@ -1401,7 +915,7 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       return false;
     }
 
-    if (this.getVariableSelectableAvailableCases(variable) === 0) {
+    if (this.variableCasePolicy().getVariableSelectableAvailableCases(variable) === 0) {
       return true;
     }
 
@@ -1411,10 +925,10 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     );
   }
 
-  getVariableDisabledReason(variable: Variable): string {
-    if (this.getVariableSelectableAvailableCases(variable) === 0) {
-      const effectiveTotal = this.getVariableSelectableEffectiveCases(variable);
-      return `Alle ${effectiveTotal} Fälle bereits verteilt`;
+  protected getVariableDisabledReason(variable: Variable): string {
+    if (this.variableCasePolicy().getVariableSelectableAvailableCases(variable) === 0) {
+      const effectiveTotal = this.variableCasePolicy().getVariableSelectableEffectiveCases(variable);
+      return this.uiTranslate('ui-text.coding-job-definition-dialog.all-cases-distributed', { effectiveTotal: effectiveTotal });
     }
 
     // Check if variable is included in currently selected variable bundle
@@ -1423,296 +937,70 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     );
 
     if (selectedBundle) {
-      return `Bereits in Variablenbündel "${selectedBundle.name}" enthalten`;
+      return this.uiTranslate('ui-text.coding-job-definition-dialog.already-in-bundle', { name: selectedBundle.name });
     }
 
-    return 'Bereits in anderen Definitionen verwendet';
+    return this.uiTranslate('ui-text.coding-job-definition-dialog.used-by-other-definitions');
   }
 
-  getVariableCount(bundle: VariableBundle): number {
+  protected getVariableCount(bundle: VariableBundle): number {
     return bundle.variables.length;
   }
 
   getCodingJobCount(): number {
-    const itemCount = this.selectedVariables.selected.length + this.selectedVariableBundles.selected.length;
-    const coderCount = this.selectedCoders.selected.length;
-
-    if (itemCount === 0 || coderCount === 0) {
-      return 0;
-    }
-
-    return itemCount * coderCount;
-  }
-
-  private getVariableEffectiveCases(variable: Variable): number {
-    if (this.shouldUseDeriveErrorAvailability(variable)) {
-      return this.getVariableEffectiveCasesWithDeriveError(variable);
-    }
-
-    return this.getVariableRegularEffectiveCases(variable);
-  }
-
-  private getVariableRegularEffectiveCases(variable: Variable): number {
-    return variable.uniqueCasesAfterAggregation ?? variable.responseCount ?? variable.availableCases ?? 0;
-  }
-
-  private getVariableEffectiveCasesWithDeriveError(variable: Variable): number {
-    return variable.uniqueCasesAfterAggregationWithDeriveError ??
-      Math.max(
-        this.getVariableRegularEffectiveCases(variable),
-        variable.availableCasesWithDeriveError ?? 0
-      );
-  }
-
-  private getVariableAvailableCases(variable: Variable): number {
-    if (this.shouldUseDeriveErrorAvailability(variable)) {
-      return variable.availableCasesWithDeriveError ??
-        this.getVariableRegularAvailableCases(variable);
-    }
-
-    return this.getVariableRegularAvailableCases(variable);
-  }
-
-  private getVariableRegularAvailableCases(variable: Variable): number {
-    return variable.availableCases ?? this.getVariableRegularEffectiveCases(variable);
-  }
-
-  private getVariableSelectableAvailableCases(variable: Variable): number {
-    const regularAvailable = this.getVariableRegularAvailableCases(variable);
-
-    if (this.includeDeriveErrorInManualCoding && this.hasDeriveErrorResponses(variable)) {
-      return Math.max(
-        regularAvailable,
-        variable.availableCasesWithDeriveError ?? regularAvailable
-      );
-    }
-
-    return regularAvailable;
-  }
-
-  private requiresExplicitDeriveErrorSelection(variable: Variable): boolean {
-    return this.includeDeriveErrorInManualCoding &&
-      this.hasDeriveErrorResponses(variable) &&
-      variable.includeDeriveError !== true &&
-      this.getVariableRegularAvailableCases(variable) === 0 &&
-      (variable.availableCasesWithDeriveError ?? 0) > 0;
+    return this.workloadSummary().jobCount;
   }
 
   private hasSelectedVariablesRequiringDeriveErrorSelection(): boolean {
-    return this.selectedVariables.selected.some(variable => this.requiresExplicitDeriveErrorSelection(variable)) ||
+    return this.selectedVariableValues().some(variable => this.variableCasePolicy().requiresExplicitDeriveErrorSelection(variable)) ||
       this.selectedVariableBundles.selected.some(bundle => bundle.variables.some(
-        variable => this.requiresExplicitDeriveErrorSelection(variable as Variable)
+        variable => this.variableCasePolicy().requiresExplicitDeriveErrorSelection(variable as Variable)
       ));
   }
 
-  private getVariableSelectableEffectiveCases(variable: Variable): number {
-    const regularEffective = this.getVariableRegularEffectiveCases(variable);
-
-    if (this.includeDeriveErrorInManualCoding && this.hasDeriveErrorResponses(variable)) {
-      return Math.max(
-        regularEffective,
-        this.getVariableEffectiveCasesWithDeriveError(variable)
-      );
-    }
-
-    return regularEffective;
-  }
-
-  private shouldUseDeriveErrorAvailability(variable: Variable): boolean {
-    return this.includeDeriveErrorInManualCoding &&
-      variable.includeDeriveError === true &&
-      this.hasDeriveErrorResponses(variable);
-  }
-
   getSelectedEffectiveCodingCases(): number {
-    let total = this.selectedVariables.selected
-      .reduce((sum, variable) => sum + this.getVariableEffectiveCases(variable), 0);
-
-    this.selectedVariableBundles.selected.forEach(bundle => {
-      bundle.variables.forEach(variable => {
-        total += this.getVariableEffectiveCases(variable as unknown as Variable);
-      });
-    });
-
-    return total;
+    return this.workloadSummary().selectedCases;
   }
 
   getDistributableCodingCasesBeforeLimit(): number {
-    let total = this.selectedVariables.selected
-      .reduce((sum, variable) => sum + this.getVariableAvailableCases(variable), 0);
-
-    this.selectedVariableBundles.selected.forEach(bundle => {
-      bundle.variables.forEach(variable => {
-        total += this.getVariableAvailableCases(variable as unknown as Variable);
-      });
-    });
-
-    return total;
+    return this.workloadSummary().distributableCases;
   }
 
   getUnavailableSelectedCodingCases(): number {
-    return Math.max(
-      0,
-      this.getSelectedEffectiveCodingCases() - this.getDistributableCodingCasesBeforeLimit()
-    );
+    return this.workloadSummary().unavailableCases;
   }
 
   getMaxCasesLimitReduction(): number {
-    const maxCases = this.codingJobForm.getRawValue().maxCodingCases;
-    const total = this.getDistributableCodingCasesBeforeLimit();
-
-    if (
-      this.data.mode === 'definition' &&
-      typeof maxCases === 'number' &&
-      maxCases > 0
-    ) {
-      return Math.max(0, total - Math.min(total, maxCases));
-    }
-
-    return 0;
+    return this.workloadSummary().limitReduction;
   }
 
   getTotalCodingCases(): number {
-    if (this.distributionPreviewSummary) {
-      return this.distributionPreviewSummary.totalCases;
-    }
+    return this.workloadSummary().totalCases;
+  }
 
-    const maxCases = this.codingJobForm.getRawValue().maxCodingCases;
-    const isDefinitionMode = this.data.mode === 'definition';
-    let total = this.getDistributableCodingCasesBeforeLimit();
-
-    // Apply global cap per job definition (only in definition mode)
-    if (
-      isDefinitionMode &&
-      typeof maxCases === 'number' &&
-      maxCases > 0
-    ) {
-      total = Math.min(total, maxCases);
-    }
-
-    return total;
+  private workloadInput(preview: DistributionPreviewSummary | null): CodingWorkloadInput {
+    const asWorkloadVariable = (variable: Variable): WorkloadVariable => ({
+      unitName: variable.unitName,
+      variableId: variable.variableId,
+      effectiveCases: this.variableCasePolicy().getVariableEffectiveCases(variable),
+      availableCases: this.variableCasePolicy().getVariableAvailableCases(variable)
+    });
+    return {
+      ...this.codingJobForm.getRawValue(),
+      mode: this.data.mode,
+      variables: this.selectedVariableValues().map(asWorkloadVariable),
+      bundles: this.selectedVariableBundles.selected.map(bundle => ({
+        id: bundle.id, caseOrderingMode: bundle.caseOrderingMode, variables: bundle.variables.map(asWorkloadVariable)
+      })),
+      distributionSeed: this.getDistributionSeed(),
+      doubleCodingMode: this.doubleCodingMode(),
+      coderCapacityPercent: this.selectedCoders.selected.map(coder => this.getCoderCapacityPercent(coder)),
+      preview
+    };
   }
 
   private getSelectedDistributionVariableCaseCountsAfterLimit(): number[] {
-    const items = this.getSelectedDistributionItems();
-    const maxCases = this.codingJobForm.getRawValue().maxCodingCases;
-    const total = items.reduce((sum, item) => sum + item.remaining, 0);
-    const targetCases =
-      this.data.mode === 'definition' &&
-      typeof maxCases === 'number' &&
-      maxCases > 0 ?
-        Math.min(total, maxCases) :
-        total;
-    const selectedCaseCountsByVariable = new Map<string, number>();
-    let selectedCases = 0;
-
-    while (selectedCases < targetCases) {
-      let progressed = false;
-
-      for (const item of items) {
-        if (selectedCases >= targetCases) {
-          break;
-        }
-
-        const variableKey = this.takeNextEstimatedItemCase(item);
-        if (!variableKey) {
-          continue;
-        }
-
-        selectedCaseCountsByVariable.set(
-          variableKey,
-          (selectedCaseCountsByVariable.get(variableKey) || 0) + 1
-        );
-        selectedCases += 1;
-        progressed = true;
-      }
-
-      if (!progressed) {
-        break;
-      }
-    }
-
-    return Array.from(selectedCaseCountsByVariable.values());
-  }
-
-  private takeNextEstimatedItemCase(item: EstimatedDistributionItem): string | undefined {
-    if (item.remaining <= 0 || item.groups.length === 0) {
-      return undefined;
-    }
-
-    for (let attempts = 0; attempts < item.groups.length; attempts += 1) {
-      const group = item.groups[item.nextGroupIndex % item.groups.length];
-      item.nextGroupIndex = (item.nextGroupIndex + 1) % item.groups.length;
-
-      if (group.remaining <= 0) {
-        continue;
-      }
-
-      group.remaining -= 1;
-      item.remaining -= 1;
-      return group.variableKey;
-    }
-
-    return undefined;
-  }
-
-  private getSelectedDistributionItems(): EstimatedDistributionItem[] {
-    const caseOrderingMode = this.codingJobForm.getRawValue().caseOrderingMode || 'continuous';
-    const items: EstimatedDistributionItem[] = [];
-
-    this.selectedVariableBundles.selected.forEach(bundle => {
-      const itemKey = `bundle:${bundle.id}`;
-      const itemCaseOrderingMode = bundle.caseOrderingMode || caseOrderingMode;
-      const cases = this.getEstimatedItemCases(
-        bundle.variables as Variable[],
-        itemCaseOrderingMode,
-        itemKey
-      );
-
-      if (cases.remaining > 0) {
-        items.push(cases);
-      }
-    });
-
-    this.selectedVariables.selected.forEach(variable => {
-      const itemKey = `${variable.unitName}::${variable.variableId}`;
-      const cases = this.getEstimatedItemCases([variable], caseOrderingMode, itemKey);
-
-      if (cases.remaining > 0) {
-        items.push(cases);
-      }
-    });
-
-    return items;
-  }
-
-  private getEstimatedItemCases(
-    variables: Variable[],
-    mode: 'continuous' | 'alternating',
-    itemKey: string
-  ): EstimatedDistributionItem {
-    const distributionSeed = this.getDistributionSeed();
-    const variableGroups = variables
-      .map(variable => ({
-        variableKey: this.getVariableUsageKey(variable.unitName, variable.variableId),
-        stratumKey: this.getEstimatedResponseStratumKey(variable, mode),
-        remaining: this.getVariableAvailableCases(variable)
-      }))
-      .filter(group => group.remaining > 0)
-      .sort((a, b) => {
-        const hashA = this.stableHash(`${distributionSeed}:${itemKey}:stratum:${a.stratumKey}`);
-        const hashB = this.stableHash(`${distributionSeed}:${itemKey}:stratum:${b.stratumKey}`);
-        return hashA - hashB || a.stratumKey.localeCompare(b.stratumKey);
-      });
-
-    return {
-      groups: variableGroups.map(group => ({
-        variableKey: group.variableKey,
-        remaining: group.remaining
-      })),
-      nextGroupIndex: 0,
-      remaining: variableGroups.reduce((sum, group) => sum + group.remaining, 0)
-    };
+    return new CodingWorkload(this.workloadInput(null)).estimateVariableCaseCounts();
   }
 
   private getDistributionSeed(): string {
@@ -1738,113 +1026,38 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
 
-  private getEstimatedResponseStratumKey(
-    variable: Pick<Variable, 'unitName' | 'variableId'>,
-    mode: 'continuous' | 'alternating'
-  ): string {
-    if (mode === 'alternating') {
-      return `::::${variable.unitName}::${variable.variableId}`;
-    }
-
-    return `${variable.unitName}::${variable.variableId}::::`;
-  }
-
-  private stableHash(value: string): number {
-    let hash = 0;
-
-    for (let i = 0; i < value.length; i += 1) {
-      hash = (hash * 31 + value.charCodeAt(i)) % 4294967291;
-    }
-
-    return hash;
-  }
-
-  private getDoubleCodedCasesForVariable(totalCases: number): number {
-    const { doubleCodingAbsolute, doubleCodingPercentage } = this.codingJobForm.getRawValue();
-
-    if (this.doubleCodingMode === 'absolute') {
-      return Math.min(doubleCodingAbsolute || 0, totalCases);
-    }
-
-    return Math.min(
-      Math.ceil(((doubleCodingPercentage || 0) / 100) * totalCases),
-      totalCases
-    );
-  }
-
   getTotalDoubleCodedCases(): number {
-    if (this.distributionPreviewSummary) {
-      return this.distributionPreviewSummary.doubleCodedCases;
-    }
-
-    return this.getSelectedDistributionVariableCaseCountsAfterLimit()
-      .reduce(
-        (sum, totalCases) => sum + this.getDoubleCodedCasesForVariable(totalCases),
-        0
-      );
+    return this.workloadSummary().doubleCodedCases;
   }
 
   getTotalCodingTasks(): number {
-    if (this.distributionPreviewSummary) {
-      return this.distributionPreviewSummary.totalCodingTasks;
-    }
-
-    return this.getTotalCodingCases() + this.getTotalDoubleCodedCases();
+    return this.workloadSummary().totalCodingTasks;
   }
 
   getTotalTimeInSeconds(): number {
-    const durationPerCase = this.codingJobForm.getRawValue().durationSeconds || 1;
-    return this.getTotalCodingTasks() * durationPerCase;
+    return this.workloadSummary().totalTimeSeconds;
   }
 
   getTimePerCoderInSeconds(): number {
-    if (this.distributionPreviewSummary?.tasksPerCoder) {
-      const durationPerCase = this.codingJobForm.getRawValue().durationSeconds || 1;
-      const taskCounts = Object.values(this.distributionPreviewSummary.tasksPerCoder)
-        .map(tasks => Number(tasks))
-        .filter(tasks => Number.isFinite(tasks));
-
-      if (taskCounts.length > 0) {
-        return Math.max(...taskCounts) * durationPerCase;
-      }
-    }
-
-    const totalTime = this.getTotalTimeInSeconds();
-    const capacityWeights = this.selectedCoders.selected.map(
-      coder => this.getCoderCapacityPercent(coder) / 100
-    );
-    if (capacityWeights.length === 0) return totalTime;
-
-    const totalCapacityWeight = capacityWeights.reduce((sum, weight) => sum + weight, 0);
-    if (totalCapacityWeight <= 0) return totalTime;
-
-    const normalizedLoadSeconds = totalTime / totalCapacityWeight;
-    const highestCapacityWeight = Math.max(...capacityWeights);
-    return Math.ceil(normalizedLoadSeconds * highestCapacityWeight);
+    return this.workloadSummary().timePerCoderSeconds;
   }
 
   getFormattedTotalTime(): string {
-    return this.formatTime(this.getTotalTimeInSeconds());
+    return this.workloadSummary().formattedTotalTime;
   }
 
   getFormattedTimePerCoder(): string {
-    return this.formatTime(this.getTimePerCoderInSeconds());
+    return this.workloadSummary().formattedTimePerCoder;
   }
 
-  private formatTime(seconds: number): string {
-    const min = Math.floor(seconds / 60);
-    const sec = seconds % 60;
-    return `${min}:${sec.toString().padStart(2, '0')}`;
-  }
-
-  onAvailabilityChange(event: { value: 'all' | 'full' | 'partial' | 'none' }): void {
-    this.availabilityFilter = event.value;
+  protected onAvailabilityChange(event: { value: 'all' | 'full' | 'partial' | 'none' }): void {
+    this.availabilityFilter.set(event.value);
     this.applyAvailabilityFilter();
   }
 
-  getAvailabilityClass(variable: Variable): string {
-    const effectiveTotal = this.getVariableEffectiveCases(variable);
-    const availableCases = this.getVariableAvailableCases(variable);
+  protected getAvailabilityClass(variable: Variable): string {
+    const effectiveTotal = this.variableCasePolicy().getVariableEffectiveCases(variable);
+    const availableCases = this.variableCasePolicy().getVariableAvailableCases(variable);
     if (effectiveTotal === undefined) {
       return '';
     }
@@ -1860,8 +1073,8 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   getAvailabilityText(variable: Variable): string {
-    const effectiveTotal = this.getVariableEffectiveCases(variable);
-    const availableCases = this.getVariableAvailableCases(variable);
+    const effectiveTotal = this.variableCasePolicy().getVariableEffectiveCases(variable);
+    const availableCases = this.variableCasePolicy().getVariableAvailableCases(variable);
     if (effectiveTotal === undefined) {
       return `${effectiveTotal || 0}`;
     }
@@ -1871,9 +1084,14 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
 
   isAllSelected(): boolean {
     const selectableRows = this.getMasterToggleRows();
-    const numSelected = selectableRows.filter(v => this.selectedVariables.isSelected(v)).length;
+    const numSelected = selectableRows.filter(v => this.isVariableSelected(v)).length;
     const numRows = selectableRows.length;
     return numSelected === numRows && numRows > 0;
+  }
+
+  isVariableSelected(variable: Variable): boolean {
+    this.variableSelectionChange();
+    return this.selectedVariables().isSelected(variable);
   }
 
   masterToggle(): void {
@@ -1883,16 +1101,16 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
 
     const selectableRows = this.getMasterToggleRows();
     if (this.isAllSelected()) {
-      selectableRows.forEach(row => this.selectedVariables.deselect(row));
+      selectableRows.forEach(row => this.selectedVariables().deselect(row));
     } else {
-      selectableRows.forEach(row => this.selectedVariables.select(row));
+      selectableRows.forEach(row => this.selectedVariables().select(row));
     }
   }
 
   private getMasterToggleRows(): Variable[] {
     return this.dataSource.data.filter(variable => (
       !this.isVariableDisabled(variable) &&
-      !this.requiresExplicitDeriveErrorSelection(variable)
+      !this.variableCasePolicy().requiresExplicitDeriveErrorSelection(variable)
     ));
   }
 
@@ -1901,8 +1119,7 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   hasDeriveErrorResponses(variable: Variable): boolean {
-    return this.includeDeriveErrorInManualCoding &&
-      ((variable.deriveErrorResponseCount ?? 0) > 0 || variable.includeDeriveError === true);
+    return this.variableCasePolicy().hasDeriveErrorResponses(variable);
   }
 
   setDeriveErrorIncluded(variable: Variable, includeDeriveError: boolean): void {
@@ -1910,17 +1127,13 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    variable.includeDeriveError = includeDeriveError;
-    const selectedVariable = this.selectedVariables.selected.find(
-      selected => selected.unitName === variable.unitName && selected.variableId === variable.variableId
-    );
-    if (selectedVariable) {
-      selectedVariable.includeDeriveError = includeDeriveError;
-    }
+    const key = this.getVariableSelectionKey(variable);
+    this.replaceVariableRows(this.variables().map(candidate => (this.getVariableSelectionKey(candidate) === key ?
+      { ...candidate, includeDeriveError } : candidate)));
     this.queueDistributionPreviewRefresh();
   }
 
-  isBundleVariableDeriveErrorIncluded(variable: Variable): boolean {
+  protected isBundleVariableDeriveErrorIncluded(variable: Variable): boolean {
     return variable.includeDeriveError === true;
   }
 
@@ -1933,18 +1146,16 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const bundleVariable = bundle.variables.find(currentVariable => (
-      currentVariable.unitName === variable.unitName &&
-      currentVariable.variableId === variable.variableId
-    ));
-    if (bundleVariable) {
-      bundleVariable.includeDeriveError = includeDeriveError;
-    }
-    variable.includeDeriveError = includeDeriveError;
+    const currentBundle = this.variableBundles().find(candidate => candidate.id === bundle.id) || bundle;
+    this.replaceBundleRow({
+      ...currentBundle,
+      variables: currentBundle.variables.map(candidate => (this.getVariableSelectionKey(candidate) === this.getVariableSelectionKey(variable) ?
+        { ...candidate, includeDeriveError } : candidate))
+    });
     this.queueDistributionPreviewRefresh();
   }
 
-  getBundlePreviewVariables(bundle: VariableBundle): Variable[] {
+  protected getBundlePreviewVariables(bundle: VariableBundle): Variable[] {
     if (this.selectedVariableBundles.isSelected(bundle)) {
       return bundle.variables;
     }
@@ -1953,10 +1164,10 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   private getSelectedDefinitionVariables(): Variable[] {
-    return this.selectedVariables.selected.map(variable => ({
+    return this.selectedVariableValues().map(variable => ({
       unitName: variable.unitName,
       variableId: variable.variableId,
-      ...(this.includeDeriveErrorInManualCoding &&
+      ...(this.includeDeriveErrorInManualCoding() &&
         variable.includeDeriveError === true &&
         this.hasDeriveErrorResponses(variable) ? { includeDeriveError: true } : {})
     }));
@@ -1970,16 +1181,16 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       variables: bundle.variables.map(variable => ({
         unitName: variable.unitName,
         variableId: variable.variableId,
-        ...(this.includeDeriveErrorInManualCoding &&
+        ...(this.includeDeriveErrorInManualCoding() &&
           variable.includeDeriveError === true &&
           this.hasDeriveErrorResponses(variable as Variable) ? { includeDeriveError: true } : {})
       }))
     })) as VariableBundle[];
   }
 
-  isAllCodersSelected(): boolean {
+  protected isAllCodersSelected(): boolean {
     const numSelected = this.selectedCoders.selected.length;
-    const numRows = this.availableCoders.length;
+    const numRows = this.availableCoders().length;
     return numSelected === numRows && numRows > 0;
   }
 
@@ -1991,301 +1202,101 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
     if (this.isAllCodersSelected()) {
       this.selectedCoders.clear();
     } else {
-      this.availableCoders.forEach(coder => this.selectedCoders.select(coder));
+      this.availableCoders().forEach(coder => this.selectedCoders.select(coder));
     }
+  }
+
+  private get editingDirectJob(): boolean {
+    return this.data.mode === 'job' && this.data.isEdit && !!this.data.codingJob?.id;
+  }
+
+  private selectionError(checkDeriveError = false) {
+    if (this.editingDirectJob) return null;
+    return this.definitionRules.selectionError({
+      hasCoders: this.selectedCoders.selected.length > 0,
+      hasVariablesOrBundles: this.selectedVariableValues().length > 0 || this.selectedVariableBundles.selected.length > 0,
+      requiresDeriveErrorSelection: checkDeriveError && this.hasSelectedVariablesRequiringDeriveErrorSelection()
+    });
+  }
+
+  protected isSubmitDisabled(): boolean {
+    // Keep the action available for the explicit DERIVE_ERROR explanation on submit.
+    return this.isSaving() || this.codingJobForm.invalid || !!this.selectionError();
+  }
+
+  private canSubmit(): boolean {
+    if (this.isReadOnly) {
+      this.dialogRef.close();
+      return false;
+    }
+    if (this.isSaving()) return false;
+    if (this.codingJobForm.invalid) {
+      this.codingJobForm.markAllAsTouched();
+      return false;
+    }
+
+    const issue = this.selectionError(this.data.mode === 'definition');
+    if (!issue) return true;
+    const messages = {
+      'coder-required': 'coding-job-definition-dialog.validation.coder-required',
+      'variable-or-bundle-required': 'coding-job-definition-dialog.validation.variable-or-bundle-required',
+      'derive-error-required': 'coding-job-definition-dialog.validation.derive-error-required'
+    };
+    this.snackBar.open(
+      this.translateService.instant(messages[issue]),
+      this.translateService.instant('common.close'),
+      { duration: 5000 }
+    );
+    return false;
   }
 
   async onSubmit(): Promise<void> {
-    if (this.isReadOnly) {
-      this.dialogRef.close();
-      return;
-    }
-
-    if (this.isSaving) {
-      return;
-    }
-
-    if (this.codingJobForm.invalid) {
-      this.codingJobForm.markAllAsTouched();
-      return;
-    }
-
+    if (!this.canSubmit()) return;
     if (this.data.mode === 'definition') {
-      if (this.selectedCoders.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.coder-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.selectedVariables.selected.length === 0 && this.selectedVariableBundles.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.variable-or-bundle-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.hasSelectedVariablesRequiringDeriveErrorSelection()) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.derive-error-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
       if (this.data.isEdit && this.data.jobDefinitionId) {
-        await this.submitDefinitionUpdate();
+        await this.saveWorkflow.updateDefinition(this.buildDefinitionUpdatePayload(), this.data);
       } else {
-        this.submitDefinitionCreate();
+        this.createDefinition('draft');
       }
-    } else {
-      // mode === 'job'
-      if (this.data.isEdit && this.data.codingJob?.id) {
-        this.submitEdit();
-        return;
-      }
-
-      if (this.selectedCoders.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.coder-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.selectedVariables.selected.length === 0 && this.selectedVariableBundles.selected.length === 0) {
-        this.snackBar.open(
-          this.translateService.instant('coding-job-definition-dialog.validation.variable-or-bundle-required'),
-          this.translateService.instant('common.close'),
-          { duration: 5000 }
-        );
-        return;
-      }
-
-      if (this.getCodingJobCount() > 1) {
-        await this.openBulkCreationDialog();
-        return;
-      }
-
-      this.submitCreate();
-    }
-  }
-
-  private submitEdit(): void {
-    this.isSaving = true;
-
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.no-workspace-selected'), this.translateService.instant('common.close'), { duration: 3000 });
-      this.isSaving = false;
       return;
     }
 
-    const selectedCoderIds = this.selectedCoders.selected.map(c => c.id);
-
-    const codingJob: CodingJob = {
-      id: this.data.codingJob?.id || 0,
-      ...this.codingJobForm.value,
-      created_at: this.data.codingJob?.created_at || new Date(),
-      updated_at: new Date(),
-      assignedCoders: selectedCoderIds,
-      variables: this.selectedVariables.selected,
-      variableBundles: this.selectedVariableBundles.selected,
-      assignedVariables: this.selectedVariables.selected,
-      assignedVariableBundles: this.selectedVariableBundles.selected
-    };
-
-    this.codingJobBackendService.updateCodingJob(workspaceId, this.data.codingJob!.id!, codingJob).subscribe({
-      next: updatedJob => {
-        if (updatedJob?.id && selectedCoderIds.length > 0) {
-          const assignCalls = selectedCoderIds.map(id => this.codingJobService.assignCoder(updatedJob.id!, id));
-          forkJoin(assignCalls).subscribe({
-            next: results => {
-              const lastJob = results.filter(Boolean).pop() || { ...updatedJob, assignedCoders: selectedCoderIds };
-              this.isSaving = false;
-              this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.job-updated-success'), this.translateService.instant('common.close'), { duration: 3000 });
-              this.dialogRef.close(lastJob);
-            },
-            error: () => {
-              this.isSaving = false;
-              this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.job-updated-coder-failed'), this.translateService.instant('common.close'), { duration: 5000 });
-              this.dialogRef.close({ ...updatedJob, assignedCoders: selectedCoderIds });
-            }
-          });
-        } else {
-          this.isSaving = false;
-          this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.job-updated-success'), this.translateService.instant('common.close'), { duration: 3000 });
-          this.dialogRef.close(updatedJob);
-        }
-      },
-      error: error => {
-        this.isSaving = false;
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.error-updating-job', { error: error.message }), this.translateService.instant('common.close'), { duration: 5000 });
-      }
-    });
-  }
-
-  private submitCreate(): void {
-    this.isSaving = true;
-
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.no-workspace-selected'), this.translateService.instant('common.close'), { duration: 3000 });
-      this.isSaving = false;
+    if (!this.editingDirectJob && this.getCodingJobCount() > 1) {
+      await this.openBulkCreationDialog();
       return;
     }
+    this.submitJob(this.editingDirectJob);
+  }
 
-    const selectedCoderIds = this.selectedCoders.selected.map(c => c.id);
-
+  private submitJob(isEdit: boolean): void {
+    const workspaceId = this.appService.selectedWorkspaceId;
+    const selectedCoderIds = this.selectedCoders.selected.map(coder => coder.id);
     const codingJob: CodingJob = {
-      id: 0,
-      ...this.codingJobForm.value,
-      created_at: new Date(),
+      id: isEdit ? this.data.codingJob?.id || 0 : 0,
+      ...this.codingJobForm.getRawValue(),
+      workspace_id: workspaceId,
+      name: this.data.codingJob?.name ?? '',
+      status: this.codingJobForm.controls.status?.value ?? 'pending',
+      created_at: isEdit ? this.data.codingJob?.created_at || new Date() : new Date(),
       updated_at: new Date(),
       assignedCoders: selectedCoderIds,
-      variables: this.selectedVariables.selected,
+      variables: this.selectedVariableValues(),
       variableBundles: this.selectedVariableBundles.selected,
-      assignedVariables: this.selectedVariables.selected,
+      assignedVariables: this.selectedVariableValues(),
       assignedVariableBundles: this.selectedVariableBundles.selected
     };
 
-    this.codingJobBackendService.createCodingJob(workspaceId, codingJob).subscribe({
-      next: createdJob => {
-        if (createdJob?.id && selectedCoderIds.length > 0) {
-          const assignCalls = selectedCoderIds.map(id => this.codingJobService.assignCoder(createdJob.id!, id));
-          forkJoin(assignCalls).subscribe({
-            next: results => {
-              const lastJob = results.filter(Boolean).pop() || { ...createdJob, assignedCoders: selectedCoderIds };
-              this.isSaving = false;
-              this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.job-created-success'), this.translateService.instant('common.close'), { duration: 3000 });
-              this.dialogRef.close(lastJob);
-            },
-            error: () => {
-              this.isSaving = false;
-              this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.job-created-coder-failed'), this.translateService.instant('common.close'), { duration: 5000 });
-              this.dialogRef.close({ ...createdJob, assignedCoders: selectedCoderIds });
-            }
-          });
-        } else {
-          this.isSaving = false;
-          this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.job-created-success'), this.translateService.instant('common.close'), { duration: 3000 });
-          this.dialogRef.close(createdJob);
-        }
-      },
-      error: error => {
-        this.isSaving = false;
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.error-creating-job', { error: error.message }), this.translateService.instant('common.close'), { duration: 5000 });
-      }
-    });
-  }
-
-  private buildBulkCreationData(creationResults?: CreationResults): BulkCreationData {
-    const baseData: BulkCreationData = {
-      selectedVariables: this.selectedVariables.selected,
-      selectedVariableBundles: this.selectedVariableBundles.selected,
-      selectedCoders: this.getSelectedCodersForDistribution(),
-      doubleCodingAbsolute: this.codingJobForm.value.doubleCodingAbsolute,
-      doubleCodingPercentage: this.codingJobForm.value.doubleCodingPercentage,
-      caseOrderingMode: this.codingJobForm.value.caseOrderingMode,
-      maxCodingCases: this.codingJobForm.value.maxCodingCases,
-      distributionSeed: this.data.codingJob?.distributionSeed,
-      displayOptions: {
-        showScore: this.codingJobForm.value.showScore ?? true,
-        allowComments: this.codingJobForm.value.allowComments ?? true,
-        suppressGeneralInstructions: this.codingJobForm.value.suppressGeneralInstructions ?? false
-      }
-    };
-
-    if (creationResults) {
-      return {
-        ...baseData,
-        creationResults
-      };
-    }
-
-    return baseData;
+    this.saveWorkflow.saveJob(codingJob, selectedCoderIds, isEdit);
   }
 
   private async openBulkCreationDialog(): Promise<void> {
-    const dialogData: BulkCreationData = this.buildBulkCreationData();
-
-    const dialogRef = this.matDialog.open(CodingJobBulkCreationDialogComponent, {
-      width: '1200px',
-      data: dialogData
+    const data = this.definitionRules.buildBulkCreationData(this.codingJobForm.getRawValue(), {
+      selectedVariables: this.selectedVariableValues(),
+      selectedVariableBundles: this.selectedVariableBundles.selected,
+      selectedCoders: this.coderData.selectedCoders(),
+      distributionSeed: this.data.codingJob?.distributionSeed
     });
-
-    const result: BulkCreationResult | false = await firstValueFrom(dialogRef.afterClosed());
-    if (result && result.confirmed) {
-      await this.createBulkJobs(dialogData, result);
-    }
-  }
-
-  private async openBulkCreationResultsDialog(creationResults: CreationResults): Promise<void> {
-    const dialogData: BulkCreationData = this.buildBulkCreationData(creationResults);
-
-    const dialogRef = this.matDialog.open(CodingJobBulkCreationDialogComponent, {
-      width: '1200px',
-      data: dialogData,
-      disableClose: false
-    });
-
-    await firstValueFrom(dialogRef.afterClosed());
-  }
-
-  private async createBulkJobs(data: BulkCreationData, displayOptions: BulkCreationResult): Promise<void> {
-    this.isSaving = true;
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.no-workspace-selected'), this.translateService.instant('common.close'), { duration: 3000 });
-      this.isSaving = false;
-      return;
-    }
-
-    try {
-      const mappedCoders = this.mapCodersForDistribution(data.selectedCoders);
-      const result = await firstValueFrom(this.distributedCodingService.createDistributedCodingJobs(
-        workspaceId,
-        data.selectedVariables,
-        mappedCoders,
-        this.codingJobForm.value.doubleCodingAbsolute,
-        this.codingJobForm.value.doubleCodingPercentage,
-        data.selectedVariableBundles,
-        this.codingJobForm.value.caseOrderingMode,
-        this.codingJobForm.value.maxCodingCases,
-        {
-          showScore: displayOptions.showScore,
-          allowComments: displayOptions.allowComments,
-          suppressGeneralInstructions: displayOptions.suppressGeneralInstructions
-        },
-        data.distributionSeed
-      ));
-
-      if (result && result.success) {
-        this.snackBar.open(result.message, this.translateService.instant('common.close'), { duration: 3000 });
-
-        await this.openBulkCreationResultsDialog({
-          doubleCodingInfo: result.doubleCodingInfo,
-          distributionByCoderId: result.distributionByCoderId,
-          jobs: result.jobs
-        });
-
-        this.dialogRef.close({ bulkJobCreation: true, distributedJobs: result.jobs });
-      } else if (result) {
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.bulk-creation-failed-with-message', { message: result.message }), this.translateService.instant('common.close'), { duration: 5000 });
-      } else {
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.bulk-creation-no-response'), this.translateService.instant('common.close'), { duration: 5000 });
-      }
-    } catch (error) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.bulk-creation-failed', { error: error instanceof Error ? error.message : String(error) }), this.translateService.instant('common.close'), { duration: 5000 });
-    }
-
-    this.isSaving = false;
+    await this.saveWorkflow.createBulkJobs(data, this.coderData.distributionCoders(data.selectedCoders));
   }
 
   toggleBundleSelection(bundle: VariableBundle): void {
@@ -2299,7 +1310,7 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
 
     if (!wasSelected && isNowSelected) {
       if (!bundle.caseOrderingMode) {
-        bundle.caseOrderingMode = this.codingJobForm.value.caseOrderingMode || 'continuous';
+        this.replaceBundleRow({ ...bundle, caseOrderingMode: this.codingJobForm.getRawValue().caseOrderingMode || 'continuous' });
       }
       this.removeConflictingIndividualSelections(bundle);
     }
@@ -2310,21 +1321,18 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    bundle.caseOrderingMode = mode;
-    const selectedBundle = this.selectedVariableBundles.selected.find(b => b.id === bundle.id);
-    if (selectedBundle && selectedBundle !== bundle) {
-      selectedBundle.caseOrderingMode = mode;
-    }
+    const currentBundle = this.variableBundles().find(candidate => candidate.id === bundle.id) || bundle;
+    this.replaceBundleRow({ ...currentBundle, caseOrderingMode: mode });
     this.queueDistributionPreviewRefresh();
   }
 
   private removeConflictingIndividualSelections(bundle: VariableBundle): void {
-    const variablesToRemove = this.selectedVariables.selected.filter(variable => bundle.variables.some(bundleVar => bundleVar.unitName === variable.unitName && bundleVar.variableId === variable.variableId
+    const variablesToRemove = this.selectedVariableValues().filter(variable => bundle.variables.some(bundleVar => bundleVar.unitName === variable.unitName && bundleVar.variableId === variable.variableId
     )
     );
 
     variablesToRemove.forEach(variable => {
-      this.selectedVariables.deselect(variable);
+      this.selectedVariables().deselect(variable);
     });
   }
 
@@ -2333,11 +1341,11 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.doubleCodingMode === mode) {
+    if (this.doubleCodingMode() === mode) {
       return;
     }
 
-    this.doubleCodingMode = mode;
+    this.doubleCodingMode.set(mode);
 
     if (mode === 'percentage') {
       this.codingJobForm.get('doubleCodingAbsolute')?.setValue(0);
@@ -2351,479 +1359,65 @@ export class CodingJobDefinitionDialogComponent implements OnInit, OnDestroy {
   }
 
   toggleDoubleCodingMode(): void {
-    this.setDoubleCodingMode(this.doubleCodingMode === 'absolute' ? 'percentage' : 'absolute');
+    this.setDoubleCodingMode(this.doubleCodingMode() === 'absolute' ? 'percentage' : 'absolute');
   }
 
-  get currentDoubleCodingControl(): FormControl {
-    const controlName = this.doubleCodingMode === 'absolute' ? 'doubleCodingAbsolute' : 'doubleCodingPercentage';
-    return this.codingJobForm.get(controlName) as FormControl;
+  protected get currentDoubleCodingControl(): FormControl<number> {
+    const controlName = this.doubleCodingMode() === 'absolute' ? 'doubleCodingAbsolute' : 'doubleCodingPercentage';
+    return this.codingJobForm.controls[controlName];
   }
 
-  getDoubleCodingLabel(): string {
-    if (this.doubleCodingMode === 'absolute') {
+  protected getDoubleCodingLabel(): string {
+    if (this.doubleCodingMode() === 'absolute') {
       return this.translateService.instant('coding-job-definition-dialog.double-coding.labels.absolute');
     }
     return this.translateService.instant('coding-job-definition-dialog.double-coding.labels.percentage');
   }
 
-  getDoubleCodingPlaceholder(): string {
-    if (this.doubleCodingMode === 'absolute') {
+  protected getDoubleCodingPlaceholder(): string {
+    if (this.doubleCodingMode() === 'absolute') {
       return this.translateService.instant('coding-job-definition-dialog.double-coding.placeholders.absolute');
     }
     return this.translateService.instant('coding-job-definition-dialog.double-coding.placeholders.percentage');
   }
 
-  private submitDefinitionCreate(): void {
-    this.isSaving = true;
+  onSubmitForReview(): void {
+    if (this.canSubmit()) this.createDefinition('pending_review');
+  }
 
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.no-workspace-selected'), this.translateService.instant('common.close'), { duration: 3000 });
-      this.isSaving = false;
-      return;
-    }
-
-    const selectedCoderIds = this.selectedCoders.selected.map(c => c.id);
-    const selectedCoderConfigs = this.getSelectedCoderConfigs();
-
-    const jobDefinition: JobDefinition = {
-      name: this.codingJobForm.value.name.trim(),
-      description: this.sanitizeDescription(this.codingJobForm.value.description),
-      status: 'draft',
-      assignedVariables: this.getSelectedDefinitionVariables(),
-      assignedVariableBundles: this.getSelectedDefinitionVariableBundles(),
-      assignedCoders: selectedCoderIds,
-      assignedCoderConfigs: selectedCoderConfigs,
-      durationSeconds: this.sanitizeNumber(this.codingJobForm.value.durationSeconds),
-      maxCodingCases: this.sanitizeNumber(this.codingJobForm.value.maxCodingCases),
-      doubleCodingAbsolute: this.sanitizeNumber(this.codingJobForm.value.doubleCodingAbsolute),
-      doubleCodingPercentage: this.sanitizeNumber(this.codingJobForm.value.doubleCodingPercentage),
-      caseOrderingMode: this.codingJobForm.value.caseOrderingMode,
-      distributionSeed: this.getDistributionSeed(),
-      missingsProfileId: this.sanitizeNumber(this.codingJobForm.value.missingsProfileId),
-      showScore: this.codingJobForm.value.showScore,
-      allowComments: this.codingJobForm.value.allowComments,
-      suppressGeneralInstructions: this.codingJobForm.value.suppressGeneralInstructions
-    };
-
-    this.codingJobBackendService.createJobDefinition(workspaceId, jobDefinition).subscribe({
-      next: createdDefinition => {
-        this.isSaving = false;
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.definition-created-success'), this.translateService.instant('common.close'), { duration: 3000 });
-        this.clearDefinitionRecoveryDraft();
-        this.dialogRef.close(createdDefinition);
-      },
-      error: error => {
-        this.isSaving = false;
-        const message = this.getErrorMessage(error);
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.error-creating-definition', { error: message }), this.translateService.instant('common.close'), { duration: 5000 });
-      }
-    });
+  private createDefinition(status: 'draft' | 'pending_review'): void {
+    this.saveWorkflow.createDefinition({
+      ...this.buildDefinitionUpdatePayload(),
+      status,
+      distributionSeed: this.getDistributionSeed()
+    }, status === 'pending_review');
   }
 
   private buildDefinitionUpdatePayload(): Partial<JobDefinition> {
-    const selectedCoderIds = this.selectedCoders.selected.map(c => c.id);
-    const selectedCoderConfigs = this.getSelectedCoderConfigs();
-
-    const jobDefinition: Partial<JobDefinition> = {
-      name: this.codingJobForm.value.name.trim(),
-      description: this.sanitizeDescription(this.codingJobForm.value.description),
+    const jobDefinition = this.definitionRules.buildDefinitionPayload(this.codingJobForm.getRawValue(), {
       assignedVariables: this.getSelectedDefinitionVariables(),
       assignedVariableBundles: this.getSelectedDefinitionVariableBundles(),
-      assignedCoders: selectedCoderIds,
-      assignedCoderConfigs: selectedCoderConfigs,
-      durationSeconds: this.sanitizeNumber(this.codingJobForm.value.durationSeconds),
-      maxCodingCases: this.sanitizeNumber(this.codingJobForm.value.maxCodingCases),
-      doubleCodingAbsolute: this.sanitizeNumber(this.codingJobForm.value.doubleCodingAbsolute),
-      doubleCodingPercentage: this.sanitizeNumber(this.codingJobForm.value.doubleCodingPercentage),
-      caseOrderingMode: this.codingJobForm.value.caseOrderingMode,
-      missingsProfileId: this.sanitizeNumber(this.codingJobForm.value.missingsProfileId),
-      showScore: this.codingJobForm.value.showScore,
-      allowComments: this.codingJobForm.value.allowComments,
-      suppressGeneralInstructions: this.codingJobForm.value.suppressGeneralInstructions
-    };
+      assignedCoders: this.selectedCoders.selected.map(coder => coder.id),
+      assignedCoderConfigs: this.getSelectedCoderConfigs()
+    });
 
     const statusControl = this.codingJobForm.get('status');
     if (statusControl?.enabled) {
-      jobDefinition.status = statusControl.value;
+      const status = statusControl.value;
+      if (status === 'draft' || status === 'pending_review' || status === 'approved') {
+        jobDefinition.status = status;
+      }
     }
 
     return jobDefinition;
   }
 
-  private buildExistingJobsDirectUpdatePayload(
-    jobDefinition: Partial<JobDefinition>
-  ): Partial<JobDefinition> {
-    return {
-      name: jobDefinition.name,
-      description: jobDefinition.description,
-      durationSeconds: jobDefinition.durationSeconds,
-      showScore: jobDefinition.showScore,
-      allowComments: jobDefinition.allowComments,
-      suppressGeneralInstructions: jobDefinition.suppressGeneralInstructions
-    };
-  }
-
-  private normalizeVariablesForComparison(variables?: Variable[]): Array<{
-    unitName: string;
-    variableId: string;
-    includeDeriveError: boolean;
-  }> {
-    return (variables || [])
-      .map(variable => ({
-        unitName: variable.unitName || '',
-        variableId: variable.variableId || '',
-        includeDeriveError: variable.includeDeriveError === true
-      }))
-      .sort((left, right) => `${left.unitName}::${left.variableId}`
-        .localeCompare(`${right.unitName}::${right.variableId}`));
-  }
-
-  private normalizeBundlesForComparison(bundles?: VariableBundle[]): Array<{
-    id: number;
-    caseOrderingMode?: 'continuous' | 'alternating';
-    variables: Array<{
-      unitName: string;
-      variableId: string;
-      includeDeriveError: boolean;
-    }>;
-  }> {
-    return (bundles || [])
-      .map(bundle => ({
-        id: Number(bundle.id),
-        caseOrderingMode: bundle.caseOrderingMode,
-        variables: this.normalizeVariablesForComparison(
-          (bundle.variables || []).filter(variable => variable.includeDeriveError === true)
-        )
-      }))
-      .sort((left, right) => left.id - right.id);
-  }
-
-  private normalizeCoderIdsForComparison(coderIds?: number[]): number[] {
-    return [...(coderIds || [])].sort((left, right) => left - right);
-  }
-
-  private normalizeCoderConfigsForComparison(
-    coderConfigs?: JobDefinitionCoderConfig[],
-    fallbackCoderIds?: number[]
-  ): JobDefinitionCoderConfig[] {
-    const configs = coderConfigs && coderConfigs.length > 0 ?
-      coderConfigs :
-      (fallbackCoderIds || []).map(coderId => ({
-        coderId,
-        capacityPercent: this.defaultCoderCapacityPercent
-      }));
-
-    return configs
-      .map(config => ({
-        coderId: Number(config.coderId),
-        capacityPercent: this.normalizeCoderCapacityPercent(config.capacityPercent)
-      }))
-      .sort((left, right) => left.coderId - right.coderId);
-  }
-
-  private valuesDiffer(left: unknown, right: unknown): boolean {
-    return JSON.stringify(left) !== JSON.stringify(right);
-  }
-
-  private normalizedOptionalNumber(value: unknown): number | undefined {
-    return this.sanitizeNumber(value);
-  }
-
-  private normalizedDoubleCodingNumber(value: unknown): number {
-    return this.sanitizeNumber(value) ?? 0;
-  }
-
-  private hasRefreshRelevantDefinitionChanges(
-    jobDefinition: Partial<JobDefinition>
-  ): boolean {
-    const existingDefinition = this.data.codingJob;
-    if (!existingDefinition) {
-      return false;
-    }
-
-    const existingVariables = existingDefinition.assignedVariables ??
-      existingDefinition.variables;
-    const existingBundles = existingDefinition.assignedVariableBundles ??
-      existingDefinition.variableBundles;
-    const existingMissingProfileId =
-      existingDefinition.missingsProfileId ??
-      existingDefinition.missings_profile_id;
-
-    return [
-      this.valuesDiffer(
-        this.normalizeVariablesForComparison(jobDefinition.assignedVariables),
-        this.normalizeVariablesForComparison(existingVariables)
-      ),
-      this.valuesDiffer(
-        this.normalizeBundlesForComparison(jobDefinition.assignedVariableBundles),
-        this.normalizeBundlesForComparison(existingBundles)
-      ),
-      this.valuesDiffer(
-        this.normalizeCoderIdsForComparison(jobDefinition.assignedCoders),
-        this.normalizeCoderIdsForComparison(existingDefinition.assignedCoders)
-      ),
-      this.valuesDiffer(
-        this.normalizeCoderConfigsForComparison(
-          jobDefinition.assignedCoderConfigs,
-          jobDefinition.assignedCoders
-        ),
-        this.normalizeCoderConfigsForComparison(
-          existingDefinition.assignedCoderConfigs,
-          existingDefinition.assignedCoders
-        )
-      ),
-      this.normalizedOptionalNumber(jobDefinition.missingsProfileId) !==
-        this.normalizedOptionalNumber(existingMissingProfileId),
-      this.normalizedOptionalNumber(jobDefinition.maxCodingCases) !==
-        this.normalizedOptionalNumber(existingDefinition.maxCodingCases),
-      this.normalizedDoubleCodingNumber(jobDefinition.doubleCodingAbsolute) !==
-        this.normalizedDoubleCodingNumber(existingDefinition.doubleCodingAbsolute),
-      this.normalizedDoubleCodingNumber(jobDefinition.doubleCodingPercentage) !==
-        this.normalizedDoubleCodingNumber(existingDefinition.doubleCodingPercentage),
-      (jobDefinition.caseOrderingMode || 'continuous') !==
-        (existingDefinition.caseOrderingMode || 'continuous')
-    ].some(Boolean);
-  }
-
-  private async previewAndApplyDefinitionUpdateRefresh(
-    workspaceId: number,
-    jobDefinitionId: number,
-    jobDefinition: Partial<JobDefinition>
-  ): Promise<void> {
-    try {
-      const preview = await firstValueFrom(
-        this.codingJobBackendService.previewJobDefinitionUpdateRefresh(
-          workspaceId,
-          jobDefinitionId,
-          jobDefinition
-        )
-      );
-      const dialogRef = this.matDialog.open(JobDefinitionRefreshDialogComponent, {
-        width: '640px',
-        maxWidth: '95vw',
-        data: {
-          definitionId: jobDefinitionId,
-          definitionLabel: getJobDefinitionDisplayLabel({
-            id: jobDefinitionId,
-            name: jobDefinition.name
-          }),
-          preview,
-          mode: 'update'
-        },
-        autoFocus: false
-      });
-      const confirmed = await firstValueFrom(dialogRef.afterClosed());
-
-      if (!confirmed) {
-        this.isSaving = false;
-        return;
-      }
-
-      const result = await firstValueFrom(
-        this.codingJobBackendService.applyJobDefinitionUpdateRefresh(
-          workspaceId,
-          jobDefinitionId,
-          jobDefinition
-        )
-      );
-
-      this.isSaving = false;
-      this.snackBar.open(
-        this.translateService.instant(
-          'coding-job-definition-dialog.snackbars.definition-update-refresh-applied',
-          { count: result.jobsCreated }
-        ),
-        this.translateService.instant('common.close'),
-        { duration: 4000 }
-      );
-      this.clearDefinitionRecoveryDraft();
-      this.dialogRef.close(result);
-    } catch (error) {
-      this.isSaving = false;
-      const message = this.getErrorMessage(error);
-      this.snackBar.open(
-        this.translateService.instant(
-          'coding-job-definition-dialog.snackbars.update-refresh-failed',
-          { error: message }
-        ),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-    }
-  }
-
-  private async submitDefinitionUpdate(): Promise<void> {
-    this.isSaving = true;
-
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.no-workspace-selected'), this.translateService.instant('common.close'), { duration: 3000 });
-      this.isSaving = false;
-      return;
-    }
-
-    const jobDefinition = this.buildDefinitionUpdatePayload();
-
-    if (
-      this.hasExistingDefinitionJobs &&
-      this.hasRefreshRelevantDefinitionChanges(jobDefinition)
-    ) {
-      await this.previewAndApplyDefinitionUpdateRefresh(
-        workspaceId,
-        this.data.jobDefinitionId!,
-        jobDefinition
-      );
-      return;
-    }
-
-    const directUpdatePayload = this.hasExistingDefinitionJobs ?
-      this.buildExistingJobsDirectUpdatePayload(jobDefinition) :
-      jobDefinition;
-
-    this.codingJobBackendService.updateJobDefinition(workspaceId, this.data.jobDefinitionId!, directUpdatePayload).subscribe({
-      next: updatedDefinition => {
-        this.isSaving = false;
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.definition-updated-success'), this.translateService.instant('common.close'), { duration: 3000 });
-        this.clearDefinitionRecoveryDraft();
-        this.dialogRef.close(updatedDefinition);
-      },
-      error: error => {
-        this.isSaving = false;
-        const message = this.getErrorMessage(error);
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.error-updating-definition', { error: message }), this.translateService.instant('common.close'), { duration: 5000 });
-      }
-    });
-  }
-
-  onSubmitForReview(): void {
-    if (this.isReadOnly) {
-      this.dialogRef.close();
-      return;
-    }
-
-    if (this.isSaving) {
-      return;
-    }
-
-    if (this.codingJobForm.invalid) {
-      this.codingJobForm.markAllAsTouched();
-      return;
-    }
-
-    // Validate that at least one coder is selected
-    if (this.selectedCoders.selected.length === 0) {
-      this.snackBar.open(
-        this.translateService.instant('coding-job-definition-dialog.validation.coder-required'),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    // Validate that at least one variable or variable bundle is selected
-    if (this.selectedVariables.selected.length === 0 && this.selectedVariableBundles.selected.length === 0) {
-      this.snackBar.open(
-        this.translateService.instant('coding-job-definition-dialog.validation.variable-or-bundle-required'),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    if (this.hasSelectedVariablesRequiringDeriveErrorSelection()) {
-      this.snackBar.open(
-        this.translateService.instant('coding-job-definition-dialog.validation.derive-error-required'),
-        this.translateService.instant('common.close'),
-        { duration: 5000 }
-      );
-      return;
-    }
-
-    this.isSaving = true;
-
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.no-workspace-selected'), this.translateService.instant('common.close'), { duration: 3000 });
-      this.isSaving = false;
-      return;
-    }
-
-    const selectedCoderIds = this.selectedCoders.selected.map(c => c.id);
-    const selectedCoderConfigs = this.getSelectedCoderConfigs();
-
-    const jobDefinition: JobDefinition = {
-      name: this.codingJobForm.value.name.trim(),
-      description: this.sanitizeDescription(this.codingJobForm.value.description),
-      status: 'pending_review', // Submit for review
-      assignedVariables: this.getSelectedDefinitionVariables(),
-      assignedVariableBundles: this.getSelectedDefinitionVariableBundles(),
-      assignedCoders: selectedCoderIds,
-      assignedCoderConfigs: selectedCoderConfigs,
-      durationSeconds: this.sanitizeNumber(this.codingJobForm.value.durationSeconds),
-      maxCodingCases: this.sanitizeNumber(this.codingJobForm.value.maxCodingCases),
-      doubleCodingAbsolute: this.sanitizeNumber(this.codingJobForm.value.doubleCodingAbsolute),
-      doubleCodingPercentage: this.sanitizeNumber(this.codingJobForm.value.doubleCodingPercentage),
-      caseOrderingMode: this.codingJobForm.value.caseOrderingMode,
-      distributionSeed: this.getDistributionSeed(),
-      missingsProfileId: this.sanitizeNumber(this.codingJobForm.value.missingsProfileId),
-      showScore: this.codingJobForm.value.showScore,
-      allowComments: this.codingJobForm.value.allowComments,
-      suppressGeneralInstructions: this.codingJobForm.value.suppressGeneralInstructions
-    };
-
-    this.codingJobBackendService.createJobDefinition(workspaceId, jobDefinition).subscribe({
-      next: createdDefinition => {
-        this.isSaving = false;
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.definition-submitted-review'), this.translateService.instant('common.close'), { duration: 3000 });
-        this.clearDefinitionRecoveryDraft();
-        this.dialogRef.close(createdDefinition);
-      },
-      error: error => {
-        this.isSaving = false;
-        const message = this.getErrorMessage(error);
-        this.snackBar.open(this.translateService.instant('coding-job-definition-dialog.snackbars.error-submitting-review', { error: message }), this.translateService.instant('common.close'), { duration: 5000 });
-      }
-    });
-  }
-
-  onCancel(): void {
-    if (this.isSaving) {
+  protected onCancel(): void {
+    if (this.isSaving()) {
       return;
     }
 
     this.clearDefinitionRecoveryDraft();
     this.dialogRef.close();
-  }
-
-  private sanitizeNumber(value: unknown): number | undefined {
-    if (value === null || value === undefined || value === '') {
-      return undefined;
-    }
-    const num = Number(value);
-    return Number.isNaN(num) ? undefined : num;
-  }
-
-  private sanitizeDescription(value: unknown): string | null {
-    if (typeof value !== 'string') {
-      return null;
-    }
-
-    const description = value.trim();
-    return description.length > 0 ? description : null;
-  }
-
-  private getErrorMessage(error: unknown): string {
-    const err = error as { error?: { message?: string } | string; message?: string };
-    if (err.error) {
-      if (typeof err.error === 'object') {
-        return err.error.message || JSON.stringify(err.error);
-      }
-      return err.error;
-    }
-    if (err.message) {
-      return err.message;
-    }
-    return 'Unknown error';
   }
 }

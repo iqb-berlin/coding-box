@@ -1,4 +1,8 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  ChangeDetectorRef, Component, OnInit, inject, ChangeDetectionStrategy, DestroyRef
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA,
   MatDialogActions,
@@ -14,35 +18,37 @@ import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
 import { UnitNoteService } from '../../../shared/services/unit/unit-note.service';
 import { AppService } from '../../../core/services/app.service';
 import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/create-unit-note.dto';
 
 @Component({
-  selector: 'app-note-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-note-dialog',
   template: `
     <div class="dialog-header">
       <h1 mat-dialog-title>{{ data.title || 'Unit Notizen' }}</h1>
       <div class="header-info">
-        <span class="note-count">{{ notes.length }} Notizen</span>
+        <span class="note-count">{{ 'ui-text.note-dialog.count' | translate: { length: (notes.length) } }}</span>
       </div>
     </div>
 
     <div mat-dialog-content>
       <div class="notes-section">
         <div class="section-header">
-          <h2>Notizen</h2>
+          <h2>{{ 'coding.trainings.compare.notes' | translate }}</h2>
         </div>
 
         <div class="notes-container">
           <div class="notes-list">
-            @for (note of notes; track note) {
+            @for (note of notes; track note.id) {
               <div class="note-item">
                 <div class="note-header">
                   <span class="note-date">{{ formatDate(note.updatedAt) }}</span>
                   <div class="note-actions">
-                    <button mat-icon-button (click)="deleteNote(note.id)" class="note-action-button" matTooltip="Notiz löschen">
+                    <button mat-icon-button (click)="deleteNote(note.id)" class="note-action-button" [matTooltip]="'accessibility.actions.delete-note' | translate" [attr.aria-label]="'accessibility.actions.delete-note' | translate">
                       <mat-icon>delete</mat-icon>
                     </button>
                   </div>
@@ -55,12 +61,12 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
           </div>
           <div class="add-note-form">
             <mat-form-field appearance="outline" class="note-input">
-              <mat-label>Neue Notiz</mat-label>
-              <textarea matInput [(ngModel)]="newNoteText" placeholder="Notiz eingeben" rows="3"></textarea>
+              <mat-label>{{ 'ui-text.note-dialog.new-note' | translate }}</mat-label>
+              <textarea matInput [(ngModel)]="newNoteText" [placeholder]="'ui-text.note-dialog.placeholder' | translate" rows="3"></textarea>
             </mat-form-field>
             <button mat-raised-button color="primary" (click)="addNote()" class="add-note-button">
               <mat-icon>add</mat-icon>
-              Hinzufügen
+              {{ 'ui-text.note-dialog.add' | translate }}
             </button>
           </div>
         </div>
@@ -68,7 +74,7 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     </div>
 
     <div mat-dialog-actions align="end">
-      <button mat-stroked-button (click)="closeDialog()">Schließen</button>
+      <button mat-stroked-button (click)="closeDialog()">{{ 'deferred-view.close' | translate }}</button>
     </div>
     `,
   styles: [`
@@ -234,7 +240,7 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
       min-width: 100px;
     }
   `],
-  imports: [
+  imports: [TranslateModule,
     MatDialogContent,
     MatDialogTitle,
     MatDialogActions,
@@ -250,8 +256,12 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
   standalone: true
 })
 export class NoteDialogComponent implements OnInit {
+  private readonly uiTranslate = injectUiTranslator();
+
+  private readonly destroyRef = inject(DestroyRef);
+
   dialogRef = inject<MatDialogRef<NoteDialogComponent>>(MatDialogRef);
-  data = inject<{
+  protected data = inject<{
     unitId: number;
     notes: UnitNoteDto[];
     title?: string;
@@ -260,9 +270,10 @@ export class NoteDialogComponent implements OnInit {
   private unitNoteService = inject(UnitNoteService);
   private appService = inject(AppService);
   private snackBar = inject(MatSnackBar);
+  private cdr = inject(ChangeDetectorRef);
 
   notes: UnitNoteDto[] = [];
-  newNoteText: string = '';
+  protected newNoteText: string = '';
 
   ngOnInit(): void {
     this.notes = [...this.data.notes];
@@ -273,7 +284,7 @@ export class NoteDialogComponent implements OnInit {
    * @param date The date to format
    * @returns A formatted date string
    */
-  formatDate(date: Date): string {
+  protected formatDate(date: Date): string {
     return new Date(date).toLocaleString('de-DE', {
       year: 'numeric',
       month: '2-digit',
@@ -286,11 +297,11 @@ export class NoteDialogComponent implements OnInit {
   /**
    * Add a new note to the unit
    */
-  addNote(): void {
+  protected addNote(): void {
     if (!this.newNoteText.trim()) {
       this.snackBar.open(
-        'Bitte geben Sie einen Notiz-Text ein',
-        'Fehler',
+        this.uiTranslate('ui-text.note-dialog.text-required'),
+        this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
         { duration: 3000 }
       );
       return;
@@ -304,21 +315,22 @@ export class NoteDialogComponent implements OnInit {
     this.unitNoteService.createUnitNote(
       this.appService.selectedWorkspaceId,
       createNoteDto
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: note => {
         this.notes.unshift(note); // Add to the beginning of the array
         this.newNoteText = ''; // Clear the input field
+        this.cdr.markForCheck();
 
         this.snackBar.open(
-          'Notiz erfolgreich hinzugefügt',
+          this.uiTranslate('ui-text.note-dialog.add-success'),
           'Erfolg',
           { duration: 3000 }
         );
       },
       error: () => {
         this.snackBar.open(
-          'Fehler beim Hinzufügen der Notiz',
-          'Fehler',
+          this.uiTranslate('ui-text.note-dialog.add-failed'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
@@ -329,32 +341,33 @@ export class NoteDialogComponent implements OnInit {
    * Delete a note from the unit
    * @param noteId The ID of the note to delete
    */
-  deleteNote(noteId: number): void {
+  protected deleteNote(noteId: number): void {
     this.unitNoteService.deleteUnitNote(
       this.appService.selectedWorkspaceId,
       noteId
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: success => {
         if (success) {
           this.notes = this.notes.filter(note => note.id !== noteId);
+          this.cdr.markForCheck();
 
           this.snackBar.open(
-            'Notiz erfolgreich gelöscht',
+            this.uiTranslate('ui-text.note-dialog.delete-success'),
             'Erfolg',
             { duration: 3000 }
           );
         } else {
           this.snackBar.open(
-            'Fehler beim Löschen der Notiz',
-            'Fehler',
+            this.uiTranslate('ui-text.note-dialog.delete-failed'),
+            this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
             { duration: 3000 }
           );
         }
       },
       error: () => {
         this.snackBar.open(
-          'Fehler beim Löschen der Notiz',
-          'Fehler',
+          this.uiTranslate('ui-text.note-dialog.delete-failed'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
@@ -364,7 +377,7 @@ export class NoteDialogComponent implements OnInit {
   /**
    * Closes the dialog and returns the updated notes
    */
-  closeDialog(): void {
+  protected closeDialog(): void {
     this.dialogRef.close(this.notes);
   }
 }

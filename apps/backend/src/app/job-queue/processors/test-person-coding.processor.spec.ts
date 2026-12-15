@@ -1,4 +1,4 @@
-import { Job } from 'bull';
+import { Job } from 'bullmq';
 import { AutocoderRunService } from '../autocoder-run.service';
 import { TestPersonCodingJobData } from '../job-queue.service';
 import { TestPersonCodingProcessor } from './test-person-coding.processor';
@@ -12,7 +12,7 @@ describe('TestPersonCodingProcessor', () => {
     );
     const job = { id: 'job-1' } as Job<TestPersonCodingJobData>;
 
-    await expect(processor.process(job)).resolves.toBe(statistics);
+    await expect(processor.processWorkspaceJob(job)).resolves.toBe(statistics);
     expect(runService.run).toHaveBeenCalledWith(job);
   });
 });

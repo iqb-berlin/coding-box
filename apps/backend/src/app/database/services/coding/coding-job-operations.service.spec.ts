@@ -88,21 +88,16 @@ describe('CodingJobOperationsService', () => {
       messageParams: { count: 1 }
     });
 
-    const result = await service.bulkApplyCodingResults(5);
+    const result = await service.bulkApplyCodingResults(5, 7);
 
     expect(codingJobRepository.find).toHaveBeenCalledWith({
       where: { workspace_id: 5 },
-      select: [
-        'id',
-        'name',
-        'status',
-        'training_id',
-        'freshness_status',
-        'job_type'
-      ]
+      select: {
+        id: true, name: true, status: true, training_id: true, freshness_status: true, job_type: true
+      }
     });
     expect(codingResultsService.applyCodingResults).toHaveBeenCalledTimes(1);
-    expect(codingResultsService.applyCodingResults).toHaveBeenCalledWith(5, 3, {});
+    expect(codingResultsService.applyCodingResults).toHaveBeenCalledWith(5, 3, { actorUserId: 7 });
     expect(codingJobService.hasCodingIssues).not.toHaveBeenCalled();
     expect(result.jobsProcessed).toBe(0);
     expect(result.totalUpdatedResponses).toBe(0);

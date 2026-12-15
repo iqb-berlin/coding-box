@@ -6,17 +6,13 @@ import {
   MAT_DIALOG_DATA
 } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { of } from 'rxjs';
 import {
-  Component,
-  Input,
-  Output,
-  EventEmitter,
-  CUSTOM_ELEMENTS_SCHEMA
+  Component, CUSTOM_ELEMENTS_SCHEMA, input, output
 } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { ValidationTaskDto } from '../../../models/validation-task.dto';
 import { ValidationDialogComponent } from './validation-dialog.component';
 import { AppService } from '../../../core/services/app.service';
@@ -42,10 +38,10 @@ import { ValidationResultBannerComponent } from './shared';
   standalone: true
 })
 class MockBannerComponent {
-  @Input() status: unknown;
-  @Input() headline: unknown;
-  @Input() subline: unknown;
-  @Input() recommendation: unknown;
+  readonly status = input<unknown>();
+  readonly headline = input<unknown>();
+  readonly subline = input<unknown>();
+  readonly recommendation = input<unknown>();
 }
 
 @Component({
@@ -54,8 +50,8 @@ class MockBannerComponent {
   standalone: true
 })
 class MockTestTakersPanel {
-  @Input() disabled: unknown;
-  @Output() validate = new EventEmitter<void>();
+  readonly disabled = input<unknown>();
+  readonly validate = output<void>();
 }
 
 @Component({
@@ -64,8 +60,8 @@ class MockTestTakersPanel {
   standalone: true
 })
 class MockVariablesPanel {
-  @Input() disabled: unknown;
-  @Output() validate = new EventEmitter<void>();
+  readonly disabled = input<unknown>();
+  readonly validate = output<void>();
 }
 
 @Component({
@@ -74,8 +70,8 @@ class MockVariablesPanel {
   standalone: true
 })
 class MockVariableTypesPanel {
-  @Input() disabled: unknown;
-  @Output() validate = new EventEmitter<void>();
+  readonly disabled = input<unknown>();
+  readonly validate = output<void>();
 }
 
 @Component({
@@ -84,8 +80,8 @@ class MockVariableTypesPanel {
   standalone: true
 })
 class MockResponseStatusPanel {
-  @Input() disabled: unknown;
-  @Output() validate = new EventEmitter<void>();
+  readonly disabled = input<unknown>();
+  readonly validate = output<void>();
 }
 
 @Component({
@@ -94,8 +90,8 @@ class MockResponseStatusPanel {
   standalone: true
 })
 class MockGroupResponsesPanel {
-  @Input() disabled: unknown;
-  @Output() validate = new EventEmitter<void>();
+  readonly disabled = input<unknown>();
+  readonly validate = output<void>();
 }
 
 @Component({
@@ -104,8 +100,8 @@ class MockGroupResponsesPanel {
   standalone: true
 })
 class MockDuplicateResponsesPanel {
-  @Input() disabled: unknown;
-  @Output() validate = new EventEmitter<void>();
+  readonly disabled = input<unknown>();
+  readonly validate = output<void>();
 }
 
 describe('ValidationDialogComponent', () => {
@@ -159,7 +155,7 @@ describe('ValidationDialogComponent', () => {
     stateServiceMock.hasCompleteValidationResults.mockReturnValue(false);
 
     await TestBed.configureTestingModule({
-      imports: [NoopAnimationsModule, ValidationDialogComponent],
+      imports: [GermanTranslationsTestingModule, ValidationDialogComponent],
       schemas: [CUSTOM_ELEMENTS_SCHEMA],
       providers: [
         provideHttpClient(),
@@ -205,10 +201,6 @@ describe('ValidationDialogComponent', () => {
     fixture = TestBed.createComponent(ValidationDialogComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
   });
 
   it('should close dialog when close is called', () => {

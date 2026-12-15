@@ -1,98 +1,73 @@
 import {
-  MatTableDataSource
-} from '@angular/material/table';
-import {
-  ViewChild, Component, OnInit, inject
+  Component, DestroyRef, OnInit, inject, signal, ChangeDetectionStrategy
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { MatSort } from '@angular/material/sort';
-import { UntypedFormGroup } from '@angular/forms';
 import { TranslateService } from '@ngx-translate/core';
-import { SelectionModel } from '@angular/cdk/collections';
 import { UsersSelectionComponent } from '../users-selection/users-selection.component';
 import { UserFullDto } from '../../../../../../../api-dto/user/user-full-dto';
-import { WorkspaceInListDto } from '../../../../../../../api-dto/workspaces/workspace-in-list-dto';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
-import { WorkspaceBackendService } from '../../../workspace/services/workspace-backend.service';
 import { AppService } from '../../../core/services/app.service';
 import { CreateUserDto } from '../../../../../../../api-dto/user/create-user-dto';
+import { CreateUserForm, EditUserForm } from '../../models/user-form.model';
 import { UsersMenuComponent } from '../users-menu/users-menu.component';
+import {
+  hasCurrentAuthDataAfterMutation,
+  runMutationAndRefreshAuthData
+} from '../../../core/utils/auth-data-refresh';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-users',
   templateUrl: './users.component.html',
   styleUrls: ['./users.component.scss'],
   imports: [UsersSelectionComponent, UsersMenuComponent]
 })
 export class UsersComponent implements OnInit {
+  private destroyRef = inject(DestroyRef);
   private userBackendService = inject(UserBackendService);
-  private workspaceBackendService = inject(WorkspaceBackendService);
   private appService = inject(AppService);
   private snackBar = inject(MatSnackBar);
   private translateService = inject(TranslateService);
 
-  selectedUsers: number[] = [];
-  selectedRows: UserFullDto[] = [];
-  userObjectsDatasource = new MatTableDataSource<UserFullDto>();
-  tableSelectionRow = new SelectionModel<UserFullDto>(false, []);
-  tableSelectionCheckboxes = new SelectionModel<UserFullDto>(true, []);
-  userWorkspaces: WorkspaceInListDto[] = [];
+  readonly selectedUsers = signal<number[]>([]);
+  protected readonly selectedRows = signal<UserFullDto[]>([]);
+  protected readonly usersRefreshVersion = signal(0);
 
-  @ViewChild(MatSort) sort = new MatSort();
-
-  authData = AppService.defaultAuthData;
+  readonly authData = signal(AppService.defaultAuthData);
   ngOnInit(): void {
-    this.appService.authData$.subscribe(
+    this.appService.authData$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
       authData => {
-        this.authData = authData;
+        this.authData.set(authData);
       }
     );
-    setTimeout(() => {
-      this.createWorkspaceList();
-      this.updateUserList();
-    });
-  }
-
-  private setObjectsDatasource(users: UserFullDto[]): void {
-    this.userObjectsDatasource = new MatTableDataSource(users);
-    this.userObjectsDatasource
-      .filterPredicate = (userList: UserFullDto, filter) => [
-        'name', 'firstName', 'lastName'
-      ].some(column => (userList[column as keyof UserFullDto] as string || '')
-        .toLowerCase()
-        .includes(filter));
-    this.userObjectsDatasource.sort = this.sort;
   }
 
   updateUserList(): void {
-    this.appService.dataLoading = true;
-    this.userBackendService.getUsersFull().subscribe(
-      (users: UserFullDto[]) => {
-        if (users.length > 0) {
-          this.setObjectsDatasource(users);
-          this.tableSelectionCheckboxes.clear();
-          this.tableSelectionRow.clear();
-          this.appService.dataLoading = false;
-        } else {
-          this.tableSelectionCheckboxes.clear();
-          this.tableSelectionRow.clear();
-          this.appService.dataLoading = false;
-        }
-      }
-    );
+    this.usersRefreshVersion.update(version => version + 1);
+    this.appService.dataLoading = false;
   }
 
-  addUser(userData: UntypedFormGroup): void {
+  protected addUser(userData: CreateUserForm): void {
     this.appService.dataLoading = true;
+    let refreshingUsers = false;
+    const {
+      name: username, isAdmin, firstName, lastName, email
+    } = userData.getRawValue();
     const user: CreateUserDto = {
-      username: userData.get('name')?.value,
-      isAdmin: userData.get('isAdmin')?.value,
-      firstName: userData.get('firstName')?.value,
-      lastName: userData.get('lastName')?.value,
-      email: userData.get('email')?.value
+      username,
+      isAdmin,
+      firstName,
+      lastName,
+      email
     };
-    this.userBackendService.addUser(user).subscribe(
+    this.userBackendService.addUser(user).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => { if (!refreshingUsers) this.appService.dataLoading = false; })
+    ).subscribe(
       respOk => {
+        refreshingUsers = true;
         this.updateUserList();
         if (respOk) {
           this.snackBar.open(
@@ -103,27 +78,31 @@ export class UsersComponent implements OnInit {
         } else {
           this.snackBar.open(
             this.translateService.instant('admin.user-not-created'),
-            this.translateService.instant('error'),
+            this.translateService.instant('error.error_title'),
             { duration: 3000 });
         }
       }
     );
   }
 
-  userSelectionChanged(userData: UserFullDto[]): void {
-    this.selectedUsers = userData.map(user => user.id);
-    this.selectedRows = userData;
+  protected userSelectionChanged(userData: UserFullDto[]): void {
+    this.selectedUsers.set(userData.map(user => user.id));
+    this.selectedRows.set(userData);
   }
 
-  editUser(value: { selection: UserFullDto[], user: UntypedFormGroup }): void {
+  editUser(value: { selection: UserFullDto[], user: EditUserForm }): void {
     this.appService.dataLoading = true;
+    let refreshingUsers = false;
     const changedData: UserFullDto = {
       id: value.selection[0].id,
-      username: value.user.get('username')?.value,
-      isAdmin: value.user.get('isAdmin')?.value
+      ...value.user.getRawValue()
     };
-    this.userBackendService.changeUserData(this.authData.userId, changedData).subscribe(
+    this.userBackendService.changeUserData(this.authData().userId, changedData).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => { if (!refreshingUsers) this.appService.dataLoading = false; })
+    ).subscribe(
       respOk => {
+        refreshingUsers = true;
         this.updateUserList();
         if (respOk) {
           this.snackBar.open(
@@ -134,29 +113,34 @@ export class UsersComponent implements OnInit {
         } else {
           this.snackBar.open(
             this.translateService.instant('admin.user-not-edited'),
-            this.translateService.instant('error'),
+            this.translateService.instant('error.error_title'),
             { duration: 3000 });
         }
       }
     );
   }
 
-  deleteUsers(users: UserFullDto[]): void {
+  protected deleteUsers(users: UserFullDto[]): void {
     this.appService.dataLoading = true;
+    let refreshingUsers = false;
     const usersToDelete: number[] = [];
     users.forEach((r: UserFullDto) => usersToDelete.push(r.id));
-    this.userBackendService.deleteUsers(usersToDelete).subscribe(
+    this.userBackendService.deleteUsers(usersToDelete).pipe(
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => { if (!refreshingUsers) this.appService.dataLoading = false; })
+    ).subscribe(
       respOk => {
         if (respOk) {
           this.snackBar.open(
             this.translateService.instant('admin.users-deleted'),
             '',
             { duration: 1000 });
+          refreshingUsers = true;
           this.updateUserList();
         } else {
           this.snackBar.open(
             this.translateService.instant('admin.users-not-deleted'),
-            this.translateService.instant('error'),
+            this.translateService.instant('error.error_title'),
             { duration: 3000 });
           this.appService.dataLoading = false;
         }
@@ -165,27 +149,30 @@ export class UsersComponent implements OnInit {
   }
 
   setUserWorkspaceAccessRight(workspaces: number[]): void {
-    this.userBackendService.setUserWorkspaceAccessRight(this.selectedUsers[0], workspaces).subscribe(
-      respOk => {
-        if (respOk) {
-          this.snackBar.open(
-            this.translateService.instant('admin.workspace-access-right-set'),
-            '',
-            { duration: 1000 });
-        } else {
-          this.snackBar.open(
-            this.translateService.instant('admin.workspace-access-right-not-set'),
-            this.translateService.instant('error'),
-            { duration: 3000 });
+    runMutationAndRefreshAuthData(
+      this.appService,
+      this.userBackendService.setUserWorkspaceAccessRight(this.selectedUsers()[0], workspaces)
+    ).pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe(
+        result => {
+          if (hasCurrentAuthDataAfterMutation(result)) {
+            this.snackBar.open(
+              this.translateService.instant('admin.workspace-access-right-set'),
+              '',
+              { duration: 1000 });
+          } else if (result.mutationSucceeded && result.authDataRefreshOutcome === 'failed') {
+            this.snackBar.open(
+              this.translateService.instant('admin.change-saved-auth-data-refresh-failed'),
+              this.translateService.instant('error.error_title'),
+              { duration: 5000 });
+          } else if (!result.mutationSucceeded) {
+            this.snackBar.open(
+              this.translateService.instant('admin.workspace-access-right-not-set'),
+              this.translateService.instant('error.error_title'),
+              { duration: 3000 });
+          }
+          this.appService.dataLoading = false;
         }
-        this.appService.dataLoading = false;
-      }
-    );
-  }
-
-  createWorkspaceList(): void {
-    this.workspaceBackendService.getAllWorkspacesList().subscribe(workspaces => {
-      if (workspaces.data.length > 0) { this.userWorkspaces = workspaces.data; }
-    });
+      );
   }
 }

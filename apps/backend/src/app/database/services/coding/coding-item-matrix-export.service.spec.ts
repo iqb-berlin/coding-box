@@ -1,5 +1,6 @@
+import { Logger } from '@nestjs/common';
 import * as ExcelJS from 'exceljs';
-import * as fs from 'fs';
+import fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PassThrough, Writable } from 'stream';
@@ -8,10 +9,11 @@ import {
   ItemMatrixExportConfiguration
 } from './coding-item-matrix-export.service';
 import { ItemDatasetMetadataService } from './item-dataset-metadata.service';
-import type {
-  ItemDatasetResponseValue
+import {
+  ItemDatasetCellResolver, type ItemDatasetBookletDesign, type ItemDatasetMissingValue, type ItemDatasetResponseValue
 } from './item-dataset-cell-resolver';
 import { ItemMatrixExportIncompleteError } from './item-matrix-export-incomplete.error';
+import type { IqbStandardMissingId } from './missings-profiles.service';
 
 const collectStream = (stream: NodeJS.ReadableStream): Promise<string> => new Promise((resolve, reject) => {
   let output = '';
@@ -22,7 +24,7 @@ const collectStream = (stream: NodeJS.ReadableStream): Promise<string> => new Pr
   stream.on('error', reject);
 });
 
-const missingEntries = [
+const missingEntries: Array<ItemDatasetMissingValue & { id: IqbStandardMissingId }> = [
   {
     id: 'mir',
     label: 'invalid',
@@ -110,8 +112,18 @@ const createService = (
     })
   };
   const metadataService = new ItemDatasetMetadataService(
-    (overrides.unitRepository || {}) as never,
-    (overrides.fileUploadRepository || {}) as never,
+    (overrides.unitRepository || {
+      createQueryBuilder: jest.fn().mockReturnValue({
+        innerJoin: jest.fn().mockReturnThis(),
+        select: jest.fn().mockReturnThis(),
+        addSelect: jest.fn().mockReturnThis(),
+        where: jest.fn().mockReturnThis(),
+        andWhere: jest.fn().mockReturnThis(),
+        distinct: jest.fn().mockReturnThis(),
+        getRawMany: jest.fn().mockResolvedValue([])
+      })
+    }) as never,
+    (overrides.fileUploadRepository || { find: jest.fn().mockResolvedValue([]) }) as never,
     workspaceFilesService as never,
     workspaceExclusionService as never,
     (overrides.metadataResolver || {}) as never
@@ -189,6 +201,63 @@ const otherDerivedSourceTypes = [
 ] as const;
 
 describe('CodingItemMatrixExportService', () => {
+  it.each(['derived-result-missing', 'derived-source-unresolved'] as const)(
+    'streams every %s cell with exact matrix coordinates and keys', async reason => {
+      const service = createService();
+      const matrixColumn = column('1');
+      const rows = Array.from({ length: 25 }, (_, index) => ({
+        bookletId: index + 10,
+        bookletName: 'BOOKLET-1',
+        personLogin: `login-${index}`,
+        personCode: `code-${index}`,
+        personGroup: 'group'
+      }));
+      const internals = service as never as {
+        buildMatrixContext: jest.Mock;
+        getResponseValuesForRows: jest.Mock;
+        resolveRowCells: jest.Mock;
+      };
+      internals.buildMatrixContext = jest.fn().mockResolvedValue({
+        rows,
+        columns: [matrixColumn],
+        bookletDesigns: new Map([['BOOKLET-1', { units: new Map() }]]),
+        profile,
+        derivedSources: new Map()
+      });
+      internals.getResponseValuesForRows = jest.fn().mockResolvedValue(new Map());
+      internals.resolveRowCells = jest.fn().mockResolvedValue([{
+        code: null, score: null, unresolved: true, state: 'error', failureReason: reason
+      }]);
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'matrix-cells-'));
+      try {
+        for (const format of ['csv', 'excel'] as const) {
+          const onDiagnostic = jest.fn().mockResolvedValue(undefined);
+          const options = { ...configuration, onDiagnostic };
+          const result = format === 'csv' ?
+            await service.writeItemMatrixCsvToFile(path.join(directory, 'matrix.csv'), 7, 'score', 'v2', options) :
+            await service.writeItemMatrixExcelToFile(path.join(directory, 'matrix.xlsx'), 7, 'score', 'v2', options);
+          expect(result.total).toBe(25);
+          expect(onDiagnostic).toHaveBeenCalledTimes(25);
+          expect(onDiagnostic.mock.calls[24][0]).toEqual({
+            rowNumber: 26,
+            columnNumber: 5,
+            personLogin: 'login-24',
+            personCode: 'code-24',
+            personGroup: 'group',
+            bookletId: 34,
+            bookletName: 'BOOKLET-1',
+            columnName: 'UNIT1_1',
+            unitId: 'UNIT1',
+            variableId: 'VAR1',
+            reasonCode: reason
+          });
+          expect(result.groups[0].sampleRowNumbers).toHaveLength(20);
+        }
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
   it('handles output stream errors when Excel preparation fails', async () => {
     const outputStream = new PassThrough();
     const createWriteStream = jest
@@ -324,7 +393,7 @@ describe('CodingItemMatrixExportService', () => {
       configuration
     );
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(excel);
+    await workbook.xlsx.load(excel as unknown as Parameters<typeof workbook.xlsx.load>[0]);
     const excelRow = workbook.getWorksheet('Itemdatensatz')!.getRow(2);
 
     expect(codeCsv).toContain(
@@ -500,11 +569,11 @@ describe('CodingItemMatrixExportService', () => {
           derived: unknown,
           config: ItemMatrixExportConfiguration
         ) => Promise<
-        Array<{
-          code: number | null;
-          score: number | null;
-          unresolved: boolean;
-        }>
+          Array<{
+            code: number | null;
+            score: number | null;
+            unresolved: boolean;
+          }>
         >;
       }
     ).resolveRowCells(
@@ -539,6 +608,87 @@ describe('CodingItemMatrixExportService', () => {
       null
     ]);
     expect(cells[5].unresolved).toBe(true);
+  });
+
+  it('exports the DLB004 regression with unchanged item columns in CSV and Excel', async () => {
+    const columns = [column('10', 'DLB004', '10'), column('12', 'DLB004', '01'), column('16', 'DLB004', '11')];
+    const unitQuery = {
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      distinct: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([])
+    };
+    const fileRepository = {
+      find: jest.fn().mockImplementation(async ({ where }: { where: { file_type: string } }) => {
+        if (where.file_type === 'Booklet') {
+          return [{ file_id: 'BOOKLET', data: '<Booklet><Testlet id="T1"><Unit id="DLB004" /></Testlet></Booklet>' }];
+        }
+        if (where.file_type === 'Unit') {
+          return [{
+            file_id: 'DLB004', data: '<Unit><Metadata><Id>DLB004</Id></Metadata><DefinitionRef>DLB004.VOUD</DefinitionRef></Unit>'
+          }];
+        }
+        return [{
+          file_id: 'DLB004.VOUD',
+          data: JSON.stringify({
+            pages: [
+              { sections: [{ elements: [{ id: '01' }] }] },
+              { sections: [{ elements: [{ id: '10' }] }] },
+              { sections: [{ elements: [{ id: '11' }] }] }
+            ]
+          })
+        }];
+      })
+    };
+    const service = createService({
+      unitRepository: { createQueryBuilder: jest.fn().mockReturnValue(unitQuery) },
+      fileUploadRepository: fileRepository,
+      missingsProfilesService: { getResolvedMissingsProfileForExport: jest.fn().mockResolvedValue(profile) },
+      metadataResolver: {
+        buildItemMapping: jest.fn().mockResolvedValue({
+          items: columns.map(item => ({ ...item, variable: { isDerived: false } })),
+          issues: [],
+          fallbacks: [],
+          byLogicalKey: new Map()
+        })
+      }
+    });
+    const internals = service as never as { getRows: jest.Mock; getResponseValuesForRows: jest.Mock };
+    internals.getRows = jest.fn().mockResolvedValue([{
+      bookletId: 1, bookletName: 'BOOKLET', personLogin: 'person', personCode: 'code', personGroup: 'group'
+    }]);
+    internals.getResponseValuesForRows = jest.fn().mockResolvedValue(new Map([[1, new Map([
+      [columns[0].key, { code: null, score: null, status: 1 }],
+      [columns[1].key, { code: 1, score: 1, status: 5 }],
+      [columns[2].key, { code: null, score: null, status: 1 }]
+    ])]]));
+    const csv = await collectStream(service.exportItemMatrixAsCsvStream(7, 'code', 'v1', configuration));
+    expect(csv.split(/\r?\n/)).toEqual([
+      'person_login;person_code;person_group;booklet_name;DLB004_10;DLB004_12;DLB004_16',
+      'person;code;group;BOOKLET;-84;1;-84'
+    ]);
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await service.exportItemMatrixAsExcel(7, 'code', 'v1', configuration) as never);
+    expect(workbook.worksheets[0].getRow(1).values).toEqual([
+      undefined, 'person_login', 'person_code', 'person_group', 'booklet_name', 'DLB004_10', 'DLB004_12', 'DLB004_16'
+    ]);
+    expect(workbook.worksheets[0].getRow(2).values).toEqual([
+      undefined, 'person', 'code', 'group', 'BOOKLET', -84, 1, -84
+    ]);
+
+    // Export selection must not hide later activity from MNR classification.
+    internals.getResponseValuesForRows.mockResolvedValue(new Map([[1, new Map([
+      [columns[0].key, { code: null, score: null, status: 1 }],
+      [columns[1].key, { code: 1, score: 1, status: 5 }],
+      [columns[2].key, { code: 1, score: 1, status: 5 }]
+    ])]]));
+    const selected = await collectStream(service.exportItemMatrixAsCsvStream(7, 'code', 'v1', {
+      ...configuration, items: [{ unitId: 'DLB004', itemId: '10' }]
+    }));
+    expect(selected.split(/\r?\n/)[1]).toBe('person;code;group;BOOKLET;-83');
   });
 
   it('resolves mnr per unit and optionally recodes trailing omissions', async () => {
@@ -1068,7 +1218,7 @@ describe('CodingItemMatrixExportService', () => {
   );
 
   it.each(partialInvalidSourceTypes)(
-    'does not turn not-reached sources in %s responses into MIR',
+    'exports partial %s responses with not-reached sources as MIR',
     async sourceType => {
       const cell = await resolvePartialDerivedTarget(sourceType, [
         { code: 1, score: 1, status: 5 },
@@ -1077,17 +1227,16 @@ describe('CodingItemMatrixExportService', () => {
       ]);
 
       expect(cell).toMatchObject({
-        state: 'error',
-        code: null,
-        score: null,
-        unresolved: true,
-        failureReason: 'derived-result-missing'
+        state: 'mir',
+        code: -81,
+        score: 0,
+        unresolved: false
       });
     }
   );
 
   it.each(partialInvalidSourceTypes)(
-    'does not turn trailing omissions recoded to MNR in partial %s responses into MIR',
+    'exports trailing omissions recoded to MNR in partial %s responses as MIR',
     async sourceType => {
       const cell = await resolvePartialDerivedTarget(
         sourceType,
@@ -1103,11 +1252,80 @@ describe('CodingItemMatrixExportService', () => {
       );
 
       expect(cell).toMatchObject({
-        state: 'error',
-        code: null,
-        score: null,
-        unresolved: true,
-        failureReason: 'derived-result-missing'
+        state: 'mir',
+        code: -81,
+        score: 0,
+        unresolved: false
+      });
+    }
+  );
+
+  it.each(partialInvalidSourceTypes)(
+    'exports partial %s responses with an invalid source as MIR',
+    async sourceType => {
+      const cell = await resolvePartialDerivedTarget(sourceType, [
+        { code: 1, score: 1, status: 5 },
+        { code: null, score: null, status: 7 }
+      ]);
+
+      expect(cell).toMatchObject({
+        state: 'mir',
+        code: -81,
+        score: 0,
+        unresolved: false
+      });
+    }
+  );
+
+  it.each(partialInvalidSourceTypes)(
+    'exports partial %s responses without a stored target as MIR',
+    async sourceType => {
+      const service = createService();
+      const derived = column('01', 'TEST_CMC', '01', true, sourceType);
+      const sourceKeys = [
+        'TEST_CMC\u001F01a',
+        'TEST_CMC\u001F01b'
+      ];
+      const values = new Map<string, ItemDatasetResponseValue>([
+        [sourceKeys[0], { code: 1, score: 1, status: 5 }],
+        [sourceKeys[1], { code: null, score: null, status: 2 }]
+      ]);
+
+      const cells = await (
+        service as never as {
+          resolveRowCells: (
+            columnsValue: unknown[],
+            designValue: unknown,
+            responseValues: unknown,
+            profileValue: unknown,
+            derivedValue: unknown,
+            configValue: ItemMatrixExportConfiguration
+          ) => Promise<Array<{
+            state: string;
+            code: number | null;
+            score: number | null;
+            unresolved: boolean;
+          }>>;
+        }
+      ).resolveRowCells(
+        [derived],
+        {
+          units: new Map([[
+            'TEST_CMC',
+            { unitId: 'TEST_CMC', order: 0, testletKey: '0:CMC' }
+          ]])
+        },
+        values,
+        profile,
+        new Map([[derived.key, sourceKeys]]),
+        configuration
+      );
+
+      expect(cells[0]).toMatchObject({
+        state: 'mir',
+        code: -81,
+        score: 0,
+        unresolved: false
       });
     }
   );
@@ -1330,7 +1548,9 @@ describe('CodingItemMatrixExportService', () => {
           responseValues: unknown,
           profileValue: unknown,
           derivedValue: unknown,
-          configValue: ItemMatrixExportConfiguration
+          configValue: ItemMatrixExportConfiguration,
+          cancellation?: () => Promise<void>,
+          variablePositions?: ReadonlyMap<string, number>
         ) => Promise<Array<{ code: number | null }>>;
       }
     ).resolveRowCells(
@@ -1339,7 +1559,9 @@ describe('CodingItemMatrixExportService', () => {
       values,
       profile,
       derivedSources,
-      configuration
+      configuration,
+      undefined,
+      new Map([[source.key, 1], [derived.key, 2], [laterActivity.key, 3]])
     );
 
     expect(cells.map(cellValue => cellValue.code)).toEqual([-83, 1, -83]);
@@ -1444,12 +1666,12 @@ describe('CodingItemMatrixExportService', () => {
           derivedValue: unknown,
           configValue: ItemMatrixExportConfiguration
         ) => Promise<
-        Array<{
-          state: string;
-          code: number | null;
-          score: number | null;
-          unresolved: boolean;
-        }>
+          Array<{
+            state: string;
+            code: number | null;
+            score: number | null;
+            unresolved: boolean;
+          }>
         >;
       }
     ).resolveRowCells(
@@ -1516,12 +1738,12 @@ describe('CodingItemMatrixExportService', () => {
           derivedValue: unknown,
           configValue: ItemMatrixExportConfiguration
         ) => Promise<
-        Array<{
-          state: string;
-          code: number | null;
-          score: number | null;
-          unresolved: boolean;
-        }>
+          Array<{
+            state: string;
+            code: number | null;
+            score: number | null;
+            unresolved: boolean;
+          }>
         >;
       }
     ).resolveRowCells(
@@ -1679,8 +1901,9 @@ describe('CodingItemMatrixExportService', () => {
     expect(withoutLaterActivity.map(cellValue => cellValue.code)).toEqual([
       -84, -84
     ]);
+    // With no layout metadata, the omission follows NR in natural variable order.
     expect(withSameItemOmission.map(cellValue => cellValue.code)).toEqual([
-      -84, -84
+      -83, -84
     ]);
   });
 
@@ -1935,14 +2158,19 @@ describe('CodingItemMatrixExportService', () => {
     const options = await service.getItemDatasetOptions(7);
 
     expect(options.mappingIssues).toEqual([]);
-    expect(options.mappingWarnings).toEqual([
+    expect(options.mappingWarnings).toEqual(expect.arrayContaining([
       expect.objectContaining({
         code: 'vomd-fallback-used',
         unitId: 'UNIT1',
         itemId: 'ITEM1',
         sourceFile: 'UNIT1.vomd'
       })
-    ]);
+    ]));
+    expect(options.mappingWarnings).toContainEqual(expect.objectContaining({
+      code: 'variable-order-fallback',
+      unitId: 'UNIT1',
+      variableId: 'VAR1'
+    }));
     expect(options.items).toHaveLength(1);
   });
 
@@ -2370,6 +2598,7 @@ describe('CodingItemMatrixExportService', () => {
           workspaceId: number,
           rows: Array<{ bookletId: number }>,
           version: 'v1' | 'v2' | 'v3',
+          designs: ReadonlyMap<string, ItemDatasetBookletDesign>,
           cancellationCheck: () => Promise<void>
         ) => Promise<unknown>;
       }
@@ -2377,6 +2606,7 @@ describe('CodingItemMatrixExportService', () => {
       7,
       [{ bookletId: 10 }],
       'v2',
+      new Map(),
       checkCancellation
     );
 
@@ -2430,10 +2660,11 @@ describe('CodingItemMatrixExportService', () => {
           getResponseValuesForRows: (
             workspaceId: number,
             rows: Array<{ bookletId: number }>,
-            selectedVersion: 'v1' | 'v2' | 'v3'
+            selectedVersion: 'v1' | 'v2' | 'v3',
+            designs: ReadonlyMap<string, ItemDatasetBookletDesign>
           ) => Promise<Map<number, Map<string, { status: number | null }>>>;
         }
-      ).getResponseValuesForRows(7, [{ bookletId: 10 }], version);
+      ).getResponseValuesForRows(7, [{ bookletId: 10 }], version, new Map());
 
       expect(values.get(10)?.get('UNIT1\u001FVAR1')?.status).toBe(
         expectedStatus
@@ -2445,31 +2676,55 @@ describe('CodingItemMatrixExportService', () => {
     }
   );
 
-  it('matches imported responses by unit alias before the internal unit name', async () => {
+  it('resolves legacy response aliases per booklet instance and gives canonical rows priority', async () => {
+    const legacyResponse = {
+      id: 1,
+      bookletId: 10,
+      unitId: 101,
+      bookletName: 'BOOKLET-1',
+      unitName: 'LEGACY-REPLAY',
+      unitAlias: 'UNIT-REPLAY-ALIAS',
+      variableId: 'answer_1',
+      statusV2: 5,
+      codeV2: 2,
+      scoreV2: 3
+    };
     const queryBuilder = {
       innerJoin: jest.fn().mockReturnThis(),
       select: jest.fn().mockReturnThis(),
       addSelect: jest.fn().mockReturnThis(),
       where: jest.fn().mockReturnThis(),
       orderBy: jest.fn().mockReturnThis(),
-      getRawMany: jest.fn().mockResolvedValue([{
-        id: 1,
-        bookletId: 10,
-        bookletName: 'BOOKLET-1',
-        unitName: 'UNIT-REPLAY',
-        unitAlias: 'UNIT-REPLAY-ALIAS',
-        variableId: 'answer_1',
-        status: 5,
-        statusV1: 5,
-        codeV1: 1,
-        scoreV1: 1,
-        statusV2: 5,
-        codeV2: 2,
-        scoreV2: 3,
-        statusV3: 5,
-        codeV3: 4,
-        scoreV3: 5
-      }])
+      getRawMany: jest.fn().mockResolvedValue([
+        legacyResponse,
+        {
+          ...legacyResponse, id: 2, unitId: 201, bookletId: 20, bookletName: 'BOOKLET-2'
+        },
+        {
+          ...legacyResponse, id: 3, unitId: 301, bookletId: 30
+        },
+        {
+          ...legacyResponse, id: 4, unitId: 302, bookletId: 30, unitName: 'UNIT-REPLAY-ALIAS', scoreV2: 9
+        },
+        {
+          ...legacyResponse, id: 5, unitId: 301, bookletId: 30, scoreV2: 5
+        },
+        {
+          ...legacyResponse, id: 6, unitId: 401, bookletId: 40, unitName: 'OTHER-CANONICAL', scoreV2: 7
+        },
+        {
+          ...legacyResponse, id: 7, unitId: 501, bookletId: 50, unitName: 'LEGACY-OTHER', scoreV2: 5
+        },
+        {
+          ...legacyResponse, id: 8, unitId: 601, bookletId: 60
+        },
+        {
+          ...legacyResponse, id: 9, unitId: 602, bookletId: 60, unitName: 'LEGACY-OTHER'
+        },
+        {
+          ...legacyResponse, id: 10, unitId: 701, bookletId: 70, unitName: 'UNIT-REPLAY', scoreV2: 6
+        }
+      ])
     };
     const service = createService({
       responseRepository: {
@@ -2477,7 +2732,9 @@ describe('CodingItemMatrixExportService', () => {
       },
       workspaceFilesService: {
         getUnitVariableMap: jest.fn().mockResolvedValue(new Map([
-          ['UNIT-REPLAY-ALIAS', new Set(['answer_1'])]
+          ['UNIT-REPLAY-ALIAS', new Set(['answer_1'])],
+          ['OTHER-CANONICAL', new Set(['answer_1'])],
+          ['UNIT-REPLAY', new Set(['answer_1'])]
         ]))
       }
     });
@@ -2487,15 +2744,36 @@ describe('CodingItemMatrixExportService', () => {
         getResponseValuesForRows: (
           workspaceId: number,
           rows: Array<{ bookletId: number }>,
-          selectedVersion: 'v2'
+          selectedVersion: 'v2',
+          designs: ReadonlyMap<string, ItemDatasetBookletDesign>
         ) => Promise<Map<number, Map<string, { score: number | null }>>>;
       }
-    ).getResponseValuesForRows(7, [{ bookletId: 10 }], 'v2');
+    ).getResponseValuesForRows(
+      7,
+      [10, 20, 30, 40, 50, 60, 70].map(bookletId => ({ bookletId })),
+      'v2',
+      new Map([['BOOKLET-1', {
+        units: new Map([
+          ['UNIT-REPLAY-ALIAS', { unitId: 'UNIT-REPLAY-ALIAS', order: 0, testletKey: '0:T1' }],
+          ['OTHER-CANONICAL', { unitId: 'OTHER-CANONICAL', order: 1, testletKey: '0:T1' }]
+        ])
+      }]])
+    );
 
     expect(
       values.get(10)?.get('UNIT-REPLAY-ALIAS\u001Fanswer_1')?.score
     ).toBe(3);
-    expect(values.get(10)?.has('UNIT-REPLAY\u001Fanswer_1')).toBe(false);
+    expect(values.get(10)?.has('LEGACY-REPLAY\u001Fanswer_1')).toBe(false);
+    expect(values.has(20)).toBe(false);
+    expect(values.get(30)?.get('UNIT-REPLAY-ALIAS\u001Fanswer_1')?.score).toBe(9);
+    expect(values.get(40)?.get('OTHER-CANONICAL\u001Fanswer_1')?.score).toBe(7);
+    expect(values.get(40)?.has('UNIT-REPLAY-ALIAS\u001Fanswer_1')).toBe(false);
+    expect(values.get(50)?.get('UNIT-REPLAY-ALIAS\u001Fanswer_1')?.score).toBe(5);
+    expect(values.get(60)?.get('UNIT-REPLAY-ALIAS\u001Fanswer_1')).toEqual({
+      code: null, score: null, status: null, failureReason: 'unresolved-cell'
+    });
+    expect(values.get(70)?.get('UNIT-REPLAY-ALIAS\u001Fanswer_1')?.score).toBe(6);
+    expect(values.get(70)?.has('UNIT-REPLAY\u001Fanswer_1')).toBe(false);
     expect(queryBuilder.addSelect).toHaveBeenCalledWith(
       'unit.alias',
       'unitAlias'
@@ -2517,12 +2795,12 @@ describe('CodingItemMatrixExportService', () => {
     const designs = await (
       service as never as {
         getBookletDesigns: (workspaceId: number) => Promise<
-        Map<
-        string,
-        {
-          units: Map<string, { order: number; testletKey: string }>;
-        }
-        >
+          Map<
+            string,
+            {
+              units: Map<string, { order: number; testletKey: string }>;
+            }
+          >
         >;
       }
     ).getBookletDesigns(7);
@@ -2537,9 +2815,110 @@ describe('CodingItemMatrixExportService', () => {
     });
     expect(repository.find).toHaveBeenCalledWith({
       where: { workspace_id: 7, file_type: 'Booklet' },
-      select: ['file_id', 'data'],
+      select: { file_id: true, data: true },
       order: { file_id: 'ASC' }
     });
+  });
+
+  it('resolves aliases within each booklet and keeps canonical booklet references', async () => {
+    const aliases = {
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      distinct: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue([
+        { bookletName: 'Booklet-1', unitName: 'UNIT', unitAlias: 'UNIT-ALIAS' },
+        { bookletName: 'Booklet-1', unitName: 'FIRST', unitAlias: 'SHARED' },
+        { bookletName: 'Booklet-1', unitName: 'SECOND', unitAlias: 'SHARED' },
+        { bookletName: 'Booklet-2', unitName: 'SECOND', unitAlias: 'SHARED' },
+        { bookletName: 'Booklet-2', unitName: 'UNIT', unitAlias: 'CANONICAL' },
+        { bookletName: 'Booklet-2', unitName: 'LEGACY', unitAlias: 'CANONICAL' }
+      ])
+    };
+    const service = createService({
+      fileUploadRepository: {
+        find: jest.fn().mockResolvedValue([{
+          file_id: 'Booklet-1',
+          data: '<Booklet><Testlet id="T"><Unit id="UNIT-ALIAS"/><Unit id="SHARED"/></Testlet></Booklet>'
+        }, {
+          file_id: 'Booklet-2',
+          data: '<Booklet><Testlet id="T"><Unit id="CANONICAL"/><Unit id="SHARED"/></Testlet></Booklet>'
+        }])
+      },
+      unitRepository: { createQueryBuilder: jest.fn().mockReturnValue(aliases) },
+      workspaceFilesService: {
+        getUnitVariableMap: jest.fn().mockResolvedValue(
+          new Map(['UNIT', 'FIRST', 'SECOND', 'CANONICAL'].map(id => [id, new Set()]))
+        )
+      }
+    });
+    const designs = await (service as never as {
+      getBookletDesigns: (workspaceId: number) => Promise<Map<string, ItemDatasetBookletDesign>>;
+    }).getBookletDesigns(7);
+    const first = designs.get('BOOKLET-1');
+    expect(first?.units.get('UNIT')).toMatchObject({ unitId: 'UNIT', order: 0, testletKey: '0:T' });
+    expect(first?.units.has('FIRST')).toBe(false);
+    expect(first?.units.has('SECOND')).toBe(false);
+    expect(first?.ambiguousUnitPositions).toEqual(new Set(['FIRST', 'SECOND']));
+
+    const second = designs.get('BOOKLET-2');
+    expect(second?.units.has('UNIT')).toBe(false);
+    expect(second?.units.get('CANONICAL')).toMatchObject({ unitId: 'CANONICAL', order: 0 });
+    expect(second?.units.get('SECOND')).toMatchObject({ unitId: 'SECOND', order: 1 });
+  });
+
+  it.each([false, true])('diagnoses multiple positions regardless of import order (reversed=%s)', async reversed => {
+    const imported = [
+      { bookletName: 'Booklet-1', unitName: 'UNIT1', unitAlias: 'FIRST' },
+      { bookletName: 'Booklet-1', unitName: 'UNIT1', unitAlias: 'SECOND' }
+    ];
+    const aliases = {
+      innerJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      addSelect: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      distinct: jest.fn().mockReturnThis(),
+      getRawMany: jest.fn().mockResolvedValue(reversed ? [...imported].reverse() : imported)
+    };
+    const service = createService({
+      fileUploadRepository: {
+        find: jest.fn().mockResolvedValue([{
+          file_id: 'Booklet-1',
+          data: '<Booklet><Testlet id="T1"><Unit id="FIRST"/></Testlet><Testlet id="T2"><Unit id="SECOND"/></Testlet></Booklet>'
+        }])
+      },
+      unitRepository: { createQueryBuilder: jest.fn().mockReturnValue(aliases) },
+      workspaceFilesService: {
+        getUnitVariableMap: jest.fn().mockResolvedValue(new Map([['UNIT1', new Set(['VAR1'])]]))
+      }
+    });
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    try {
+      const designs = await (service as never as {
+        getBookletDesigns: (workspaceId: number) => Promise<Map<string, ItemDatasetBookletDesign>>;
+      }).getBookletDesigns(7);
+      const design = designs.get('BOOKLET-1')!;
+      expect(design.units.has('UNIT1')).toBe(false);
+      expect(design.ambiguousUnitPositions).toEqual(new Set(['UNIT1']));
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("Unit 'UNIT1' has multiple positions"));
+
+      const resolver = new ItemDatasetCellResolver();
+      const [cell] = resolver.resolve(
+        [column('1')],
+        design,
+        new Map(),
+        profile,
+        new Map(),
+        { notReachedScope: 'testlet' }
+      );
+      expect(cell).toMatchObject({ state: 'error', failureReason: 'unresolved-cell' });
+      expect(() => resolver.getExportValue(cell, 'code')).toThrow('unresolved-cell');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('removes testlet-specific exclusions from the effective booklet design', async () => {
@@ -2568,7 +2947,7 @@ describe('CodingItemMatrixExportService', () => {
     const designs = await (
       service as never as {
         getBookletDesigns: (workspaceId: number) => Promise<
-        Map<string, { units: Map<string, unknown> }>
+          Map<string, { units: Map<string, unknown> }>
         >;
       }
     ).getBookletDesigns(7);

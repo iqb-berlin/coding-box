@@ -1,5 +1,5 @@
-import { Component, Inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+
 import { MatDialogModule, MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -12,10 +12,10 @@ export interface ApplyEmptyCodingDialogData {
 }
 
 @Component({
-  selector: 'app-apply-empty-coding-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-apply-empty-coding-dialog',
   standalone: true,
   imports: [
-    CommonModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -32,7 +32,7 @@ export interface ApplyEmptyCodingDialogData {
       <div class="coding-info-box">
         <p><strong>{{ 'coding-management-manual.response-analysis.apply-empty-coding-dialog.apply-header' | translate }}</strong></p>
         <ul>
-          <li>{{ 'coding-management-manual.response-analysis.apply-empty-coding-dialog.status' | translate }}: <strong>CODING_COMPLETE</strong></li>
+          <li>{{ 'coding-management-manual.response-analysis.apply-empty-coding-dialog.status' | translate }}: <strong>{{ 'ui-text.apply-empty-coding-dialog.coding-complete' | translate }}</strong></li>
           <li>{{ 'coding-management-manual.response-analysis.apply-empty-coding-dialog.code' | translate }}: <strong>{{ data.code }}</strong></li>
           <li>{{ 'coding-management-manual.response-analysis.apply-empty-coding-dialog.score' | translate }}: <strong>{{ getScoreDisplay(data.score) }}</strong></li>
         </ul>
@@ -70,20 +70,18 @@ export interface ApplyEmptyCodingDialogData {
   `]
 })
 export class ApplyEmptyCodingDialogComponent {
-  constructor(
-    public dialogRef: MatDialogRef<ApplyEmptyCodingDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: ApplyEmptyCodingDialogData
-  ) { }
+  dialogRef = inject<MatDialogRef<ApplyEmptyCodingDialogComponent>>(MatDialogRef);
+  protected data = inject<ApplyEmptyCodingDialogData>(MAT_DIALOG_DATA);
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close(false);
   }
 
-  onConfirm(): void {
+  protected onConfirm(): void {
     this.dialogRef.close(true);
   }
 
-  getScoreDisplay(score: number | null): string | number {
+  protected getScoreDisplay(score: number | null): string | number {
     return score === null ? 'NA' : score;
   }
 }

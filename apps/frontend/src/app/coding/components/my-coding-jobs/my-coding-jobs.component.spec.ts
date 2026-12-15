@@ -1,9 +1,10 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ActivatedRoute, convertToParamMap } from '@angular/router';
 import { TranslateModule } from '@ngx-translate/core';
-import { of, Subject, throwError } from 'rxjs';
+import {
+  BehaviorSubject, Observable, of, Subject, throwError
+} from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
 import { CodingJob } from '../../models/coding-job.model';
@@ -30,7 +31,6 @@ describe('MyCodingJobsComponent', () => {
     await TestBed.configureTestingModule({
       imports: [MyCodingJobsComponent, TranslateModule.forRoot()],
       providers: [
-        provideNoopAnimations(),
         {
           provide: AppService,
           useValue: {
@@ -46,6 +46,9 @@ describe('MyCodingJobsComponent', () => {
         {
           provide: CodingJobBackendService,
           useValue: {
+            getPersonalCodingJobs: jest.fn().mockReturnValue(of({
+              data: [], total: 0, page: 1, limit: 50
+            })),
             getCodingJobs: jest.fn().mockReturnValue(
               of({
                 data: [],
@@ -77,7 +80,7 @@ describe('MyCodingJobsComponent', () => {
         {
           provide: MatSnackBar,
           useValue: {
-            open: jest.fn().mockReturnValue({ dismiss: jest.fn() })
+            open: jest.fn().mockReturnValue({ dismiss: jest.fn(), onAction: () => of() })
           }
         },
         {
@@ -97,11 +100,29 @@ describe('MyCodingJobsComponent', () => {
     component = fixture.componentInstance;
   });
 
+  it('stops loading jobs from auth updates after the view is destroyed', () => {
+    const authData = new BehaviorSubject({ userId: 7, workspaces: [] });
+    const appService = TestBed.inject(AppService) as unknown as { authData$: Observable<unknown> };
+    appService.authData$ = authData.asObservable();
+    const loadJobs = jest.spyOn(component, 'loadMyCodingJobs').mockImplementation(() => {});
+    fixture.detectChanges();
+    expect(loadJobs).toHaveBeenCalledTimes(1);
+    authData.next({ userId: 8, workspaces: [] });
+    expect(loadJobs).toHaveBeenCalledTimes(2);
+
+    fixture.destroy();
+    authData.next({ userId: 9, workspaces: [] });
+    expect(loadJobs).toHaveBeenCalledTimes(2);
+    expect(component.currentUserId()).toBe(8);
+  });
+
   it('renders completed coding jobs with start and submit-for-review actions', () => {
-    component.isAuthorized = true;
-    component.isLoading = false;
+    fixture.detectChanges();
+    component.isAuthorized.set(true);
+    component.isLoading.set(false);
     component.dataSource.data = [completedJob];
-    component.jobsTotal = 1;
+    component.jobsTotal.set(1);
+    fixture.changeDetectorRef.markForCheck();
 
     fixture.detectChanges();
 
@@ -124,10 +145,12 @@ describe('MyCodingJobsComponent', () => {
         ...completedJob,
         status
       };
-      component.isAuthorized = true;
-      component.isLoading = false;
+      fixture.detectChanges();
+      component.isAuthorized.set(true);
+      component.isLoading.set(false);
       component.dataSource.data = [job];
-      component.jobsTotal = 1;
+      component.jobsTotal.set(1);
+      fixture.changeDetectorRef.markForCheck();
 
       fixture.detectChanges();
 
@@ -178,7 +201,7 @@ describe('MyCodingJobsComponent', () => {
     ) as unknown as {
       getCodingJobs: jest.Mock;
     };
-    component.workspaceId = 5;
+    fixture.componentRef.setInput('workspaceId', 5);
 
     component.loadMyCodingJobs([
       { id: 1, name: 'Other workspace' },
@@ -198,39 +221,14 @@ describe('MyCodingJobsComponent', () => {
       .not.toHaveProperty('excludeStatus');
   });
 
-  it('loads all matching jobs when multiple workspaces are selected', () => {
-    const codingJobBackendService = TestBed.inject(
-      CodingJobBackendService
-    ) as unknown as {
-      getCodingJobs: jest.Mock;
-    };
-
-    component.loadMyCodingJobs([
-      { id: 1, name: 'Workspace 1' },
-      { id: 2, name: 'Workspace 2' }
-    ]);
-
-    expect(component.serverPagingEnabled).toBe(false);
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      1,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
+  it('makes one paginated request for all selected workspaces', () => {
+    const backend = TestBed.inject(CodingJobBackendService);
+    component.loadMyCodingJobs([{ id: 1 }, { id: 2 }]);
+    expect(backend.getCodingJobs).not.toHaveBeenCalled();
+    expect(backend.getPersonalCodingJobs).toHaveBeenCalledTimes(1);
+    expect(backend.getPersonalCodingJobs).toHaveBeenCalledWith(
+      [1, 2], 1, 50, { status: undefined, jobName: undefined }
     );
-    expect(codingJobBackendService.getCodingJobs.mock.calls[0][3])
-      .not.toHaveProperty('excludeStatus');
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      2,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
-    );
-    expect(codingJobBackendService.getCodingJobs.mock.calls[1][3])
-      .not.toHaveProperty('excludeStatus');
   });
 
   it('uses the workspace-admin route workspace as the initial filter without hiding other workspaces', () => {
@@ -252,7 +250,6 @@ describe('MyCodingJobsComponent', () => {
     TestBed.configureTestingModule({
       imports: [MyCodingJobsComponent, TranslateModule.forRoot()],
       providers: [
-        provideNoopAnimations(),
         {
           provide: AppService,
           useValue: {
@@ -300,9 +297,9 @@ describe('MyCodingJobsComponent', () => {
 
     routeFixture.detectChanges();
 
-    expect(routeComponent.currentWorkspaces.map(workspace => workspace.id))
+    expect(routeComponent.currentWorkspaces().map(workspace => workspace.id))
       .toEqual([1, 2]);
-    expect(routeComponent.selectedWorkspaceIds).toEqual([2]);
+    expect(routeComponent.selectedWorkspaceIds()).toEqual([2]);
     expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledTimes(1);
     expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
       2,
@@ -317,7 +314,7 @@ describe('MyCodingJobsComponent', () => {
   it('does not use stale selectedWorkspaceId as an initial filter on the top-level coding route', () => {
     TestBed.resetTestingModule();
     const codingJobBackendService = {
-      getCodingJobs: jest.fn().mockReturnValue(
+      getPersonalCodingJobs: jest.fn().mockReturnValue(
         of({
           data: [],
           total: 0,
@@ -333,7 +330,6 @@ describe('MyCodingJobsComponent', () => {
     TestBed.configureTestingModule({
       imports: [MyCodingJobsComponent, TranslateModule.forRoot()],
       providers: [
-        provideNoopAnimations(),
         {
           provide: AppService,
           useValue: {
@@ -376,62 +372,44 @@ describe('MyCodingJobsComponent', () => {
 
     topLevelFixture.detectChanges();
 
-    expect(topLevelComponent.selectedWorkspaceIds).toEqual([1, 2]);
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledTimes(2);
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      1,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
-    );
-    expect(codingJobBackendService.getCodingJobs).toHaveBeenCalledWith(
-      2,
-      undefined,
-      undefined,
-      expect.objectContaining({
-        assignedTo: 'me'
-      })
+    expect(topLevelComponent.selectedWorkspaceIds()).toEqual([1, 2]);
+    expect(codingJobBackendService.getPersonalCodingJobs).toHaveBeenCalledTimes(1);
+    expect(codingJobBackendService.getPersonalCodingJobs).toHaveBeenCalledWith(
+      [1, 2], 1, 50, { status: undefined, jobName: undefined }
     );
   });
 
   it('keeps the select-all action out of the closed workspace selection text', () => {
-    component.currentWorkspaces = [
+    component.currentWorkspaces.set([
       { id: 1, name: 'Workspace 1' },
       { id: 2, name: 'Workspace 2' }
-    ];
-    component.selectedWorkspaceIds = [1, 2, -1];
+    ]);
+    component.selectedWorkspaceIds.set([1, 2, -1]);
 
     expect(component.getWorkspaceFilterTriggerText()).toBe(
       'coding.my-coding-jobs.all-workspaces-selected'
     );
   });
 
-  it('uses the table paginator when multiple workspaces are selected', () => {
-    const codingJobBackendService = TestBed.inject(
-      CodingJobBackendService
-    ) as unknown as {
-      getCodingJobs: jest.Mock;
+  it('pages on the server while displaying progress over the whole filtered selection', () => {
+    const backend = TestBed.inject(CodingJobBackendService);
+    const summary = {
+      codedUnits: 40, totalUnits: 100, incompleteJobs: 45, completedJobs: 7
     };
-    codingJobBackendService.getCodingJobs.mockReturnValue(
+    jest.mocked(backend.getPersonalCodingJobs).mockReturnValue(
       of({
-        data: [completedJob],
-        total: 1,
-        page: 1
+        data: [completedJob], total: 52, page: 1, limit: 50, summary
       })
     );
-    component.isAuthorized = true;
-
-    component.loadMyCodingJobs([
-      { id: 1, name: 'Workspace 1' },
-      { id: 2, name: 'Workspace 2' }
-    ]);
+    const app = TestBed.inject(AppService);
+    Object.assign(app, { authData$: of({ userId: 7, workspaces: [{ id: 1 }, { id: 2 }] }) });
     fixture.detectChanges();
-
-    expect(component.serverPagingEnabled).toBe(false);
-    expect(component.dataSource.paginator).toBeTruthy();
-    expect(fixture.nativeElement.querySelector('mat-paginator')).toBeTruthy();
+    expect(component.dataSource.paginator).toBeUndefined();
+    expect(component.totalProgress()).toBe(40);
+    expect(component.completedJobs()).toBe(7);
+    expect(component.jobsTotal()).toBe(52);
+    fixture.nativeElement.querySelector('.mat-mdc-paginator-navigation-next').click();
+    expect(backend.getPersonalCodingJobs).toHaveBeenLastCalledWith([1, 2], 2, 50, expect.anything());
   });
 
   it('counts review jobs as completed without adding them to total progress', () => {
@@ -467,11 +445,11 @@ describe('MyCodingJobsComponent', () => {
     component.loadMyCodingJobs([{ id: 1, name: 'Workspace 1' }]);
 
     expect(component.dataSource.data).toEqual([activeJob, reviewJob]);
-    expect(component.totalProgress).toBe(50);
-    expect(component.totalCodedUnits).toBe(1);
-    expect(component.totalUnits).toBe(2);
-    expect(component.incompleteJobs).toBe(1);
-    expect(component.completedJobs).toBe(1);
+    expect(component.totalProgress()).toBe(50);
+    expect(component.totalCodedUnits()).toBe(1);
+    expect(component.totalUnits()).toBe(2);
+    expect(component.incompleteJobs()).toBe(1);
+    expect(component.completedJobs()).toBe(1);
   });
 
   it('keeps all workspaces deselected without reloading jobs', () => {
@@ -489,13 +467,57 @@ describe('MyCodingJobsComponent', () => {
 
     component.loadMyCodingJobs(workspaces);
     codingJobBackendService.getCodingJobs.mockClear();
+    const personal = jest.mocked(TestBed.inject(CodingJobBackendService).getPersonalCodingJobs);
+    personal.mockClear();
 
     component.toggleAllWorkspaces();
 
-    expect(component.selectedWorkspaceIds).toEqual([]);
+    expect(component.selectedWorkspaceIds()).toEqual([]);
     expect(component.dataSource.data).toEqual([]);
-    expect(component.jobsTotal).toBe(0);
+    expect(component.jobsTotal()).toBe(0);
     expect(codingJobBackendService.getCodingJobs).not.toHaveBeenCalled();
+    expect(personal).not.toHaveBeenCalled();
+  });
+
+  it('clears stale jobs when auth data loses the last workspace', () => {
+    const codingJobBackendService = TestBed.inject(
+      CodingJobBackendService
+    ) as unknown as {
+      getCodingJobs: jest.Mock;
+    };
+    codingJobBackendService.getCodingJobs.mockReturnValueOnce(
+      of({
+        data: [completedJob],
+        total: 1,
+        page: 1,
+        limit: 100
+      })
+    );
+    const authDataSubject = new BehaviorSubject({
+      userId: 7,
+      workspaces: [{ id: 1, name: 'Workspace 1' }]
+    });
+    const appService = TestBed.inject(AppService) as unknown as {
+      authData$: Observable<{
+        userId: number;
+        workspaces: { id: number; name: string }[];
+      }>;
+    };
+    appService.authData$ = authDataSubject.asObservable();
+    fixture.detectChanges();
+
+    expect(component.dataSource.data).toEqual([completedJob]);
+
+    authDataSubject.next({
+      userId: 7,
+      workspaces: []
+    });
+
+    expect(component.currentWorkspaces()).toEqual([]);
+    expect(component.dataSource.data).toEqual([]);
+    expect(component.originalData()).toEqual([]);
+    expect(component.selectedWorkspaceIds()).toEqual([]);
+    expect(component.jobsTotal()).toBe(0);
   });
 
   it('ignores stale coding job loads after a newer workspace request starts', () => {
@@ -553,25 +575,25 @@ describe('MyCodingJobsComponent', () => {
       throwError(() => new Error('load failed'))
     );
     component.dataSource.data = [completedJob];
-    component.originalData = [completedJob];
-    component.selectedWorkspaceIds = [1];
-    component.totalProgress = 100;
-    component.totalCodedUnits = 3;
-    component.totalUnits = 3;
-    component.incompleteJobs = 1;
-    component.completedJobs = 1;
+    component.originalData.set([completedJob]);
+    component.selectedWorkspaceIds.set([1]);
+    component.totalProgress.set(100);
+    component.totalCodedUnits.set(3);
+    component.totalUnits.set(3);
+    component.incompleteJobs.set(1);
+    component.completedJobs.set(1);
 
     component.loadMyCodingJobs([{ id: 5, name: 'Target workspace' }]);
 
     expect(component.dataSource.data).toEqual([]);
-    expect(component.originalData).toEqual([]);
-    expect(component.selectedWorkspaceIds).toEqual([]);
-    expect(component.totalProgress).toBe(0);
-    expect(component.totalCodedUnits).toBe(0);
-    expect(component.totalUnits).toBe(0);
-    expect(component.incompleteJobs).toBe(0);
-    expect(component.completedJobs).toBe(0);
-    expect(component.isLoading).toBe(false);
+    expect(component.originalData()).toEqual([]);
+    expect(component.selectedWorkspaceIds()).toEqual([]);
+    expect(component.totalProgress()).toBe(0);
+    expect(component.totalCodedUnits()).toBe(0);
+    expect(component.totalUnits()).toBe(0);
+    expect(component.incompleteJobs()).toBe(0);
+    expect(component.completedJobs()).toBe(0);
+    expect(component.isLoading()).toBe(false);
   });
 
   it('opens backend-generated replay URLs on the current frontend origin', () => {
@@ -580,19 +602,59 @@ describe('MyCodingJobsComponent', () => {
     ) as unknown as {
       startCodingJob: jest.Mock;
     };
-    codingJobBackendService.startCodingJob.mockReturnValueOnce(
-      of({
-        total: 1,
-        firstReplayUrl: 'http://localhost:3333/#/replay/person/unit/0/var'
-      })
-    );
-    jest.spyOn(window, 'open').mockImplementation(() => null);
+    const prepared = new Subject();
+    codingJobBackendService.startCodingJob.mockReturnValueOnce(prepared);
+    const replayWindow = { location: { replace: jest.fn() }, close: jest.fn() };
+    const open = jest.spyOn(window, 'open').mockReturnValueOnce(replayWindow as unknown as Window);
 
     component.startCodingJob(completedJob);
 
-    expect(window.open).toHaveBeenCalledWith(
-      'http://localhost/#/replay/person/unit/0/var?mode=coding&codingJobId=10&workspaceId=1',
-      '_blank'
+    expect(open).toHaveBeenCalledWith('about:blank', '_blank');
+    expect(replayWindow.location.replace).not.toHaveBeenCalled();
+    prepared.next({ total: 1, firstReplayUrl: 'http://localhost:3333/#/replay/person/unit/0/var' });
+    prepared.complete();
+    expect(replayWindow.location.replace).toHaveBeenCalledWith(
+      'http://localhost/#/replay/person/unit/0/var?mode=coding&codingJobId=10&workspaceId=1'
     );
+    expect(replayWindow.close).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+
+  it('offers same-tab replay when the browser rejects the new tab', () => {
+    const open = jest.spyOn(window, 'open').mockReturnValueOnce(null);
+    const snackBar = TestBed.inject(MatSnackBar);
+    component.startCodingJob(completedJob);
+    expect(snackBar.open).toHaveBeenCalledWith(
+      'ui-text.my-coding-jobs.replay-blocked',
+      'ui-text.my-coding-jobs.open-replay-in-current-tab'
+    );
+    expect(snackBar.open).not.toHaveBeenCalledWith('coding.my-coding-jobs.preparing-replay', expect.anything(), expect.anything());
+    open.mockRestore();
+  });
+  it('renders the empty state after delayed authorization without workspaces', async () => {
+    const auth = new Subject<{ userId: number; workspaces: [] }>();
+    const appService = TestBed.inject(AppService) as unknown as { authData$: Observable<unknown> };
+    appService.authData$ = auth;
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    auth.next({ userId: 7, workspaces: [] });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('coding.my-coding-jobs.no-jobs-assigned');
+    expect(fixture.nativeElement.querySelector('.filter-row')).not.toBeNull();
+  });
+
+  it('ends the loading view after a delayed job-list error', async () => {
+    const response = new Subject<{ data: CodingJob[]; total: number; page: number; limit: number }>();
+    jest.spyOn(TestBed.inject(CodingJobBackendService), 'getCodingJobs').mockReturnValue(response);
+    const appService = TestBed.inject(AppService) as unknown as { authData$: Observable<unknown> };
+    appService.authData$ = of({ userId: 7, workspaces: [{ id: 1, name: 'Workspace' }] });
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.loading-container')).not.toBeNull();
+    response.error(new Error('failed'));
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.loading-container')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.filter-row')).not.toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('coding.my-coding-jobs.no-jobs-assigned');
   });
 });

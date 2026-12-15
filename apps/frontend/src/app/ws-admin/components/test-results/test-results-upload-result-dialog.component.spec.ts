@@ -1,7 +1,8 @@
+import { of } from 'rxjs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import {
   TestResultsUploadResultDialogComponent,
   TestResultsUploadResultDialogData
@@ -104,9 +105,8 @@ describe('TestResultsUploadResultDialogComponent', () => {
     dialogRef = { close: jest.fn() };
 
     await TestBed.configureTestingModule({
-      imports: [
+      imports: [GermanTranslationsTestingModule,
         TestResultsUploadResultDialogComponent,
-        NoopAnimationsModule,
         TranslateModule.forRoot()
       ],
       providers: [
@@ -127,11 +127,35 @@ describe('TestResultsUploadResultDialogComponent', () => {
           'second-autocoding-waits-chip': '{{version}}: {{count}} wartet'
         }
       }
-    });
+    }, true);
     translateService.use('de');
 
     fixture = TestBed.createComponent(TestResultsUploadResultDialogComponent);
     component = fixture.componentInstance;
+  });
+
+  it('shows a retry when coding freshness is unavailable and displays the recovered warnings', () => {
+    const reloadCodingContext = jest.fn(() => of({
+      codingFreshness: data.result.codingFreshness,
+      codingFreshnessLoadFailed: false,
+      manualOverview: { overview: data.manualAppliedResultsOverview, loadFailed: false }
+    }));
+    component.data = {
+      ...data,
+      result: { ...data.result, codingFreshness: undefined },
+      reloadCodingContext
+    };
+
+    fixture.detectChanges();
+    const view: HTMLElement = fixture.nativeElement;
+    expect(view.textContent).toContain('Der Kodierstand konnte noch nicht geladen werden.');
+    const retryButton = Array.from(view.querySelectorAll('button')).find(button => button.textContent?.includes('Kodierstand erneut laden'));
+    retryButton?.click();
+    fixture.detectChanges();
+
+    expect(reloadCodingContext).toHaveBeenCalledTimes(1);
+    expect(view.textContent).not.toContain('Der Kodierstand konnte noch nicht geladen werden.');
+    expect(component.hasCodingFreshnessWarning).toBe(true);
   });
 
   it('filters and formats upload result details', () => {
@@ -368,5 +392,18 @@ describe('TestResultsUploadResultDialogComponent', () => {
       '671 Aufgabenbearbeitungen benötigen Auto-Coding 2. ' +
       'Dabei werden 5098 Antwortwerte berücksichtigt.'
     );
+  });
+  it('cancels queued viewport refreshes when its dialog is destroyed', () => {
+    jest.useFakeTimers();
+    const viewport = { scrollToIndex: jest.fn(), checkViewportSize: jest.fn() };
+    const query = jest.spyOn(component, 'issuesViewport').mockReturnValue(viewport as never);
+    try {
+      component.filterText = 'missing';
+      component.selectedCategory = 'unit_not_found';
+      fixture.destroy();
+      jest.runOnlyPendingTimers();
+      expect(viewport.scrollToIndex).not.toHaveBeenCalled();
+      expect(viewport.checkViewportSize).not.toHaveBeenCalled();
+    } finally { query.mockRestore(); jest.useRealTimers(); }
   });
 });

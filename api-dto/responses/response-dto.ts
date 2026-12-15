@@ -2,29 +2,29 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class ResponseDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty()
-    test_person!: string;
+  test_person!: string;
 
   @ApiProperty()
-    unit_id!: string;
+  unit_id!: string;
 
   @ApiProperty()
-    test_group!: string;
+  test_group!: string;
 
   @ApiProperty()
-    workspace_id!: number;
+  workspace_id!: number;
 
   @ApiProperty()
-    created_at!: Date;
+  created_at!: Date;
 
   @ApiProperty()
-    responses: Array<{ id: string; content: string; ts: number; responseType: string }> | undefined;
+  responses: Array<{ id: string; content: string; ts: number; responseType: string }> | undefined;
 
   @ApiProperty()
-    unit_state?: any | undefined;
+  unit_state?: unknown;
 
   @ApiProperty()
-    booklet_id!: string;
+  booklet_id!: string;
 }

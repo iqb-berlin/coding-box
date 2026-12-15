@@ -1,17 +1,14 @@
-import {
-  ComponentFixture,
-  TestBed,
-  fakeAsync,
-  tick,
-  flush
-} from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { ActivatedRoute } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog } from '@angular/material/dialog';
 import { OverlayContainer } from '@angular/cdk/overlay';
 import { of, Subject, throwError } from 'rxjs';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
+import { ManualCodingJobsRefreshFacade } from '../coding-management-manual/manual-coding-jobs-refresh.facade';
 import { CodingJobsComponent } from './coding-jobs.component';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
 import { CodingTrainingBackendService } from '../../services/coding-training-backend.service';
@@ -28,6 +25,7 @@ describe('CodingJobsComponent', () => {
   let codingJobBackendServiceMock: Partial<CodingJobBackendService>;
   let codingTrainingBackendServiceMock: Partial<CodingTrainingBackendService>;
   let appServiceMock: Partial<AppService>;
+  let workspaceChanges: Subject<number>;
   let coderServiceMock: Partial<CoderService>;
   let matSnackBarMock: Partial<MatSnackBar>;
   let matDialogMock: Partial<MatDialog>;
@@ -68,6 +66,7 @@ describe('CodingJobsComponent', () => {
   ] as Coder[];
 
   beforeEach(async () => {
+    workspaceChanges = new Subject<number>();
     codingJobBackendServiceMock = {
       getCodingIncompleteVariables: jest.fn().mockReturnValue(of([])),
       getCodingJobs: jest.fn().mockReturnValue(
@@ -80,6 +79,7 @@ describe('CodingJobsComponent', () => {
       ),
       getBulkCodingProgress: jest.fn().mockReturnValue(of({})),
       deleteCodingJob: jest.fn().mockReturnValue(of({ success: true })),
+      deleteCodingJobs: jest.fn().mockReturnValue(of({ success: true })),
       startCodingJob: jest.fn().mockReturnValue(of({ items: [], total: 0 })),
       prepareCodingJobReview: jest
         .fn()
@@ -124,6 +124,7 @@ describe('CodingJobsComponent', () => {
 
     appServiceMock = {
       selectedWorkspaceId: 1,
+      selectedWorkspaceId$: workspaceChanges,
       authData: {
         userId: 1,
         isAdmin: false,
@@ -158,9 +159,16 @@ describe('CodingJobsComponent', () => {
     };
 
     await TestBed.configureTestingModule({
-      imports: [TranslateModule.forRoot(), CodingJobsComponent],
+      imports: [GermanTranslationsTestingModule, TranslateModule.forRoot(), CodingJobsComponent],
       providers: [
-        provideNoopAnimations(),
+        {
+          provide: CodingPermissionsService,
+          useValue: {
+            load: jest.fn(), canCreate: true, canApply: true, canEdit: jest.fn(() => true)
+          }
+        },
+        provideZonelessChangeDetection(),
+        ManualCodingJobsRefreshFacade,
         {
           provide: CodingJobBackendService,
           useValue: codingJobBackendServiceMock
@@ -184,6 +192,12 @@ describe('CodingJobsComponent', () => {
       .overrideComponent(CodingJobsComponent, {
         add: {
           providers: [
+            {
+              provide: CodingPermissionsService,
+              useValue: {
+                load: jest.fn(), canCreate: true, canApply: true, canEdit: jest.fn(() => true)
+              }
+            },
             {
               provide: CodingJobBackendService,
               useValue: codingJobBackendServiceMock
@@ -221,7 +235,7 @@ describe('CodingJobsComponent', () => {
           }
         }
       }
-    });
+    }, true);
     translateService.use('de');
     fixture.detectChanges();
   });
@@ -230,8 +244,189 @@ describe('CodingJobsComponent', () => {
     overlayContainer.ngOnDestroy();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it.each([
+    { scope: 'productive', tab: 'execution' },
+    { scope: 'training', tab: 'training' }
+  ] as const)('loads the deferred $scope list only once when it first appears after a change', ({ scope, tab }) => {
+    fixture.destroy();
+    const getJobs = codingJobBackendServiceMock.getCodingJobs as jest.Mock;
+    const pending = new Subject();
+    getJobs.mockClear().mockReturnValue(pending);
+    const refresh = TestBed.inject(ManualCodingJobsRefreshFacade);
+    let activeTab: 'preparation' | 'execution' | 'training' = 'preparation';
+    let jobs: CodingJobsComponent | undefined;
+    refresh.connectViews({
+      activeTab: () => activeTab,
+      productive: () => (scope === 'productive' ? jobs : undefined),
+      training: () => (scope === 'training' ? jobs : undefined),
+      coderTrainings: () => undefined
+    });
+    refresh.refreshAfterDataChange(scope);
+    activeTab = tab;
+    jest.useFakeTimers();
+    try {
+      refresh.loadForTab(tab, {});
+      expect(getJobs).not.toHaveBeenCalled();
+      const mounted = TestBed.createComponent(CodingJobsComponent);
+      mounted.componentRef.setInput('jobScope', scope);
+      jobs = mounted.componentInstance;
+      mounted.detectChanges();
+      expect(pending.observed).toBe(true);
+      jest.advanceTimersByTime(0);
+      refresh.loadForTab(tab, {});
+      expect(getJobs).toHaveBeenCalledTimes(1);
+      expect(pending.observed).toBe(true);
+      mounted.destroy();
+      expect(pending.observed).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  const changeWorkspace = (id: number): void => {
+    appServiceMock.selectedWorkspaceId = id;
+    workspaceChanges.next(id);
+  };
+
+  it.each([false, true])('discards old job lists after a workspace change (round trip: %s)', roundTrip => {
+    const oldJobs = new Subject<{ data: Partial<CodingJob>[]; total: number }>();
+    const newJobs = [{ ...mockCodingJobs[1], name: 'Current workspace job' }];
+    (codingJobBackendServiceMock.getCodingJobs as jest.Mock)
+      .mockReturnValueOnce(oldJobs)
+      .mockReturnValue(of({ data: newJobs, total: 1 }));
+    component.loadCodingJobs();
+    component.selection.select(component.dataSource.data[0]);
+    component.selectedJobName.set('Old workspace filter');
+
+    changeWorkspace(2);
+    if (roundTrip) changeWorkspace(1);
+
+    expect(oldJobs.observed).toBe(false);
+    expect(component.selection.isEmpty()).toBe(true);
+    expect(component.selectedJobName()).toBeNull();
+    oldJobs.next({ data: mockCodingJobs, total: 2 });
+    oldJobs.error(new Error('Old workspace failure'));
+    expect(component.dataSource.data.map(job => job.name)).toEqual(['Current workspace job']);
+    expect(component.jobsTotal()).toBe(1);
+    expect(component.isLoading()).toBe(false);
+    expect(matSnackBarMock.open).not.toHaveBeenCalled();
+  });
+
+  it('clears visible workspace data while the next workspace is loading', () => {
+    const pending = new Subject<{ data: CodingJob[]; total: number }>();
+    (codingJobBackendServiceMock.getCodingJobs as jest.Mock).mockReturnValue(pending);
+    changeWorkspace(2);
+    expect(component.dataSource.data).toEqual([]);
+    expect(component.originalData()).toEqual([]);
+    expect(component.jobsTotal()).toBe(0);
+    expect(component.hasLoadedJobs()).toBe(false);
+    expect(component.isLoading()).toBe(true);
+    pending.complete();
+  });
+
+  it('does not restore old rights or coder options after returning to the same workspace', () => {
+    const oldUsers = new Subject<{ id: number; accessLevel: number }[]>();
+    const oldCoders = new Subject<Coder[]>();
+    (userBackendServiceMock.getUsers as jest.Mock).mockReturnValueOnce(oldUsers).mockReturnValue(of([]));
+    (coderServiceMock.getCoders as jest.Mock).mockReturnValueOnce(oldCoders).mockReturnValue(of([]));
+    changeWorkspace(2);
+    changeWorkspace(1);
+    changeWorkspace(2);
+    expect(oldUsers.observed).toBe(false);
+    expect(oldCoders.observed).toBe(false);
+    oldUsers.next([{ id: 1, accessLevel: 3 }]);
+    oldCoders.next(mockCoders);
+    expect(component.canManageCodingJobs()).toBe(false);
+    expect(component.canApplyResults()).toBe(false);
+    expect(component.allCoders()).toEqual([]);
+  });
+
+  it.each(['delete', 'bulk-delete', 'bulk-apply', 'apply', 'restart', 'transfer'] as const)(
+    'cancels an open %s confirmation permanently when its workspace changes', action => {
+      const confirmation = new Subject<unknown>();
+      const close = jest.fn();
+      (matDialogMock.open as jest.Mock).mockReturnValue({ afterClosed: () => confirmation, close });
+      const job = { ...mockCodingJobs[0], status: 'completed', hasIssues: false } as CodingJob;
+      component.selection.select(job);
+      const actions = {
+        delete: () => component.deleteCodingJob(job),
+        'bulk-delete': () => component.bulkDeleteCodingJobs(),
+        'bulk-apply': () => component.bulkApplyCodingResults(),
+        apply: () => component.applyCodingResults(job),
+        restart: () => component.restartCodingJob(job),
+        transfer: () => component.openTransferCodingCasesDialog()
+      };
+      actions[action]();
+      expect(matDialogMock.open).toHaveBeenCalledTimes(1);
+      changeWorkspace(2);
+      changeWorkspace(1);
+      expect(close).toHaveBeenCalledTimes(1);
+      confirmation.next(action === 'transfer' ? { sourceCoderId: 1, targetCoderId: 2 } : { overwriteExisting: false });
+      for (const method of ['deleteCodingJob', 'deleteCodingJobs', 'bulkApplyCodingResults', 'applyCodingResults', 'restartCodingJobWithOpenUnits', 'transferCodingCases'] as const) {
+        expect(codingJobBackendServiceMock[method]).not.toHaveBeenCalled();
+      }
+      confirmation.complete();
+    }
+  );
+
+  it('does not open a creation dialog from variables returned for an old workspace', () => {
+    const variables = new Subject<never[]>();
+    (codingJobBackendServiceMock.getCodingIncompleteVariables as jest.Mock).mockReturnValue(variables);
+    component.createCodingJob();
+    changeWorkspace(2);
+    changeWorkspace(1);
+    expect(variables.observed).toBe(false);
+    variables.next([]);
+    expect(matDialogMock.open).not.toHaveBeenCalled();
+  });
+
+  it('does not refresh the next workspace after an accepted deletion completes', () => {
+    const deletion = new Subject<{ success: boolean }>();
+    (codingJobBackendServiceMock.deleteCodingJob as jest.Mock).mockReturnValue(deletion);
+    (matDialogMock.open as jest.Mock).mockReturnValue({ afterClosed: () => of(true), close: jest.fn() });
+    const changed = jest.spyOn(component.jobsChanged, 'emit');
+    component.deleteCodingJob(mockCodingJobs[0] as CodingJob);
+    expect(codingJobBackendServiceMock.deleteCodingJob).toHaveBeenCalledWith(1, 1);
+    changeWorkspace(2);
+    const reads = (codingJobBackendServiceMock.getCodingJobs as jest.Mock).mock.calls.length;
+    expect(deletion.observed).toBe(false);
+    deletion.next({ success: true });
+    expect(codingJobBackendServiceMock.getCodingJobs).toHaveBeenCalledTimes(reads);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('settles a cancelled bulk deletion without clearing the next workspace selection', async () => {
+    const deletion = new Subject<{ success: boolean }>();
+    (codingJobBackendServiceMock.deleteCodingJobs as jest.Mock).mockReturnValue(deletion);
+    (matDialogMock.open as jest.Mock).mockReturnValue({ afterClosed: () => of(true), close: jest.fn() });
+    const changed = jest.spyOn(component.jobsChanged, 'emit');
+    component.selection.select(component.dataSource.data[0]);
+    component.bulkDeleteCodingJobs();
+    expect(codingJobBackendServiceMock.deleteCodingJobs).toHaveBeenCalledWith(1, [1]);
+    changeWorkspace(2);
+    const nextJob = component.dataSource.data[1];
+    component.selection.select(nextJob);
+    await fixture.whenStable();
+    expect(deletion.observed).toBe(false);
+    deletion.next({ success: true });
+    await fixture.whenStable();
+    expect(component.selection.selected).toEqual([nextJob]);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('drops a debounced filter from an earlier workspace generation', async () => {
+    jest.useFakeTimers();
+    try {
+      component.selectedJobName.set('Old filter');
+      component.onJobNameFilterChange();
+      changeWorkspace(2);
+      changeWorkspace(1);
+      const reads = (codingJobBackendServiceMock.getCodingJobs as jest.Mock).mock.calls.length;
+      await jest.advanceTimersByTimeAsync(300);
+      expect(codingJobBackendServiceMock.getCodingJobs).toHaveBeenCalledTimes(reads);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('should load coding jobs and coders on init', () => {
@@ -246,19 +441,24 @@ describe('CodingJobsComponent', () => {
     );
     expect(coderServiceMock.getCoders).toHaveBeenCalled();
     expect(component.dataSource.data.length).toBe(2);
-    expect(component.allCoders.length).toBe(2);
-    expect(component.jobsTotal).toBe(2);
+    expect(component.allCoders().length).toBe(2);
+    expect(component.jobsTotal()).toBe(2);
   });
 
-  it('should not emit jobsChanged for a plain reload', fakeAsync(() => {
-    const jobsChangedSpy = jest.spyOn(component.jobsChanged, 'emit');
+  it('should not emit jobsChanged for a plain reload', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const jobsChangedSpy = jest.spyOn(component.jobsChanged, 'emit');
 
-    component.loadCodingJobs();
-    tick();
-    flush();
+      component.loadCodingJobs();
+      await jest.advanceTimersByTimeAsync(0);
+      await jest.runOnlyPendingTimersAsync();
 
-    expect(jobsChangedSpy).not.toHaveBeenCalled();
-  }));
+      expect(jobsChangedSpy).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('should remove the window focus listener on destroy', () => {
     const removeListenerSpy = jest.spyOn(window, 'removeEventListener');
@@ -308,7 +508,7 @@ describe('CodingJobsComponent', () => {
     component.loadCodingJobs();
     await fixture.whenStable();
 
-    const job = component.originalData.find(item => item.id === 1);
+    const job = component.originalData().find(item => item.id === 1);
     expect(job).toBeDefined();
     const loadedJob = job as CodingJob;
     expect(loadedJob.hasIssues).toBe(false);
@@ -348,7 +548,7 @@ describe('CodingJobsComponent', () => {
     component.loadCodingJobs();
     await fixture.whenStable();
 
-    const job = component.originalData.find(item => item.id === 1);
+    const job = component.originalData().find(item => item.id === 1);
     expect(job).toBeDefined();
     const loadedJob = job as CodingJob;
     expect(loadedJob.hasIssues).toBe(true);
@@ -363,40 +563,45 @@ describe('CodingJobsComponent', () => {
     );
   });
 
-  it('should reload jobs with server-side status, coder, and job name filters', fakeAsync(() => {
-    const getCodingJobs =
-      codingJobBackendServiceMock.getCodingJobs as jest.Mock;
+  it('should reload jobs with server-side status, coder, and job name filters', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const getCodingJobs =
+        codingJobBackendServiceMock.getCodingJobs as jest.Mock;
 
-    component.selectedCoderId = 1;
-    component.onCoderFilterChange();
-    expect(getCodingJobs).toHaveBeenLastCalledWith(
-      1,
-      1,
-      50,
-      expect.objectContaining({ coderId: 1 })
-    );
+      component.selectedCoderId.set(1);
+      component.onCoderFilterChange();
+      expect(getCodingJobs).toHaveBeenLastCalledWith(
+        1,
+        1,
+        50,
+        expect.objectContaining({ coderId: 1 })
+      );
 
-    component.selectedCoderId = null;
-    component.selectedJobName = 'Job 2';
-    component.onJobNameFilterChange();
-    tick(300);
-    expect(getCodingJobs).toHaveBeenLastCalledWith(
-      1,
-      1,
-      50,
-      expect.objectContaining({ jobName: 'Job 2' })
-    );
+      component.selectedCoderId.set(null);
+      component.selectedJobName.set('Job 2');
+      component.onJobNameFilterChange();
+      await jest.advanceTimersByTimeAsync(300);
+      expect(getCodingJobs).toHaveBeenLastCalledWith(
+        1,
+        1,
+        50,
+        expect.objectContaining({ jobName: 'Job 2' })
+      );
 
-    component.selectedJobName = null;
-    component.selectedStatus = 'active';
-    component.onStatusFilterChange();
-    expect(getCodingJobs).toHaveBeenLastCalledWith(
-      1,
-      1,
-      50,
-      expect.objectContaining({ status: 'active' })
-    );
-  }));
+      component.selectedJobName.set(null);
+      component.selectedStatus.set('active');
+      component.onStatusFilterChange();
+      expect(getCodingJobs).toHaveBeenLastCalledWith(
+        1,
+        1,
+        50,
+        expect.objectContaining({ status: 'active' })
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('keeps filters and table mounted while coding jobs refresh', () => {
     const response$ = new Subject<{
@@ -416,7 +621,7 @@ describe('CodingJobsComponent', () => {
     component.loadCodingJobs();
     fixture.detectChanges();
 
-    expect(component.isLoading).toBe(true);
+    expect(component.isLoading()).toBe(true);
     expect(fixture.nativeElement.querySelector('.filters-row input')).toBe(
       filterInput
     );
@@ -436,13 +641,13 @@ describe('CodingJobsComponent', () => {
     });
     fixture.detectChanges();
 
-    expect(component.isLoading).toBe(false);
+    expect(component.isLoading()).toBe(false);
     expect(
       fixture.nativeElement.querySelector('.coding-jobs-refresh-indicator')
     ).toBeNull();
   });
 
-  it('uses the full spinner only for the initial coding jobs load', () => {
+  it('replaces the initial spinner after a delayed job response without another UI event', async () => {
     const initialResponse$ = new Subject<{
       data: CodingJob[];
       total: number;
@@ -455,7 +660,7 @@ describe('CodingJobsComponent', () => {
 
     initialFixture.detectChanges();
 
-    expect(initialFixture.componentInstance.hasLoadedJobs).toBe(false);
+    expect(initialFixture.componentInstance.hasLoadedJobs()).toBe(false);
     expect(
       initialFixture.nativeElement.querySelector('mat-spinner')
     ).not.toBeNull();
@@ -464,41 +669,50 @@ describe('CodingJobsComponent', () => {
     ).toBeNull();
 
     initialResponse$.next({
-      data: [],
-      total: 0,
+      data: mockCodingJobs as CodingJob[],
+      total: mockCodingJobs.length,
       page: 1,
       limit: 50
     });
-    initialFixture.detectChanges();
+    await initialFixture.whenStable();
 
-    expect(initialFixture.componentInstance.hasLoadedJobs).toBe(true);
+    expect(initialFixture.componentInstance.hasLoadedJobs()).toBe(true);
     expect(
       initialFixture.nativeElement.querySelector('.filters-row')
     ).not.toBeNull();
+    expect(initialFixture.nativeElement.textContent).toContain('Job 1');
     initialFixture.destroy();
   });
 
-  it('should handle loading coding jobs failure', fakeAsync(() => {
-    (
-      codingJobBackendServiceMock.getCodingJobs as jest.Mock
-    ).mockReturnValueOnce(throwError(() => new Error('Error')));
+  it('should handle loading coding jobs failure', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      (
+        codingJobBackendServiceMock.getCodingJobs as jest.Mock
+      ).mockReturnValueOnce(throwError(() => new Error('Error')));
 
-    component.loadCodingJobs();
-    tick();
+      component.loadCodingJobs();
+      await jest.advanceTimersByTimeAsync(0);
 
-    expect(matSnackBarMock.open).toHaveBeenCalledWith(
-      'Fehler beim Laden der Kodierjobs',
-      'Schließen',
-      expect.objectContaining({})
-    );
-  }));
+      expect(matSnackBarMock.open).toHaveBeenCalledWith(
+        'Fehler beim Laden der Kodierjobs',
+        'Schließen',
+        expect.objectContaining({})
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('should view coding results', () => {
     const job = mockCodingJobs[0] as CodingJob;
+    const closed = new Subject<{ resultsApplied: boolean }>();
+    const backdrop = new Subject<void>();
     const dialogRefSpyObj = {
-      afterClosed: jest.fn().mockReturnValue(of({ resultsApplied: true })),
-      backdropClick: jest.fn().mockReturnValue(of(undefined)),
+      afterClosed: jest.fn().mockReturnValue(closed),
+      backdropClick: jest.fn().mockReturnValue(backdrop),
       keydownEvents: jest.fn().mockReturnValue(of()),
+      close: jest.fn(),
       componentInstance: {
         closeDialog: jest.fn()
       }
@@ -507,6 +721,9 @@ describe('CodingJobsComponent', () => {
     const loadSpy = jest.spyOn(component, 'loadCodingJobs');
 
     component.viewCodingResults(job);
+    backdrop.next();
+    closed.next({ resultsApplied: true });
+    closed.complete();
 
     expect(matDialogMock.open).toHaveBeenCalledWith(
       expect.anything(),
@@ -517,6 +734,8 @@ describe('CodingJobsComponent', () => {
     );
     expect(loadSpy).toHaveBeenCalled();
     expect(dialogRefSpyObj.componentInstance.closeDialog).toHaveBeenCalled();
+    backdrop.next();
+    expect(dialogRefSpyObj.componentInstance.closeDialog).toHaveBeenCalledTimes(1);
   });
 
   it('should not delete if confirmation cancelled', () => {
@@ -598,7 +817,7 @@ describe('CodingJobsComponent', () => {
   });
 
   it('hides the refresh action when manual refresh is not available', () => {
-    component.showRefreshAction = false;
+    fixture.componentRef.setInput('showRefreshAction', false);
     fixture.detectChanges();
 
     expect(
@@ -607,7 +826,7 @@ describe('CodingJobsComponent', () => {
   });
 
   it('should choose a single primary row action by job state', () => {
-    component.canApplyResults = true;
+    component.canApplyResults.set(true);
 
     expect(component.getPrimaryJobAction(mockCodingJobs[0] as CodingJob)).toBe(
       'start'
@@ -616,13 +835,13 @@ describe('CodingJobsComponent', () => {
       'apply'
     );
 
-    component.showApplyActions = false;
+    fixture.componentRef.setInput('showApplyActions', false);
     expect(component.getPrimaryJobAction(mockCodingJobs[1] as CodingJob)).toBe(
       'review'
     );
 
-    component.showApplyActions = true;
-    component.canApplyResults = false;
+    fixture.componentRef.setInput('showApplyActions', true);
+    component.canApplyResults.set(false);
     expect(component.getPrimaryJobAction(mockCodingJobs[1] as CodingJob)).toBe(
       'review'
     );
@@ -635,8 +854,8 @@ describe('CodingJobsComponent', () => {
   });
 
   it('does not offer reviews for unassigned jobs without management access', () => {
-    component.canApplyResults = false;
-    component.canReviewCodingJobs = false;
+    component.canApplyResults.set(false);
+    component.canReviewCodingJobs.set(false);
 
     const job = {
       ...mockCodingJobs[0],
@@ -648,8 +867,8 @@ describe('CodingJobsComponent', () => {
   });
 
   it('does not offer review actions to assigned coders without management access', () => {
-    component.canApplyResults = false;
-    component.canReviewCodingJobs = false;
+    component.canApplyResults.set(false);
+    component.canReviewCodingJobs.set(false);
 
     expect(component.getPrimaryJobAction(mockCodingJobs[0] as CodingJob)).toBe(
       'start'
@@ -686,7 +905,7 @@ describe('CodingJobsComponent', () => {
   });
 
   it('should only allow applying results for completed or review non-training jobs', () => {
-    component.canApplyResults = true;
+    component.canApplyResults.set(true);
 
     expect(
       component.canApplyCodingResults(mockCodingJobs[1] as CodingJob)
@@ -729,9 +948,9 @@ describe('CodingJobsComponent', () => {
       component as unknown as { updateCodingJobPermissions: () => void }
     ).updateCodingJobPermissions();
 
-    expect(component.canManageCodingJobs).toBe(true);
-    expect(component.canReviewCodingJobs).toBe(true);
-    expect(component.canApplyResults).toBe(false);
+    expect(component.canManageCodingJobs()).toBe(true);
+    expect(component.canReviewCodingJobs()).toBe(true);
+    expect(component.canApplyResults()).toBe(false);
   });
 
   it('should only show restart for non-training jobs with open units', () => {
@@ -749,8 +968,18 @@ describe('CodingJobsComponent', () => {
     ).toBe(false);
   });
 
+  it.each(['review', 'results_applied'])('hides restart for a protected %s job with open units', status => {
+    const job = {
+      ...mockCodingJobs[0],
+      status
+    } as CodingJob;
+
+    expect(component.canStartCodingJob(job)).toBe(true);
+    expect(component.canRestartCodingJob(job)).toBe(false);
+  });
+
   it('hides job management actions without coding-manager access', async () => {
-    component.canManageCodingJobs = false;
+    component.canManageCodingJobs.set(false);
     fixture.detectChanges();
     await fixture.whenStable();
 
@@ -816,43 +1045,52 @@ describe('CodingJobsComponent', () => {
     );
   });
 
-  it('blocks direct management actions without coding-manager access', fakeAsync(() => {
-    component.canManageCodingJobs = false;
-    component.selection.select(component.dataSource.data[0]);
+  it('blocks direct management actions without coding-manager access', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      component.canManageCodingJobs.set(false);
+      component.selection.select(component.dataSource.data[0]);
 
-    component.deleteCodingJob(mockCodingJobs[0] as CodingJob);
-    component.bulkDeleteCodingJobs();
-    component.openTransferCodingCasesDialog();
-    tick();
+      component.deleteCodingJob(mockCodingJobs[0] as CodingJob);
+      component.bulkDeleteCodingJobs();
+      component.openTransferCodingCasesDialog();
+      await jest.advanceTimersByTimeAsync(0);
 
-    expect(matDialogMock.open).not.toHaveBeenCalled();
-    expect(codingJobBackendServiceMock.deleteCodingJob).not.toHaveBeenCalled();
-    expect(codingJobBackendServiceMock.transferCodingCases).not.toHaveBeenCalled();
-    expect(matSnackBarMock.open).toHaveBeenCalledWith(
-      'Keine Berechtigung zum Verwalten von Kodierjobs.',
-      'Schließen',
-      { duration: 4000 }
-    );
-  }));
+      expect(matDialogMock.open).not.toHaveBeenCalled();
+      expect(codingJobBackendServiceMock.deleteCodingJob).not.toHaveBeenCalled();
+      expect(codingJobBackendServiceMock.transferCodingCases).not.toHaveBeenCalled();
+      expect(matSnackBarMock.open).toHaveBeenCalledWith(
+        'Keine Berechtigung zum Verwalten von Kodierjobs.',
+        'Schließen',
+        { duration: 4000 }
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
-  it('should handle bulk delete', fakeAsync(() => {
-    const jobs = [component.dataSource.data[0]];
-    component.selection.select(...jobs);
-    expect(component.selection.selected.length).toBe(1);
+  it('should handle bulk delete', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const jobs = [component.dataSource.data[0]];
+      component.selection.select(...jobs);
+      expect(component.selection.selected.length).toBe(1);
 
-    (matDialogMock.open as jest.Mock).mockReturnValue({
-      afterClosed: () => of(true)
-    });
+      (matDialogMock.open as jest.Mock).mockReturnValue({
+        afterClosed: () => of(true)
+      });
 
-    component.bulkDeleteCodingJobs();
-    tick(); // Dialog afterClosed
-    flush(); // All deletions
+      component.bulkDeleteCodingJobs();
+      await jest.advanceTimersByTimeAsync(0); // Dialog afterClosed
+      await jest.runOnlyPendingTimersAsync(); // All deletions
 
-    expect(codingJobBackendServiceMock.deleteCodingJob).toHaveBeenCalledTimes(
-      1
-    );
-    expect(matSnackBarMock.open).toHaveBeenCalled();
-  }));
+      expect(codingJobBackendServiceMock.deleteCodingJobs).toHaveBeenCalledWith(1, jobs.map(job => job.id));
+      expect(codingJobBackendServiceMock.deleteCodingJob).not.toHaveBeenCalled();
+      expect(matSnackBarMock.open).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('should ignore window focus by default', () => {
     const loadSpy = jest.spyOn(component, 'loadCodingJobs');
@@ -860,8 +1098,20 @@ describe('CodingJobsComponent', () => {
     expect(loadSpy).not.toHaveBeenCalled();
   });
 
+  it('blocks mixed-owner bulk deletion before confirmation or a request', () => {
+    const permissions = component.permissions;
+    (permissions.canEdit as jest.Mock).mockImplementation(job => job.creatorUserId === 7);
+    const jobs = component.dataSource.data.map((job, index) => ({ ...job, id: index + 1, creatorUserId: index === 0 ? 7 : 8 }));
+    component.selection.clear();
+    component.selection.select(...jobs);
+    expect(component.canDeleteSelectedJobs()).toBe(false);
+    component.bulkDeleteCodingJobs();
+    expect(matDialogMock.open).not.toHaveBeenCalled();
+    expect(codingJobBackendServiceMock.deleteCodingJobs).not.toHaveBeenCalled();
+  });
+
   it('should handle window focus when auto reload is enabled', () => {
-    component.autoReloadOnFocus = true;
+    fixture.componentRef.setInput('autoReloadOnFocus', true);
     const loadSpy = jest.spyOn(component, 'loadCodingJobs');
     window.dispatchEvent(new Event('focus'));
     expect(loadSpy).toHaveBeenCalled();
@@ -942,48 +1192,86 @@ describe('CodingJobsComponent', () => {
     );
   });
 
-  it('should handle restart coding job', fakeAsync(() => {
-    const job = mockCodingJobs[0] as CodingJob;
+  it('should handle restart coding job', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const job = mockCodingJobs[0] as CodingJob;
+      (matDialogMock.open as jest.Mock).mockReturnValue({
+        afterClosed: () => of(true)
+      });
+      (
+        codingJobBackendServiceMock.restartCodingJobWithOpenUnits as jest.Mock
+      ).mockReturnValue(of(job));
+      (codingJobBackendServiceMock.startCodingJob as jest.Mock).mockReturnValue(
+        of({
+          total: 1,
+          firstReplayUrl: 'http://replay.url',
+          items: [
+            {
+              unitName: 'Unit 1',
+              variableId: 'Var 1',
+              personLogin: 'Person 1',
+              personCode: 'Code 1',
+              bookletName: 'Booklet 1',
+              replayUrl: 'http://replay.url'
+            }
+          ]
+        })
+      );
+      window.open = jest.fn();
+
+      component.restartCodingJob(job);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(matDialogMock.open).toHaveBeenCalled();
+      expect(
+        codingJobBackendServiceMock.restartCodingJobWithOpenUnits
+      ).toHaveBeenCalledWith(1, job.id);
+      expect(codingJobBackendServiceMock.startCodingJob).toHaveBeenCalledWith(
+        1,
+        job.id
+      );
+      expect(window.open).toHaveBeenCalled();
+      expect((window.open as jest.Mock).mock.calls[0][0]).toContain(
+        'onlyOpen=true'
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each(['review', 'results_applied'])('does not restart a protected %s job programmatically', status => {
+    const job = {
+      ...mockCodingJobs[0],
+      status
+    } as CodingJob;
     (matDialogMock.open as jest.Mock).mockReturnValue({
       afterClosed: () => of(true)
     });
-    (
-      codingJobBackendServiceMock.restartCodingJobWithOpenUnits as jest.Mock
-    ).mockReturnValue(of(job));
-    (codingJobBackendServiceMock.startCodingJob as jest.Mock).mockReturnValue(
-      of({
-        total: 1,
-        firstReplayUrl: 'http://replay.url',
-        items: [
-          {
-            unitName: 'Unit 1',
-            variableId: 'Var 1',
-            personLogin: 'Person 1',
-            personCode: 'Code 1',
-            bookletName: 'Booklet 1',
-            replayUrl: 'http://replay.url'
-          }
-        ]
-      })
-    );
-    window.open = jest.fn();
 
     component.restartCodingJob(job);
-    tick();
 
-    expect(matDialogMock.open).toHaveBeenCalled();
-    expect(
-      codingJobBackendServiceMock.restartCodingJobWithOpenUnits
-    ).toHaveBeenCalledWith(1, job.id);
-    expect(codingJobBackendServiceMock.startCodingJob).toHaveBeenCalledWith(
-      1,
-      job.id
-    );
-    expect(window.open).toHaveBeenCalled();
-    expect((window.open as jest.Mock).mock.calls[0][0]).toContain(
-      'onlyOpen=true'
-    );
-  }));
+    expect(matDialogMock.open).not.toHaveBeenCalled();
+    expect(codingJobBackendServiceMock.restartCodingJobWithOpenUnits).not.toHaveBeenCalled();
+    expect(codingJobBackendServiceMock.startCodingJob).not.toHaveBeenCalled();
+  });
+
+  it('does not restart a job that becomes protected while confirmation is open', () => {
+    const job = { ...mockCodingJobs[0] } as CodingJob;
+    const confirmation = new Subject<boolean>();
+    (matDialogMock.open as jest.Mock).mockReturnValue({
+      afterClosed: () => confirmation
+    });
+
+    component.restartCodingJob(job);
+    job.status = 'review';
+    confirmation.next(true);
+    confirmation.complete();
+
+    expect(matDialogMock.open).toHaveBeenCalledTimes(1);
+    expect(codingJobBackendServiceMock.restartCodingJobWithOpenUnits).not.toHaveBeenCalled();
+    expect(codingJobBackendServiceMock.startCodingJob).not.toHaveBeenCalled();
+  });
 
   it('should calculate next id correctly', () => {
     expect(

@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   Observable, catchError, map, of, switchMap
 } from 'rxjs';
+import { prepareBrowserDownload } from '../../shared/utils/browser-download';
 import { SERVER_URL } from '../../injection-tokens';
 import { AppService, WorkspaceTokenPolicy } from '../../core/services/app.service';
 import { CodeBookContentSetting } from '../../../../../../api-dto/coding/codebook-content-setting';
@@ -13,7 +14,7 @@ import {
   DEFAULT_EXTERNAL_REPLAY_TOKEN_DURATION_DAYS,
   EXTERNAL_REPLAY_WORKSPACE_TOKEN_SCOPES
 } from '../../core/services/auth-session.config';
-import { WorkspaceSettingsService } from '../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../shared/services/workspace/workspace-settings.service';
 
 @Injectable({
   providedIn: 'root'
@@ -41,9 +42,9 @@ export class CodingExportService {
           `${this.serverUrl}admin/workspace/${workspace_id}/coding/coding-list`,
           {
             params,
-            responseType: 'blob' as 'json'
+            responseType: 'blob'
           }
-        ) as unknown as Observable<Blob>;
+        );
       })
     );
   }
@@ -65,9 +66,9 @@ export class CodingExportService {
           `${this.serverUrl}admin/workspace/${workspace_id}/coding/coding-list/excel`,
           {
             params,
-            responseType: 'blob' as 'json'
+            responseType: 'blob'
           }
-        ) as unknown as Observable<Blob>;
+        );
       })
     );
   }
@@ -98,9 +99,9 @@ export class CodingExportService {
           `${this.serverUrl}admin/workspace/${workspace_id}/coding/results-by-version`,
           {
             params,
-            responseType: 'blob' as 'json'
+            responseType: 'blob'
           }
-        ) as unknown as Observable<Blob>;
+        );
       })
     );
   }
@@ -133,9 +134,9 @@ export class CodingExportService {
           `${this.serverUrl}admin/workspace/${workspace_id}/coding/results-by-version/excel`,
           {
             params,
-            responseType: 'blob' as 'json'
+            responseType: 'blob'
           }
-        ) as unknown as Observable<Blob>;
+        );
       })
     );
   }
@@ -187,22 +188,22 @@ export class CodingExportService {
     workspaceId: number,
     jobId: string
   ): Observable<{
-      status: string;
-      progress: number;
-      progressPhase?: 'preparing' | 'counting' | 'writing' | 'finalizing' | 'completed';
-      processedRows?: number;
-      totalRows?: number;
-      progressMessage?: string;
-      result?: {
-        fileId: string;
-        fileName: string;
-        fileSize: number;
-        workspaceId: number;
-        exportFormat: string;
-        createdAt: number;
-      };
-      error?: string;
-    }> {
+    status: string;
+    progress: number;
+    progressPhase?: 'preparing' | 'counting' | 'writing' | 'finalizing' | 'completed';
+    processedRows?: number;
+    totalRows?: number;
+    progressMessage?: string;
+    result?: {
+      fileId: string;
+      fileName: string;
+      fileSize: number;
+      workspaceId: number;
+      exportFormat: string;
+      createdAt: number;
+    };
+    error?: string;
+  }> {
     return this.http.get<{
       status: string;
       progress: number;
@@ -348,6 +349,10 @@ export class CodingExportService {
     return this.http.get<ExportJobStatusResponseDto>(
       `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}`
     );
+  }
+
+  prepareResultsCsvDownload(workspaceId: number, jobId: string): Observable<string> {
+    return prepareBrowserDownload(this.http, `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}/download`);
   }
 
   downloadExportFile(workspaceId: number, jobId: string): Observable<Blob> {

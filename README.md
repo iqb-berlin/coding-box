@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="apps/frontend/src/assets/icons/kodierbox.svg" alt="Kodierbox-Logo" width="144" height="144">
+</p>
+
 ![GitHub Release (latest SemVer)](https://img.shields.io/github/v/release/iqb-berlin/coding-box)
 [![pipeline status](https://scm.cms.hu-berlin.de/iqb/studio-lite/badges/main/pipeline.svg)](https://scm.cms.hu-berlin.de/iqb/studio-lite/-/commits/main)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -7,6 +11,20 @@
 Mit dieser Web-Anwendung werden Testergebnisse aus einem [Verona](https://verona-interfaces.github.io)-kompatiblen
 Testsystem kodiert.
 Die Dokumentation dazu finden Sie [hier](https://iqb-berlin.github.io/tba-info/).
+
+Die [Übersicht der IQB-Schnittstellen](docs/architecture/iqb-plugin-interfaces.md) beschreibt die unterstützten Schemer-Versionen, die Variablenformate und die Prüfung von VOCS-Dateien.
+
+## Player im Replay
+
+Beim Start liest die Kodierbox die Schnittstellenversion aus der Ready-Nachricht des Players. Sie akzeptiert sowohl serialisierte JSON-Metadaten als auch das Metadatenobjekt bisheriger aspect-Player.
+
+| Player-Schnittstelle | Start im Replay | Druckansicht |
+| --- | --- | --- |
+| Verona 1 | `vo.ToPlayer.DataTransfer` | gleicher Befehl ohne Druckparameter |
+| Verona 2–6 | `vopStartCommand` mit `buttons` und Fortschritt `none` | `concat-scroll`, `on` |
+| IQB plugin-player 7.0 | `vopStartCommand` mit `BUTTONS` und Fortschritt `NONE` | `CONCAT_SCROLL`, `ON` |
+
+Die Kodierbox übersetzt die Protokollwerte beim Nachrichtenaustausch mit dem Player. Für bereits gespeicherte Antworten ist dafür keine Datenmigration erforderlich. [Spezifikation für plugin-player 7.0](https://github.com/iqb-specifications/plugin-player/blob/7.0/playerapi.yaml)
 
 ## Entwicklung
 
@@ -35,8 +53,8 @@ Dieses Repository folgt dem Git-Flow-Branching-Modell:
 
 Stellen Sie sicher, dass die folgenden Tools auf Ihrem System installiert sind:
 
-* Node.js
-* npm
+* Node.js 24.22.1 (`nvm use`, siehe `.nvmrc`)
+* npm 11.19.1
 * Docker
 * Docker Compose
 * Make
@@ -51,11 +69,38 @@ Stellen Sie sicher, dass die folgenden Tools auf Ihrem System installiert sind:
    cp .env.dev.template .env.dev
    ```
 
-2. Installieren Sie die Abhängigkeiten:
+2. Kopieren Sie die Vorlage der Keycloak-Realm-Konfiguration:
+
+   ```
+   cp config/keycloak/realm/coding-box-realm.config.template config/keycloak/realm/coding-box-realm.config
+   ```
+
+3. Ersetzen Sie den Shell-Befehl für den Timestamp durch einen numerischen Wert:
+
+   Öffnen Sie die Datei `config/keycloak/realm/coding-box-realm.config` und ersetzen Sie
+   `CODING_BOX_ADMIN_CREATED_TIMESTAMP=date --utc +"%s%3N"`
+   durch einen aktuellen Timestamp in Millisekunden, z.B.:
+   `CODING_BOX_ADMIN_CREATED_TIMESTAMP=1775907461877`
+
+4. Installieren Sie die Abhängigkeiten:
 
    ```
    npm install
    ```
+
+5. **Standard-Anmeldedaten für die Entwicklung**
+
+   Nach dem Start der Umgebung sind folgende Standard-Anmeldedaten verfügbar:
+
+   - **Keycloak Admin Console** (http://localhost:8080/admin):
+     - Benutzername: `admin`
+     - Passwort: `change_me`
+
+   - **Kodierbox Realm** (http://localhost:8080/realms/coding-box):
+     - Benutzername: `coding-box-admin`
+     - Passwort: `change_me`
+
+   **Wichtig:** Ändern Sie diese Passwörter nach dem ersten Login aus Sicherheitsgründen.
 
 ---
 
@@ -126,7 +171,8 @@ npm run start-backend
 ### Zugriff auf die Anwendung
 
 * Frontend: [http://localhost:4200](http://localhost:4200)
-* Backend Swagger UI: [http://localhost:3333/api](http://localhost:3333/api)
+* Backend Swagger UI: [http://localhost:3333/api/docs](http://localhost:3333/api/docs)
+* [API-Umstellung für Testcenter-Import und Hintergrundjobs](docs/backend-api-validation.md#workspace-client-migration)
 
 ---
 
@@ -151,6 +197,10 @@ make dev-volumes-clean
 
 
 ## Installation (Produktivumgebung)
+
+Neuinstallationen verwenden PostgreSQL 17. Bestehende Installationen auf PostgreSQL 14
+können Sie im eigenen Wartungsfenster umstellen. [Kurzanleitung zum Wechsel auf PostgreSQL 17](docs/postgresql-17-migration.md)
+
 Um das Kodiersystem zu verwenden, muss es auf einem Server installiert sein.
 Die technische Basis hierfür ist [Docker](https://www.docker.com/).
 Die Installation, Aktualisierung und Bedienung des Servers kann durch die Ansteuerung sogenannter Make-Targets erfolgen,
@@ -190,6 +240,12 @@ Bitte beachten Sie hierbei, dass selbst-signierte Zertifikate nur eine Notlösun
 **Sicherheitswarnung** in Ihrem Browser führen werden.
 
 ### Automatische Updates
+
+**Vor dem Wechsel auf 2.0.0** die bestehende Installation sichern und die
+[OIDC-Einstellungen in `.env.coding-box` manuell ergänzen](docs/auth-upgrade-and-restore.md).
+Das gilt auch für die Vorlage aus 1.17.4. Der Updater prüft die Angaben und
+ersetzt bei Bedarf einen unsicheren Workspace-Signaturschlüssel.
+
 Um weiterentwickelte Software-Versionen von Kodierbox oder der IQB-Infrastruktur zu installieren,
 ein abgelaufenes selbst-signiertes TLS-Zertifikat zu erneuern
 oder die Login-Daten für die Infrastruktur zu ändern,
@@ -214,6 +270,30 @@ und geben Sie danach folgenden Befehl zum Hochfahren der Webanwendung ein:
 make coding-box-up
 ```
 
+## Authentication
+
+### Keycloak Auth Flow (OIDC + PKCE)
+
+Die Anwendung nutzt **Keycloak** als Identity Provider mit dem **OAuth2 Authorization Code Flow** und **PKCE**:
+
+1. **Login starten** (`GET /api/auth/login`): Backend erzeugt `state` und PKCE (`code_verifier`, `code_challenge`) und leitet zum Keycloak‑Login weiter.
+2. **Benutzer‑Login**: Nutzer meldet sich bei Keycloak an (Passwort, SSO, etc.).
+3. **Callback** (`GET /api/auth/callback`): Keycloak liefert `code` und `state` zurück.
+4. **Token‑Exchange**: Backend tauscht `code` gegen Tokens am Keycloak‑Token‑Endpoint, mit PKCE `code_verifier` (ohne Client‑Secret).
+5. **Userinfo**: Backend ruft User‑Profil via `userinfo`‑Endpoint ab.
+6. **User‑Persistenz**: Nutzer wird in der lokalen DB gespeichert (Identität über `sub`).
+7. **Token‑Weitergabe**: Backend leitet den Nutzer zur Frontend‑URL zurück und hängt `token`, `id_token`, `refresh_token` als Query‑Params an.
+8. **Frontend‑Session**: Frontend speichert Tokens in `localStorage` und lädt `auth-data` (Arbeitsbereiche).
+
+Details:
+- `state` enthält optional die Ziel‑URL (`redirect_uri`) und wird serverseitig geprüft.
+- PKCE‑Verifier wird serverseitig kurzzeitig gespeichert (TTL 5 Minuten).
+- API‑Requests senden den Access‑Token als `Authorization: Bearer <token>`.
+- Logout nutzt `POST /api/auth/logout` und invalidiert die SSO‑Session bei Keycloak.
+
+---
+
+## Additional Information
 Nachdem die Prozesse dieser Befehle beendet sind, ist der Edge-Router und das Monitoring aktiv, die Kodierbox
 Datenbank eingerichtet, die Kodierbox API und Web-Site ansprechbar.
 Ein Zugriff auf den Server über einen Browser sollte dann sofort möglich sein.
@@ -300,6 +380,14 @@ historische GeoGebra-Pfade unter `/api/packages/GeoGebra/...`.
 Bitte beachten Sie die GeoGebra-Lizenzbedingungen unter
 <https://www.geogebra.org/license>; insbesondere ist die freie Nutzung auf
 nicht-kommerzielle Zwecke beschränkt.
+
+### HTTPS-Verbindungen zum Testcenter
+
+Die Kodierbox prüft Zertifikate und Hostnamen aller Testcenter-Verbindungen.
+Für individuelle HTTPS-Adressen mit privater Zertifizierungsstelle muss deren
+CA vor dem Upgrade im Backend hinterlegt werden. Die
+[Testcenter-TLS-Anleitung](docs/testcenter-tls-de.md) beschreibt die optionale
+Docker-Konfiguration, den Neustart und die Prüfung der Verbindung.
 
 ## Update/Anpassen
 Achtung: Sorgen Sie vor einem Update stets für ein Backup (z. B. Snapshot-Funktion des Servers).

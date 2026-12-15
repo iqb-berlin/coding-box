@@ -43,10 +43,6 @@ describe('TestTakersValidationService', () => {
     service = TestBed.inject(TestTakersValidationService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('validate', () => {
     it('should create task, poll, and save results', done => {
       const mockTask = { id: 100, status: 'completed' } as ValidationTaskDto;

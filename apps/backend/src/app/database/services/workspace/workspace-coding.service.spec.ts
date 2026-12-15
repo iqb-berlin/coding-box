@@ -305,10 +305,6 @@ describe('WorkspaceCodingService', () => {
     service = module.get<WorkspaceCodingService>(WorkspaceCodingService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('processTestPersonsBatch', () => {
     const workspaceId = 1;
     const personIds = ['1', '2'];
@@ -537,53 +533,22 @@ describe('WorkspaceCodingService', () => {
   describe('exportCodingResultsAggregated', () => {
     const workspaceId = 1;
 
-    beforeEach(() => {
-      // Mock ExcelJS
-      jest.mock('exceljs', () => ({
-        Workbook: jest.fn().mockImplementation(() => ({
-          addWorksheet: jest.fn().mockReturnValue({
-            columns: [],
-            addRow: jest.fn(),
-            getRow: jest.fn().mockReturnValue({
-              font: {},
-              fill: {}
-            })
-          }),
-          xlsx: {
-            writeBuffer: jest
-              .fn()
-              .mockResolvedValue(Buffer.from('mock-excel-data'))
-          }
-        }))
-      }));
-    });
-
     it('should successfully export aggregated coding results', async () => {
-      const result = await service.exportCodingResultsAggregated(workspaceId);
+      const result = await service.exportCodingResultsAggregated({ workspaceId, outputCommentsInsteadOfCodes: true });
 
       expect(result).toBeInstanceOf(Buffer);
       expect(
         mockCodingExportService.exportCodingResultsAggregated
-      ).toHaveBeenCalledWith(workspaceId, false);
+      ).toHaveBeenCalledWith({ workspaceId, outputCommentsInsteadOfCodes: true });
     });
 
-    it('should throw error when no coded responses found', async () => {
+    it('should propagate errors from the aggregated export', async () => {
       mockCodingExportService.exportCodingResultsAggregated.mockRejectedValueOnce(
         new Error('Could not export aggregated coding results')
       );
 
       await expect(
-        service.exportCodingResultsAggregated(workspaceId)
-      ).rejects.toThrow('Could not export aggregated coding results');
-    });
-
-    it('should handle database errors during export', async () => {
-      mockCodingExportService.exportCodingResultsAggregated.mockRejectedValueOnce(
-        new Error('Could not export aggregated coding results')
-      );
-
-      await expect(
-        service.exportCodingResultsAggregated(workspaceId)
+        service.exportCodingResultsAggregated({ workspaceId })
       ).rejects.toThrow('Could not export aggregated coding results');
     });
   });
@@ -592,12 +557,12 @@ describe('WorkspaceCodingService', () => {
     const workspaceId = 1;
 
     it('should successfully export coding results by variable', async () => {
-      const result = await service.exportCodingResultsByVariable(workspaceId);
+      const result = await service.exportCodingResultsByVariable({ workspaceId });
 
       expect(result).toBeInstanceOf(Buffer);
       expect(
         mockCodingExportService.exportCodingResultsByVariable
-      ).toHaveBeenCalledWith(workspaceId, false, false, false, false);
+      ).toHaveBeenCalledWith({ workspaceId });
     });
 
     it('should handle database errors during export', async () => {
@@ -606,7 +571,7 @@ describe('WorkspaceCodingService', () => {
       );
 
       await expect(
-        service.exportCodingResultsByVariable(workspaceId)
+        service.exportCodingResultsByVariable({ workspaceId })
       ).rejects.toThrow('Could not export coding results by variable');
     });
   });
@@ -789,12 +754,13 @@ describe('WorkspaceCodingService', () => {
 
       const result = await service.createDistributedCodingJobs(
         workspaceId,
-        request
+        request,
+        7
       );
 
       expect(
         mockCodingJobOperationsService.createDistributedCodingJobs
-      ).toHaveBeenCalledWith(workspaceId, request);
+      ).toHaveBeenCalledWith(workspaceId, request, 7);
       expect(result).toEqual(expectedResult);
     });
   });
@@ -863,11 +829,11 @@ describe('WorkspaceCodingService', () => {
         .fn()
         .mockResolvedValue(expectedResult);
 
-      const result = await service.importExternalCoding(workspaceId, body);
+      const result = await service.importExternalCoding(workspaceId, body, 7);
 
       expect(
         mockExternalCodingImportService.importExternalCoding
-      ).toHaveBeenCalledWith(workspaceId, body);
+      ).toHaveBeenCalledWith(workspaceId, body, undefined, 7);
       expect(result).toEqual(expectedResult);
     });
 
@@ -888,12 +854,13 @@ describe('WorkspaceCodingService', () => {
       const result = await service.importExternalCodingWithProgress(
         workspaceId,
         body,
-        progressCallback
+        progressCallback,
+        7
       );
 
       expect(
         mockExternalCodingImportService.importExternalCodingWithProgress
-      ).toHaveBeenCalledWith(workspaceId, body, progressCallback);
+      ).toHaveBeenCalledWith(workspaceId, body, progressCallback, 7);
       expect(result).toEqual(expectedResult);
     });
   });
@@ -961,6 +928,7 @@ describe('WorkspaceCodingService', () => {
   });
 
   describe('Job Management Operations', () => {
+    const workspaceId = 1;
     const jobId = 'test-job-123';
 
     describe('pauseJob', () => {
@@ -971,10 +939,10 @@ describe('WorkspaceCodingService', () => {
         };
         mockBullJobManagementService.pauseJob.mockResolvedValue(expectedResult);
 
-        const result = await service.pauseJob(jobId);
+        const result = await service.pauseJob(jobId, workspaceId);
 
         expect(mockBullJobManagementService.pauseJob).toHaveBeenCalledWith(
-          jobId
+          jobId, workspaceId
         );
         expect(result).toEqual(expectedResult);
       });
@@ -983,7 +951,7 @@ describe('WorkspaceCodingService', () => {
         const expectedResult = { success: false, message: 'Job not found' };
         mockBullJobManagementService.pauseJob.mockResolvedValue(expectedResult);
 
-        const result = await service.pauseJob(jobId);
+        const result = await service.pauseJob(jobId, workspaceId);
 
         expect(result.success).toBe(false);
       });
@@ -999,10 +967,10 @@ describe('WorkspaceCodingService', () => {
           expectedResult
         );
 
-        const result = await service.resumeJob(jobId);
+        const result = await service.resumeJob(jobId, workspaceId);
 
         expect(mockBullJobManagementService.resumeJob).toHaveBeenCalledWith(
-          jobId
+          jobId, workspaceId
         );
         expect(result).toEqual(expectedResult);
       });
@@ -1016,7 +984,7 @@ describe('WorkspaceCodingService', () => {
           expectedResult
         );
 
-        const result = await service.resumeJob(jobId);
+        const result = await service.resumeJob(jobId, workspaceId);
 
         expect(result.success).toBe(false);
       });
@@ -1033,10 +1001,10 @@ describe('WorkspaceCodingService', () => {
           expectedResult
         );
 
-        const result = await service.restartJob(jobId);
+        const result = await service.restartJob(jobId, workspaceId);
 
         expect(mockBullJobManagementService.restartJob).toHaveBeenCalledWith(
-          jobId
+          jobId, workspaceId
         );
         expect(result).toEqual(expectedResult);
       });
@@ -1050,7 +1018,7 @@ describe('WorkspaceCodingService', () => {
           expectedResult
         );
 
-        const result = await service.restartJob(jobId);
+        const result = await service.restartJob(jobId, workspaceId);
 
         expect(result.success).toBe(false);
       });
@@ -1574,13 +1542,9 @@ describe('WorkspaceCodingService', () => {
       );
 
       await expect(
-        service.exportCodingResultsByVariable(
-          workspaceId,
-          true,
-          true,
-          true,
-          true
-        )
+        service.exportCodingResultsByVariable({
+          workspaceId, includeModalValue: true, includeDoubleCoded: false, includeComments: true, outputCommentsInsteadOfCodes: false
+        })
       ).rejects.toThrow('Export failed');
     });
 

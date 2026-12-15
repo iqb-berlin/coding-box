@@ -1,9 +1,8 @@
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { GermanTranslationsTestingModule } from '../../apps/frontend/src/testing/german-translations';
 import { provideHttpClient } from '@angular/common/http';
 import { MAT_DIALOG_DATA, MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { Router } from '@angular/router';
-import { TranslateModule } from '@ngx-translate/core';
 import { of } from 'rxjs';
 
 import { CodingJobResultDialogComponent } from '../../apps/frontend/src/app/coding/components/coding-jobs/coding-job-result-dialog/coding-job-result-dialog.component';
@@ -24,7 +23,7 @@ describe('CodingJobResultDialogComponent review flow', () => {
       id: 1,
       workspace_id: 5,
       name: 'Job Review',
-      status: 'completed',
+      status: 'review',
       created_at: new Date('2026-05-26T08:00:00Z'),
       updated_at: new Date('2026-05-26T08:00:00Z'),
       assignedCoders: [1],
@@ -37,9 +36,8 @@ describe('CodingJobResultDialogComponent review flow', () => {
     });
 
     cy.mount(CodingJobResultDialogComponent, {
-      imports: [TranslateModule.forRoot()],
+      imports: [GermanTranslationsTestingModule],
       providers: [
-        provideNoopAnimations(),
         provideHttpClient(),
         { provide: SERVER_URL, useValue: '/api/' },
         {
@@ -51,7 +49,8 @@ describe('CodingJobResultDialogComponent review flow', () => {
           useValue: {
             codingJob,
             workspaceId: 5,
-            canApplyResults: false
+            canApplyResults: false,
+            canEdit: true
           }
         },
         {

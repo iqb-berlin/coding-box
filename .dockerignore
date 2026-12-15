@@ -5,6 +5,7 @@
 .gitkeep
 .vscode
 *Dockerfile*
+!Dockerfile
 *docker-compose*
 backup
 cache
@@ -15,3 +16,4 @@ node_modules
 release-assets
 secrets
 tmp
+temp

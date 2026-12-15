@@ -4,6 +4,13 @@
 
 # https://gitlab.com/gitlab-org/gitlab/-/issues/206960
 # https://docs.gitlab.com/ee/ci/jobs/job_control.html#cicd-variable-expressions
+.proxy_image_pull_retry:
+  # Proxy pulls can fail before scripts start. Retry runner failures once;
+  # script and test failures must not trigger an automatic retry.
+  retry: &proxy_image_pull_retry
+    max: 1
+    when: runner_system_failure
+
 .default_rules:
   rules:
     - if: $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop"
@@ -17,12 +24,12 @@
 .default_db_rules:
   rules:
     - if: $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop"
+    # Feature branches replace the duplicate develop-PR pipeline, which always
+    # ran these image and Liquibase checks, including documentation-only changes.
     - if: $CI_COMMIT_BRANCH &&
         $CI_COMMIT_BRANCH != "main" &&
         $CI_COMMIT_BRANCH != "develop" &&
         $CI_PIPELINE_SOURCE != "external_pull_request_event"
-      changes:
-        - database/*
     - if: $CI_COMMIT_TAG
       when: never
 
@@ -194,9 +201,11 @@ check-pre-release-rules:
 
 install-dependencies:
   stage: build
+  retry: *proxy_image_pull_retry
+  image: ${DOCKER_HUB_PROXY}node:24.22.1-bookworm
   interruptible: true
   rules:
-    - !reference [ .default_rules, rules ]
+    - !reference [ .quality_gate_rules, rules ]
   needs: []
   cache:
     key:
@@ -213,9 +222,11 @@ install-dependencies:
 
 build-cicd-base-image:
   stage: build
+  retry: *proxy_image_pull_retry
   rules:
     - if: $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop"
       changes:
+        - .gitlab-ci.yml
         - .gitlab-ci/CICD.Dockerfile
     - if: $CI_COMMIT_BRANCH &&
         $CI_COMMIT_BRANCH != "main" &&
@@ -239,7 +250,7 @@ build-cicd-base-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${REGISTRY_PASSWORD}" | docker login -u ${REGISTRY_USER} --password-stdin ${REGISTRY}
   script:
     - docker build
@@ -254,21 +265,26 @@ build-cicd-base-image:
         .
     - docker push -q ${CI_REGISTRY_IMAGE}/${CICD_BASE_IMAGE}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${REGISTRY}
 
 .distributed:
   interruptible: true
+  retry: *proxy_image_pull_retry
   rules:
     - !reference [ .default_rules, rules ]
   needs:
     - install-dependencies
+    - job: build-cicd-base-image
+      optional: true
+      artifacts: false
   artifacts:
     paths:
       - node_modules/.cache/nx
 
 build-db-image:
   stage: build
+  retry: *proxy_image_pull_retry
   interruptible: true
   rules:
     - !reference [ .default_db_rules, rules ]
@@ -286,7 +302,7 @@ build-db-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${REGISTRY_PASSWORD}" | docker login -u ${REGISTRY_USER} --password-stdin ${REGISTRY}
   script:
     - docker build
@@ -299,13 +315,21 @@ build-db-image:
           --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
           --tag ${DB_IMAGE_NAME}:latest
         .
+    - docker build
+          --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY}
+          --build-arg POSTGRES_IMAGE=${POSTGRES17_BASE_IMAGE}
+          --file database/Postgres.Dockerfile
+          --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
+          --tag ${DB_IMAGE_NAME}:latest-pg17
+        .
     - docker push -q -a ${DB_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${REGISTRY}
 
 build-liquibase-image:
   stage: build
+  retry: *proxy_image_pull_retry
   interruptible: true
   rules:
     - !reference [ .default_db_rules, rules ]
@@ -323,7 +347,7 @@ build-liquibase-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${REGISTRY_PASSWORD}" | docker login -u ${REGISTRY_USER} --password-stdin ${REGISTRY}
   script:
     - docker build
@@ -338,24 +362,76 @@ build-liquibase-image:
         .
     - docker push -q -a ${LIQUIBASE_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${REGISTRY}
 
 build-app:
   stage: build
   interruptible: true
   extends: .distributed
+  needs:
+    - install-dependencies
   rules:
-    - !reference [ .default_rules, rules ]
-  image: ${CI_REGISTRY_IMAGE}/${CICD_BASE_IMAGE}
+    - !reference [ .quality_gate_rules, rules ]
+  # A documentation-only follow-up can cancel the pipeline which first builds
+  # a new CICD_BASE_IMAGE tag. Do not depend on that tag already being published.
+  image: ${DOCKER_HUB_PROXY}${BASE_IMAGE}
+  before_script:
+    - apt-get update -qq && apt-get install -y --no-install-recommends git
   script:
-    - npx nx affected --base=HEAD~1 --target=build --parallel=3
+    - npx nx build frontend --configuration=production
+    - npx nx build backend
   artifacts:
     paths:
-      - dist
+      - dist/apps/frontend/
+      - dist/apps/backend/
+
+test-backend-container:
+  stage: test
+  retry: *proxy_image_pull_retry
+  interruptible: true
+  allow_failure: false
+  rules:
+    - !reference [ .default_rules, rules ]
+  needs: []
+  image: ${DOCKER_IMAGE}
+  services:
+    - name: ${DOCKER_SERVICE}
+      variables:
+        HEALTHCHECK_TCP_PORT: "2375"
+      entrypoint: [ "sh", "-c", "dockerd-entrypoint.sh ${DOCKER_DAEMON_OPTIONS}" ]
+      alias: docker
+  before_script:
+    - docker --version
+    - timeout 120 sh -c 'until docker info; do sleep 2; done'
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then echo "${CI_DEPENDENCY_PROXY_PASSWORD}" | docker login -u "${CI_DEPENDENCY_PROXY_USER}" --password-stdin "${CI_DEPENDENCY_PROXY_SERVER}"; fi
+  script:
+    # Build the actual production Dockerfiles; keep both images in this job.
+    - docker build --progress plain --pull --platform linux/amd64 --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY} --target builder --tag coding-box-base:ci-${CI_JOB_ID} .
+    - docker build --progress plain --platform linux/amd64 --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY} --build-arg BASE_IMAGE_NAME=coding-box-base:ci-${CI_JOB_ID} --build-arg PROJECT=backend --file apps/backend/Dockerfile --target prod --tag coding-box-backend:ci-${CI_JOB_ID} .
+    - docker run --rm --entrypoint node coding-box-backend:ci-${CI_JOB_ID} --version
+    - >-
+      docker run --rm --entrypoint node coding-box-backend:ci-${CI_JOB_ID} -e
+      "const assert = require('node:assert/strict');
+      for (const name of ['@nestjs/core', '@nestjs/common', '@nestjs/platform-express', '@nestjs/typeorm', '@nestjs/bullmq', '@nestjs-modules/ioredis', 'pg']) require(name);
+      assert.equal(require('libxmljs2').parseXml('<runtime/>').root().name(), 'runtime');
+      assert.ok(require('sqlite3').Database);
+      console.log('Linux production dependencies loaded successfully');"
+    - >-
+      if docker run --rm -e APP_ROLE=api -e JWT_SECRET= coding-box-backend:ci-${CI_JOB_ID} > container-startup.log 2>&1;
+      then cat container-startup.log; echo 'Invalid production configuration unexpectedly started'; exit 1; fi
+    - cat container-startup.log
+    - grep -F 'JWT_SECRET must be a non-empty string' container-startup.log
+    - BACKEND_IMAGE=coding-box-backend:ci-${CI_JOB_ID} POSTGRES_TEST_IMAGE=${DOCKER_HUB_PROXY}postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20 REDIS_TEST_IMAGE=${DOCKER_HUB_PROXY}redis:7.4-alpine sh scripts/qa/verify-backend-container.sh
+  artifacts:
+    when: always
+    paths:
+      - container-startup.log
+      - dist/backend-container-proof/
 
 test-db:
   stage: test-db
+  retry: *proxy_image_pull_retry
   interruptible: true
   rules:
     - !reference [ .default_db_rules, rules ]
@@ -451,22 +527,175 @@ test-db:
               --classpath changelog
             history
 
-test-app:
+test-backend:
   stage: test-units
+  image: ${DOCKER_HUB_PROXY}node:24.22.1-bookworm
+  services:
+    - name: ${DOCKER_HUB_PROXY}redis:7.4-alpine
+      alias: bullmq-redis
+    - name: ${DOCKER_HUB_PROXY}postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20
+      alias: kappa-postgres
+      variables:
+        POSTGRES_USER: "kappa_test"
+        POSTGRES_PASSWORD: "kappa_test"
+        POSTGRES_DB: "postgres"
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   extends: .distributed
   rules:
-    - !reference [ .default_rules, rules ]
-  image: ${CI_REGISTRY_IMAGE}/${CICD_BASE_IMAGE}
+    - !reference [ .quality_gate_rules, rules ]
   script:
-    - npx nx affected --base=HEAD~1 --target=test --parallel=1 -- --maxWorkers=2
+    - apt-get update -qq && apt-get install -y --no-install-recommends postgresql-client
+    - node --test scripts/qa/junit-reporter.test.cjs
+    - npx nx exec -- bash "$CI_PROJECT_DIR/scripts/tests/install-migration-regression.sh"
+    - npx nx run backend:typecheck
+    - npx nx run backend:verify-runtime-package
+    - npx nx test backend --configuration=ci --maxWorkers=2 --passWithNoTests=false
+  variables:
+    FORCE_COLOR: "0"
+    KAPPA_QUERY_TEST_DATABASE_URL: "postgresql://kappa_test:kappa_test@kappa-postgres:5432/postgres"
+    BULLMQ_TEST_REDIS_HOST: "bullmq-redis"
+    BULLMQ_TEST_REDIS_PORT: "6379"
+  coverage: '/Statements\s*:\s*(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - coverage/apps/backend/
+    reports:
+      junit: coverage/apps/backend/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/apps/backend/cobertura-coverage.xml
+
+test-backend-integration:
+  stage: test-units
+  image: ${DOCKER_HUB_PROXY}node:24.22.1-bookworm
+  extends: .distributed
+  interruptible: true
+  allow_failure: false
+  rules:
+    - !reference [ .quality_gate_rules, rules ]
+  services:
+    - name: ${DOCKER_HUB_PROXY}redis:7.4-alpine
+      alias: integration-redis
+    - name: ${DOCKER_HUB_PROXY}postgres:14.25-alpine3.24@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20
+      alias: integration-postgres
+      variables:
+        POSTGRES_USER: "integration_test"
+        POSTGRES_PASSWORD: "integration_test"
+        POSTGRES_DB: "postgres"
+  variables:
+    BACKEND_INTEGRATION_POSTGRES_VERSION: "14.25"
+    BACKEND_INTEGRATION_TEST_DATABASE_URL: "postgresql://integration_test:integration_test@integration-postgres:5432/postgres"
+    BULLMQ_TEST_REDIS_HOST: "integration-redis"
+    BULLMQ_TEST_REDIS_PORT: "6379"
+  script:
+    - apt-get update -qq && apt-get install -y --no-install-recommends postgresql-client
+    - npx nx run backend:test-integration
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - coverage/apps/backend/integration-results.json
+      - coverage/apps/backend/integration-junit.xml
+    reports:
+      junit: coverage/apps/backend/integration-junit.xml
+
+test-backend-integration-postgres17:
+  extends: test-backend-integration
+  services:
+    - name: ${DOCKER_HUB_PROXY}redis:7.4-alpine
+      alias: integration-redis
+    - name: ${DOCKER_HUB_PROXY}${POSTGRES17_BASE_IMAGE}
+      alias: integration-postgres
+      variables:
+        POSTGRES_USER: "integration_test"
+        POSTGRES_PASSWORD: "integration_test"
+        POSTGRES_DB: "postgres"
+  variables:
+    BACKEND_INTEGRATION_POSTGRES_VERSION: "17.12"
+
+test-frontend:
+  stage: test-units
+  retry: *proxy_image_pull_retry
+  image: ${DOCKER_HUB_PROXY}node:24.22.1-bookworm
+  interruptible: true
+  allow_failure: false
+  needs:
+    - install-dependencies
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: build-cicd-base-image
+      optional: true
+      artifacts: false
+  rules:
+    - !reference [ .quality_gate_rules, rules ]
+  script:
+    - npx nx run frontend:test-quality-gates
+    - node --test scripts/tests/maintenance-routing.test.mjs
+    - npx nx run frontend:test --configuration=ci --maxWorkers=2
+    - npx nx run frontend:e2e-coverage
+  variables:
+    FORCE_COLOR: "0"
+  coverage: '/Statements\s*:\s*(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - coverage/apps/frontend/
+    reports:
+      junit:
+        - coverage/apps/frontend/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/apps/frontend/cobertura-coverage.xml
+
+test-browser:
+  stage: test-replay
+  interruptible: true
+  image: ${CYPRESS_IMAGE}
+  needs:
+    - install-dependencies
+    - build-app
+  rules:
+    - !reference [ .default_rules, rules ]
+  script:
+    - npx cypress install
+    - npx cypress verify
+    - npx nx run frontend:component-test --browser=electron
+    - npx nx run frontend:e2e --configuration=ci --browser=electron
+    - npx nx run frontend:e2e-report --suites=component,browser
+  after_script:
+    - |
+      if [ "$CI_JOB_STATUS" != "success" ]; then
+        npx nx run frontend:e2e-report --suites=component,browser
+      fi
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: coverage/cypress/*/junit.xml
+    paths:
+      - coverage/cypress/
+      - cypress/screenshots
+      - cypress/videos
+      - cypress/component-screenshots
+      - cypress/component-videos
 
 test-replay-live:
   stage: test-replay
+  retry: *proxy_image_pull_retry
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   image: ${CYPRESS_IMAGE}
+  variables:
+    REPLAY_E2E_PREBUILT: "true"
+    REPLAY_E2E_IMAGE_PREFIX: ${DOCKER_HUB_PROXY}
+    REPLAY_E2E_CONNECT_HOST: docker
+    REPLAY_E2E_PUBLISH_HOST: 0.0.0.0
   services:
     - name: ${DOCKER_SERVICE}
       variables:
@@ -475,56 +704,99 @@ test-replay-live:
       alias: docker
   needs:
     - install-dependencies
+    - build-app
   rules:
-    - if: $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop"
-      changes:
-        - api-dto/coding/**/*
-        - apps/backend/src/app/admin/workspace/workspace-coding-replay*
-        - apps/backend/src/app/database/services/test-results/**/*
-        - apps/frontend/src/app/replay/**/*
-        - cypress/fixtures/replay-datasets/**/*
-        - cypress/e2e/replay-live.cy.ts
-        - cypress/support/replay-e2e.ts
-        - cypress.replay.config.ts
-        - scripts/e2e/replay/**/*
-      when: manual
-    - when: never
+    - !reference [ .quality_gate_rules, rules ]
   before_script:
     - apt-get update
-    - apt-get install --yes --no-install-recommends docker.io docker-compose
-    - until docker info > /dev/null 2>&1; do sleep 1; done
+    # Trixie splits the CLI out of docker.io; the daemon runs in the service.
+    - apt-get install --yes --no-install-recommends docker-cli docker-buildx docker-compose
+    - docker --version
+    - docker compose version
+    - docker buildx version
+    - timeout 120 sh -c 'until docker info; do sleep 2; done'
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then echo "${CI_DEPENDENCY_PROXY_PASSWORD}" | docker login -u "${CI_DEPENDENCY_PROXY_USER}" --password-stdin "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - npx cypress install
+    - npx cypress verify
   script:
-    - npx nx run frontend:e2e-replay-live
+    - npx nx run frontend:e2e-replay-live --configuration=production
+  after_script:
+    - npx nx run frontend:e2e-report --suites=replay-live
   artifacts:
     when: always
-    expire_in: 7 days
+    expire_in: 30 days
+    reports:
+      junit: coverage/cypress/*/junit.xml
     paths:
+      - coverage/cypress/
       - cypress/replay-artifacts/screenshots
       - cypress/replay-artifacts/videos
       - tmp/replay-e2e-artifacts
 
+test-auth-live:
+  extends: test-replay-live
+  after_script:
+    - npx nx run frontend:e2e-report --suites=auth-live
+  script:
+    - npx nx run frontend:test-e2e-harness
+    - npx nx run frontend:e2e-auth-live --configuration=production
+
+test-workflows-live:
+  extends: test-auth-live
+  after_script:
+    - npx nx run frontend:e2e-report --suites=workflows-live
+  script:
+    - npx nx run frontend:e2e-workflows --configuration=production
+
+# Join the three disposable live jobs before publishing. Missing artifacts and
+# skipped/failed required cases must not turn into a successful coverage report.
+test-e2e-report:
+  stage: test-replay
+  retry: *proxy_image_pull_retry
+  interruptible: true
+  allow_failure: false
+  when: always
+  rules:
+    - !reference [ .quality_gate_rules, rules ]
+  needs:
+    - install-dependencies
+    - job: test-replay-live
+    - job: test-auth-live
+    - job: test-workflows-live
+  script:
+    - npx nx run frontend:e2e-report --suites=auth-live,replay-live,workflows-live
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - coverage/cypress/summary.json
+      - coverage/cypress/summary.md
+
 lint-app:
   stage: lint
+  image: ${DOCKER_HUB_PROXY}node:24.22.1-bookworm
   extends: .distributed
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   rules:
-    - !reference [ .default_rules, rules ]
-  image: ${CI_REGISTRY_IMAGE}/${CICD_BASE_IMAGE}
+    - !reference [ .quality_gate_rules, rules ]
   script:
-    - npx nx affected --base=HEAD~1 --target=lint --parallel=2
+    - npx nx run-many --target=lint --parallel=2
+    - npx nx run api-dto:typecheck
+    - npx nx test api-dto --runInBand
 
 audit-app:
   stage: audit
+  retry: *proxy_image_pull_retry
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   rules:
     - !reference [ .default_rules, rules ]
   needs:
     - install-dependencies
   script:
-    - npm audit --audit-level critical
+    - npx nx run frontend:test-dependency-patches
+    - npm audit --audit-level high
 
 build-develop-commit-db-image:
   stage: build-images
@@ -544,7 +816,7 @@ build-develop-commit-db-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -557,9 +829,16 @@ build-develop-commit-db-image:
           --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
           --tag ${DB_IMAGE_NAME}:latest
         .
+    - docker build
+          --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY}
+          --build-arg POSTGRES_IMAGE=${POSTGRES17_BASE_IMAGE}
+          --file database/Postgres.Dockerfile
+          --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
+          --tag ${DB_IMAGE_NAME}:latest-pg17
+        .
     - docker push --quiet --all-tags ${DB_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-develop-commit-liquibase-image:
@@ -580,7 +859,7 @@ build-develop-commit-liquibase-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -595,7 +874,7 @@ build-develop-commit-liquibase-image:
         .
     - docker push --quiet --all-tags ${LIQUIBASE_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-develop-commit-base-image:
@@ -616,7 +895,7 @@ build-develop-commit-base-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -628,7 +907,7 @@ build-develop-commit-base-image:
         .
     - docker push --quiet --all-tags ${BASE_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-develop-commit-backend-image:
@@ -636,6 +915,22 @@ build-develop-commit-backend-image:
   rules:
     - !reference [ .develop_commit_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
     - build-develop-commit-base-image
   image: ${DOCKER_IMAGE}
   services:
@@ -652,7 +947,7 @@ build-develop-commit-backend-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -670,7 +965,7 @@ build-develop-commit-backend-image:
         .
     - docker push --quiet --all-tags ${BACKEND_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-develop-commit-frontend-image:
@@ -678,6 +973,22 @@ build-develop-commit-frontend-image:
   rules:
     - !reference [ .develop_commit_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
     - build-develop-commit-base-image
   image: ${DOCKER_IMAGE}
   services:
@@ -694,7 +1005,7 @@ build-develop-commit-frontend-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -712,7 +1023,7 @@ build-develop-commit-frontend-image:
         .
     - docker push --quiet --all-tags ${FRONTEND_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 scan-develop-commit-db-image:
@@ -1006,12 +1317,40 @@ scan-develop-commit-traefik-image:
       container_scanning: gl-container-scanning-report.json
 
 
+scan-db-image-postgres17:
+  extends: scan-main-commit-db-image-postgres17
+  allow_failure: false
+  rules:
+    - !reference [ .default_db_rules, rules ]
+  needs:
+    - build-db-image
+
 build-pre-release:
   stage: publish-images
   rules:
     - !reference [ .pre-release_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend-integration-postgres17
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
     - job: scan-main-commit-db-image
+      artifacts: false
+    - job: scan-main-commit-db-image-postgres17
       artifacts: false
     - job: scan-main-commit-liquibase-image
       artifacts: false
@@ -1039,15 +1378,18 @@ build-pre-release:
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
     - echo "${DOCKERHUB_PASSWORD}" | docker login -u ${DOCKERHUB_USER} --password-stdin
     - docker pull --quiet ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
+    - docker pull --quiet ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
     - docker pull --quiet ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA}
     - docker pull --quiet ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}
     - docker pull --quiet ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}
   script:
     - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-db:${CI_COMMIT_TAG}
+    - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17 iqbberlin/coding-box-db:${CI_COMMIT_TAG}-pg17
     - docker tag ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-liquibase:${CI_COMMIT_TAG}
     - docker tag ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-backend:${CI_COMMIT_TAG}
     - docker tag ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-frontend:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-db:${CI_COMMIT_TAG}
+    - docker push --quiet iqbberlin/coding-box-db:${CI_COMMIT_TAG}-pg17
     - docker push --quiet iqbberlin/coding-box-liquibase:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-backend:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-frontend:${CI_COMMIT_TAG}

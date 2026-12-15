@@ -1,66 +1,31 @@
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRouteSnapshot, RouterStateSnapshot } from '@angular/router';
+import { ActivatedRouteSnapshot, provideRouter, RouterStateSnapshot } from '@angular/router';
+import { of } from 'rxjs';
+import { AppService } from '../services/app.service';
+import { AuthService } from '../services/auth.service';
+import { canActivateAuth } from './auth.guard';
 
 describe('Auth Guard', () => {
-  beforeEach(() => {
-    TestBed.configureTestingModule({});
+  const state = { url: '/coding' } as RouterStateSnapshot;
+
+  function activate(loggedIn: boolean) {
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: { isLoggedIn: () => loggedIn } },
+        { provide: AppService, useValue: { authData$: of({ userId: 42 }), authBootstrapStatus$: of('ready') } }
+      ]
+    });
+    return TestBed.runInInjectionContext(() => canActivateAuth({} as ActivatedRouteSnapshot, state));
+  }
+
+  it('allows a signed-in user once the user data is available', async () => {
+    expect(await activate(true)).toBe(true);
   });
 
-  describe('Guard Implementation', () => {
-    it('should be defined and importable', async () => {
-      const { canActivateAuth } = await import('./auth.guard');
-      expect(canActivateAuth).toBeDefined();
-    });
-
-    it('should be a valid CanActivateFn', async () => {
-      const { canActivateAuth } = await import('./auth.guard');
-      expect(typeof canActivateAuth).toBe('function');
-    });
-  });
-
-  describe('Security Validation', () => {
-    it('should use keycloak-angular createAuthGuard', async () => {
-      // The guard is created using keycloak-angular's createAuthGuard
-      // which handles authentication validation
-      const { canActivateAuth } = await import('./auth.guard');
-      expect(canActivateAuth).toBeDefined();
-    });
-
-    it('should validate authentication status', () => {
-      // The guard checks the authenticated property from AuthGuardData
-      // This is handled by keycloak-angular internally
-      const mockAuthData = { authenticated: true };
-      expect(mockAuthData.authenticated).toBe(true);
-
-      const mockUnauthData = { authenticated: false };
-      expect(mockUnauthData.authenticated).toBe(false);
-    });
-  });
-
-  describe('Edge Cases', () => {
-    it('should handle route parameters', () => {
-      const emptyRoute = {
-        params: {},
-        queryParams: {},
-        data: {}
-      } as unknown as ActivatedRouteSnapshot;
-
-      expect(emptyRoute.params).toBeDefined();
-      expect(emptyRoute.queryParams).toBeDefined();
-    });
-
-    it('should handle state objects', () => {
-      const testState = { url: '/test-url' } as RouterStateSnapshot;
-      expect(testState.url).toBe('/test-url');
-    });
-  });
-
-  describe('Integration with Keycloak', () => {
-    it('should use keycloak authentication mechanism', async () => {
-      // The guard delegates to keycloak-angular for authentication
-      // This ensures consistent authentication across the application
-      const { canActivateAuth } = await import('./auth.guard');
-      expect(canActivateAuth).toBeDefined();
+  it('preserves the requested route when login is required', async () => {
+    expect(await activate(false)).toMatchObject({
+      queryParams: { auth: 'login-required', returnUrl: state.url }
     });
   });
 });

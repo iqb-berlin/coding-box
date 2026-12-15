@@ -1,8 +1,7 @@
-import {
-  Inject, Injectable, Logger, forwardRef
-} from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, SelectQueryBuilder } from 'typeorm';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import {
   STATISTICS_IGNORED_STATUSES,
   statusStringToNumber
@@ -16,8 +15,8 @@ import {
   applyResolvedExclusionsToQuery,
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
+
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
 
 export type CodingResponseSortBy =
   'unitname' |
@@ -46,8 +45,7 @@ export class CodingResponseQueryService {
     @InjectRepository(ResponseEntity)
     private responseRepository: Repository<ResponseEntity>,
     private workspaceExclusionService: WorkspaceExclusionService,
-    @Inject(forwardRef(() => WorkspaceFilesService))
-    private readonly workspaceFilesService: WorkspaceFilesService
+    @Inject(WORKSPACE_FILE_METADATA_READER) private readonly workspaceFilesService: WorkspaceFileMetadataReader
   ) { }
 
   async getResponsesByStatus(
@@ -59,11 +57,11 @@ export class CodingResponseQueryService {
     sortBy?: CodingResponseSortBy,
     sortDirection?: CodingResponseSortDirection
   ): Promise<{
-      data: ResponseEntity[];
-      total: number;
-      page: number;
-      limit: number;
-    }> {
+    data: ResponseEntity[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
     try {
       const codingVersion = this.normalizeCodingVersion(version);
       const statusNumber = statusStringToNumber(status);
@@ -139,8 +137,8 @@ export class CodingResponseQueryService {
       };
     } catch (error) {
       this.logger.error(
-        `Error getting responses by status: ${error.message}`,
-        error.stack
+        `Error getting responses by status: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw new Error(
         'Could not retrieve responses. Please check the database connection or query.'
@@ -283,8 +281,8 @@ export class CodingResponseQueryService {
       return enrichedResponses;
     } catch (error) {
       this.logger.error(
-        `Failed to fetch responses: ${error.message}`,
-        error.stack
+        `Failed to fetch responses: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw new Error(
         'Could not retrieve responses. Please check the database connection or query.'

@@ -1,20 +1,15 @@
 import {
-  AfterViewInit,
-  Component,
-  ElementRef,
-  OnDestroy,
-  OnInit,
-  ViewChild,
-  inject
+  AfterViewInit, Component, ElementRef, OnDestroy, OnInit, inject, signal, viewChild, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
 import { MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCardModule } from '@angular/material/card';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { TranslateModule } from '@ngx-translate/core';
-import { NgxChartsModule } from '@swimlane/ngx-charts';
+import { VerticalBarChartComponent } from '../../../shared/components/vertical-bar-chart/vertical-bar-chart.component';
 import {
   ReplayBackendService,
   ReplaySourceSummaryResponse
@@ -26,354 +21,316 @@ interface ReplayFrequencyData {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-replay-statistics-dialog',
   standalone: true,
   imports: [
-    CommonModule,
     MatDialogModule,
     MatButtonModule,
     MatCardModule,
     MatTabsModule,
     MatProgressSpinnerModule,
     TranslateModule,
-    NgxChartsModule
+    VerticalBarChartComponent
   ],
   template: `
     <h2 mat-dialog-title>{{ 'workspace.replay-statistics' | translate }}</h2>
     <mat-dialog-content class="dialog-content" #dialogContent>
-      <div *ngIf="loading" class="loading-container">
-        <mat-spinner diameter="50"></mat-spinner>
-        <p>{{ 'workspace.loading-statistics' | translate }}</p>
-      </div>
-
-      <div *ngIf="!loading" class="dialog-body">
-        <div class="stats-container source-summary">
-          <mat-card>
-            <mat-card-content>
-              <div class="source-summary-grid">
-                <div class="source-summary-item">
-                  <span class="stat-label">{{ 'workspace.total-replays' | translate }}</span>
-                  <span class="stat-value">{{ sourceSummary.total }}</span>
-                </div>
-                <div class="source-summary-item">
-                  <span class="stat-label">{{ 'workspace.internal-replays' | translate }}</span>
-                  <span class="stat-value">{{ sourceSummary.internal }}</span>
-                </div>
-                <div class="source-summary-item">
-                  <span class="stat-label">{{ 'workspace.external-token-replays' | translate }}</span>
-                  <span class="stat-value">{{ sourceSummary.external }}</span>
-                </div>
-              </div>
-            </mat-card-content>
-          </mat-card>
+      @if (loading()) {
+        <div class="loading-container">
+          <mat-spinner diameter="50"></mat-spinner>
+          <p>{{ 'workspace.loading-statistics' | translate }}</p>
         </div>
+      }
 
-        <mat-tab-group
-          class="tabs"
-          dynamicHeight="false"
-          (selectedIndexChange)="selectedTabIndex = $event"
-        >
-          <!-- Frequency Tab -->
-          <mat-tab label="{{ 'workspace.replay-frequency' | translate }}">
-            <div class="chart-container">
-              <h3>{{ 'workspace.replay-frequency-by-unit' | translate }}</h3>
-              <ngx-charts-bar-vertical
-                *ngIf="selectedTabIndex === 0"
-                [results]="frequencyData"
-                [xAxis]="true"
-                [yAxis]="true"
-                [showXAxisLabel]="true"
-                [showYAxisLabel]="true"
-                [xAxisLabel]="'workspace.unit' | translate"
-                [yAxisLabel]="'workspace.replay-count' | translate"
-                [scheme]="colorScheme"
-                [showDataLabel]="false"
-                [rotateXAxisTicks]="true"
-                [xAxisTickFormatting]="formatXAxisTick"
-                [view]="wideView"
-              ></ngx-charts-bar-vertical>
-            </div>
-          </mat-tab>
-
-          <!-- Duration Tab -->
-          <mat-tab label="{{ 'workspace.replay-duration' | translate }}">
-            <div class="chart-container">
-              <div class="stats-container">
-                <mat-card>
-                  <mat-card-content>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.min-duration' | translate }}:</span
-                      >
-                      <span class="stat-value">{{
-                        formatMilliseconds(durationStats.min)
-                      }}</span>
-                    </div>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.max-duration' | translate }}:</span
-                      >
-                      <span class="stat-value">{{
-                        formatMilliseconds(durationStats.max)
-                      }}</span>
-                    </div>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.avg-duration' | translate }}:</span
-                      >
-                      <span class="stat-value">{{
-                        formatMilliseconds(durationStats.average)
-                      }}</span>
-                    </div>
-                  </mat-card-content>
-                </mat-card>
-              </div>
-
-              <div class="charts-row">
-                <div class="chart-column">
-                  <h3>
-                    {{ 'workspace.replay-duration-distribution' | translate }}
-                  </h3>
-                  <ngx-charts-bar-vertical
-                    *ngIf="selectedTabIndex === 1"
-                    [results]="durationDistributionData"
-                    [xAxis]="true"
-                    [yAxis]="true"
-                    [showXAxisLabel]="true"
-                    [showYAxisLabel]="true"
-                    [xAxisLabel]="'workspace.duration-milliseconds' | translate"
-                    [yAxisLabel]="'workspace.replay-count' | translate"
-                    [scheme]="colorScheme"
-                    [showDataLabel]="false"
-                    [view]="halfView"
-                  ></ngx-charts-bar-vertical>
+      @if (!loading()) {
+        <div class="dialog-body">
+          <div class="stats-container source-summary">
+            <mat-card>
+              <mat-card-content>
+                <div class="source-summary-grid">
+                  <div class="source-summary-item">
+                    <span class="stat-label">{{ 'workspace.total-replays' | translate }}</span>
+                    <span class="stat-value">{{ sourceSummary().total }}</span>
+                  </div>
+                  <div class="source-summary-item">
+                    <span class="stat-label">{{ 'workspace.internal-replays' | translate }}</span>
+                    <span class="stat-value">{{ sourceSummary().internal }}</span>
+                  </div>
+                  <div class="source-summary-item">
+                    <span class="stat-label">{{ 'workspace.external-token-replays' | translate }}</span>
+                    <span class="stat-value">{{ sourceSummary().external }}</span>
+                  </div>
                 </div>
-
-                <div class="chart-column">
-                  <h3>{{ 'workspace.avg-duration-by-unit' | translate }}</h3>
-                  <ngx-charts-bar-vertical
-                    *ngIf="selectedTabIndex === 1"
-                    [results]="unitDurationData"
-                    [xAxis]="true"
-                    [yAxis]="true"
-                    [showXAxisLabel]="true"
-                    [showYAxisLabel]="true"
+              </mat-card-content>
+            </mat-card>
+          </div>
+          <mat-tab-group
+            class="tabs"
+            dynamicHeight="false"
+            (selectedIndexChange)="selectedTabIndex.set($event)"
+            >
+            <!-- Frequency Tab -->
+            <mat-tab label="{{ 'workspace.replay-frequency' | translate }}">
+              <div class="chart-container">
+                <h3>{{ 'workspace.replay-frequency-by-unit' | translate }}</h3>
+                @if (selectedTabIndex() === 0) {
+                  <coding-box-vertical-bar-chart
+                    [results]="frequencyData()"
                     [xAxisLabel]="'workspace.unit' | translate"
+                    [yAxisLabel]="'workspace.replay-count' | translate"
+                    [rotateXAxisTicks]="true"
+                    [xAxisTickFormatting]="formatXAxisTick"
+                    [view]="wideView()"
+                  ></coding-box-vertical-bar-chart>
+                }
+              </div>
+            </mat-tab>
+            <!-- Duration Tab -->
+            <mat-tab label="{{ 'workspace.replay-duration' | translate }}">
+              <div class="chart-container">
+                <div class="stats-container">
+                  <mat-card>
+                    <mat-card-content>
+                      <div class="stat-item">
+                        <span class="stat-label"
+                          >{{ 'workspace.min-duration' | translate }}:</span
+                          >
+                          <span class="stat-value">{{
+                            formatMilliseconds(durationStats().min)
+                          }}</span>
+                        </div>
+                        <div class="stat-item">
+                          <span class="stat-label"
+                            >{{ 'workspace.max-duration' | translate }}:</span
+                            >
+                            <span class="stat-value">{{
+                              formatMilliseconds(durationStats().max)
+                            }}</span>
+                          </div>
+                          <div class="stat-item">
+                            <span class="stat-label"
+                              >{{ 'workspace.avg-duration' | translate }}:</span
+                              >
+                              <span class="stat-value">{{
+                                formatMilliseconds(durationStats().average)
+                              }}</span>
+                            </div>
+                          </mat-card-content>
+                        </mat-card>
+                      </div>
+                      <div class="charts-row">
+                        <div class="chart-column">
+                          <h3>
+                            {{ 'workspace.replay-duration-distribution' | translate }}
+                          </h3>
+                          @if (selectedTabIndex() === 1) {
+                            <coding-box-vertical-bar-chart
+                              [results]="durationDistributionData()"
+                              [xAxisLabel]="'workspace.duration-milliseconds' | translate"
+                              [yAxisLabel]="'workspace.replay-count' | translate"
+                              [view]="halfView()"
+                            ></coding-box-vertical-bar-chart>
+                          }
+                        </div>
+                        <div class="chart-column">
+                          <h3>{{ 'workspace.avg-duration-by-unit' | translate }}</h3>
+                          @if (selectedTabIndex() === 1) {
+                            <coding-box-vertical-bar-chart
+                              [results]="unitDurationData()"
+                              [xAxisLabel]="'workspace.unit' | translate"
                     [yAxisLabel]="
                       'workspace.avg-duration-milliseconds' | translate
                     "
-                    [scheme]="colorScheme"
-                    [showDataLabel]="false"
-                    [rotateXAxisTicks]="true"
-                    [xAxisTickFormatting]="formatXAxisTick"
-                    [view]="halfView"
-                  ></ngx-charts-bar-vertical>
-                </div>
-              </div>
-            </div>
-          </mat-tab>
-
-          <!-- Day Distribution Tab -->
-          <mat-tab
-            label="{{ 'workspace.replay-distribution-by-day' | translate }}"
-          >
-            <div class="chart-container">
-              <h3>{{ 'workspace.replay-distribution-by-day' | translate }}</h3>
-              <ngx-charts-bar-vertical
-                *ngIf="selectedTabIndex === 2"
-                [results]="dayDistributionData"
-                [xAxis]="true"
-                [yAxis]="true"
-                [showXAxisLabel]="true"
-                [showYAxisLabel]="true"
-                [xAxisLabel]="'workspace.date' | translate"
-                [yAxisLabel]="'workspace.replay-count' | translate"
-                [scheme]="colorScheme"
-                [showDataLabel]="false"
-                [view]="wideView"
-              ></ngx-charts-bar-vertical>
-            </div>
-          </mat-tab>
-
-          <!-- Hour Distribution Tab -->
-          <mat-tab
-            label="{{ 'workspace.replay-distribution-by-hour' | translate }}"
-          >
-            <div class="chart-container">
-              <h3>{{ 'workspace.replay-distribution-by-hour' | translate }}</h3>
-              <ngx-charts-bar-vertical
-                *ngIf="selectedTabIndex === 3"
-                [results]="hourDistributionData"
-                [xAxis]="true"
-                [yAxis]="true"
-                [showXAxisLabel]="true"
-                [showYAxisLabel]="true"
-                [xAxisLabel]="'workspace.hour' | translate"
-                [yAxisLabel]="'workspace.replay-count' | translate"
-                [scheme]="colorScheme"
-                [showDataLabel]="false"
-                [view]="wideView"
-              ></ngx-charts-bar-vertical>
-            </div>
-          </mat-tab>
-
-          <!-- Error Statistics Tab -->
-          <mat-tab label="{{ 'workspace.replay-errors' | translate }}">
-            <div class="chart-container">
-              <div class="stats-container">
-                <mat-card>
-                  <mat-card-content>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.success-rate' | translate }}:</span
-                      >
-                      <span class="stat-value"
-                        >{{ errorStats.successRate.toFixed(2) }}%</span
-                      >
+                              [rotateXAxisTicks]="true"
+                              [xAxisTickFormatting]="formatXAxisTick"
+                              [view]="halfView()"
+                            ></coding-box-vertical-bar-chart>
+                          }
+                        </div>
+                      </div>
                     </div>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.total-replays' | translate }}:</span
-                      >
-                      <span class="stat-value">{{
-                        errorStats.totalReplays
-                      }}</span>
-                    </div>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.successful-replays' | translate }}:</span
-                      >
-                      <span class="stat-value">{{
-                        errorStats.successfulReplays
-                      }}</span>
-                    </div>
-                    <div class="stat-item">
-                      <span class="stat-label"
-                        >{{ 'workspace.failed-replays' | translate }}:</span
-                      >
-                      <span class="stat-value">{{
-                        errorStats.failedReplays
-                      }}</span>
-                    </div>
-                  </mat-card-content>
-                </mat-card>
-              </div>
-
-              <div *ngIf="errorStats.commonErrors.length > 0">
-                <h3>{{ 'workspace.common-errors' | translate }}</h3>
-                <mat-card>
-                  <mat-card-content>
-                    <div
-                      *ngFor="let error of errorStats.commonErrors"
-                      class="error-item"
+                  </mat-tab>
+                  <!-- Day Distribution Tab -->
+                  <mat-tab
+                    label="{{ 'workspace.replay-distribution-by-day' | translate }}"
                     >
-                      <div class="error-count">{{ error.count }}</div>
-                      <div class="error-message">{{ error.message }}</div>
+                    <div class="chart-container">
+                      <h3>{{ 'workspace.replay-distribution-by-day' | translate }}</h3>
+                      @if (selectedTabIndex() === 2) {
+                        <coding-box-vertical-bar-chart
+                          [results]="dayDistributionData()"
+                          [xAxisLabel]="'workspace.date' | translate"
+                          [yAxisLabel]="'workspace.replay-count' | translate"
+                          [view]="wideView()"
+                        ></coding-box-vertical-bar-chart>
+                      }
                     </div>
-                  </mat-card-content>
-                </mat-card>
-              </div>
-
-              <div
-                *ngIf="
-                  errorStats.commonErrors.length === 0 &&
-                  errorStats.failedReplays > 0
-                "
-              >
-                <p>{{ 'workspace.no-error-messages' | translate }}</p>
-              </div>
-            </div>
-          </mat-tab>
-
-          <!-- Failure Distribution by Unit Tab -->
-          <mat-tab
-            label="{{ 'workspace.failure-distribution-by-unit' | translate }}"
-          >
-            <div class="chart-container">
-              <h3>
-                {{ 'workspace.failure-distribution-by-unit' | translate }}
-              </h3>
-              <div *ngIf="failureByUnitData.length === 0">
-                <p>{{ 'workspace.no-failures' | translate }}</p>
-              </div>
-              <ngx-charts-bar-vertical
-                *ngIf="failureByUnitData.length > 0 && selectedTabIndex === 5"
-                [results]="failureByUnitData"
-                [xAxis]="true"
-                [yAxis]="true"
-                [showXAxisLabel]="true"
-                [showYAxisLabel]="true"
-                [xAxisLabel]="'workspace.unit' | translate"
-                [yAxisLabel]="'workspace.failure-count' | translate"
-                [scheme]="colorScheme"
-                [showDataLabel]="false"
-                [rotateXAxisTicks]="true"
-                [xAxisTickFormatting]="formatXAxisTick"
-                [view]="wideView"
-              ></ngx-charts-bar-vertical>
-            </div>
-          </mat-tab>
-
-          <!-- Failure Distribution by Day Tab -->
-          <mat-tab
-            label="{{ 'workspace.failure-distribution-by-day' | translate }}"
-          >
-            <div class="chart-container">
-              <h3>{{ 'workspace.failure-distribution-by-day' | translate }}</h3>
-              <div *ngIf="failureByDayData.length === 0">
-                <p>{{ 'workspace.no-failures' | translate }}</p>
-              </div>
-              <ngx-charts-bar-vertical
-                *ngIf="failureByDayData.length > 0 && selectedTabIndex === 6"
-                [results]="failureByDayData"
-                [xAxis]="true"
-                [yAxis]="true"
-                [showXAxisLabel]="true"
-                [showYAxisLabel]="true"
-                [xAxisLabel]="'workspace.date' | translate"
-                [yAxisLabel]="'workspace.failure-count' | translate"
-                [scheme]="colorScheme"
-                [showDataLabel]="false"
-                [view]="wideView"
-              ></ngx-charts-bar-vertical>
-            </div>
-          </mat-tab>
-
-          <!-- Failure Distribution by Hour Tab -->
-          <mat-tab
-            label="{{ 'workspace.failure-distribution-by-hour' | translate }}"
-          >
-            <div class="chart-container">
-              <h3>
-                {{ 'workspace.failure-distribution-by-hour' | translate }}
-              </h3>
-              <div *ngIf="failureByHourData.length === 0">
-                <p>{{ 'workspace.no-failures' | translate }}</p>
-              </div>
-              <ngx-charts-bar-vertical
-                *ngIf="failureByHourData.length > 0 && selectedTabIndex === 7"
-                [results]="failureByHourData"
-                [xAxis]="true"
-                [yAxis]="true"
-                [showXAxisLabel]="true"
-                [showYAxisLabel]="true"
-                [xAxisLabel]="'workspace.hour' | translate"
-                [yAxisLabel]="'workspace.failure-count' | translate"
-                [scheme]="colorScheme"
-                [showDataLabel]="false"
-                [view]="wideView"
-              ></ngx-charts-bar-vertical>
-            </div>
-          </mat-tab>
-        </mat-tab-group>
-      </div>
-    </mat-dialog-content>
-    <mat-dialog-actions align="end">
-      <button mat-button mat-dialog-close>
-        {{ 'workspace.close' | translate }}
-      </button>
-    </mat-dialog-actions>
-  `,
+                  </mat-tab>
+                  <!-- Hour Distribution Tab -->
+                  <mat-tab
+                    label="{{ 'workspace.replay-distribution-by-hour' | translate }}"
+                    >
+                    <div class="chart-container">
+                      <h3>{{ 'workspace.replay-distribution-by-hour' | translate }}</h3>
+                      @if (selectedTabIndex() === 3) {
+                        <coding-box-vertical-bar-chart
+                          [results]="hourDistributionData()"
+                          [xAxisLabel]="'workspace.hour' | translate"
+                          [yAxisLabel]="'workspace.replay-count' | translate"
+                          [view]="wideView()"
+                        ></coding-box-vertical-bar-chart>
+                      }
+                    </div>
+                  </mat-tab>
+                  <!-- Error Statistics Tab -->
+                  <mat-tab label="{{ 'workspace.replay-errors' | translate }}">
+                    <div class="chart-container">
+                      <div class="stats-container">
+                        <mat-card>
+                          <mat-card-content>
+                            <div class="stat-item">
+                              <span class="stat-label"
+                                >{{ 'workspace.success-rate' | translate }}:</span
+                                >
+                                <span class="stat-value"
+                                  >{{ errorStats().successRate.toFixed(2) }}%</span
+                                  >
+                                </div>
+                                <div class="stat-item">
+                                  <span class="stat-label"
+                                    >{{ 'workspace.total-replays' | translate }}:</span
+                                    >
+                                    <span class="stat-value">{{
+                                      errorStats().totalReplays
+                                    }}</span>
+                                  </div>
+                                  <div class="stat-item">
+                                    <span class="stat-label"
+                                      >{{ 'workspace.successful-replays' | translate }}:</span
+                                      >
+                                      <span class="stat-value">{{
+                                        errorStats().successfulReplays
+                                      }}</span>
+                                    </div>
+                                    <div class="stat-item">
+                                      <span class="stat-label"
+                                        >{{ 'workspace.failed-replays' | translate }}:</span
+                                        >
+                                        <span class="stat-value">{{
+                                          errorStats().failedReplays
+                                        }}</span>
+                                      </div>
+                                    </mat-card-content>
+                                  </mat-card>
+                                </div>
+                                @if (errorStats().commonErrors.length > 0) {
+                                  <div>
+                                    <h3>{{ 'workspace.common-errors' | translate }}</h3>
+                                    <mat-card>
+                                      <mat-card-content>
+                                        @for (error of errorStats().commonErrors; track error) {
+                                          <div
+                                            class="error-item"
+                                            >
+                                            <div class="error-count">{{ error.count }}</div>
+                                            <div class="error-message">{{ error.message }}</div>
+                                          </div>
+                                        }
+                                      </mat-card-content>
+                                    </mat-card>
+                                  </div>
+                                }
+                                @if (
+                                  errorStats().commonErrors.length === 0 &&
+                                  errorStats().failedReplays > 0
+                                  ) {
+                                  <div
+                                    >
+                                    <p>{{ 'workspace.no-error-messages' | translate }}</p>
+                                  </div>
+                                }
+                              </div>
+                            </mat-tab>
+                            <!-- Failure Distribution by Unit Tab -->
+                            <mat-tab
+                              label="{{ 'workspace.failure-distribution-by-unit' | translate }}"
+                              >
+                              <div class="chart-container">
+                                <h3>
+                                  {{ 'workspace.failure-distribution-by-unit' | translate }}
+                                </h3>
+                                @if (failureByUnitData().length === 0) {
+                                  <div>
+                                    <p>{{ 'workspace.no-failures' | translate }}</p>
+                                  </div>
+                                }
+                                @if (failureByUnitData().length > 0 && selectedTabIndex() === 5) {
+                                  <coding-box-vertical-bar-chart
+                                    [results]="failureByUnitData()"
+                                    [xAxisLabel]="'workspace.unit' | translate"
+                                    [yAxisLabel]="'workspace.failure-count' | translate"
+                                    [rotateXAxisTicks]="true"
+                                    [xAxisTickFormatting]="formatXAxisTick"
+                                    [view]="wideView()"
+                                  ></coding-box-vertical-bar-chart>
+                                }
+                              </div>
+                            </mat-tab>
+                            <!-- Failure Distribution by Day Tab -->
+                            <mat-tab
+                              label="{{ 'workspace.failure-distribution-by-day' | translate }}"
+                              >
+                              <div class="chart-container">
+                                <h3>{{ 'workspace.failure-distribution-by-day' | translate }}</h3>
+                                @if (failureByDayData().length === 0) {
+                                  <div>
+                                    <p>{{ 'workspace.no-failures' | translate }}</p>
+                                  </div>
+                                }
+                                @if (failureByDayData().length > 0 && selectedTabIndex() === 6) {
+                                  <coding-box-vertical-bar-chart
+                                    [results]="failureByDayData()"
+                                    [xAxisLabel]="'workspace.date' | translate"
+                                    [yAxisLabel]="'workspace.failure-count' | translate"
+                                    [view]="wideView()"
+                                  ></coding-box-vertical-bar-chart>
+                                }
+                              </div>
+                            </mat-tab>
+                            <!-- Failure Distribution by Hour Tab -->
+                            <mat-tab
+                              label="{{ 'workspace.failure-distribution-by-hour' | translate }}"
+                              >
+                              <div class="chart-container">
+                                <h3>
+                                  {{ 'workspace.failure-distribution-by-hour' | translate }}
+                                </h3>
+                                @if (failureByHourData().length === 0) {
+                                  <div>
+                                    <p>{{ 'workspace.no-failures' | translate }}</p>
+                                  </div>
+                                }
+                                @if (failureByHourData().length > 0 && selectedTabIndex() === 7) {
+                                  <coding-box-vertical-bar-chart
+                                    [results]="failureByHourData()"
+                                    [xAxisLabel]="'workspace.hour' | translate"
+                                    [yAxisLabel]="'workspace.failure-count' | translate"
+                                    [view]="wideView()"
+                                  ></coding-box-vertical-bar-chart>
+                                }
+                              </div>
+                            </mat-tab>
+                          </mat-tab-group>
+                        </div>
+                      }
+                    </mat-dialog-content>
+                    <mat-dialog-actions align="end">
+                      <button mat-button mat-dialog-close>
+                        {{ 'workspace.close' | translate }}
+                      </button>
+                    </mat-dialog-actions>
+    `,
   styles: [
     `
       .dialog-content {
@@ -432,6 +389,7 @@ interface ReplayFrequencyData {
 
       .chart-column {
         flex: 1;
+        min-width: 0;
         height: auto;
       }
 
@@ -505,18 +463,19 @@ interface ReplayFrequencyData {
 })
 export class ReplayStatisticsDialogComponent
 implements OnInit, AfterViewInit, OnDestroy {
+  private readonly destroyRef = inject(DestroyRef);
+
   private replayBackendService = inject(ReplayBackendService);
   private data = inject(MAT_DIALOG_DATA);
 
-  @ViewChild('dialogContent', { static: false })
-    dialogContent?: ElementRef<HTMLElement>;
+  readonly dialogContent = viewChild<ElementRef<HTMLElement>>('dialogContent');
 
   workspaceId: number;
-  loading = true;
-  selectedTabIndex = 0;
+  protected readonly loading = signal(true);
+  protected readonly selectedTabIndex = signal(0);
 
-  wideView: [number, number] = [900, 520];
-  halfView: [number, number] = [440, 380];
+  protected readonly wideView = signal<[number, number]>([900, 520]);
+  protected readonly halfView = signal<[number, number]>([440, 380]);
 
   private readonly defaultLastDays = 30;
   private readonly topUnitsCount = 25;
@@ -525,43 +484,40 @@ implements OnInit, AfterViewInit, OnDestroy {
   private rafPending = false;
 
   // Chart data
-  frequencyData: ReplayFrequencyData[] = [];
-  durationDistributionData: { name: string; value: number }[] = [];
-  unitDurationData: ReplayFrequencyData[] = [];
-  dayDistributionData: ReplayFrequencyData[] = [];
-  hourDistributionData: ReplayFrequencyData[] = [];
+  protected readonly frequencyData = signal<ReplayFrequencyData[]>([]);
+  protected readonly durationDistributionData = signal<{ name: string; value: number }[]>([]);
+  protected readonly unitDurationData = signal<ReplayFrequencyData[]>([]);
+  protected readonly dayDistributionData = signal<ReplayFrequencyData[]>([]);
+  protected readonly hourDistributionData = signal<ReplayFrequencyData[]>([]);
 
   // Failure distribution data
-  failureByUnitData: ReplayFrequencyData[] = [];
-  failureByDayData: ReplayFrequencyData[] = [];
-  failureByHourData: ReplayFrequencyData[] = [];
+  protected readonly failureByUnitData = signal<ReplayFrequencyData[]>([]);
+  protected readonly failureByDayData = signal<ReplayFrequencyData[]>([]);
+  protected readonly failureByHourData = signal<ReplayFrequencyData[]>([]);
 
   // Error statistics data
-  errorStats = {
+  protected readonly errorStats = signal({
     successRate: 0,
     totalReplays: 0,
     successfulReplays: 0,
     failedReplays: 0,
     commonErrors: [] as Array<{ message: string; count: number }>
-  };
+  });
 
-  sourceSummary: ReplaySourceSummaryResponse = {
+  protected readonly sourceSummary = signal<ReplaySourceSummaryResponse>({
     internal: 0,
     external: 0,
     total: 0
-  };
+  });
 
   // Duration statistics
-  durationStats = {
+  protected readonly durationStats = signal({
     min: 0,
     max: 0,
     average: 0
-  };
+  });
 
-  // Chart configuration
-  colorScheme = 'vivid';
-
-  formatMilliseconds(milliseconds: number): string {
+  protected formatMilliseconds(milliseconds: number): string {
     // Convert to seconds with 2 decimal places for better readability
     return `${(milliseconds / 1000).toFixed(2)} s`;
   }
@@ -573,7 +529,7 @@ implements OnInit, AfterViewInit, OnDestroy {
     return value;
   }
 
-  readonly formatXAxisTick = (value: string): string => this.formatXAxisLabel(value);
+  protected readonly formatXAxisTick = (value: string): string => this.formatXAxisLabel(value);
 
   constructor() {
     this.workspaceId = this.data.workspaceId;
@@ -584,7 +540,7 @@ implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngAfterViewInit(): void {
-    const el = this.dialogContent?.nativeElement;
+    const el = this.dialogContent()?.nativeElement;
     if (!el) {
       return;
     }
@@ -618,8 +574,8 @@ implements OnInit, AfterViewInit, OnDestroy {
     const halfWidth = Math.max(420, Math.floor((width - 20) / 2));
     const halfHeight = Math.max(380, Math.floor(rect.height * 0.6));
 
-    this.wideView = [width, wideHeight];
-    this.halfView = [halfWidth, halfHeight];
+    this.wideView.set([width, wideHeight]);
+    this.halfView.set([halfWidth, halfHeight]);
   }
 
   private toTopNWithOther(
@@ -655,7 +611,7 @@ implements OnInit, AfterViewInit, OnDestroy {
   }
 
   private loadReplayStatistics(): void {
-    this.loading = true;
+    this.loading.set(true);
 
     const options = {
       lastDays: this.defaultLastDays,
@@ -663,10 +619,10 @@ implements OnInit, AfterViewInit, OnDestroy {
     };
 
     this.replayBackendService
-      .getReplaySourceSummary(this.workspaceId, options)
+      .getReplaySourceSummary(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: data => {
-          this.sourceSummary = data;
+          this.sourceSummary.set(data);
           this.loadReplayFrequency(options);
         },
         error: () => {
@@ -677,38 +633,35 @@ implements OnInit, AfterViewInit, OnDestroy {
 
   private loadReplayFrequency(options: { lastDays: number; limit: number }): void {
     this.replayBackendService
-      .getReplayFrequencyByUnit(this.workspaceId, options)
+      .getReplayFrequencyByUnit(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: Record<string, number>) => {
-          this.frequencyData = this.toTopNWithOther(
+          this.frequencyData.set(this.toTopNWithOther(
             data,
             this.topUnitsCount,
             'Other'
-          );
+          ));
 
           // Load day distribution data
           this.loadDayDistribution(options);
         },
         error: () => {
-          this.loading = false;
+          this.loading.set(false);
         }
       });
   }
 
   private loadDayDistribution(options: { lastDays: number }): void {
     this.replayBackendService
-      .getReplayDistributionByDay(this.workspaceId, options)
+      .getReplayDistributionByDay(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: Record<string, number>) => {
-          this.dayDistributionData = Object.entries(data).map(
+          this.dayDistributionData.set(Object.entries(data).map(
             ([day, count]) => ({
               name: day,
               value: count
             })
-          );
-
-          // Sort by date (oldest first)
-          this.dayDistributionData.sort((a, b) => a.name.localeCompare(b.name));
+          ).sort((a, b) => a.name.localeCompare(b.name)));
 
           // Load hour distribution data
           this.loadHourDistribution(options);
@@ -722,22 +675,19 @@ implements OnInit, AfterViewInit, OnDestroy {
 
   private loadHourDistribution(options: { lastDays: number }): void {
     this.replayBackendService
-      .getReplayDistributionByHour(this.workspaceId, options)
+      .getReplayDistributionByHour(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: Record<string, number>) => {
-          this.hourDistributionData = Object.entries(data).map(
+          this.hourDistributionData.set(Object.entries(data).map(
             ([hour, count]) => ({
               name: `${hour}:00`,
               value: count
             })
-          );
-
-          // Sort by hour (earliest first)
-          this.hourDistributionData.sort((a, b) => {
+          ).sort((a, b) => {
             const hourA = parseInt(a.name.split(':')[0], 10);
             const hourB = parseInt(b.name.split(':')[0], 10);
             return hourA - hourB;
-          });
+          }));
 
           // Load duration statistics
           this.loadDurationStatistics(options);
@@ -751,7 +701,7 @@ implements OnInit, AfterViewInit, OnDestroy {
 
   private loadDurationStatistics(options: { lastDays: number }): void {
     this.replayBackendService
-      .getReplayDurationStatistics(this.workspaceId, undefined, options)
+      .getReplayDurationStatistics(this.workspaceId, undefined, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: {
           min: number;
@@ -761,33 +711,30 @@ implements OnInit, AfterViewInit, OnDestroy {
           unitAverages?: Record<string, number>;
         }) => {
           // Set duration statistics
-          this.durationStats = {
+          this.durationStats.set({
             min: data.min,
             max: data.max,
             average: data.average
-          };
+          });
 
           // Set duration distribution data
-          this.durationDistributionData = Object.entries(data.distribution).map(
+          this.durationDistributionData.set(Object.entries(data.distribution).map(
             ([range, count]) => ({
               name: range,
               value: count as number
             })
-          );
-
-          // Sort by duration range
-          this.durationDistributionData.sort((a, b) => {
+          ).sort((a, b) => {
             const aStart = parseInt(a.name.split('-')[0], 10);
             const bStart = parseInt(b.name.split('-')[0], 10);
             return aStart - bStart;
-          });
+          }));
 
           // Set unit duration data
           if (data.unitAverages) {
-            this.unitDurationData = this.toTopN(
+            this.unitDurationData.set(this.toTopN(
               data.unitAverages as Record<string, number>,
               this.topUnitsCount
-            );
+            ));
           }
 
           // Load error statistics
@@ -802,7 +749,7 @@ implements OnInit, AfterViewInit, OnDestroy {
 
   private loadErrorStatistics(options: { lastDays: number }): void {
     this.replayBackendService
-      .getReplayErrorStatistics(this.workspaceId, options)
+      .getReplayErrorStatistics(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: {
           successRate: number;
@@ -811,7 +758,7 @@ implements OnInit, AfterViewInit, OnDestroy {
           failedReplays: number;
           commonErrors: Array<{ message: string; count: number }>;
         }) => {
-          this.errorStats = data;
+          this.errorStats.set(data);
 
           // Load failure distributions
           this.loadFailureDistributions(options);
@@ -826,14 +773,14 @@ implements OnInit, AfterViewInit, OnDestroy {
   private loadFailureDistributions(options: { lastDays: number }): void {
     // Load failure distribution by unit
     this.replayBackendService
-      .getFailureDistributionByUnit(this.workspaceId, options)
+      .getFailureDistributionByUnit(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: Record<string, number>) => {
-          this.failureByUnitData = this.toTopNWithOther(
+          this.failureByUnitData.set(this.toTopNWithOther(
             data,
             this.topUnitsCount,
             'Other'
-          );
+          ));
 
           this.loadFailureDistributionByDay(options);
         },
@@ -845,16 +792,13 @@ implements OnInit, AfterViewInit, OnDestroy {
 
   private loadFailureDistributionByDay(options: { lastDays: number }): void {
     this.replayBackendService
-      .getFailureDistributionByDay(this.workspaceId, options)
+      .getFailureDistributionByDay(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: Record<string, number>) => {
-          this.failureByDayData = Object.entries(data).map(([day, count]) => ({
+          this.failureByDayData.set(Object.entries(data).map(([day, count]) => ({
             name: day,
             value: count
-          }));
-
-          // Sort by date (oldest first)
-          this.failureByDayData.sort((a, b) => a.name.localeCompare(b.name));
+          })).sort((a, b) => a.name.localeCompare(b.name)));
 
           this.loadFailureDistributionByHour(options);
         },
@@ -866,27 +810,24 @@ implements OnInit, AfterViewInit, OnDestroy {
 
   private loadFailureDistributionByHour(options: { lastDays: number }): void {
     this.replayBackendService
-      .getFailureDistributionByHour(this.workspaceId, options)
+      .getFailureDistributionByHour(this.workspaceId, options).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (data: Record<string, number>) => {
-          this.failureByHourData = Object.entries(data).map(
+          this.failureByHourData.set(Object.entries(data).map(
             ([hour, count]) => ({
               name: `${hour}:00`,
               value: count
             })
-          );
-
-          // Sort by hour (earliest first)
-          this.failureByHourData.sort((a, b) => {
+          ).sort((a, b) => {
             const hourA = parseInt(a.name.split(':')[0], 10);
             const hourB = parseInt(b.name.split(':')[0], 10);
             return hourA - hourB;
-          });
+          }));
 
-          this.loading = false;
+          this.loading.set(false);
         },
         error: () => {
-          this.loading = false;
+          this.loading.set(false);
         }
       });
   }

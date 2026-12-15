@@ -1,4 +1,6 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException, Inject, Injectable, Logger
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import {
   Brackets, EntityManager, In, Repository, SelectQueryBuilder
@@ -10,11 +12,13 @@ import FileUpload from '../../entities/file_upload.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { Unit } from '../../entities/unit.entity';
 import { statusStringToNumber } from '../../utils/response-status-converter';
+
 import {
   applyResolvedExclusionsToQuery,
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
+
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
 import {
   AutocodingInvalidVariableSampleDto,
   AutocodingReadinessBlocker,
@@ -26,6 +30,8 @@ import {
   isCodingVariableIdCandidate
 } from './coding-response-candidate.util';
 import { CacheService } from '../../../cache/cache.service';
+import { getCodingDependencyVariables, mergeCodingVariableMaps } from './coding-dependency-variables.util';
+import { getManualCodingScopeKey } from '../../utils/manual-coding-scope.util';
 import {
   getCodingReadinessCacheKey,
   getCodingReadinessCachePattern,
@@ -55,12 +61,14 @@ type CandidateVariableCountRow = {
   unitid: string | number;
   variableid: string;
   response_count: string | number;
+  is_autocoder_generated: boolean;
 };
 
 type CandidateVariableCount = {
   unitid: number;
   variableid: string;
   responseCount: number;
+  isAutocoderGenerated: boolean;
 };
 
 type UnitFileDiagnostics = {
@@ -104,7 +112,8 @@ export class CodingReadinessService {
     private readonly unitRepository: Repository<Unit>,
     @InjectRepository(FileUpload)
     private readonly fileUploadRepository: Repository<FileUpload>,
-    private readonly workspaceFilesService: WorkspaceFilesService,
+    @Inject(WORKSPACE_FILE_METADATA_READER) private readonly workspaceFilesService: WorkspaceFileMetadataReader,
+    @Inject(WorkspaceExclusionService)
     private readonly workspaceExclusionService: WorkspaceExclusionService,
     private readonly cacheService: CacheService
   ) {}
@@ -384,6 +393,7 @@ export class CodingReadinessService {
       .select('response.unitid', 'unitid')
       .addSelect('response.variableid', 'variableid')
       .addSelect('COUNT(response.id)', 'response_count')
+      .addSelect('response.is_autocoder_generated', 'is_autocoder_generated')
       .andWhere(
         new Brackets(qb => {
           qb.where('response.status IN (:...statuses)', {
@@ -393,28 +403,55 @@ export class CodingReadinessService {
           });
         })
       );
-    this.applyCodingCandidateFilter(query, 'response');
+    const dependencies = getCodingDependencyVariables(
+      await this.workspaceFilesService.getDerivedVariablesBySourceMap(workspaceId)
+    );
+    const dependencyKeys = Array.from(dependencies.entries()).flatMap(([unitName, variables]) => (
+      Array.from(variables).map(variable => getManualCodingScopeKey(unitName, variable))
+    ));
+    this.applyCodingCandidateFilter(query, 'response', autoCoderRun, dependencyKeys);
 
     this.applyAutocoderGeneratedFilter(query, autoCoderRun);
     const rows = await query
       .groupBy('response.unitid')
       .addGroupBy('response.variableid')
+      .addGroupBy('response.is_autocoder_generated')
       .getRawMany<CandidateVariableCountRow>();
 
     return rows
       .map(row => ({
         unitid: Number(row.unitid),
         variableid: row.variableid,
-        responseCount: Number(row.response_count || 0)
+        responseCount: Number(row.response_count || 0),
+        isAutocoderGenerated: row.is_autocoder_generated === true
       }))
       .filter(row => Number.isInteger(row.unitid) && row.responseCount > 0);
   }
 
   private applyCodingCandidateFilter(
     query: SelectQueryBuilder<ResponseEntity>,
-    alias: string
+    alias: string,
+    autoCoderRun: 1 | 2,
+    dependencyKeys: string[]
   ): void {
-    query.andWhere(getCodingVariableIdCandidateSql(alias));
+    const variableCandidateCondition = getCodingVariableIdCandidateSql(alias);
+    if (autoCoderRun === 1 && dependencyKeys.length === 0) {
+      query.andWhere(variableCandidateCondition);
+      return;
+    }
+    query.andWhere(
+      new Brackets(qb => {
+        qb.where(variableCandidateCondition);
+        if (autoCoderRun === 2) {
+          qb.orWhere(`${alias}.is_autocoder_generated = :generatedCodingCandidate`,
+            { generatedCodingCandidate: true });
+        }
+        if (dependencyKeys.length > 0) {
+          qb.orWhere(`CONCAT(UPPER(unit.name), CHR(31), ${alias}.variableid) IN (:...codingDependencyKeys)`,
+            { codingDependencyKeys: dependencyKeys });
+        }
+      })
+    );
   }
 
   private async createScopedResponseQuery(
@@ -506,7 +543,7 @@ export class CodingReadinessService {
         workspace_id: workspaceId,
         file_id: In(unitFileIds)
       },
-      select: ['file_id', 'data', 'filename']
+      select: { file_id: true, data: true, filename: true }
     });
     const unitFileMap = new Map(unitFiles.map(file => [file.file_id, file]));
     const availableUnitFileIds = new Set(unitFiles.map(file => file.file_id));
@@ -551,7 +588,7 @@ export class CodingReadinessService {
           workspace_id: workspaceId,
           file_id: In(Array.from(schemeRefs))
         },
-        select: ['file_id', 'filename', 'data']
+        select: { file_id: true, filename: true, data: true }
       });
     const availableCodingSchemeRefs = new Set(codingSchemeFiles.map(file => file.file_id));
     const usableCodingSchemeRefs = new Set<string>();
@@ -614,7 +651,7 @@ export class CodingReadinessService {
     candidateCounts: CandidateVariableCount[],
     units: Unit[]
   ): Promise<VariableCountDiagnostics> {
-    const unitVariables = await this.workspaceFilesService.getUnitVariableMap(workspaceId);
+    const { unitVariables, dependencies } = await this.getVariableFilterMaps(workspaceId);
     const validVariableSets = this.buildValidVariableSets(unitVariables);
     const unitIdToNameMap = this.buildUnitIdToNameMap(units);
     const validCandidateCounts: CandidateVariableCount[] = [];
@@ -625,11 +662,15 @@ export class CodingReadinessService {
     }>();
 
     candidateCounts.forEach(item => {
-      if (!isCodingVariableIdCandidate(item.variableid)) {
+      const unitName = unitIdToNameMap.get(item.unitid) || '';
+      if (
+        !isCodingVariableIdCandidate(item.variableid) &&
+        !item.isAutocoderGenerated &&
+        !dependencies.get(unitName.toUpperCase())?.has(item.variableid)
+      ) {
         return;
       }
 
-      const unitName = unitIdToNameMap.get(item.unitid) || '';
       const validVars = validVariableSets.get(unitName.toUpperCase());
       if (validVars?.has(item.variableid)) {
         validCandidateCounts.push(item);
@@ -663,7 +704,7 @@ export class CodingReadinessService {
     units: Unit[],
     manager?: EntityManager
   ): Promise<VariableFilterDiagnostics> {
-    const unitVariables = await this.workspaceFilesService.getUnitVariableMap(
+    const { unitVariables, dependencies } = await this.getVariableFilterMaps(
       workspaceId,
       manager
     );
@@ -677,11 +718,15 @@ export class CodingReadinessService {
     }>();
 
     responses.forEach(response => {
-      if (!isCodingVariableIdCandidate(response.variableid)) {
+      const unitName = unitIdToNameMap.get(response.unitid) || '';
+      if (
+        !isCodingVariableIdCandidate(response.variableid) &&
+        response.is_autocoder_generated !== true &&
+        !dependencies.get(unitName.toUpperCase())?.has(response.variableid)
+      ) {
         return;
       }
 
-      const unitName = unitIdToNameMap.get(response.unitid) || '';
       const validVars = validVariableSets.get(unitName.toUpperCase());
       if (validVars?.has(response.variableid)) {
         validResponses.push(response);
@@ -705,6 +750,17 @@ export class CodingReadinessService {
       validVariablePairs: this.countValidVariablePairs(unitVariables),
       invalidVariableSamples: this.buildInvalidVariableSamples(invalidByUnit)
     };
+  }
+
+  private async getVariableFilterMaps(workspaceId: number, manager?: EntityManager): Promise<{
+    unitVariables: Map<string, Set<string>>;
+    dependencies: Map<string, Set<string>>;
+  }> {
+    const unitVariables = await this.workspaceFilesService.getUnitVariableMap(workspaceId, manager);
+    const dependencies = getCodingDependencyVariables(
+      await this.workspaceFilesService.getDerivedVariablesBySourceMap(workspaceId, manager)
+    );
+    return { unitVariables: mergeCodingVariableMaps(unitVariables, dependencies), dependencies };
   }
 
   private buildValidVariableSets(

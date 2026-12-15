@@ -1,8 +1,10 @@
+import type { RequestBody } from '../request-contracts';
 import { CodingFreshnessImpactDto } from '../coding/coding-freshness.dto';
 
 export type TestResultsDeleteScope =
   | 'persons'
   | 'filteredPersons'
+  | 'filteredGroups'
   | 'groups'
   | 'booklets'
   | 'units';
@@ -10,22 +12,9 @@ export type TestResultsDeleteScope =
 export type TestResultsDeleteTargetType = 'test-results' | 'logs' | 'responses';
 export type TestResultsTimestampSource = 'chunk' | 'unknown';
 
-export interface TestResultsDeleteRequestDto {
-  scope: TestResultsDeleteScope;
-  personIds?: number[];
-  searchText?: string;
-  groups?: string[];
-  bookletNames?: string[];
-  unitNames?: string[];
-}
+export type TestResultsDeleteRequestDto = RequestBody<'TestResultsDeleteRequestDto'>;
 
-export interface TestResultsResponseCleanupRequestDto {
-  unitNames: string[];
-  answeredBefore: string | number;
-  answeredFrom?: string | number;
-  variableIds?: string[];
-  subforms?: string[];
-}
+export type TestResultsResponseCleanupRequestDto = RequestBody<'TestResultsResponseCleanupRequestDto'>;
 
 export interface TestResultsResponseCleanupSampleDto {
   responseId: number;
@@ -55,6 +44,7 @@ export interface TestResultsDeletePreviewDto {
   bookletLogs?: number;
   unitLogs?: number;
   sessions?: number;
+  /** Complete affected group list; consumers may limit the displayed names. */
   groups: string[];
   bookletNames: string[];
   unitNames: string[];

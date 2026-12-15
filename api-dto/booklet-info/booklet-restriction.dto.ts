@@ -5,8 +5,8 @@ import { ApiProperty } from '@nestjs/swagger';
  */
 export class BookletRestrictionDto {
   @ApiProperty({ description: 'Restriction type', example: 'timeMax' })
-    type!: string;
+  type!: string;
 
   @ApiProperty({ description: 'Restriction value', example: '60' })
-    value!: string;
+  value!: string;
 }

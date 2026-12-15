@@ -1,0 +1,4 @@
+{
+  "description": "No known schema/Entity nullability differences. See docs/database-nullability.md for the upgrade checks.",
+  "differences": []
+}

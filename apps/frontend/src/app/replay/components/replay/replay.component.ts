@@ -1,7 +1,7 @@
 import {
-  Component, ElementRef, OnChanges, OnDestroy, OnInit, SimpleChanges, ViewChild, HostListener, inject,
-  input
+  Component, OnChanges, OnDestroy, OnInit, SimpleChanges, HostListener, inject, input, signal, computed, viewChild, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
@@ -12,34 +12,30 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
-  firstValueFrom, of, Subject, Subscription, catchError, debounceTime, takeUntil
+  of, Subject, Subscription, catchError, debounceTime
 } from 'rxjs';
 import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
+import { replayKeyboardAction } from './replay-keyboard-policy';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
 import { FileService } from '../../../shared/services/file/file.service';
 import {
   ReplayBackendService,
-  ReplayServerTimings
+  ReplayUnitResponse,
+  ReplayPayload
 } from '../../services/replay-backend.service';
 import { AppService } from '../../../core/services/app.service';
 import { SpinnerComponent } from '../spinner/spinner.component';
-import { FilesDto } from '../../../../../../../api-dto/files/files.dto';
 import { ErrorMessages } from '../../models/error-messages.model';
 import { validateToken, isTestperson } from '../../utils/token-utils';
-import {
-  scrollToElementByAlias,
-  highlightAspectSectionWithAnchor,
-  highlightBundleVariableMarkers
-} from '../../utils/dom-utils';
 import { ReviewCodeSelection, UnitsReplay, UnitsReplayUnit } from '../../services/units-replay.service';
 import { UnitsReplayComponent } from '../units-replay/units-replay.component';
 import { CodeSelectorComponent } from '../../../coding/components/code-selector/code-selector.component';
 import { CodingJobCommentDialogComponent } from '../../../coding/components/coding-job-comment-dialog/coding-job-comment-dialog.component';
 import { NavigateCodingCasesDialogComponent, NavigateCodingCasesDialogData } from '../navigate-coding-cases-dialog/navigate-coding-cases-dialog.component';
-import { ReplayCodingRecoverySnapshot, ReplayCodingService, SavedCode } from '../../services/replay-coding.service';
-import { base64ToUtf8 } from '../../../shared/utils/common-utils';
+import { ReplayCodingService } from '../../services/replay-coding.service';
 import { hasManualInstruction } from '../../../coding/utils/manual-coding.util';
 import { findVariableCodingByPublicId } from '../../../coding/utils/coding-scheme.util';
 import {
@@ -48,58 +44,40 @@ import {
   WorkspaceTokenScope
 } from '../../../core/services/auth-session.config';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
-import { CodingScheme } from '../../../models/coding-interfaces';
-import {
-  ReplaySessionLoadError,
-  ReplaySessionLoadRequest,
-  ReplaySessionLoaderService
-} from '../../services/replay-session-loader.service';
+import { CodeSelectedEvent } from '../../../models/coding-interfaces';
+import { ReplaySessionLoaderService } from '../../services/replay-session-loader.service';
+import { ReplayRecoveryContext, ReplayRecoveryDraft, ReplayRecoveryService } from './replay-recovery.service';
+import { ReplayPayloadFacade } from './replay-payload.facade';
+import { ReplayAnchorHighlightService } from './replay-anchor-highlight.service';
+import { ReplayPanelResizeDirective } from './replay-panel-resize.directive';
+import { ReplayWatermarkDirective } from './replay-watermark.directive';
+import { ReplayAuthSessionService } from './replay-auth-session.service';
+import { ReplayRouteSessionService } from './replay-route-session.service';
 import { ReplayAttemptContext } from '../../utils/replay-attempt-context';
 import {
   decideReplayNavigationStrategy,
+  findReplayUnitIndex,
   ReplayNavigationContext
 } from '../../utils/replay-navigation-strategy';
 
-interface ReplayUnitPayload {
-  unitDef: FilesDto[];
-  response: {
-    responses: {
-      id: string;
-      content: string;
-    }[];
-  };
-  player: FilesDto[];
-  vocs: FilesDto[];
-  codingScheme?: CodingScheme | null;
-  serverTimings?: ReplayServerTimings;
+interface ReplayMessageContext {
+  routerRunId: number;
+  workspaceId: number;
+  testPerson: string;
+  unitId: string;
+  responseId: number | null;
 }
 
 interface PendingReplayNotesCommit {
+  context: ReplayMessageContext;
   variableId: string;
   notes: string;
 }
 
-interface PendingReplayTokenRefresh {
-  request: Promise<string | null>;
-}
-
-type ReplayRecoveryMode = 'coding' | 'coding-decision';
-
-interface ReplayRecoveryDraft {
-  workspaceId: number;
-  codingJobId: number | null;
-  mode?: ReplayRecoveryMode;
-  currentUnitIndex: number;
-  testPerson: string;
-  unitId: string;
-  page?: string;
-  anchor?: string;
-  originResponseId: number | null;
-  coding: ReplayCodingRecoverySnapshot;
-}
-
 @Component({
-  providers: [ReplayCodingService, ReplaySessionLoaderService],
+  host: { '(window:keydown)': 'onKeyDown($event)' },
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  providers: [ReplayCodingService, ReplaySessionLoaderService, ReplayAuthSessionService, ReplayRecoveryService, ReplayPayloadFacade, ReplayRouteSessionService, ReplayAnchorHighlightService],
   selector: 'coding-box-replay',
   imports: [
     MatFormFieldModule,
@@ -111,6 +89,8 @@ interface ReplayRecoveryDraft {
     ReactiveFormsModule,
     TranslateModule,
     UnitPlayerComponent,
+    ReplayPanelResizeDirective,
+    ReplayWatermarkDirective,
     SpinnerComponent,
     FormsModule,
     UnitsReplayComponent,
@@ -120,6 +100,10 @@ interface ReplayRecoveryDraft {
   styleUrl: './replay.component.scss'
 })
 export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
+  private readonly uiTranslate = injectUiTranslator();
+
+  private readonly destroyRef = inject(DestroyRef);
+
   private fileService = inject(FileService);
   private replayBackendService = inject(ReplayBackendService);
   private appService = inject(AppService);
@@ -130,43 +114,38 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   private dialog = inject(MatDialog);
   private translateService = inject(TranslateService);
   codingService = inject(ReplayCodingService);
-  private replaySessionLoader = inject(ReplaySessionLoaderService);
+  private readonly routeSession = inject(ReplayRouteSessionService);
   private sessionRecoveryService = inject(SessionRecoveryService);
 
-  player: string = '';
-  unitDef: string = '';
+  readonly player = signal<string>('');
+  readonly unitDef = signal<string>('');
   isLoaded: Subject<boolean> = new Subject<boolean>();
-  page: string | undefined;
-  anchor: string | undefined;
-  /* eslint-disable  @typescript-eslint/no-explicit-any */
-  responses: any | undefined = undefined;
-  isPrintMode: boolean = false;
-  testPerson: string = '';
-  unitId: string = '';
-  isCodingMode: boolean = false;
-  isCodingDecisionMode: boolean = false;
-  isCodingDecisionReadOnly: boolean = false;
-  isBookletReplayMode: boolean = false; // for replays without coding features
-  isReviewMode: boolean = false;
-  isCodingIssueReviewMode: boolean = false;
-  currentUnitIndex: number = 0;
-  totalUnits: number = 0;
-  isWatermarkTruncated: boolean = false;
-  private authToken: string = '';
+  readonly page = signal<string | undefined>(undefined);
+  readonly anchor = signal<string | undefined>(undefined);
+  readonly responses = signal<ReplayUnitResponse | undefined>(undefined);
+  protected readonly isPrintMode = signal<boolean>(false);
+  readonly testPerson = signal<string>('');
+  readonly unitId = signal<string>('');
+  readonly isCodingMode = signal<boolean>(false);
+  readonly isCodingDecisionMode = signal<boolean>(false);
+  readonly isCodingDecisionReadOnly = signal<boolean>(false);
+  readonly isBookletReplayMode = signal<boolean>(false); // for replays without coding features
+  readonly isReviewMode = signal<boolean>(false);
+  readonly isCodingIssueReviewMode = signal<boolean>(false);
+  readonly currentUnitIndex = signal<number>(0);
+  readonly totalUnits = signal<number>(0);
+  private readonly replayAuth = inject(ReplayAuthSessionService);
+
+  private get authToken(): string { return this.replayAuth.token; }
+  private set authToken(value: string) { this.replayAuth.token = value; }
   private errorSnackbarRef: MatSnackBarRef<TextOnlySnackBar> | null = null;
   private pageErrorSnackbarRef: MatSnackBarRef<TextOnlySnackBar> | null = null;
   private routerSubscription: Subscription | null = null;
   private routerRunId = 0;
 
-  private readonly replayTokenRefreshRequests =
-    new Map<string, PendingReplayTokenRefresh>();
-
   readonly testPersonInput = input<string>();
   readonly unitIdInput = input<string>();
-  protected unitsData: UnitsReplay | null = null;
-  private loadedCodingJobUnitsKey: string | null = null;
-  private codingProgressLoadedForJobKey: string | null = null;
-  private activeStatusUpdatedForJobKey: string | null = null;
+  protected readonly unitsData = this.routeSession.unitsData;
   private authBootstrapSubscription: Subscription | null = null;
   private sessionRecoverySubscription: Subscription | null = null;
   private replayNotesCommitSubscription: Subscription | null = null;
@@ -174,48 +153,43 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   private readonly replayNotesCommitSubject = new Subject<PendingReplayNotesCommit>();
   private replayReAuthenticationPending = false;
   private replayRecoveryRestorePromise: Promise<void> | null = null;
-  @ViewChild(UnitPlayerComponent) unitPlayerComponent: UnitPlayerComponent | undefined;
-  @ViewChild(CodeSelectorComponent) codeSelectorComponent: CodeSelectorComponent | undefined;
-  @ViewChild('watermark')
-  set watermarkRef(ref: ElementRef<HTMLElement> | undefined) {
-    this.watermarkElement = ref ?? null;
-    this.setupWatermarkObserver();
-  }
+  readonly unitPlayerComponent = viewChild(UnitPlayerComponent);
+  readonly codeSelectorComponent = viewChild(CodeSelectorComponent);
 
   private replayAttempt = new ReplayAttemptContext();
-  protected reloadKey: number = 0;
-  workspaceId: number = 0;
-  originResponseId: number | null = null;
-  protected reviewCodeSelections: ReviewCodeSelection[] = [];
-  private watermarkElement: ElementRef<HTMLElement> | null = null;
-  private watermarkObserver: ResizeObserver | null = null;
-  private watermarkCheckPending: boolean = false;
-  private anchorHighlightTimeout: ReturnType<typeof setTimeout> | null = null;
-  private anchorHighlightRunId = 0;
-  private unitPayloadRunId = 0;
-  private unitPayloadCancellation: Subject<void> | undefined = new Subject<void>();
+  protected readonly reloadKey = signal<number>(0);
+  readonly workspaceId = signal<number>(0);
+  readonly originResponseId = signal<number | null>(null);
+  protected readonly reviewCodeSelections = signal<ReviewCodeSelection[]>([]);
+  private readonly replayPayload = inject(ReplayPayloadFacade);
+  private readonly anchorHighlight = inject(ReplayAnchorHighlightService);
 
   private appliedReplayContext: ReplayNavigationContext | null = null;
 
-  private readonly ANCHOR_HIGHLIGHT_RETRY_DELAY_MS = 100;
-  private readonly ANCHOR_HIGHLIGHT_MAX_ATTEMPTS = 40;
   private readonly REPLAY_NOTES_COMMIT_DEBOUNCE_MS = 750;
   private readonly REPLAY_NOTES_COMMIT_DEDUPE_MS = 1000;
-  private readonly replayRecoveryKey = 'replay-active-coding-state';
+  private readonly replayRecovery = inject(ReplayRecoveryService);
   private lastReplayNotesCommitKey: string | null = null;
   private replayNotesCommitDedupeTimeout: ReturnType<typeof setTimeout> | null = null;
 
   // Resize handle state
-  codePanelWidth: number = 350;
-  isResizing: boolean = false;
-  private resizeStartX: number = 0;
-  private resizeStartWidth: number = 0;
-  private readonly MIN_PANEL_WIDTH = 250;
-  private readonly MAX_PANEL_WIDTH_RATIO = 0.6;
+  protected readonly codePanelWidth = signal<number>(350);
+  protected readonly isResizing = signal<boolean>(false);
 
   ngOnInit(): void {
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(workspaceId => {
+      if (workspaceId === this.workspaceId()) return;
+      this.routerRunId += 1;
+      this.replayAuth.invalidate();
+      this.authToken = '';
+      this.routeSession.clear();
+      this.resetUnitData();
+      this.unitsData.set(null);
+      this.totalUnits.set(0);
+      this.workspaceId.set(workspaceId);
+    });
     this.unregisterRecoveryProvider = this.sessionRecoveryService.registerProvider({
-      key: this.replayRecoveryKey,
+      key: this.replayRecovery.key,
       capture: () => this.createReplayRecoveryDraft()
     });
     this.authBootstrapSubscription = this.appService.authBootstrapStatus$.subscribe(status => {
@@ -233,7 +207,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       .subscribe(() => this.restoreReplayAfterReAuthentication().catch(() => undefined));
     this.replayNotesCommitSubscription = this.replayNotesCommitSubject
       .pipe(debounceTime(this.REPLAY_NOTES_COMMIT_DEBOUNCE_MS))
-      .subscribe(commit => this.sendReplayNotesCommitted(commit.variableId, commit.notes));
+      .subscribe(commit => {
+        if (this.isCurrentReplayMessageContext(commit.context)) {
+          this.sendReplayNotesCommitted(commit.variableId, commit.notes, commit.context);
+        }
+      });
     this.subscribeRouter();
   }
 
@@ -242,7 +220,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const snackbarRef = this.errorSnackBar
       .open(message, action, { panelClass: ['snackbar-error'] });
     this.errorSnackbarRef = snackbarRef;
-    snackbarRef.afterDismissed().subscribe(() => {
+    snackbarRef.afterDismissed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       if (this.errorSnackbarRef !== snackbarRef) {
         return;
       }
@@ -262,17 +240,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
-  private getWorkspaceIdFromAuthToken(authToken?: string): number {
-    if (!authToken) {
-      return 0;
-    }
-
-    try {
-      const decoded: JwtPayload & { workspace?: string | number } = jwtDecode(authToken);
-      return Number(decoded?.workspace) || 0;
-    } catch (error) {
-      return 0;
-    }
+  private getWorkspaceIdFromAuthToken(token?: string): number {
+    return this.replayAuth.workspaceFromToken(token);
   }
 
   private getWorkspaceIdFromQueryParams(queryParams: Params): number {
@@ -284,64 +253,23 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private canLoadReplayWithCurrentAuth(workspaceId: number): boolean {
-    return Number.isFinite(workspaceId) &&
-      workspaceId > 0 &&
-      (!!this.authToken || this.appService.hasStoredAuthToken());
-  }
-
-  private canRefreshReplayAuthTokenForWorkspace(
-    workspaceId: number,
-    tokenValidation: ReturnType<typeof validateToken> = this.authToken ?
-      validateToken(this.authToken) :
-      { isValid: false, errorType: 'token_invalid' }
-  ): boolean {
-    if (!workspaceId || !this.authToken || !this.appService.hasStoredAuthToken()) {
-      return false;
-    }
-
-    if (!tokenValidation.isValid && tokenValidation.errorType !== 'token_expired') {
-      return false;
-    }
-
-    const tokenWorkspaceId = this.getWorkspaceIdFromAuthToken(this.authToken);
-    return tokenWorkspaceId === workspaceId;
+    return this.replayAuth.canLoad(workspaceId);
   }
 
   private async refreshExpiredReplayAuthToken(
     workspaceId: number,
-    routerRunId?: number,
+    routerRunId: number = this.routerRunId,
     scopes: WorkspaceTokenScope[] = this.getReplayTokenScopes()
   ): Promise<void> {
-    const tokenValidation: ReturnType<typeof validateToken> = this.authToken ?
-      validateToken(this.authToken) :
-      { isValid: false, errorType: 'token_invalid' };
-    const shouldRefresh = !tokenValidation.isValid &&
-      tokenValidation.errorType === 'token_expired' &&
-      this.canRefreshReplayAuthTokenForWorkspace(
-        workspaceId,
-        tokenValidation
-      );
-    this.pruneReplayTokenRefreshRequests(
-      shouldRefresh ?
-        this.getReplayTokenRefreshCacheKey(workspaceId, scopes) :
-        null
-    );
-    if (!shouldRefresh) {
-      return;
+    const refreshed = await this.replayAuth.refreshExpired(workspaceId, scopes, () => this.isCurrentRouterRun(routerRunId));
+    if (refreshed && this.isCurrentRouterRun(routerRunId)) {
+      this.applyRefreshedReplayToken(workspaceId);
     }
-
-    await this.refreshReplayAuthTokenForWorkspace(
-      workspaceId,
-      routerRunId === undefined ?
-        undefined :
-        () => this.isCurrentRouterRun(routerRunId),
-      scopes
-    );
   }
 
   private async refreshReplayAuthTokenAfterReAuthentication(): Promise<void> {
-    const workspaceId = this.workspaceId || this.getWorkspaceIdFromAuthToken(this.authToken);
-    if (!this.canRefreshReplayAuthTokenForWorkspace(workspaceId)) {
+    const workspaceId = this.workspaceId() || this.getWorkspaceIdFromAuthToken(this.authToken);
+    if (!this.replayAuth.canRefresh(workspaceId)) {
       return;
     }
 
@@ -354,8 +282,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
+    const runId = this.routerRunId;
     this.replayRecoveryRestorePromise = (async () => {
       await this.refreshReplayAuthTokenAfterReAuthentication();
+      if (!this.isCurrentRouterRun(runId) || this.destroyRef.destroyed) return;
       await this.restoreReplayRecoveryDraft();
     })();
 
@@ -366,91 +296,24 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
-  private getReplayTokenRefreshRequest(
-    workspaceId: number,
-    scopes: WorkspaceTokenScope[]
-  ): PendingReplayTokenRefresh {
-    const cacheKey = this.getReplayTokenRefreshCacheKey(workspaceId, scopes);
-    const pendingRequest = this.replayTokenRefreshRequests.get(cacheKey);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const requestEntry: PendingReplayTokenRefresh = {
-      request: firstValueFrom(this.appService.createOwnToken(
-        workspaceId,
-        1,
-        scopes
-      ))
-        .then(token => token || null)
-        .catch(() => null)
-    };
-    this.replayTokenRefreshRequests.set(cacheKey, requestEntry);
-    return requestEntry;
-  }
-
-  private clearReplayTokenRefreshRequest(
-    workspaceId: number,
-    scopes: WorkspaceTokenScope[],
-    requestEntry: PendingReplayTokenRefresh
-  ): void {
-    const cacheKey = this.getReplayTokenRefreshCacheKey(workspaceId, scopes);
-    if (this.replayTokenRefreshRequests.get(cacheKey) === requestEntry) {
-      this.replayTokenRefreshRequests.delete(cacheKey);
-    }
-  }
-
   private async refreshReplayAuthTokenForWorkspace(
     workspaceId: number,
     canApply: (() => boolean) | undefined = undefined,
     scopes: WorkspaceTokenScope[] = this.getReplayTokenScopes()
   ): Promise<boolean> {
-    if (!this.appService.hasStoredAuthToken()) {
-      return false;
-    }
-
-    const requestEntry = this.getReplayTokenRefreshRequest(workspaceId, scopes);
-    const token = await requestEntry.request;
-    const cacheKey = this.getReplayTokenRefreshCacheKey(workspaceId, scopes);
-    if (
-      this.replayTokenRefreshRequests.get(cacheKey) !== requestEntry ||
-      (canApply && !canApply())
-    ) {
-      return false;
-    }
-    this.clearReplayTokenRefreshRequest(workspaceId, scopes, requestEntry);
-    if (!token) {
-      return false;
-    }
-
-    this.authToken = token;
-    this.workspaceId = workspaceId;
-    this.codingService.setAuthToken(token);
-    this.removeReplayAuthTokenFromUrl(token);
+    const runId = this.routerRunId;
+    const refreshed = await this.replayAuth.refresh(
+      workspaceId, scopes, () => this.isCurrentRouterRun(runId) && (!canApply || canApply())
+    );
+    if (!refreshed || !this.isCurrentRouterRun(runId) || (canApply && !canApply())) return false;
+    this.applyRefreshedReplayToken(workspaceId);
     return true;
   }
 
-  private getReplayTokenRefreshCacheKey(
-    workspaceId: number,
-    scopes: WorkspaceTokenScope[]
-  ): string {
-    const normalizedScopes = [...new Set(scopes)].sort();
-    return `${workspaceId}:${normalizedScopes.join(',')}`;
-  }
-
-  private pruneReplayTokenRefreshRequests(cacheKey: string | null): void {
-    this.replayTokenRefreshRequests.forEach((_requestEntry, requestCacheKey) => {
-      if (requestCacheKey !== cacheKey) {
-        this.replayTokenRefreshRequests.delete(requestCacheKey);
-      }
-    });
-  }
-
-  private getReplayTokenScopesForQueryParams(queryParams: Params): WorkspaceTokenScope[] {
-    const mode = String(queryParams.mode || '');
-    return queryParams.codingJobId || mode.startsWith('coding') ?
-      CODING_JOB_WORKSPACE_TOKEN_SCOPES :
-      REPLAY_WORKSPACE_TOKEN_SCOPES;
+  private applyRefreshedReplayToken(workspaceId: number): void {
+    this.workspaceId.set(workspaceId);
+    this.codingService.setAuthToken(this.authToken);
+    this.replayAuth.removeTokenFromUrl(workspaceId);
   }
 
   private getReplayTokenScopes(): WorkspaceTokenScope[] {
@@ -463,45 +326,10 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const [, hashQuery = ''] = window.location.hash.split('?');
     const queryParams = new URLSearchParams(hashQuery);
     const mode = queryParams.get('mode') || '';
-    return this.isCodingMode ||
+    return this.isCodingMode() ||
       !!this.codingService.codingJobId ||
       !!queryParams.get('codingJobId') ||
       mode.startsWith('coding');
-  }
-
-  private removeReplayAuthTokenFromUrl(authToken: string): void {
-    try {
-      const url = new URL(window.location.href);
-      if (!url.hash) {
-        return;
-      }
-
-      const [hashPath, hashQuery = ''] = url.hash.split('?');
-      const hashParams = new URLSearchParams(hashQuery);
-      hashParams.delete('auth');
-      const workspaceId = this.workspaceId || this.getWorkspaceIdFromAuthToken(authToken);
-      if (workspaceId) {
-        hashParams.set('workspaceId', String(workspaceId));
-      }
-      const query = hashParams.toString();
-      url.hash = query ? `${hashPath}?${query}` : hashPath;
-      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
-    } catch (error) {
-      // Keep the refreshed token in memory even if the browser URL cannot be rewritten.
-    }
-  }
-
-  private deserializeUnitsData(encodedData: string): UnitsReplay | null {
-    if (!encodedData) {
-      return null;
-    }
-
-    try {
-      const jsonString = base64ToUtf8(encodedData);
-      return JSON.parse(jsonString) as UnitsReplay;
-    } catch (error) {
-      return null;
-    }
   }
 
   private isCurrentRouterRun(runId: number): boolean {
@@ -564,276 +392,140 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   subscribeRouter(): void {
     this.routerSubscription?.unsubscribe();
-    this.routerSubscription = this.route.params
-      ?.subscribe(async params => {
-        this.routerRunId += 1;
-        const routerRunId = this.routerRunId;
-        const replayAttempt = this.beginReplayAttempt(performance.now());
-        this.resetSnackBars();
-        this.invalidateUnitPayloadRequests();
-        this.cancelPendingAnchorHighlight();
-        const queryParams = await firstValueFrom(this.route.queryParams);
-        if (!this.isCurrentRouterRun(routerRunId)) {
-          return;
-        }
-        this.authToken = queryParams.auth;
-        const cachedJobId = Number(queryParams.codingJobId);
-        const cachedWorkspaceId = Number(queryParams.workspaceId);
-        const cachedOnlyOpen = queryParams.onlyOpen === 'true';
-        const incomingSessionRequest: ReplaySessionLoadRequest | null =
-          queryParams.codingJobId &&
-          queryParams.workspaceId &&
-          !queryParams.unitsData ?
-            {
-              workspaceId: cachedWorkspaceId,
-              codingJobId: cachedJobId,
-              authToken: this.authToken,
-              onlyOpen: cachedOnlyOpen,
-              replayAttemptId: replayAttempt.id
-            } :
-            null;
-        const incomingUnitsCacheKey =
-          this.replaySessionLoader.retainOnly(incomingSessionRequest);
-        const preserveCodingData = incomingUnitsCacheKey !== null &&
-          this.unitsData?.id === cachedJobId &&
-          this.loadedCodingJobUnitsKey === incomingUnitsCacheKey;
-        this.resetUnitData(preserveCodingData);
-        let restoredReplayRecovery = false;
-        this.workspaceId = this.getWorkspaceIdFromQueryParams(queryParams) ||
-          this.getWorkspaceIdFromAuthToken(this.authToken);
-        if (this.workspaceId > 0) {
-          this.appService.selectedWorkspaceId = this.workspaceId;
-        }
-        await this.refreshExpiredReplayAuthToken(
-          this.workspaceId,
-          routerRunId,
-          this.getReplayTokenScopesForQueryParams(queryParams)
-        );
-        if (!this.isCurrentRouterRun(routerRunId)) {
-          return;
-        }
-        this.codingService.setAuthToken(this.authToken);
-        const workspace = this.workspaceId ? String(this.workspaceId) : undefined;
-        this.isReviewMode = queryParams.mode === 'coding-review';
-        this.isCodingIssueReviewMode = queryParams.mode === 'coding-issue-review';
-        this.isCodingDecisionMode = queryParams.mode === 'coding-decision';
-        this.isCodingDecisionReadOnly = queryParams.decisionReadOnly === 'true';
-        this.codingService.isReviewMode = this.isReviewMode;
-        this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode;
-        this.isCodingMode = queryParams.mode === 'coding' ||
-          this.isReviewMode ||
-          this.isCodingIssueReviewMode ||
-          this.isCodingDecisionMode;
-        this.isBookletReplayMode = queryParams.mode === 'booklet-view' || queryParams.mode === 'booklet';
-        this.originResponseId = queryParams.originResponseId ? Number(queryParams.originResponseId) : null;
-        this.reviewCodeSelections = this.deserializeReviewCodeSelections(queryParams.reviewCodeSelections);
-        const showScore = this.getBooleanQueryParam(queryParams.showScore);
-        const allowComments = this.getBooleanQueryParam(queryParams.allowComments);
-        const suppressGeneralInstructions = this.getBooleanQueryParam(queryParams.suppressGeneralInstructions);
-        if (this.isCodingMode || this.isBookletReplayMode) {
-          let deserializedUnits = null as UnitsReplay | null;
+    this.routerSubscription = this.routeSession.observeRoute(this.route).subscribe(({ params, query }) => {
+      this.loadReplayRoute(params, query);
+    });
+  }
 
-          if (queryParams.unitsData) {
-            deserializedUnits = this.deserializeUnitsData(queryParams.unitsData);
-          } else if (queryParams.codingJobId && queryParams.workspaceId) {
-            const jobId = Number(queryParams.codingJobId);
-            const wsId = Number(queryParams.workspaceId);
-            const onlyOpen = queryParams.onlyOpen === 'true';
-            const sessionRequest: ReplaySessionLoadRequest = {
-              workspaceId: wsId,
-              codingJobId: jobId,
-              authToken: this.authToken,
-              onlyOpen,
-              replayAttemptId: replayAttempt.id
-            };
-            const unitsCacheKey =
-              this.replaySessionLoader.getRequestKey(sessionRequest);
-            if (this.unitsData?.id === jobId && this.loadedCodingJobUnitsKey === unitsCacheKey) {
-              deserializedUnits = this.unitsData;
-            } else {
-              const sessionLoad =
-                this.replaySessionLoader.load(sessionRequest);
-              try {
-                const result = await sessionLoad;
-                if (!this.isCurrentRouterRun(routerRunId)) {
-                  return;
-                }
-                this.replaySessionLoader.discard(
-                  sessionRequest,
-                  sessionLoad
-                );
-                replayAttempt.recordCodingSession(result.timings);
-                if (result.source === 'session') {
-                  this.codingService.applyReplayCodingSession(result.session);
-                  this.codingProgressLoadedForJobKey = `${wsId}:${jobId}`;
-                }
-                deserializedUnits = result.unitsData;
-                if (deserializedUnits) {
-                  this.loadedCodingJobUnitsKey = unitsCacheKey;
-                }
-              } catch (error) {
-                if (!this.isCurrentRouterRun(routerRunId)) {
-                  return;
-                }
-                this.replaySessionLoader.discard(
-                  sessionRequest,
-                  sessionLoad
-                );
-                const loadError = error instanceof ReplaySessionLoadError ?
-                  error :
-                  null;
-                if (loadError) {
-                  replayAttempt.recordCodingSession(loadError.timings);
-                }
-                this.setIsLoaded();
-                this.catchError(
-                  (loadError?.requestError ?? error) as HttpErrorResponse
-                );
-                return;
-              }
-            }
-          } else if (queryParams.bookletKey) {
-            const key = queryParams.bookletKey as string;
-            try {
-              const stored = localStorage.getItem(key);
-              if (stored) {
-                deserializedUnits = JSON.parse(stored) as UnitsReplay;
-              }
-            } catch (e) {
-              // ignore parse errors
-            }
-          }
+  private async loadReplayRoute(params: Params, query: Params): Promise<void> {
+    this.routerRunId += 1;
+    const runId = this.routerRunId;
+    const attempt = this.beginReplayAttempt(performance.now());
+    this.resetSnackBars();
+    this.invalidateUnitPayloadRequests();
+    this.anchorHighlight.cancel();
+    try {
+      this.authToken = query.auth;
+      this.resetUnitData(this.routeSession.prepare(query, this.authToken, attempt));
+      await this.authenticateReplayRoute(query, runId);
+      if (!this.isCurrentRouterRun(runId)) return;
+      this.applyReplayRouteMode(query);
+      const restored = await this.initializeRouteSession(query, attempt, runId);
+      if (restored === null || !this.isCurrentRouterRun(runId)) return;
+      this.applyReplayDisplayOptions(query);
+      if (!this.validateReplayAuthToken()) return;
+      await this.loadRoutePayload(params, restored);
+    } catch (error) {
+      if (!this.isCurrentRouterRun(runId)) return;
+      if (!this.unitsData()) this.totalUnits.set(0);
+      this.setIsLoaded();
+      this.catchError(error as HttpErrorResponse);
+    }
+  }
 
-          if (deserializedUnits) {
-            this.unitsData = deserializedUnits;
-            // Check if this is a review session (contains " - Review: " in name)
-            this.isReviewMode = this.isReviewMode || (
-              !this.isCodingIssueReviewMode && this.unitsData.name.includes(' - Review: ')
-            );
-            this.codingService.isReviewMode = this.isReviewMode;
-            this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode;
-            this.currentUnitIndex = deserializedUnits.currentUnitIndex;
-            this.totalUnits = deserializedUnits.units.length;
-            const unitAny = (this.unitsData.units[this.currentUnitIndex] || {}) as unknown as {
-              variableAnchor?: string;
-              variableId?: string;
-              variablePage?: string;
-            };
-            if (unitAny.variableAnchor) {
-              this.anchor = unitAny.variableAnchor;
-            }
-            if (unitAny.variableId) {
-              this.codingService.currentVariableId = unitAny.variableId || '';
-            }
-            if (unitAny.variablePage) {
-              this.page = unitAny.variablePage;
-            }
+  private async authenticateReplayRoute(query: Params, runId: number): Promise<void> {
+    this.workspaceId.set(this.getWorkspaceIdFromQueryParams(query) || this.getWorkspaceIdFromAuthToken(this.authToken));
+    if (this.workspaceId() > 0) this.appService.selectedWorkspaceId = this.workspaceId();
+    await this.refreshExpiredReplayAuthToken(this.workspaceId(), runId, this.replayAuth.scopesForRoute(query));
+    if (this.isCurrentRouterRun(runId)) this.codingService.setAuthToken(this.authToken);
+  }
 
-            if (this.isCodingMode) {
-              this.codingService.codingJobId = deserializedUnits.id || null;
-              if (this.codingService.codingJobId && this.workspaceId) {
-                const jobId = this.codingService.codingJobId;
-                const jobKey = `${this.workspaceId}:${jobId}`;
-                if (this.codingProgressLoadedForJobKey !== jobKey) {
-                  await this.codingService.loadSavedCodingProgress(this.workspaceId, jobId);
-                  if (!this.isCurrentRouterRun(routerRunId)) {
-                    return;
-                  }
-                  this.codingProgressLoadedForJobKey = jobKey;
-                }
-                restoredReplayRecovery = await this.restoreReplayRecoveryDraft();
-                if (!this.isCurrentRouterRun(routerRunId)) {
-                  return;
-                }
-                if (!this.isReviewMode &&
-                  !this.isCodingIssueReviewMode &&
-                  !this.codingService.isCompletedJobReview &&
-                  !this.codingService.isCodingJobFinalized &&
-                  this.activeStatusUpdatedForJobKey !== jobKey) {
-                  this.codingService.updateCodingJobStatus(this.workspaceId, jobId, 'active');
-                  this.activeStatusUpdatedForJobKey = jobKey;
-                }
-                if (!this.codingService.isCompletedJobReview) {
-                  this.codingService.checkCodingJobCompletion(this.unitsData);
-                }
-              }
-            }
-          }
-        }
+  private applyReplayRouteMode(query: Params): void {
+    this.isReviewMode.set(query.mode === 'coding-review');
+    this.isCodingIssueReviewMode.set(query.mode === 'coding-issue-review');
+    this.isCodingDecisionMode.set(query.mode === 'coding-decision');
+    this.isCodingDecisionReadOnly.set(query.decisionReadOnly === 'true');
+    this.codingService.isReviewMode = this.isReviewMode();
+    this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
+    this.isCodingMode.set(query.mode === 'coding' || this.isReviewMode() || this.isCodingIssueReviewMode() || this.isCodingDecisionMode());
+    this.isBookletReplayMode.set(query.mode === 'booklet-view' || query.mode === 'booklet');
+    this.originResponseId.set(query.originResponseId ? Number(query.originResponseId) : null);
+    this.reviewCodeSelections.set(this.deserializeReviewCodeSelections(query.reviewCodeSelections));
+  }
 
-        if (suppressGeneralInstructions !== null) {
-          this.codingService.suppressGeneralInstructions = suppressGeneralInstructions;
-        }
-        if (showScore !== null) {
-          this.codingService.showScore = showScore;
-        }
-        if (allowComments !== null) {
-          this.codingService.allowComments = allowComments;
-        }
+  private async initializeRouteSession(query: Params, attempt: ReplayAttemptContext, runId: number): Promise<boolean | null> {
+    if (!this.isCodingMode() && !this.isBookletReplayMode()) return false;
+    const isCurrent = () => this.isCurrentRouterRun(runId);
+    const units = await this.routeSession.load(query, this.authToken, attempt, isCurrent);
+    if (!isCurrent()) return null;
+    if (!units) return false;
+    this.applyRouteUnits(units);
+    if (!this.isCodingMode()) return false;
+    this.codingService.codingJobId = units.id || null;
+    const jobId = this.codingService.codingJobId;
+    const workspaceId = this.workspaceId();
+    if (!jobId || !workspaceId) return false;
+    if (!await this.routeSession.restoreProgress(workspaceId, jobId, isCurrent)) return null;
+    const restored = await this.restoreReplayRecoveryDraft();
+    if (!isCurrent()) return null;
+    this.routeSession.activate(workspaceId, jobId, this.isReviewMode() || this.isCodingIssueReviewMode());
+    if (!this.codingService.isCompletedJobReview) this.codingService.checkCodingJobCompletion(this.unitsData());
+    return restored;
+  }
 
-        if (this.authToken) {
-          const tokenValidation = validateToken(this.authToken);
-          if (!tokenValidation.isValid) {
-            this.setIsLoaded();
-            if (tokenValidation.errorType === 'token_expired') {
-              const errorMessage = this.getErrorMessages().tokenExpired;
-              this.openErrorSnackBar(errorMessage, 'Schließen');
-              this.storeErrorInStatistics(errorMessage);
-            } else {
-              const errorMessage = this.getErrorMessages().tokenInvalid;
-              this.openErrorSnackBar(errorMessage, 'Schließen');
-              this.storeErrorInStatistics(errorMessage);
-            }
-            return;
-          }
-        }
+  private applyRouteUnits(units: UnitsReplay): void {
+    this.unitsData.set(units);
+    this.isReviewMode.set(this.isReviewMode() || (!this.isCodingIssueReviewMode() && units.name.includes(' - Review: ')));
+    this.codingService.isReviewMode = this.isReviewMode();
+    this.codingService.isCodingIssueReviewMode = this.isCodingIssueReviewMode();
+    this.currentUnitIndex.set(units.currentUnitIndex);
+    this.totalUnits.set(units.units.length);
+    const unit = units.units[this.currentUnitIndex()];
+    if (unit?.variableAnchor) this.anchor.set(unit.variableAnchor);
+    if (unit?.variableId) this.codingService.currentVariableId = unit.variableId;
+    if (unit?.variablePage) this.page.set(unit.variablePage);
+  }
 
-        try {
-          const url = this.route.snapshot.url;
-          this.isPrintMode = url.length > 0 && url[0].path === 'print-view';
+  private applyReplayDisplayOptions(query: Params): void {
+    const suppressInstructions = this.getBooleanQueryParam(query.suppressGeneralInstructions);
+    const showScore = this.getBooleanQueryParam(query.showScore);
+    const allowComments = this.getBooleanQueryParam(query.allowComments);
+    if (suppressInstructions !== null) this.codingService.suppressGeneralInstructions = suppressInstructions;
+    if (showScore !== null) this.codingService.showScore = showScore;
+    if (allowComments !== null) this.codingService.allowComments = allowComments;
+  }
 
-          const testPersonInput = this.testPersonInput();
-          const unitIdInput = this.unitIdInput();
-          const replayWorkspaceId = this.workspaceId || Number(workspace);
+  private validateReplayAuthToken(): boolean {
+    if (!this.authToken) return true;
+    const validation = validateToken(this.authToken);
+    if (validation.isValid) return true;
+    this.setIsLoaded();
+    const messages = this.getErrorMessages();
+    const message = validation.errorType === 'token_expired' ? messages.tokenExpired : messages.tokenInvalid;
+    this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
+    this.storeErrorInStatistics(message);
+    return false;
+  }
 
-          if (restoredReplayRecovery && !this.isPrintMode) {
-            if (this.canLoadReplayWithCurrentAuth(replayWorkspaceId)) {
-              await this.loadAndApplyUnitData(replayWorkspaceId, this.getReplayRequestAuthToken());
-            } else {
-              this.storeErrorInStatistics('QueryError');
-              ReplayComponent.throwError('QueryError');
-            }
-          } else if (this.isPrintMode && params.unitId) {
-            this.unitId = params.unitId;
-            if (this.canLoadReplayWithCurrentAuth(Number(workspace))) {
-              await this.loadAndApplyUnitData(Number(workspace), this.getReplayRequestAuthToken());
-            } else {
-              this.storeErrorInStatistics('QueryError');
-              ReplayComponent.throwError('QueryError');
-            }
-          } else if (Object.keys(params).length >= 3 && Object.keys(params).length <= 4) {
-            this.setUnitParams(params);
-            if (this.canLoadReplayWithCurrentAuth(Number(workspace))) {
-              await this.loadAndApplyUnitData(Number(workspace), this.getReplayRequestAuthToken());
-            } else {
-              this.storeErrorInStatistics('QueryError');
-              ReplayComponent.throwError('QueryError');
-            }
-          } else if (testPersonInput && unitIdInput) {
-            this.setTestPerson(testPersonInput);
-            this.unitId = unitIdInput;
-          } else if (Object.keys(params).length !== 4 && !this.isPrintMode) {
-            this.storeErrorInStatistics('ParamsError');
-            ReplayComponent.throwError('ParamsError');
-          }
-        } catch (error) {
-          if (!this.isCurrentRouterRun(routerRunId)) {
-            return;
-          }
-          this.setIsLoaded();
-          this.catchError(error as HttpErrorResponse);
-        }
-      });
+  private async loadRoutePayload(params: Params, restored: boolean): Promise<void> {
+    const url = this.route.snapshot.url;
+    this.isPrintMode.set(url.length > 0 && url[0].path === 'print-view');
+    const testPersonInput = this.testPersonInput();
+    const unitIdInput = this.unitIdInput();
+    if (restored && !this.isPrintMode()) {
+      await this.loadRouteUnitData();
+    } else if (this.isPrintMode() && params.unitId) {
+      this.unitId.set(params.unitId);
+      await this.loadRouteUnitData();
+    } else if (Object.keys(params).length >= 3 && Object.keys(params).length <= 4) {
+      this.setUnitParams(params);
+      await this.loadRouteUnitData();
+    } else if (testPersonInput && unitIdInput) {
+      this.setTestPerson(testPersonInput);
+      this.unitId.set(unitIdInput);
+    } else if (Object.keys(params).length !== 4 && !this.isPrintMode()) {
+      this.storeErrorInStatistics('ParamsError');
+      ReplayComponent.throwError('ParamsError');
+    }
+  }
+
+  private async loadRouteUnitData(): Promise<void> {
+    const workspaceId = this.workspaceId();
+    if (!this.canLoadReplayWithCurrentAuth(workspaceId)) {
+      this.storeErrorInStatistics('QueryError');
+      ReplayComponent.throwError('QueryError');
+    }
+    await this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
   }
 
   private static throwError(message: string): void {
@@ -841,19 +533,22 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private setIsLoaded(): void {
-    setTimeout(() => this.isLoaded.next(true));
+    const runId = this.routerRunId;
+    setTimeout(() => {
+      if (!this.destroyRef.destroyed && this.isCurrentRouterRun(runId)) this.isLoaded.next(true);
+    });
   }
 
   setUnitParams(params: Params): void {
     const {
       page, testPerson, unitId, anchor
     } = params;
-    this.page = page;
-    this.anchor = anchor;
-    if (this.isCodingMode && anchor) {
+    this.page.set(page);
+    this.anchor.set(anchor);
+    if (this.isCodingMode() && anchor) {
       this.codingService.currentVariableId = anchor;
     }
-    this.unitId = unitId;
+    this.unitId.set(unitId);
     this.setTestPerson(testPerson);
   }
 
@@ -862,16 +557,16 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.storeErrorInStatistics('TestPersonError');
       ReplayComponent.throwError('TestPersonError');
     } else {
-      this.testPerson = testPerson;
+      this.testPerson.set(testPerson);
     }
   }
 
-  get watermarkText(): string {
-    if (!this.testPerson || !this.unitId) {
+  protected readonly watermarkText = computed<string>(() => {
+    if (!this.testPerson() || !this.unitId()) {
       return '';
     }
-    return `${this.testPerson} - ${this.unitId}`;
-  }
+    return `${this.testPerson()} - ${this.unitId()}`;
+  });
 
   async ngOnChanges(changes: SimpleChanges): Promise<void> {
     // eslint-disable-next-line @typescript-eslint/dot-notation
@@ -886,26 +581,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       this.resetUnitData();
       this.resetSnackBars();
 
-      if (this.authToken) {
-        const tokenValidation = validateToken(this.authToken);
-        if (!tokenValidation.isValid) {
-          this.setIsLoaded();
-          if (tokenValidation.errorType === 'token_expired') {
-            const errorMessage = this.getErrorMessages().tokenExpired;
-            this.openErrorSnackBar(errorMessage, 'Schließen');
-            this.storeErrorInStatistics(errorMessage);
-          } else {
-            const errorMessage = this.getErrorMessages().tokenInvalid;
-            this.openErrorSnackBar(errorMessage, 'Schließen');
-            this.storeErrorInStatistics(errorMessage);
-          }
-          return Promise.resolve();
-        }
-      }
+      if (!this.validateReplayAuthToken()) return Promise.resolve();
 
       const { unitIdInput } = changes;
       try {
-        this.unitId = unitIdInput.currentValue;
+        this.unitId.set(unitIdInput.currentValue);
         this.setTestPerson(this.testPersonInput() || '');
         await this.loadAndApplyUnitData(this.appService.selectedWorkspaceId, this.getReplayRequestAuthToken());
       } catch (error) {
@@ -918,58 +598,43 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private setUnitProperties(
-    unitData: ReplayUnitPayload,
+    unitData: ReplayPayload,
     unitPayloadRunId: number,
     context?: ReplayNavigationContext,
     replayAttempt: ReplayAttemptContext = this.replayAttempt
   ) {
-    this.cancelPendingAnchorHighlight();
-    this.player = unitData.player[0].data;
-    this.unitDef = unitData.unitDef[0].data;
-    this.reloadKey += 1;
-    this.responses = unitData.response;
+    this.anchorHighlight.cancel();
+    this.player.set(unitData.player[0].data);
+    this.unitDef.set(unitData.unitDef[0].data);
+    this.reloadKey.update(value => value + 1);
+    this.responses.set(unitData.response);
     replayAttempt.recordPayloadServerTimings(unitData.serverTimings);
     this.appliedReplayContext = context ?? {
-      workspaceId: this.workspaceId || this.appService.selectedWorkspaceId,
-      testPerson: this.testPerson,
-      unitId: this.unitId
+      workspaceId: this.workspaceId() || this.appService.selectedWorkspaceId,
+      testPerson: this.testPerson(),
+      unitId: this.unitId()
     };
 
     const vocsData = unitData.vocs[0]?.data;
-    if (this.isCodingMode && unitData.codingScheme !== undefined) {
+    if (this.isCodingMode() && unitData.codingScheme !== undefined) {
       this.codingService.setParsedCodingScheme(unitData.codingScheme, vocsData);
-    } else if (this.isCodingMode && vocsData) {
+    } else if (this.isCodingMode() && vocsData) {
       this.codingService.setCodingSchemeFromVocsData(vocsData);
-    } else if (this.isCodingMode && !this.codingService.codingScheme) {
+    } else if (this.isCodingMode() && !this.codingService.codingScheme) {
       this.loadCodingSchemeForCodingJob(unitPayloadRunId);
     }
   }
 
-  private nextUnitPayloadRunId(): number {
-    this.cancelActiveUnitPayloadRequest();
-    this.unitPayloadRunId += 1;
-    return this.unitPayloadRunId;
-  }
-
   private invalidateUnitPayloadRequests(): void {
-    this.cancelActiveUnitPayloadRequest();
-    this.unitPayloadRunId += 1;
-  }
-
-  private cancelActiveUnitPayloadRequest(): void {
-    this.unitPayloadCancellation?.next();
-  }
-
-  private getUnitPayloadCancellation(): Subject<void> {
-    this.unitPayloadCancellation ??= new Subject<void>();
-    return this.unitPayloadCancellation;
+    this.replayPayload.invalidate();
   }
 
   private isCurrentUnitPayloadRun(runId: number): boolean {
-    return runId === this.unitPayloadRunId;
+    return this.replayPayload.isCurrent(runId);
   }
 
   private beginReplayAttempt(routeStartedAt: number = 0): ReplayAttemptContext {
+    this.replayPayload.invalidate();
     this.replayAttempt = new ReplayAttemptContext(routeStartedAt);
     return this.replayAttempt;
   }
@@ -979,107 +644,30 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private async loadAndApplyUnitData(workspace: number, authToken?: string): Promise<boolean> {
-    const runId = this.nextUnitPayloadRunId();
-    const replayAttempt = this.replayAttempt;
+    const attempt = this.replayAttempt;
     const context: ReplayNavigationContext = {
-      workspaceId: workspace,
-      testPerson: this.testPerson,
-      unitId: this.unitId
+      workspaceId: workspace, testPerson: this.testPerson(), unitId: this.unitId()
     };
-
-    try {
-      const unitData = await this.getUnitData(
-        context,
-        replayAttempt,
-        authToken,
-        runId
-      );
-      if (
-        !unitData ||
-        !this.isCurrentUnitPayloadRun(runId) ||
-        !this.isCurrentReplayAttempt(replayAttempt)
-      ) {
-        return false;
-      }
-
-      this.setUnitProperties(unitData, runId, context, replayAttempt);
-      return true;
-    } catch (error) {
-      if (
-        !this.isCurrentUnitPayloadRun(runId) ||
-        !this.isCurrentReplayAttempt(replayAttempt)
-      ) {
-        return false;
-      }
-      throw error;
-    }
-  }
-
-  private async loadAndApplyReplayResponse(
-    workspace: number,
-    authToken?: string
-  ): Promise<boolean> {
-    const runId = this.nextUnitPayloadRunId();
-    const replayAttempt = this.replayAttempt;
-    const context: ReplayNavigationContext = {
-      workspaceId: workspace,
-      testPerson: this.testPerson,
-      unitId: this.unitId
-    };
-    replayAttempt.startPayloadLoad(performance.now());
     this.isLoaded.next(false);
-
-    try {
-      const responsePayload = await firstValueFrom(
-        this.replayBackendService.getReplayResponse(
-          workspace,
-          context.testPerson,
-          context.unitId,
-          authToken,
-          replayAttempt.id
-        ).pipe(takeUntil(this.getUnitPayloadCancellation())),
-        { defaultValue: null }
-      );
-      if (
-        !responsePayload ||
-        !this.isCurrentUnitPayloadRun(runId) ||
-        !this.isCurrentReplayAttempt(replayAttempt)
-      ) {
-        return false;
-      }
-
-      this.responses = responsePayload.response;
-      replayAttempt.recordPayloadResponse(
-        performance.now(),
-        this.prefixResponseServerTimings(responsePayload.serverTimings)
-      );
-      this.appliedReplayContext = context;
-      this.setIsLoaded();
-      return true;
-    } catch (error) {
-      if (
-        !this.isCurrentUnitPayloadRun(runId) ||
-        !this.isCurrentReplayAttempt(replayAttempt)
-      ) {
-        return false;
-      }
-      throw error;
-    }
+    const result = await this.replayPayload.loadFull(context, attempt, authToken, this.isCodingMode());
+    if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
+    this.setUnitProperties(result.value, result.runId, context, attempt);
+    this.setIsLoaded();
+    return true;
   }
 
-  private prefixResponseServerTimings(
-    timings?: ReplayServerTimings
-  ): ReplayServerTimings | null {
-    if (!timings) {
-      return null;
-    }
-
-    return Object.entries(timings).reduce<ReplayServerTimings>((acc, [key, value]) => {
-      if (typeof value === 'number' || value === null) {
-        acc[`response${key.charAt(0).toUpperCase()}${key.slice(1)}`] = value;
-      }
-      return acc;
-    }, {});
+  private async loadAndApplyReplayResponse(workspace: number, authToken?: string): Promise<boolean> {
+    const attempt = this.replayAttempt;
+    const context: ReplayNavigationContext = {
+      workspaceId: workspace, testPerson: this.testPerson(), unitId: this.unitId()
+    };
+    this.isLoaded.next(false);
+    const result = await this.replayPayload.loadResponse(context, attempt, authToken);
+    if (!result || !this.replayPayload.isCurrent(result.runId) || !this.isCurrentReplayAttempt(attempt)) return false;
+    this.responses.set(result.value.response);
+    this.appliedReplayContext = context;
+    this.setIsLoaded();
+    return true;
   }
 
   static getNormalizedPlayerId(name: string): string {
@@ -1098,59 +686,20 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     return '';
   }
 
-  private async getUnitData(
-    context: ReplayNavigationContext,
-    replayAttempt: ReplayAttemptContext,
-    authToken?: string,
-    unitPayloadRunId?: number
-  ): Promise<ReplayUnitPayload | null> {
-    replayAttempt.startPayloadLoad(performance.now());
-    this.isLoaded.next(false);
-    const unitData = await firstValueFrom(
-      this.replayBackendService.getReplayPayload(
-        context.workspaceId,
-        context.testPerson,
-        context.unitId,
-        authToken,
-        this.isCodingMode,
-        replayAttempt.id
-      ).pipe(takeUntil(this.getUnitPayloadCancellation())),
-      { defaultValue: null }
-    );
-    if (!unitData) {
-      return null;
-    }
-    if (
-      (!unitPayloadRunId || this.isCurrentUnitPayloadRun(unitPayloadRunId)) &&
-      this.isCurrentReplayAttempt(replayAttempt)
-    ) {
-      replayAttempt.recordPayloadResponse(performance.now());
-      this.setIsLoaded();
-    }
-    return {
-      unitDef: unitData.unitDef,
-      response: unitData.response,
-      vocs: unitData.vocs,
-      player: unitData.player,
-      codingScheme: unitData.codingScheme,
-      serverTimings: unitData.serverTimings
-    };
-  }
-
   private getErrorMessages(): ErrorMessages {
     return {
-      QueryError: 'Kein Authorisierungs-Token angegeben',
-      ParamsError: 'Ungültige Anzahl an Parametern in der URL vorhanden',
-      401: 'Authentisierungs-Token ist ungültig',
-      UnitIdError: 'Unbekannte Unit-ID',
-      TestPersonError: 'Ungültige ID für Testperson',
-      PlayerError: 'Ungültiger Player-Name',
-      ResponsesError: `Fehler beim Laden der Antworten für Aufgabe "${this.unitId}" von Testperson "${this.testPerson}"`,
-      notInList: `Keine valide Seite mit der ID "${this.page || ''}" gefunden`,
-      notCurrent: `Seite mit der ID "${this.page || ''}" kann nicht ausgewählt werden`,
-      tokenExpired: 'Das Authentisierungs-Token ist abgelaufen',
-      tokenInvalid: 'Das Authentisierungs-Token ist ungültig',
-      unknown: `Unbekannter Fehler für Aufgabe "${this.unitId || ''}" von Testperson "${this.testPerson || ''}"`
+      QueryError: this.uiTranslate('ui-text.replay.token-missing'),
+      ParamsError: this.uiTranslate('ui-text.replay.invalid-url-parameters'),
+      401: this.uiTranslate('ui-text.replay.invalid-auth-token'),
+      UnitIdError: this.uiTranslate('ui-text.replay.unknown-unit'),
+      TestPersonError: this.uiTranslate('ui-text.replay.invalid-person'),
+      PlayerError: this.uiTranslate('ui-text.replay.invalid-player'),
+      ResponsesError: this.uiTranslate('ui-text.replay.responses-load-failed', { value1: this.unitId(), value2: this.testPerson() }),
+      notInList: this.uiTranslate('ui-text.replay.page-not-found', { value1: this.page() || '' }),
+      notCurrent: this.uiTranslate('ui-text.replay.page-unavailable', { value1: this.page() || '' }),
+      tokenExpired: this.uiTranslate('ui-text.replay.token-expired'),
+      tokenInvalid: this.uiTranslate('ui-text.replay.token-invalid'),
+      unknown: this.uiTranslate('ui-text.replay.unknown-unit-error', { value1: this.unitId() || '', value2: this.testPerson() || '' })
     };
   }
 
@@ -1159,14 +708,18 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
     if (error.status === 401) {
       messageKey = '401' as keyof ErrorMessages;
-    } else if (error.status === 404 && this.unitId && this.testPerson) {
+    } else if (error.status === 404 && this.unitId() && this.testPerson()) {
       messageKey = 'ResponsesError' as keyof ErrorMessages;
     } else {
       messageKey = error.message as keyof ErrorMessages;
     }
 
-    const message = this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
-    this.openErrorSnackBar(message, 'Schließen');
+    const message = error.status === 403 ? this.translateService.instant('error-forbidden') :
+      this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
+    // The interceptor owns session and permission feedback for these responses.
+    if (error.status !== 401 && error.status !== 403) {
+      this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
+    }
     this.storeErrorInStatistics(message);
     this.resetUnitData();
   }
@@ -1187,12 +740,20 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     );
   }
 
-  onPlayerReady(): void {
+  protected onPlayerReady(): void {
     this.replayAttempt.recordPlayerReady(performance.now());
   }
 
   onResponseVisible(): void {
-    this.scheduleAnchorHighlight();
+    this.anchorHighlight.show({
+      player: this.unitPlayerComponent,
+      anchor: this.anchor,
+      page: this.page,
+      currentUnit: () => {
+        const unitsData = this.unitsData();
+        return unitsData?.units[unitsData.currentUnitIndex];
+      }
+    });
 
     const replayAttempt = this.replayAttempt;
     if (!replayAttempt.tryFinalizeStatistics()) {
@@ -1226,7 +787,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const replayUrl = this.getReplayStatisticsUrl();
 
     this.replayBackendService.storeReplayStatistics(workspaceId, {
-      unitId: this.unitId || 'unknown',
+      unitId: this.unitId() || 'unknown',
       bookletId,
       testPersonLogin,
       testPersonCode,
@@ -1237,7 +798,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       clientTimings: replayAttempt.getClientTimings(visibleTime),
       serverTimings: replayAttempt.getServerTimings(),
       replayAttemptId: replayAttempt.id
-    }, this.getReplayRequestAuthToken(), replayAttempt.id).subscribe({
+    }, this.getReplayRequestAuthToken(), replayAttempt.id).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       error: () => undefined
     });
   }
@@ -1269,7 +830,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private getWorkspaceIdFromToken(): number | null {
-    const candidateTokens = [this.authToken]
+    const candidateTokens = [this.authToken, localStorage.getItem('auth_token')]
       .filter((token): token is string => !!token);
 
     for (const token of candidateTokens) {
@@ -1284,7 +845,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       }
     }
 
-    return this.workspaceId || null;
+    return this.workspaceId() || null;
   }
 
   private parseTestPersonData(): { testPersonLogin: string; testPersonCode: string; bookletId: string } {
@@ -1292,8 +853,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     let testPersonCode = '';
     let bookletId = '';
 
-    if (this.testPerson) {
-      const parts = this.testPerson.split('@');
+    if (this.testPerson()) {
+      const parts = this.testPerson().split('@');
       if (parts.length >= 3) {
         testPersonLogin = parts[0];
         testPersonCode = parts[1];
@@ -1312,103 +873,79 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private canLeaveCurrentCodingCase(): boolean {
     if (this.isCodingReadOnly()) return true;
-    return this.codeSelectorComponent?.canLeaveCurrentUnit() ?? true;
+    return this.codeSelectorComponent()?.canLeaveCurrentUnit() ?? true;
   }
 
   private async applyUnitChanged(unit: UnitsReplayUnit): Promise<void> {
     if (!unit) return;
-    this.cancelPendingAnchorHighlight();
+
+    this.anchorHighlight.cancel();
     const replayAttempt = this.beginReplayAttempt(performance.now());
-    const unitAny = unit as unknown as {
-      name: string;
-      testPerson?: string;
-      variableId?: string;
-      variableAnchor?: string;
-      variablePage?: string;
-    };
-    const incomingTestPerson = unitAny.testPerson;
+    this.selectNavigationUnit(unit);
+    const workspaceId = this.workspaceId() || this.getWorkspaceIdFromAuthToken(this.authToken);
+    const load = this.canLoadReplayWithCurrentAuth(workspaceId) ?
+      this.loadNavigationTarget(workspaceId, replayAttempt) :
+      true;
+    const applied = typeof load === 'boolean' ? load : await load;
+    if (applied && this.isCurrentReplayAttempt(replayAttempt)) this.updateNavigationIndex(unit);
+  }
 
-    if (typeof unitAny.variableId === 'string' && unitAny.variableId.length > 0) {
-      this.anchor = unitAny.variableAnchor || unitAny.variableId;
-      this.codingService.currentVariableId = unitAny.variableId;
+  private selectNavigationUnit(unit: UnitsReplayUnit): void {
+    if (typeof unit.variableId === 'string' && unit.variableId.length > 0) {
+      this.anchor.set(unit.variableAnchor || unit.variableId);
+      this.codingService.currentVariableId = unit.variableId;
     }
 
-    if (typeof unitAny.variablePage === 'string' && unitAny.variablePage.length > 0) {
-      this.page = unitAny.variablePage;
-    } else if (this.isCodingMode) {
-      this.page = '0';
+    if (typeof unit.variablePage === 'string' && unit.variablePage.length > 0) {
+      this.page.set(unit.variablePage);
+    } else if (this.isCodingMode()) {
+      this.page.set('0');
     }
 
-    if (incomingTestPerson && incomingTestPerson !== this.testPerson) {
-      this.setTestPerson(incomingTestPerson);
+    if (unit.testPerson && unit.testPerson !== this.testPerson()) {
+      this.setTestPerson(unit.testPerson);
     }
-    this.unitId = unit.name;
+    this.unitId.set(unit.name);
+  }
 
-    let isCurrentUnitPayload = true;
-    const workspaceId = this.workspaceId || this.getWorkspaceIdFromAuthToken(this.authToken);
-    if (this.canLoadReplayWithCurrentAuth(workspaceId)) {
-      const targetContext = {
-        workspaceId,
-        testPerson: this.testPerson,
-        unitId: this.unitId
-      };
-      const strategy = decideReplayNavigationStrategy(
-        this.appliedReplayContext,
-        targetContext
-      );
-
-      switch (strategy) {
-        case 'direct-page-navigation':
-          this.invalidateUnitPayloadRequests();
-          replayAttempt.startDirectPageNavigation();
-          if (this.page && !this.unitPlayerComponent?.navigateToPage(this.page)) {
-            isCurrentUnitPayload = await this.loadAndApplyUnitData(
-              workspaceId,
-              this.getReplayRequestAuthToken()
-            );
-          }
-          break;
-        case 'load-responses':
-          isCurrentUnitPayload = await this.loadAndApplyReplayResponse(
-            workspaceId,
-            this.getReplayRequestAuthToken()
-          );
-          break;
-        case 'load-full-payload':
-          isCurrentUnitPayload = await this.loadAndApplyUnitData(
-            workspaceId,
-            this.getReplayRequestAuthToken()
-          );
-          break;
-        default:
-          throw new Error(`Unsupported replay navigation strategy: ${strategy}`);
+  private loadNavigationTarget(workspaceId: number, attempt: ReplayAttemptContext): boolean | Promise<boolean> {
+    const strategy = decideReplayNavigationStrategy(this.appliedReplayContext, {
+      workspaceId,
+      testPerson: this.testPerson(),
+      unitId: this.unitId()
+    });
+    switch (strategy) {
+      case 'direct-page-navigation': {
+        const page = this.page();
+        this.invalidateUnitPayloadRequests();
+        attempt.startDirectPageNavigation();
+        return !page || this.unitPlayerComponent()?.navigateToPage(page) ||
+          this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
       }
+      case 'load-responses':
+        return this.loadAndApplyReplayResponse(workspaceId, this.getReplayRequestAuthToken());
+      case 'load-full-payload':
+        return this.loadAndApplyUnitData(workspaceId, this.getReplayRequestAuthToken());
+      default:
+        throw new Error(`Unsupported replay navigation strategy: ${strategy}`);
     }
+  }
 
-    if (!isCurrentUnitPayload) {
-      return;
-    }
+  private updateNavigationIndex(unit: UnitsReplayUnit): void {
+    const unitsData = this.unitsData();
+    if (!unitsData) return;
 
-    if (this.unitsData) {
-      const newIndex = this.unitsData.units.findIndex(u => {
-        const uAny = u as unknown as { name: string; testPerson?: string; variableId?: string };
-        return uAny.name === unitAny.name && (uAny.testPerson ?? '') === (incomingTestPerson ?? '') && uAny.variableId === unitAny.variableId;
-      });
-      if (newIndex >= 0) {
-        this.unitsData = {
-          ...this.unitsData,
-          currentUnitIndex: newIndex
-        };
+    const currentUnitIndex = findReplayUnitIndex(unitsData.units, unit);
+    if (currentUnitIndex < 0) return;
 
-        this.currentUnitIndex = newIndex + 1;
-      }
-    }
+    this.unitsData.set({ ...unitsData, currentUnitIndex });
+    this.currentUnitIndex.set(currentUnitIndex + 1);
   }
 
   checkPageError(pageError: 'notInList' | 'notCurrent' | null): void {
     if (pageError) {
       const errorMessage = this.getErrorMessages()[pageError];
-      this.openPageErrorSnackBar(errorMessage, 'Schließen');
+      this.openPageErrorSnackBar(errorMessage, this.uiTranslate('deferred-view.close'));
       this.storeErrorInStatistics(errorMessage);
     } else if (this.pageErrorSnackbarRef) {
       this.pageErrorSnackBar.dismiss();
@@ -1422,213 +959,64 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private resetUnitData(preserveCodingData = false) {
+    this.replayRecovery.invalidate();
     this.invalidateUnitPayloadRequests();
-    this.cancelPendingAnchorHighlight();
-    this.unitId = '';
-    this.player = '';
-    this.unitDef = '';
-    this.page = undefined;
-    this.responses = undefined;
+    this.anchorHighlight.cancel();
+    this.unitId.set('');
+    this.player.set('');
+    this.unitDef.set('');
+    this.page.set(undefined);
+    this.responses.set(undefined);
     this.appliedReplayContext = null;
-    this.reviewCodeSelections = [];
+    this.reviewCodeSelections.set([]);
     if (!preserveCodingData) {
       this.codingService.resetCodingData();
     }
   }
 
-  private createReplayRecoveryDraft(): ReplayRecoveryDraft | null {
-    if (!this.canUseReplayRecovery()) {
-      return null;
-    }
-
-    const codingSnapshot = this.codingService.createRecoverySnapshot();
-    if (!codingSnapshot) {
-      return null;
-    }
-
+  private recoveryContext(): ReplayRecoveryContext {
     return {
-      workspaceId: this.workspaceId,
+      enabled: this.isCodingMode() && !this.isReviewMode() && !this.isCodingIssueReviewMode(),
+      workspaceId: this.workspaceId(),
       codingJobId: this.codingService.codingJobId,
-      mode: this.getReplayRecoveryMode(),
-      currentUnitIndex: this.unitsData?.currentUnitIndex ?? this.currentUnitIndex,
-      testPerson: this.testPerson,
-      unitId: this.unitId,
-      page: this.page,
-      anchor: this.anchor,
-      originResponseId: this.originResponseId,
-      coding: codingSnapshot
+      mode: this.isCodingDecisionMode() ? 'coding-decision' : 'coding',
+      unitsData: this.unitsData(),
+      currentUnitIndex: this.currentUnitIndex(),
+      testPerson: this.testPerson(),
+      unitId: this.unitId(),
+      page: this.page(),
+      anchor: this.anchor(),
+      originResponseId: this.originResponseId()
     };
   }
 
-  private async restoreReplayRecoveryDraft(): Promise<boolean> {
-    if (!this.canUseReplayRecovery()) {
-      return false;
-    }
+  private createReplayRecoveryDraft(): ReplayRecoveryDraft | null {
+    return this.replayRecovery.capture(this.recoveryContext());
+  }
 
-    const draft = this.sessionRecoveryService.peekDraft<ReplayRecoveryDraft>(this.replayRecoveryKey);
-    if (!draft || !this.isReplayRecoveryDraftForCurrentContext(draft)) {
-      return false;
-    }
-
-    if (this.unitsData && Number.isInteger(draft.currentUnitIndex)) {
-      const restoredIndex = Math.min(
-        Math.max(draft.currentUnitIndex, 0),
-        Math.max(this.unitsData.units.length - 1, 0)
-      );
-      this.unitsData = {
-        ...this.unitsData,
-        currentUnitIndex: restoredIndex
-      };
-      this.currentUnitIndex = restoredIndex;
-    }
-
-    if (draft.testPerson) {
-      this.testPerson = draft.testPerson;
-    }
-    if (draft.unitId) {
-      this.unitId = draft.unitId;
-    }
-    this.page = draft.page ?? this.page;
-    this.anchor = draft.anchor ?? this.anchor;
-
-    const restored = this.codingService.restoreRecoverySnapshot(draft.coding);
-    if (!restored) {
-      return false;
-    }
-
-    if (this.isCodingDecisionMode) {
-      const notifiedOpener = this.notifyDecisionReplayRecovery(draft);
-      if (notifiedOpener) {
-        this.sessionRecoveryService.clearDraft(this.replayRecoveryKey);
+  private restoreReplayRecoveryDraft(): Promise<boolean> {
+    return this.replayRecovery.restore(this.recoveryContext(), draft => {
+      const units = this.unitsData();
+      if (units && Number.isInteger(draft.currentUnitIndex)) {
+        const index = Math.min(Math.max(draft.currentUnitIndex, 0), Math.max(units.units.length - 1, 0));
+        this.unitsData.set({ ...units, currentUnitIndex: index });
+        this.currentUnitIndex.set(index);
       }
-      return notifiedOpener;
-    }
-
-    try {
-      const saved = await this.codingService.saveRecoveredCodingState(this.workspaceId, this.unitsData);
-      if (!saved) {
-        return false;
-      }
-      this.sessionRecoveryService.clearDraft(this.replayRecoveryKey);
-      return true;
-    } catch {
-      this.sessionRecoveryService.saveDraft(this.replayRecoveryKey, draft);
-      return false;
-    }
-  }
-
-  private isReplayRecoveryDraftForCurrentContext(draft: ReplayRecoveryDraft): boolean {
-    if (draft.workspaceId && (!this.workspaceId || draft.workspaceId !== this.workspaceId)) {
-      return false;
-    }
-
-    const draftMode = draft.mode ?? 'coding';
-    if (draftMode !== this.getReplayRecoveryMode()) {
-      return false;
-    }
-
-    if (draftMode === 'coding-decision') {
-      return !!draft.originResponseId &&
-        !!this.originResponseId &&
-        draft.originResponseId === this.originResponseId;
-    }
-
-    const currentJobId = this.codingService.codingJobId || this.unitsData?.id || null;
-    return !draft.codingJobId || (!!currentJobId && draft.codingJobId === currentJobId);
-  }
-
-  private getReplayRecoveryMode(): ReplayRecoveryMode {
-    return this.isCodingDecisionMode ? 'coding-decision' : 'coding';
-  }
-
-  private canUseReplayRecovery(): boolean {
-    return this.isCodingMode &&
-      !this.isReviewMode &&
-      !this.isCodingIssueReviewMode;
-  }
-
-  private notifyDecisionReplayRecovery(draft: ReplayRecoveryDraft): boolean {
-    if (!window.opener || !draft.originResponseId) {
-      return false;
-    }
-
-    const selectedCodes = this.getEffectiveRecoverySelectedCodes(draft.coding);
-    const notesByCompositeKey = new Map(draft.coding.notes || []);
-    let notified = false;
-
-    selectedCodes.forEach((selectedCode, compositeKey) => {
-      const keyParts = this.parseRecoveryCompositeKey(compositeKey);
-      if (!keyParts) {
-        return;
-      }
-
-      const notes = notesByCompositeKey.get(compositeKey) || '';
-      window.opener.postMessage({
-        type: 'replayCodeSelected',
-        testPerson: keyParts.testPerson,
-        unitId: keyParts.unitId,
-        variableId: keyParts.variableId,
-        code: selectedCode.code ?? String(selectedCode.id),
-        score: selectedCode.score ?? null,
-        notes,
-        responseId: draft.originResponseId
-      }, '*');
-      notesByCompositeKey.delete(compositeKey);
-      notified = true;
+      if (draft.testPerson) this.testPerson.set(draft.testPerson);
+      if (draft.unitId) this.unitId.set(draft.unitId);
+      this.page.set(draft.page ?? this.page());
+      this.anchor.set(draft.anchor ?? this.anchor());
+      return this.unitsData();
     });
-
-    notesByCompositeKey.forEach((notes, compositeKey) => {
-      const keyParts = this.parseRecoveryCompositeKey(compositeKey);
-      if (!keyParts) {
-        return;
-      }
-
-      window.opener.postMessage({
-        type: 'replayNotesCommitted',
-        testPerson: keyParts.testPerson,
-        unitId: keyParts.unitId,
-        variableId: keyParts.variableId,
-        notes,
-        responseId: draft.originResponseId
-      }, '*');
-      notified = true;
-    });
-
-    return notified;
-  }
-
-  private getEffectiveRecoverySelectedCodes(snapshot: ReplayCodingRecoverySnapshot): Map<string, SavedCode> {
-    const selectedCodes = new Map<string, SavedCode>(snapshot.selectedCodes || []);
-    (snapshot.pendingSelections || []).forEach(([compositeKey, selectedCode]) => {
-      if (selectedCode === null) {
-        selectedCodes.delete(compositeKey);
-      } else {
-        selectedCodes.set(compositeKey, selectedCode);
-      }
-    });
-    return selectedCodes;
-  }
-
-  private parseRecoveryCompositeKey(compositeKey: string): { testPerson: string; unitId: string; variableId: string } | null {
-    const parts = compositeKey.split('::');
-    if (parts.length < 4) {
-      return null;
-    }
-
-    return {
-      testPerson: parts[0],
-      unitId: parts[2],
-      variableId: parts[3]
-    };
   }
 
   ngOnDestroy(): void {
     this.routerRunId += 1;
-    this.replaySessionLoader.clear();
-    this.replayTokenRefreshRequests.clear();
+    this.replayRecovery.invalidate();
+    this.routeSession.clear();
+    this.replayAuth.destroy();
     this.invalidateUnitPayloadRequests();
-    this.unitPayloadCancellation?.complete();
-    this.unitPayloadCancellation = undefined;
+    this.replayPayload.destroy();
     this.routerSubscription?.unsubscribe();
     this.authBootstrapSubscription?.unsubscribe();
     this.sessionRecoverySubscription?.unsubscribe();
@@ -1639,122 +1027,44 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.sessionRecoverySubscription = null;
     this.replayNotesCommitSubscription = null;
     this.unregisterRecoveryProvider = null;
-    this.cancelPendingAnchorHighlight();
+    this.anchorHighlight.cancel();
     this.resetSnackBars();
-    this.watermarkObserver?.disconnect();
-    this.watermarkObserver = null;
     this.clearReplayNotesCommitDedupeTimeout();
   }
 
-  private scheduleAnchorHighlight(): void {
-    if (!this.anchor) {
-      return;
-    }
-
-    this.clearAnchorHighlightTimeout();
-    this.anchorHighlightRunId += 1;
-    const runId = this.anchorHighlightRunId;
-    this.tryHighlightAnchor(runId, 1);
-  }
-
-  private tryHighlightAnchor(runId: number, attempt: number): void {
-    if (runId !== this.anchorHighlightRunId || !this.anchor) {
-      return;
-    }
-
-    const iframe = this.unitPlayerComponent?.hostingIframe?.nativeElement as HTMLIFrameElement | undefined;
-    const highlightedElements = iframe ? highlightAspectSectionWithAnchor(iframe, this.anchor) : [];
-    if (iframe) {
-      this.highlightCurrentBundleMarkers(iframe);
-    }
-
-    if (highlightedElements.length > 0 && iframe) {
-      scrollToElementByAlias(iframe, this.anchor);
-      return;
-    }
-
-    if (attempt >= this.ANCHOR_HIGHLIGHT_MAX_ATTEMPTS) {
-      return;
-    }
-
-    this.anchorHighlightTimeout = setTimeout(() => {
-      this.tryHighlightAnchor(runId, attempt + 1);
-    }, this.ANCHOR_HIGHLIGHT_RETRY_DELAY_MS);
-  }
-
-  private cancelPendingAnchorHighlight(): void {
-    this.clearAnchorHighlightTimeout();
-    this.anchorHighlightRunId += 1;
-  }
-
-  private clearAnchorHighlightTimeout(): void {
-    if (this.anchorHighlightTimeout) {
-      clearTimeout(this.anchorHighlightTimeout);
-      this.anchorHighlightTimeout = null;
-    }
-  }
-
-  private getCurrentBundleMarkers(): Array<{ anchor: string; label: string; tooltip: string }> {
-    const currentUnit = this.unitsData?.units[this.unitsData.currentUnitIndex];
-    const bundleContext = currentUnit?.bundleContext;
-    if (!bundleContext || !this.page) {
-      return [];
-    }
-
-    const label = this.translateService.instant('code-selector.bundle-auto-coded-label');
-    const tooltip = this.translateService.instant('code-selector.bundle-auto-coded-tooltip');
-
-    return bundleContext.variables
-      .filter(variable => (
-        variable.status === 'auto-coded' &&
-        variable.unitName === currentUnit.name &&
-        variable.variableAnchor &&
-        variable.variableAnchor !== this.anchor &&
-        variable.variablePage === this.page
-      ))
-      .map(variable => ({
-        anchor: variable.variableAnchor,
-        label,
-        tooltip
-      }));
-  }
-
-  private highlightCurrentBundleMarkers(iframe: HTMLIFrameElement): void {
-    highlightBundleVariableMarkers(iframe, this.getCurrentBundleMarkers());
-  }
-
-  async onCodeSelected(event: { variableId: string; code: any }): Promise<void> {
+  async onCodeSelected(event: CodeSelectedEvent): Promise<void> {
     if (this.isCodingReadOnly()) return;
 
-    let savedCode: { code?: string; score?: number } | null = null;
+    const context = this.replayMessageContext();
+    let savedCode: { code?: string; score?: number } | null;
     try {
-      savedCode = await this.codingService.handleCodeSelected(event, this.testPerson, this.unitId, this.workspaceId, this.unitsData);
+      savedCode = await this.codingService.handleCodeSelected(event, this.testPerson(), this.unitId(), this.workspaceId(), this.unitsData());
     } catch (error) {
       return;
     }
 
-    if (savedCode && window.opener && this.originResponseId) {
+    if (savedCode && window.opener && context.responseId && this.isCurrentReplayMessageContext(context)) {
       window.opener.postMessage({
         type: 'replayCodeSelected',
-        testPerson: this.testPerson,
-        unitId: this.unitId,
+        testPerson: context.testPerson,
+        unitId: context.unitId,
         variableId: event.variableId,
         code: savedCode.code,
         score: savedCode.score ?? null,
-        notes: this.codingService.getNotes(this.testPerson, this.unitId, event.variableId),
-        responseId: this.originResponseId
+        notes: this.codingService.getNotes(context.testPerson, context.unitId, event.variableId),
+        responseId: context.responseId
       }, '*');
 
       this.errorSnackBar.open(
-        'Code an Vergleichsliste gesendet',
+        this.uiTranslate('ui-text.replay.code-sent-to-comparison'),
         'Ok',
         { duration: 2000 }
       );
     }
   }
 
-  getCoderNotes(): string {
-    return this.codingService.getNotes(this.testPerson, this.unitId, this.codingService.currentVariableId);
+  protected getCoderNotes(): string {
+    return this.codingService.getNotes(this.testPerson(), this.unitId(), this.codingService.currentVariableId);
   }
 
   onNotesChanged(notes: string): void {
@@ -1762,14 +1072,14 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
     const variableId = this.codingService.currentVariableId;
     this.codingService.saveNotes(
-      this.workspaceId,
-      this.testPerson,
-      this.unitId,
+      this.workspaceId(),
+      this.testPerson(),
+      this.unitId(),
       variableId,
       notes,
-      this.unitsData
+      this.unitsData()
     ).catch(() => undefined);
-    this.replayNotesCommitSubject.next({ variableId, notes });
+    this.replayNotesCommitSubject.next({ variableId, notes, context: this.replayMessageContext() });
   }
 
   onNotesCommitted(notes: string): void {
@@ -1778,17 +1088,36 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.sendReplayNotesCommitted(this.codingService.currentVariableId, notes);
   }
 
-  private sendReplayNotesCommitted(variableId: string, notes: string): void {
-    if (!window.opener || !this.originResponseId || !variableId) {
+  private replayMessageContext(): ReplayMessageContext {
+    return {
+      routerRunId: this.routerRunId,
+      workspaceId: this.workspaceId(),
+      testPerson: this.testPerson(),
+      unitId: this.unitId(),
+      responseId: this.originResponseId()
+    };
+  }
+
+  private isCurrentReplayMessageContext(context: ReplayMessageContext): boolean {
+    return !this.destroyRef.destroyed && this.isCurrentRouterRun(context.routerRunId) &&
+      context.workspaceId === this.workspaceId();
+  }
+
+  private sendReplayNotesCommitted(
+    variableId: string,
+    notes: string,
+    context: ReplayMessageContext = this.replayMessageContext()
+  ): void {
+    if (!window.opener || !context.responseId || !variableId) {
       return;
     }
 
     const commitKey = JSON.stringify({
-      testPerson: this.testPerson,
-      unitId: this.unitId,
+      testPerson: context.testPerson,
+      unitId: context.unitId,
       variableId,
       notes,
-      responseId: this.originResponseId
+      responseId: context.responseId
     });
     if (commitKey === this.lastReplayNotesCommitKey) {
       return;
@@ -1804,11 +1133,11 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
     window.opener.postMessage({
       type: 'replayNotesCommitted',
-      testPerson: this.testPerson,
-      unitId: this.unitId,
+      testPerson: context.testPerson,
+      unitId: context.unitId,
       variableId,
       notes,
-      responseId: this.originResponseId
+      responseId: context.responseId
     }, '*');
   }
 
@@ -1819,78 +1148,78 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     }
   }
 
-  getCompletedCount(): number {
-    return this.codingService.getCompletedCount(this.unitsData);
+  protected getCompletedCount(): number {
+    return this.codingService.getCompletedCount(this.unitsData());
   }
 
-  getOpenCount(): number {
-    return this.codingService.getOpenCount(this.unitsData);
+  protected getOpenCount(): number {
+    return this.codingService.getOpenCount(this.unitsData());
   }
 
-  getProgressPercentage(): number {
-    return this.codingService.getProgressPercentage(this.unitsData);
+  protected getProgressPercentage(): number {
+    return this.codingService.getProgressPercentage(this.unitsData());
   }
 
   isCodingReadOnly(): boolean {
-    return this.isCodingDecisionReadOnly ||
-      (!this.isCodingDecisionMode && this.appService.needsReAuthentication) ||
-      this.isReviewMode ||
-      (this.codingService.isCompletedJobReview && !this.isCodingIssueReviewMode) ||
+    return this.isCodingDecisionReadOnly() ||
+      (!this.isCodingDecisionMode() && this.appService.needsReAuthentication) ||
+      this.isReviewMode() ||
+      (this.codingService.isCompletedJobReview && !this.isCodingIssueReviewMode()) ||
       this.codingService.isCodingJobFinalized;
   }
 
   isCodingInteractionBlockedByReAuthentication(): boolean {
-    return this.isCodingMode &&
-      !this.isReviewMode &&
-      !this.isCodingDecisionMode &&
+    return this.isCodingMode() &&
+      !this.isReviewMode() &&
+      !this.isCodingDecisionMode() &&
       this.appService.needsReAuthentication;
   }
 
-  isSubmitCodingJobDisabled(): boolean {
+  protected isSubmitCodingJobDisabled(): boolean {
     return this.codingService.isSubmittingJob || this.isCodingInteractionBlockedByReAuthentication();
   }
 
-  hasCodingJobPanelContent(): boolean {
+  protected hasCodingJobPanelContent(): boolean {
     return !!this.codingService.codingScheme && !!this.codingService.currentVariableId;
   }
 
-  getPreSelectedCodeId(variableId: string): number | null {
-    return this.codingService.getPreSelectedCodeId(this.testPerson, this.unitId, variableId);
+  protected getPreSelectedCodeId(variableId: string): number | null {
+    return this.codingService.getPreSelectedCodeId(this.testPerson(), this.unitId(), variableId);
   }
 
-  getCurrentCodingCaseKey(): string {
+  protected getCurrentCodingCaseKey(): string {
     const variableId = this.codingService.currentVariableId;
-    if (!this.testPerson || !this.unitId || !variableId) {
+    if (!this.testPerson() || !this.unitId() || !variableId) {
       return '';
     }
 
-    return this.codingService.generateCompositeKey(this.testPerson, this.unitId, variableId);
+    return this.codingService.generateCompositeKey(this.testPerson(), this.unitId(), variableId);
   }
 
-  getPreSelectedCodingIssueOptionId(variableId: string): number | null {
-    return this.codingService.getPreSelectedCodingIssueOptionId(this.testPerson, this.unitId, variableId);
+  protected getPreSelectedCodingIssueOptionId(variableId: string): number | null {
+    return this.codingService.getPreSelectedCodingIssueOptionId(this.testPerson(), this.unitId(), variableId);
   }
 
-  pauseCodingJob(): void {
+  protected async pauseCodingJob(): Promise<void> {
     if (
       this.codingService.codingJobId &&
       !this.isCodingInteractionBlockedByReAuthentication() &&
-      !this.isReviewMode &&
+      !this.isReviewMode() &&
       !this.codingService.isCompletedJobReview &&
       !this.codingService.isCodingJobFinalized
     ) {
-      this.codingService.pauseCodingJob(this.workspaceId, this.codingService.codingJobId);
+      await this.codingService.pauseCodingJob(this.workspaceId(), this.codingService.codingJobId);
     }
   }
 
-  resumeCodingJob(): void {
-    if (this.codingService.codingJobId && !this.isReviewMode && !this.isCodingInteractionBlockedByReAuthentication()) {
-      this.codingService.resumeCodingJob(this.workspaceId, this.codingService.codingJobId);
+  protected async resumeCodingJob(): Promise<void> {
+    if (this.codingService.codingJobId && !this.isReviewMode() && !this.isCodingInteractionBlockedByReAuthentication()) {
+      await this.codingService.resumeCodingJob(this.workspaceId(), this.codingService.codingJobId);
     }
   }
 
   async submitCodingJob(): Promise<void> {
-    if (this.isReviewMode) return;
+    if (this.isReviewMode()) return;
     if (this.isCodingInteractionBlockedByReAuthentication()) {
       this.errorSnackBar.open(
         this.translateService.instant('replay.reauthentication-required'),
@@ -1902,7 +1231,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
     if (this.codingService.codingJobId) {
       if (this.codingService.hasSaveError) {
-        await this.codingService.submitCodingJob(this.workspaceId, this.codingService.codingJobId);
+        await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
         return;
       }
       try {
@@ -1911,19 +1240,19 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
         return;
       }
       if (this.codingService.hasSaveError) {
-        await this.codingService.submitCodingJob(this.workspaceId, this.codingService.codingJobId);
+        await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
         return;
       }
-      await this.codingService.submitCodingJob(this.workspaceId, this.codingService.codingJobId);
+      await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
     }
   }
 
-  dismissCompletionOverlay(): void {
+  protected dismissCompletionOverlay(): void {
     // Allow users to continue navigating through cases even after job completion
     this.codingService.isCodingJobCompleted = false;
   }
 
-  openCommentDialog(): void {
+  protected openCommentDialog(): void {
     if (this.isCodingReadOnly()) return;
 
     const dialogRef = this.dialog.open(CodingJobCommentDialogComponent, {
@@ -1931,20 +1260,22 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       data: { comment: this.codingService.codingJobComment }
     });
 
-    dialogRef.afterClosed().subscribe(async (result: string) => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(async (result: string) => {
       if (result !== undefined && result !== this.codingService.codingJobComment) {
-        await this.codingService.saveCodingJobComment(this.workspaceId, result);
+        await this.codingService.saveCodingJobComment(this.workspaceId(), result);
       }
     });
   }
 
-  openNavigateDialog(): void {
-    if (!this.unitsData || this.isCodingInteractionBlockedByReAuthentication()) return;
+  protected openNavigateDialog(): void {
+    const unitsDataSnapshot = this.unitsData();
+
+    if (!unitsDataSnapshot || this.isCodingInteractionBlockedByReAuthentication()) return;
 
     const dialogData: NavigateCodingCasesDialogData = {
-      unitsData: this.unitsData,
+      unitsData: unitsDataSnapshot,
       codingService: this.codingService,
-      testPerson: this.testPerson
+      testPerson: this.testPerson()
     };
 
     const dialogRef = this.dialog.open(NavigateCodingCasesDialogComponent, {
@@ -1953,7 +1284,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       data: dialogData
     });
 
-    dialogRef.afterClosed().subscribe((selectedUnit: UnitsReplayUnit | undefined) => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((selectedUnit: UnitsReplayUnit | undefined) => {
       if (selectedUnit) {
         this.handleUnitChanged(selectedUnit);
       }
@@ -1962,8 +1293,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   openCodingJobs(): void {
     this.pauseCodingJob();
-    if (this.workspaceId) {
-      this.router.navigate(['/workspace-admin', this.workspaceId, 'coding', 'my-jobs']);
+    if (this.workspaceId()) {
+      this.router.navigate(['/workspace-admin', this.workspaceId(), 'coding', 'my-jobs']);
       return;
     }
 
@@ -1972,88 +1303,43 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   onKeyDown(event: Event): void {
     const keyboardEvent = event as KeyboardEvent;
-
-    // Ignore if user is typing in an input/textarea
-    const activeElement = document.activeElement as HTMLElement;
-    if (activeElement && (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA')) {
-      if (keyboardEvent.key === 'Enter') {
-        activeElement.blur();
-        keyboardEvent.preventDefault();
-      }
-      return;
+    const activeElement = document.activeElement as HTMLElement | null;
+    const inputFocused = !!activeElement && ['INPUT', 'TEXTAREA'].includes(activeElement.tagName);
+    const units = this.unitsData();
+    const currentUnit = units?.units[units.currentUnitIndex];
+    const variableId = currentUnit?.variableId || this.codingService.currentVariableId;
+    const navigationKey = ['Enter', 'ArrowRight'].includes(keyboardEvent.key);
+    const authenticationBlocked = this.isCodingInteractionBlockedByReAuthentication();
+    const codingMode = this.isCodingMode() && !!units;
+    const hasSelection = !inputFocused && !authenticationBlocked && codingMode && !!units && navigationKey &&
+      !this.codingService.hasSaveError && (keyboardEvent.key !== 'Enter' || !!variableId) &&
+      this.codingService.selectedCodes.has(this.codingService.generateCompositeKey(
+        this.testPerson(), currentUnit?.name || this.unitId(), variableId
+      ));
+    const action = replayKeyboardAction({
+      key: keyboardEvent.key,
+      inputFocused,
+      authenticationBlocked,
+      codingMode,
+      currentIndex: units?.currentUnitIndex ?? 0,
+      unitCount: units?.units.length ?? 0,
+      hasNavigationVariable: !!variableId,
+      hasEditableVariable: !!this.codingService.currentVariableId,
+      hasSelection,
+      saveFailed: this.codingService.hasSaveError,
+      readOnly: this.isCodingReadOnly()
+    });
+    if (action.preventDefault) keyboardEvent.preventDefault();
+    if (action.blurInput) activeElement?.blur();
+    if (action.targetIndex !== undefined && units?.units[action.targetIndex]) {
+      this.handleUnitChanged(units.units[action.targetIndex]);
     }
-
-    if (this.isCodingInteractionBlockedByReAuthentication() &&
-      ['Enter', 'ArrowRight', 'ArrowLeft'].includes(keyboardEvent.key)) {
-      keyboardEvent.preventDefault();
-      return;
-    }
-
-    if (this.isCodingMode && this.unitsData) {
-      const currentIndex = this.unitsData.currentUnitIndex;
-      const currentUnit = this.unitsData.units[currentIndex];
-      const currentUnitName = currentUnit?.name || this.unitId;
-      const currentVariableId = currentUnit?.variableId || this.codingService.currentVariableId;
-
-      // Check for Enter key - navigate to next unit (existing functionality)
-      if (keyboardEvent.key === 'Enter' && currentVariableId) {
-        if (this.codingService.hasSaveError) {
-          keyboardEvent.preventDefault();
-          return;
-        }
-        const compositeKey = this.codingService.generateCompositeKey(this.testPerson, currentUnitName, currentVariableId);
-        const hasSelection = this.codingService.selectedCodes.has(compositeKey);
-
-        if (hasSelection) {
-          keyboardEvent.preventDefault();
-          const nextIndex = currentIndex + 1;
-          if (nextIndex >= 0 && nextIndex < this.unitsData.units.length) {
-            this.handleUnitChanged(this.unitsData.units[nextIndex]);
-          }
-        }
-      } else if (keyboardEvent.key === 'ArrowRight') {
-        keyboardEvent.preventDefault();
-        if (this.codingService.hasSaveError) {
-          return;
-        }
-        const compositeKey = this.codingService.generateCompositeKey(this.testPerson, currentUnitName, currentVariableId);
-        const hasSelection = this.codingService.selectedCodes.has(compositeKey);
-
-        if (hasSelection || this.isCodingReadOnly()) {
-          const nextIndex = currentIndex + 1;
-          if (nextIndex >= 0 && nextIndex < this.unitsData.units.length) {
-            this.handleUnitChanged(this.unitsData.units[nextIndex]);
-          }
-        }
-      } else if (keyboardEvent.key === 'ArrowLeft' && currentIndex > 0) {
-        keyboardEvent.preventDefault();
-        const prevIndex = currentIndex - 1;
-        if (prevIndex >= 0) {
-          this.handleUnitChanged(this.unitsData.units[prevIndex]);
-        }
-      } else if (
-        ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'].includes(keyboardEvent.key) &&
-        this.codingService.currentVariableId &&
-        !this.isCodingReadOnly()
-      ) {
-        keyboardEvent.preventDefault();
-        const codeId = parseInt(keyboardEvent.key, 10);
-        if (this.codingService.codingScheme) {
-          const variableCoding = findVariableCodingByPublicId(
-            this.codingService.codingScheme,
-            this.codingService.currentVariableId
-          );
-          if (variableCoding) {
-            const code = variableCoding.codes.find(c => c.id === codeId && hasManualInstruction(c));
-            if (code) {
-              this.onCodeSelected({
-                variableId: this.codingService.currentVariableId,
-                code: code
-              });
-              this.codeSelectorComponent?.scrollToCode(codeId);
-            }
-          }
-        }
+    if (action.codeId !== undefined && this.codingService.codingScheme) {
+      const variableCoding = findVariableCodingByPublicId(this.codingService.codingScheme, this.codingService.currentVariableId);
+      const code = variableCoding?.codes.find(item => item.id === action.codeId && hasManualInstruction(item));
+      if (code) {
+        this.onCodeSelected({ variableId: this.codingService.currentVariableId, code });
+        this.codeSelectorComponent()?.scrollToCode(action.codeId);
       }
     }
   }
@@ -2062,109 +1348,32 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   onBeforeUnload(): void {
     if (
       this.codingService.codingJobId &&
-      this.workspaceId &&
+      this.workspaceId() &&
       !this.codingService.isCodingJobCompleted &&
       !this.codingService.isCompletedJobReview &&
       !this.codingService.isCodingJobFinalized &&
       !this.isCodingInteractionBlockedByReAuthentication() &&
-      !this.isReviewMode
+      !this.isReviewMode()
     ) {
-      this.codingService.pauseCodingJobOnUnload(this.workspaceId, this.codingService.codingJobId);
-    }
-  }
-
-  // --- Resize handle ---
-  onResizeStart(event: MouseEvent): void {
-    event.preventDefault();
-    this.isResizing = true;
-    this.resizeStartX = event.clientX;
-    this.resizeStartWidth = this.codePanelWidth;
-  }
-
-  @HostListener('document:mousemove', ['$event'])
-  onResizeMove(event: MouseEvent): void {
-    if (!this.isResizing) return;
-    const dx = this.resizeStartX - event.clientX; // dragging left = wider panel
-    const maxWidth = window.innerWidth * this.MAX_PANEL_WIDTH_RATIO;
-    this.codePanelWidth = Math.min(maxWidth, Math.max(this.MIN_PANEL_WIDTH, this.resizeStartWidth + dx));
-    this.scheduleWatermarkCheck();
-  }
-
-  @HostListener('document:mouseup')
-  onResizeEnd(): void {
-    this.isResizing = false;
-  }
-
-  @HostListener('window:resize')
-  onWindowResize(): void {
-    this.scheduleWatermarkCheck();
-  }
-
-  private setupWatermarkObserver(): void {
-    this.watermarkObserver?.disconnect();
-    this.watermarkObserver = null;
-
-    const element = this.watermarkElement?.nativeElement;
-    if (!element) {
-      this.isWatermarkTruncated = false;
-      return;
-    }
-
-    this.scheduleWatermarkCheck();
-
-    if (typeof ResizeObserver === 'undefined') {
-      return;
-    }
-
-    this.watermarkObserver = new ResizeObserver(() => {
-      this.scheduleWatermarkCheck();
-    });
-    this.watermarkObserver.observe(element);
-  }
-
-  private scheduleWatermarkCheck(): void {
-    if (this.watermarkCheckPending) return;
-    this.watermarkCheckPending = true;
-    const runCheck = () => {
-      this.watermarkCheckPending = false;
-      this.updateWatermarkTruncation();
-    };
-
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(runCheck);
-    } else {
-      setTimeout(runCheck, 0);
-    }
-  }
-
-  private updateWatermarkTruncation(): void {
-    const element = this.watermarkElement?.nativeElement;
-    if (!element) {
-      this.isWatermarkTruncated = false;
-      return;
-    }
-
-    const isTruncated = element.scrollWidth > element.clientWidth + 1;
-    if (this.isWatermarkTruncated !== isTruncated) {
-      this.isWatermarkTruncated = isTruncated;
+      this.codingService.pauseCodingJobOnUnload(this.workspaceId(), this.codingService.codingJobId);
     }
   }
 
   private loadCodingSchemeForCodingJob(unitPayloadRunId: number): void {
-    if (!this.unitDef) return;
+    if (!this.unitDef()) return;
 
-    const codingSchemeRef = this.extractCodingSchemeRefFromXml(this.unitDef);
+    const codingSchemeRef = this.extractCodingSchemeRefFromXml(this.unitDef());
     if (codingSchemeRef) {
-      const workspaceId = this.workspaceId;
-      const unitId = this.unitId;
-      const testPerson = this.testPerson;
+      const workspaceId = this.workspaceId();
+      const unitId = this.unitId();
+      const testPerson = this.testPerson();
       this.fileService.getCodingSchemeFile(workspaceId, codingSchemeRef)
-        .pipe(catchError(() => of(null)))
+        .pipe(catchError(() => of(null)), this.replayPayload.untilReplaced(unitPayloadRunId), takeUntilDestroyed(this.destroyRef))
         .subscribe(fileData => {
           if (!this.isCurrentUnitPayloadRun(unitPayloadRunId) ||
-            workspaceId !== this.workspaceId ||
-            unitId !== this.unitId ||
-            testPerson !== this.testPerson) {
+            workspaceId !== this.workspaceId() ||
+            unitId !== this.unitId() ||
+            testPerson !== this.testPerson()) {
             return;
           }
           if (fileData && fileData.base64Data) {

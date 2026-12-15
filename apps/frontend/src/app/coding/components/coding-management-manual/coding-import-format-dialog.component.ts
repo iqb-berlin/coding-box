@@ -1,5 +1,5 @@
-import { CommonModule } from '@angular/common';
-import { Component, Inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   MAT_DIALOG_DATA,
@@ -12,6 +12,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 
 export type CodingImportSourceFormat =
   | 'external-coding'
@@ -49,10 +50,10 @@ export interface CodingImportFormatDialogResult {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coding-import-format-dialog',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     FormsModule,
     MatButtonModule,
     MatDialogModule,
@@ -73,87 +74,106 @@ export interface CodingImportFormatDialogResult {
 
       <div class="format-summary" [class.warning]="!data.canImport">
         <div>
-          <span class="label">Datei</span>
+          <span class="label">{{ 'process-overview.details.fileName' | translate }}</span>
           <span class="value">{{ data.fileName }}</span>
         </div>
         <div>
-          <span class="label">Erkanntes Format</span>
+          <span class="label">{{ 'ui-text.coding-import-format-dialog.detected-format' | translate }}</span>
           <span class="value">{{ getFormatLabel() }}</span>
         </div>
       </div>
 
-      <div *ngIf="data.canImport" class="target-box">
-        <mat-icon>input</mat-icon>
-        <span>Importziel: manuelle Kodierung (v2) mit Status, Code und Score aus der Datei.</span>
-      </div>
+      @if (data.canImport) {
+        <div class="target-box">
+          <mat-icon>input</mat-icon>
+          <span>{{ 'ui-text.coding-import-format-dialog.import-target' | translate }}</span>
+        </div>
+      }
 
-      <mat-form-field
-        *ngIf="data.detectedFormat === 'coding-results' && data.availableVersions?.length"
-        appearance="outline"
-        class="version-field"
-      >
-        <mat-label>Version aus Datei</mat-label>
-        <mat-select [(ngModel)]="selectedVersion">
-          <mat-option *ngFor="let version of data.availableVersions" [value]="version">
-            {{ getVersionLabel(version) }}
-          </mat-option>
-        </mat-select>
-      </mat-form-field>
+      @if (data.detectedFormat === 'coding-results' && data.availableVersions?.length) {
+        <mat-form-field
+          appearance="outline"
+          class="version-field"
+          >
+          <mat-label>{{ 'ui-text.coding-import-format-dialog.file-version' | translate }}</mat-label>
+          <mat-select [(ngModel)]="selectedVersion">
+            @for (version of data.availableVersions; track version) {
+              <mat-option [value]="version">
+                {{ getVersionLabel(version) }}
+              </mat-option>
+            }
+          </mat-select>
+        </mat-form-field>
+      }
 
-      <section *ngIf="data.canImport" class="mode-section">
-        <h3>Vorhandene Kodierungen</h3>
-        <mat-radio-group class="mode-options" [(ngModel)]="existingCodingMode">
-          <mat-radio-button value="skip-conflicts">
-            <span class="mode-title">Konflikte überspringen</span>
-            <span class="mode-description">
-              Leere Kodierungen werden gefüllt, abweichende vorhandene manuelle Kodierungen bleiben unverändert.
-            </span>
-          </mat-radio-button>
-          <mat-radio-button value="fill-empty">
-            <span class="mode-title">Nur leere Kodierungen füllen</span>
-            <span class="mode-description">
-              Sobald in v2 bereits Status, Code oder Score vorhanden ist, wird der Fall übersprungen.
-            </span>
-          </mat-radio-button>
-          <mat-radio-button value="overwrite">
-            <span class="mode-title">Bestehende Kodierungen überschreiben</span>
-            <span class="mode-description">
-              Vorhandene manuelle Kodierungen in v2 werden durch die Werte aus der Datei ersetzt.
-            </span>
-          </mat-radio-button>
-        </mat-radio-group>
-      </section>
+      @if (data.canImport) {
+        <section class="mode-section">
+          <h3>{{ 'ui-text.coding-import-format-dialog.existing-codings' | translate }}</h3>
+          <mat-radio-group class="mode-options" [(ngModel)]="existingCodingMode">
+            <mat-radio-button value="skip-conflicts">
+              <span class="mode-title">{{ 'ui-text.coding-import-format-dialog.skip-conflicts' | translate }}</span>
+              <span class="mode-description">
+                {{ 'ui-text.coding-import-format-dialog.skip-conflicts-hint' | translate }}
+              </span>
+            </mat-radio-button>
+            <mat-radio-button value="fill-empty">
+              <span class="mode-title">{{ 'ui-text.coding-import-format-dialog.fill-empty-only' | translate }}</span>
+              <span class="mode-description">
+                {{ 'ui-text.coding-import-format-dialog.fill-empty-hint' | translate }}
+              </span>
+            </mat-radio-button>
+            <mat-radio-button value="overwrite">
+              <span class="mode-title">{{ 'ui-text.coding-import-format-dialog.overwrite' | translate }}</span>
+              <span class="mode-description">
+                {{ 'ui-text.coding-import-format-dialog.overwrite-hint' | translate }}
+              </span>
+            </mat-radio-button>
+          </mat-radio-group>
+        </section>
+      }
 
-      <section class="help-section" *ngIf="data.helpItems.length > 0">
-        <h3>{{ data.canImport ? 'Hinweise' : 'Was ist zu tun?' }}</h3>
-        <ul>
-          <li *ngFor="let item of data.helpItems">{{ item }}</li>
-        </ul>
-      </section>
+      @if (data.helpItems.length > 0) {
+        <section class="help-section">
+          <h3>{{ data.canImport ? ('file-upload.failure-suggestions.title' | translate) : 'Was ist zu tun?' }}</h3>
+          <ul>
+            @for (item of data.helpItems; track item) {
+              <li>{{ item }}</li>
+            }
+          </ul>
+        </section>
+      }
 
       <mat-divider></mat-divider>
 
       <section class="headers-section">
-        <h3>Erkannte Spalten</h3>
-        <p *ngIf="data.headers.length === 0" class="muted">
-          Keine Spaltenüberschriften gefunden.
-        </p>
-        <div *ngIf="data.headers.length > 0" class="header-list">
-          <span *ngFor="let header of data.headers">{{ header }}</span>
-        </div>
+        <h3>{{ 'ui-text.coding-import-format-dialog.detected-columns' | translate }}</h3>
+        @if (data.headers.length === 0) {
+          <p class="muted">
+            {{ 'ui-text.coding-import-format-dialog.no-headers' | translate }}
+          </p>
+        }
+        @if (data.headers.length > 0) {
+          <div class="header-list">
+            @for (header of data.headers; track header) {
+              <span>{{ header }}</span>
+            }
+          </div>
+        }
       </section>
     </mat-dialog-content>
 
     <mat-dialog-actions align="end">
       <button mat-button (click)="cancel()">
-        {{ data.canImport ? 'Abbrechen' : 'Schließen' }}
+        {{ data.canImport ? ('cancel' | translate) : ('deferred-view.close' | translate) }}
       </button>
-      <button *ngIf="data.canImport" mat-raised-button color="primary" (click)="confirm()">
-        <mat-icon>preview</mat-icon>
-        Vorschau starten
-      </button>
+      @if (data.canImport) {
+        <button mat-raised-button color="primary" (click)="confirm()">
+          <mat-icon>preview</mat-icon>
+          {{ 'ui-text.coding-import-format-dialog.start-preview' | translate }}
+        </button>
+      }
     </mat-dialog-actions>
-  `,
+    `,
   styles: [`
     .dialog-title {
       display: flex;
@@ -294,22 +314,26 @@ export interface CodingImportFormatDialogResult {
   `]
 })
 export class CodingImportFormatDialogComponent {
-  selectedVersion?: 'v1' | 'v2' | 'v3';
-  existingCodingMode: CodingImportExistingCodingMode = 'skip-conflicts';
+  private readonly uiTranslate = injectUiTranslator();
 
-  constructor(
-    private dialogRef: MatDialogRef<CodingImportFormatDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: CodingImportFormatDialogData
-  ) {
+  private dialogRef = inject<MatDialogRef<CodingImportFormatDialogComponent>>(MatDialogRef);
+  protected data = inject<CodingImportFormatDialogData>(MAT_DIALOG_DATA);
+
+  protected selectedVersion?: 'v1' | 'v2' | 'v3';
+  protected existingCodingMode: CodingImportExistingCodingMode = 'skip-conflicts';
+
+  constructor() {
+    const data = this.data;
+
     this.selectedVersion = data.selectedVersion || data.availableVersions?.[0];
   }
 
-  getFormatLabel(): string {
+  protected getFormatLabel(): string {
     switch (this.data.detectedFormat) {
       case 'external-coding':
-        return 'Kodierungen aus Datei';
+        return this.uiTranslate('ui-text.coding-import-format-dialog.file-codings');
       case 'coding-list':
-        return 'Kodierliste';
+        return this.uiTranslate('coding-management.buttons.coding-list');
       case 'coding-results':
         return 'Kodierergebnis-Export';
       case 'test-results':
@@ -317,20 +341,20 @@ export class CodingImportFormatDialogComponent {
       case 'test-logs':
         return 'Testlogs-Export';
       default:
-        return 'Unbekannt';
+        return this.uiTranslate('process-overview.status.unknown');
     }
   }
 
-  getVersionLabel(version: 'v1' | 'v2' | 'v3'): string {
+  protected getVersionLabel(version: 'v1' | 'v2' | 'v3'): string {
     const labels = {
-      v1: 'v1 - erster Autocoder-Lauf',
-      v2: 'v2 - manuelle Kodierung',
-      v3: 'v3 - zweiter Autocoder-Lauf'
+      v1: this.uiTranslate('ui-text.coding-import-format-dialog.first-auto-version'),
+      v2: this.uiTranslate('ui-text.coding-import-format-dialog.manual-version'),
+      v3: this.uiTranslate('ui-text.coding-import-format-dialog.second-auto-version')
     };
     return labels[version];
   }
 
-  confirm(): void {
+  protected confirm(): void {
     if (!this.data.canImport) {
       return;
     }
@@ -344,7 +368,7 @@ export class CodingImportFormatDialogComponent {
     } satisfies CodingImportFormatDialogResult);
   }
 
-  cancel(): void {
+  protected cancel(): void {
     this.dialogRef.close(undefined);
   }
 }

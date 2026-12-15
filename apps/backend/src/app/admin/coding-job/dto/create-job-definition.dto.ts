@@ -5,6 +5,8 @@ import {
   IsArray,
   IsBoolean,
   IsNumber,
+  IsInt,
+  ArrayUnique,
   IsString,
   IsNotEmpty,
   MaxLength,
@@ -13,7 +15,7 @@ import {
   ValidateNested
 } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
-import { JobDefinitionStatus, CaseOrderingMode } from '../../../database/entities/job-definition.entity';
+import type { JobDefinitionStatus, CaseOrderingMode } from '../../../database/entities/job-definition.entity';
 import {
   JobDefinitionVariableDto,
   JobDefinitionVariableBundleDto
@@ -35,7 +37,7 @@ export class CreateJobDefinitionDto {
   @IsString()
   @IsNotEmpty()
   @MaxLength(255)
-    name: string;
+  name: string;
 
   @ApiProperty({
     description: 'Optional user-facing description of the job definition',
@@ -52,7 +54,7 @@ export class CreateJobDefinitionDto {
   })
   @IsString()
   @IsOptional()
-    description?: string | null;
+  description?: string | null;
 
   @ApiProperty({
     description: 'Status of the job definition',
@@ -61,7 +63,7 @@ export class CreateJobDefinitionDto {
   })
   @IsEnum(['draft', 'pending_review', 'approved'])
   @IsOptional()
-    status?: JobDefinitionStatus;
+  status?: JobDefinitionStatus;
 
   @ApiProperty({
     description: 'Assigned variables',
@@ -72,7 +74,7 @@ export class CreateJobDefinitionDto {
   @ValidateNested({ each: true })
   @Type(() => JobDefinitionVariableDto)
   @IsOptional()
-    assignedVariables?: JobDefinitionVariableDto[];
+  assignedVariables?: JobDefinitionVariableDto[];
 
   @ApiProperty({
     description: 'Assigned variable bundles',
@@ -83,20 +85,23 @@ export class CreateJobDefinitionDto {
   @ValidateNested({ each: true })
   @Type(() => JobDefinitionVariableBundleDto)
   @IsOptional()
-    assignedVariableBundles?: JobDefinitionVariableBundleDto[];
+  assignedVariableBundles?: JobDefinitionVariableBundleDto[];
 
   @ApiProperty({
     description: 'Assigned coder IDs',
     type: [Number],
+    items: { type: 'integer', minimum: 1, maximum: 2147483647 },
     example: [1, 2, 3],
     required: false
   })
   @IsArray()
-  @IsNumber({}, { each: true })
+  @ArrayUnique()
+  @IsInt({ each: true })
+  @Max(2147483647, { each: true })
   @Min(1, { each: true })
   @Type(() => Number)
   @IsOptional()
-    assignedCoders?: number[];
+  assignedCoders?: number[];
 
   @ApiProperty({
     description: 'Assigned coders with optional capacity percentages. If present, this is the source for assigned coder IDs.',
@@ -107,55 +112,73 @@ export class CreateJobDefinitionDto {
   @ValidateNested({ each: true })
   @Type(() => JobDefinitionCoderConfigDto)
   @IsOptional()
-    assignedCoderConfigs?: JobDefinitionCoderConfigDto[];
+  assignedCoderConfigs?: JobDefinitionCoderConfigDto[];
 
   @ApiProperty({
-    description: 'ID of the missings profile to assign to the job definition. If omitted, IQB-Standard is used.',
+    description: 'ID of the missings profile. Omitted or 0 selects the default profile.',
+    type: 'integer',
+    minimum: 0,
+    maximum: 2147483647,
     example: 1,
     required: false
   })
-  @IsNumber()
+  @IsInt()
   @Min(0)
+  @Max(2147483647)
   @Type(() => Number)
   @IsOptional()
-    missingsProfileId?: number;
+  missingsProfileId?: number;
 
   @ApiProperty({
     description: 'Duration in seconds for one coding task',
+    type: 'integer',
+    minimum: 1,
+    maximum: 2147483647,
     example: 300,
     required: false
   })
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(2147483647)
   @Type(() => Number)
   @IsOptional()
-    durationSeconds?: number;
+  durationSeconds?: number;
 
   @ApiProperty({
     description: 'Maximum number of coding cases',
+    type: 'integer',
+    minimum: 1,
+    maximum: 2147483647,
     example: 100,
     required: false,
     nullable: true
   })
-  @IsNumber()
+  @IsInt()
   @Min(1)
+  @Max(2147483647)
   @Type(() => Number)
   @IsOptional()
-    maxCodingCases?: number | null;
+  maxCodingCases?: number | null;
 
   @ApiProperty({
     description: 'Absolute number of cases per variable that should be double coded',
+    type: 'integer',
+    minimum: 0,
+    maximum: 2147483647,
     example: 10,
     required: false
   })
-  @IsNumber()
+  @IsInt()
   @Min(0)
+  @Max(2147483647)
   @Type(() => Number)
   @IsOptional()
-    doubleCodingAbsolute?: number;
+  doubleCodingAbsolute?: number;
 
   @ApiProperty({
     description: 'Percentage (0-100) of cases per variable that should be double coded',
+    minimum: 0,
+    maximum: 100,
     example: 25.5,
     required: false
   })
@@ -164,7 +187,7 @@ export class CreateJobDefinitionDto {
   @Max(100)
   @Type(() => Number)
   @IsOptional()
-    doubleCodingPercentage?: number;
+  doubleCodingPercentage?: number;
 
   @ApiProperty({
     description: 'Case ordering mode for distribution: continuous (sort by variable first) or alternating (sort by case first)',
@@ -174,7 +197,7 @@ export class CreateJobDefinitionDto {
   })
   @IsEnum(['continuous', 'alternating'])
   @IsOptional()
-    caseOrderingMode?: CaseOrderingMode;
+  caseOrderingMode?: CaseOrderingMode;
 
   @ApiProperty({
     description: 'Seed used for deterministic distribution planning',
@@ -185,7 +208,7 @@ export class CreateJobDefinitionDto {
   @IsString()
   @MaxLength(128)
   @IsOptional()
-    distributionSeed?: string;
+  distributionSeed?: string;
 
   @ApiProperty({
     description: 'Whether to show scores in generated coding jobs',
@@ -195,7 +218,7 @@ export class CreateJobDefinitionDto {
   })
   @IsBoolean()
   @IsOptional()
-    showScore?: boolean;
+  showScore?: boolean;
 
   @ApiProperty({
     description: 'Whether to allow comments in generated coding jobs',
@@ -205,7 +228,7 @@ export class CreateJobDefinitionDto {
   })
   @IsBoolean()
   @IsOptional()
-    allowComments?: boolean;
+  allowComments?: boolean;
 
   @ApiProperty({
     description: 'Whether to suppress general instructions in generated coding jobs',
@@ -215,5 +238,5 @@ export class CreateJobDefinitionDto {
   })
   @IsBoolean()
   @IsOptional()
-    suppressGeneralInstructions?: boolean;
+  suppressGeneralInstructions?: boolean;
 }

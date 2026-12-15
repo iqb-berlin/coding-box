@@ -1,6 +1,7 @@
+import { TranslateModule } from '@ngx-translate/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import {
   TestResultsDeletePreviewDialogComponent,
   TestResultsDeletePreviewDialogData
@@ -36,7 +37,7 @@ describe('TestResultsDeletePreviewDialogComponent', () => {
     dialogRef = { close: jest.fn() };
 
     await TestBed.configureTestingModule({
-      imports: [TestResultsDeletePreviewDialogComponent, NoopAnimationsModule],
+      imports: [GermanTranslationsTestingModule, TestResultsDeletePreviewDialogComponent, TranslateModule.forRoot()],
       providers: [
         { provide: MatDialogRef, useValue: dialogRef },
         { provide: MAT_DIALOG_DATA, useValue: data }
@@ -70,6 +71,37 @@ describe('TestResultsDeletePreviewDialogComponent', () => {
 
     component.confirm();
     expect(dialogRef.close).toHaveBeenCalledWith(true);
+  });
+
+  it('compares the original selection with the full group size in the preview', () => {
+    component.data = { ...data, sourcePersonCount: 2, preview: { ...data.preview, scope: 'groups', persons: 38 } };
+    fixture.detectChanges();
+    const warning = fixture.nativeElement.querySelector('.warning-panel').textContent;
+    expect(warning).toContain('Ursprünglich markiert: 2');
+    expect(warning).toContain('Betroffene Personen insgesamt: 38');
+  });
+
+  it('shows complete group counts and requires acknowledgement for filtered groups', () => {
+    component.data.preview = {
+      scope: 'filteredGroups',
+      label: 'Alle gefilterten Gruppen',
+      persons: 130,
+      groups: Array.from({ length: 40 }, (_, index) => `G${index + 1}`),
+      booklets: 0,
+      units: 0,
+      responses: 0,
+      bookletNames: [],
+      unitNames: [],
+      warnings: []
+    };
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.detail-label').textContent).toContain('(40)');
+    expect(fixture.nativeElement.querySelector('.chip.muted').textContent.trim()).toBe('+34');
+    expect(fixture.nativeElement.querySelector('.metric-value').textContent.trim()).toBe('130');
+    expect(component.requiresAcknowledgement).toBe(true);
+    expect(component.canConfirm).toBe(false);
+    component.data.preview.persons = 1;
+    expect(component.requiresAcknowledgement).toBe(true);
   });
 
   it('shows log-specific metrics and confirmation text', () => {

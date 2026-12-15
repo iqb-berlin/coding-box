@@ -3,6 +3,7 @@ import { TranslateModule } from '@ngx-translate/core';
 import { provideHttpClient } from '@angular/common/http';
 import { ActivatedRoute } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { EMPTY } from 'rxjs';
 import { CodingManualComponent } from './coding-manual.component';
 import { environment } from '../../../../environments/environment';
 import { SERVER_URL } from '../../../injection-tokens';
@@ -12,6 +13,8 @@ describe('CodingManualComponent', () => {
   let fixture: ComponentFixture<CodingManualComponent>;
 
   const fakeActivatedRoute = {
+    params: EMPTY,
+    queryParams: EMPTY,
     snapshot: { data: {} }
   } as ActivatedRoute;
 

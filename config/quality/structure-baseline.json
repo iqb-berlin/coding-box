@@ -1,0 +1,1022 @@
+{
+  "schemaVersion": 2,
+  "files": {
+    "apps/backend/src/app/admin/content-pool/content-pool-integration.service.ts": {
+      "file": {
+        "max-lines": 1174
+      },
+      "functions": {
+        "class ContentPoolIntegrationService#1/method uploadWorkspaceFilesToAcp#1": {
+          "complexity": 23,
+          "max-lines-per-function": 163
+        }
+      }
+    },
+    "apps/backend/src/app/admin/database/database-export.service.ts": {
+      "file": {},
+      "functions": {
+        "class DatabaseExportService#1/method getWorkspaceExportTables#1": {
+          "max-lines-per-function": 219
+        }
+      }
+    },
+    "apps/backend/src/app/admin/system-notifications/system-notification.service.ts": {
+      "file": {},
+      "functions": {
+        "class SystemNotificationService#1/method normalizeAndValidate#1": {
+          "complexity": 22
+        }
+      }
+    },
+    "apps/backend/src/app/admin/variable-analysis/variable-analysis.controller.ts": {
+      "file": {},
+      "functions": {
+        "class VariableAnalysisController#1/method getAnalysisResultsPage#1": {
+          "max-lines-per-function": 108
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/journal.controller.ts": {
+      "file": {},
+      "functions": {
+        "class JournalController#1/method getJournalEntries#1": {
+          "max-lines-per-function": 153
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coder-training.controller.ts": {
+      "file": {
+        "max-lines": 1148
+      },
+      "functions": {
+        "class WorkspaceCoderTrainingController#1/method getTrainingCohensKappa#1": {
+          "max-lines-per-function": 110
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding-analysis.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceCodingAnalysisController#1/method getCodingIncompleteVariables#1": {
+          "max-lines-per-function": 110
+        },
+        "class WorkspaceCodingAnalysisController#1/method getResponseAnalysis#1": {
+          "max-lines-per-function": 133
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding-export.controller.ts": {
+      "file": {
+        "max-lines": 1733
+      },
+      "functions": {
+        "class WorkspaceCodingExportController#1/method cancelExportJob#1": {
+          "max-lines-per-function": 101
+        },
+        "class WorkspaceCodingExportController#1/method exportCodingResultsAggregated#1": {
+          "max-lines-per-function": 116
+        },
+        "class WorkspaceCodingExportController#1/method exportCodingResultsByVariable#1": {
+          "max-lines-per-function": 116
+        },
+        "class WorkspaceCodingExportController#1/method getCodingResultsByVersion#1": {
+          "max-lines-per-function": 110
+        },
+        "class WorkspaceCodingExportController#1/method getCodingResultsByVersionAsExcel#1": {
+          "max-lines-per-function": 116
+        },
+        "class WorkspaceCodingExportController#1/method getExportJobStatus#1": {
+          "max-lines-per-function": 103
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding-job-definition.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceCodingJobDefinitionController#1/method previewCodingJobFromDefinition#1": {
+          "max-lines-per-function": 152
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding-results.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceCodingResultsController#1/method bulkApplyCodingResults#1": {
+          "max-lines-per-function": 104
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding-review.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceCodingReviewController#1/method applyDoubleCodedResolutions#1": {
+          "max-lines-per-function": 110
+        },
+        "class WorkspaceCodingReviewController#1/method getDoubleCodedVariablesForReview#1": {
+          "max-lines-per-function": 264
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding-statistics.controller.ts": {
+      "file": {
+        "max-lines": 1441
+      },
+      "functions": {
+        "class WorkspaceCodingStatisticsController#1/method getAppliedResultsOverview#1": {
+          "max-lines-per-function": 119
+        },
+        "class WorkspaceCodingStatisticsController#1/method getCohensKappaStatistics#1": {
+          "max-lines-per-function": 145
+        },
+        "class WorkspaceCodingStatisticsController#1/method getWorkspaceCohensKappaSummary#1": {
+          "max-lines-per-function": 154
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-coding.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceCodingController#1/method getResponsesByStatus#1": {
+          "max-lines-per-function": 108
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-test-results-analysis.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceTestResultsAnalysisController#1/method findFlatResponseFilterOptions#1": {
+          "complexity": 29,
+          "max-lines-per-function": 128
+        },
+        "class WorkspaceTestResultsAnalysisController#1/method findFlatResponses#1": {
+          "max-lines-per-function": 109
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-test-results-import.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceTestResultsImportController#1/method addTestResults#1": {
+          "max-lines-per-function": 166
+        }
+      }
+    },
+    "apps/backend/src/app/admin/workspace/workspace-test-results-response.controller.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceTestResultsResponseController#1/method searchResponses#1": {
+          "max-lines-per-function": 121
+        }
+      }
+    },
+    "apps/backend/src/app/auth/auth.controller.ts": {
+      "file": {},
+      "functions": {
+        "class AuthController#1/method callback#1": {
+          "complexity": 33,
+          "max-lines-per-function": 105
+        }
+      }
+    },
+    "apps/backend/src/app/auth/workspace-token.strategy.ts": {
+      "file": {},
+      "functions": {
+        "class WorkspaceTokenStrategy#1/method validate#1": {
+          "complexity": 23
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/autocoder-output-shadow.util.ts": {
+      "file": {},
+      "functions": {
+        "function createAutocoderOutputShadows#1": {
+          "max-lines-per-function": 102
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/codebook-generation.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodebookGenerationService#1/method generateCodebook#1": {
+          "max-depth": 5
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-comparison-query.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingComparisonQueryService#1/method getWithinTrainingComparisonRowsForResponseIds#1": {
+          "complexity": 33,
+          "max-lines-per-function": 172
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-comparison.service.ts": {
+      "file": {
+        "max-lines": 956
+      },
+      "functions": {
+        "class CoderTrainingComparisonService#1/method getTrainingCodingComparison#1": {
+          "max-depth": 5,
+          "max-lines-per-function": 151
+        },
+        "class CoderTrainingComparisonService#1/method getWithinTrainingCodingComparison#1": {
+          "complexity": 23,
+          "max-lines-per-function": 236
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-discussion.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingDiscussionService#1/method saveDiscussionResult#1": {
+          "max-lines-per-function": 104
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-freshness.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingFreshnessService#1/method getWithinTrainingComparisonFreshness#1": {
+          "max-lines-per-function": 139
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-kappa.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingKappaService#1/method transformToCoderPairs#1": {
+          "max-depth": 5
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-results-apply.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingResultsApplyService#1/method applyTrainingDiscussionResultsInPool#1": {
+          "max-lines-per-function": 171
+        },
+        "class CoderTrainingResultsApplyService#1/method buildApplyContext#1": {
+          "max-lines-per-function": 101
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-sampling.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingSamplingService#1/method sampleResponses#1": {
+          "complexity": 21
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coder-training-selection.service.ts": {
+      "file": {},
+      "functions": {
+        "class CoderTrainingSelectionService#1/method generateCoderTrainingPackages#1": {
+          "complexity": 34,
+          "max-depth": 7,
+          "max-lines-per-function": 216
+        },
+        "class CoderTrainingSelectionService#1/method generateCoderTrainingPackages#1/anonymous:3402cdd88792f492#1": {
+          "complexity": 21
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-aggregation-peer.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingAggregationPeerService#1/method findCompletedPeers#1": {
+          "max-lines-per-function": 162
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-analysis.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingAnalysisService#1/method analyzeBatch#1": {
+          "complexity": 42
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-freshness-query.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingFreshnessQueryService#1/method getUnitIdsByCodingSchemeRefs#1": {
+          "max-lines-per-function": 116
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-freshness.service.ts": {
+      "file": {
+        "max-lines": 870
+      },
+      "functions": {
+        "class CodingFreshnessService#1/method markUnitsStaleAfterCodingSchemeChange#1": {
+          "max-lines-per-function": 110
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-item-matrix-export.service.ts": {
+      "file": {
+        "max-lines": 891
+      },
+      "functions": {
+        "class CodingItemMatrixExportService#1/method resolveRows#1": {
+          "max-depth": 5,
+          "max-lines-per-function": 105
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-distribution-planner.ts": {
+      "file": {},
+      "functions": {
+        "class CodingJobDistributionPlanner#1/method planBalancedDoubleCodingPairQuotas#1": {
+          "max-lines-per-function": 107
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-mutation.service.ts": {
+      "file": {
+        "max-lines": 1082
+      },
+      "functions": {
+        "class CodingJobMutationService#1/method createCodingJobWithUnitSubsetInManager#1": {
+          "max-lines-per-function": 104
+        },
+        "class CodingJobMutationService#1/method updateCodingJob#1": {
+          "max-lines-per-function": 161
+        },
+        "class CodingJobMutationService#1/method updateCodingJob#1/anonymous:7d8daa593fb8400c#1": {
+          "complexity": 34,
+          "max-lines-per-function": 153
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-operations.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingJobOperationsService#1/method bulkApplyCodingResults#1": {
+          "max-lines-per-function": 144
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-query.service.ts": {
+      "file": {
+        "max-lines": 1125
+      },
+      "functions": {
+        "class CodingJobQueryService#1/method getCodingJobIssueSummariesByJobIds#1": {
+          "max-lines-per-function": 145
+        },
+        "class CodingJobQueryService#1/method getCodingJobs#1": {
+          "max-lines-per-function": 113
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-replay.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingJobReplayService#1/method getCodingJobBundleContextsForUnits#1": {
+          "max-lines-per-function": 164
+        },
+        "class CodingJobReplayService#1/method getCodingJobBundleVariableStatus#1": {
+          "complexity": 23
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-responses.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingJobResponsesService#1/method getSlimResponsesForCodingJob#1": {
+          "max-lines-per-function": 119
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-job-scheme.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingJobSchemeService#1/method validateProgressSelectedCode#1": {
+          "complexity": 30
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-list-query.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingListQueryService#1/method getCodingList#1": {
+          "max-lines-per-function": 192
+        },
+        "class CodingListQueryService#1/method getCodingList#1/anonymous:1f179eb368d90c74#1": {
+          "complexity": 24
+        },
+        "class CodingListQueryService#1/method getCodingListVariables#1": {
+          "max-lines-per-function": 122
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-list-stream.service.ts": {
+      "file": {
+        "max-lines": 1082
+      },
+      "functions": {}
+    },
+    "apps/backend/src/app/database/services/coding/coding-progress.service.ts": {
+      "file": {
+        "max-lines": 1204
+      },
+      "functions": {}
+    },
+    "apps/backend/src/app/database/services/coding/coding-readiness.service.ts": {
+      "file": {
+        "max-lines": 1048
+      },
+      "functions": {}
+    },
+    "apps/backend/src/app/database/services/coding/coding-response-filter.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingResponseFilterService#1/method createBatchQueryBuilder#1": {
+          "complexity": 25,
+          "max-lines-per-function": 173
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-results.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingResultsService#1/method applyEmptyResponseCodingLocked#1": {
+          "max-lines-per-function": 118
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-statistics.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingStatisticsService#1/method getCodingStatistics#1": {
+          "max-lines-per-function": 126
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-validation.service.ts": {
+      "file": {
+        "max-lines": 1516
+      },
+      "functions": {
+        "class CodingValidationService#1/method computeVariableCaseInfo#1": {
+          "max-lines-per-function": 126
+        },
+        "class CodingValidationService#1/method getCodingIncompleteVariables#1": {
+          "complexity": 26,
+          "max-lines-per-function": 110
+        },
+        "class CodingValidationService#1/method validateCodingCompleteness#1": {
+          "max-lines-per-function": 178
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/coding-version.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingVersionService#1/method resetCodingVersion#1": {
+          "complexity": 21,
+          "max-lines-per-function": 165
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/cohens-kappa-statistics.service.ts": {
+      "file": {},
+      "functions": {
+        "class CohensKappaStatisticsService#1/method buildStatistics#1": {
+          "max-lines-per-function": 215
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/double-coding-review-decision.service.ts": {
+      "file": {
+        "max-lines": 1228
+      },
+      "functions": {
+        "class DoubleCodingReviewDecisionService#1/method applyDoubleCodedResolutions#1": {
+          "max-lines-per-function": 112
+        },
+        "class DoubleCodingReviewDecisionService#1/method applyResolutionToAggregationSiblings#1": {
+          "max-lines-per-function": 126
+        },
+        "class DoubleCodingReviewDecisionService#1/method reconcileAppliedAggregationResolutions#1": {
+          "max-lines-per-function": 108
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/double-coding-review-query.service.ts": {
+      "file": {
+        "max-lines": 1432
+      },
+      "functions": {
+        "class DoubleCodingReviewQueryService#1/method getCodedVariablesForKappa#1": {
+          "complexity": 31,
+          "max-lines-per-function": 233
+        },
+        "class DoubleCodingReviewQueryService#1/method getWorkspaceCohensKappaSummary#1": {
+          "complexity": 39,
+          "max-depth": 6,
+          "max-lines-per-function": 213
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/item-dataset-cell-resolver.ts": {
+      "file": {},
+      "functions": {
+        "class ItemDatasetCellResolver#1/method resolveDerivedState#1": {
+          "complexity": 26,
+          "max-lines-per-function": 110
+        },
+        "class ItemDatasetCellResolver#1/method resolveInitialCell#1": {
+          "complexity": 25
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/item-dataset-metadata.service.ts": {
+      "file": {},
+      "functions": {
+        "class ItemDatasetMetadataService#1/method buildColumns#1": {
+          "max-lines-per-function": 131
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/missings-profiles.service.ts": {
+      "file": {},
+      "functions": {
+        "class MissingsProfilesService#1/method getResolvedMissingsProfileForExport#1": {
+          "max-lines-per-function": 101
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/psychometric-analysis-engine.ts": {
+      "file": {},
+      "functions": {
+        "class PsychometricAnalysisEngine#1/method analyzeResponses#1": {
+          "max-lines-per-function": 165
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/psychometric-export-writer.service.ts": {
+      "file": {},
+      "functions": {
+        "class PsychometricExportWriter#1/method writeCsv#1": {
+          "max-lines-per-function": 118
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/coding/psychometric-metadata-resolver.service.ts": {
+      "file": {},
+      "functions": {
+        "class PsychometricMetadataResolver#1/method buildItemMapping#1": {
+          "max-lines-per-function": 257
+        },
+        "class PsychometricMetadataResolver#1/method buildItemMapping#1/anonymous:a1049a6cf221771f#1": {
+          "max-lines-per-function": 208
+        },
+        "class PsychometricMetadataResolver#1/method buildItemMapping#1/anonymous:a1049a6cf221771f#1/anonymous:2726a13d5504314f#1": {
+          "max-lines-per-function": 131
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/jobs/job-definition.service.ts": {
+      "file": {
+        "max-lines": 1422
+      },
+      "functions": {
+        "class JobDefinitionService#1/method collectExistingJobBoundChanges#1": {
+          "complexity": 22
+        },
+        "class JobDefinitionService#1/method prepareJobDefinitionUpdate#1": {
+          "complexity": 29,
+          "max-lines-per-function": 136
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/response-management.service.ts": {
+      "file": {},
+      "functions": {
+        "class ResponseManagementService#1/method resolveDuplicateResponses#1": {
+          "max-lines-per-function": 129
+        },
+        "class ResponseManagementService#1/method resolveDuplicateResponses#1/anonymous:4791692e755e1b17#1": {
+          "max-lines-per-function": 113
+        },
+        "class ResponseManagementService#1/method resolveDuplicateResponses#1/anonymous:4791692e755e1b17#1/anonymous:2653e2fc49fa5649#1": {
+          "complexity": 25
+        },
+        "class ResponseManagementService#1/method updateResponsesInDatabase#1": {
+          "max-lines-per-function": 266
+        },
+        "class ResponseManagementService#1/method updateResponsesInDatabase#1/anonymous:3c9d860236452a15#1": {
+          "complexity": 36,
+          "max-lines-per-function": 112
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-deletion-query.service.ts": {
+      "file": {
+        "max-lines": 832
+      },
+      "functions": {
+        "class TestResultsDeletionQueryService#1/method resolveDeleteTargets#1": {
+          "max-lines-per-function": 135
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-export.service.ts": {
+      "file": {},
+      "functions": {
+        "class TestResultsExportService#1/method exportTestLogsToStream#1": {
+          "complexity": 26,
+          "max-lines-per-function": 294
+        },
+        "class TestResultsExportService#1/method exportTestResultsToStream#1": {
+          "max-lines-per-function": 249
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-frequencies.service.ts": {
+      "file": {},
+      "functions": {
+        "class TestResultsFrequenciesService#1/method findFlatResponseFrequencies#1": {
+          "max-lines-per-function": 169
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-mutation.service.ts": {
+      "file": {
+        "max-lines": 882
+      },
+      "functions": {
+        "class TestResultsMutationService#1/method deleteTestResultResponsesByRequestLocked#1": {
+          "max-lines-per-function": 101
+        },
+        "class TestResultsMutationService#1/method deleteTestResultsByRequestLocked#1": {
+          "max-lines-per-function": 109
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
+      "file": {
+        "max-lines": 889
+      },
+      "functions": {
+        "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
+          "max-lines-per-function": 118
+        },
+        "class TestResultsQueryService#1/method findUnitsByName#1": {
+          "max-lines-per-function": 127
+        },
+        "class TestResultsQueryService#1/method getWorkspaceTestResultsOverview#1": {
+          "max-lines-per-function": 136
+        },
+        "class TestResultsQueryService#1/method quickSearchTestResults#1": {
+          "max-lines-per-function": 157
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-replay.service.ts": {
+      "file": {},
+      "functions": {
+        "class TestResultsReplayService#1/method findUnitResponse#1": {
+          "max-lines-per-function": 184
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/test-results-search.service.ts": {
+      "file": {},
+      "functions": {
+        "class TestResultsSearchService#1/method searchResponses#1": {
+          "max-lines-per-function": 193
+        },
+        "class TestResultsSearchService#1/method searchResponses#1/function buildQuery#1": {
+          "complexity": 28,
+          "max-lines-per-function": 116
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/test-results/testcenter.service.ts": {
+      "file": {
+        "max-lines": 1096
+      },
+      "functions": {}
+    },
+    "apps/backend/src/app/database/services/validation/export-validation-results.service.ts": {
+      "file": {},
+      "functions": {
+        "class ExportValidationResultsService#1/method exportValidationResultsAsExcel#1": {
+          "complexity": 25,
+          "max-lines-per-function": 129
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/validation/workspace-test-files-validation.service.ts": {
+      "file": {
+        "max-lines": 1536
+      },
+      "functions": {}
+    },
+    "apps/backend/src/app/database/services/workspace/booklet-info.service.ts": {
+      "file": {},
+      "functions": {
+        "class BookletInfoService#1/method extractRestrictionsFromElement#1": {
+          "complexity": 41
+        },
+        "class BookletInfoService#1/method parseBookletXml#1": {
+          "complexity": 32
+        }
+      }
+    },
+    "apps/backend/src/app/database/services/workspace/resource-package.service.ts": {
+      "file": {
+        "max-lines": 861
+      },
+      "functions": {}
+    },
+    "apps/backend/src/app/database/services/workspace/unit-info.service.ts": {
+      "file": {},
+      "functions": {
+        "class UnitInfoService#1/method parseUnitXml#1": {
+          "complexity": 58,
+          "max-lines-per-function": 233
+        }
+      }
+    },
+    "apps/backend/src/app/http/request-validation.ts": {
+      "file": {},
+      "functions": {
+        "class RequestValidationPipe#1/method transform#1": {
+          "complexity": 24
+        }
+      }
+    },
+    "apps/backend/src/app/job-queue/autocoder-run.service.ts": {
+      "file": {},
+      "functions": {
+        "class AutocoderRunService#1/method run#1": {
+          "complexity": 23,
+          "max-lines-per-function": 167
+        }
+      }
+    },
+    "apps/backend/src/app/utils/voud/extractVariableLocation.ts": {
+      "file": {},
+      "functions": {
+        "function collectIdsWithKeyedPaths#1": {
+          "complexity": 23
+        }
+      }
+    },
+    "apps/backend/src/app/wsg-admin/coding-job/coding-job.controller.ts": {
+      "file": {
+        "max-lines": 1453
+      },
+      "functions": {
+        "class WsgCodingJobController#1/method getCodingJobReplaySession#1": {
+          "max-lines-per-function": 185
+        },
+        "class WsgCodingJobController#1/method getCodingJobs#1": {
+          "max-lines-per-function": 177
+        },
+        "class WsgCodingJobController#1/method getCodingJobUnits#1": {
+          "max-lines-per-function": 106
+        }
+      }
+    },
+    "apps/frontend/src/app/coding-management/coding-variables-dialog/coding-variables-dialog.component.ts": {
+      "file": {},
+      "functions": {
+        "class CodingVariablesDialogComponent#1/method setupFilter#1/anonymous:331007c6059e7c84#1": {
+          "complexity": 22
+        }
+      }
+    },
+    "apps/frontend/src/app/coding/components/code-selector/code-selector.component.ts": {
+      "file": {
+        "max-lines": 899
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coder-training/coder-training.component.ts": {
+      "file": {
+        "max-lines": 1359
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coding-job-definition-dialog/coding-job-definition-dialog.component.ts": {
+      "file": {
+        "max-lines": 1214
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coding-job-definition-dialog/coding-job-definition-form.ts": {
+      "file": {},
+      "functions": {
+        "function createCodingJobForm#1": {
+          "complexity": 35
+        }
+      }
+    },
+    "apps/frontend/src/app/coding/components/coding-job-definition-dialog/job-definition-recovery.ts": {
+      "file": {},
+      "functions": {
+        "function hasRecoverableDefinitionState#1": {
+          "complexity": 28
+        }
+      }
+    },
+    "apps/frontend/src/app/coding/components/coding-job-definitions/coding-job-definitions.component.ts": {
+      "file": {
+        "max-lines": 1016
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coding-jobs/coding-job-result-dialog/coding-job-result-dialog.component.ts": {
+      "file": {
+        "max-lines": 824
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coding-jobs/coding-jobs.component.ts": {
+      "file": {
+        "max-lines": 1242
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coding-management-manual/coding-import-file.ts": {
+      "file": {},
+      "functions": {
+        "function buildFormatDialogData#1": {
+          "max-lines-per-function": 102
+        },
+        "function detectFormatFromHeaders#1": {
+          "complexity": 21
+        }
+      }
+    },
+    "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
+      "file": {
+        "max-lines": 1236
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/coding-results-comparison/coding-results-comparison.component.ts": {
+      "file": {
+        "max-lines": 1301
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/components/double-coded-review/double-coded-review.component.ts": {
+      "file": {
+        "max-lines": 1194
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/services/coding-job-backend.service.ts": {
+      "file": {
+        "max-lines": 1124
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/coding/services/coding-management.service.ts": {
+      "file": {},
+      "functions": {
+        "class CodingManagementService#1/method statisticsDiffer#1": {
+          "complexity": 23
+        }
+      }
+    },
+    "apps/frontend/src/app/coding/services/double-coded-review-api.service.ts": {
+      "file": {},
+      "functions": {
+        "class DoubleCodedReviewApiService#1/method getDoubleCodedVariablesForReview#1": {
+          "complexity": 21
+        }
+      }
+    },
+    "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
+      "file": {
+        "max-lines": 1082
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
+      "file": {
+        "max-lines": 1237
+      },
+      "functions": {
+        "class ReplayComponent#1/method onKeyDown#1": {
+          "complexity": 31
+        }
+      }
+    },
+    "apps/frontend/src/app/replay/services/replay-coding.service.ts": {
+      "file": {
+        "max-lines": 1127
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/replay/utils/dom-utils.ts": {
+      "file": {},
+      "functions": {
+        "function highlightAspectSectionWithAnchor#1": {
+          "max-depth": 6
+        }
+      }
+    },
+    "apps/frontend/src/app/shared/services/response/response.service.ts": {
+      "file": {},
+      "functions": {
+        "class ResponseService#1/method searchResponses#1": {
+          "complexity": 21,
+          "max-lines-per-function": 113
+        }
+      }
+    },
+    "apps/frontend/src/app/shared/services/test-result/test-result.service.ts": {
+      "file": {
+        "max-lines": 815
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/ws-admin/components/export/export.component.ts": {
+      "file": {},
+      "functions": {
+        "class ExportComponent#1/get isExportDisabled#1": {
+          "complexity": 22
+        }
+      }
+    },
+    "apps/frontend/src/app/ws-admin/components/files-validation-result/files-validation.component.ts": {
+      "file": {
+        "max-lines": 1305
+      },
+      "functions": {
+        "class FilesValidationDialogComponent#1/method openMetadataFile#1": {
+          "complexity": 23,
+          "max-lines-per-function": 104
+        }
+      }
+    },
+    "apps/frontend/src/app/ws-admin/components/test-center-import/test-center-import.component.ts": {
+      "file": {
+        "max-lines": 928
+      },
+      "functions": {
+        "class TestCenterImportComponent#1/method continueTestResultsImport#1": {
+          "complexity": 22
+        }
+      }
+    },
+    "apps/frontend/src/app/ws-admin/components/test-files/test-files.component.ts": {
+      "file": {
+        "max-lines": 1288
+      },
+      "functions": {
+        "class TestFilesComponent#1/method handleValidationResponse#1": {
+          "max-lines-per-function": 136
+        },
+        "class TestFilesComponent#1/method testCenterImport#1/anonymous:b3dad425dc702101#1": {
+          "complexity": 24
+        }
+      }
+    },
+    "apps/frontend/src/app/ws-admin/components/test-results-search/test-results-search.component.ts": {
+      "file": {},
+      "functions": {
+        "class TestResultsSearchComponent#1/method createTableFilters#1": {
+          "complexity": 26
+        }
+      }
+    },
+    "apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table.component.ts": {
+      "file": {},
+      "functions": {
+        "class TestResultsFlatTableComponent#1/method syncMediaFiltersFromFlatFilters#1": {
+          "complexity": 21
+        }
+      }
+    },
+    "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
+      "file": {
+        "max-lines": 1224
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/ws-admin/components/variable-analysis-dialog/variable-analysis-dialog.component.ts": {
+      "file": {
+        "max-lines": 874
+      },
+      "functions": {}
+    },
+    "apps/frontend/src/app/ws-admin/services/test-results-upload-state.service.ts": {
+      "file": {
+        "max-lines": 891
+      },
+      "functions": {}
+    }
+  }
+}

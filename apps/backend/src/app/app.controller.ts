@@ -1,18 +1,13 @@
 import {
-  BadRequestException,
-  Body,
-  Controller,
-  ForbiddenException,
-  Get,
-  NotFoundException,
-  Post,
-  Query,
-  Req,
-  UseGuards
+  BadRequestException, Controller, ForbiddenException, Get, NotFoundException, Post, Query, Req, UseGuards
 } from '@nestjs/common';
-
-import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth, ApiOkResponse, ApiResponse, ApiTags
+} from '@nestjs/swagger';
 import { Request } from 'express';
+import { ThrottlerGuard } from '@nestjs/throttler';
+import type { RequestBody } from '../../../../api-dto/request-contracts';
+import { ValidatedBody } from './http/validated-body.decorator';
 import { AuthDataDto } from '../../../../api-dto/auth-data-dto';
 import { UsersService } from './database/services/users';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
@@ -37,7 +32,7 @@ export class AppController {
   @ApiTags('auth')
   async getUserAuthData(
     @Query('identity') identity: string | undefined,
-      @Req() req: AuthenticatedRequest
+    @Req() req: AuthenticatedRequest
   ): Promise<AuthDataDto> {
     const tokenIdentity = req.user?.identity;
     if (!tokenIdentity) {
@@ -59,7 +54,7 @@ export class AppController {
       throw new NotFoundException(`User with identity ${requestedIdentity} not found`);
     }
 
-    const workspaces = await this.workspaceUsersService.findAllUserWorkspaces(requestedIdentity);
+    const workspaces = await this.workspaceUsersService.findAllUserWorkspaces(user.id);
     return <AuthDataDto><unknown>{
       userId: user.id,
       userName: user.username,
@@ -75,8 +70,20 @@ export class AppController {
   }
 
   @Post('tc_authentication')
+  @ApiTags('auth')
+  @ApiBearerAuth()
+  @ApiResponse({ status: 201, description: 'Testcenter session created', schema: { type: 'object', additionalProperties: true } })
+  @ApiResponse({ status: 400, description: 'Invalid request body or Testcenter URL' })
+  @ApiResponse({ status: 401, description: 'Application authentication is invalid' })
+  @ApiResponse({ status: 403, description: 'Testcenter target or access is not allowed' })
+  @ApiResponse({ status: 422, description: 'Testcenter credentials are invalid; the application session remains valid' })
+  @ApiResponse({ status: 429, description: 'Authentication rate limit exceeded; retry after the Retry-After interval' })
+  @ApiResponse({ status: 502, description: 'Invalid upstream Testcenter response' })
+  @ApiResponse({ status: 503, description: 'Testcenter authentication is unavailable' })
+  @ApiResponse({ status: 504, description: 'Testcenter authentication timed out' })
+  @UseGuards(JwtAuthGuard, ThrottlerGuard)
   async authenticateTestCenter(
-    @Body() credentials: { username: string, password: string, server: string, url: string }
+    @ValidatedBody('AppController_authenticateTestCenter') credentials: RequestBody<'AppController_authenticateTestCenter'>
   ): Promise<Record<string, unknown>> {
     return this.testCenterService.authenticate(credentials);
   }

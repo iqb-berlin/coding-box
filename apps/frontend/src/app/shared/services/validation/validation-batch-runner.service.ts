@@ -1,10 +1,11 @@
-import { Injectable } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import {
   Observable, Subscription, from, of, throwError, interval
 } from 'rxjs';
 import {
   catchError,
   concatMap,
+  exhaustMap,
   finalize,
   map,
   switchMap,
@@ -14,6 +15,8 @@ import {
   startWith,
   toArray
 } from 'rxjs/operators';
+import { retryTransientStatus } from '../../utils/retry-transient-status';
+import { injectUiTranslator } from '../../utils/ui-translator';
 import { ValidationService } from './validation.service';
 import {
   ValidationTaskStateService,
@@ -33,6 +36,11 @@ export type BatchValidationType =
   providedIn: 'root'
 })
 export class ValidationBatchRunnerService {
+  private readonly uiTranslate = injectUiTranslator();
+
+  private validationService = inject(ValidationService);
+  private validationTaskStateService = inject(ValidationTaskStateService);
+
   private readonly steps: BatchValidationType[] = [
     'testTakers',
     'variables',
@@ -43,11 +51,6 @@ export class ValidationBatchRunnerService {
   ];
 
   private runningBatches: Record<number, Subscription> = {};
-
-  constructor(
-    private validationService: ValidationService,
-    private validationTaskStateService: ValidationTaskStateService
-  ) {}
 
   startBatch(
     workspaceId: number,
@@ -83,7 +86,7 @@ export class ValidationBatchRunnerService {
         map(() => undefined),
         catchError(err => {
           const message =
-            err instanceof Error ? err.message : 'Unbekannter Fehler';
+            err instanceof Error ? err.message : this.uiTranslate('error.unknown');
           this.validationTaskStateService.setBatchState(workspaceId, {
             status: 'failed',
             startedAt:
@@ -122,12 +125,10 @@ export class ValidationBatchRunnerService {
       return of(undefined);
     }
 
-    if (existingTaskId) {
-      // Already running (or at least known) -> do not start a second one.
-      return of(undefined);
-    }
-
-    return this.validationService.createValidationTask(workspaceId, type).pipe(
+    const taskToPoll = existingTaskId ?
+      of(existingTaskId) :
+      this.validationService.createValidationTask(workspaceId, type);
+    return taskToPoll.pipe(
       tap(createdTask => {
         this.validationTaskStateService.setTaskId(
           workspaceId,
@@ -138,10 +139,10 @@ export class ValidationBatchRunnerService {
       switchMap((createdTask: ValidationTaskDto) => interval(pollIntervalMs)
         .pipe(
           startWith(0),
-          switchMap(() => this.validationService.getValidationTask(
+          exhaustMap(() => this.validationService.getValidationTask(
             workspaceId,
             createdTask.id
-          )),
+          ).pipe(retryTransientStatus())),
           tap((task: ValidationTaskDto) => {
             this.validationTaskStateService.setTaskId(
               workspaceId,
@@ -160,7 +161,7 @@ export class ValidationBatchRunnerService {
               const result: ValidationResult = {
                 status: 'failed',
                 timestamp: Date.now(),
-                details: { error: finalTask.error || 'Unbekannter Fehler' }
+                details: { error: finalTask.error || this.uiTranslate('error.unknown') }
               };
               this.validationTaskStateService.setValidationResult(
                 workspaceId,

@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import {
   MatDialog,
   MatDialogModule,
@@ -8,19 +9,25 @@ import {
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
 import { HttpClientTestingModule } from '@angular/common/http/testing';
-import { TranslateModule } from '@ngx-translate/core';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  Observable, of, Subject, throwError
+  BehaviorSubject, Observable, of, Subject, throwError
 } from 'rxjs';
+import applicationTranslations from '../../../../assets/i18n/de.json';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
 import { CodingTrainingBackendService } from '../../services/coding-training-backend.service';
 import { CodingResultsComparisonComponent } from './coding-results-comparison.component';
 import { SERVER_URL } from '../../../injection-tokens';
 import { CodingStatisticsService } from '../../services/coding-statistics.service';
 import { AppService } from '../../../core/services/app.service';
 import { CoderTraining } from '../../models/coder-training.model';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
+import { AuthRefreshUnavailableError } from '../../../core/interceptors/auth-refresh-unavailable.error';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
+import { TrainingReliabilityFacade } from './training-reliability.facade';
+import { KappaStatistics } from './training-reliability';
+import { TrainingDiscussionEditorFacade } from './training-discussion-editor.facade';
 
 describe('CodingResultsComparisonComponent', () => {
   const comparisonSummary = (visibleRows: number) => ({
@@ -74,6 +81,9 @@ describe('CodingResultsComparisonComponent', () => {
 
   let component: CodingResultsComparisonComponent;
   let fixture: ComponentFixture<CodingResultsComparisonComponent>;
+  const setDiscussionDraft = (responseId: number, patch: { codeValue?: string; score?: number | null; notes?: string }): void => {
+    fixture.debugElement.injector.get(TrainingDiscussionEditorFacade).patchDraft(responseId, patch);
+  };
   let codingTrainingBackendService: {
     getCoderTrainings: jest.Mock;
     compareTrainingCodingResults: jest.Mock;
@@ -85,6 +95,16 @@ describe('CodingResultsComparisonComponent', () => {
     getTrainingCohensKappa: jest.Mock;
     exportTrainingReliabilityAsCsv: jest.Mock;
   };
+  const provideKappaStatistics = (statistics: KappaStatistics | null): void => {
+    codingTrainingBackendService.getTrainingCohensKappa.mockReturnValueOnce(of(statistics));
+    fixture.debugElement.injector.get(TrainingReliabilityFacade).load({
+      workspaceId: 1,
+      trainingId: 5,
+      coderIds: [],
+      weighted: component.useWeightedMean(),
+      level: component.useCodeLevel() ? 'code' : 'score'
+    }, () => true);
+  };
   let codingStatisticsService: {
     getReplayUrl: jest.Mock;
   };
@@ -92,6 +112,8 @@ describe('CodingResultsComparisonComponent', () => {
     open: jest.Mock;
   };
   let appService: {
+    selectedWorkspaceId: number;
+    selectedWorkspaceId$: BehaviorSubject<number>;
     authData: { userName: string };
     loggedUser: { preferred_username?: string } | undefined;
     createOwnToken: jest.Mock;
@@ -134,6 +156,8 @@ describe('CodingResultsComparisonComponent', () => {
       open: jest.fn()
     };
     appService = {
+      selectedWorkspaceId: 1,
+      selectedWorkspaceId$: new BehaviorSubject(1),
       authData: { userName: 'Test User' },
       loggedUser: undefined,
       createOwnToken: jest.fn(),
@@ -157,6 +181,12 @@ describe('CodingResultsComparisonComponent', () => {
         TranslateModule.forRoot()
       ],
       providers: [
+        {
+          provide: CodingPermissionsService,
+          useValue: {
+            load: jest.fn(), canCreate: true, canApply: true, canEdit: jest.fn(() => true)
+          }
+        },
         {
           provide: MatDialogRef,
           useValue: { close: jest.fn() }
@@ -198,11 +228,13 @@ describe('CodingResultsComparisonComponent', () => {
           useValue: testPersonCodingService
         }
       ]
-    }).compileComponents();
+    }).overrideProvider(MatDialog, { useValue: matDialog }).compileComponents();
 
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('de', applicationTranslations);
+    translate.use('de');
     fixture = TestBed.createComponent(CodingResultsComparisonComponent);
     component = fixture.componentInstance;
-    (component as unknown as { dialog: typeof matDialog }).dialog = matDialog;
     fixture.detectChanges();
   });
 
@@ -212,8 +244,148 @@ describe('CodingResultsComparisonComponent', () => {
     sessionStorage.clear();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('caches warning code scans while keeping training selections, labels and reloaded results current', () => {
+    const codeReads = jest.fn((): string | null => null);
+    const trainings = [{ id: 1, label: 'Training A' }, { id: 2, label: 'Training B' }] as CoderTraining[];
+    component.availableTrainings.set(trainings);
+    component.selectedTrainings.select(1, 2);
+    component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
+    component.totalItems = 1;
+    component.comparisonData = [{
+      responseId: 1,
+      unitName: 'UNIT',
+      variableId: 'VAR',
+      personCode: '',
+      personLogin: '',
+      personGroup: '',
+      testPerson: '',
+      coders: [{
+        trainingId: 1, trainingLabel: 'Training A', coderId: 101, coderName: 'Ada', code: '1', score: 1
+      }, {
+        trainingId: 2,
+        trainingLabel: 'Training B',
+        coderId: 201,
+        coderName: 'Ben',
+        get code() { return codeReads(); },
+        score: null
+      }]
+    }];
+    const view = component as unknown as { getComparisonWarnings(): Array<{ icon: string; text: string }> };
+    const missingCodesWarning = () => view.getComparisonWarnings().find(warning => warning.icon === 'playlist_remove');
+
+    expect(missingCodesWarning()?.text).toContain('Training B');
+    const initialReads = codeReads.mock.calls.length;
+    expect(initialReads).toBeGreaterThan(0);
+    expect(missingCodesWarning()?.text).toContain('Training B');
+    expect(codeReads).toHaveBeenCalledTimes(initialReads);
+
+    component.selectedTrainings.deselect(2);
+    expect(missingCodesWarning()).toBeUndefined();
+    component.selectedTrainings.select(2);
+    expect(missingCodesWarning()?.text).toContain('Training B');
+    component.availableTrainings.set([trainings[0], { ...trainings[1], label: 'Renamed training' }]);
+    expect(missingCodesWarning()?.text).toContain('Renamed training');
+    expect(codeReads).toHaveBeenCalledTimes(initialReads);
+
+    component.comparisonData = component.comparisonData.map(row => ({
+      ...row, coders: row.coders.map(coder => ({ ...coder, code: '1' }))
+    }));
+    expect(missingCodesWarning()).toBeUndefined();
+
+    component.comparisonData = component.comparisonData.map(row => ({
+      ...row, coders: row.coders.filter(coder => coder.trainingId === 1)
+    }));
+    expect(missingCodesWarning()?.text).toContain('Renamed training');
+    component.comparisonMode = 'within-training';
+    expect(missingCodesWarning()).toBeUndefined();
+    component.comparisonMode = 'between-trainings';
+    expect(missingCodesWarning()?.text).toContain('Renamed training');
+    component.comparisonData = [];
+    expect(missingCodesWarning()).toBeUndefined();
+  });
+
+  it('allows level 2 discussion edits only for its own training and never permits applying results', () => {
+    Object.assign(component.permissions, { canApply: false });
+    jest.mocked(component.permissions.canEdit).mockImplementation(training => training.creatorUserId === 7);
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    const row = {
+      responseId: 1,
+      unitName: 'UNIT',
+      variableId: 'VAR',
+      testPerson: 'person',
+      discussionCode: 0,
+      discussionScore: 0,
+      discussionNotes: 'Saved comment',
+      discussionManagerName: 'Saved manager',
+      discussionSource: 'manual' as const,
+      coders: [{
+        jobId: 1, coderName: 'Coder 1', code: '7', score: 2
+      }]
+    };
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(of(withinComparisonPage([row])));
+    component.loadComparison();
+
+    const root: HTMLElement = fixture.nativeElement;
+    for (const creatorUserId of [null, 8]) {
+      component.availableTrainings.set([{ id: 5, creatorUserId } as CoderTraining]);
+      expect(component.canEditDiscussion).toBe(false);
+      fixture.detectChanges();
+      expect(root.querySelector('.discussion-header')?.textContent).toContain('Nur Lesezugriff');
+      expect(root.querySelector('.discussion-header-manager')).toBeNull();
+      expect(root.querySelector('.discussion-cell input, .discussion-cell textarea')).toBeNull();
+      expect(root.querySelector('.discussion-code')?.textContent).toContain('Code: 0');
+      expect(root.querySelector('.discussion-score')?.textContent).toContain('Score: 0');
+      expect(root.querySelector('.discussion-comment')?.textContent).toBe('Saved comment');
+      expect(root.querySelector('.discussion-source')?.textContent).toContain('Festgelegt');
+      component.onDiscussionCodeInput(row, '7');
+      component.onDiscussionNotesInput(row, 'Changed');
+      component.onDiscussionCodeBlur(row);
+      expect(codingTrainingBackendService.saveDiscussionResult).not.toHaveBeenCalled();
+    }
+    component.availableTrainings.set([{ id: 5, creatorUserId: 7 } as CoderTraining]);
+    expect(component.canEditDiscussion).toBe(true);
+    fixture.detectChanges();
+    expect(root.querySelector('.discussion-read-only')).toBeNull();
+    expect(root.querySelector('.discussion-header-manager')?.textContent).toContain('Saved manager');
+    expect(root.querySelector('.discussion-input input')).toMatchObject({ value: '0', disabled: false, readOnly: false });
+    expect(root.querySelector('.discussion-notes textarea')).toMatchObject({ value: 'Saved comment', disabled: false, readOnly: false });
+    component.onDiscussionCodeInput(row, '7');
+    component.onDiscussionCodeBlur(row);
+    expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalled();
+    component.openApplyTrainingDiscussionResults('manual');
+    expect(codingTrainingBackendService.previewApplyDiscussionResults).not.toHaveBeenCalled();
+    expect(codingTrainingBackendService.applyDiscussionResults).not.toHaveBeenCalled();
+  });
+
+  it('shows dashes instead of input prompts for missing read-only discussion values', () => {
+    Object.assign(component.permissions, { canApply: false });
+    jest.mocked(component.permissions.canEdit).mockReturnValue(false);
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    component.availableTrainings.set([{ id: 5, creatorUserId: 8 } as CoderTraining]);
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(of(withinComparisonPage([{
+      responseId: 1,
+      unitName: 'UNIT',
+      variableId: 'VAR',
+      testPerson: 'person',
+      discussionCode: null,
+      discussionScore: null,
+      discussionNotes: null,
+      coders: [{
+        jobId: 1, coderName: 'Coder 1', code: '7', score: 2
+      }]
+    }])));
+    component.loadComparison();
+    fixture.detectChanges();
+
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('.discussion-header')?.textContent).not.toContain('Test User');
+    expect(root.querySelector('.discussion-code')?.textContent).toContain('Code: —');
+    expect(root.querySelector('.discussion-score')?.textContent).toContain('Score: —');
+    expect(root.querySelector('.discussion-comment')?.textContent).toBe('—');
+    expect(root.querySelector('.discussion-comment')?.hasAttribute('tabindex')).toBe(false);
+    expect(root.querySelector('.discussion-cell [placeholder]')).toBeNull();
   });
 
   it('should initialize from the requested comparison mode', () => {
@@ -258,7 +430,7 @@ describe('CodingResultsComparisonComponent', () => {
     ])));
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.showKappaStatistics = false;
+    component.showKappaStatistics.set(false);
 
     component.loadComparison();
 
@@ -268,7 +440,7 @@ describe('CodingResultsComparisonComponent', () => {
     }));
     expect(codingTrainingBackendService.getTrainingCohensKappa).not.toHaveBeenCalled();
     expect(component.withinTrainingData).toHaveLength(1);
-    expect(component.isLoading).toBe(false);
+    expect(component.isLoading()).toBe(false);
   });
 
   it('should export training reliability with the selected cohort and calculation options', () => {
@@ -283,10 +455,10 @@ describe('CodingResultsComparisonComponent', () => {
     jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation();
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.useWeightedMean = false;
-    component.useCodeLevel = false;
+    component.setWeightingMethod(false);
+    component.setCalculationLevel(false);
     component.codersFormControl.setValue([11, 12, 13]);
-    component.kappaStatistics = {
+    provideKappaStatistics({
       variables: [],
       workspaceSummary: {
         totalDoubleCodedResponses: 0,
@@ -298,7 +470,7 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'unweighted',
         calculationLevel: 'score'
       }
-    };
+    });
 
     component.exportTrainingReliability();
 
@@ -310,13 +482,77 @@ describe('CodingResultsComparisonComponent', () => {
       [11, 12, 13]
     );
     expect(HTMLAnchorElement.prototype.click).toHaveBeenCalled();
-    expect(component.isExportingReliability).toBe(false);
+    expect(component.isExportingReliability()).toBe(false);
+  });
+
+  it.each(['page', 'sort', 'filter', 'training', 'mode', 'coders', 'weighting', 'level'] as const)('keeps CSV exports across table navigation and cancels scope changes: %s', action => {
+    Object.defineProperty(window.URL, 'createObjectURL', { configurable: true, value: jest.fn().mockReturnValue('blob:reliability') });
+    Object.defineProperty(window.URL, 'revokeObjectURL', { configurable: true, value: jest.fn() });
+    const download = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation();
+    const csv = new Subject<Blob>();
+    codingTrainingBackendService.exportTrainingReliabilityAsCsv.mockReturnValue(csv);
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(new Subject());
+    codingTrainingBackendService.getTrainingCohensKappa.mockReturnValue(new Subject());
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    component.codersFormControl.setValue([11, 12]);
+    provideKappaStatistics({
+      variables: [],
+      workspaceSummary: {
+        totalDoubleCodedResponses: 0,
+        totalCoderPairs: 0,
+        averageKappa: null,
+        averageBrennanPredigerKappa: null,
+        variablesIncluded: 0,
+        codersIncluded: 2,
+        weightingMethod: 'weighted',
+        calculationLevel: 'code'
+      }
+    });
+    component.exportTrainingReliability();
+    const actions = component as unknown as {
+      onComparisonPageChange(event: { pageIndex: number; pageSize: number; length: number }): void;
+      onComparisonSortChange(sort: { active: string; direction: 'asc' }): void;
+      onTrainingForWithinChange(): void;
+      onCoderSelectionChange(): void;
+      toggleWeightingMethod(): void;
+      toggleCalculationLevel(): void;
+    };
+    if (action === 'page') actions.onComparisonPageChange({ pageIndex: 1, pageSize: 50, length: 100 });
+    if (action === 'sort') actions.onComparisonSortChange({ active: 'responseId', direction: 'asc' });
+    if (action === 'filter') component.applyFilter({ target: { value: 'UNIT' } } as unknown as Event);
+    if (action === 'training') {
+      component.selectedTrainingForWithin = 6;
+      actions.onTrainingForWithinChange();
+    }
+    if (action === 'mode') {
+      component.comparisonMode = 'between-trainings';
+      component.onModeChange();
+    }
+    if (action === 'coders') {
+      component.codersFormControl.setValue([11]);
+      actions.onCoderSelectionChange();
+    }
+    if (action === 'weighting') {
+      component.setWeightingMethod(false);
+      actions.toggleWeightingMethod();
+    }
+    if (action === 'level') {
+      component.setCalculationLevel(false);
+      actions.toggleCalculationLevel();
+    }
+    const keepsExport = action === 'page' || action === 'sort' || action === 'filter';
+    expect(component.isExportingReliability()).toBe(keepsExport);
+    csv.next(new Blob(['csv']));
+    csv.complete();
+    expect(download).toHaveBeenCalledTimes(keepsExport ? 1 : 0);
+    expect(component.isExportingReliability()).toBe(false);
   });
 
   it('should keep filter controls visible while comparison data reloads', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.availableCoders = [
+    component.coderSelection.withinOptions = [
       { jobId: 1, coderName: 'Coder 1' },
       { jobId: 2, coderName: 'Coder 2' }
     ];
@@ -362,7 +598,8 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.dataSource.data = component.withinTrainingData;
-    component.isLoading = true;
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(new Subject());
+    component.loadComparison();
 
     fixture.detectChanges();
 
@@ -377,7 +614,8 @@ describe('CodingResultsComparisonComponent', () => {
     component.codersFormControl.setValue([1, 2]);
     component.tableFilters.unitName = 'MDV001';
     component.totalItems = 0;
-    component.isLoading = true;
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(new Subject());
+    component.loadComparison();
 
     fixture.detectChanges();
 
@@ -477,7 +715,7 @@ describe('CodingResultsComparisonComponent', () => {
     expect(component.withinTrainingData).toHaveLength(1);
     expect(component.withinTrainingData[0].responseId).toBe(2);
     expect(component.dataSource.data[0].responseId).toBe(2);
-    expect(component.isLoading).toBe(false);
+    expect(component.isLoading()).toBe(false);
   });
 
   it('should expose replay as its own table column', () => {
@@ -603,7 +841,7 @@ describe('CodingResultsComparisonComponent', () => {
     expect(appService.createOwnToken).not.toHaveBeenCalled();
     expect(codingStatisticsService.getReplayUrl).toHaveBeenCalledWith(1, 77);
     expect(openSpy).toHaveBeenCalledWith(
-      'https://app.test/#/replay/login%40code%40booklet/UNIT_1/2/VAR_1?workspaceId=1&mode=coding-decision&originResponseId=77',
+      'https://app.test/#/replay/login%40code%40booklet/UNIT_1/2/VAR_1?workspaceId=1&mode=coding-decision&decisionReadOnly=true&originResponseId=77',
       '_blank'
     );
   });
@@ -667,7 +905,7 @@ describe('CodingResultsComparisonComponent', () => {
     }));
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.availableTrainings = [{
+    component.availableTrainings.set([{
       id: 5,
       workspace_id: 1,
       label: 'Training with hidden instructions',
@@ -677,7 +915,7 @@ describe('CodingResultsComparisonComponent', () => {
       show_score: true,
       allow_comments: false,
       suppress_general_instructions: true
-    }];
+    }]);
 
     component.openReplay({
       responseId: 77,
@@ -688,7 +926,7 @@ describe('CodingResultsComparisonComponent', () => {
     } as never);
 
     expect(openSpy).toHaveBeenCalledWith(
-      'https://app.test/#/replay/login%40code%40booklet/UNIT_1/2/VAR_1?workspaceId=1&mode=coding-decision&originResponseId=77&showScore=true&allowComments=false&suppressGeneralInstructions=true',
+      'https://app.test/#/replay/login%40code%40booklet/UNIT_1/2/VAR_1?workspaceId=1&mode=coding-decision&decisionReadOnly=false&originResponseId=77&showScore=true&allowComments=false&suppressGeneralInstructions=true',
       '_blank'
     );
   });
@@ -711,7 +949,7 @@ describe('CodingResultsComparisonComponent', () => {
     expect(openSpy).not.toHaveBeenCalled();
     expect(snackBar.open).toHaveBeenCalledWith(
       'Replay-URL konnte nicht erzeugt werden.',
-      'common.close',
+      'Schließen',
       { duration: 3000 }
     );
   });
@@ -726,8 +964,7 @@ describe('CodingResultsComparisonComponent', () => {
       jobsCount: 2
     } as CoderTraining;
 
-    component.availableTrainings = [training];
-    component.filteredTrainings = [training];
+    component.availableTrainings.set([training]);
 
     expect(component.getTrainingOptionTitle(training)).toBe('Duplicate Label · ID 33');
     expect(component.getTrainingOptionMeta(training)).toContain('2 Kodierer');
@@ -739,15 +976,15 @@ describe('CodingResultsComparisonComponent', () => {
 
     component.applyTrainingFilter({ target: { value: '33' } } as unknown as Event);
 
-    expect(component.filteredTrainings).toEqual([training]);
+    expect(component.filteredTrainings()).toEqual([training]);
   });
 
   it('should show discussion result as the main header and manager as subordinate info', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 1;
-    component.availableCoders = [{ jobId: 1, coderName: 'Coder1' }];
+    component.coderSelection.withinOptions = [{ jobId: 1, coderName: 'Coder1' }];
     component.codersFormControl.setValue([1]);
-    component.discussionManagerLabel = 'manager@example.invalid';
+    fixture.debugElement.injector.get(TrainingDiscussionEditorFacade).setManagerLabel('manager@example.invalid');
     component.withinTrainingData = [
       {
         responseId: 1,
@@ -779,7 +1016,7 @@ describe('CodingResultsComparisonComponent', () => {
   it('should place table filters directly before the comparison table', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 1;
-    component.availableCoders = [
+    component.coderSelection.withinOptions = [
       { jobId: 1, coderName: 'Coder1' },
       { jobId: 2, coderName: 'Coder2' }
     ];
@@ -813,18 +1050,17 @@ describe('CodingResultsComparisonComponent', () => {
 
     const comparisonTable: HTMLElement = fixture.nativeElement.querySelector('.comparison-table');
     const childClasses = Array.from(comparisonTable.children)
-      .map(child => (child as HTMLElement).className);
+      .map(child => `${(child as HTMLElement).className} ${child.tagName.toLowerCase()}`);
 
     expect(childClasses.findIndex(className => className.includes('kappa-section')))
       .toBeLessThan(childClasses.findIndex(className => className.includes('table-filters')));
     expect(childClasses.findIndex(className => className.includes('table-filters')))
-      .toBeLessThan(childClasses.findIndex(className => className.includes('table-container')));
+      .toBeLessThan(childClasses.findIndex(className => className.includes('coding-box-training-comparison-table')));
   });
 
   it('should apply combined table filters for task, variable, person, agreement and notes', () => {
     component.comparisonMode = 'between-trainings';
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 1,
@@ -926,7 +1162,6 @@ describe('CodingResultsComparisonComponent', () => {
       notesMode: 'with-notes'
     };
     component.selectedTrainings.select(1, 2);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     codingTrainingBackendService.compareTrainingCodingResults.mockReturnValue(of(betweenComparisonPage(
       [component.comparisonData[1]],
       {
@@ -957,8 +1192,6 @@ describe('CodingResultsComparisonComponent', () => {
     component.comparisonMode = 'between-trainings';
     component.selectedTrainings.select(1, 2);
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     codingTrainingBackendService.compareTrainingCodingResults.mockReturnValue(of(betweenComparisonPage([])));
 
     component.tableFilters.unitName = 'M';
@@ -984,10 +1217,9 @@ describe('CodingResultsComparisonComponent', () => {
   });
 
   it('should apply regex filters when workspace regex search is enabled', () => {
-    component.enableRegexSearch = true;
+    component.enableRegexSearch.set(true);
     component.comparisonMode = 'between-trainings';
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 1,
@@ -1054,7 +1286,6 @@ describe('CodingResultsComparisonComponent', () => {
     component.tableFilters.variableId = '^VAR_1';
     component.tableFilters.bookletName = 'Booklet-\\d+$';
     component.selectedTrainings.select(1, 2);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     codingTrainingBackendService.compareTrainingCodingResults.mockReturnValue(of(betweenComparisonPage([
       component.comparisonData[0]
     ])));
@@ -1072,7 +1303,7 @@ describe('CodingResultsComparisonComponent', () => {
   });
 
   it('should reject invalid regex filters before reloading comparison data', () => {
-    component.enableRegexSearch = true;
+    component.enableRegexSearch.set(true);
     component.tableFilters.variableId = '[';
 
     component.applyTableFilters();
@@ -1084,7 +1315,6 @@ describe('CodingResultsComparisonComponent', () => {
   it('should distinguish rows without visible coder notes from rows with visible coder notes', () => {
     component.comparisonMode = 'between-trainings';
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 10,
@@ -1156,7 +1386,6 @@ describe('CodingResultsComparisonComponent', () => {
     ];
     component.dataSource.data = component.comparisonData;
     component.selectedTrainings.select(1, 2);
-    (component as unknown as { hasInitializedBetweenCoderSelection: boolean }).hasInitializedBetweenCoderSelection = true;
     const originalRows = [...component.comparisonData];
 
     component.tableFilters.notesMode = 'with-notes';
@@ -1184,7 +1413,7 @@ describe('CodingResultsComparisonComponent', () => {
 
   it('should render compact coding issue badges and only real note icons in coder cells', () => {
     component.comparisonMode = 'between-trainings';
-    component.availableCodersFromTrainings = [
+    component.coderSelection.betweenOptions = [
       {
         trainingId: 1,
         trainingLabel: 'Training A',
@@ -1199,7 +1428,6 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.comparisonData = [
       {
         responseId: 12,
@@ -1234,7 +1462,7 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.selectedTrainings.select(1, 2);
-    component.availableCodersFromTrainings = [
+    component.coderSelection.betweenOptions = [
       {
         trainingId: 1,
         trainingLabel: 'Training A',
@@ -1249,7 +1477,6 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ];
     component.codersFromTrainingsFormControl.setValue(['1_101', '2_201']);
-    component.selectedCodersFromTrainings = new Set(['1_101', '2_201']);
     component.dataSource.data = component.comparisonData;
     component.calculateStatistics();
 
@@ -1335,16 +1562,16 @@ describe('CodingResultsComparisonComponent', () => {
       }
     ]);
 
-    expect(component.discussionCodeByResponseId[1]).toBe('');
-    expect(component.discussionScoreByResponseId[1]).toBeNull();
-    expect(component.discussionCodeByResponseId[2]).toBe('7');
-    expect(component.discussionScoreByResponseId[2]).toBe(2);
+    expect(component.discussionCodeByResponseId()[1]).toBe('');
+    expect(component.discussionScoreByResponseId()[1]).toBeNull();
+    expect(component.discussionCodeByResponseId()[2]).toBe('7');
+    expect(component.discussionScoreByResponseId()[2]).toBe(2);
   });
 
   it('should mark automatic agreement in the discussion column', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 1;
-    component.availableCoders = [{ jobId: 1, coderName: 'Coder1' }];
+    component.coderSelection.withinOptions = [{ jobId: 1, coderName: 'Coder1' }];
     component.codersFormControl.setValue([1]);
     component.withinTrainingData = [
       {
@@ -1367,8 +1594,8 @@ describe('CodingResultsComparisonComponent', () => {
     ];
     component.dataSource.data = component.withinTrainingData;
     component.calculateStatistics();
-    component.discussionCodeByResponseId[1] = '7';
-    component.discussionScoreByResponseId[1] = 2;
+    setDiscussionDraft(1, { codeValue: '7' });
+    setDiscussionDraft(1, { score: 2 });
 
     (component as unknown as { updateDisplayedColumns: () => void }).updateDisplayedColumns();
     fixture.detectChanges();
@@ -1404,14 +1631,14 @@ describe('CodingResultsComparisonComponent', () => {
     };
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.discussionCodeByResponseId[1] = '7';
-    component.discussionScoreByResponseId[1] = 2;
+    setDiscussionDraft(1, { codeValue: '7' });
+    setDiscussionDraft(1, { score: 2 });
 
     component.onDiscussionCodeBlur(row);
 
     expect(codingTrainingBackendService.saveDiscussionResult).not.toHaveBeenCalled();
-    expect(component.discussionCodeByResponseId[1]).toBe('7');
-    expect(component.discussionScoreByResponseId[1]).toBe(2);
+    expect(component.discussionCodeByResponseId()[1]).toBe('7');
+    expect(component.discussionScoreByResponseId()[1]).toBe(2);
     expect(row.discussionSource).toBe('auto_agreement');
   });
 
@@ -1461,9 +1688,9 @@ describe('CodingResultsComparisonComponent', () => {
     });
 
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalledWith(1, 5, 1, 7, 2, 'Replay note');
-    expect(component.discussionCodeByResponseId[1]).toBe('7');
-    expect(component.discussionScoreByResponseId[1]).toBe(2);
-    expect(component.discussionNotesByResponseId[1]).toBe('Replay note');
+    expect(component.discussionCodeByResponseId()[1]).toBe('7');
+    expect(component.discussionScoreByResponseId()[1]).toBe(2);
+    expect(component.discussionNotesByResponseId()[1]).toBe('Replay note');
     expect(row.discussionCode).toBe(7);
     expect(row.discussionScore).toBe(2);
     expect(row.discussionNotes).toBe('Replay note');
@@ -1501,8 +1728,8 @@ describe('CodingResultsComparisonComponent', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
     component.withinTrainingData = [row];
-    component.discussionCodeByResponseId[1] = '7';
-    component.discussionScoreByResponseId[1] = 2;
+    setDiscussionDraft(1, { codeValue: '7' });
+    setDiscussionDraft(1, { score: 2 });
 
     (component as unknown as {
       handleReplayNotesCommitted: (data: {
@@ -1523,7 +1750,7 @@ describe('CodingResultsComparisonComponent', () => {
     });
 
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalledWith(1, 5, 1, 7, 2, 'Late replay note');
-    expect(component.discussionNotesByResponseId[1]).toBe('Late replay note');
+    expect(component.discussionNotesByResponseId()[1]).toBe('Late replay note');
     expect(row.discussionNotes).toBe('Late replay note');
   });
 
@@ -1612,7 +1839,7 @@ describe('CodingResultsComparisonComponent', () => {
     });
 
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalledTimes(1);
-    expect(component.discussionNotesByResponseId[1]).toBe('Late replay note');
+    expect(component.discussionNotesByResponseId()[1]).toBe('Late replay note');
 
     codeSave.next({
       success: true,
@@ -1730,8 +1957,8 @@ describe('CodingResultsComparisonComponent', () => {
       error: { message: 'Unsupported code for variable Var1: 7' }
     }));
 
-    component.discussionCodeByResponseId[1] = '7';
-    component.discussionNotesByResponseId[1] = '';
+    setDiscussionDraft(1, { codeValue: '7' });
+    setDiscussionDraft(1, { notes: '' });
     component.onDiscussionCodeBlur(row, 2);
 
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalledTimes(2);
@@ -1832,14 +2059,14 @@ describe('CodingResultsComparisonComponent', () => {
     })));
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.discussionCodeByResponseId[1] = '999';
+    setDiscussionDraft(1, { codeValue: '999' });
 
     component.onDiscussionCodeBlur(row);
 
-    expect(component.discussionErrorByResponseId[1]).toBe('Der Code ist im Kodierschema dieser Variable nicht vorhanden.');
+    expect(component.discussionErrorByResponseId()[1]).toBe('Der Code ist im Kodierschema dieser Variable nicht vorhanden.');
     expect(snackBar.open).toHaveBeenCalledWith(
       'Der Code ist im Kodierschema dieser Variable nicht vorhanden.',
-      'common.close',
+      'Schließen',
       { duration: 4000 }
     );
   });
@@ -1864,13 +2091,13 @@ describe('CodingResultsComparisonComponent', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
     component.withinTrainingData = [row];
-    component.discussionCodeByResponseId[1] = '7';
-    component.discussionScoreByResponseId[1] = 2;
-    component.discussionNotesByResponseId[1] = 'Replay note';
+    setDiscussionDraft(1, { codeValue: '7' });
+    setDiscussionDraft(1, { score: 2 });
+    setDiscussionDraft(1, { notes: 'Replay note' });
 
     component.onDiscussionCodeBlur(row, 2);
 
-    expect(component.discussionErrorByResponseId[1]).toBe('Diskussionsergebnis wird nach erneuter Anmeldung gespeichert.');
+    expect(component.discussionErrorByResponseId()[1]).toBe('Diskussionsergebnis wird nach erneuter Anmeldung gespeichert.');
     expect(sessionRecoveryService.peekDraft('training-discussion-active-state')).toEqual({
       workspaceId: 1,
       trainingId: 5,
@@ -1883,6 +2110,52 @@ describe('CodingResultsComparisonComponent', () => {
         }
       ]
     });
+  });
+
+  it.each([
+    ['refresh', () => new AuthRefreshUnavailableError()],
+    ['JWKS outage', () => new HttpErrorResponse({ status: 503, error: { code: 'provider-unavailable' } })],
+    ['JWKS configuration', () => new HttpErrorResponse({ status: 503, error: { code: 'configuration-error' } })]
+  ])('keeps a discussion draft through %s failure and saves it after recovery', (_source, makeError) => {
+    const sessionRecoveryService = TestBed.inject(SessionRecoveryService);
+    const row = {
+      responseId: 1,
+      unitName: 'Unit1',
+      variableId: 'Var1',
+      testperson: 'Test1',
+      discussionCode: null,
+      discussionScore: null,
+      discussionNotes: null,
+      discussionSource: null as 'manual' | 'auto_agreement' | null,
+      coders: []
+    };
+    codingTrainingBackendService.saveDiscussionResult.mockReturnValue(throwError(makeError));
+    appService.needsReAuthentication = false;
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    component.withinTrainingData = [row];
+    setDiscussionDraft(1, { codeValue: '7' });
+    setDiscussionDraft(1, { score: 2 });
+    setDiscussionDraft(1, { notes: 'Replay note' });
+
+    component.onDiscussionCodeBlur(row, 2);
+
+    expect(sessionRecoveryService.peekDraft('training-discussion-active-state')).toEqual({
+      workspaceId: 1,
+      trainingId: 5,
+      entries: [
+        {
+          responseId: 1,
+          codeValue: '7',
+          score: 2,
+          notes: 'Replay note'
+        }
+      ]
+    });
+    codingTrainingBackendService.saveDiscussionResult.mockReturnValue(of({ code: 7, score: 2, notes: 'Replay note' }));
+    sessionRecoveryService.notifyRestoredAuthentication();
+    expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalledTimes(2);
+    expect(sessionRecoveryService.peekDraft('training-discussion-active-state')).toBeNull();
   });
 
   it('should restore a discussion recovery draft after authentication is ready again', () => {
@@ -2055,7 +2328,6 @@ describe('CodingResultsComparisonComponent', () => {
 
       component.dataSource.data = component.comparisonData;
       component.codersFromTrainingsFormControl.setValue(['1_101', '2_102']);
-      component.selectedCodersFromTrainings = new Set(['1_101', '2_102']);
       component.calculateStatistics();
 
       expect(component.totalComparisons).toBe(3);
@@ -2246,19 +2518,19 @@ describe('CodingResultsComparisonComponent', () => {
     };
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.discussionCodeByResponseId[1] = '';
+    setDiscussionDraft(1, { codeValue: '' });
 
     component.onDiscussionCodeBlur(row);
 
     expect(codingTrainingBackendService.saveDiscussionResult).toHaveBeenCalledWith(1, 5, 1, null, null, null);
-    expect(component.discussionCodeByResponseId[1]).toBe('7');
-    expect(component.discussionScoreByResponseId[1]).toBe(2);
+    expect(component.discussionCodeByResponseId()[1]).toBe('7');
+    expect(component.discussionScoreByResponseId()[1]).toBe(2);
     expect(row.discussionCode).toBe(7);
     expect(row.discussionScore).toBe(2);
     expect(row.discussionSource).toBe('auto_agreement');
   });
 
-  it('should preview and apply training discussion results with selected strategies', async () => {
+  it('applies the confirmed strategies even if the coder filter changes while previewing', async () => {
     matDialog.open.mockReturnValue({
       afterClosed: () => of({
         existingResultStrategy: 'overwrite',
@@ -2266,7 +2538,7 @@ describe('CodingResultsComparisonComponent', () => {
       })
     } as never);
     jest.spyOn(component, 'loadComparison').mockImplementation(() => undefined);
-    codingTrainingBackendService.previewApplyDiscussionResults.mockReturnValue(of({
+    const preview = {
       trainingId: 5,
       source: 'manual',
       totalTrainingResponses: 1,
@@ -2283,7 +2555,9 @@ describe('CodingResultsComparisonComponent', () => {
       affectedJobIds: [10],
       affectedJobDefinitionIds: [],
       canApply: true
-    }));
+    };
+    const delayedPreview = new Subject<unknown>();
+    codingTrainingBackendService.previewApplyDiscussionResults.mockReturnValue(delayedPreview);
     codingTrainingBackendService.applyDiscussionResults.mockReturnValue(of({
       success: true,
       trainingId: 5,
@@ -2314,6 +2588,9 @@ describe('CodingResultsComparisonComponent', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
     component.openApplyTrainingDiscussionResults('manual');
+    fixture.debugElement.query(By.css('coding-box-training-comparison-selection'))
+      .triggerEventHandler('withinCodersChanged');
+    delayedPreview.next(preview);
     await fixture.whenStable();
 
     expect(codingTrainingBackendService.previewApplyDiscussionResults)
@@ -2337,7 +2614,7 @@ describe('CodingResultsComparisonComponent', () => {
   });
 
   it('should clear stale kappa values when changing comparison mode', () => {
-    component.kappaStatistics = {
+    provideKappaStatistics({
       variables: [],
       workspaceSummary: {
         totalDoubleCodedResponses: 10,
@@ -2349,20 +2626,19 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'weighted',
         calculationLevel: 'code'
       }
-    };
-    component.originalKappaStatistics = component.kappaStatistics;
+    });
 
     component.onModeChange();
 
-    expect(component.kappaStatistics).toBeNull();
-    expect(component.originalKappaStatistics).toBeNull();
-    expect(component.variableKappaSummaries).toEqual([]);
+    expect(component.kappaStatistics()).toBeNull();
+    expect(component.originalKappaStatistics()).toBeNull();
+    expect(component.variableKappaSummaries()).toEqual([]);
   });
 
   it('should render mean kappa summaries per variable', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.showKappaStatistics = true;
+    component.showKappaStatistics.set(true);
     component.codersFormControl.setValue([1, 2, 3]);
     component.withinTrainingData = [
       {
@@ -2388,7 +2664,7 @@ describe('CodingResultsComparisonComponent', () => {
     ];
     component.dataSource.data = component.withinTrainingData;
     component.calculateStatistics();
-    component.originalKappaStatistics = {
+    provideKappaStatistics({
       variables: [
         {
           unitName: 'U1',
@@ -2440,10 +2716,9 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'weighted',
         calculationLevel: 'code'
       }
-    };
+    });
 
-    component.useWeightedMean = true;
-    component.filterKappaStatistics();
+    component.setWeightingMethod(true);
     fixture.detectChanges();
 
     const summaryTable: HTMLElement | null = fixture.nativeElement.querySelector('.variable-mean-table');
@@ -2451,18 +2726,18 @@ describe('CodingResultsComparisonComponent', () => {
     const tableText = summaryTable?.textContent?.replace(/\s+/g, ' ');
     const inlineSummaryText = inlineSummary?.textContent?.replace(/\s+/g, ' ');
 
-    expect(component.variableKappaSummaries).toHaveLength(1);
-    expect(component.variableKappaSummaries[0]).toMatchObject({
+    expect(component.variableKappaSummaries()).toHaveLength(1);
+    expect(component.variableKappaSummaries()[0]).toMatchObject({
       key: 'U1::V1',
       unitName: 'U1',
       variableId: 'V1',
       caseCount: 1,
       validPairCount: 15
     });
-    expect(component.variableKappaSummaries[0].meanKappa).toBeCloseTo(0.84, 10);
-    expect(component.variableKappaSummaries[0].meanBrennanPredigerKappa).toBeCloseTo(0.9, 10);
-    expect(component.variableKappaSummaries[0].fleissKappa).toBeCloseTo(0.75, 10);
-    expect(component.variableKappaSummaries[0].meanAgreement).toBeCloseTo(0.866666, 5);
+    expect(component.variableKappaSummaries()[0].meanKappa).toBeCloseTo(0.84, 10);
+    expect(component.variableKappaSummaries()[0].meanBrennanPredigerKappa).toBeCloseTo(0.9, 10);
+    expect(component.variableKappaSummaries()[0].fleissKappa).toBeCloseTo(0.75, 10);
+    expect(component.variableKappaSummaries()[0].meanAgreement).toBeCloseTo(0.866666, 5);
     expect(tableText).toContain('Mittelwerte je Variable');
     expect(tableText).toContain('Gültige Paarwerte');
     expect(tableText).toContain('U1 - V1');
@@ -2474,9 +2749,9 @@ describe('CodingResultsComparisonComponent', () => {
     expect(tableText).toContain('15');
     expect(inlineSummaryText).toContain('Mittelwert U1 - V1');
     expect(inlineSummaryText).toContain('Kappa 0.840');
-    expect(inlineSummaryText).toContain('coding.trainings.compare.metric-brennan-prediger-kappa 0.900');
-    expect(inlineSummaryText).toContain('coding.trainings.compare.metric-fleiss-kappa 0.750');
-    expect(inlineSummaryText).toContain('coding.trainings.compare.complete-of-possible-cases');
+    expect(inlineSummaryText).toContain('Brennan-Prediger-Kappa 0.900');
+    expect(inlineSummaryText).toContain("Fleiss' Kappa 0.750");
+    expect(inlineSummaryText).toContain('8 vollständige / 10 mögliche Fälle');
     expect(inlineSummaryText).toContain('Übereinstimmung 86.7%');
     expect(inlineSummaryText).toContain('Fälle 1');
     expect(inlineSummaryText).toContain('Gültige Paarwerte 15');
@@ -2485,10 +2760,10 @@ describe('CodingResultsComparisonComponent', () => {
   it('should explain that Fleiss kappa requires at least three selected coders', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.showKappaStatistics = true;
+    component.showKappaStatistics.set(true);
     component.codersFormControl.setValue([1, 2]);
     component.totalItems = 1;
-    component.kappaStatistics = {
+    provideKappaStatistics({
       variables: [],
       workspaceSummary: {
         totalDoubleCodedResponses: 1,
@@ -2500,19 +2775,19 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'weighted',
         calculationLevel: 'code'
       }
-    };
+    });
 
     fixture.detectChanges();
 
     const hint = fixture.nativeElement.querySelector('.fleiss-minimum-hint') as HTMLElement;
-    expect(hint.textContent).toContain('coding.trainings.compare.fleiss-minimum-raters');
+    expect(hint.textContent).toContain('Fleiss\' Kappa wird erst ab drei ausgewählten Kodierern berechnet.');
   });
 
   it('should render unweighted mean kappa summaries when weighting is disabled', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.showKappaStatistics = true;
-    component.useWeightedMean = false;
+    component.showKappaStatistics.set(true);
+    component.setWeightingMethod(false);
     component.codersFormControl.setValue([1, 2, 3]);
     component.withinTrainingData = [
       {
@@ -2543,7 +2818,7 @@ describe('CodingResultsComparisonComponent', () => {
         ]
       }
     ];
-    component.originalKappaStatistics = {
+    provideKappaStatistics({
       variables: [{
         unitName: 'U1',
         variableId: 'V1',
@@ -2593,20 +2868,18 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'unweighted',
         calculationLevel: 'code'
       }
-    };
+    });
 
-    component.filterKappaStatistics();
-
-    expect(component.variableKappaSummaries[0].meanKappa).toBeCloseTo(0.85, 10);
-    expect(component.variableKappaSummaries[0].meanAgreement).toBeCloseTo(0.85, 10);
+    expect(component.variableKappaSummaries()[0].meanKappa).toBeCloseTo(0.85, 10);
+    expect(component.variableKappaSummaries()[0].meanAgreement).toBeCloseTo(0.85, 10);
   });
 
   it('should exclude null kappa pairs from filtered workspace average kappa denominator', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.useWeightedMean = true;
+    component.setWeightingMethod(true);
     component.codersFormControl.setValue([1, 2, 3]);
-    component.originalKappaStatistics = {
+    provideKappaStatistics({
       variables: [{
         unitName: 'U1',
         variableId: 'V1',
@@ -2656,20 +2929,18 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'weighted',
         calculationLevel: 'code'
       }
-    };
+    });
 
-    component.filterKappaStatistics();
-
-    expect(component.kappaStatistics?.workspaceSummary.averageKappa).toBeCloseTo(0.8, 10);
-    expect(component.kappaStatistics?.workspaceSummary.totalCoderPairs).toBe(2);
+    expect(component.kappaStatistics()?.workspaceSummary.averageKappa).toBeCloseTo(0.8, 10);
+    expect(component.kappaStatistics()?.workspaceSummary.totalCoderPairs).toBe(2);
   });
 
   it('should preserve precise workspace kappa averages returned by the backend', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.useWeightedMean = true;
+    component.setWeightingMethod(true);
     component.codersFormControl.setValue([1, 2, 3]);
-    component.originalKappaStatistics = {
+    provideKappaStatistics({
       variables: [{
         unitName: 'U1',
         variableId: 'V1',
@@ -2719,17 +2990,15 @@ describe('CodingResultsComparisonComponent', () => {
         weightingMethod: 'weighted',
         calculationLevel: 'code'
       }
-    };
+    });
 
-    component.filterKappaStatistics();
-
-    expect(component.kappaStatistics?.workspaceSummary.averageKappa).toBe(0.300502);
-    expect(component.kappaStatistics?.workspaceSummary.averageBrennanPredigerKappa).toBe(0.400502);
+    expect(component.kappaStatistics()?.workspaceSummary.averageKappa).toBe(0.300502);
+    expect(component.kappaStatistics()?.workspaceSummary.averageBrennanPredigerKappa).toBe(0.400502);
   });
 
-  describe('calculateMeanAgreement', () => {
+  describe('derived mean agreement', () => {
     it('should calculate weighted mean agreement correctly', () => {
-      component.kappaStatistics = {
+      provideKappaStatistics({
         variables: [
           {
             unitName: 'U1',
@@ -2781,16 +3050,22 @@ describe('CodingResultsComparisonComponent', () => {
           weightingMethod: 'weighted',
           calculationLevel: 'code'
         }
-      };
-      component.useWeightedMean = true;
-      component.calculateMeanAgreement();
+      });
+      const previousStatistics = component.originalKappaStatistics();
+      Object.freeze(previousStatistics?.workspaceSummary);
+      Object.freeze(previousStatistics);
+      component.setWeightingMethod(true);
+
+      expect(component.kappaStatistics()).not.toBe(previousStatistics);
+      expect(component.kappaStatistics()?.workspaceSummary).not.toBe(previousStatistics?.workspaceSummary);
+      expect(previousStatistics?.workspaceSummary.meanAgreement).toBeUndefined();
 
       // Weighted mean: (0.8 * 10 + 0.9 * 5) / (10 + 5) = (8 + 4.5) / 15 = 12.5 / 15 = 0.8333...
-      expect(component.kappaStatistics?.workspaceSummary.meanAgreement).toBeCloseTo(0.8333, 4);
+      expect(component.kappaStatistics()?.workspaceSummary.meanAgreement).toBeCloseTo(0.8333, 4);
     });
 
     it('should calculate unweighted mean agreement correctly', () => {
-      component.kappaStatistics = {
+      provideKappaStatistics({
         variables: [
           {
             unitName: 'U1',
@@ -2842,12 +3117,105 @@ describe('CodingResultsComparisonComponent', () => {
           weightingMethod: 'unweighted',
           calculationLevel: 'code'
         }
-      };
-      component.useWeightedMean = false;
-      component.calculateMeanAgreement();
+      });
+      component.setWeightingMethod(false);
 
       // Unweighted mean: (0.8 + 0.9) / 2 = 0.85
-      expect(component.kappaStatistics?.workspaceSummary.meanAgreement).toBeCloseTo(0.85, 4);
+      expect(component.kappaStatistics()?.workspaceSummary.meanAgreement).toBeCloseTo(0.85, 4);
     });
+  });
+
+  it.each(['success', 'error'])('discards an old discussion %s after a training A-to-B-to-A transition', outcome => {
+    const delayed = new Subject<unknown>();
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(of(withinComparisonPage([])));
+    codingTrainingBackendService.saveDiscussionResult.mockReturnValue(delayed);
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    const row = {
+      responseId: 501, unitName: 'U', variableId: 'V', coders: []
+    };
+    setDiscussionDraft(501, { codeValue: '1' });
+    component.onDiscussionCodeBlur(row);
+    expect(component.isSavingDiscussionByResponseId()[501]).toBe(true);
+
+    const owner = component as unknown as { onTrainingForWithinChange(): void };
+    component.selectedTrainingForWithin = 6;
+    owner.onTrainingForWithinChange();
+    component.selectedTrainingForWithin = 5;
+    owner.onTrainingForWithinChange();
+    setDiscussionDraft(501, { codeValue: '9' });
+    setDiscussionDraft(501, { notes: 'Current draft' });
+    const feedback = snackBar.open.mock.calls.length;
+    if (outcome === 'success') {
+      delayed.next({
+        success: true, code: 1, score: 1, notes: 'Old notes', source: 'manual', managerName: 'Old manager'
+      });
+    } else {
+      delayed.error(new Error('Old failure'));
+    }
+
+    expect(component.discussionCodeByResponseId()[501]).toBe('9');
+    expect(component.discussionNotesByResponseId()[501]).toBe('Current draft');
+    expect(component.isSavingDiscussionByResponseId()[501]).toBeUndefined();
+    expect(snackBar.open.mock.calls).toHaveLength(feedback);
+  });
+
+  it('cancels pending table and discussion work on the first workspace change, including A-to-B-to-A', () => {
+    const comparison = new Subject<unknown>();
+    const save = new Subject<unknown>();
+    codingTrainingBackendService.getCachedWithinTrainingCodingResults.mockReturnValue(comparison);
+    codingTrainingBackendService.saveDiscussionResult.mockReturnValue(save);
+    component.comparisonMode = 'within-training';
+    component.selectedTrainingForWithin = 5;
+    component.loadComparison();
+    setDiscussionDraft(501, { codeValue: '1' });
+    component.onDiscussionCodeBlur({
+      responseId: 501, unitName: 'U', variableId: 'V', coders: []
+    });
+    expect(comparison.observed).toBe(true);
+    expect(save.observed).toBe(true);
+
+    appService.selectedWorkspaceId = 2;
+    appService.selectedWorkspaceId$.next(2);
+    appService.selectedWorkspaceId = 1;
+    appService.selectedWorkspaceId$.next(1);
+    expect(comparison.observed).toBe(false);
+    expect(save.observed).toBe(false);
+    expect(component.isLoading()).toBe(false);
+    expect(component.isSavingDiscussionByResponseId()).toEqual({});
+    const requests = codingTrainingBackendService.getCachedWithinTrainingCodingResults.mock.calls.length;
+    component.loadComparison();
+    expect(codingTrainingBackendService.getCachedWithinTrainingCodingResults.mock.calls).toHaveLength(requests);
+  });
+  it('memoizes row status across repeated rendering reads and refreshes it for selection and page changes', () => {
+    const readCode = jest.fn(() => '1');
+    const row = {
+      responseId: 1,
+      unitName: 'UNIT',
+      variableId: 'VAR',
+      coders: [
+        {
+          jobId: 1, coderName: 'A', get code() { return readCode(); }, score: 1
+        },
+        {
+          jobId: 2, coderName: 'B', code: '1', score: 1
+        },
+        {
+          jobId: 3, coderName: 'C', code: '2', score: 2
+        }
+      ]
+    };
+    component.comparisonMode = 'within-training';
+    component.withinTrainingData = [row];
+    component.codersFormControl.setValue([1, 2]);
+    expect(component.getComparisonStatus(row)).toBe('match');
+    const initialReads = readCode.mock.calls.length;
+    for (let i = 0; i < 500; i++) expect(component.getComparisonStatus(row)).toBe('match');
+    expect(readCode).toHaveBeenCalledTimes(initialReads);
+    component.codersFormControl.setValue([1, 3]);
+    expect(component.getComparisonStatus(row)).toBe('differ');
+    const nextRow = { ...row, coders: row.coders.map(coder => ({ ...coder, code: '2' })) };
+    component.withinTrainingData = [nextRow];
+    expect(component.getComparisonStatus(nextRow)).toBe('match');
   });
 });

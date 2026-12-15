@@ -10,12 +10,16 @@ import { Type } from 'class-transformer';
 export class JobDefinitionCoderConfigDto {
   @ApiProperty({
     description: 'Coder ID',
+    type: 'integer',
+    minimum: 1,
+    maximum: 2147483647,
     example: 1
   })
   @IsInt()
   @Min(1)
+  @Max(2147483647)
   @Type(() => Number)
-    coderId: number;
+  coderId: number;
 
   @ApiProperty({
     description: 'Capacity percentage for distribution. 100 means normal load.',
@@ -27,5 +31,5 @@ export class JobDefinitionCoderConfigDto {
   @Min(10)
   @Max(300)
   @Type(() => Number)
-    capacityPercent: number;
+  capacityPercent: number;
 }

@@ -1,18 +1,13 @@
 import { DataSource, Repository } from 'typeorm';
 import { PersonPersistenceService } from './person-persistence.service';
 import Persons from '../../entities/persons.entity';
+import Workspace from '../../entities/workspace.entity';
 import { Booklet } from '../../entities/booklet.entity';
 import { Unit } from '../../entities/unit.entity';
-import { UnitLastState } from '../../entities/unitLastState.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
 import { ResponseEntity } from '../../entities/response.entity';
-import { ChunkEntity } from '../../entities/chunk.entity';
-import { BookletLog } from '../../entities/bookletLog.entity';
-import { Session } from '../../entities/session.entity';
-import { UnitLog } from '../../entities/unitLog.entity';
-import { UnitTag } from '../../entities/unitTag.entity';
-import { UnitNote } from '../../entities/unitNote.entity';
 import { Person } from '../shared';
+import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 
 // Opt-in: set POSTGRES_INTEGRATION_TESTS=true and POSTGRES_* if the local
 // development defaults below do not match the target database.
@@ -38,25 +33,13 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
   let responseRepository: Repository<ResponseEntity>;
   let cleanupPersonIds: number[] = [];
   let cleanupBookletInfoIds: number[] = [];
+  let cleanupWorkspaceIds: number[] = [];
 
   beforeAll(async () => {
     dataSource = new DataSource({
       type: 'postgres',
       ...postgresConfig,
-      entities: [
-        Persons,
-        BookletInfo,
-        Booklet,
-        Session,
-        BookletLog,
-        Unit,
-        UnitLog,
-        UnitLastState,
-        ChunkEntity,
-        ResponseEntity,
-        UnitTag,
-        UnitNote
-      ],
+      entities: [`${__dirname}/../../entities/*.entity.ts`],
       synchronize: false
     });
 
@@ -68,18 +51,54 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     responseRepository = dataSource.getRepository(ResponseEntity);
     bookletInfoRepository = dataSource.getRepository(BookletInfo);
 
-    service = new PersonPersistenceService(
-      personsRepository,
-      bookletRepository,
-      unitRepository,
-      dataSource.getRepository(UnitLastState),
-      bookletInfoRepository,
-      responseRepository,
-      dataSource.getRepository(ChunkEntity),
-      dataSource.getRepository(BookletLog),
-      dataSource.getRepository(Session),
-      dataSource.getRepository(UnitLog)
-    );
+    service = new PersonPersistenceService(dataSource.manager);
+  }, 30000);
+
+  it('rolls back a failed new unit and imports it successfully on a skip retry', async () => {
+    const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const workspaceId = (await dataSource.getRepository(Workspace).save({ name: `rollback-${suffix}` })).id;
+    cleanupWorkspaceIds.push(workspaceId);
+    const person = await personsRepository.save({
+      workspace_id: workspaceId,
+      group: `rollback-${suffix}`,
+      login: 'test',
+      code: 'test',
+      booklets: []
+    } as Persons);
+    cleanupPersonIds.push(person.id);
+    const info = await bookletInfoRepository.save({ name: `rollback-${suffix}`, size: 0 } as BookletInfo);
+    cleanupBookletInfoIds.push(info.id);
+    const booklet = {
+      id: info.name,
+      logs: [],
+      sessions: [],
+      units: [{
+        id: 'FAILED_UNIT',
+        alias: 'FAILED_UNIT',
+        laststate: [],
+        chunks: [],
+        logs: [],
+        subforms: [{ id: '', responses: [{ id: 'VAR', status: 'VALUE_CHANGED', value: 'answer' }] }]
+      }]
+    } as Person['booklets'][number];
+    const issues: TestResultsUploadIssueDto[] = [];
+    const failResponses = jest.spyOn(service, 'saveSubformResponsesForUnit').mockImplementationOnce(async () => {
+      throw new Error('simulated response write failure');
+    });
+    const failed = await service.processBookletWithTransaction(booklet, person, 'skip', issues);
+    failResponses.mockRestore();
+
+    const savedBooklet = await bookletRepository.findOneOrFail({ where: { personid: person.id, infoid: info.id } });
+    expect(await unitRepository.count({ where: { bookletid: savedBooklet.id } })).toBe(0);
+    expect(failed.addedUnitIds).toEqual([]);
+    expect(issues).toEqual([expect.objectContaining({ level: 'error' })]);
+
+    const retried = await service.processBookletWithTransaction(booklet, person, 'skip');
+    const savedUnit = await unitRepository.findOneOrFail({ where: { bookletid: savedBooklet.id, name: 'FAILED_UNIT' } });
+    expect(retried.addedUnitIds).toEqual([savedUnit.id]);
+    expect(await responseRepository.find({ where: { unitid: savedUnit.id } })).toEqual([
+      expect.objectContaining({ variableid: 'VAR', value: 'answer' })
+    ]);
   }, 30000);
 
   afterEach(async () => {
@@ -91,17 +110,23 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
       await bookletInfoRepository.delete({ id: bookletInfoId });
     }
 
+    for (const workspaceId of cleanupWorkspaceIds) {
+      await dataSource.getRepository(Workspace).delete({ id: workspaceId });
+    }
+
     cleanupPersonIds = [];
     cleanupBookletInfoIds = [];
+    cleanupWorkspaceIds = [];
   });
 
   afterAll(async () => {
-    await dataSource?.destroy();
+    if (dataSource?.isInitialized) await dataSource.destroy();
   });
 
   it('persists a merge upload with a new unit against the real Postgres schema', async () => {
     const suffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-    const workspaceId = 900000000 + Math.floor(Math.random() * 1000000);
+    const workspaceId = (await dataSource.getRepository(Workspace).save({ name: `merge-${suffix}` })).id;
+    cleanupWorkspaceIds.push(workspaceId);
     const bookletName = `booklet-merge-${suffix}`;
     const group = `group-${suffix}`;
     const login = `login-${suffix}`;

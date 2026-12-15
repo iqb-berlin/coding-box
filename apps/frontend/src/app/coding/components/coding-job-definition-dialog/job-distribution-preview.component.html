@@ -1,0 +1,100 @@
+        <div class="selection-summary-container">
+          <div class="selection-card">
+            <h4>{{ 'coding-job-definition-dialog.selection-summary.title' | translate }}</h4>
+            <div class="selection-counts">
+              <div class="count-item">
+                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.variables' | translate
+                  }}</span>
+                <span class="count-value">{{ variables().length }}</span>
+              </div>
+              <div class="count-item">
+                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.variable-bundles' |
+                  translate }}</span>
+                <span class="count-value">{{ bundles().length }}</span>
+              </div>
+              <div class="count-item">
+                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.coders' | translate
+                  }}</span>
+                <span class="count-value">{{ coderCount() }}</span>
+              </div>
+              <div class="count-item">
+                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.total-cases' | translate
+                  }}</span>
+                <span class="count-value">{{ summary().totalCases }}</span>
+              </div>
+              <div class="count-item">
+                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.estimated-time' | translate
+                  }}</span>
+                <span class="count-value">{{ summary().formattedTotalTime }}</span>
+              </div>
+              @if (coderCount() > 0) {
+              <div class="count-item">
+                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.time-per-coder' | translate
+                  }}</span>
+                <span class="count-value">{{ summary().formattedTimePerCoder }}</span>
+              </div>
+              }
+            </div>
+
+            @if (summary().unavailableCases > 0 || summary().limitReduction > 0) {
+            <div class="selection-availability-note">
+              <mat-icon>info</mat-icon>
+              <span>
+                {{ 'ui-text.job-distribution-preview.new-job-cases' | translate: { value1: (summary().totalCases) } }}
+                @if (summary().unavailableCases > 0) {
+                {{ 'ui-text.job-distribution-preview.unavailable-cases' | translate: { value1: (summary().unavailableCases) } }}
+                }
+                @if (summary().limitReduction > 0) {
+                {{ 'ui-text.job-distribution-preview.case-limit-hint' | translate: { value1: (summary().limitReduction) } }}
+                }
+              </span>
+            </div>
+            }
+
+            @if (variables().length > 0 || bundles().length > 0) {
+            <mat-expansion-panel class="selection-details">
+              <mat-expansion-panel-header>
+                <mat-panel-title>
+                  {{ 'coding-job-definition-dialog.selection-summary.details' | translate }}
+                </mat-panel-title>
+              </mat-expansion-panel-header>
+
+              @if (variables().length > 0) {
+              <div class="selection-section">
+                <h5>{{ 'ui-text.job-distribution-preview.selected-variables' | translate }}</h5>
+                <div class="chip-container">
+                  @for (variable of variables().slice(0, 10); track variable.unitName +
+                  variable.variableId) {
+                  <span class="selection-chip">
+                    {{ variable.unitName }}: {{ variable.variableId }}
+                    @if (variable.includeDeriveError) {
+                    <span class="selection-chip-suffix">{{ 'ui-text.training-sample-editor.derive-error-label' | translate }}</span>
+                    }
+                  </span>
+                  }
+                  @if (variables().length > 10) {
+                  <span class="more-chip">{{ 'ui-text.job-bundle-selection.more-variables' | translate: { value1: (variables().length - 10) } }}</span>
+                  }
+                </div>
+              </div>
+              }
+
+              @if (bundles().length > 0) {
+              <div class="selection-section">
+                <h5>{{ 'ui-text.job-distribution-preview.selected-bundles' | translate }}</h5>
+                <div class="chip-container">
+                  @for (bundle of bundles().slice(0, 10); track bundle.id) {
+                  <span class="selection-chip">
+                    {{ 'ui-text.job-distribution-preview.variable-count' | translate: { name: (bundle.name), length: (bundle.variables.length) } }}
+                  </span>
+                  }
+                  @if (bundles().length > 10) {
+                  <span class="more-chip">{{ 'ui-text.job-bundle-selection.more-variables' | translate: { value1: (bundles().length - 10) } }}</span>
+                  }
+                </div>
+              </div>
+              }
+            </mat-expansion-panel>
+            }
+          </div>
+        </div>

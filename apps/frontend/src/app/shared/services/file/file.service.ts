@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import {
   catchError,
   concat,
@@ -8,6 +8,8 @@ import {
   map,
   Observable,
   of,
+  retry,
+  timer,
   switchMap,
   tap,
   throwError
@@ -19,6 +21,7 @@ import { FileValidationResultDto } from '../../../../../../../api-dto/files/file
 import { FileDownloadDto } from '../../../../../../../api-dto/files/file-download.dto';
 import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import { TestResultsUploadResultDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
+import type { TestResultsUploadProgressDto } from '../../../../../../../api-dto/files/test-results-upload-progress.dto';
 import { TestResultsUploadJobDto } from '../../../../../../../api-dto/files/test-results-upload-job.dto';
 import {
   ChunkedUploadInitResponseDto,
@@ -62,6 +65,13 @@ export interface DeleteFilesResult {
   requestHandled: boolean;
 }
 
+type TestResultsUploadStatus = TestResultsUploadProgressDto & {
+  id: string;
+  status: 'completed' | 'waiting' | 'active' | 'delayed' | 'failed' | 'paused';
+  result?: TestResultsUploadResultDto;
+  error?: unknown;
+};
+
 @Injectable({
   providedIn: 'root'
 })
@@ -71,7 +81,7 @@ export class FileService {
   private validationTaskStateService = inject(ValidationTaskStateService);
 
   get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
   getDirectDownloadLink(): string {
@@ -160,6 +170,11 @@ export class FileService {
     });
   }
 
+  readMetadataFile(workspaceId: number, fileId: number): Observable<FileDownloadDto> {
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/files/${fileId}/metadata`;
+    return this.http.get<FileDownloadDto>(url, { headers: this.authHeader });
+  }
+
   downloadFile(
     workspaceId: number,
     fileId: number
@@ -173,9 +188,9 @@ export class FileService {
   ): Observable<boolean | FileValidationResultDto> {
     return this.http
       .get<FileValidationResultDto>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/files/validation`,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspace_id}/files/validation`,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of(false)));
   }
 
@@ -205,8 +220,8 @@ export class FileService {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/upload?overwriteExisting=${overwriteExisting}${overwriteIdsQuery}`;
     return this.http
       .post<TestFilesUploadResultDto>(url, formData, {
-      headers: this.authHeader
-    })
+        headers: this.authHeader
+      })
       .pipe(
         tap(() => {
           this.validationTaskStateService.invalidateWorkspace(workspaceId);
@@ -272,14 +287,14 @@ export class FileService {
 
     return this.http
       .post<ChunkedUploadInitResponseDto>(
-      initUrl,
-      {
-        fileName: file.name,
-        fileSize: file.size,
-        mimeType: file.type || 'text/csv'
-      },
-      { headers: this.authHeader }
-    )
+        initUrl,
+        {
+          fileName: file.name,
+          fileSize: file.size,
+          mimeType: file.type || 'text/csv'
+        },
+        { headers: this.authHeader }
+      )
       .pipe(
         switchMap(initResp => {
           const { uploadId, chunkSize, totalChunks } = initResp;
@@ -292,15 +307,15 @@ export class FileService {
 
             return defer(() => this.http
               .put<ChunkedUploadChunkResponseDto>(chunkUrl, blob, {
-              headers: {
-                ...this.authHeader,
-                'Content-Type': 'application/octet-stream'
-              }
-            })
+                headers: {
+                  ...this.authHeader,
+                  'Content-Type': 'application/octet-stream'
+                }
+              })
               .pipe(
                 tap(() => {
                   if (onProgress) {
-                    onProgress(Math.round(((i + 1) / totalChunks) * 100));
+                    onProgress(Math.floor(((i + 1) / totalChunks) * 100));
                   }
                 })
               )
@@ -311,7 +326,7 @@ export class FileService {
             last(),
             switchMap(() => {
               const completeUrl = `${this.serverUrl}admin/workspace/${workspaceId}/upload/results/${uploadId}/complete`;
-              return this.http.post<TestResultsUploadJobDto[]>(
+              return defer(() => this.http.post<TestResultsUploadJobDto[]>(
                 completeUrl,
                 {
                   overwriteExisting: options.overwriteExisting,
@@ -320,7 +335,11 @@ export class FileService {
                   ...(options.filters || {})
                 },
                 { headers: this.authHeader }
-              );
+              )).pipe(retry({
+                count: 3,
+                delay: (error: HttpErrorResponse, attempt) => ([0, 409, 502, 503, 504].includes(error.status) ?
+                  timer(1000 * (2 ** (attempt - 1))) : throwError(() => error))
+              }));
             })
           );
         })
@@ -330,32 +349,8 @@ export class FileService {
   getUploadJobStatus(
     workspaceId: number,
     jobId: string
-  ): Observable<{
-      id: string;
-      status:
-      | 'completed'
-      | 'waiting'
-      | 'active'
-      | 'delayed'
-      | 'failed'
-      | 'paused';
-      progress: number;
-      result?: TestResultsUploadResultDto;
-      error?: unknown;
-    }> {
-    return this.http.get<{
-      id: string;
-      status:
-      | 'completed'
-      | 'waiting'
-      | 'active'
-      | 'delayed'
-      | 'failed'
-      | 'paused';
-      progress: number;
-      result?: TestResultsUploadResultDto;
-      error?: unknown;
-    }>(
+  ): Observable<TestResultsUploadStatus> {
+    return this.http.get<TestResultsUploadStatus>(
       `${this.serverUrl}admin/workspace/${workspaceId}/upload/status/${jobId}`,
       {
         headers: this.authHeader
@@ -412,7 +407,7 @@ export class FileService {
     return this.http
       .get<{
       content: string;
-    }>(`${this.serverUrl}admin/workspace/${workspaceId}/unit/${unitId}/content`, { headers: this.authHeader })
+    }>(`${this.serverUrl}admin/workspace/${workspaceId}/unit/${encodeURIComponent(unitId)}/content`, { headers: this.authHeader })
       .pipe(
         map(response => response.content),
         catchError(() => of(null))
@@ -439,19 +434,19 @@ export class FileService {
   ): Observable<FileDownloadDto | null> {
     return this.http
       .get<FileDownloadDto | null>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/files/coding-scheme/${codingSchemeRef}`,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/files/coding-scheme/${codingSchemeRef}`,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of(null)));
   }
 
   createDummyTestTakerFile(workspaceId: number): Observable<boolean> {
     return this.http
       .post<boolean>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/files/create-dummy-testtaker`,
-      {},
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/files/create-dummy-testtaker`,
+        {},
+        { headers: this.authHeader }
+      )
       .pipe(
         tap(success => {
           if (success) {
@@ -483,9 +478,9 @@ export class FileService {
 
     return this.http
       .get<BookletUnit[]>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/booklet/${bookletId}/units`,
-      { headers, params }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/booklet/${bookletId}/units`,
+        { headers, params }
+      )
       .pipe(catchError(() => of([])));
   }
 
@@ -499,9 +494,9 @@ export class FileService {
       this.authHeader;
     return this.http
       .get<BookletInfoDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/booklet/${bookletId}/info`,
-      { headers }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/booklet/${bookletId}/info`,
+        { headers }
+      )
       .pipe(catchError(error => throwError(() => error)));
   }
 
@@ -515,9 +510,9 @@ export class FileService {
       this.authHeader;
     return this.http
       .get<UnitInfoDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/unit/${unitId}/info`,
-      { headers }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/unit/${unitId}/info`,
+        { headers }
+      )
       .pipe(catchError(error => throwError(() => error)));
   }
 
@@ -525,10 +520,10 @@ export class FileService {
     workspaceId: number
   ): Observable<
     { id: number; unitId: string; fileName: string; data: string }[]
-    > {
+  > {
     return this.http
       .get<
-    { id: number; unitId: string; fileName: string; data: string }[]
+      { id: number; unitId: string; fileName: string; data: string }[]
     >(`${this.serverUrl}admin/workspace/${workspaceId}/files/units-with-file-ids`, { headers: this.authHeader })
       .pipe(catchError(() => of([])));
   }
@@ -539,7 +534,7 @@ export class FileService {
   ): Observable<VariableInfo[]> {
     return this.http
       .get<
-    VariableInfo[]
+      VariableInfo[]
     >(`${this.serverUrl}admin/workspace/${workspaceId}/files/variable-info/${schemeFileId}`, { headers: this.authHeader })
       .pipe(catchError(() => of([])));
   }
@@ -549,7 +544,7 @@ export class FileService {
   ): Observable<{ fileId: string; id: number; items: string[] }[]> {
     return this.http
       .get<
-    { fileId: string; id: number; items: string[] }[]
+      { fileId: string; id: number; items: string[] }[]
     >(`${this.serverUrl}admin/workspace/${workspaceId}/files/item-ids`, { headers: this.authHeader })
       .pipe(catchError(() => of([])));
   }

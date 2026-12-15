@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
+import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
 import { ExpectedCombinationDto } from '../../../../../../../api-dto/coding/expected-combination.dto';
 import { CodingValidationService } from './coding-validation.service';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -179,7 +180,7 @@ describe('CodingValidationService', () => {
           useValue: mockCacheService
         },
         {
-          provide: WorkspaceFilesService,
+          provide: WORKSPACE_FILE_METADATA_READER,
           useValue: mockWorkspaceFilesService
         },
         {
@@ -1710,13 +1711,37 @@ describe('CodingValidationService', () => {
       ]);
     });
 
-    it.skip('should fetch from database on cache miss', async () => {
+    function mockIncompleteVariableQueries(
+      rows: { unitName: string; variableId: string; responseCount: string }[],
+      scopedUnitName?: string
+    ) {
+      const counts = createQueryBuilderMock(rows);
+      const aliases = createQueryBuilderMock(scopedUnitName ? [{ unitName: scopedUnitName }] : []);
+      const responseQueries = jest.fn();
+      if (scopedUnitName) responseQueries.mockReturnValueOnce(aliases);
+      responseQueries.mockReturnValueOnce(counts)
+        .mockReturnValueOnce(createQueryBuilderMock([]))
+        .mockReturnValueOnce(createQueryBuilderMock([]));
+      mockResponseRepository.createQueryBuilder = responseQueries;
+      (mockCodingJobUnitRepository.createQueryBuilder as jest.Mock).mockReturnValue(createQueryBuilderMock([]));
+      mockWorkspaceFilesService.getDerivedVariableMap.mockResolvedValue(new Map());
+      mockWorkspaceFilesService.getCoderTrainingRequiredVariableMap.mockResolvedValue(new Map());
+      mockWorkspaceFilesService.getDerivedVariablesBySourceMap.mockResolvedValue(new Map());
+      mockCodingJobService.getAggregationThreshold.mockResolvedValue(null);
+      mockCodingJobService.getSlimResponsesForVariables.mockResolvedValue(
+        rows.flatMap(row => createSlimResponses(row.unitName, row.variableId, Number(row.responseCount))) as never
+      );
+      mockCacheService.get.mockResolvedValue(null);
+      mockCacheService.set.mockResolvedValue(true);
+      return { counts, aliases };
+    }
+
+    it('should fetch from database on cache miss', async () => {
       const rawResults = [
         { unitName: 'unit1', variableId: 'var1', responseCount: '5' }
       ];
 
-      mockCacheService.get.mockResolvedValue(null);
-      mockQueryBuilder.getRawMany.mockResolvedValue(rawResults);
+      const { counts } = mockIncompleteVariableQueries(rawResults);
       mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(
         new Map([['UNIT1', new Set(['var1'])]])
       );
@@ -1728,14 +1753,16 @@ describe('CodingValidationService', () => {
       expect(result[0].unitName).toBe('unit1');
       expect(result[0].variableId).toBe('var1');
       expect(result[0].responseCount).toBe(5);
+      expect(counts.andWhere).toHaveBeenCalledWith('person.workspace_id = :workspace_id', { workspace_id: 1 });
+      expect(mockCacheService.set).toHaveBeenCalled();
     });
 
-    it.skip('should filter variables by unit name when specified', async () => {
+    it('should filter variables by unit name when specified', async () => {
       const rawResults = [
         { unitName: 'specific-unit', variableId: 'var1', responseCount: '5' }
       ];
 
-      mockQueryBuilder.getRawMany.mockResolvedValue(rawResults);
+      const { counts, aliases } = mockIncompleteVariableQueries(rawResults, 'specific-unit');
       mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(
         new Map([['SPECIFIC-UNIT', new Set(['var1'])]])
       );
@@ -1745,21 +1772,24 @@ describe('CodingValidationService', () => {
         'specific-unit'
       );
 
-      expect(mockQueryBuilder.andWhere).toHaveBeenCalledWith(
-        'unit.name = :unitName',
+      expect(aliases.andWhere).toHaveBeenCalledWith(
+        'UPPER(unit.name) = UPPER(:unitName)',
         { unitName: 'specific-unit' }
+      );
+      expect(counts.andWhere).toHaveBeenCalledWith(
+        'unit.name IN (:...scopedUnitNames)',
+        { scopedUnitNames: ['specific-unit'] }
       );
       expect(result[0].unitName).toBe('specific-unit');
     });
 
-    it.skip('should filter out invalid variables not in unit variable map', async () => {
+    it('should filter out invalid variables not in unit variable map', async () => {
       const rawResults = [
         { unitName: 'unit1', variableId: 'valid-var', responseCount: '5' },
         { unitName: 'unit1', variableId: 'invalid-var', responseCount: '3' }
       ];
 
-      mockCacheService.get.mockResolvedValue(null);
-      mockQueryBuilder.getRawMany.mockResolvedValue(rawResults);
+      mockIncompleteVariableQueries(rawResults);
       mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(
         new Map([['UNIT1', new Set(['valid-var'])]])
       );
@@ -1867,7 +1897,13 @@ describe('CodingValidationService', () => {
       });
     });
 
-    it('should not warn when at least one regular code has a manual instruction', async () => {
+    it.each([
+      ['text', '<p>Manuell auswählbar</p>'],
+      ['image only', '<img src="data:image/png;base64,AAAA" alt="Bildinstruktion">'],
+      ['URL-encoded SVG', '<img src="data:image/svg+xml,%3Csvg%2F%3E">'],
+      ['folded PNG', '<img src="data:image/png;base64,AA\nAA">'],
+      ['formula only', '<span class="iqb-math-formula" data-latex="x^2"></span>']
+    ])('does not warn when a regular code has a %s instruction', async (_label, manualInstruction) => {
       mockManualScopeQueries();
       mockWorkspaceFilesService.getUnitVariableDetails.mockResolvedValue([
         {
@@ -1888,7 +1924,7 @@ describe('CodingValidationService', () => {
                 {
                   id: 2,
                   label: 'Manual',
-                  manualInstruction: '<p>Manuell auswählbar</p>'
+                  manualInstruction
                 }
               ]
             }

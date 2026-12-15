@@ -1,9 +1,7 @@
 import {
-  Component, Inject, OnInit, OnDestroy, AfterViewInit,
-  ViewChild,
-  inject,
-  HostListener
+  Component, OnInit, OnDestroy, AfterViewInit, inject, HostListener, signal, viewChild, effect, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   Subject, debounceTime, forkJoin, of, catchError, finalize, takeUntil, map, Observable, switchMap
 } from 'rxjs';
@@ -21,11 +19,14 @@ import { FormsModule } from '@angular/forms';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
-import { CommonModule, NgClass } from '@angular/common';
+import { CommonModule } from '@angular/common';
 
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../../api-dto/coding/manual-missing';
+import { CodingResult, createCodingResultFilter, createCodingResultSorter } from './coding-job-result-table';
+import { injectUiTranslator } from '../../../../shared/utils/ui-translator';
 import { FileService } from '../../../../shared/services/file/file.service';
 import { CodingJobBackendService } from '../../../services/coding-job-backend.service';
 import { MissingsProfileService } from '../../../services/missings-profile.service';
@@ -39,31 +40,6 @@ import {
 } from '../apply-coding-results-dialog.component';
 
 import { UnitsReplay, UnitsReplayUnit } from '../../../../replay/services/units-replay.service';
-
-interface CodingResult {
-  unitName: string;
-  unitAlias: string | null;
-  variableId: string;
-  variableAnchor: string;
-  variablePage?: string;
-  bookletName: string;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  testPerson: string;
-  testPersonSearch: string;
-  code?: string | number | null;
-  codeLabel?: string;
-  score?: number | null;
-  codingIssueOption?: number;
-  codingIssueOptionLabel?: string;
-  givenCode?: string | number;
-  givenScore?: number;
-  notes?: string;
-  isDoubleCoded?: boolean;
-  otherCoders?: string[];
-  unresolvedMissing?: boolean;
-}
 
 interface CodingProgressEntry {
   id?: string | number;
@@ -99,6 +75,7 @@ interface MissingPreviewLookup {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coding-job-result-dialog',
   templateUrl: './coding-job-result-dialog.component.html',
   styleUrls: ['./coding-job-result-dialog.component.scss'],
@@ -116,13 +93,24 @@ interface MissingPreviewLookup {
     MatProgressSpinner,
     MatButtonModule,
     MatIcon,
-    NgClass,
     MatTooltip
   ]
 })
 export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterViewInit {
-  @ViewChild(MatSort) sort!: MatSort;
-  @ViewChild(MatPaginator) paginator?: MatPaginator;
+  private readonly uiTranslate = injectUiTranslator();
+
+  dialogRef = inject<MatDialogRef<CodingJobResultDialogComponent>>(MatDialogRef);
+  data = inject<{
+    codingJob: CodingJob;
+    workspaceId: number;
+    canApplyResults?: boolean;
+    canEdit?: boolean;
+  }>(MAT_DIALOG_DATA);
+
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly sort = viewChild(MatSort);
+  readonly paginator = viewChild(MatPaginator);
 
   private codingJobBackendService = inject(CodingJobBackendService);
   private missingsProfileService = inject(MissingsProfileService);
@@ -132,11 +120,11 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   private router = inject(Router);
   private dialog = inject(MatDialog);
 
-  isLoading = true;
-  isNotesUnavailable = false;
-  isMissingProfileUnavailable = false;
+  readonly isLoading = signal(true);
+  readonly isNotesUnavailable = signal(false);
+  protected readonly isMissingProfileUnavailable = signal(false);
   dataSource = new MatTableDataSource<CodingResult>([]);
-  displayedColumns: string[] = [
+  protected displayedColumns: string[] = [
     'unitName',
     'testPerson',
     'variableId',
@@ -152,23 +140,14 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   private destroy$ = new Subject<void>();
   private hasAppliedResults = false;
   private readonly defaultMissingProfileLabel = 'IQB-Standard';
-  private readonly manualMissingIdsByIssueOptionId = new Map<number, string>([
-    [-3, 'mir'],
-    [-4, 'mci']
-  ]);
 
-  readonly pageSize = 50;
-  readonly pageSizeOptions = [25, 50, 100];
+  protected readonly pageSize = 50;
+  protected readonly pageSizeOptions = [25, 50, 100];
 
-  unitNameFilter = '';
-  variableFilter = '';
-  codingIssueFilter = '';
-  testPersonFilter = '';
-
-  constructor(
-    public dialogRef: MatDialogRef<CodingJobResultDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: { codingJob: CodingJob; workspaceId: number; canApplyResults?: boolean }
-  ) { }
+  protected readonly unitNameFilter = signal('');
+  protected readonly variableFilter = signal('');
+  protected readonly codingIssueFilter = signal('');
+  readonly testPersonFilter = signal('');
 
   ngOnInit(): void {
     this.loadCodingResults();
@@ -194,23 +173,26 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     ).subscribe(() => this.loadCodingResults());
   }
 
-  @HostListener('window:focus', ['$event'])
+  @HostListener('window:focus')
   onWindowFocus(): void {
     this.refreshSubject.next();
   }
 
+  private readonly synchronizeTable = effect(() => {
+    this.dataSource.sort = this.sort() ?? null;
+    this.dataSource.paginator = this.paginator() ?? null;
+  });
+
   ngAfterViewInit(): void {
-    this.dataSource.sort = this.sort;
-    this.dataSource.paginator = this.paginator || null;
     this.dataSource.sortingDataAccessor = this.createSortingDataAccessor();
     this.dataSource.filterPredicate = this.createFilterPredicate();
     this.applyFilters();
   }
 
   loadCodingResults(): void {
-    this.isLoading = true;
-    this.isNotesUnavailable = false;
-    this.isMissingProfileUnavailable = false;
+    this.isLoading.set(true);
+    this.isNotesUnavailable.set(false);
+    this.isMissingProfileUnavailable.set(false);
 
     forkJoin({
       units: this.codingJobBackendService.getCodingJobUnits(this.data.workspaceId, this.data.codingJob.id),
@@ -218,15 +200,15 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
       missingProfile: this.getMissingProfileForJob(),
       notes: this.codingJobBackendService.getCodingNotes(this.data.workspaceId, this.data.codingJob.id).pipe(
         catchError(() => {
-          this.isNotesUnavailable = true;
-          this.snackBar.open('Notizen konnten nicht geladen werden. Ergebnisse werden trotzdem angezeigt.', 'Schließen', { duration: 4000 });
+          this.isNotesUnavailable.set(true);
+          this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.notes-load-failed'), this.uiTranslate('deferred-view.close'), { duration: 4000 });
           return of({});
         })
       )
     }).pipe(
       takeUntil(this.destroy$),
       finalize(() => {
-        this.isLoading = false;
+        this.isLoading.set(false);
       })
     ).subscribe({
       next: ({
@@ -239,13 +221,13 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
           notes as Record<string, string>,
           missingPreviewLookup
         ));
-        this.isMissingProfileUnavailable = this.getUnresolvedMissingCount() > 0;
+        this.isMissingProfileUnavailable.set(this.getUnresolvedMissingCount() > 0);
         this.applyFilters();
-        this.paginator?.firstPage();
+        this.paginator()?.firstPage();
       },
       error: () => {
         this.dataSource.data = [];
-        this.snackBar.open('Fehler beim Laden der Kodierergebnisse', 'Schließen', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.load-failed'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       }
     });
   }
@@ -340,7 +322,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
       }
     });
 
-    this.manualMissingIdsByIssueOptionId.forEach((missingId, issueOptionId) => {
+    manualMissingIdsByIssueOptionId.forEach((missingId, issueOptionId) => {
       const missing = missings.find(entry => entry.id === missingId);
       const resolved = this.toResolvedMissingPreview(missing);
       if (resolved) {
@@ -424,130 +406,71 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     ].filter(value => !!value).join(' / ');
   }
 
-  private createFilterPredicate(): (data: CodingResult, filter: string) => boolean {
-    return (data: CodingResult, filter: string): boolean => {
-      let filters: {
-        unitName?: string;
-        variable?: string;
-        codingIssue?: string;
-        testPerson?: string;
-      };
+  private createFilterPredicate(): (data: CodingResult, filter: string) => boolean { return createCodingResultFilter(); }
 
-      try {
-        filters = JSON.parse(filter);
-      } catch {
-        return true;
-      }
-
-      // Check unit name filter (includes unitName and unitAlias)
-      const unitFilter = filters.unitName?.toLowerCase() || '';
-      if (unitFilter && !data.unitName.toLowerCase().includes(unitFilter) &&
-        !(data.unitAlias && data.unitAlias.toLowerCase().includes(unitFilter))) {
-        return false;
-      }
-
-      // Check variable filter
-      const variableFilter = filters.variable?.toLowerCase() || '';
-      if (variableFilter &&
-        !data.variableId.toLowerCase().includes(variableFilter) &&
-        !data.variableAnchor.toLowerCase().includes(variableFilter)) {
-        return false;
-      }
-
-      // Check coding issue filter
-      const codingIssueFilter = filters.codingIssue?.toLowerCase() || '';
-      if (codingIssueFilter && !(data.codingIssueOptionLabel && data.codingIssueOptionLabel.toLowerCase().includes(codingIssueFilter))) {
-        return false;
-      }
-
-      // Check test person filter
-      const testPersonFilter = filters.testPerson?.toLowerCase() || '';
-      return !(testPersonFilter && !data.testPersonSearch.toLowerCase().includes(testPersonFilter));
-    };
-  }
-
-  private createSortingDataAccessor(): (data: CodingResult, sortHeaderId: string) => string | number {
-    return (result: CodingResult, sortHeaderId: string): string | number => {
-      switch (sortHeaderId) {
-        case 'testPerson':
-          return result.testPerson;
-        case 'code':
-          return result.code ?? Number.NEGATIVE_INFINITY;
-        case 'score':
-          return result.score ?? result.givenScore ?? Number.NEGATIVE_INFINITY;
-        case 'codingIssueOption':
-          return result.codingIssueOptionLabel || '';
-        case 'doubleCoding':
-          return result.otherCoders?.length || 0;
-        case 'notes':
-          return result.notes || '';
-        default:
-          return (result as unknown as Record<string, string | number | null | undefined>)[sortHeaderId] ?? '';
-      }
-    };
-  }
+  private createSortingDataAccessor(): (data: CodingResult, sortHeaderId: string) => string | number { return createCodingResultSorter(); }
 
   applyFilters(): void {
     const filterObj = {
-      unitName: this.unitNameFilter,
-      variable: this.variableFilter,
-      codingIssue: this.codingIssueFilter,
-      testPerson: this.testPersonFilter
+      unitName: this.unitNameFilter(),
+      variable: this.variableFilter(),
+      codingIssue: this.codingIssueFilter(),
+      testPerson: this.testPersonFilter()
     };
     this.dataSource.filter = JSON.stringify(filterObj);
-    this.paginator?.firstPage();
+    this.paginator()?.firstPage();
   }
 
-  onUnitNameFilterChange(): void {
+  protected onUnitNameFilterChange(): void {
     this.applyFilters();
   }
 
-  onVariableFilterChange(): void {
+  protected onVariableFilterChange(): void {
     this.applyFilters();
   }
 
-  onCodingIssueFilterChange(): void {
+  protected onCodingIssueFilterChange(): void {
     this.applyFilters();
   }
 
-  onTestPersonFilterChange(): void {
+  protected onTestPersonFilterChange(): void {
     this.applyFilters();
   }
 
-  clearUnitNameFilter(): void {
-    this.unitNameFilter = '';
+  protected clearUnitNameFilter(): void {
+    this.unitNameFilter.set('');
     this.applyFilters();
   }
 
-  clearVariableFilter(): void {
-    this.variableFilter = '';
+  protected clearVariableFilter(): void {
+    this.variableFilter.set('');
     this.applyFilters();
   }
 
-  clearCodingIssueFilter(): void {
-    this.codingIssueFilter = '';
+  protected clearCodingIssueFilter(): void {
+    this.codingIssueFilter.set('');
     this.applyFilters();
   }
 
-  clearTestPersonFilter(): void {
-    this.testPersonFilter = '';
+  protected clearTestPersonFilter(): void {
+    this.testPersonFilter.set('');
     this.applyFilters();
   }
 
-  clearAllFilters(): void {
-    this.unitNameFilter = '';
-    this.variableFilter = '';
-    this.codingIssueFilter = '';
-    this.testPersonFilter = '';
+  protected clearAllFilters(): void {
+    this.unitNameFilter.set('');
+    this.variableFilter.set('');
+    this.codingIssueFilter.set('');
+    this.testPersonFilter.set('');
     this.applyFilters();
   }
 
-  hasActiveFilters(): boolean {
+  protected hasActiveFilters(): boolean {
     return [
-      this.unitNameFilter,
-      this.variableFilter,
-      this.codingIssueFilter,
-      this.testPersonFilter
+      this.unitNameFilter(),
+      this.variableFilter(),
+      this.codingIssueFilter(),
+      this.testPersonFilter()
     ].some(value => value.trim().length > 0);
   }
 
@@ -555,7 +478,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     return this.dataSource.filteredData.length;
   }
 
-  getTotalResultCount(): number {
+  protected getTotalResultCount(): number {
     return this.dataSource.data.length;
   }
 
@@ -563,7 +486,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     return this.dataSource.data.filter(result => this.hasCode(result)).length;
   }
 
-  getReviewIssueCount(): number {
+  protected getReviewIssueCount(): number {
     return this.dataSource.data.filter(result => this.isCodingIssueOption(result)).length;
   }
 
@@ -572,7 +495,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   }
 
   canApplyCodingResults(): boolean {
-    return !this.isLoading &&
+    return !this.isLoading() &&
       this.data.codingJob.status !== 'results_applied' &&
       this.isCodingJobFreshnessApplyable() &&
       !this.data.codingJob.training?.id &&
@@ -583,24 +506,24 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
 
   getApplyButtonTooltip(): string {
     if (this.data.codingJob.status === 'results_applied') {
-      return 'Kodierergebnisse wurden bereits angewendet';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.already-applied');
     }
     if (!this.isCodingJobFreshnessApplyable()) {
-      return 'Die Antwortdaten haben sich geändert. Aktualisieren Sie zuerst den Kodierungsauftrag.';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.source-changed');
     }
     if (this.data.codingJob.training?.id || this.data.codingJob.training_id) {
-      return 'Trainingsergebnisse können nicht auf Antwortdaten angewendet werden';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.training-results-not-applicable');
     }
     if (this.getUnresolvedMissingCount() > 0) {
-      return `${this.getUnresolvedMissingCount()} Missing-Kodierung(en) können nicht aus dem Missing-Profil aufgelöst werden`;
+      return this.uiTranslate('ui-text.coding-job-result-dialog.unresolved-missings', { value1: this.getUnresolvedMissingCount() });
     }
     if (this.getCodedResultCount() === 0) {
-      return 'Keine kodierten Ergebnisse zum Anwenden vorhanden';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.no-coded-results');
     }
     if (this.getReviewIssueCount() > 0) {
-      return `${this.getReviewIssueCount()} Ergebnis(se) benötigen vorher eine manuelle Prüfung und werden übersprungen`;
+      return this.uiTranslate('ui-text.coding-job-result-dialog.review-results-skipped', { value1: this.getReviewIssueCount() });
     }
-    return 'Geprüfte Kodierergebnisse auf Datenbank anwenden';
+    return this.uiTranslate('ui-text.coding-job-result-dialog.apply-reviewed-results');
   }
 
   private isCodingJobFreshnessApplyable(): boolean {
@@ -608,13 +531,13 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     return freshnessStatus !== 'stale_source';
   }
 
-  getOtherCodersTooltip(result: CodingResult): string {
+  protected getOtherCodersTooltip(result: CodingResult): string {
     const otherCoders = result.otherCoders || [];
     if (otherCoders.length === 0) {
-      return 'Doppelkodierung erkannt';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.double-coding-detected');
     }
 
-    const label = otherCoders.length === 1 ? 'Anderer Kodierer: ' : 'Andere Kodierer: ';
+    const label = otherCoders.length === 1 ? this.uiTranslate('coding-results.tooltip-other-coder') : this.uiTranslate('ui-text.coding-job-result-dialog.other-coders');
     return `${label}${otherCoders.join(', ')}`;
   }
 
@@ -629,33 +552,35 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
       }
     });
 
-    dialogRef.afterClosed().subscribe((dialogResult?: ApplyCodingResultsDialogResult | false) => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((dialogResult?: ApplyCodingResultsDialogResult | false) => {
       if (!dialogResult) {
         return;
       }
 
-      this.isLoading = true;
+      this.isLoading.set(true);
+
       this.codingJobBackendService.applyCodingResults(this.data.workspaceId, this.data.codingJob.id, {
         overwriteExisting: dialogResult.overwriteExisting
-      }).subscribe({
+      }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: result => {
-          this.isLoading = false;
+          this.isLoading.set(false);
+
           let message = this.translateService.instant(result.messageKey, result.messageParams || {});
           if (result.success) {
             this.hasAppliedResults = true;
             if (result.updatedResponsesCount > 0) {
-              message += `\n\nAktualisiert: ${result.updatedResponsesCount} Antworten`;
+              message += this.uiTranslate('ui-text.coding-job-result-dialog.updated-count', { updatedResponsesCount: result.updatedResponsesCount });
             }
             if (result.skippedAlreadyCodedCount > 0) {
-              message += `\nBereits vorhandene Kodierungen nicht überschrieben: ${result.skippedAlreadyCodedCount} Antworten`;
+              message += this.uiTranslate('ui-text.coding-job-result-dialog.preserved-count', { skippedAlreadyCodedCount: result.skippedAlreadyCodedCount });
             }
             if (result.overwrittenExistingCount > 0) {
-              message += `\nVorhandene Kodierungen überschrieben: ${result.overwrittenExistingCount} Antworten`;
+              message += this.uiTranslate('ui-text.coding-job-result-dialog.overwritten-count', { overwrittenExistingCount: result.overwrittenExistingCount });
             }
             if (result.skippedReviewCount > 0) {
-              message += `\nÜbersprungen (manuelle Prüfung benötigt): ${result.skippedReviewCount} Antworten`;
+              message += this.uiTranslate('ui-text.coding-job-result-dialog.review-skipped-count', { skippedReviewCount: result.skippedReviewCount });
             }
-            this.snackBar.open(`Ergebnisse erfolgreich angewendet!\n${message}`, 'Schließen', {
+            this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.apply-success', { message: message }), this.uiTranslate('deferred-view.close'), {
               duration: 5000,
               panelClass: ['success-snackbar']
             });
@@ -665,35 +590,36 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
               this.dialogRef.close({ resultsApplied: true });
             }
           } else {
-            this.snackBar.open(`Fehler beim Anwenden der Ergebnisse: ${message}`, 'Schließen', {
+            this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.apply-failed', { message: message }), this.uiTranslate('deferred-view.close'), {
               duration: 5000,
               panelClass: ['error-snackbar']
             });
           }
         },
         error: error => {
-          this.isLoading = false;
-          this.snackBar.open(`Fehler beim Anwenden der Kodierergebnisse: ${error.message || error}`, 'Schließen', { duration: 5000 });
+          this.isLoading.set(false);
+
+          this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.results-apply-failed', { value1: error.message || error }), this.uiTranslate('deferred-view.close'), { duration: 5000 });
         }
       });
     });
   }
 
-  getAggregationSettingsText(): string {
+  protected getAggregationSettingsText(): string {
     const job = this.data.codingJob;
 
     if (!job.aggregationSettingsVersion) {
-      return 'Aggregation: ältere Jobs nutzen aktuelle Workspace-Einstellungen';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.legacy-aggregation-hint');
     }
 
     if (!job.aggregationEnabled || job.aggregationThreshold === null || job.aggregationThreshold === undefined) {
-      return 'Aggregation beim Erstellen: aus';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.aggregation-disabled');
     }
 
     const flags = job.responseMatchingFlags || [];
     const matchingText = flags.length > 0 ?
       flags.map(flag => this.getResponseMatchingFlagLabel(flag)).join(', ') :
-      'exakte Übereinstimmung';
+      this.uiTranslate('ui-text.coding-job-result-dialog.exact-match');
 
     return `Aggregation beim Erstellen: Schwellenwert ${job.aggregationThreshold}, ${matchingText}`;
   }
@@ -701,11 +627,11 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   private getResponseMatchingFlagLabel(flag: string): string {
     switch (flag) {
       case 'IGNORE_CASE':
-        return 'Groß-/Kleinschreibung ignoriert';
+        return this.uiTranslate('ui-text.coding-job-result-dialog.ignore-case');
       case 'IGNORE_WHITESPACE':
-        return 'Leerzeichen ignoriert';
+        return this.uiTranslate('ui-text.coding-job-result-dialog.ignore-whitespace');
       case 'NO_AGGREGATION':
-        return 'nicht aggregiert';
+        return this.uiTranslate('ui-text.coding-job-result-dialog.not-aggregated');
       default:
         return flag;
     }
@@ -713,7 +639,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
 
   getCodeDisplay(result: CodingResult): string {
     if (result.unresolvedMissing) {
-      return 'Missing nicht auflösbar';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.unresolved-missing');
     }
     if (result.code !== undefined && result.code !== null) {
       if (this.isCodingIssueOption(result)) {
@@ -724,7 +650,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
       }
       return result.code.toString();
     }
-    return 'Nicht kodiert';
+    return this.uiTranslate('ui-text.coding-job-result-dialog.uncoded');
   }
 
   getScoreDisplay(result: CodingResult): string {
@@ -746,7 +672,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     if (this.hasCode(result)) {
       return '';
     }
-    return 'Nicht kodiert';
+    return this.uiTranslate('ui-text.coding-job-result-dialog.uncoded');
   }
 
   hasCode(result: CodingResult): boolean {
@@ -830,7 +756,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
   }
 
   private isManualMissingIssueOption(code: number | null): boolean {
-    return code !== null && this.manualMissingIdsByIssueOptionId.has(code);
+    return code !== null && manualMissingIdsByIssueOptionId.has(code);
   }
 
   private getReviewIssueOption(progress?: CodingProgressEntry): number | null {
@@ -847,12 +773,12 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     return null;
   }
 
-  isCodingIssueOption(result: CodingResult): boolean {
+  protected isCodingIssueOption(result: CodingResult): boolean {
     return result.codingIssueOption === -1 || result.codingIssueOption === -2;
   }
 
   isCodingIssueReviewEnabled(): boolean {
-    return this.data.codingJob.status === 'review';
+    return this.data.canEdit === true && this.data.codingJob.status === 'review';
   }
 
   canReviewCodingResult(result: CodingResult): boolean {
@@ -865,18 +791,18 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
 
   getReviewCodingResultTooltip(result: CodingResult): string {
     if (!this.isCodingIssueReviewEnabled() && this.isCodingIssueOption(result)) {
-      return 'Kodierungshinweise können erst im Status "Zur Überprüfung" geprüft werden';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.review-status-required');
     }
 
-    return 'Kodierungs-Hinweis überprüfen';
+    return this.uiTranslate('ui-text.coding-job-result-dialog.review-issue');
   }
 
-  getEditCodingSchemeTooltip(result: CodingResult): string {
+  protected getEditCodingSchemeTooltip(result: CodingResult): string {
     if (!this.isCodingIssueReviewEnabled() && this.isNewCodeNeeded(result)) {
-      return 'Kodierungsschema kann erst im Status "Zur Überprüfung" bearbeitet werden';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.schema-edit-status-required');
     }
 
-    return 'Kodierungsschema bearbeiten';
+    return this.uiTranslate('ui-text.coding-job-result-dialog.edit-schema');
   }
 
   isNewCodeNeeded(result: CodingResult): boolean {
@@ -898,7 +824,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     return 'Unknown';
   }
 
-  getCellClasses(result: CodingResult): string {
+  protected getCellClasses(result: CodingResult): string {
     if (this.isCodingIssueOption(result)) {
       if (result.givenCode !== undefined && result.givenCode !== null) {
         return 'uncertain-with-code';
@@ -910,14 +836,14 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
 
   reviewCodingResult(result: CodingResult): void {
     if (!result || !this.isCodingIssueOption(result)) {
-      this.snackBar.open('Nur Kodierungs-Hinweis-Fälle können überprüft werden', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.issue-case-required'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       return;
     }
 
     if (!this.isCodingIssueReviewEnabled()) {
       this.snackBar.open(
-        'Kodierungshinweise können erst im Status "Zur Überprüfung" geprüft werden',
-        'Schließen',
+        this.uiTranslate('ui-text.coding-job-result-dialog.review-status-required'),
+        this.uiTranslate('deferred-view.close'),
         { duration: 3000 }
       );
       return;
@@ -938,7 +864,7 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
 
     const unitsData: UnitsReplay = {
       id: this.data.codingJob.id, // Use original coding job ID
-      name: `${this.data.codingJob.name} - Kodierungshinweis: ${result.variableId}`,
+      name: this.uiTranslate('ui-text.coding-job-result-dialog.issue-description', { name: this.data.codingJob.name, variableId: result.variableId }),
       units: [reviewUnit],
       currentUnitIndex: 0
     };
@@ -962,16 +888,16 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
     window.open(`${window.location.origin}/#${url}`, '_blank');
   }
 
-  editCodingScheme(result: CodingResult): void {
+  protected editCodingScheme(result: CodingResult): void {
     if (!result || !this.isNewCodeNeeded(result)) {
-      this.snackBar.open('Nur "Neuer Code erforderlich" Fälle können bearbeitet werden', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.new-code-case-required'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       return;
     }
 
     if (!this.isCodingIssueReviewEnabled()) {
       this.snackBar.open(
-        'Kodierungsschema kann erst im Status "Zur Überprüfung" bearbeitet werden',
-        'Schließen',
+        this.uiTranslate('ui-text.coding-job-result-dialog.schema-edit-status-required'),
+        this.uiTranslate('deferred-view.close'),
         { duration: 3000 }
       );
       return;
@@ -979,14 +905,14 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
 
     const codingSchemeRef = result.unitAlias;
     if (!codingSchemeRef) {
-      this.snackBar.open('Kein Kodierungsschema-Referenz gefunden für diese Einheit', 'Schließen', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.schema-reference-missing'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       return;
     }
 
-    this.fileService.getCodingSchemeFile(this.data.workspaceId, codingSchemeRef).subscribe({
+    this.fileService.getCodingSchemeFile(this.data.workspaceId, codingSchemeRef).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: schemeFile => {
         if (!schemeFile) {
-          this.snackBar.open('Kodierungsschema-Datei nicht gefunden', 'Schließen', { duration: 3000 });
+          this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.schema-file-missing'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
           return;
         }
 
@@ -1004,15 +930,15 @@ export class CodingJobResultDialogComponent implements OnInit, OnDestroy, AfterV
           }
         });
 
-        dialogRef.afterClosed().subscribe(dialogResult => {
+        dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(dialogResult => {
           if (dialogResult === true) {
-            this.snackBar.open('Kodierungsschema erfolgreich aktualisiert', 'Schließen', { duration: 3000 });
+            this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.schema-update-success'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
             this.loadCodingResults();
           }
         });
       },
       error: () => {
-        this.snackBar.open('Fehler beim Laden des Kodierungsschemas', 'Schließen', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.coding-job-result-dialog.schema-load-failed'), this.uiTranslate('deferred-view.close'), { duration: 3000 });
       }
     });
   }

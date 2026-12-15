@@ -1,11 +1,17 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { prepareAuthEnvironment } from './auth-environment.mjs';
+import { startLoopbackForwarders } from './loopback-forwarders.mjs';
+import { waitForHttp } from './http-readiness.mjs';
+import { prebuiltStack } from './prebuilt-stack.mjs';
+import { clearCypressReports } from '../../qa/cypress-reporting.cjs';
 import {
   cleanupReplayWorkspaceFromState,
+  waitForBackendAuthentication,
   redactReplayArtifactLog
 } from './harness.mjs';
 
@@ -18,21 +24,39 @@ const projectName = `coding-box-replay-${runId}`
 const runDir = path.join(repoDir, 'tmp', 'replay-e2e', runId);
 const artifactDir = path.join(repoDir, 'tmp', 'replay-e2e-artifacts', runId);
 const composeFile = path.join(scriptDir, 'docker-compose.replay.yml');
-const [apiPort, frontendPort] = await Promise.all([
-  reservePort(),
-  reservePort()
-]);
+const workflowMode = process.argv.includes('--workflows');
+const authMode = process.argv.includes('--auth') || workflowMode;
+// A failed stack startup must not leave a previous successful run as evidence.
+clearCypressReports(repoDir, workflowMode ? 'workflows-live' : authMode ? 'auth-live' : 'replay-live');
+const production = process.argv.includes('--production');
+const prebuilt = await prebuiltStack(repoDir, process.env.REPLAY_E2E_PREBUILT, production);
+const dockerConnectHost = process.env.REPLAY_E2E_CONNECT_HOST || '127.0.0.1';
+const connectHost = '127.0.0.1';
+const publishHost = process.env.REPLAY_E2E_PUBLISH_HOST || '127.0.0.1';
+const [apiPort, frontendPort, keycloakPort, ...authDockerPorts] = await Promise.all(
+  Array.from({ length: 6 }, () => reservePort())
+);
+const [dockerApiPort, dockerFrontendPort, dockerKeycloakPort] = authDockerPorts;
 const jwtSecret = randomBytes(48).toString('hex');
 const compose = await findComposeCommand();
 
 await mkdir(runDir, { recursive: true });
 await mkdir(artifactDir, { recursive: true });
 
+const composeFiles = ['--file', composeFile, '--file', path.join(scriptDir, 'docker-compose.auth.yml')];
+if (prebuilt) composeFiles.push('--file', prebuilt.overrideFile);
+const authEnvironment = await prepareAuthEnvironment(runDir, keycloakPort, frontendPort, connectHost);
 const replayEnvironment = {
   ...process.env,
-  REPLAY_E2E_API_PORT: String(apiPort),
-  REPLAY_E2E_API_URL: `http://127.0.0.1:${apiPort}`,
-  REPLAY_E2E_BASE_URL: `http://127.0.0.1:${frontendPort}`,
+  ...authEnvironment,
+  ...prebuilt?.environment,
+  REPLAY_E2E_AUTH: String(authMode),
+  REPLAY_E2E_CONNECT_HOST: connectHost,
+  REPLAY_E2E_FRONTEND_CONFIGURATION: production ? 'production' : 'development',
+  REPLAY_E2E_API_PORT: String(dockerApiPort),
+  REPLAY_E2E_API_URL: `http://${connectHost}:${apiPort}`,
+  REPLAY_E2E_BASE_URL: `http://${connectHost}:${frontendPort}`,
+  REPLAY_E2E_PUBLISH_HOST: publishHost,
   REPLAY_E2E_CACHE_DIR: path.join(repoDir, 'cache', 'replay-player'),
   REPLAY_E2E_COMPOSE_PROJECT: projectName,
   REPLAY_E2E_FIXTURE_DIR: path.join(
@@ -42,7 +66,8 @@ const replayEnvironment = {
     'replay-datasets',
     'two-person-multipage'
   ),
-  REPLAY_E2E_FRONTEND_PORT: String(frontendPort),
+  REPLAY_E2E_FRONTEND_PORT: String(dockerFrontendPort),
+  REPLAY_E2E_KEYCLOAK_PORT: String(dockerKeycloakPort),
   REPLAY_E2E_JWT_SECRET: jwtSecret,
   REPLAY_E2E_REDIS_PREFIX: `replay-e2e:${runId}`,
   REPLAY_E2E_REPO_DIR: repoDir,
@@ -51,36 +76,59 @@ const replayEnvironment = {
 };
 
 let exitCode = 1;
+let forwarders;
 try {
+  forwarders = await startLoopbackForwarders(dockerConnectHost,
+    [
+      { localPort: apiPort, remotePort: dockerApiPort },
+      { localPort: frontendPort, remotePort: dockerFrontendPort },
+      { localPort: keycloakPort, remotePort: dockerKeycloakPort }
+    ]);
+  process.stdout.write(prebuilt ?
+    '[replay-e2e] Starting the disposable stack with this pipeline’s build artifacts.\n' :
+    '[replay-e2e] Building and starting the disposable stack.\n');
   await run(
     compose.command,
     [
       ...compose.prefix,
       '--project-name',
       projectName,
-      '--file',
-      composeFile,
+      ...composeFiles,
       'up',
       '--detach',
-      '--build',
+      prebuilt ? '--no-build' : '--build',
       ...compose.waitArguments
     ],
     replayEnvironment
   );
 
-  await waitForHttp(
-    `${replayEnvironment.REPLAY_E2E_API_URL}/api/health`,
-    180_000
-  );
-  await waitForHttp(replayEnvironment.REPLAY_E2E_BASE_URL, 180_000);
+  process.stdout.write('[replay-e2e] Compose startup completed.\n');
+  for (const [service, url] of [
+    ['Keycloak', `${authEnvironment.REPLAY_E2E_OIDC_ISSUER}/.well-known/openid-configuration`],
+    ['backend', `${replayEnvironment.REPLAY_E2E_API_URL}/api/health`],
+    ['frontend', replayEnvironment.REPLAY_E2E_BASE_URL]
+  ]) {
+    process.stdout.write(`[replay-e2e] Waiting for ${service} (180s deadline, 5s per request).\n`);
+    await waitForHttp(url, 180_000);
+    process.stdout.write(`[replay-e2e] ${service} is ready.\n`);
+  }
 
+  process.stdout.write('[replay-e2e] Waiting for backend JWT authentication.\n');
+  await waitForBackendAuthentication({
+    issuer: replayEnvironment.REPLAY_E2E_OIDC_ISSUER,
+    authPassword: replayEnvironment.REPLAY_E2E_AUTH_PASSWORD,
+    apiUrl: replayEnvironment.REPLAY_E2E_API_URL
+  });
+  process.stdout.write('[replay-e2e] Backend JWT authentication is ready.\n');
+
+  process.stdout.write('[replay-e2e] Starting Cypress.\n');
   await run(
     'npx',
     [
       'cypress',
       'run',
       '--config-file',
-      'cypress.replay.config.ts',
+      workflowMode ? 'cypress.workflows.config.ts' : (authMode ? 'cypress.auth.config.ts' : 'cypress.replay.config.ts'),
       '--browser',
       'electron'
     ],
@@ -92,7 +140,7 @@ try {
   await captureLogs(
     compose,
     projectName,
-    composeFile,
+    composeFiles,
     replayEnvironment,
     artifactDir
   );
@@ -110,12 +158,10 @@ try {
       ...compose.prefix,
       '--project-name',
       projectName,
-      '--file',
-      composeFile,
+      ...composeFiles,
       'down',
       '--volumes',
-      '--rmi',
-      'local',
+      ...(prebuilt ? [] : ['--rmi', 'local']),
       '--remove-orphans',
       '--timeout',
       '10'
@@ -126,6 +172,15 @@ try {
     process.stderr.write(`Replay stack cleanup failed: ${error.message}\n`);
     exitCode = 1;
   });
+
+  await forwarders?.close().catch(error => {
+    process.stderr.write(`Auth loopback forwarding cleanup failed: ${error.message}\n`);
+    exitCode = 1;
+  });
+
+  if (authMode) {
+    await rm(path.join(runDir, 'coding-e2e-realm.json'), { force: true });
+  }
 
   const leftovers = await inspectComposeLeftovers(projectName);
   if (leftovers) {
@@ -178,30 +233,10 @@ async function canRun(command, args) {
   }
 }
 
-async function waitForHttp(url, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  let lastStatus = 'unreachable';
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(url);
-      lastStatus = `HTTP ${response.status}`;
-      if (response.ok) {
-        return;
-      }
-    } catch {
-      lastStatus = 'unreachable';
-    }
-    await new Promise((resolve) => {
-      setTimeout(resolve, 500);
-    });
-  }
-  throw new Error(`Timed out waiting for ${url} (${lastStatus}).`);
-}
-
 async function captureLogs(
   composeCommand,
   project,
-  file,
+  files,
   environment,
   outputDir
 ) {
@@ -212,8 +247,7 @@ async function captureLogs(
         ...composeCommand.prefix,
         '--project-name',
         project,
-        '--file',
-        file,
+        ...files,
         'logs',
         '--no-color'
       ],

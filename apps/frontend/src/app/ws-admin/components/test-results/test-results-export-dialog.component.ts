@@ -1,5 +1,9 @@
-import { Component, Inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { DatePipe } from '@angular/common';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  Component, ChangeDetectionStrategy, computed, inject, Signal
+} from '@angular/core';
+
 import {
   MAT_DIALOG_DATA,
   MatDialogModule,
@@ -10,6 +14,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatListModule } from '@angular/material/list';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import type { TestResultExportJob } from '../../../shared/services/test-result/test-result-backend.service';
 
 export type TestResultsExportDialogResult =
   | { type: 'results' }
@@ -17,19 +22,24 @@ export type TestResultsExportDialogResult =
   | { type: 'download'; jobId?: string | null }
   | { type: 'cancel'; jobId?: string | null };
 
-export type TestResultsExportDialogData = {
+type TestResultsExportDialogState = {
   isExporting?: boolean;
   exportTypeInProgress?: 'test-results' | 'test-logs' | null;
   exportJobStatus?: string | null;
   exportJobProgress?: number;
   exportJobId?: string | null;
+  completedJobs?: TestResultExportJob[];
+};
+
+export type TestResultsExportDialogData = TestResultsExportDialogState & {
+  state?: Signal<TestResultsExportDialogState>;
 };
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-export-dialog',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule, DatePipe,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -38,68 +48,81 @@ export type TestResultsExportDialogData = {
     MatProgressBarModule
   ],
   template: `
-    <h2 mat-dialog-title>Testergebnisse exportieren</h2>
+    @let exportState = state();
+    <h2 mat-dialog-title>{{ 'ui-text.test-results-export-dialog.title' | translate }}</h2>
     <mat-dialog-content>
-      <mat-list *ngIf="!data.isExporting">
-        <mat-list-item (click)="selectExportType('results')">
-          <mat-icon matListItemIcon>download</mat-icon>
-          <div matListItemTitle>Testergebnisse ohne Kodierung exportieren</div>
-          <div matListItemLine>Rohdaten aus der Testausführung exportieren</div>
-        </mat-list-item>
-        <mat-divider></mat-divider>
-        <mat-list-item (click)="selectExportType('logs')">
-          <mat-icon matListItemIcon>download</mat-icon>
-          <div matListItemTitle>Logs exportieren</div>
-          <div matListItemLine>Test-Logs exportieren</div>
-        </mat-list-item>
-      </mat-list>
+      @if (!exportState.isExporting) {
+        <mat-list>
+          <mat-list-item (click)="selectExportType('results')">
+            <mat-icon matListItemIcon>download</mat-icon>
+            <div matListItemTitle>{{ 'ui-text.test-results-export-dialog.uncoded-results' | translate }}</div>
+            <div matListItemLine>{{ 'ui-text.test-results-export-dialog.uncoded-results-hint' | translate }}</div>
+          </mat-list-item>
+          <mat-divider></mat-divider>
+          <mat-list-item (click)="selectExportType('logs')">
+            <mat-icon matListItemIcon>download</mat-icon>
+            <div matListItemTitle>{{ 'ui-text.test-results-export-dialog.export-logs' | translate }}</div>
+            <div matListItemLine>{{ 'ui-text.test-results-export-dialog.logs-hint' | translate }}</div>
+          </mat-list-item>
+        </mat-list>
+      }
 
       <mat-divider class="export-divider"></mat-divider>
 
       <!-- Export Progress Section -->
-      <div *ngIf="data.isExporting" class="export-progress-section">
-        <div class="export-progress-header">
-          <span class="export-status">
-            {{
-              data.exportTypeInProgress === 'test-logs' ? 'Logs' : 'Ergebnisse'
-            }}:
-            {{ data.exportJobStatus || '...' }}
-          </span>
-          <span class="export-percentage">{{ data.exportJobProgress }}%</span>
+      @if (exportState.isExporting) {
+        <div class="export-progress-section">
+          <div class="export-progress-header">
+            <span class="export-status">
+              {{
+              exportState.exportTypeInProgress === 'test-logs' ? ('ui-text.test-center-options-step.logs' | translate) : ('ui-text.apply-coding-results-dialog.results' | translate)
+              }}:
+              {{ (exportState.exportJobStatus === 'active' ? 'process-overview.status.active' : 'process-overview.status.waiting') | translate }}
+            </span>
+            <span class="export-percentage">{{ exportState.exportJobProgress }}%</span>
+          </div>
+          <mat-progress-bar
+            [mode]="exportState.exportJobStatus === 'active' ? 'determinate' : 'indeterminate'"
+            [value]="exportState.exportJobProgress"
+          ></mat-progress-bar>
         </div>
-        <mat-progress-bar
-          mode="determinate"
-          [value]="data.exportJobProgress"
-        ></mat-progress-bar>
-      </div>
+      }
 
-      <!-- Download Ready Section -->
-      <div
-        *ngIf="
-          data.exportJobStatus === 'completed' &&
-          !data.isExporting &&
-          data.exportJobId
-        "
-        class="download-ready-section"
-      >
-        <mat-divider></mat-divider>
-        <mat-list-item (click)="downloadExport()">
-          <mat-icon matListItemIcon>file_download</mat-icon>
-          <div matListItemTitle>Download bereit</div>
-          <div matListItemLine>Exportierte Datei herunterladen</div>
-        </mat-list-item>
-      </div>
+      @for (job of exportState.completedJobs ?? []; track job.jobId) {
+        <button mat-button type="button" (click)="downloadExport(job.jobId)">
+          <mat-icon>file_download</mat-icon>
+          {{ (job.exportType === 'test-logs' ? 'ui-text.test-center-options-step.logs' : 'ui-text.apply-coding-results-dialog.results') | translate }}
+          {{ job.createdAt | date:'short' }}
+        </button>
+      }
+      @if (
+        exportState.completedJobs === undefined &&
+        exportState.exportJobStatus === 'completed' &&
+        !exportState.isExporting &&
+        exportState.exportJobId
+        ) {
+        <div
+          class="download-ready-section"
+          >
+          <mat-divider></mat-divider>
+          <mat-list-item (click)="downloadExport()">
+            <mat-icon matListItemIcon>file_download</mat-icon>
+            <div matListItemTitle>{{ 'ui-text.test-results-export-dialog.download-ready' | translate }}</div>
+            <div matListItemLine>{{ 'ui-text.test-results-export-dialog.download-file' | translate }}</div>
+          </mat-list-item>
+        </div>
+      }
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button (click)="cancel()">
         {{
-          data.isExporting && data.exportJobId ?
-            'Export abbrechen' :
-            'Abbrechen'
+        exportState.isExporting && exportState.exportJobId ?
+        'Export abbrechen' :
+        ('cancel' | translate)
         }}
       </button>
     </mat-dialog-actions>
-  `,
+    `,
   styles: [
     `
       mat-list-item {
@@ -167,22 +190,22 @@ export type TestResultsExportDialogData = {
   ]
 })
 export class TestResultsExportDialogComponent {
-  constructor(
-    private dialogRef: MatDialogRef<TestResultsExportDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: TestResultsExportDialogData
-  ) {}
+  private dialogRef = inject<MatDialogRef<TestResultsExportDialogComponent>>(MatDialogRef);
+  private readonly data = inject<TestResultsExportDialogData>(MAT_DIALOG_DATA);
+  protected readonly state = computed(() => this.data.state?.() ?? this.data);
 
-  selectExportType(type: 'results' | 'logs'): void {
+  protected selectExportType(type: 'results' | 'logs'): void {
     this.dialogRef.close({ type });
   }
 
-  downloadExport(): void {
-    this.dialogRef.close({ type: 'download', jobId: this.data.exportJobId });
+  protected downloadExport(jobId = this.state().exportJobId): void {
+    this.dialogRef.close({ type: 'download', jobId });
   }
 
-  cancel(): void {
-    if (this.data.isExporting && this.data.exportJobId) {
-      this.dialogRef.close({ type: 'cancel', jobId: this.data.exportJobId });
+  protected cancel(): void {
+    const { isExporting, exportJobId } = this.state();
+    if (isExporting && exportJobId) {
+      this.dialogRef.close({ type: 'cancel', jobId: exportJobId });
       return;
     }
 

@@ -1,12 +1,19 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   Catch,
   ExceptionFilter,
   HttpException,
   HttpStatus,
-  Logger
+  Logger,
+  PayloadTooLargeException
 } from '@nestjs/common';
 import { Response } from 'express';
+import { MulterError } from 'multer';
+import { AuthFailureException } from '../auth/auth-failure.exception';
+import { isPostgresConnectionTimeout } from '../database/postgres-connection-timeout';
+import { TestcenterConnectionException, TestcenterConnectionErrorCode } from '../testcenter/testcenter-connection-error';
+import { AuthErrorCode } from '../../../../../api-dto/auth-error-dto';
 import {
   REQUEST_ID_HEADER,
   RequestWithRequestId,
@@ -17,6 +24,7 @@ interface ErrorResponseBody {
   statusCode: number;
   message: string | string[];
   error?: string;
+  code?: AuthErrorCode | TestcenterConnectionErrorCode;
   requestId: string;
   timestamp: string;
   path: string;
@@ -26,7 +34,8 @@ interface ErrorResponseBody {
 export class GlobalHttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalHttpExceptionFilter.name);
 
-  catch(exception: unknown, host: ArgumentsHost): void {
+  catch(caughtException: unknown, host: ArgumentsHost): void {
+    const exception = this.normalizeRequestParsingError(caughtException);
     const context = host.switchToHttp();
     const request = context.getRequest<RequestWithRequestId>();
     const response = context.getResponse<Response>();
@@ -49,9 +58,34 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
     response.status(status).json(this.createResponseBody(exception, request, status, requestId));
   }
 
+  private normalizeRequestParsingError(exception: unknown): unknown {
+    // Preserve HTTP 400 if a raw parser error reaches the filter without adapter mapping.
+    if (exception instanceof MulterError && [
+      'INVALID_FIELD_NAME',
+      'LIMIT_FIELD_ARRAY_INDEX'
+    ].includes(exception.code)) {
+      return new BadRequestException('Invalid multipart field name');
+    }
+    if (!(exception instanceof Error)) {
+      return exception;
+    }
+    const parserError = exception as Error & { type?: string; status?: number };
+    if (parserError.type === 'entity.parse.failed' && parserError.status === 400) {
+      return new BadRequestException('Malformed JSON request body');
+    }
+    if (parserError.type === 'entity.too.large' && parserError.status === 413) {
+      return new PayloadTooLargeException('Request body too large');
+    }
+    return exception;
+  }
+
   private getStatus(exception: unknown): number {
     if (exception instanceof HttpException) {
       return exception.getStatus();
+    }
+
+    if (isPostgresConnectionTimeout(exception)) {
+      return HttpStatus.SERVICE_UNAVAILABLE;
     }
 
     return HttpStatus.INTERNAL_SERVER_ERROR;
@@ -69,6 +103,19 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
       timestamp: new Date().toISOString(),
       path: request.originalUrl || request.url
     };
+
+    if (exception instanceof AuthFailureException) {
+      return {
+        ...baseBody,
+        path: baseBody.path.split('?', 1)[0],
+        code: exception.code,
+        message: exception.message
+      };
+    }
+
+    if (exception instanceof TestcenterConnectionException) {
+      return { ...baseBody, code: exception.diagnostic, message: 'Testcenter connection failed' };
+    }
 
     if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
       return {
@@ -115,9 +162,11 @@ export class GlobalHttpExceptionFilter implements ExceptionFilter {
   ): void {
     const message = exception instanceof Error ? exception.message : String(exception);
     const stack = exception instanceof Error ? exception.stack : undefined;
+    // Queries can contain Testcenter credentials; keep only the request path.
+    const requestPath = (request.originalUrl || request.url || '/').split('?', 1)[0];
 
     this.logger.error(
-      `[${requestId}] ${request.method} ${request.originalUrl || request.url} failed with ${status}: ${message}`,
+      `[${requestId}] ${request.method} ${requestPath} failed with ${status}: ${message}`,
       stack
     );
   }

@@ -1,8 +1,11 @@
 import {
-  Inject, Injectable, Logger, OnApplicationBootstrap, forwardRef
+  ConflictException, NotFoundException, Inject, Injectable, Logger, OnApplicationBootstrap, InternalServerErrorException
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { mapJobStateToStatus, extractJobResult } from '../jobs/bull-job-result.util';
+import { requireJobId } from '../../../job-queue/job-queue.util';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingStatistics } from '../shared';
 import { CacheService } from '../../../cache/cache.service';
@@ -11,16 +14,14 @@ import {
   statusStringToNumber
 } from '../../utils/response-status-converter';
 import { JobQueueService } from '../../../job-queue/job-queue.service';
-import { BullJobManagementService } from '../jobs/bull-job-management.service';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceCoreService } from '../workspace/workspace-core.service';
+
 import {
   normalizeExclusionBookletId,
   normalizeExclusionUnitId,
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
+
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
 import { isExportWorkerProcess } from '../../../export-worker/export-worker-role';
 import {
   CODING_STATISTICS_CACHE_VERSIONS,
@@ -57,11 +58,10 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
     private responseRepository: Repository<ResponseEntity>,
     private cacheService: CacheService,
     private jobQueueService: JobQueueService,
-    private bullJobManagementService: BullJobManagementService,
-    private workspaceCoreService: WorkspaceCoreService,
+    @Inject(WorkspaceExclusionService)
     private workspaceExclusionService: WorkspaceExclusionService,
-    @Inject(forwardRef(() => WorkspaceFilesService))
-    private workspaceFilesService: WorkspaceFilesService
+    @Inject(WORKSPACE_FILE_METADATA_READER)
+    private workspaceFilesService: WorkspaceFileMetadataReader
   ) { }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -78,7 +78,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
       await this.preloadStatisticsForWorkspaces(workspaceIds);
       this.logger.log('Finished preloading coding statistics for all workspaces');
     } catch (error) {
-      this.logger.error(`Error during application bootstrap: ${error.message}`);
+      this.logger.error(`Error during application bootstrap: ${getErrorMessage(error)}`);
     }
   }
 
@@ -97,7 +97,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
           await this.getCodingStatistics(workspaceId);
         } catch (error) {
           this.logger.error(
-            `Failed to preload statistics for workspace ${workspaceId}: ${error.message}`
+            `Failed to preload statistics for workspace ${workspaceId}: ${getErrorMessage(error)}`
           );
         }
       }
@@ -108,7 +108,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
 
   private async getWorkspaceIdsWithResponses(): Promise<number[]> {
     const codedStatuses = [statusStringToNumber('NOT_REACHED') || 1, statusStringToNumber('DISPLAYED') || 2, statusStringToNumber('VALUE_CHANGED') || 3];
-    const result = await this.responseRepository.query(`
+    const result: { workspace_id: number | string }[] = await this.responseRepository.query(`
       SELECT DISTINCT person.workspace_id
       FROM response
       INNER JOIN unit ON response.unitid = unit.id
@@ -118,7 +118,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         AND person.consider = $2
     `, [codedStatuses, true]);
 
-    return result.map(row => parseInt(row.workspace_id, 10)).filter(id => !Number.isNaN(id));
+    return result.map(row => Number(row.workspace_id)).filter(id => !Number.isNaN(id));
   }
 
   async getCodingStatistics(workspace_id: number, version: CodingStatisticsVersion = 'v1', skipCache: boolean = false): Promise<CodingStatistics> {
@@ -133,7 +133,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
       }
     }
 
-    const statistics: CodingStatistics = {
+    const statistics: CodingStatistics & Required<Pick<CodingStatistics, 'baseResponseCount' | 'derivedResponseCount' | 'derivedStatusCounts'>> = {
       totalResponses: 0,
       baseResponseCount: 0,
       derivedResponseCount: 0,
@@ -156,12 +156,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         variableId => this.toVariablePairKey(unitName, variableId)
       ));
       const validVariablePairKeySet = new Set(validVariablePairKeys);
-      const derivedVariablePairKeys = Object.entries(derivedVariables)
-        .filter(([unitName]) => !globalIgnoredSet.has(unitName.toUpperCase()))
-        .flatMap(([unitName, variableIds]) => variableIds.map(
-          variableId => this.toVariablePairKey(unitName, variableId)
-        ))
-        .filter(pairKey => validVariablePairKeySet.has(pairKey));
+      const derivedVariablePairKeys = this.getDerivedVariablePairKeys(derivedVariables, globalIgnoredSet, validVariablePairKeySet);
       statistics.derivedVariableCount = derivedVariablePairKeys.length;
 
       if (validVariablePairKeys.length === 0) {
@@ -218,7 +213,12 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         whereCondition += ` AND (${conditions})`;
       }
 
-      const statusCountResults = await this.responseRepository.query(`
+      if (this.hasUnambiguousVariablePairKeys(validVariablePairKeys)) {
+        whereCondition += ` AND unit.name = ANY($${paramIndex}::text[])`;
+        queryParams.push(unitsWithVariables);
+      }
+
+      const statusCountResults: { statusValue: string | number; isDerived: boolean | string; count: string }[] = await this.responseRepository.query(`
         SELECT
           ${statusColumn} as "statusValue",
           ${derivedExpression} as "isDerived",
@@ -265,8 +265,8 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
 
       return statistics;
     } catch (error) {
-      this.logger.error(`Error getting coding statistics: ${error.message}`);
-      return statistics;
+      this.logger.error(`Error getting coding statistics: ${getErrorMessage(error)}`);
+      throw error;
     }
   }
 
@@ -290,6 +290,21 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
 
   private toVariablePairKey(unitName: string, variableId: string): string {
     return `${unitName}\u001F${variableId}`;
+  }
+
+  // Expose unit names to the planner only when the original pair keys have a
+  // unique split. Separator-bearing legacy names must keep their old semantics.
+  private hasUnambiguousVariablePairKeys(keys: string[]): boolean {
+    return keys.every(key => key.indexOf('\u001F') === key.lastIndexOf('\u001F'));
+  }
+
+  private getDerivedVariablePairKeys(
+    derivedVariables: Record<string, string[]>, ignoredUnits: Set<string>, validPairKeys: Set<string>
+  ): string[] {
+    return Object.entries(derivedVariables)
+      .filter(([unitName]) => !ignoredUnits.has(unitName.toUpperCase()))
+      .flatMap(([unitName, variableIds]) => variableIds.map(variableId => this.toVariablePairKey(unitName, variableId)))
+      .filter(pairKey => validPairKeys.has(pairKey));
   }
 
   private normalizeStatistics(statistics: CodingStatistics): CodingStatistics {
@@ -342,35 +357,34 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
   }
 
   async getJobStatus(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{
-      status:
+    status:
       | 'pending'
       | 'processing'
       | 'completed'
       | 'failed'
       | 'cancelled'
       | 'paused';
-      progress: number;
-      result?: CodingStatistics;
-      error?: string;
-    } | null> {
+    progress: number;
+    result?: CodingStatistics;
+    error?: string;
+  } | null> {
     try {
-      let bullJob = await this.jobQueueService.getTestPersonCodingJob(jobId);
+      let bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'test-person-coding', jobId);
 
       if (!bullJob) {
-        bullJob = (await this.jobQueueService.getCodingStatisticsJob(
-          jobId
-        )) as never;
+        bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'coding-statistics', jobId);
       }
 
       if (bullJob) {
         const state = await bullJob.getState();
-        const progress = (await bullJob.progress()) || 0;
+        const progress = (bullJob.progress) || 0;
 
-        const status = this.bullJobManagementService.mapJobStateToStatus(state);
+        const status = mapJobStateToStatus(state);
         const { result, error } =
-          this.bullJobManagementService.extractJobResult(bullJob, state);
+          extractJobResult(bullJob, state);
 
         return {
           status,
@@ -383,38 +397,39 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
       return null;
     } catch (error) {
       this.logger.error(
-        `Error getting job status: ${error.message}`,
-        error.stack
+        `Error getting job status: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      return null;
+      throw error;
     }
   }
 
   async getCodingStatisticsJobStatus(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{
-      status:
+    status:
       | 'pending'
       | 'processing'
       | 'completed'
       | 'failed'
       | 'cancelled'
       | 'paused';
-      progress: number;
-      result?: CodingStatistics;
-      error?: string;
-    } | null> {
+    progress: number;
+    result?: CodingStatistics;
+    error?: string;
+  } | null> {
     try {
-      const bullJob = await this.jobQueueService.getCodingStatisticsJob(jobId);
+      const bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'coding-statistics', jobId);
       if (!bullJob) {
         return null;
       }
 
       const state = await bullJob.getState();
-      const progress = (await bullJob.progress()) || 0;
-      const status = this.bullJobManagementService.mapJobStateToStatus(state);
+      const progress = (bullJob.progress) || 0;
+      const status = mapJobStateToStatus(state);
       const { result, error } =
-        this.bullJobManagementService.extractJobResult(bullJob, state);
+        extractJobResult(bullJob, state);
 
       return {
         status,
@@ -424,10 +439,10 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
       };
     } catch (error) {
       this.logger.error(
-        `Error getting coding statistics job status: ${error.message}`,
-        error.stack
+        `Error getting coding statistics job status: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      return null;
+      throw error;
     }
   }
 
@@ -478,7 +493,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
           `Reusing active coding statistics job ${activeJob.id} for workspace ${workspaceId} (version: ${version})`
         );
         return {
-          jobId: activeJob.id.toString(),
+          jobId: requireJobId(activeJob),
           message: 'Using active coding statistics job'
         };
       }
@@ -497,89 +512,51 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         `Created coding statistics job ${job.id} for workspace ${workspaceId}`
       );
       return {
-        jobId: job.id.toString(),
+        jobId: requireJobId(job),
         message: 'Created coding statistics job - no cache available'
       };
     } catch (error) {
       this.logger.error(
-        `Error creating coding statistics job: ${error.message}`,
-        error.stack
+        `Error creating coding statistics job: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw error;
     }
   }
 
   async cancelJob(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{ success: boolean; message: string }> {
-    try {
-      const bullJob = await this.jobQueueService.getTestPersonCodingJob(jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
-
-      const state = await bullJob.getState();
-      if (state === 'completed' || state === 'failed') {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} cannot be cancelled because it is already ${state}`
-        };
-      }
-
-      if (state === 'active') {
-        return {
-          success: false,
-          message: `Job with ID ${jobId} is currently being processed and cannot be cancelled. Please wait for it to complete or use pause instead.`
-        };
-      }
-
-      const result = await this.jobQueueService.cancelTestPersonCodingJob(
-        jobId
-      );
-      if (result) {
-        this.logger.log(`Job ${jobId} has been cancelled successfully`);
-        return {
-          success: true,
-          message: `Job ${jobId} has been cancelled successfully`
-        };
-      }
-      return { success: false, message: `Failed to cancel job ${jobId}` };
-    } catch (error) {
-      this.logger.error(`Error cancelling job: ${error.message}`, error.stack);
-      return {
-        success: false,
-        message: `Error cancelling job: ${error.message}`
-      };
-    }
+    await this.jobQueueService.cancelTestPersonCodingJob(jobId, workspaceId);
+    this.logger.log(`Job ${jobId} has been cancelled successfully`);
+    return { success: true, message: `Job ${jobId} has been cancelled successfully` };
   }
 
   async deleteJob(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{ success: boolean; message: string }> {
-    try {
-      const bullJob = await this.jobQueueService.getTestPersonCodingJob(jobId);
-      if (!bullJob) {
-        return { success: false, message: `Job with ID ${jobId} not found` };
-      }
+    const bullJob = await this.jobQueueService.getWorkspaceJob(workspaceId, 'test-person-coding', jobId);
+    if (!bullJob) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
+    }
 
-      const result = await this.jobQueueService.deleteTestPersonCodingJob(
-        jobId
-      );
-      if (result) {
-        this.logger.log(`Job ${jobId} has been deleted successfully`);
-        return {
-          success: true,
-          message: `Job ${jobId} has been deleted successfully`
-        };
-      }
-      return { success: false, message: `Failed to delete job ${jobId}` };
-    } catch (error) {
-      this.logger.error(`Error deleting job: ${error.message}`, error.stack);
+    if (await bullJob.getState() === 'active') {
+      throw new ConflictException('An active job cannot be deleted.');
+    }
+
+    const result = await this.jobQueueService.deleteTestPersonCodingJob(
+      jobId, workspaceId
+    );
+    if (result) {
+      this.logger.log(`Job ${jobId} has been deleted successfully`);
       return {
-        success: false,
-        message: `Error deleting job: ${error.message}`
+        success: true,
+        message: `Job ${jobId} has been deleted successfully`
       };
     }
+    throw new InternalServerErrorException(`Failed to delete job ${jobId}`);
   }
 
   /**

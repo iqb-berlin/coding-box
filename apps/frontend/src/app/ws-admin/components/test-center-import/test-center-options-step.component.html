@@ -1,0 +1,183 @@
+  <div class="import-section">
+    <form
+      class="import-form"
+      [formGroup]="form()"
+      (ngSubmit)="submitted.emit()"
+    >
+      <div class="form-content">
+        <div class="options-section">
+          <h3 class="section-title">
+            <mat-icon>settings</mat-icon>
+            {{ 'ui-text.test-center-options-step.title' | translate }}
+          </h3>
+
+          <p class="options-description">
+            {{ 'ui-text.test-center-options-step.selection-hint' | translate }}
+          </p>
+
+          <div class="options-toolbar">
+            <button
+              mat-stroked-button
+              type="button"
+              (click)="selectAll.emit()"
+            >
+              {{ 'manual-coding-export.select-all' | translate }}
+            </button>
+            <button mat-button type="button" (click)="clearSelection.emit()">
+              {{ 'ws-admin.export-options.item-dataset-clear-all' | translate }}
+            </button>
+          </div>
+
+          <div class="checkbox-grid">
+            @if (importType() === 'testResults'){
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="responses">
+                <span class="checkbox-label">{{ 'variable-analysis.total-cases' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.responses-hint' | translate }}
+              </div>
+            </div>
+            @if (form().controls.responses.value) {
+            <mat-form-field appearance="outline">
+              <mat-label>{{ 'ui-text.test-center-options-step.existing-responses' | translate }}</mat-label>
+              <mat-select formControlName="responseOverwriteMode">
+                <mat-option value="skip">{{ 'ui-text.test-center-options-step.skip-existing-units' | translate }}</mat-option>
+                <mat-option value="merge">{{ 'ui-text.test-center-options-step.merge-missing-responses' | translate }}</mat-option>
+                <mat-option value="replace">{{ 'ui-text.test-center-options-step.replace-responses' | translate }}</mat-option>
+              </mat-select>
+              <mat-hint>
+                {{ 'ui-text.test-center-options-step.responses-mode-hint' | translate }}
+              </mat-hint>
+            </mat-form-field>
+            }
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="logs">
+                <span class="checkbox-label">{{ 'ui-text.test-center-options-step.logs' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.logs-hint' | translate }}
+              </div>
+            </div>
+            } @if (importType() === 'testFiles'){
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="definitions">
+                <span class="checkbox-label">{{ 'ui-text.files-validation.unit-definitions' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.definitions-hint' | translate }}<code>.voud</code>{{ 'ui-text.test-center-options-step.files' | translate }}
+              </div>
+            </div>
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="units">
+                <span class="checkbox-label">{{ 'ui-text.test-center-options-step.units-xml' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">{{ 'ui-text.test-center-options-step.units-hint' | translate }}</div>
+            </div>
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="player">
+                <span class="checkbox-label">{{ 'ui-text.files-validation.players' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.player-hint' | translate }}<code>.html</code>{{ 'ui-text.test-center-options-step.file-category' | translate }}
+              </div>
+            </div>
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="codings">
+                <span class="checkbox-label">{{ 'ui-text.files-validation.coding-schemes' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.codings-hint' | translate }}<code>.vocs</code>{{ 'ui-text.test-center-options-step.files' | translate }}
+              </div>
+            </div>
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="booklets">
+                <span class="checkbox-label">{{ 'ui-text.test-center-options-step.booklet-xml' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.booklets' | translate }}<code>.xml</code>{{ 'ui-text.test-center-options-step.files' | translate }}
+              </div>
+            </div>
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="testTakers">
+                <span class="checkbox-label">{{ 'ui-text.test-center-options-step.test-takers-xml' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.test-takers' | translate }}<code>.xml</code>{{ 'ui-text.test-center-options-step.files' | translate }}
+              </div>
+            </div>
+            <div class="checkbox-item">
+              <mat-checkbox formControlName="metadata">
+                <span class="checkbox-label">{{ 'ui-text.booklet-info-dialog.metadata' | translate }}</span>
+              </mat-checkbox>
+              <div class="checkbox-hint">
+                {{ 'ui-text.test-center-options-step.metadata-hint' | translate }}<code>.vomd</code>{{ 'ui-text.test-center-options-step.files' | translate }}
+              </div>
+            </div>
+            }
+          </div>
+        </div>
+
+        <div class="workspace-section">
+          <mat-form-field appearance="outline">
+            <mat-label>{{ 'ui-text.test-center-options-step.select-study' | translate }}</mat-label>
+            <mat-select formControlName="workspace">
+              @for (workspace of workspaces();track workspace){
+              <mat-option [value]="workspace.id">{{
+                workspace.label
+              }}</mat-option>
+              }
+            </mat-select>
+            <mat-icon matSuffix>folder</mat-icon>
+          </mat-form-field>
+        </div>
+      </div>
+
+      <ng-content />
+      @if (!isLoadingTestGroups() && !isUploadingTestResults() && !isUploadingTestFiles()) {
+      <div class="form-actions">
+        @if (importType() === 'testResults') {
+        <button
+          mat-raised-button
+          type="submit"
+          [disabled]="form().invalid"
+          color="primary"
+        >
+          <mat-icon>arrow_forward</mat-icon>
+          {{ 'next' | translate }}
+        </button>
+        } @if (importType() === 'testFiles') {
+        <button
+          mat-raised-button
+          type="submit"
+          [disabled]="form().invalid"
+          color="primary"
+        >
+          <mat-icon>cloud_upload</mat-icon>
+          {{ 'files-import' | translate }}
+        </button>
+        }
+      </div>
+      } @if(filesSelectionError()){
+      <div class="error-message">
+        <mat-icon>error</mat-icon>
+        <span>{{ 'ui-text.test-center-options-step.selection-required' | translate }}</span>
+      </div>
+      } @if(testGroupsLoadError()){
+      <div class="error-message">
+        <mat-icon>error</mat-icon>
+        <span>{{ testGroupsLoadError() }}</span>
+      </div>
+      } @if (uploadError()) {
+      <div class="error-message">
+        <mat-icon>error</mat-icon>
+        <span>{{ uploadError() }}</span>
+      </div>
+      } @if (authenticationError()){
+      <div class="error-message">
+        <mat-icon>error</mat-icon>
+        <span>{{ 'login-error' | translate }}</span>
+      </div>
+      }
+    </form>
+  </div>

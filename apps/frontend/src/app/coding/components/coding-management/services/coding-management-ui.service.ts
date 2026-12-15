@@ -1,20 +1,28 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, DestroyRef } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   Observable, of, switchMap, catchError
 } from 'rxjs';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { injectUiTranslator } from '../../../../shared/utils/ui-translator';
 import { AppService } from '../../../../core/services/app.service';
 import { FileService } from '../../../../shared/services/file/file.service';
 import { CodingStatisticsService } from '../../../services/coding-statistics.service';
 import { Success } from '../../../models/success.model';
 import { ContentDialogComponent } from '../../../../shared/dialogs/content-dialog/content-dialog.component';
+import { UnitCodingSchemeRefDto } from '../../../../../../../../api-dto/unit-info/unit-coding-scheme-ref.dto';
+import { readCodingSchemeReference } from '../../../utils/coding-scheme-reference';
 import { SchemeEditorDialogComponent } from '../../scheme-editor-dialog/scheme-editor-dialog.component';
+import { takeUntilWorkspaceChanged } from '../../../../shared/utils/workspace-request.operator';
 
 @Injectable({
   providedIn: 'root'
 })
 export class CodingManagementUiService {
+  private readonly uiTranslate = injectUiTranslator();
+
+  private readonly destroyRef = inject(DestroyRef);
   private appService = inject(AppService);
   private fileService = inject(FileService);
   private statisticsService = inject(CodingStatisticsService);
@@ -28,7 +36,7 @@ export class CodingManagementUiService {
     const workspaceId = this.appService.selectedWorkspaceId;
 
     if (!response.id) {
-      this.snackBar.open('Fehlende Response-ID für Replay', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('ui-text.coding-management-ui.replay-response-id-missing'), this.uiTranslate('deferred-view.close'), {
         duration: 5000,
         panelClass: ['error-snackbar']
       });
@@ -39,8 +47,8 @@ export class CodingManagementUiService {
       switchMap(result => {
         if (!result.replayUrl) {
           this.snackBar.open(
-            'Fehler beim Generieren der Replay-URL',
-            'Schließen',
+            this.uiTranslate('ui-text.coding-jobs.replay-url-failed'),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000,
               panelClass: ['error-snackbar']
@@ -52,8 +60,8 @@ export class CodingManagementUiService {
       }),
       catchError(() => {
         this.snackBar.open(
-          'Fehler beim Generieren der Replay-URL',
-          'Schließen',
+          this.uiTranslate('ui-text.coding-jobs.replay-url-failed'),
+          this.uiTranslate('deferred-view.close'),
           {
             duration: 5000,
             panelClass: ['error-snackbar']
@@ -67,15 +75,15 @@ export class CodingManagementUiService {
   /**
      * Gets coding scheme reference from unit XML
      */
-  getCodingSchemeFromUnit(unitId: number): Observable<string | null> {
+  getCodingSchemeFromUnit(unitId: string): Observable<UnitCodingSchemeRefDto | null> {
     const workspaceId = this.appService.selectedWorkspaceId;
 
-    return this.fileService.getUnitContentXml(workspaceId, unitId.toString()).pipe(
+    return this.fileService.getUnitContentXml(workspaceId, unitId).pipe(
       switchMap(xmlContent => {
         if (!xmlContent) {
           this.snackBar.open(
-            `Fehler beim Abrufen der Unit-XML-Daten für Unit ${unitId}`,
-            'Schließen',
+            this.uiTranslate('coding-management.descriptions.error-unit-coding-xml', { unitId: unitId }),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000,
               panelClass: ['error-snackbar']
@@ -84,11 +92,11 @@ export class CodingManagementUiService {
           return of(null);
         }
 
-        const codingSchemeRef = this.extractCodingSchemeRefFromXml(xmlContent);
+        const codingSchemeRef = readCodingSchemeReference(xmlContent);
         if (!codingSchemeRef) {
           this.snackBar.open(
-            `Kein Kodierschema in Kodierdaten für die Unit ${unitId} gefunden.`,
-            'Schließen',
+            this.uiTranslate('coding-management.descriptions.no-coding-schema-unit', { unitId: unitId }),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000
             }
@@ -100,8 +108,8 @@ export class CodingManagementUiService {
       }),
       catchError(() => {
         this.snackBar.open(
-          `Fehler beim Abrufen der Unit-XML-Daten für Unit ${unitId}`,
-          'Schließen',
+          this.uiTranslate('coding-management.descriptions.error-unit-coding-xml', { unitId: unitId }),
+          this.uiTranslate('deferred-view.close'),
           {
             duration: 5000,
             panelClass: ['error-snackbar']
@@ -117,17 +125,11 @@ export class CodingManagementUiService {
      */
   extractCodingSchemeRefFromXml(xmlContent: string): string | null {
     try {
-      const parser = new DOMParser();
-      const xmlDoc = parser.parseFromString(xmlContent, 'text/xml');
-      const codingSchemeRefElement = xmlDoc.querySelector('CodingSchemeRef');
-
-      if (codingSchemeRefElement && codingSchemeRefElement.textContent) {
-        return codingSchemeRefElement.textContent.trim();
-      }
+      return readCodingSchemeReference(xmlContent)?.content || null;
     } catch (error) {
       this.snackBar.open(
-        'Fehler beim Verarbeiten der Unit-XML-Daten',
-        'Schließen',
+        this.uiTranslate('coding-management.descriptions.error-unit-xml-processing'),
+        this.uiTranslate('deferred-view.close'),
         {
           duration: 5000,
           panelClass: ['error-snackbar']
@@ -141,16 +143,19 @@ export class CodingManagementUiService {
   /**
      * Shows coding scheme in a dialog
      */
-  showCodingSchemeDialog(codingSchemeRef: string): void {
+  showCodingSchemeDialog(reference: string | UnitCodingSchemeRefDto, owner = this.destroyRef): void {
+    const codingSchemeRef = typeof reference === 'string' ? reference : reference.content;
     const workspaceId = this.appService.selectedWorkspaceId;
 
     this.fileService
       .getCodingSchemeFile(workspaceId, codingSchemeRef)
       .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
+        takeUntilDestroyed(owner),
         catchError(() => {
           this.snackBar.open(
-            `Fehler beim Abrufen des Kodierschemas '${codingSchemeRef}'`,
-            'Schließen',
+            this.uiTranslate('ui-text.coding-management-ui.schema-fetch-failed', { codingSchemeRef: codingSchemeRef }),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000,
               panelClass: ['error-snackbar']
@@ -162,8 +167,8 @@ export class CodingManagementUiService {
       .subscribe(fileData => {
         if (!fileData || !fileData.base64Data) {
           this.snackBar.open(
-            `Kodierschema '${codingSchemeRef}' in Kodierdaten nicht gefunden.`,
-            'Schließen',
+            this.uiTranslate('ui-text.coding-management-ui.schema-not-found', { codingSchemeRef: codingSchemeRef }),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000,
               panelClass: ['error-snackbar']
@@ -182,14 +187,15 @@ export class CodingManagementUiService {
               fileId: codingSchemeRef,
               fileName: codingSchemeRef,
               content: decodedData,
-              readOnly: true
+              readOnly: true,
+              ...(typeof reference === 'string' ? {} : { codingSchemeRef: reference })
             },
             panelClass: 'scheme-editor-dialog-container'
           });
         } catch (error) {
           this.snackBar.open(
-            `Fehler beim Verarbeiten des Kodierschemas '${codingSchemeRef}'`,
-            'Schließen',
+            this.uiTranslate('ui-text.coding-management-ui.schema-parse-failed', { codingSchemeRef: codingSchemeRef }),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000,
               panelClass: ['error-snackbar']
@@ -202,16 +208,18 @@ export class CodingManagementUiService {
   /**
      * Shows unit XML in a dialog
      */
-  showUnitXmlDialog(unitId: number): void {
+  showUnitXmlDialog(unitId: string, owner = this.destroyRef): void {
     const workspaceId = this.appService.selectedWorkspaceId;
 
     this.fileService
-      .getUnitContentXml(workspaceId, unitId.toString())
+      .getUnitContentXml(workspaceId, unitId)
       .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
+        takeUntilDestroyed(owner),
         catchError(() => {
           this.snackBar.open(
-            `Fehler beim Abrufen der Unit-XML-Daten für Unit ${unitId}`,
-            'Schließen',
+            this.uiTranslate('coding-management.descriptions.error-unit-coding-xml', { unitId: unitId }),
+            this.uiTranslate('deferred-view.close'),
             {
               duration: 5000,
               panelClass: ['error-snackbar']
@@ -225,7 +233,7 @@ export class CodingManagementUiService {
         this.dialog.open(ContentDialogComponent, {
           width: '80%',
           data: {
-            title: `Unit-XML für Unit ${unitId}`,
+            title: this.uiTranslate('coding-management.descriptions.unit-xml-title', { unitId: unitId }),
             content: xmlContent,
             isXml: true
           }

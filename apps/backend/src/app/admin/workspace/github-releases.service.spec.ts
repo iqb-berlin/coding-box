@@ -35,10 +35,6 @@ describe('GithubReleasesService', () => {
     service = module.get<GithubReleasesService>(GithubReleasesService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('getReleases', () => {
     const mockReleasesResponse = {
       data: [

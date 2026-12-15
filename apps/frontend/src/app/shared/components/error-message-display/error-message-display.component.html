@@ -2,6 +2,44 @@
   class="error-messages-container priority-errors"
   [class.re-authentication-active]="showGlobalReAuthenticationMessage"
 >
+  @if (appService.loginFailure; as failure) {
+  <div class="error-message auth-login-failed" role="alert">
+    <div class="error-content">
+      <mat-icon class="error-icon">login</mat-icon>
+      <div class="error-text">
+        <h3>{{ 'error.auth_login_failed_title' | translate }}</h3>
+        <p>{{ (failure.code === 'configuration-error' ? 'error.auth_configuration_error_message' : failure.code === 'provider-unavailable' ? 'error.auth_provider_unavailable_message' : 'error.auth_login_failed_message') | translate }}</p>
+        @if (failure.requestId) {
+        <small>{{ 'error.details_request_id' | translate }} {{ failure.requestId }}</small>
+        }
+      </div>
+    </div>
+    <div class="error-actions">
+      <button mat-raised-button color="primary" (click)="handleLogin()">{{ 'error.login_button' | translate }}</button>
+    </div>
+  </div>
+  }
+
+  @if (!appService.needsReAuthentication && (authService.refreshFailure() || appService.authProviderFailure); as failure) {
+  <div class="error-message backend-unavailable auth-refresh-unavailable" role="alert">
+    <div class="error-content">
+      <mat-icon class="error-icon">cloud_off</mat-icon>
+      <div class="error-text">
+        <h3>{{ (authService.refreshFailure() ? 'error.auth_refresh_unavailable_title' : 'error.auth_provider_unavailable_title') | translate }}</h3>
+        <p>{{ (failure.code === 'configuration-error' ? 'error.auth_configuration_error_message' : authService.refreshFailure() ? 'error.auth_refresh_unavailable_message' : 'error.auth_provider_unavailable_message') | translate }}</p>
+        @if (failure.requestId) {
+        <small>{{ 'error.details_request_id' | translate }} {{ failure.requestId }}</small>
+        }
+      </div>
+    </div>
+    <div class="error-actions">
+      <button mat-raised-button color="primary" [disabled]="retryingAuthentication() || appService.authBootstrapStatus === 'backend-login-running'" (click)="retryAuthentication()">
+        {{ 'error.auth_refresh_retry' | translate }}
+      </button>
+    </div>
+  </div>
+  }
+
   @if (appService.backendUnavailable) {
   <div class="error-message backend-unavailable">
     <div class="error-content">
@@ -10,12 +48,12 @@
         <h3>{{ 'error.backend_unavailable_title' | translate }}</h3>
         <p>{{ 'error.backend_unavailable_message' | translate }}</p>
         <div class="error-details-section">
-          <p><strong>Konsequenzen:</strong> {{ 'error.backend_unavailable_consequences' | translate }}</p>
-          <p><strong>Lösung:</strong> {{ 'error.backend_unavailable_solution' | translate }}</p>
+          <p><strong>{{ 'ui-text.error-message-display.consequences' | translate }}</strong> {{ 'error.backend_unavailable_consequences' | translate }}</p>
+          <p><strong>{{ 'ui-text.error-message-display.solution' | translate }}</strong> {{ 'error.backend_unavailable_solution' | translate }}</p>
         </div>
       </div>
     </div>
-    <button mat-icon-button (click)="dismissBackendUnavailable()" class="close-button">
+    <button mat-icon-button (click)="dismissBackendUnavailable()" class="close-button" [attr.aria-label]="'accessibility.actions.dismiss-backend-unavailable' | translate">
       <mat-icon>close</mat-icon>
     </button>
   </div>
@@ -101,7 +139,7 @@
         }
       </div>
     </div>
-    <button mat-icon-button (click)="dismissError(error.id)" class="close-button">
+    <button mat-icon-button (click)="dismissError(error.id)" class="close-button" [attr.aria-label]="'accessibility.actions.dismiss-error' | translate">
       <mat-icon>close</mat-icon>
     </button>
   </div>

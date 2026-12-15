@@ -1,6 +1,7 @@
 import {
-  Component, Inject, OnInit, OnDestroy
+  Component, OnInit, OnDestroy, signal, ChangeDetectionStrategy, DestroyRef, inject
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA,
   MatDialogRef,
@@ -21,15 +22,27 @@ import {
 } from '@angular/material/paginator';
 import { MatInputModule } from '@angular/material/input';
 import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { FormsModule } from '@angular/forms';
-import { Subject, Subscription, timer } from 'rxjs';
-import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
+import {
+  of, Subject, Subscription, timer
+} from 'rxjs';
+import { debounce, distinctUntilChanged, finalize } from 'rxjs/operators';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
+import { VariableAnalysisMode, VariableAnalysisCodingVersion } from '../../../../../../../api-dto/coding/variable-analysis-options';
+import {
+  hiddenValueCount, matchesVariableCombo, variableComboKey, variableCombosForRows
+} from '../../../../../../../api-dto/coding/variable-analysis-rows';
+import { compareVariableAnalysisRows, normalizeVariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
+import {
+  VariableFrequency, VariableStatusCount, VariableCombo, VariableComboSummary, variableStatusSummary,
+  variableComboSummary, withVariableComboSummary, createVariableAnalysisRows, localVariableAnalysis
+} from './variable-analysis-projection';
 import {
   VariableAnalysisService,
   JobCancelResult,
@@ -46,133 +59,16 @@ import {
 } from '../../../shared/dialogs/confirm-dialog.component';
 import { getResponseStatusLabel } from '../../../shared/utils/response-status-metadata.util';
 
-export interface VariableAnalysisData {
-  unitId: number;
-  title: string;
-  workspaceId: number;
-  responses?: {
-    id: number;
-    unitid: number;
-    variableid: string;
-    status: string;
-    value: string;
-    subform: string;
-    code?: number;
-    score?: number;
-    codedstatus?: string;
-    expanded?: boolean;
-  }[];
-  analysisResults?: {
-    variableCombos: {
-      unitId: number;
-      unitName: string;
-      variableId: string;
-      sourceVariableId?: string;
-      variableAlias?: string;
-      selectionSource?: string;
-      sourceType?: string;
-      isDerived?: boolean;
-      hasCodingScheme?: boolean;
-      totalCount?: number;
-      validCount?: number;
-      invalidCount?: number;
-      emptyCount?: number;
-      emptyPercentage?: number;
-      distinctValueCount?: number;
-      statusCounts?: VariableStatusCount[];
-    }[];
-    frequencies: {
-      [key: string]: {
-        unitId?: number;
-        unitName?: string;
-        variableId: string;
-        value: string;
-        label?: string;
-        score?: number;
-        schemaOrder?: number;
-        isSchemaOnly?: boolean;
-        isSchemaSupplemental?: boolean;
-        count: number;
-        validOccurrenceCount?: number;
-        percentage: number;
-        percentageTotal?: number;
-        percentageValid?: number | null;
-        pointBiserial?: number | null;
-        codePbc?: number | null;
-        categoryPbc?: number | null;
-      }[];
-    };
-    total: number;
-    unfilteredTotal?: number;
-    rows?: VariableAnalysisTableRowDto[];
-    rowTotal?: number;
-    pageableRowTotal?: number;
-    unfilteredRowTotal?: number;
-    maxPage?: number;
-    page?: number;
-    pageSize?: number;
-    totalPages?: number;
-  };
-  jobs?: VariableAnalysisJobDto[];
-}
+import type { VariableAnalysisData } from './variable-analysis-dialog-data';
 
-export interface VariableFrequency {
-  unitId?: number;
-  unitName?: string;
-  variableid: string;
-  value: string;
-  label?: string;
-  score?: number;
-  schemaOrder?: number;
-  isSchemaOnly?: boolean;
-  isSchemaSupplemental?: boolean;
-  count: number;
-  validOccurrenceCount?: number;
-  percentage: number;
-  percentageTotal?: number;
-  percentageValid?: number | null;
-  pointBiserial?: number | null;
-  codePbc?: number | null;
-  categoryPbc?: number | null;
-}
+export type { VariableFrequency, VariableStatusCount, VariableCombo } from './variable-analysis-projection';
 
-export interface VariableStatusCount {
-  status: number | string;
-  count: number;
-  percentage: number;
-}
-
-export interface VariableCombo {
-  unitId: number;
-  unitName: string;
-  variableId: string;
-  sourceVariableId?: string;
-  variableAlias?: string;
-  selectionSource?: string;
-  sourceType?: string;
-  isDerived?: boolean;
-  hasCodingScheme?: boolean;
-  totalCount?: number;
-  validCount?: number;
-  invalidCount?: number;
-  emptyCount?: number;
-  emptyPercentage?: number;
-  distinctValueCount?: number;
-  statusCounts?: VariableStatusCount[];
-}
-
-interface VariableComboSummary {
-  totalCount: number;
-  validCount: number;
-  invalidCount: number;
-  emptyCount: number;
-  emptyPercentage: number;
-  statusSummary: string;
-}
+export type { VariableAnalysisData } from './variable-analysis-dialog-data';
 
 type VariableAnalysisExportFormat = 'csv' | 'xlsx';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-variable-analysis-dialog',
   templateUrl: './variable-analysis-dialog.component.html',
   styleUrls: ['./variable-analysis-dialog.component.scss'],
@@ -191,6 +87,7 @@ type VariableAnalysisExportFormat = 'csv' | 'xlsx';
     MatPaginatorModule,
     MatInputModule,
     MatFormFieldModule,
+    MatSelectModule,
     MatCheckboxModule,
     MatSlideToggleModule,
     MatTabsModule,
@@ -199,64 +96,90 @@ type VariableAnalysisExportFormat = 'csv' | 'xlsx';
   ]
 })
 export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
-  isLoading = false;
-  variableFrequencies: { [key: string]: VariableFrequency[] } = {};
-  displayedColumns: string[] = [
+  dialogRef = inject<MatDialogRef<VariableAnalysisDialogComponent>>(MatDialogRef);
+  data = inject<VariableAnalysisData>(MAT_DIALOG_DATA);
+  private variableAnalysisService = inject(VariableAnalysisService);
+  private snackBar = inject(MatSnackBar);
+  private translate = inject(TranslateService);
+  private dialog = inject(MatDialog);
+
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly isLoading = signal(false);
+  protected readonly announcesResultsLoadingInSnackBar = signal(false);
+  readonly variableFrequencies = signal<{
+    [key: string]: VariableFrequency[];
+  }>({});
+
+  readonly newAnalysisMode = signal<VariableAnalysisMode>('values');
+  readonly newCodingVersion = signal<VariableAnalysisCodingVersion>('v1');
+  readonly resultAnalysisMode = signal<VariableAnalysisMode>('values');
+  readonly resultCodingVersion = signal<VariableAnalysisCodingVersion>('v1');
+
+  protected get displayedColumns(): string[] {
+    return this.baseDisplayedColumns.filter(column => column !== 'code' || this.resultAnalysisMode() === 'values');
+  }
+
+  private readonly baseDisplayedColumns: string[] = [
+    'unitId',
     'unitName',
     'variableId',
+    'totalCount',
+    'validCount',
+    'invalidCount',
+    'emptyCount',
+    'distinctValueCount',
+    'hiddenValueCount',
     'value',
     'label',
+    'code',
     'score',
     'count',
     'validOccurrenceCount',
     'percentageTotal',
     'percentageValid',
-    'totalCount',
-    'validCount',
-    'emptyCount',
-    'statusSummary',
     'metric'
   ];
 
-  analysisRows: VariableAnalysisTableRowDto[] = [];
+  readonly analysisRows = signal<VariableAnalysisTableRowDto[]>([]);
 
   private serverAnalysisRows: VariableAnalysisTableRowDto[] = [];
 
-  allVariableCombos: VariableCombo[] = [];
+  readonly allVariableCombos = signal<VariableCombo[]>([]);
 
-  variableCombos: VariableCombo[] = [];
+  readonly variableCombos = signal<VariableCombo[]>([]);
 
-  searchText = '';
-  onlyWithEmptyValues = false;
-  includeSchemaCodes = false;
-  isInfoVisible = false;
-  private searchSubject = new Subject<string>();
-  private searchSubscription: Subscription | undefined;
-  currentPage = 0;
-  pageSize = 50;
-  pageSizeOptions = [25, 50, 100, 200];
-  totalFilteredVariables = 0;
-  sortBy: VariableAnalysisSortBy = 'unitName';
-  sortDirection: VariableAnalysisSortDirection = 'asc';
+  protected readonly searchInput = signal('');
+  readonly searchText = signal('');
+  readonly onlyWithEmptyValues = signal(false);
+  readonly includeSchemaCodes = signal(false);
+  protected readonly isInfoVisible = signal(false);
+  private readonly searchChanges = new Subject<{ value: string; immediate?: boolean }>();
+  readonly currentPage = signal(0);
+  protected readonly pageSize = signal(50);
+  protected pageSizeOptions = [25, 50, 100, 200];
+  readonly totalFilteredVariables = signal(0);
+  readonly sortBy = signal<VariableAnalysisSortBy>('unitName');
+  readonly sortDirection = signal<VariableAnalysisSortDirection>('asc');
   private currentAnalysisJobId: number | string | undefined;
   private isUsingServerSideResults = false;
-  private latestResultsRequestId = 0;
-  private resultsLoadingSnackBar: { dismiss: () => void } | undefined;
+  private resultsRequest?: Subscription;
 
-  readonly MAX_VALUES_PER_VARIABLE = 20;
+  protected readonly MAX_VALUES_PER_VARIABLE = 20;
 
-  isJobsLoading = false;
-  jobs: VariableAnalysisJobDto[] = [];
-  jobsDisplayedColumns: string[] = [
+  protected readonly isJobsLoading = signal(false);
+  readonly jobs = signal<VariableAnalysisJobDto[]>([]);
+  protected jobsDisplayedColumns: string[] = [
     'id',
     'status',
+    'analysisMode',
     'createdAt',
     'unitId',
     'variableId',
     'actions'
   ];
 
-  activeJob: VariableAnalysisJobDto | undefined;
+  readonly activeJob = signal<VariableAnalysisJobDto | undefined>(undefined);
   private refreshSubscription: Subscription | undefined;
   private hasLoadedJobsSuccessfully = false;
   private responseAnalysisGuardActive = false;
@@ -267,69 +190,61 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     'processing'
   ] as const;
 
-  isStartingJob = false;
-  private hasAutoStarted = false;
-  isInitializing = false;
-  isExporting = false;
-
-  constructor(
-    public dialogRef: MatDialogRef<VariableAnalysisDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: VariableAnalysisData,
-    private variableAnalysisService: VariableAnalysisService,
-    private snackBar: MatSnackBar,
-    private translate: TranslateService,
-    private dialog: MatDialog
-  ) {}
+  readonly isStartingJob = signal(false);
+  protected readonly isInitializing = signal(false);
+  readonly isExporting = signal(false);
 
   ngOnInit(): void {
-    this.searchSubscription = this.searchSubject
-      .pipe(debounceTime(300), distinctUntilChanged())
-      .subscribe(searchText => {
-        this.searchText = searchText;
-        this.currentPage = 0;
-        if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
-          this.loadAnalysisResultsPage(this.currentAnalysisJobId);
-          return;
-        }
-        this.filterVariables();
-      });
+    this.searchChanges.pipe(
+      debounce(({ immediate }) => (immediate ? of(0) : timer(300))),
+      distinctUntilChanged((previous, current) => previous.value === current.value),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(({ value }) => {
+      this.searchText.set(value);
+      this.currentPage.set(0);
+      if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
+        this.loadAnalysisResultsPage(this.currentAnalysisJobId);
+        return;
+      }
+      this.filterVariables();
+    });
 
     this.analyzeVariables();
 
     if (this.data.jobs) {
-      this.isInitializing = false;
-      this.applyJobs(this.data.jobs, true);
+      this.isInitializing.set(false);
+      this.applyJobs(this.data.jobs);
     } else {
       this.initialize();
     }
   }
 
   private initialize(): void {
-    this.isInitializing = true;
-    this.isJobsLoading = true;
+    this.isInitializing.set(true);
+    this.isJobsLoading.set(true);
 
-    this.variableAnalysisService.getAllJobs(this.data.workspaceId).subscribe({
+    this.variableAnalysisService.getAllJobs(this.data.workspaceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (jobs: VariableAnalysisJobDto[]) => {
-        this.isJobsLoading = false;
-        this.isInitializing = false;
-        this.applyJobs(jobs, true);
+        this.isJobsLoading.set(false);
+        this.isInitializing.set(false);
+        this.applyJobs(jobs);
       },
       error: () => {
-        this.isJobsLoading = false;
-        this.isInitializing = false;
+        this.isJobsLoading.set(false);
+        this.isInitializing.set(false);
       }
     });
   }
 
   private startPolling(): void {
-    if (this.refreshSubscription || (!this.activeJob && !this.isStartingJob)) {
+    if (this.refreshSubscription || (!this.activeJob() && !this.isStartingJob())) {
       return;
     }
 
     this.refreshSubscription = timer(
       this.POLLING_INTERVAL,
       this.POLLING_INTERVAL
-    ).subscribe(() => this.refreshJobs(false));
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshJobs(false));
   }
 
   private stopPolling(): void {
@@ -339,9 +254,9 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
   private updatePollingState(): void {
     this.setResponseAnalysisGuardActive(
-      Boolean(this.activeJob || this.isStartingJob)
+      Boolean(this.activeJob() || this.isStartingJob())
     );
-    if (this.activeJob || this.isStartingJob) {
+    if (this.activeJob() || this.isStartingJob()) {
       this.startPolling();
       return;
     }
@@ -353,40 +268,26 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     return this.ACTIVE_JOB_STATUSES.some(status => status === job.status);
   }
 
-  private applyJobs(
-    jobs: VariableAnalysisJobDto[],
-    autoStartIfEmpty = false
-  ): void {
+  private applyJobs(jobs: VariableAnalysisJobDto[]): void {
     this.hasLoadedJobsSuccessfully = true;
-    const previousActiveJob = this.activeJob;
-    this.jobs = jobs.filter(job => job.type === 'variable-analysis');
-    this.activeJob = this.jobs.find(job => this.isActiveJob(job));
+    const previousActiveJob = this.activeJob();
+    this.jobs.set(jobs.filter(job => job.type === 'variable-analysis'));
+    this.activeJob.set(this.jobs().find(job => this.isActiveJob(job)));
 
-    if (previousActiveJob && !this.activeJob) {
-      const justCompletedJob = this.jobs.find(
+    if (previousActiveJob && !this.activeJob()) {
+      const justCompletedJob = this.jobs().find(
         job => job.id === previousActiveJob.id && job.status === 'completed'
       );
       if (justCompletedJob) {
         this.viewJobResults(justCompletedJob.id);
       }
     } else if (this.shouldLoadAnalysisResult()) {
-      const latestCompletedJob = this.jobs.find(
+      const latestCompletedJob = this.jobs().find(
         job => job.status === 'completed'
       );
       if (latestCompletedJob) {
         this.viewJobResults(latestCompletedJob.id);
       }
-    }
-
-    if (
-      autoStartIfEmpty &&
-      this.jobs.length === 0 &&
-      !this.isLoading &&
-      !this.isStartingJob &&
-      !this.hasAutoStarted
-    ) {
-      this.startNewAnalysis();
-      return;
     }
 
     this.updatePollingState();
@@ -401,259 +302,70 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   analyzeVariables(): void {
-    this.isLoading = true;
-    this.variableFrequencies = {};
+    this.isLoading.set(true);
+    this.variableFrequencies.set({});
     this.serverAnalysisRows = [];
 
     if (this.data.analysisResults) {
-      Object.keys(this.data.analysisResults!.frequencies).forEach(
-        comboKey => {
-          const firstFreq = this.data.analysisResults!.frequencies[comboKey][0];
-          if (firstFreq) {
-            const newComboKey = `${firstFreq.unitId ?? 0}:${firstFreq.variableId}`;
-            this.variableFrequencies[newComboKey] =
-              this.data.analysisResults!.frequencies[comboKey].map(freq => ({
-                unitName: freq.unitName,
-                variableid: freq.variableId,
-                value: freq.value,
-                label: freq.label,
-                score: freq.score,
-                schemaOrder: freq.schemaOrder,
-                isSchemaOnly: freq.isSchemaOnly,
-                isSchemaSupplemental: freq.isSchemaSupplemental,
-                count: freq.count,
-                validOccurrenceCount: freq.validOccurrenceCount,
-                percentage: freq.percentage,
-                percentageTotal: freq.percentageTotal,
-                percentageValid: freq.percentageValid,
-                pointBiserial: freq.pointBiserial,
-                codePbc: freq.codePbc,
-                categoryPbc: freq.categoryPbc
-              }));
-          }
+      const resultOptions = this.data.analysisResults.variableCombos[0];
+      const resultJob = this.jobs().find(job => job.id === this.currentAnalysisJobId);
+      this.resultAnalysisMode.set(resultOptions?.analysisMode ?? resultJob?.analysisMode ?? 'values');
+      this.resultCodingVersion.set(resultOptions?.codingVersion ?? resultJob?.codingVersion ?? 'v1');
+      const frequencies: Record<string, VariableFrequency[]> = {};
+      for (const rows of Object.values(this.data.analysisResults.frequencies)) {
+        const first = rows[0];
+        if (first) {
+          const key = variableComboKey({ unitId: first.unitId ?? 0, variableId: first.variableId });
+          frequencies[key] = rows;
         }
-      );
-      this.allVariableCombos = this.data.analysisResults!.variableCombos.map(
-        combo => this.withDerivedSummary(combo)
-      );
-      this.serverAnalysisRows = this.data.analysisResults!.rows ||
-        this.createRowsFromCombos(this.allVariableCombos);
-      this.totalFilteredVariables = this.isUsingServerSideResults ?
-        this.data.analysisResults!.pageableRowTotal ??
-          this.data.analysisResults!.rowTotal ??
-          this.serverAnalysisRows.length :
-        this.allVariableCombos.length;
-    } else if (this.data.responses && this.data.responses.length > 0) {
-      const responsesByVariable: { [key: string]: { [key: string]: number } } =
-        {};
-      const comboSummaries = new Map<string, VariableCombo>();
-
-      const variableIds = Array.from(
-        new Set(this.data.responses.map(r => r.variableid))
-      );
-      this.allVariableCombos = variableIds.map(variableId => ({
-        unitId: 0,
-        unitName: 'Unknown',
-        variableId,
-        totalCount: 0,
-        emptyCount: 0,
-        emptyPercentage: 0,
-        distinctValueCount: 0,
-        statusCounts: []
-      }));
-
-      this.data.responses.forEach(response => {
-        if (!responsesByVariable[response.variableid]) {
-          responsesByVariable[response.variableid] = {};
-        }
-
-        const value = response.value || '';
-        if (!responsesByVariable[response.variableid][value]) {
-          responsesByVariable[response.variableid][value] = 0;
-        }
-
-        responsesByVariable[response.variableid][value] += 1;
-
-        const comboKey = `0:${response.variableid}`;
-        const summary = comboSummaries.get(comboKey) || {
-          unitId: 0,
-          unitName: 'Unknown',
-          variableId: response.variableid,
-          totalCount: 0,
-          emptyCount: 0,
-          emptyPercentage: 0,
-          distinctValueCount: 0,
-          statusCounts: []
-        };
-        summary.totalCount = (summary.totalCount || 0) + 1;
-        if (value === '') {
-          summary.emptyCount = (summary.emptyCount || 0) + 1;
-        } else {
-          summary.validCount = (summary.validCount || 0) + 1;
-        }
-
-        const status = response.status;
-        const statusCounts = summary.statusCounts || [];
-        const existingStatus = statusCounts.find(
-          item => item.status === status
-        );
-        if (existingStatus) {
-          existingStatus.count += 1;
-        } else {
-          statusCounts.push({ status, count: 1, percentage: 0 });
-        }
-        summary.statusCounts = statusCounts;
-        comboSummaries.set(comboKey, summary);
-      });
-
-      Object.keys(responsesByVariable).forEach(variableid => {
-        const valueMap = responsesByVariable[variableid];
-        const totalResponses = Object.values(valueMap).reduce(
-          (sum, count) => sum + count,
-          0
-        );
-        const comboKey = `0:${variableid}`;
-        const emptyResponses = valueMap[''] || 0;
-        const validResponses = Math.max(0, totalResponses - emptyResponses);
-        this.variableFrequencies[comboKey] = Object.keys(valueMap)
-          .map(value => {
-            const count = valueMap[value];
-            const validOccurrenceCount = value === '' ? 0 : count;
-            const percentageTotal = (count / totalResponses) * 100;
-            return {
-              unitName: 'Unknown',
-              variableid,
-              value,
-              count,
-              validOccurrenceCount,
-              percentage: percentageTotal,
-              percentageTotal,
-              percentageValid: validResponses > 0 ?
-                (validOccurrenceCount / validResponses) * 100 :
-                null
-            };
-          })
-          .sort((a, b) => b.count - a.count)
-          .slice(0, this.MAX_VALUES_PER_VARIABLE);
-      });
-      this.allVariableCombos = this.allVariableCombos.map(combo => {
-        const comboKey = this.getComboKey(combo);
-        const summary = comboSummaries.get(comboKey) || combo;
-        const totalCount = summary.totalCount || 0;
-        const emptyCount = summary.emptyCount || 0;
-        const validCount = summary.validCount ??
-          Math.max(0, totalCount - emptyCount);
-        return {
-          ...summary,
-          validCount,
-          invalidCount: summary.invalidCount ??
-            Math.max(0, totalCount - validCount),
-          emptyPercentage: totalCount > 0 ? (emptyCount / totalCount) * 100 : 0,
-          distinctValueCount: Object.keys(
-            responsesByVariable[combo.variableId] || {}
-          ).length,
-          statusCounts: (summary.statusCounts || [])
-            .map(item => ({
-              ...item,
-              percentage: totalCount > 0 ? (item.count / totalCount) * 100 : 0
-            }))
-            .sort((a, b) => b.count - a.count)
-        };
-      });
-      this.totalFilteredVariables = this.allVariableCombos.length;
-    } else {
-      this.allVariableCombos = [];
-      this.analysisRows = [];
-      this.totalFilteredVariables = 0;
-    }
-    this.allVariableCombos.sort((a, b) => {
-      if (a.unitName !== b.unitName) {
-        return a.unitName.localeCompare(b.unitName);
       }
-      return a.variableId.localeCompare(b.variableId);
+      this.variableFrequencies.set(frequencies);
+      this.allVariableCombos.set(this.data.analysisResults.variableCombos.map(combo => this.withDerivedSummary(combo)));
+      this.serverAnalysisRows = this.data.analysisResults.rows ||
+        this.createRowsFromCombos(this.allVariableCombos());
+      this.totalFilteredVariables.set(this.isUsingServerSideResults ?
+        this.data.analysisResults.pageableRowTotal ??
+        this.data.analysisResults.rowTotal ??
+        this.serverAnalysisRows.length :
+        this.allVariableCombos().length);
+    } else if (this.data.responses && this.data.responses.length > 0) {
+      this.resultAnalysisMode.set('values');
+      const { combos, frequencies } = localVariableAnalysis(this.data.responses, this.MAX_VALUES_PER_VARIABLE);
+      this.variableFrequencies.set(frequencies);
+      this.allVariableCombos.set(combos);
+      this.totalFilteredVariables.set(this.allVariableCombos().length);
+    } else {
+      this.allVariableCombos.set([]);
+      this.analysisRows.set([]);
+      this.totalFilteredVariables.set(0);
+    }
+    this.allVariableCombos.update(value => {
+      const next = [...value];
+      next.sort((a, b) => {
+        if (a.unitName !== b.unitName) {
+          return a.unitName.localeCompare(b.unitName);
+        }
+        return a.variableId.localeCompare(b.variableId);
+      });
+      return next;
     });
 
     this.filterVariables();
 
-    this.isLoading = false;
+    this.isLoading.set(false);
   }
 
-  getComboKey(combo: { unitId: number; variableId: string }): string {
-    return `${combo.unitId}:${combo.variableId}`;
-  }
+  getComboKey(combo: { unitId: number; variableId: string }): string { return variableComboKey(combo); }
 
-  private withDerivedSummary(combo: VariableCombo): VariableCombo {
-    const frequencies = this.variableFrequencies[this.getComboKey(combo)] || [];
-    const totalCount =
-      combo.totalCount ??
-      frequencies.reduce((sum, item) => sum + item.count, 0);
-    const emptyCount =
-      combo.emptyCount ??
-      frequencies
-        .filter(item => item.value === '')
-        .reduce((sum, item) => sum + item.count, 0);
-    const validCount = combo.validCount ??
-      Math.max(0, totalCount - emptyCount);
+  private withDerivedSummary(combo: VariableCombo): VariableCombo { return withVariableComboSummary(combo, this.variableFrequencies()); }
 
-    return {
-      ...combo,
-      totalCount,
-      validCount,
-      invalidCount: combo.invalidCount ?? Math.max(0, totalCount - validCount),
-      emptyCount,
-      emptyPercentage:
-        combo.emptyPercentage ??
-        (totalCount > 0 ? (emptyCount / totalCount) * 100 : 0),
-      distinctValueCount: combo.distinctValueCount ?? frequencies.length,
-      statusCounts: combo.statusCounts || []
-    };
-  }
-
-  getComboSummary(combo: VariableCombo): VariableComboSummary {
-    const frequencies = this.variableFrequencies[this.getComboKey(combo)] || [];
-    const totalCount =
-      combo.totalCount ??
-      frequencies.reduce((sum, item) => sum + item.count, 0);
-    const emptyCount =
-      combo.emptyCount ??
-      frequencies
-        .filter(item => item.value === '')
-        .reduce((sum, item) => sum + item.count, 0);
-    const emptyPercentage =
-      combo.emptyPercentage ??
-      (totalCount > 0 ? (emptyCount / totalCount) * 100 : 0);
-    const validCount = combo.validCount ??
-      Math.max(0, totalCount - emptyCount);
-
-    return {
-      totalCount,
-      validCount,
-      invalidCount: combo.invalidCount ?? Math.max(0, totalCount - validCount),
-      emptyCount,
-      emptyPercentage,
-      statusSummary: this.getStatusSummary(combo.statusCounts || [])
-    };
-  }
+  getComboSummary(combo: VariableCombo): VariableComboSummary { return variableComboSummary(combo, this.variableFrequencies(), this.translate.instant.bind(this.translate)); }
 
   formatPercentage(value: number): string {
     return `${value.toFixed(1)}%`;
   }
 
-  private getStatusSummary(statusCounts: VariableStatusCount[]): string {
-    if (!statusCounts.length) {
-      return this.translate.instant('variable-analysis.no-status-data');
-    }
-
-    const visibleItems = statusCounts.slice(0, 3).map(item => {
-      const status = this.getStatusLabel(item.status);
-      return `${status}: ${item.count} (${this.formatPercentage(item.percentage)})`;
-    });
-    const remainingCount = statusCounts.length - visibleItems.length;
-
-    return remainingCount > 0 ?
-      `${visibleItems.join(', ')} +${remainingCount}` :
-      visibleItems.join(', ');
-  }
+  protected getStatusSummary(statusCounts: VariableStatusCount[]): string { return variableStatusSummary(statusCounts, this.translate.instant.bind(this.translate)); }
 
   getStatusLabel(status: number | string): string {
     return getResponseStatusLabel(status);
@@ -664,65 +376,42 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   getHiddenValueCount(combo: VariableCombo): number {
-    const frequencies = this.variableFrequencies[this.getComboKey(combo)] || [];
-    const distinctValueCount = combo.distinctValueCount ?? frequencies.length;
-    const displayedObservedValueCount = frequencies.filter(
-      item => !item.isSchemaOnly
-    ).length;
-    return Math.max(0, distinctValueCount - displayedObservedValueCount);
+    const frequencies = this.variableFrequencies()[this.getComboKey(combo)] || [];
+    return hiddenValueCount(combo, frequencies);
   }
 
   private getFilteredCombos(): VariableCombo[] {
-    const normalizedSearchText = this.searchText.toLowerCase();
-    let filteredCombos = this.allVariableCombos;
-
-    if (normalizedSearchText) {
-      filteredCombos = this.allVariableCombos.filter(
-        combo => combo.unitName.toLowerCase().includes(normalizedSearchText) ||
-          combo.variableId.toLowerCase().includes(normalizedSearchText)
-      );
-    }
-
-    if (this.onlyWithEmptyValues) {
-      filteredCombos = filteredCombos.filter(
-        combo => this.getComboSummary(combo).emptyCount > 0
-      );
-    }
-
-    return filteredCombos;
+    const filter = { search: this.searchText().trim().toLowerCase(), onlyEmpty: this.onlyWithEmptyValues() };
+    return this.allVariableCombos().filter(combo => matchesVariableCombo(combo, filter));
   }
 
   filterVariables(): void {
     if (this.isUsingServerSideResults) {
-      this.variableCombos = this.allVariableCombos;
-      this.analysisRows = this.serverAnalysisRows;
+      this.variableCombos.set(this.allVariableCombos());
+      this.analysisRows.set(this.serverAnalysisRows);
       return;
     }
 
     const filteredRows = this.getFilteredRows();
-    const startIndex = this.currentPage * this.pageSize;
-    const endIndex = startIndex + this.pageSize;
-    this.analysisRows = filteredRows.slice(startIndex, endIndex);
-    this.variableCombos = this.getCombosForRows(this.analysisRows);
+    const startIndex = this.currentPage() * this.pageSize();
+    const endIndex = startIndex + this.pageSize();
+    this.analysisRows.set(filteredRows.slice(startIndex, endIndex));
+    this.variableCombos.set(variableCombosForRows(this.allVariableCombos(), this.analysisRows()));
   }
 
-  onSearchChange(event: Event): void {
-    const value = (event.target as HTMLInputElement).value;
-    this.searchSubject.next(value);
+  protected onSearchChange(value: string): void {
+    this.searchInput.set(value);
+    this.searchChanges.next({ value });
   }
 
-  clearSearch(): void {
-    this.searchText = '';
-    this.currentPage = 0;
-    if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
-      this.loadAnalysisResultsPage(this.currentAnalysisJobId);
-      return;
-    }
-    this.filterVariables();
+  protected clearSearch(input: HTMLInputElement): void {
+    this.searchInput.set('');
+    this.searchChanges.next({ value: '', immediate: true });
+    input.focus();
   }
 
-  onEmptyValuesFilterChange(): void {
-    this.currentPage = 0;
+  protected onEmptyValuesFilterChange(): void {
+    this.currentPage.set(0);
     if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
       this.loadAnalysisResultsPage(this.currentAnalysisJobId);
       return;
@@ -731,7 +420,7 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   onSchemaCodesToggleChange(): void {
-    this.currentPage = 0;
+    this.currentPage.set(0);
     if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
       this.loadAnalysisResultsPage(this.currentAnalysisJobId);
       return;
@@ -739,9 +428,9 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     this.filterVariables();
   }
 
-  onPageChange(event: PageEvent): void {
-    this.currentPage = event.pageIndex;
-    this.pageSize = event.pageSize;
+  protected onPageChange(event: PageEvent): void {
+    this.currentPage.set(event.pageIndex);
+    this.pageSize.set(event.pageSize);
     if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
       this.loadAnalysisResultsPage(this.currentAnalysisJobId);
       return;
@@ -750,11 +439,10 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   onSortChange(sort: Sort): void {
-    this.sortBy = this.isSupportedSortBy(sort.active) ?
-      sort.active :
-      'unitName';
-    this.sortDirection = sort.direction === 'desc' ? 'desc' : 'asc';
-    this.currentPage = 0;
+    const { sortBy, sortDirection } = normalizeVariableAnalysisSort(sort.active, sort.direction);
+    this.sortBy.set(sortBy);
+    this.sortDirection.set(sortDirection);
+    this.currentPage.set(0);
 
     if (this.currentAnalysisJobId && this.isUsingServerSideResults) {
       this.loadAnalysisResultsPage(this.currentAnalysisJobId);
@@ -766,7 +454,7 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
   getTotalFilteredVariables(): number {
     if (this.isUsingServerSideResults) {
-      return this.totalFilteredVariables;
+      return this.totalFilteredVariables();
     }
     return this.getFilteredRows().length;
   }
@@ -798,16 +486,16 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     return row.pointBiserial ?? row.codePbc ?? row.categoryPbc ?? null;
   }
 
-  formatMetric(row: VariableAnalysisTableRowDto): string {
+  protected formatMetric(row: VariableAnalysisTableRowDto): string {
     const metric = this.getMetricValue(row);
     return metric === null ? '-' : metric.toFixed(3);
   }
 
-  formatOptionalNumber(value: number | null | undefined): string {
+  protected formatOptionalNumber(value: number | null | undefined): string {
     return value === null || value === undefined ? '-' : value.toString();
   }
 
-  formatOptionalPercentage(value: number | null | undefined): string {
+  protected formatOptionalPercentage(value: number | null | undefined): string {
     return value === null || value === undefined ?
       '-' :
       `${value.toFixed(1)}%`;
@@ -822,8 +510,8 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   shouldShowStartAnalysisButton(): boolean {
     return (
       !this.hasLoadedAnalysisContext() &&
-      !this.activeJob &&
-      !this.isStartingJob
+      !this.activeJob() &&
+      !this.isStartingJob()
     );
   }
 
@@ -831,42 +519,44 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     return Boolean(
       this.currentAnalysisJobId ||
         this.data.analysisResults ||
-        this.allVariableCombos.length > 0
+        this.allVariableCombos().length > 0
     );
   }
 
-  onClose(): void {
+  protected onClose(): void {
     this.dialogRef.close();
   }
 
   refreshJobs(showError = true): void {
-    if (this.isStartingJob || this.isInitializing) return;
-    this.isJobsLoading = showError;
+    if (this.isStartingJob() || this.isInitializing()) return;
+    this.isJobsLoading.set(showError);
 
-    this.variableAnalysisService.getAllJobs(this.data.workspaceId).subscribe({
+    this.variableAnalysisService.getAllJobs(this.data.workspaceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (jobs: VariableAnalysisJobDto[]) => {
-        this.isJobsLoading = false;
+        this.isJobsLoading.set(false);
         this.applyJobs(jobs);
       },
       error: () => {
         if (showError) {
           this.snackBar.open(
             this.translate.instant('variable-analysis.error-loading-jobs'),
-            this.translate.instant('error'),
+            this.translate.instant('error.error_title'),
             { duration: 3000 }
           );
         }
-        this.isJobsLoading = false;
+        this.isJobsLoading.set(false);
       }
     });
   }
 
-  startNewAnalysis(): void {
-    if (this.isStartingJob || this.activeJob) return;
-    this.isStartingJob = true;
+  startNewAnalysis(previous?: VariableAnalysisJobDto): void {
+    if (this.isStartingJob() || this.activeJob()) return;
+    const mode = previous ? previous.analysisMode ?? 'values' : this.newAnalysisMode();
+    const codingVersion = previous ? previous.codingVersion ?? 'v1' : this.newCodingVersion();
+    this.expiredJob.set(null);
+    this.isStartingJob.set(true);
     this.setResponseAnalysisGuardActive(true);
-    this.hasAutoStarted = true;
-    this.isJobsLoading = true;
+    this.isJobsLoading.set(true);
     const loadingSnackBar = this.snackBar.open(
       this.translate.instant('variable-analysis.starting-analysis'),
       '',
@@ -876,13 +566,18 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     this.variableAnalysisService
       .createAnalysisJob(
         this.data.workspaceId,
-        this.data.unitId // Optional unit ID, may be undefined
-      )
+        previous ? previous.unit_id : this.data.unitId,
+        previous?.variable_id,
+        {
+          analysisMode: mode,
+          codingVersion: mode === 'codes' ? codingVersion : undefined
+        }
+      ).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (job: VariableAnalysisJobDto) => {
-          this.isStartingJob = false;
+          this.isStartingJob.set(false);
           this.applyStartedJob(job);
-          this.isJobsLoading = false; // Reset loading flag here too
+          this.isJobsLoading.set(false); // Reset loading flag here too
           loadingSnackBar.dismiss();
           this.snackBar.open(
             this.translate.instant('variable-analysis.analysis-started', {
@@ -894,16 +589,16 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
           this.refreshJobs();
         },
         error: error => {
-          this.isStartingJob = false;
-          this.setResponseAnalysisGuardActive(Boolean(this.activeJob));
+          this.isStartingJob.set(false);
+          this.setResponseAnalysisGuardActive(Boolean(this.activeJob()));
           loadingSnackBar.dismiss();
           const errorMessage = error?.error?.message || error?.message || '';
           this.snackBar.open(
             `${this.translate.instant('variable-analysis.error-starting-analysis')}${errorMessage ? `: ${errorMessage}` : ''}`,
-            this.translate.instant('error'),
+            this.translate.instant('error.error_title'),
             { duration: 5000 }
           );
-          this.isJobsLoading = false;
+          this.isJobsLoading.set(false);
           this.updatePollingState();
         }
       });
@@ -911,19 +606,19 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
   private applyStartedJob(job: VariableAnalysisJobDto): void {
     if (job.type === 'variable-analysis') {
-      this.jobs = [
+      this.jobs.set([
         job,
-        ...this.jobs.filter(existingJob => existingJob.id !== job.id)
-      ];
+        ...this.jobs().filter(existingJob => existingJob.id !== job.id)
+      ]);
     }
-    this.activeJob = this.isActiveJob(job) ? job : undefined;
+    this.activeJob.set(this.isActiveJob(job) ? job : undefined);
     this.updatePollingState();
   }
 
   cancelJob(jobId: number | string): void {
-    this.isJobsLoading = true;
+    this.isJobsLoading.set(true);
     this.variableAnalysisService
-      .cancelJob(this.data.workspaceId, jobId)
+      .cancelJob(this.data.workspaceId, jobId).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result: JobCancelResult) => {
           if (result.success) {
@@ -943,20 +638,20 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
                 this.translate.instant(
                   'variable-analysis.error-cancelling-job'
                 ),
-              this.translate.instant('error'),
+              this.translate.instant('error.error_title'),
               { duration: 3000 }
             );
-            this.isJobsLoading = false;
+            this.isJobsLoading.set(false);
           }
         },
         error: error => {
           const errorMessage = error?.error?.message || error?.message || '';
           this.snackBar.open(
             `${this.translate.instant('variable-analysis.error-cancelling-job')}${errorMessage ? `: ${errorMessage}` : ''}`,
-            this.translate.instant('error'),
+            this.translate.instant('error.error_title'),
             { duration: 5000 }
           );
-          this.isJobsLoading = false;
+          this.isJobsLoading.set(false);
         }
       });
   }
@@ -976,14 +671,14 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
       data: dialogData
     });
 
-    confirmRef.afterClosed().subscribe((confirmed: boolean) => {
+    confirmRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((confirmed: boolean) => {
       if (!confirmed) {
         return;
       }
 
-      this.isJobsLoading = true;
+      this.isJobsLoading.set(true);
       this.variableAnalysisService
-        .deleteJob(this.data.workspaceId, jobId)
+        .deleteJob(this.data.workspaceId, jobId).pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
           next: (result: JobCancelResult) => {
             if (result.success) {
@@ -1003,26 +698,26 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
                   this.translate.instant(
                     'variable-analysis.error-deleting-job'
                   ),
-                this.translate.instant('error'),
+                this.translate.instant('error.error_title'),
                 { duration: 3000 }
               );
-              this.isJobsLoading = false;
+              this.isJobsLoading.set(false);
             }
           },
           error: error => {
             const errorMessage = error?.error?.message || error?.message || '';
             this.snackBar.open(
               `${this.translate.instant('variable-analysis.error-deleting-job')}${errorMessage ? `: ${errorMessage}` : ''}`,
-              this.translate.instant('error'),
+              this.translate.instant('error.error_title'),
               { duration: 5000 }
             );
-            this.isJobsLoading = false;
+            this.isJobsLoading.set(false);
           }
         });
     });
   }
 
-  deleteAllJobs(): void {
+  protected deleteAllJobs(): void {
     const dialogRef = this.dialog.open(ConfirmDialogComponent, {
       data: {
         title: this.translate.instant('variable-analysis.delete-all-jobs'),
@@ -1036,11 +731,11 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
       } as ConfirmDialogData
     });
 
-    dialogRef.afterClosed().subscribe(result => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
       if (result) {
-        this.isJobsLoading = true;
+        this.isJobsLoading.set(true);
         this.variableAnalysisService
-          .deleteAllJobs(this.data.workspaceId)
+          .deleteAllJobs(this.data.workspaceId).pipe(takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: () => {
               this.snackBar.open(
@@ -1048,20 +743,20 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
                 'OK',
                 { duration: 3000 }
               );
-              this.jobs = [];
-              this.activeJob = undefined;
+              this.jobs.set([]);
+              this.activeJob.set(undefined);
               this.clearCurrentAnalysisResults();
-              this.isJobsLoading = false;
+              this.isJobsLoading.set(false);
               this.updatePollingState();
               this.refreshJobs();
             },
             error: error => {
-              this.isJobsLoading = false;
+              this.isJobsLoading.set(false);
               const errorMessage =
                 error?.error?.message || error?.message || '';
               this.snackBar.open(
                 `${this.translate.instant('variable-analysis.error-deleting-all-jobs')}${errorMessage ? `: ${errorMessage}` : ''}`,
-                this.translate.instant('error'),
+                this.translate.instant('error.error_title'),
                 { duration: 5000 }
               );
             }
@@ -1070,9 +765,14 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     });
   }
 
+  protected readonly selectedTab = signal(0);
+  protected readonly expiredJob = signal<VariableAnalysisJobDto | null>(null);
+
   viewJobResults(jobId: number | string): void {
+    this.selectedTab.set(0);
+    this.expiredJob.set(null);
     this.currentAnalysisJobId = jobId;
-    this.currentPage = 0;
+    this.currentPage.set(0);
     this.isUsingServerSideResults = true;
     this.loadAnalysisResultsPage(jobId, true);
   }
@@ -1081,22 +781,23 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     return Boolean(
       this.currentAnalysisJobId &&
         this.isUsingServerSideResults &&
-        !this.isLoading &&
-        !this.isExporting
+        !this.isLoading() &&
+        !this.isExporting()
     );
   }
 
   downloadAnalysisResults(format: VariableAnalysisExportFormat): void {
     const jobId = this.currentAnalysisJobId;
-    if (!jobId || this.isExporting) {
+    if (!jobId || this.isExporting()) {
       return;
     }
 
-    this.isExporting = true;
+    const fileName = this.createExportFileName(format);
+    this.isExporting.set(true);
     const options = {
-      search: this.searchText.trim() || undefined,
-      onlyEmpty: this.onlyWithEmptyValues,
-      includeSchemaCodes: this.includeSchemaCodes
+      search: this.searchText().trim() || undefined,
+      onlyEmpty: this.onlyWithEmptyValues(),
+      includeSchemaCodes: this.includeSchemaCodes()
     };
     const request = format === 'csv' ?
       this.variableAnalysisService.exportAnalysisResultsAsCsv(
@@ -1110,10 +811,10 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
         options
       );
 
-    request.subscribe({
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: blob => {
-        this.saveBlob(blob, this.createExportFileName(format));
-        this.isExporting = false;
+        this.saveBlob(blob, fileName);
+        this.isExporting.set(false);
         this.snackBar.open(
           this.translate.instant('variable-analysis.export-success'),
           'OK',
@@ -1121,11 +822,11 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
         );
       },
       error: error => {
-        this.isExporting = false;
+        this.isExporting.set(false);
         const errorMessage = error?.error?.message || error?.message || '';
         this.snackBar.open(
           `${this.translate.instant('variable-analysis.export-error')}${errorMessage ? `: ${errorMessage}` : ''}`,
-          this.translate.instant('error'),
+          this.translate.instant('error.error_title'),
           { duration: 5000 }
         );
       }
@@ -1134,7 +835,8 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
 
   private createExportFileName(format: VariableAnalysisExportFormat): string {
     const date = new Date().toISOString().slice(0, 10);
-    return `variable-analysis-${this.data.workspaceId}-${date}.${format}`;
+    const mode = this.resultAnalysisMode() === 'codes' ? `codes-${this.resultCodingVersion()}` : 'values';
+    return `variable-analysis-${this.data.workspaceId}-${mode}-${date}.${format}`;
   }
 
   private saveBlob(blob: Blob, fileName: string): void {
@@ -1152,10 +854,9 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     jobId: number | string,
     showLoadingMessage = false
   ): void {
-    this.latestResultsRequestId += 1;
-    const requestId = this.latestResultsRequestId;
-    this.isLoading = true;
-    this.dismissTrackedResultsLoadingSnackBar();
+    this.resultsRequest?.unsubscribe();
+    this.isLoading.set(true);
+    this.announcesResultsLoadingInSnackBar.set(showLoadingMessage);
     const loadingSnackBar = showLoadingMessage ?
       this.snackBar.open(
         this.translate.instant('variable-analysis.loading-results'),
@@ -1163,44 +864,49 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
         { duration: undefined }
       ) :
       undefined;
-    this.resultsLoadingSnackBar = loadingSnackBar;
 
-    this.variableAnalysisService
+    this.resultsRequest = this.variableAnalysisService
       .getAnalysisResultsPage(this.data.workspaceId, jobId, {
-        page: this.currentPage + 1,
-        pageSize: this.pageSize,
-        search: this.searchText,
-        onlyEmpty: this.onlyWithEmptyValues,
-        includeSchemaCodes: this.includeSchemaCodes,
-        sortBy: this.sortBy,
-        sortDirection: this.sortDirection
-      })
+        page: this.currentPage() + 1,
+        pageSize: this.pageSize(),
+        search: this.searchText(),
+        onlyEmpty: this.onlyWithEmptyValues(),
+        includeSchemaCodes: this.includeSchemaCodes(),
+        sortBy: this.sortBy(),
+        sortDirection: this.sortDirection()
+      }).pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => {
+          loadingSnackBar?.dismiss();
+          if (!this.destroyRef.destroyed) this.isLoading.set(false);
+        })
+      )
       .subscribe({
         next: (results: VariableAnalysisResultPageDto) => {
-          if (requestId !== this.latestResultsRequestId) {
-            this.dismissResultsLoadingSnackBar(loadingSnackBar);
-            return;
-          }
-
-          this.dismissResultsLoadingSnackBar(loadingSnackBar);
-          this.isLoading = false;
           this.data.analysisResults = results;
-          this.totalFilteredVariables = results.total;
-          this.pageSize = results.pageSize;
-          this.currentPage = Math.max(0, results.page - 1);
+          this.totalFilteredVariables.set(results.total);
+          this.pageSize.set(results.pageSize);
+          this.currentPage.set(Math.max(0, results.page - 1));
           this.analyzeVariables();
         },
-        error: () => {
-          if (requestId !== this.latestResultsRequestId) {
-            this.dismissResultsLoadingSnackBar(loadingSnackBar);
-            return;
+        error: (error: { error?: { code?: string } }) => {
+          if (error?.error?.code === 'VARIABLE_ANALYSIS_EXPIRED') {
+            const job = this.jobs().find(candidate => candidate.id === jobId);
+            this.clearCurrentAnalysisResults();
+            if (job) {
+              this.expiredJob.set(job);
+              return;
+            }
           }
-
-          this.dismissResultsLoadingSnackBar(loadingSnackBar);
-          this.isLoading = false;
+          const isOutdated = error?.error?.code === 'VARIABLE_ANALYSIS_OUTDATED';
+          if (isOutdated) {
+            this.clearCurrentAnalysisResults();
+          }
           this.snackBar.open(
-            this.translate.instant('variable-analysis.error-loading-results'),
-            this.translate.instant('error'),
+            this.translate.instant(isOutdated ?
+              'variable-analysis.results-outdated' :
+              'variable-analysis.error-loading-results'),
+            this.translate.instant('error.error_title'),
             { duration: 3000 }
           );
         }
@@ -1208,33 +914,18 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   private clearCurrentAnalysisResults(): void {
-    this.latestResultsRequestId += 1;
-    this.isLoading = false;
-    this.dismissTrackedResultsLoadingSnackBar();
+    this.resultsRequest?.unsubscribe();
+    this.isLoading.set(false);
     this.currentAnalysisJobId = undefined;
     this.isUsingServerSideResults = false;
     this.data.analysisResults = undefined;
-    this.variableFrequencies = {};
-    this.allVariableCombos = [];
-    this.variableCombos = [];
-    this.analysisRows = [];
+    this.variableFrequencies.set({});
+    this.allVariableCombos.set([]);
+    this.variableCombos.set([]);
+    this.analysisRows.set([]);
     this.serverAnalysisRows = [];
-    this.totalFilteredVariables = 0;
-    this.currentPage = 0;
-  }
-
-  private dismissTrackedResultsLoadingSnackBar(): void {
-    this.resultsLoadingSnackBar?.dismiss();
-    this.resultsLoadingSnackBar = undefined;
-  }
-
-  private dismissResultsLoadingSnackBar(
-    snackBar: { dismiss: () => void } | undefined
-  ): void {
-    snackBar?.dismiss();
-    if (snackBar === this.resultsLoadingSnackBar) {
-      this.resultsLoadingSnackBar = undefined;
-    }
+    this.totalFilteredVariables.set(0);
+    this.currentPage.set(0);
   }
 
   private setResponseAnalysisGuardActive(isActive: boolean): void {
@@ -1245,14 +936,14 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     );
   }
 
-  formatDate(date: Date): string {
+  protected formatDate(date: Date): string {
     if (!date) return '';
     return new Date(date).toLocaleString();
   }
 
   ngOnDestroy(): void {
     this.stopPolling();
-    if (this.activeJob || this.isStartingJob) {
+    if (this.activeJob() || this.isStartingJob()) {
       this.variableAnalysisService.trackVariableAnalysisGuardUntilComplete(
         this.data.workspaceId
       );
@@ -1262,217 +953,19 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
     ) {
       this.setResponseAnalysisGuardActive(false);
     }
-    this.searchSubscription?.unsubscribe();
   }
 
-  getTranslatedStatus(status: string): string {
+  protected getTranslatedStatus(status: string): string {
     const translationKey = `variable-analysis.status-${status}`;
     return this.translate.instant(translationKey);
   }
 
   private getFilteredRows(): VariableAnalysisTableRowDto[] {
-    return this.sortRows(this.createRowsFromCombos(this.getFilteredCombos()));
+    const sort = { sortBy: this.sortBy(), sortDirection: this.sortDirection() };
+    return this.createRowsFromCombos(this.getFilteredCombos()).sort((a, b) => compareVariableAnalysisRows(a, b, sort));
   }
 
   private createRowsFromCombos(
     combos: VariableCombo[]
-  ): VariableAnalysisTableRowDto[] {
-    return combos.flatMap(combo => {
-      const comboKey = this.getComboKey(combo);
-      const frequencies = this.variableFrequencies[comboKey] || [];
-      const summary = this.getComboSummary(combo);
-      const distinctValueCount = combo.distinctValueCount ?? frequencies.length;
-      const displayedObservedValueCount = frequencies.filter(
-        item => !item.isSchemaOnly
-      ).length;
-      const hiddenValueCount = Math.max(
-        0,
-        distinctValueCount - displayedObservedValueCount
-      );
-
-      const visibleFrequencies: VariableFrequency[] = frequencies.length > 0 ?
-        frequencies :
-        [{
-          unitId: combo.unitId,
-          unitName: combo.unitName,
-          variableid: combo.variableId,
-          value: '',
-          count: 0,
-          validOccurrenceCount: 0,
-          percentage: 0,
-          percentageTotal: 0,
-          percentageValid: summary.validCount > 0 ? 0 : null,
-          pointBiserial: undefined,
-          codePbc: undefined,
-          categoryPbc: undefined,
-          isSchemaOnly: true
-        }];
-
-      return visibleFrequencies.map(frequency => {
-        const validOccurrenceCount = frequency.validOccurrenceCount ??
-          (frequency.value === '' ? 0 : frequency.count);
-        const percentageTotal = frequency.percentageTotal ??
-          frequency.percentage;
-        const percentageValid = frequency.percentageValid ??
-          (summary.validCount > 0 ?
-            (validOccurrenceCount / summary.validCount) * 100 :
-            null);
-
-        return {
-          unitId: combo.unitId,
-          unitName: combo.unitName,
-          variableId: combo.variableId,
-          sourceVariableId: combo.sourceVariableId,
-          variableAlias: combo.variableAlias,
-          selectionSource: combo.selectionSource,
-          sourceType: combo.sourceType,
-          isDerived: combo.isDerived,
-          hasCodingScheme: combo.hasCodingScheme,
-          value: frequency.value,
-          label: frequency.label,
-          score: frequency.score,
-          schemaOrder: frequency.schemaOrder,
-          isSchemaOnly: frequency.isSchemaOnly,
-          isSchemaSupplemental: frequency.isSchemaSupplemental,
-          count: frequency.count,
-          validOccurrenceCount,
-          percentage: percentageTotal,
-          percentageTotal,
-          percentageValid,
-          pointBiserial: frequency.pointBiserial,
-          codePbc: frequency.codePbc,
-          categoryPbc: frequency.categoryPbc,
-          totalCount: summary.totalCount,
-          validCount: summary.validCount,
-          invalidCount: summary.invalidCount,
-          emptyCount: summary.emptyCount,
-          emptyPercentage: summary.emptyPercentage,
-          distinctValueCount,
-          hiddenValueCount,
-          statusCounts: combo.statusCounts,
-          statusSummary: summary.statusSummary
-        };
-      });
-    });
-  }
-
-  private sortRows(
-    rows: VariableAnalysisTableRowDto[]
-  ): VariableAnalysisTableRowDto[] {
-    return [...rows].sort((a, b) => this.compareRows(a, b));
-  }
-
-  private compareRows(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto
-  ): number {
-    return this.compareSortValues(
-      this.getSortValue(a, this.sortBy),
-      this.getSortValue(b, this.sortBy)
-    ) ||
-      this.compareValues(a.unitName, b.unitName) ||
-      this.compareValues(a.unitId, b.unitId) ||
-      this.compareValues(a.variableId, b.variableId) ||
-      this.compareValues(a.schemaOrder, b.schemaOrder) ||
-      this.compareValues(a.value, b.value) ||
-      this.compareValues(a.label, b.label);
-  }
-
-  private getSortValue(
-    row: VariableAnalysisTableRowDto,
-    sortBy: VariableAnalysisSortBy
-  ): string | number | null | undefined {
-    return row[sortBy];
-  }
-
-  private compareSortValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-
-    const result = this.compareDefinedValues(a, b);
-    return this.sortDirection === 'desc' ? -result : result;
-  }
-
-  private compareValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-    return this.compareDefinedValues(a, b);
-  }
-
-  private compareDefinedValues(
-    a: string | number,
-    b: string | number
-  ): number {
-    if (typeof a === 'number' && typeof b === 'number') {
-      return a - b;
-    }
-    return String(a).localeCompare(String(b), 'de', {
-      numeric: true,
-      sensitivity: 'base'
-    });
-  }
-
-  private getCombosForRows(
-    rows: VariableAnalysisTableRowDto[]
-  ): VariableCombo[] {
-    const comboByKey = new Map(
-      this.allVariableCombos.map(combo => [this.getComboKey(combo), combo])
-    );
-    const seenKeys = new Set<string>();
-    const combos: VariableCombo[] = [];
-
-    rows.forEach(row => {
-      const comboKey = this.getComboKey(row);
-      if (seenKeys.has(comboKey)) {
-        return;
-      }
-      const combo = comboByKey.get(comboKey);
-      if (combo) {
-        combos.push(combo);
-        seenKeys.add(comboKey);
-      }
-    });
-
-    return combos;
-  }
-
-  private isSupportedSortBy(sortBy: string): sortBy is VariableAnalysisSortBy {
-    return [
-      'unitName',
-      'variableId',
-      'value',
-      'label',
-      'score',
-      'count',
-      'validOccurrenceCount',
-      'percentage',
-      'percentageTotal',
-      'percentageValid',
-      'totalCount',
-      'validCount',
-      'emptyCount',
-      'emptyPercentage',
-      'statusSummary'
-    ].includes(sortBy);
-  }
+  ): VariableAnalysisTableRowDto[] { return createVariableAnalysisRows(combos, this.variableFrequencies(), this.translate.instant.bind(this.translate)); }
 }

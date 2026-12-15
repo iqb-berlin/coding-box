@@ -1,33 +1,33 @@
 import {
-  BadRequestException, Injectable, Logger, Optional
+  Inject, BadRequestException, Injectable, Logger, Optional
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as fastCsv from 'fast-csv';
-import * as ExcelJS from 'exceljs';
+import ExcelJS from 'exceljs';
 import * as fs from 'fs';
-import archiver = require('archiver');
+import archiver from 'archiver';
 import { PassThrough, Writable } from 'stream';
 import { Repository } from 'typeorm';
-// eslint-disable-next-line import/no-cycle
+import { CsvTransfer } from './csv-transfer';
+import { getErrorMessage, toError } from '../../../utils/error.util';
+
 import {
   CodingResponseFilterService,
   ResponseFilterOptions
 } from './coding-response-filter.service';
 import {
   CodingItemBuilderService,
+  VersionedItemOptions,
   CodingItem,
   CodingVariableAnchorMaps,
   CodingItemVersionRow,
-  CodingItemVersionExportValues
+  CodingListResponseRow
 } from './coding-item-builder.service';
 import { CodingFileCacheService } from './coding-file-cache.service';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
-import {
-  buildGeoGebraFileName,
-  decodeGeoGebraValue
-} from './geogebra-export.util';
+
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
+import { GeoGebraArchiveRows } from './geogebra-archive-rows';
 import { ResponseEntity } from '../../entities/response.entity';
 import { Setting } from '../../entities/setting.entity';
 import { CodingReplayAnchorService } from './coding-replay-anchor.service';
@@ -35,7 +35,6 @@ import {
   MissingsProfilesService,
   ResolvedMissingsProfile
 } from './missings-profiles.service';
-import { resolveVersionedExportValues } from './versioned-results-missing-resolver';
 import { getDeriveErrorCodingListPairKeys } from '../../utils/manual-coding-candidate.util';
 import { isDeriveErrorInManualCodingEnabled } from '../../utils/manual-coding-setting.util';
 
@@ -53,6 +52,14 @@ type ExportProgressCallback = (
     totalRows?: number;
   }
 ) => Promise<void>;
+
+interface VersionedExcelRowsOptions extends VersionedItemOptions {
+  includeReplayUrls: boolean;
+  includeResponseValues: boolean;
+  includeGeoGebraResponseValues: boolean;
+  progressCallback?: ExportProgressCallback;
+  checkCancellation?: () => Promise<void>;
+}
 
 interface VersionedExportProgressState {
   lastReportedRows: number;
@@ -84,7 +91,7 @@ export class CodingListStreamService {
     private readonly responseFilterService: CodingResponseFilterService,
     private readonly itemBuilderService: CodingItemBuilderService,
     private readonly fileCacheService: CodingFileCacheService,
-    private readonly workspaceFilesService: WorkspaceFilesService,
+    @Inject(WORKSPACE_FILE_METADATA_READER) private readonly workspaceFilesService: WorkspaceFileMetadataReader,
     @Optional() private readonly configService?: ConfigService,
     @Optional() private readonly replayAnchorService?: CodingReplayAnchorService,
     @Optional() private readonly missingsProfilesService?: MissingsProfilesService,
@@ -109,34 +116,6 @@ export class CodingListStreamService {
       workspaceId,
       Number(missingsProfileId),
       ['mir', 'mci', 'mbi_mbo', 'mnr', 'mbd']
-    );
-  }
-
-  private buildVersionedExportItem(
-    row: CodingItemVersionRow,
-    version: 'v1' | 'v2' | 'v3',
-    authToken: string,
-    serverUrl: string,
-    workspaceId: number,
-    includeReplayUrls: boolean,
-    includeResponseValues: boolean,
-    includeGeoGebraResponseValues: boolean,
-    variableAnchorMaps: CodingVariableAnchorMaps,
-    exportProfile: ResolvedMissingsProfile
-  ): Promise<CodingItem | null> {
-    const resolvedValues: CodingItemVersionExportValues =
-      resolveVersionedExportValues(row, version, exportProfile);
-    return this.itemBuilderService.buildCodingItemWithVersionRow(
-      row,
-      version,
-      authToken,
-      serverUrl,
-      workspaceId,
-      includeReplayUrls,
-      includeResponseValues,
-      includeGeoGebraResponseValues,
-      variableAnchorMaps,
-      resolvedValues
     );
   }
 
@@ -264,9 +243,9 @@ export class CodingListStreamService {
     trainingRequired?: boolean,
     checkCancellation?: () => Promise<void>
   ): Promise<{
-      filterOptions: ResponseFilterOptions;
-      trainingRequiredMap: Map<string, Set<string>> | null;
-    }> {
+    filterOptions: ResponseFilterOptions;
+    trainingRequiredMap: Map<string, Set<string>> | null;
+  }> {
     await checkCancellation?.();
     const includeDeriveError = await isDeriveErrorInManualCodingEnabled(
       this.settingRepository,
@@ -337,7 +316,7 @@ export class CodingListStreamService {
       return anchorMaps;
     } catch (error) {
       this.logger.warn(
-        `Failed to load replay anchor overrides for workspace ${workspaceId}: ${error.message}`
+        `Failed to load replay anchor overrides for workspace ${workspaceId}: ${getErrorMessage(error)}`
       );
       return new Map(
         unitNames.map(unitName => [unitName, new Map<string, string>()])
@@ -346,8 +325,9 @@ export class CodingListStreamService {
   }
 
   private async loadVariableAnchorMapsForVersionRows(
-    rows: CodingItemVersionRow[],
+    rows: Array<Pick<CodingItemVersionRow, 'unitKey'>>,
     workspaceId: number,
+    knownAnchors: CodingVariableAnchorMaps,
     checkCancellation?: () => Promise<void>
   ): Promise<CodingVariableAnchorMaps> {
     if (!this.replayAnchorService) {
@@ -361,20 +341,22 @@ export class CodingListStreamService {
         .filter(unitName => unitName)
     ));
 
-    if (!unitNames.length) {
-      return new Map();
+    const unknownUnits = unitNames.filter(unitName => !knownAnchors.has(unitName));
+    if (!unknownUnits.length) {
+      return knownAnchors;
     }
 
     try {
-      const anchorMaps = await this.replayAnchorService.getVariableAnchorMaps(unitNames, workspaceId);
+      const anchorMaps = await this.replayAnchorService.getVariableAnchorMaps(unknownUnits, workspaceId);
       await checkCancellation?.();
-      return anchorMaps;
+      anchorMaps.forEach((anchors, unitName) => knownAnchors.set(unitName, anchors));
+      return knownAnchors;
     } catch (error) {
       this.logger.warn(
-        `Failed to load replay anchor overrides for workspace ${workspaceId}: ${error.message}`
+        `Failed to load replay anchor overrides for workspace ${workspaceId}: ${getErrorMessage(error)}`
       );
       return new Map(
-        unitNames.map(unitName => [unitName, new Map<string, string>()])
+        [...unknownUnits.map(unitName => [unitName, new Map<string, string>()] as const), ...knownAnchors]
       );
     }
   }
@@ -396,120 +378,12 @@ export class CodingListStreamService {
     this.fileCacheService.clearCaches();
     const csvStream = fastCsv.format({ headers: true, delimiter: ';' });
 
-    (async () => {
-      try {
-        await checkCancellation?.();
-        const { filterOptions, trainingRequiredMap } =
-          await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
-        await checkCancellation?.();
-        const totalRows = await this.responseFilterService.countResponses(
-          workspace_id,
-          filterOptions
-        );
-        await checkCancellation?.();
-        const batchSize = this.getCodingListExportBatchSize();
-        let lastId = 0;
-        let totalWritten = 0;
-
-        let hasMoreRows = true;
-        while (hasMoreRows) {
-          await checkCancellation?.();
-          const responses = await this.responseFilterService.getResponsesBatch(
-            workspace_id,
-            lastId,
-            batchSize,
-            filterOptions
-          );
-          await checkCancellation?.();
-
-          if (!responses.length) {
-            hasMoreRows = false;
-            continue;
-          }
-
-          const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
-            responses,
-            workspace_id,
-            checkCancellation
-          );
-
-          // Process responses
-          const items: CodingItem[] = [];
-
-          for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
-            if (this.shouldYieldExportRow(responseIndex)) {
-              await checkCancellation?.();
-              await this.yieldToEventLoop();
-            }
-
-            const response = responses[responseIndex];
-            // Apply trainingRequired filter here
-            if (trainingRequired !== undefined && trainingRequiredMap) {
-              const unitKey = response.unit?.name || '';
-              const variableId = response.variableid || '';
-              const isRequired = trainingRequiredMap.get(unitKey.toUpperCase())?.has(variableId) || false;
-              if (isRequired !== trainingRequired) {
-                continue;
-              }
-            }
-
-            const item = await this.itemBuilderService.buildCodingItem(
-              response,
-              authToken,
-              serverUrl!,
-              workspace_id,
-              variableAnchorMaps
-            );
-            if (item) {
-              items.push(item);
-            }
-          }
-
-          // Write items to CSV stream
-          for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
-            if (this.shouldYieldExportRow(itemIndex)) {
-              await checkCancellation?.();
-              await this.yieldToEventLoop();
-            }
-
-            const item = items[itemIndex];
-            const ok = csvStream.write(item);
-            totalWritten += 1;
-
-            if (!ok) {
-              await new Promise(resolve => {
-                csvStream.once('drain', resolve);
-              });
-              await checkCancellation?.();
-            }
-          }
-
-          // Force garbage collection hint after each batch
-          if (global.gc) {
-            global.gc();
-          }
-
-          lastId = responses[responses.length - 1].id;
-
-          if (progressCallback && totalRows > 0) {
-            const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
-            await progressCallback(percentage);
-          }
-
-          await this.yieldToEventLoop();
-        }
-
-        await checkCancellation?.();
-        this.logger.log(`CSV stream finished. Rows written: ${totalWritten}`);
-        csvStream.end();
-      } catch (error) {
-        this.logger.error(`Error streaming CSV export: ${error.message}`);
-        csvStream.emit('error', error);
-      } finally {
-        // Clear caches after export to free memory
-        this.fileCacheService.clearCaches();
-      }
-    })();
+    const transfer = new CsvTransfer(csvStream, checkCancellation);
+    transfer.run(async () => {
+      await this.streamCodingListItems(
+        workspace_id, authToken, serverUrl!, item => transfer.write(item), progressCallback, trainingRequired, transfer.check
+      );
+    }, () => this.fileCacheService.clearCaches());
 
     return csvStream;
   }
@@ -548,102 +422,8 @@ export class CodingListStreamService {
 
     const worksheet = workbook.addWorksheet('Coding List');
 
-    worksheet.columns = [
-      { header: 'unit_key', key: 'unit_key', width: 30 },
-      { header: 'unit_alias', key: 'unit_alias', width: 30 },
-      { header: 'person_login', key: 'person_login', width: 25 },
-      { header: 'person_code', key: 'person_code', width: 25 },
-      { header: 'person_group', key: 'person_group', width: 25 },
-      { header: 'booklet_name', key: 'booklet_name', width: 30 },
-      { header: 'variable_id', key: 'variable_id', width: 30 },
-      { header: 'variable_page', key: 'variable_page', width: 15 },
-      { header: 'variable_anchor', key: 'variable_anchor', width: 30 },
-      { header: 'status_v1', key: 'status_v1', width: 20 },
-      { header: 'url', key: 'url', width: 60 }
-    ];
-
     try {
-      await checkCancellation?.();
-      const { filterOptions, trainingRequiredMap } =
-        await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
-      await checkCancellation?.();
-      const totalRows = await this.responseFilterService.countResponses(
-        workspace_id,
-        filterOptions
-      );
-      await checkCancellation?.();
-      const batchSize = this.getCodingListExportBatchSize();
-      let lastId = 0;
-      let totalWritten = 0;
-
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const responses = await this.responseFilterService.getResponsesBatch(
-          workspace_id,
-          lastId,
-          batchSize,
-          filterOptions
-        );
-        await checkCancellation?.();
-
-        if (!responses.length) {
-          hasMoreRows = false;
-          continue;
-        }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
-          responses,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
-          if (this.shouldYieldExportRow(responseIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const response = responses[responseIndex];
-          // Apply trainingRequired filter here
-          if (trainingRequired !== undefined && trainingRequiredMap) {
-            const unitKey = response.unit?.name || '';
-            const variableId = response.variableid || '';
-            const isRequired = trainingRequiredMap.get(unitKey.toUpperCase())?.has(variableId) || false;
-            if (isRequired !== trainingRequired) {
-              continue;
-            }
-          }
-
-          const item = await this.itemBuilderService.buildCodingItem(
-            response,
-            authToken!,
-            serverUrl!,
-            workspace_id,
-            variableAnchorMaps
-          );
-          if (item) {
-            worksheet.addRow(item).commit();
-            totalWritten += 1;
-          }
-        }
-
-        // Force garbage collection hint after each batch
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = responses[responses.length - 1].id;
-
-        if (progressCallback && totalRows > 0) {
-          const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
-          await progressCallback(percentage);
-        }
-
-        await this.yieldToEventLoop();
-      }
-
-      await checkCancellation?.();
+      const totalWritten = await this.writeCodingListRows(worksheet, workspace_id, authToken, serverUrl, progressCallback, trainingRequired, checkCancellation);
       this.logger.log(`Excel export finished. Rows written: ${totalWritten}`);
 
       // Set up promise to wait for stream completion BEFORE committing
@@ -662,7 +442,7 @@ export class CodingListStreamService {
 
       return Buffer.concat(chunks);
     } catch (error) {
-      this.logger.error(`Error creating Excel export: ${error.message}`);
+      this.logger.error(`Error creating Excel export: ${getErrorMessage(error)}`);
       throw error;
     } finally {
       // Clear caches after export to free memory
@@ -696,6 +476,48 @@ export class CodingListStreamService {
     });
     const worksheet = workbook.addWorksheet('Coding List');
 
+    try {
+      const totalWritten = await this.writeCodingListRows(worksheet, workspace_id, authToken, serverUrl, progressCallback, trainingRequired, checkCancellation);
+      await worksheet.commit();
+      await workbook.commit();
+      await streamComplete;
+      await checkCancellation?.();
+
+      this.logger.log(`Direct-to-file Excel export finished. Rows written: ${totalWritten}`);
+    } catch (error) {
+      outputStream.destroy(toError(error));
+      await streamComplete.catch(() => undefined);
+      if (this.isExportCancellationError(toError(error))) {
+        this.logger.log(`Direct-to-file Excel export cancelled: ${getErrorMessage(error)}`);
+      } else {
+        this.logger.error(`Error creating direct-to-file Excel export: ${getErrorMessage(error)}`);
+      }
+      throw error;
+    } finally {
+      this.fileCacheService.clearCaches();
+    }
+  }
+
+  private matchesTrainingRequirement(
+    response: Pick<CodingListResponseRow, 'unitKey' | 'variableId'>,
+    trainingRequired: boolean | undefined,
+    trainingRequiredMap: Map<string, Set<string>> | null
+  ): boolean {
+    if (trainingRequired === undefined || !trainingRequiredMap) return true;
+    const unitKey = (response.unitKey || '').toUpperCase();
+    const isRequired = trainingRequiredMap.get(unitKey)?.has(response.variableId || '') ?? false;
+    return isRequired === trainingRequired;
+  }
+
+  private async writeCodingListRows(
+    worksheet: ExcelJS.Worksheet,
+    workspace_id: number,
+    authToken?: string,
+    serverUrl?: string,
+    progressCallback?: (percentage: number) => Promise<void>,
+    trainingRequired?: boolean,
+    checkCancellation?: () => Promise<void>
+  ): Promise<number> {
     worksheet.columns = [
       { header: 'unit_key', key: 'unit_key', width: 30 },
       { header: 'unit_alias', key: 'unit_alias', width: 30 },
@@ -710,104 +532,57 @@ export class CodingListStreamService {
       { header: 'url', key: 'url', width: 60 }
     ];
 
-    try {
-      await checkCancellation?.();
-      const { filterOptions, trainingRequiredMap } =
-        await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
-      await checkCancellation?.();
-      const totalRows = await this.responseFilterService.countResponses(
-        workspace_id,
-        filterOptions
-      );
-      await checkCancellation?.();
-      const batchSize = this.getCodingListExportBatchSize();
-      let lastId = 0;
-      let totalWritten = 0;
+    await checkCancellation?.();
+    const { filterOptions, trainingRequiredMap } =
+      await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
+    await checkCancellation?.();
+    const totalRows = await this.responseFilterService.countResponses(
+      workspace_id,
+      filterOptions
+    );
+    await checkCancellation?.();
+    const batchSize = this.getCodingListExportBatchSize();
+    const variableAnchorMaps = await this.replayAnchorService?.getWorkspaceVariableAnchorMaps(workspace_id) ?? new Map();
+    let totalWritten = 0;
 
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const responses = await this.responseFilterService.getResponsesBatch(
+    for await (const { rows: responses, resolvePage } of this.responseFilterService.readCodingListResponseBatches(
+      workspace_id, batchSize, filterOptions
+    )) {
+      await checkCancellation?.();
+
+      for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
+        if (this.shouldYieldExportRow(responseIndex)) {
+          await checkCancellation?.();
+          await this.yieldToEventLoop();
+        }
+
+        const response = responses[responseIndex];
+        if (!this.matchesTrainingRequirement(response, trainingRequired, trainingRequiredMap)) continue;
+
+        const item = await this.itemBuilderService.buildCodingItemFromRow(
+          response,
+          authToken!,
+          serverUrl!,
           workspace_id,
-          lastId,
-          batchSize,
-          filterOptions
+          variableAnchorMaps,
+          await resolvePage(response.unitKey, response.variableId)
         );
-        await checkCancellation?.();
-
-        if (!responses.length) {
-          hasMoreRows = false;
-          continue;
+        if (item) {
+          worksheet.addRow(item).commit();
+          totalWritten += 1;
         }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
-          responses,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
-          if (this.shouldYieldExportRow(responseIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const response = responses[responseIndex];
-          if (trainingRequired !== undefined && trainingRequiredMap) {
-            const unitKey = response.unit?.name || '';
-            const variableId = response.variableid || '';
-            const isRequired = trainingRequiredMap.get(unitKey.toUpperCase())?.has(variableId) || false;
-            if (isRequired !== trainingRequired) {
-              continue;
-            }
-          }
-
-          const item = await this.itemBuilderService.buildCodingItem(
-            response,
-            authToken!,
-            serverUrl!,
-            workspace_id,
-            variableAnchorMaps
-          );
-          if (item) {
-            worksheet.addRow(item).commit();
-            totalWritten += 1;
-          }
-        }
-
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = responses[responses.length - 1].id;
-
-        if (progressCallback && totalRows > 0) {
-          const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
-          await progressCallback(percentage);
-        }
-
-        await this.yieldToEventLoop();
       }
 
-      await checkCancellation?.();
-      await worksheet.commit();
-      await workbook.commit();
-      await streamComplete;
-      await checkCancellation?.();
-
-      this.logger.log(`Direct-to-file Excel export finished. Rows written: ${totalWritten}`);
-    } catch (error) {
-      outputStream.destroy(error);
-      await streamComplete.catch(() => undefined);
-      if (this.isExportCancellationError(error)) {
-        this.logger.log(`Direct-to-file Excel export cancelled: ${error.message}`);
-      } else {
-        this.logger.error(`Error creating direct-to-file Excel export: ${error.message}`);
+      if (progressCallback && totalRows > 0) {
+        const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
+        await progressCallback(percentage);
       }
-      throw error;
-    } finally {
-      this.fileCacheService.clearCaches();
+
+      await this.yieldToEventLoop();
     }
+
+    await checkCancellation?.();
+    return totalWritten;
   }
 
   /**
@@ -873,95 +648,93 @@ export class CodingListStreamService {
     checkCancellation?: () => Promise<void>
   ) {
     try {
+      await this.streamCodingListItems(
+        workspace_id, authToken, serverUrl, dataListener, progressCallback, trainingRequired, checkCancellation
+      );
+      onEnd();
+    } catch (error) {
+      this.logger.error(`Error during JSON stream export: ${getErrorMessage(error)}`);
+      onError(toError(error));
+    } finally {
+      this.fileCacheService.clearCaches();
+    }
+  }
+
+  private async streamCodingListItems(
+    workspace_id: number,
+    authToken: string,
+    serverUrl: string,
+    consume: (item: CodingItem) => void | Promise<void>,
+    progressCallback?: (percentage: number) => Promise<void>,
+    trainingRequired?: boolean,
+    checkCancellation?: () => Promise<void>
+  ): Promise<void> {
+    await checkCancellation?.();
+    const { filterOptions, trainingRequiredMap } =
+      await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
+    await checkCancellation?.();
+    const totalRows = await this.responseFilterService.countResponses(
+      workspace_id,
+      filterOptions
+    );
+    await checkCancellation?.();
+    const batchSize = this.getCodingListExportBatchSize();
+    let lastId = 0;
+    let totalWritten = 0;
+
+    for (;;) {
       await checkCancellation?.();
-      const { filterOptions, trainingRequiredMap } =
-        await this.getCodingListFilterContext(workspace_id, trainingRequired, checkCancellation);
-      await checkCancellation?.();
-      const totalRows = await this.responseFilterService.countResponses(
+      const responses = await this.responseFilterService.getResponsesBatch(
         workspace_id,
+        lastId,
+        batchSize,
         filterOptions
       );
       await checkCancellation?.();
-      const batchSize = this.getCodingListExportBatchSize();
-      let lastId = 0;
-      let totalWritten = 0;
 
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const responses = await this.responseFilterService.getResponsesBatch(
+      if (!responses.length) break;
+
+      const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
+        responses,
+        workspace_id,
+        checkCancellation
+      );
+
+      for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
+        if (this.shouldYieldExportRow(responseIndex)) {
+          await checkCancellation?.();
+          await this.yieldToEventLoop();
+        }
+
+        const response = responses[responseIndex];
+        if (!this.matchesTrainingRequirement({
+          unitKey: response.unit?.name || '', variableId: response.variableid
+        }, trainingRequired, trainingRequiredMap)) continue;
+
+        const item = await this.itemBuilderService.buildCodingItem(
+          response,
+          authToken,
+          serverUrl,
           workspace_id,
-          lastId,
-          batchSize,
-          filterOptions
+          variableAnchorMaps
         );
-        await checkCancellation?.();
-
-        if (!responses.length) {
-          hasMoreRows = false;
-          continue;
+        if (item) {
+          await consume(item);
+          totalWritten += 1;
         }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForResponses(
-          responses,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let responseIndex = 0; responseIndex < responses.length; responseIndex += 1) {
-          if (this.shouldYieldExportRow(responseIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const response = responses[responseIndex];
-          // Apply trainingRequired filter here
-          if (trainingRequired !== undefined && trainingRequiredMap) {
-            const unitKey = response.unit?.name || '';
-            const variableId = response.variableid || '';
-            const isRequired = trainingRequiredMap.get(unitKey.toUpperCase())?.has(variableId) || false;
-            if (isRequired !== trainingRequired) {
-              continue;
-            }
-          }
-
-          const item = await this.itemBuilderService.buildCodingItem(
-            response,
-            authToken,
-            serverUrl,
-            workspace_id,
-            variableAnchorMaps
-          );
-          if (item) {
-            dataListener(item);
-            totalWritten += 1;
-          }
-        }
-
-        // Force garbage collection hint after each batch
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = responses[responses.length - 1].id;
-
-        if (progressCallback && totalRows > 0) {
-          const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
-          await progressCallback(percentage);
-        }
-
-        await this.yieldToEventLoop();
       }
 
-      await checkCancellation?.();
-      // Signal end of stream
-      onEnd();
+      lastId = responses[responses.length - 1].id;
 
-      this.fileCacheService.clearCaches();
-    } catch (error) {
-      this.logger.error(`Error during JSON stream export: ${error.message}`);
-      onError(error);
+      if (progressCallback && totalRows > 0) {
+        const percentage = Math.min(100, Math.round((totalWritten / totalRows) * 100));
+        await progressCallback(percentage);
+      }
+
+      await this.yieldToEventLoop();
     }
+
+    await checkCancellation?.();
   }
 
   /**
@@ -994,127 +767,68 @@ export class CodingListStreamService {
       alwaysWriteHeaders: true
     });
 
-    (async () => {
-      try {
-        await checkCancellation?.();
-        const batchSize = this.getVersionedExportBatchSize();
-        let lastId = 0;
-        let totalWritten = 0;
-        const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-        await progressCallback?.(0, { phase: 'counting' });
-        const totalRows = await this.countVersionedResponseRows(
-          workspace_id,
-          version,
-          checkCancellation
-        );
-        await progressCallback?.(totalRows > 0 ? 1 : 0, {
-          phase: 'writing',
-          processedRows: 0,
-          totalRows
-        });
-        const progressState: VersionedExportProgressState = {
-          lastReportedRows: 0,
-          lastReportedAt: Date.now()
-        };
+    const transfer = new CsvTransfer(csvStream, checkCancellation);
+    transfer.run(async () => {
+      await transfer.check();
+      const batchSize = this.getVersionedExportBatchSize();
+      const variableAnchorMaps = await this.replayAnchorService?.getWorkspaceVariableAnchorMaps(workspace_id) ?? new Map();
+      let totalWritten = 0;
+      const versionExportOptions = this.getVersionedResponseFilterOptions(version);
+      const { totalRows, progressState } = await this.startVersionedExportProgress({
+        workspaceId: workspace_id,
+        version,
+        checkCancellation: transfer.check,
+        progressCallback
+      });
+      const reportProgress = (endOfBatch = false) => this.reportRowBasedProgress(
+        progressCallback, totalWritten, totalRows, progressState, endOfBatch
+      );
+      for await (const { rows, resolvePage } of this.responseFilterService.readVersionedResponseBatches(
+        workspace_id, batchSize, versionExportOptions, includeResponseValues
+      )) {
+        await transfer.check();
 
-        let hasMoreRows = true;
-        while (hasMoreRows) {
-          await checkCancellation?.();
-          const rows = await this.responseFilterService.getVersionedResponsesBatchRaw(
-            workspace_id,
-            lastId,
-            batchSize,
-            versionExportOptions
-          );
-          await checkCancellation?.();
-
-          if (!rows.length) {
-            hasMoreRows = false;
-            continue;
+        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+          if (this.shouldYieldExportRow(rowIndex)) {
+            await transfer.check();
+            await this.yieldToEventLoop();
           }
 
-          const variableAnchorMaps = await this.loadVariableAnchorMapsForVersionRows(
-            rows,
-            workspace_id,
-            checkCancellation
-          );
+          const row = rows[rowIndex];
+          const item = await this.itemBuilderService.buildCodingItemWithVersionRow(row, {
+            workspaceId: workspace_id,
+            version,
+            authToken,
+            serverUrl,
+            includeReplayUrls,
+            includeResponseValues,
+            includeGeoGebraResponseValues,
+            variableAnchorMaps,
+            exportProfile,
+            snapshotPage: await resolvePage(row.unitKey, row.variableId)
+          });
 
-          for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-            if (this.shouldYieldExportRow(rowIndex)) {
-              await checkCancellation?.();
-              await this.yieldToEventLoop();
-            }
-
-            const row = rows[rowIndex];
-            const item = await this.buildVersionedExportItem(
-              row,
-              version,
-              authToken,
-              serverUrl!,
-              workspace_id,
-              includeReplayUrls,
-              includeResponseValues,
-              includeGeoGebraResponseValues,
-              variableAnchorMaps,
-              exportProfile
-            );
-
-            if (item !== null) {
-              const ok = csvStream.write(item);
-              totalWritten += 1;
-              await this.reportRowBasedProgress(
-                progressCallback,
-                totalWritten,
-                totalRows,
-                progressState
-              );
-
-              if (!ok) {
-                await new Promise(resolve => {
-                  csvStream.once('drain', resolve);
-                });
-                await checkCancellation?.();
-              }
-            }
-          }
-
-          // Force garbage collection hint after each batch
-          if (global.gc) {
-            global.gc();
-          }
-
-          lastId = rows[rows.length - 1].id;
-          await this.reportRowBasedProgress(
-            progressCallback,
-            totalWritten,
-            totalRows,
-            progressState,
-            true
-          );
-
-          await this.yieldToEventLoop();
+          if (item === null) continue;
+          await transfer.write(item);
+          totalWritten += 1;
+          await reportProgress();
         }
 
-        await checkCancellation?.();
-        await progressCallback?.(100, {
-          phase: 'finalizing',
-          processedRows: totalWritten,
-          totalRows
-        });
-        this.logger.log(
-          `CSV stream finished for version ${version}. Rows written: ${totalWritten}`
-        );
-        csvStream.end();
-      } catch (error) {
-        this.logger.error(
-          `Error streaming CSV export for version ${version}: ${error.message}`
-        );
-        csvStream.emit('error', error);
-      } finally {
-        // Clear caches after export to free memory
-        this.fileCacheService.clearCaches();
+        await reportProgress(true);
+        await this.yieldToEventLoop();
+        await transfer.check();
       }
-    })();
+
+      await transfer.check();
+      await progressCallback?.(100, {
+        phase: 'finalizing',
+        processedRows: totalWritten,
+        totalRows
+      });
+      this.logger.log(
+        `CSV stream finished for version ${version}. Rows written: ${totalWritten}`
+      );
+    }, () => this.fileCacheService.clearCaches());
 
     return csvStream;
   }
@@ -1161,128 +875,20 @@ export class CodingListStreamService {
 
     const worksheet = workbook.addWorksheet('Coding Results');
 
-    // Define headers based on version (include lower versions)
-    let headers = this.itemBuilderService.getHeadersForVersion(version, includeResponseValues);
-
-    // Add URL column if replay URLs are included
-    if (includeReplayUrls) {
-      headers = [...headers, 'url'];
-    }
-
-    worksheet.columns = headers.map(h => ({ header: h, key: h, width: 20 }));
-
-    const batchSize = this.getVersionedExportBatchSize();
-    let lastId = 0;
-    let totalWritten = 0;
-
     try {
-      await checkCancellation?.();
-      const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-      await progressCallback?.(0, { phase: 'counting' });
-      const totalRows = await this.countVersionedResponseRows(
-        workspace_id,
+      const totalWritten = await this.writeVersionedExcelRows(worksheet, {
+        workspaceId: workspace_id,
         version,
+        exportProfile,
+        authToken,
+        serverUrl,
+        includeReplayUrls,
+        includeResponseValues,
+        includeGeoGebraResponseValues,
+        progressCallback,
         checkCancellation
-      );
-      await progressCallback?.(totalRows > 0 ? 1 : 0, {
-        phase: 'writing',
-        processedRows: 0,
-        totalRows
       });
-      const progressState: VersionedExportProgressState = {
-        lastReportedRows: 0,
-        lastReportedAt: Date.now()
-      };
-
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const rows = await this.responseFilterService.getVersionedResponsesBatchRaw(
-          workspace_id,
-          lastId,
-          batchSize,
-          versionExportOptions
-        );
-        await checkCancellation?.();
-
-        if (!rows.length) {
-          hasMoreRows = false;
-          continue;
-        }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForVersionRows(
-          rows,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-          if (this.shouldYieldExportRow(rowIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const row = rows[rowIndex];
-          const item = await this.buildVersionedExportItem(
-            row,
-            version,
-            authToken || '',
-            serverUrl || '',
-            workspace_id,
-            includeReplayUrls,
-            includeResponseValues,
-            includeGeoGebraResponseValues,
-            variableAnchorMaps,
-            exportProfile
-          );
-
-          if (item !== null) {
-            worksheet.addRow(item).commit(); // Commit each row immediately
-            totalWritten += 1;
-            await this.reportRowBasedProgress(
-              progressCallback,
-              totalWritten,
-              totalRows,
-              progressState
-            );
-          }
-        }
-
-        // Force garbage collection hint after each batch
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = rows[rows.length - 1].id;
-
-        // Log progress every 10 batches
-        if (totalWritten % 10000 === 0) {
-          this.logger.log(
-            `Excel export progress for version ${version}: ${totalWritten} rows written`
-          );
-        }
-
-        await this.reportRowBasedProgress(
-          progressCallback,
-          totalWritten,
-          totalRows,
-          progressState,
-          true
-        );
-
-        await this.yieldToEventLoop();
-      }
-
-      await checkCancellation?.();
-      this.logger.log(
-        `Excel export completed for version ${version}. Rows written: ${totalWritten}`
-      );
-      await progressCallback?.(100, {
-        phase: 'finalizing',
-        processedRows: totalWritten,
-        totalRows
-      });
-
+      this.logger.log(`Excel export completed for version ${version}. Rows written: ${totalWritten}`);
       // Set up promise to wait for stream completion BEFORE committing
       const streamComplete = new Promise<void>((resolve, reject) => {
         stream.on('end', resolve);
@@ -1300,7 +906,7 @@ export class CodingListStreamService {
       return Buffer.concat(chunks);
     } catch (error) {
       this.logger.error(
-        `Error during Excel export for version ${version}: ${error.message}`
+        `Error during Excel export for version ${version}: ${getErrorMessage(error)}`
       );
       throw error;
     } finally {
@@ -1342,119 +948,18 @@ export class CodingListStreamService {
     });
     const worksheet = workbook.addWorksheet('Coding Results');
 
-    let headers = this.itemBuilderService.getHeadersForVersion(version, includeResponseValues);
-
-    if (includeReplayUrls) {
-      headers = [...headers, 'url'];
-    }
-
-    worksheet.columns = headers.map(h => ({ header: h, key: h, width: 20 }));
-
-    const batchSize = this.getVersionedExportBatchSize();
-    let lastId = 0;
-    let totalWritten = 0;
-
     try {
-      await checkCancellation?.();
-      const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-      await progressCallback?.(0, { phase: 'counting' });
-      const totalRows = await this.countVersionedResponseRows(
-        workspace_id,
+      const totalWritten = await this.writeVersionedExcelRows(worksheet, {
+        workspaceId: workspace_id,
         version,
+        exportProfile,
+        authToken,
+        serverUrl,
+        includeReplayUrls,
+        includeResponseValues,
+        includeGeoGebraResponseValues,
+        progressCallback,
         checkCancellation
-      );
-      await progressCallback?.(totalRows > 0 ? 1 : 0, {
-        phase: 'writing',
-        processedRows: 0,
-        totalRows
-      });
-      const progressState: VersionedExportProgressState = {
-        lastReportedRows: 0,
-        lastReportedAt: Date.now()
-      };
-
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const rows = await this.responseFilterService.getVersionedResponsesBatchRaw(
-          workspace_id,
-          lastId,
-          batchSize,
-          versionExportOptions
-        );
-        await checkCancellation?.();
-
-        if (!rows.length) {
-          hasMoreRows = false;
-          continue;
-        }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForVersionRows(
-          rows,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-          if (this.shouldYieldExportRow(rowIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const row = rows[rowIndex];
-          const item = await this.buildVersionedExportItem(
-            row,
-            version,
-            authToken || '',
-            serverUrl || '',
-            workspace_id,
-            includeReplayUrls,
-            includeResponseValues,
-            includeGeoGebraResponseValues,
-            variableAnchorMaps,
-            exportProfile
-          );
-
-          if (item !== null) {
-            worksheet.addRow(item).commit();
-            totalWritten += 1;
-            await this.reportRowBasedProgress(
-              progressCallback,
-              totalWritten,
-              totalRows,
-              progressState
-            );
-          }
-        }
-
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = rows[rows.length - 1].id;
-
-        if (totalWritten % 10000 === 0) {
-          this.logger.log(
-            `Direct-to-file Excel export progress for version ${version}: ${totalWritten} rows written`
-          );
-        }
-
-        await this.reportRowBasedProgress(
-          progressCallback,
-          totalWritten,
-          totalRows,
-          progressState,
-          true
-        );
-
-        await this.yieldToEventLoop();
-      }
-
-      await checkCancellation?.();
-      await progressCallback?.(100, {
-        phase: 'finalizing',
-        processedRows: totalWritten,
-        totalRows
       });
       await worksheet.commit();
       await workbook.commit();
@@ -1465,19 +970,128 @@ export class CodingListStreamService {
         `Direct-to-file Excel export completed for version ${version}. Rows written: ${totalWritten}`
       );
     } catch (error) {
-      outputStream.destroy(error);
+      outputStream.destroy(toError(error));
       await streamComplete.catch(() => undefined);
-      if (this.isExportCancellationError(error)) {
-        this.logger.log(`Direct-to-file Excel export for version ${version} cancelled: ${error.message}`);
+      if (this.isExportCancellationError(toError(error))) {
+        this.logger.log(`Direct-to-file Excel export for version ${version} cancelled: ${getErrorMessage(error)}`);
       } else {
         this.logger.error(
-          `Error during direct-to-file Excel export for version ${version}: ${error.message}`
+          `Error during direct-to-file Excel export for version ${version}: ${getErrorMessage(error)}`
         );
       }
       throw error;
     } finally {
       this.fileCacheService.clearCaches();
     }
+  }
+
+  private async startVersionedExportProgress({
+    workspaceId, version, progressCallback, checkCancellation
+  }: Pick<VersionedExcelRowsOptions, 'workspaceId' | 'version' | 'progressCallback' | 'checkCancellation'>): Promise<{ totalRows: number; progressState: VersionedExportProgressState }> {
+    await checkCancellation?.();
+    await progressCallback?.(0, { phase: 'counting' });
+    const totalRows = await this.countVersionedResponseRows(workspaceId, version, checkCancellation);
+    await progressCallback?.(totalRows > 0 ? 1 : 0, { phase: 'writing', processedRows: 0, totalRows });
+    return { totalRows, progressState: { lastReportedRows: 0, lastReportedAt: Date.now() } };
+  }
+
+  private async writeVersionedExcelRows(
+    worksheet: ExcelJS.Worksheet,
+    options: VersionedExcelRowsOptions,
+    attachments?: GeoGebraArchiveRows
+  ): Promise<number> {
+    const { progressCallback, checkCancellation, ...itemOptions } = options;
+    const {
+      workspaceId, version, includeResponseValues, includeReplayUrls
+    } = itemOptions;
+    const headers = this.itemBuilderService.getHeadersForVersion(version, includeResponseValues);
+    const columns = includeReplayUrls ? [...headers, 'url'] : headers;
+    worksheet.columns = columns.map(header => ({
+      header, key: header, width: attachments && header === 'value' ? 35 : 20
+    }));
+
+    const batchSize = this.getVersionedExportBatchSize();
+    const knownAnchors: CodingVariableAnchorMaps = new Map();
+    let lastId = 0;
+    let totalWritten = 0;
+
+    const versionExportOptions = this.getVersionedResponseFilterOptions(version);
+    const { totalRows, progressState } = await this.startVersionedExportProgress(options);
+
+    while (true) {
+      await checkCancellation?.();
+      const rows = await this.responseFilterService.getVersionedResponsesBatchRaw(
+        workspaceId,
+        lastId,
+        batchSize,
+        versionExportOptions,
+        includeResponseValues
+      );
+      await checkCancellation?.();
+
+      if (!rows.length) break;
+
+      const variableAnchorMaps = await this.loadVariableAnchorMapsForVersionRows(
+        rows,
+        workspaceId,
+        knownAnchors,
+        checkCancellation
+      );
+
+      for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+        if (this.shouldYieldExportRow(rowIndex)) {
+          await checkCancellation?.();
+          await this.yieldToEventLoop();
+        }
+
+        const row = rows[rowIndex];
+        const item = await this.itemBuilderService.buildCodingItemWithVersionRow(row, {
+          ...itemOptions,
+          variableAnchorMaps
+        });
+
+        if (item !== null) {
+          worksheet.addRow(attachments ? attachments.toWorksheetRow(item, row.id) : item).commit();
+          totalWritten += 1;
+          await this.reportRowBasedProgress(
+            progressCallback,
+            totalWritten,
+            totalRows,
+            progressState
+          );
+        }
+      }
+
+      lastId = rows[rows.length - 1].id;
+
+      // Log progress every 10 batches
+      if (totalWritten % 10000 === 0) {
+        this.logger.log(
+          `Excel export progress for version ${version}: ${totalWritten} rows written`
+        );
+      }
+
+      await this.reportRowBasedProgress(
+        progressCallback,
+        totalWritten,
+        totalRows,
+        progressState,
+        true
+      );
+
+      await this.yieldToEventLoop();
+    }
+
+    if (attachments?.count === 0) {
+      throw new Error('GeoGebra-ZIP-Export abgebrochen: Im exportierten Datenbestand wurden keine GeoGebra-Antworten gefunden.');
+    }
+    await checkCancellation?.();
+    await progressCallback?.(100, {
+      phase: 'finalizing',
+      processedRows: totalWritten,
+      totalRows
+    });
+    return totalWritten;
   }
 
   async getCodingResultsByVersionAsGeoGebraZip(
@@ -1593,157 +1207,23 @@ export class CodingListStreamService {
     });
     const worksheet = workbook.addWorksheet('Coding Results');
 
-    let headers = this.itemBuilderService.getHeadersForVersion(version, true);
-    if (includeReplayUrls) {
-      headers = [...headers, 'url'];
-    }
-    worksheet.columns = headers.map(h => ({ header: h, key: h, width: h === 'value' ? 35 : 20 }));
-
-    const usedRelativePaths = new Set<string>();
-    let geoGebraBytes = 0;
-    let geoGebraFileCount = 0;
-    const geoGebraExportLimits = this.getGeoGebraExportLimits();
-    const batchSize = this.getVersionedExportBatchSize();
-    let lastId = 0;
-    let totalWritten = 0;
-
+    const attachments = new GeoGebraArchiveRows(
+      this.getGeoGebraExportLimits(),
+      (buffer, name) => zipArchive.append(buffer, { name })
+    );
     try {
-      await checkCancellation?.();
-      const versionExportOptions = this.getVersionedResponseFilterOptions(version);
-      await progressCallback?.(0, { phase: 'counting' });
-      const totalRows = await this.countVersionedResponseRows(
-        workspace_id,
+      const totalWritten = await this.writeVersionedExcelRows(worksheet, {
+        workspaceId: workspace_id,
         version,
+        exportProfile,
+        authToken,
+        serverUrl,
+        includeReplayUrls,
+        includeResponseValues: true,
+        includeGeoGebraResponseValues: true,
+        progressCallback,
         checkCancellation
-      );
-      await progressCallback?.(totalRows > 0 ? 1 : 0, {
-        phase: 'writing',
-        processedRows: 0,
-        totalRows
-      });
-      const progressState: VersionedExportProgressState = {
-        lastReportedRows: 0,
-        lastReportedAt: Date.now()
-      };
-
-      let hasMoreRows = true;
-      while (hasMoreRows) {
-        await checkCancellation?.();
-        const rows = await this.responseFilterService.getVersionedResponsesBatchRaw(
-          workspace_id,
-          lastId,
-          batchSize,
-          versionExportOptions
-        );
-        await checkCancellation?.();
-
-        if (!rows.length) {
-          hasMoreRows = false;
-          continue;
-        }
-
-        const variableAnchorMaps = await this.loadVariableAnchorMapsForVersionRows(
-          rows,
-          workspace_id,
-          checkCancellation
-        );
-
-        for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
-          if (this.shouldYieldExportRow(rowIndex)) {
-            await checkCancellation?.();
-            await this.yieldToEventLoop();
-          }
-
-          const row = rows[rowIndex];
-          const item = await this.buildVersionedExportItem(
-            row,
-            version,
-            authToken || '',
-            serverUrl || '',
-            workspace_id,
-            includeReplayUrls,
-            true,
-            true,
-            variableAnchorMaps,
-            exportProfile
-          );
-
-          if (item !== null) {
-            const rowData = { ...item } as Record<string, unknown>;
-            const geoGebraBuffer = decodeGeoGebraValue(item.value);
-
-            if (geoGebraBuffer) {
-              const nextFileCount = geoGebraFileCount + 1;
-              if (nextFileCount > geoGebraExportLimits.maxFileCount) {
-                throw new Error(
-                  `GeoGebra-ZIP-Export abgebrochen: ${nextFileCount} GeoGebra-Dateien überschreiten das Limit von ${geoGebraExportLimits.maxFileCount}.`
-                );
-              }
-              geoGebraBytes += geoGebraBuffer.length;
-              if (geoGebraBytes > geoGebraExportLimits.maxBytes) {
-                throw new Error(
-                  `GeoGebra-ZIP-Export abgebrochen: ${geoGebraBytes} Bytes GeoGebra-Daten überschreiten das Limit von ${geoGebraExportLimits.maxBytes} Bytes.`
-                );
-              }
-
-              const relativePath = this.createUniqueGeoGebraRelativePath(
-                {
-                  responseId: row.id,
-                  personLogin: item.person_login,
-                  personCode: item.person_code,
-                  bookletName: item.booklet_name,
-                  unitKey: item.unit_key,
-                  variableId: item.variable_id
-                },
-                usedRelativePaths
-              );
-
-              rowData.value = {
-                text: relativePath.split('/').pop() || relativePath,
-                hyperlink: relativePath
-              };
-              geoGebraFileCount += 1;
-              zipArchive.append(geoGebraBuffer, { name: relativePath });
-            }
-
-            worksheet.addRow(rowData).commit();
-            totalWritten += 1;
-            await this.reportRowBasedProgress(
-              progressCallback,
-              totalWritten,
-              totalRows,
-              progressState
-            );
-          }
-        }
-
-        if (global.gc) {
-          global.gc();
-        }
-
-        lastId = rows[rows.length - 1].id;
-
-        await this.reportRowBasedProgress(
-          progressCallback,
-          totalWritten,
-          totalRows,
-          progressState,
-          true
-        );
-
-        await this.yieldToEventLoop();
-      }
-
-      if (geoGebraFileCount === 0) {
-        throw new Error('GeoGebra-ZIP-Export abgebrochen: Im exportierten Datenbestand wurden keine GeoGebra-Antworten gefunden.');
-      }
-
-      await checkCancellation?.();
-      await progressCallback?.(100, {
-        phase: 'finalizing',
-        processedRows: totalWritten,
-        totalRows
-      });
+      }, attachments);
       await worksheet.commit();
       await workbook.commit();
       await checkCancellation?.();
@@ -1752,42 +1232,18 @@ export class CodingListStreamService {
       await checkCancellation?.();
 
       this.logger.log(
-        `GeoGebra ZIP export completed for version ${version}. Rows written: ${totalWritten}, GeoGebra files: ${geoGebraFileCount}`
+        `GeoGebra ZIP export completed for version ${version}. Rows written: ${totalWritten}, GeoGebra files: ${attachments.count}`
       );
     } catch (error) {
       zipArchive.abort();
       workbookStream.destroy();
       outputStream.destroy();
       this.logger.error(
-        `Error during GeoGebra ZIP export for version ${version}: ${error.message}`
+        `Error during GeoGebra ZIP export for version ${version}: ${getErrorMessage(error)}`
       );
       throw error;
     } finally {
       this.fileCacheService.clearCaches();
     }
-  }
-
-  private createUniqueGeoGebraRelativePath(
-    parts: {
-      responseId: number;
-      personLogin?: string;
-      personCode?: string;
-      bookletName?: string;
-      unitKey?: string;
-      variableId?: string;
-    },
-    usedRelativePaths: Set<string>
-  ): string {
-    const baseFileName = buildGeoGebraFileName(parts);
-    let relativePath = `geogebra/${baseFileName}`;
-    let suffix = 2;
-
-    while (usedRelativePaths.has(relativePath)) {
-      relativePath = `geogebra/${baseFileName.replace(/\.ggb$/, `-${suffix}.ggb`)}`;
-      suffix += 1;
-    }
-
-    usedRelativePaths.add(relativePath);
-    return relativePath;
   }
 }

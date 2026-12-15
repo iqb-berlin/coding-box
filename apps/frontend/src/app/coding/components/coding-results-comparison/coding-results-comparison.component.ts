@@ -1,51 +1,65 @@
 import {
-  Component, Inject, inject, OnInit,
-  ViewChild
+  Component, inject, OnInit, computed, signal, ChangeDetectionStrategy, OnDestroy
 } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
+import { toSignal } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA,
-  MatDialog,
   MatDialogModule,
   MatDialogRef
 } from '@angular/material/dialog';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { MatTableModule, MatTableDataSource } from '@angular/material/table';
-import { MatSort, MatSortModule, Sort } from '@angular/material/sort';
-import {
-  MatPaginator, MatPaginatorIntl, MatPaginatorModule, PageEvent
-} from '@angular/material/paginator';
+import { MatTableDataSource } from '@angular/material/table';
+import { Sort } from '@angular/material/sort';
+import { MatPaginatorIntl, PageEvent } from '@angular/material/paginator';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
-import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { FormsModule, FormControl, ReactiveFormsModule } from '@angular/forms';
+import { FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { SelectionModel } from '@angular/cdk/collections';
 
 import { MatSnackBar } from '@angular/material/snack-bar';
 import {
-  debounceTime, distinctUntilChanged, finalize, Subject, takeUntil
+  debounceTime, distinctUntilChanged, filter as filterWorkspace, Subject, take, takeUntil
 } from 'rxjs';
-import { normalizeTestperson } from '../../../replay/utils/token-utils';
+import { TrainingComparisonCoders } from './training-comparison-coders';
+import { ComparisonWarning, trainingComparisonWarnings } from './training-comparison-warnings';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
+import { variableKey } from '../../utils/variable-key.util';
+import { TrainingDiscussionRecovery, TrainingDiscussionRecoveryDraft } from './training-discussion-recovery.service';
+import { mapDiscussionCodeForDisplay } from './training-discussion-values';
+import { TrainingDiscussionEditorFacade, DiscussionEditContext } from './training-discussion-editor.facade';
+import {
+  comparisonPresentation, selectedCodeSlots, ComparisonSelection, modalValueSummary, ModalValueSummary
+} from './training-comparison-presentation';
+import type { TrainingCodingComparisonPageDto, WithinTrainingCodingComparisonPageDto } from '../../../../../../../api-dto/coding/training-comparison.dto';
+import { TrainingComparisonDataFacade } from './training-comparison-data.facade';
+import {
+  TrainingComparison, WithinTrainingComparison, NotesFilterMode, ComparisonStatus, ComparisonCoderResult, ModalValueDisplay
+} from './comparison-view.models';
+import { TrainingComparisonSelectionComponent } from './training-comparison-selection.component';
+import { TrainingComparisonTableComponent, ComparisonTableRow } from './training-comparison-table.component';
+import { VariableKappaSummary } from './training-reliability';
+import { TrainingReliabilityFacade, TrainingReliabilityContext } from './training-reliability.facade';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
+import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
+import { reviewCodeSelections as buildReviewCodeSelections, findReplayRow } from './training-comparison-replay';
 import { PostMessage, PostMessageService } from '../../../core/services/post-message.service';
 import { CodingTrainingBackendService } from '../../services/coding-training-backend.service';
 import type {
-  TrainingKappaStatisticsDto,
   TrainingKappaVariableDto as KappaVariable
 } from '../../../../../../../api-dto/coding/training-kappa-statistics.dto';
-import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { CoderTraining } from '../../models/coder-training.model';
 import { CodingStatisticsService } from '../../services/coding-statistics.service';
 import { AppService } from '../../../core/services/app.service';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import type { ReviewCodeSelection } from '../../../replay/services/units-replay.service';
 import {
   hasInvalidRegexFilter,
@@ -55,11 +69,7 @@ import {
   getTrainingOptionMeta,
   getTrainingOptionTitle
 } from '../../utils/coder-training-display';
-import {
-  ApplyTrainingDiscussionResultsDialogData,
-  ApplyTrainingDiscussionResultsDialogComponent,
-  ApplyTrainingDiscussionResultsDialogResult
-} from './apply-training-discussion-results-dialog.component';
+import { TrainingDiscussionApplyFacade } from './training-discussion-apply.facade';
 import { TrainingDiscussionApplySource } from '../../../../../../../api-dto/coding/training-discussion-apply.dto';
 import {
   TrainingComparisonSummaryDto,
@@ -93,61 +103,6 @@ export interface CodingResultsComparisonDialogData {
   initialMode?: CodingResultsComparisonMode;
 }
 
-interface TrainingComparison {
-  responseId: number;
-  unitName: string;
-  variableId: string;
-  personCode: string;
-  personLogin: string;
-  personGroup: string;
-  bookletName?: string;
-  testPerson: string;
-  givenAnswer?: string;
-  coders: Array<{
-    trainingId: number;
-    trainingLabel: string;
-    coderId: number;
-    coderName: string;
-    code: string | null;
-    score: number | null;
-    notes?: string | null;
-    codingIssueOption?: number | null;
-  }>;
-}
-
-interface WithinTrainingComparison {
-  responseId: number;
-  unitName: string;
-  variableId: string;
-  testperson?: string;
-  personLogin?: string;
-  personCode?: string;
-  personGroup?: string;
-  bookletName?: string;
-  givenAnswer?: string;
-  replayCode?: number | null;
-  replayScore?: number | null;
-  discussionCode?: number | null;
-  discussionScore?: number | null;
-  discussionNotes?: string | null;
-  discussionManagerUserId?: number | null;
-  discussionManagerName?: string | null;
-  discussionSource?: 'manual' | 'auto_agreement' | null;
-  modalValueDisplay?: ModalValueDisplay;
-  coders: Array<{
-    jobId: number;
-    coderName: string;
-    code: string | null;
-    score: number | null;
-    notes?: string | null;
-    codingIssueOption?: number | null;
-  }>;
-}
-
-type NotesFilterMode = 'all' | 'none' | 'with-notes';
-type ComparisonStatus = 'match' | 'differ' | 'incomplete' | 'not_comparable';
-type ComparisonCoderResult = TrainingComparison['coders'][number] | WithinTrainingComparison['coders'][number];
-
 interface ReplayDisplayOptions {
   showScore?: boolean;
   allowComments?: boolean;
@@ -167,56 +122,10 @@ interface ComparisonFilters {
 
 type RegexComparisonFilterField = 'unitName' | 'variableId' | 'personLogin' | 'personGroup' | 'bookletName';
 
-type KappaStatistics = Omit<TrainingKappaStatisticsDto, 'workspaceSummary'> & {
-  workspaceSummary: TrainingKappaStatisticsDto['workspaceSummary'] & {
-    meanAgreement?: number | null;
-  };
-};
-
-interface VariableKappaSummary {
-  key: string;
-  unitName: string;
-  variableId: string;
-  meanKappa: number | null;
-  meanBrennanPredigerKappa: number | null;
-  fleissKappa: number | null;
-  fleissCaseCount: number;
-  fleissPossibleCaseCount: number;
-  meanAgreement: number | null;
-  caseCount: number;
-  validPairCount: number;
-}
-
-interface ComparisonWarning {
-  icon: string;
-  text: string;
-  severity: 'info' | 'warn';
-}
-
 interface SelectedCodeSlot {
   code: string | null;
   hasEntry: boolean;
   trainingId?: number;
-}
-
-interface TrainingDiscussionRecoveryEntry {
-  responseId: number;
-  codeValue: string;
-  score: number | null;
-  notes: string;
-}
-
-interface TrainingDiscussionRecoveryDraft {
-  workspaceId: number;
-  trainingId: number;
-  entries: TrainingDiscussionRecoveryEntry[];
-}
-
-interface ModalValueSummary {
-  modalValue: string | null;
-  deviationCount: number | null;
-  validCount: number;
-  isTie: boolean;
 }
 
 const EMPTY_COMPARISON_SUMMARY: TrainingComparisonSummaryDto = {
@@ -232,45 +141,49 @@ const EMPTY_COMPARISON_SUMMARY: TrainingComparisonSummaryDto = {
 
 const TABLE_FILTER_DEBOUNCE_MS = 400;
 
-interface ModalValueDisplay {
-  valueText: string;
-  deviationText: string;
-  tooltip: string;
-}
-
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coding-results-comparison',
   templateUrl: './coding-results-comparison.component.html',
   styleUrls: ['./coding-results-comparison.component.scss'],
   standalone: true,
+  providers: [TrainingReliabilityFacade, TrainingComparisonDataFacade, TrainingDiscussionRecovery, TrainingDiscussionApplyFacade, TrainingDiscussionEditorFacade],
   imports: [
+    TrainingComparisonTableComponent,
+    TrainingComparisonSelectionComponent,
     CommonModule,
     TranslateModule,
     FormsModule,
-    ReactiveFormsModule,
     MatDialogModule,
-    MatTableModule,
-    MatSortModule,
-    MatPaginatorModule,
     MatProgressSpinner,
     MatButtonModule,
     MatIcon,
     MatFormFieldModule,
     MatInputModule,
-    MatCheckboxModule,
     MatRadioModule,
     MatSelectModule,
     MatSlideToggleModule,
     MatTooltipModule
   ]
 })
-export class CodingResultsComparisonComponent implements OnInit {
-  @ViewChild(MatSort) sort!: MatSort;
-  @ViewChild(MatPaginator) set matPaginator(mp: MatPaginator) {
-    if (mp) {
-      this.paginator = mp;
-    }
+export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
+  private readonly uiTranslate = injectUiTranslator();
+
+  protected readonly variableKey = variableKey;
+
+  readonly permissions = inject(CodingPermissionsService);
+
+  get canEditDiscussion(): boolean {
+    if (!this.contextActive) return false;
+    const training = this.getSelectedWithinTraining();
+    return this.permissions.canApply || (!!training && this.permissions.canEdit(training));
   }
+
+  protected dialogRef = inject<MatDialogRef<CodingResultsComparisonComponent>>(MatDialogRef);
+  data = inject<CodingResultsComparisonDialogData>(MAT_DIALOG_DATA);
+  private paginatorIntl = inject(MatPaginatorIntl);
+
+  protected readonly onActionKeydown = activateOnKeyboard;
 
   private codingTrainingBackendService = inject(CodingTrainingBackendService);
   private translate = inject(TranslateService);
@@ -280,79 +193,143 @@ export class CodingResultsComparisonComponent implements OnInit {
   private workspaceSettingsService = inject(WorkspaceSettingsService);
   private postMessageService = inject(PostMessageService);
   private sessionRecoveryService = inject(SessionRecoveryService);
-  private dialog = inject(MatDialog);
-  private testPersonCodingService = inject(TestPersonCodingService);
   private ngUnsubscribe = new Subject<void>();
-  private comparisonRequestCancel$ = new Subject<void>();
-  private kappaRequestCancel$ = new Subject<void>();
+  private contextActive = true;
+  private discussionContextId = 0;
   private tableFilterChanges$ = new Subject<string>();
-  private comparisonRequestId = 0;
-  private kappaRequestId = 0;
   private coderTrainingsRequestId = 0;
-  private paginator?: MatPaginator;
-  private hasInitializedBetweenCoderSelection = false;
-  private hasInitializedWithinCoderSelection = false;
   private unregisterRecoveryProvider: (() => void) | null = null;
-  private readonly trainingDiscussionRecoveryKey = 'training-discussion-active-state';
+  private readonly discussionRecovery = inject(TrainingDiscussionRecovery);
+  private readonly discussionEditor = inject(TrainingDiscussionEditorFacade);
+  private readonly trainingDiscussionRecoveryKey = this.discussionRecovery.key;
 
-  isLoading = false;
-  isLoadingKappa = false;
-  isApplyingDiscussionResults = false;
+  private readonly comparisons = inject(TrainingComparisonDataFacade);
+  readonly isLoading = this.comparisons.isLoading;
+  private readonly reliability = inject(TrainingReliabilityFacade);
+  readonly isLoadingKappa = this.reliability.isLoading;
+  private readonly discussionApply = inject(TrainingDiscussionApplyFacade);
+  protected readonly isApplyingDiscussionResults = this.discussionApply.isApplyingDiscussionResults;
   dataSource = new MatTableDataSource<TrainingComparison | WithinTrainingComparison>([]);
   displayedColumns: string[] = ['index', 'unitVariable', 'personInfo', 'replay', 'givenAnswer', 'match'];
-  dynamicCoderColumns: string[] = [];
-  availableTrainings: CoderTraining[] = [];
-  filteredTrainings: CoderTraining[] = [];
-  selectedTrainings = new SelectionModel<number>(true, []);
-  comparisonData: TrainingComparison[] = [];
-  withinTrainingData: WithinTrainingComparison[] = [];
-  comparisonMode: CodingResultsComparisonMode = 'between-trainings';
+  protected dynamicCoderColumns: string[] = [];
+  readonly availableTrainings = signal<CoderTraining[]>([]);
+  private readonly trainingFilter = signal('');
+  readonly filteredTrainings = computed(() => {
+    const filter = this.trainingFilter();
+    const trainings = this.availableTrainings();
+    return filter ? trainings.filter(training => (
+      `${training.label} ${training.id} ${this.getTrainingOptionMeta(training)}`.toLowerCase().includes(filter)
+    )) : trainings;
+  });
+
+  readonly selectedTrainings = new SelectionModel<number>(true, []);
+  private readonly trainingSelectionChange = toSignal(this.selectedTrainings.changed, { initialValue: null });
+  private readonly comparisonDataState = signal<TrainingComparison[]>([]);
+
+  get comparisonData(): TrainingComparison[] {
+    return this.comparisonDataState();
+  }
+
+  set comparisonData(value: TrainingComparison[]) {
+    this.comparisonDataState.set(value);
+  }
+
+  private readonly withinTrainingDataState = signal<WithinTrainingComparison[]>([]);
+  get withinTrainingData(): WithinTrainingComparison[] { return this.withinTrainingDataState(); }
+  set withinTrainingData(value: WithinTrainingComparison[]) { this.withinTrainingDataState.set(value); }
+  private readonly comparisonModeState = signal<CodingResultsComparisonMode>('between-trainings');
+
+  get comparisonMode(): CodingResultsComparisonMode {
+    return this.comparisonModeState();
+  }
+
+  set comparisonMode(value: CodingResultsComparisonMode) {
+    this.comparisonModeState.set(value);
+  }
+
+  // Scan result codes once per page; selection and label changes only filter the training list.
+  private readonly trainingIdsWithCodes = computed(() => {
+    const ids = new Set<number>();
+    this.comparisonData.forEach(row => row.coders.forEach(coder => {
+      if (coder.code !== null) ids.add(coder.trainingId);
+    }));
+    return ids;
+  });
+
+  private readonly selectedTrainingsWithoutCodes = computed(() => {
+    if (this.comparisonMode !== 'between-trainings' || this.comparisonData.length === 0) {
+      return [];
+    }
+    this.trainingSelectionChange();
+    const idsWithCodes = this.trainingIdsWithCodes();
+    return this.availableTrainings().filter(training => (
+      this.selectedTrainings.isSelected(training.id) && !idsWithCodes.has(training.id)
+    ));
+  });
+
   selectedTrainingForWithin: number | null = null;
 
-  availableCoders: Array<{ jobId: number; coderName: string }> = [];
-  codersFormControl = new FormControl<number[]>([]);
-  selectedCoderIds = new SelectionModel<number>(true, []);
+  readonly coderSelection = new TrainingComparisonCoders();
+  readonly codersFormControl = this.coderSelection.within;
+  readonly codersFromTrainingsFormControl = this.coderSelection.between;
 
-  // For Between Trainings Mode
-  availableCodersFromTrainings: Array<{ trainingId: number; trainingLabel: string; coderId: number; coderName: string }> = [];
-  codersFromTrainingsFormControl = new FormControl<string[]>([]); // Storing composite keys like "trainingId_coderId"
-  selectedCodersFromTrainings = new Set<string>();
+  private readonly withinCoderSelection = toSignal(this.codersFormControl.valueChanges, { initialValue: this.codersFormControl.value });
+  private readonly betweenCoderSelection = toSignal(this.codersFromTrainingsFormControl.valueChanges, { initialValue: this.codersFromTrainingsFormControl.value });
+  private readonly comparisonSelection = computed<ComparisonSelection>(() => {
+    this.trainingSelectionChange();
+    return {
+      mode: this.comparisonMode,
+      trainingIds: [...this.selectedTrainings.selected],
+      coderKeys: this.betweenCoderSelection() ?? [],
+      jobIds: this.withinCoderSelection() ?? []
+    };
+  });
+
+  protected readonly comparisonPresentations = computed(() => {
+    const selection = this.comparisonSelection();
+    const rows = selection.mode === 'between-trainings' ? this.comparisonData : this.withinTrainingData;
+    return new Map(rows.map(row => [row, comparisonPresentation(row, selection)]));
+  });
+
+  protected getComparisonPresentation(row: TrainingComparison | WithinTrainingComparison) {
+    return this.comparisonPresentations().get(row) ?? comparisonPresentation(row, this.comparisonSelection());
+  }
 
   totalComparisons = 0;
   matchingComparisons = 0;
   matchingPercentage = 0;
   incompleteComparisons = 0;
-  notComparableComparisons = 0;
+  protected notComparableComparisons = 0;
   totalItems = 0;
-  pageIndex = 0;
-  pageSize = 50;
-  sortBy: TrainingComparisonSortBy = 'unitName';
-  sortDirection: TrainingComparisonSortDirection = 'asc';
+  protected pageIndex = 0;
+  protected pageSize = 50;
+  protected sortBy: TrainingComparisonSortBy = 'unitName';
+  protected sortDirection: TrainingComparisonSortDirection = 'asc';
   comparisonSummary: TrainingComparisonSummaryDto = { ...EMPTY_COMPARISON_SUMMARY };
 
   // Cohen's Kappa properties
-  kappaStatistics: KappaStatistics | null = null;
+  readonly kappaStatistics = this.reliability.statistics;
 
-  showKappaStatistics = false;
-  useWeightedMean = true;
-  useCodeLevel = true; // true = code level, false = score level
-  isExportingReliability = false;
+  readonly showKappaStatistics = signal(false);
+  readonly useWeightedMean = this.reliability.useWeightedMean;
+  readonly useCodeLevel = this.reliability.useCodeLevel; // true = code level, false = score level
+  readonly isExportingReliability = this.reliability.isExporting;
 
-  originalKappaStatistics: KappaStatistics | null = null; // Store original for filtering
-  variableKappaSummaries: VariableKappaSummary[] = [];
+  readonly originalKappaStatistics = this.reliability.originalStatistics;
+  readonly variableKappaSummaries = this.reliability.variableKappaSummaries;
 
   readonly codingIssueLabelMap: Record<number, string> = {
-    [-1]: 'Code-Vergabe unsicher',
-    [-2]: 'Neuer Code nötig',
-    [-3]: 'Ungültig (Spaßantwort)',
-    [-4]: 'Technische Probleme'
+    [-1]: 'coding.trainings.compare.issue-uncertain',
+    [-2]: 'coding.trainings.compare.issue-new-code',
+    [-3]: 'coding.trainings.compare.issue-invalid',
+    [-4]: 'coding.trainings.compare.issue-technical'
   };
 
   readonly codingIssueShortLabelMap: Record<number, string> = {
-    [-1]: 'Unsicher',
-    [-2]: 'Neuer Code',
-    [-3]: 'Spaßantwort',
-    [-4]: 'Technisch'
+    [-1]: 'coding.trainings.compare.issue-uncertain-short',
+    [-2]: 'coding.trainings.compare.issue-new-code-short',
+    [-3]: 'coding.trainings.compare.issue-invalid-short',
+    [-4]: 'coding.trainings.compare.issue-technical-short'
   };
 
   private readonly standaloneCodingIssueOptionIds = new Set([-3, -4]);
@@ -367,26 +344,69 @@ export class CodingResultsComparisonComponent implements OnInit {
     notesMode: 'all'
   };
 
-  enableRegexSearch = false;
+  readonly enableRegexSearch = signal(false);
 
-  discussionManagerLabel = '';
-  discussionCodeByResponseId: Record<number, string> = {};
-  discussionScoreByResponseId: Record<number, number | null> = {};
-  discussionNotesByResponseId: Record<number, string> = {};
-  discussionErrorByResponseId: Record<number, string> = {};
-  isSavingDiscussionByResponseId: Record<number, boolean> = {};
-  private pendingDiscussionNotesByResponseId: Record<number, string> = {};
-  readonly emptyModalValueDisplay: ModalValueDisplay = {
+  readonly discussionManagerLabel = this.discussionEditor.managerLabel;
+  readonly discussionCodeByResponseId = this.discussionEditor.codes;
+  readonly discussionScoreByResponseId = this.discussionEditor.scores;
+  readonly discussionNotesByResponseId = this.discussionEditor.notes;
+  readonly discussionErrorByResponseId = this.discussionEditor.errors;
+  readonly isSavingDiscussionByResponseId = this.discussionEditor.saving;
+  protected readonly emptyModalValueDisplay: ModalValueDisplay = {
     valueText: '-',
     deviationText: '-',
     tooltip: ''
   };
 
-  constructor(
-    public dialogRef: MatDialogRef<CodingResultsComparisonComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: CodingResultsComparisonDialogData,
-    private paginatorIntl: MatPaginatorIntl
-  ) {
+  protected setTrainingFilter(value: string): void {
+    this.trainingFilter.set(value.toLowerCase());
+  }
+
+  protected get comparisonCoderColumns(): { id: string; label: string }[] {
+    return this.dynamicCoderColumns.map(id => ({
+      id,
+      label: this.comparisonMode === 'between-trainings' ?
+        this.getCoderFromTrainingColumnName(id.substring(6)) : this.getCoderName(+id.substring(6))
+    }));
+  }
+
+  protected get comparisonTableRows(): ComparisonTableRow[] {
+    return this.dataSource.filteredData.map(source => {
+      const coders: ComparisonTableRow['coders'] = {};
+      this.dynamicCoderColumns.forEach(column => {
+        const key = column.substring(6);
+        const coder = this.comparisonMode === 'between-trainings' ?
+          this.getCoderFromTraining(source as TrainingComparison, key) : this.getCoderForWithin(source as WithinTrainingComparison, +key);
+        coders[column] = coder && this.hasCoderDisplayData(coder) ? {
+          code: this.getDisplayCodeText(coder.code, coder.codingIssueOption),
+          score: coder.score,
+          showScore: this.shouldShowScore(coder),
+          issueLabel: this.hasCodingIssue(coder) ? this.getCodingIssueShortLabel(coder.codingIssueOption) : '',
+          issueClass: this.getCodingIssueClass(coder),
+          issueTooltip: this.getCodingIssueTooltip(coder),
+          noteTooltip: this.hasCoderNote(coder) ? this.getCoderNoteTooltip(coder) : ''
+        } : null;
+      });
+      return {
+        source,
+        status: this.getComparisonStatus(source),
+        statusIcon: this.getComparisonStatusIcon(source),
+        statusTooltip: this.getComparisonStatusTooltip(source),
+        modalValue: (source as WithinTrainingComparison).modalValueDisplay || this.emptyModalValueDisplay,
+        discussion: {
+          code: this.discussionCodeByResponseId()[source.responseId] || '',
+          score: this.discussionScoreByResponseId()[source.responseId] ?? null,
+          notes: this.discussionNotesByResponseId()[source.responseId] || '',
+          saving: this.isSavingDiscussionByResponseId()[source.responseId] ?? false,
+          error: this.discussionErrorByResponseId()[source.responseId] || '',
+          source: (source as WithinTrainingComparison).discussionSource ?? null
+        },
+        coders
+      };
+    });
+  }
+
+  constructor() {
     this.paginatorIntl.itemsPerPageLabel = this.translate.instant('paginator.itemsPerPageLabel');
     this.paginatorIntl.nextPageLabel = this.translate.instant('paginator.nextPageLabel');
     this.paginatorIntl.previousPageLabel = this.translate.instant('paginator.previousPageLabel');
@@ -404,6 +424,36 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    this.comparisons.loaded$.pipe(takeUntil(this.ngUnsubscribe)).subscribe(result => {
+      if (result.mode === 'between-trainings') this.acceptBetweenComparison(result.page);
+      else this.acceptWithinComparison(result.page);
+    });
+    this.comparisons.failed$.pipe(takeUntil(this.ngUnsubscribe)).subscribe(() => {
+      this.snackBar.open(this.translate.instant('variable-analysis.error-loading-results'), this.translate.instant('common.close'), { duration: 3000 });
+    });
+    this.appService.selectedWorkspaceId$.pipe(
+      filterWorkspace(workspaceId => workspaceId !== this.data.workspaceId),
+      take(1),
+      takeUntil(this.ngUnsubscribe)
+    ).subscribe(() => {
+      this.contextActive = false;
+      this.coderTrainingsRequestId += 1;
+      this.cancelComparisonRequest();
+      this.invalidateDiscussionContext();
+      this.reliability.reset();
+      this.discussionEditor.stop();
+      this.ngUnsubscribe.next();
+      this.dialogRef.close();
+    });
+    if (!this.contextActive) return;
+    this.reliability.downloads$.pipe(takeUntil(this.ngUnsubscribe)).subscribe(({ blob, trainingId }) => {
+      this.downloadReliability(blob, trainingId);
+    });
+    this.reliability.errors$.pipe(takeUntil(this.ngUnsubscribe)).subscribe(kind => {
+      const key = kind === 'load' ? 'coding.trainings.kappa.error' : 'coding.trainings.compare.reliability-export-error';
+      this.snackBar.open(this.translate.instant(key), this.translate.instant('common.close'), { duration: 3000 });
+    });
+    this.permissions.load(this.data.workspaceId);
     this.unregisterRecoveryProvider = this.sessionRecoveryService.registerProvider({
       key: this.trainingDiscussionRecoveryKey,
       capture: () => this.createTrainingDiscussionRecoveryDraft()
@@ -414,22 +464,25 @@ export class CodingResultsComparisonComponent implements OnInit {
 
     this.setupFilterPredicate();
     this.setupTableFilterChanges();
-    this.discussionManagerLabel = this.appService.authData.userName || this.appService.loggedUser?.preferred_username || 'Diskussion';
+    this.discussionEditor.setManagerLabel(this.appService.authData.userName || this.appService.loggedUser?.preferred_username || 'Diskussion');
     this.comparisonMode = this.data.initialMode || 'between-trainings';
 
     this.workspaceSettingsService.getEnableRegexSearch(this.data.workspaceId)
       .pipe(takeUntil(this.ngUnsubscribe))
       .subscribe(enabled => {
-        this.enableRegexSearch = enabled;
-        this.applyTableFilters();
+        const changed = this.enableRegexSearch() !== enabled;
+        this.enableRegexSearch.set(enabled);
+        if (changed) this.applyTableFilters();
       });
 
     this.loadCoderTrainings().then(() => {
-      if (this.data.selectedTraining) {
+      if (this.contextActive && this.data.selectedTraining) {
         this.comparisonMode = 'within-training';
         this.selectedTrainingForWithin = this.data.selectedTraining.id;
         this.loadComparison();
       }
+    }).catch(() => {
+      // Loading errors are already reported by loadCoderTrainings.
     });
 
     this.postMessageService.getMessages<ReplayCodeSelectedMessage>('replayCodeSelected')
@@ -446,49 +499,20 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   ngOnDestroy(): void {
+    this.contextActive = false;
+    this.coderTrainingsRequestId += 1;
+    this.invalidateDiscussionContext();
     this.unregisterRecoveryProvider?.();
     this.unregisterRecoveryProvider = null;
     this.cancelComparisonRequest();
-    this.cancelKappaRequest();
+    this.reliability.reset();
+    this.discussionEditor.stop();
     this.ngUnsubscribe.next();
-    this.comparisonRequestCancel$.complete();
-    this.kappaRequestCancel$.complete();
     this.tableFilterChanges$.complete();
     this.ngUnsubscribe.complete();
   }
 
-  ngAfterViewInit(): void {
-    if (this.sort) {
-      this.sort.active = this.sortBy;
-      this.sort.direction = this.sortDirection;
-    }
-  }
-
-  private cancelComparisonRequest(): void {
-    this.comparisonRequestId += 1;
-    this.comparisonRequestCancel$.next();
-    this.isLoading = false;
-  }
-
-  private startComparisonRequest(): number {
-    this.comparisonRequestCancel$.next();
-    this.comparisonRequestId += 1;
-    this.isLoading = true;
-    return this.comparisonRequestId;
-  }
-
-  private cancelKappaRequest(): void {
-    this.kappaRequestId += 1;
-    this.kappaRequestCancel$.next();
-    this.isLoadingKappa = false;
-  }
-
-  private startKappaRequest(): number {
-    this.kappaRequestCancel$.next();
-    this.kappaRequestId += 1;
-    this.isLoadingKappa = true;
-    return this.kappaRequestId;
-  }
+  private cancelComparisonRequest(): void { this.comparisons.cancel(); }
 
   private getSelectedCoderResults(comparison: TrainingComparison | WithinTrainingComparison): ComparisonCoderResult[] {
     if (this.comparisonMode === 'between-trainings') {
@@ -559,7 +583,7 @@ export class CodingResultsComparisonComponent implements OnInit {
   private getTableFilterSignature(): string {
     return JSON.stringify({
       ...this.tableFilters,
-      regexSearch: this.enableRegexSearch
+      regexSearch: this.enableRegexSearch()
     });
   }
 
@@ -575,7 +599,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     this.tableFilterChanges$.next(this.getTableFilterSignature());
   }
 
-  resetTableFilters(): void {
+  protected resetTableFilters(): void {
     this.tableFilters = {
       unitName: '',
       variableId: '',
@@ -592,7 +616,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return this.comparisonMode === 'between-trainings' ? this.comparisonData : this.withinTrainingData;
   }
 
-  hasComparisonRows(): boolean {
+  protected hasComparisonRows(): boolean {
     return this.getCurrentComparisonRows().length > 0;
   }
 
@@ -600,7 +624,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return this.comparisonSummary.visibleRows;
   }
 
-  hasActiveFilters(): boolean {
+  protected hasActiveFilters(): boolean {
     return !!(
       this.tableFilters.unitName.trim() ||
       this.tableFilters.variableId.trim() ||
@@ -613,7 +637,7 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   isTableRegexFilterInvalid(field: RegexComparisonFilterField): boolean {
-    return hasInvalidRegexFilter(this.tableFilters[field], this.enableRegexSearch);
+    return hasInvalidRegexFilter(this.tableFilters[field], this.enableRegexSearch());
   }
 
   private hasInvalidTableRegexFilters(): boolean {
@@ -626,10 +650,10 @@ export class CodingResultsComparisonComponent implements OnInit {
     ] as RegexComparisonFilterField[]).some(field => this.isTableRegexFilterInvalid(field));
   }
 
-  hasNoSelectedCodersState(): boolean {
+  protected hasNoSelectedCodersState(): boolean {
     const hasAvailableCoders = this.comparisonMode === 'between-trainings' ?
-      this.availableCodersFromTrainings.length > 0 :
-      this.availableCoders.length > 0;
+      this.coderSelection.betweenOptions.length > 0 :
+      this.coderSelection.withinOptions.length > 0;
     return hasAvailableCoders && this.getSelectedComparisonSourceCount() === 0;
   }
 
@@ -641,109 +665,43 @@ export class CodingResultsComparisonComponent implements OnInit {
     );
   }
 
-  hasKappaNoDoubleCodingState(): boolean {
-    return !!this.kappaStatistics && this.kappaStatistics.workspaceSummary.totalDoubleCodedResponses === 0;
+  protected hasKappaNoDoubleCodingState(): boolean {
+    return this.kappaStatistics()?.workspaceSummary.totalDoubleCodedResponses === 0;
   }
 
-  getSelectedWithinTraining(): CoderTraining | undefined {
+  protected getSelectedWithinTraining(): CoderTraining | undefined {
     if (!this.selectedTrainingForWithin) {
       return undefined;
     }
 
-    return this.availableTrainings.find(training => training.id === this.selectedTrainingForWithin) ||
+    return this.availableTrainings().find(training => training.id === this.selectedTrainingForWithin) ||
       (this.data.selectedTraining?.id === this.selectedTrainingForWithin ? this.data.selectedTraining : undefined);
-  }
-
-  private getSelectedTrainingsWithoutCodes(): CoderTraining[] {
-    if (this.comparisonMode !== 'between-trainings' || this.comparisonData.length === 0) {
-      return [];
-    }
-
-    return this.availableTrainings.filter(training => (
-      this.selectedTrainings.isSelected(training.id) &&
-      !this.comparisonData.some(row => (
-        row.coders.some(coder => coder.trainingId === training.id && coder.code !== null)
-      ))
-    ));
   }
 
   private formatTrainingList(trainings: CoderTraining[]): string {
     const visible = trainings.slice(0, 3).map(training => this.getTrainingOptionTitle(training));
     const remaining = trainings.length - visible.length;
-    return remaining > 0 ? `${visible.join(', ')} und ${remaining} weitere` : visible.join(', ');
+    return remaining > 0 ? this.translate.instant('coding.trainings.compare.more-trainings', { trainings: visible.join(', '), count: remaining }) : visible.join(', ');
   }
 
-  getComparisonWarnings(): ComparisonWarning[] {
-    const warnings: ComparisonWarning[] = [];
-    const selectedSourceCount = this.getSelectedComparisonSourceCount();
-
-    if (this.totalItems === 0 && !this.hasNoSelectedCodersState()) {
-      return warnings;
-    }
-
-    if (selectedSourceCount === 0) {
-      warnings.push({
-        icon: 'person_off',
-        text: 'Es ist kein Kodierer ausgewählt. Wählen Sie mindestens zwei Kodierer aus, um Vergleichswerte zu sehen.',
-        severity: 'info'
-      });
-    } else if (selectedSourceCount === 1) {
-      warnings.push({
-        icon: 'person',
-        text: 'Aktuell ist nur ein Kodierer ausgewählt. Die Fälle werden angezeigt, sind aber noch nicht vergleichbar.',
-        severity: 'warn'
-      });
-    }
-
-    const trainingsWithoutCodes = this.getSelectedTrainingsWithoutCodes();
-    if (trainingsWithoutCodes.length > 0) {
-      warnings.push({
-        icon: 'playlist_remove',
-        text: `Keine Kodierergebnisse im Vergleich für: ${this.formatTrainingList(trainingsWithoutCodes)}.`,
-        severity: 'warn'
-      });
-    }
-
-    if (selectedSourceCount >= 2 && this.incompleteComparisons > 0) {
-      const incompleteCasesText = this.incompleteComparisons === 1 ?
-        '1 sichtbarer Fall ist unvollständig' :
-        `${this.incompleteComparisons} sichtbare Fälle sind unvollständig`;
-      warnings.push({
-        icon: 'warning',
-        text: `${incompleteCasesText}, weil mindestens ein ausgewählter Kodierer keinen Code hat.`,
-        severity: 'warn'
-      });
-    }
-
-    if (
-      this.comparisonMode === 'within-training' &&
-      selectedSourceCount >= 2 &&
-      this.withinTrainingData.length > 0 &&
-      this.totalComparisons === 0 &&
-      this.incompleteComparisons > 0
-    ) {
-      warnings.push({
-        icon: 'pending_actions',
-        text: 'Diese Schulung enthält Fälle, aber noch keine vollständig kodierten Vergleichspaare.',
-        severity: 'warn'
-      });
-    }
-
-    return warnings;
+  protected getComparisonWarnings(): ComparisonWarning[] {
+    return trainingComparisonWarnings({
+      totalItems: this.totalItems, noSelectedCoders: this.hasNoSelectedCodersState(), selectedSourceCount: this.getSelectedComparisonSourceCount(), trainingsWithoutCodesLabel: this.formatTrainingList(this.selectedTrainingsWithoutCodes()), incompleteComparisons: this.incompleteComparisons, mode: this.comparisonMode, withinTrainingRowCount: this.withinTrainingData.length, totalComparisons: this.totalComparisons
+    }, this.translate.instant.bind(this.translate));
   }
 
   getCodingIssueLabel(codingIssueOption: number | null | undefined): string {
     if (codingIssueOption === null || codingIssueOption === undefined) {
       return '';
     }
-    return this.codingIssueLabelMap[codingIssueOption] || `Hinweis ${codingIssueOption}`;
+    return this.translate.instant(this.codingIssueLabelMap[codingIssueOption] || 'coding.trainings.compare.issue-unknown', { count: codingIssueOption });
   }
 
   getCodingIssueShortLabel(codingIssueOption: number | null | undefined): string {
     if (codingIssueOption === null || codingIssueOption === undefined) {
       return '';
     }
-    return this.codingIssueShortLabelMap[codingIssueOption] || `Hinweis ${codingIssueOption}`;
+    return this.translate.instant(this.codingIssueShortLabelMap[codingIssueOption] || 'coding.trainings.compare.issue-unknown', { count: codingIssueOption });
   }
 
   private getCoderSourceLabel(coder: ComparisonCoderResult): string {
@@ -754,7 +712,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return coder.coderName;
   }
 
-  hasCoderNote(coder: Pick<ComparisonCoderResult, 'notes'> | null | undefined): boolean {
+  protected hasCoderNote(coder: Pick<ComparisonCoderResult, 'notes'> | null | undefined): boolean {
     return !!coder?.notes?.trim();
   }
 
@@ -763,7 +721,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return note ? `${this.getCoderSourceLabel(coder)}: ${note}` : '';
   }
 
-  hasCodingIssue(coder: Pick<ComparisonCoderResult, 'codingIssueOption'> | null | undefined): boolean {
+  protected hasCodingIssue(coder: Pick<ComparisonCoderResult, 'codingIssueOption'> | null | undefined): boolean {
     return !!this.getCodingIssueLabel(coder?.codingIssueOption);
   }
 
@@ -772,13 +730,13 @@ export class CodingResultsComparisonComponent implements OnInit {
     return issue ? `${this.getCoderSourceLabel(coder)}: ${issue}` : '';
   }
 
-  getCodingIssueClass(coder: Pick<ComparisonCoderResult, 'codingIssueOption'>): string {
+  protected getCodingIssueClass(coder: Pick<ComparisonCoderResult, 'codingIssueOption'>): string {
     return coder.codingIssueOption === -1 || coder.codingIssueOption === -2 ?
       'coding-issue-review' :
       'coding-issue-info';
   }
 
-  getCoderFromTraining(comparison: TrainingComparison, key: string) {
+  protected getCoderFromTraining(comparison: TrainingComparison, key: string) {
     const parts = key.split('_');
     if (parts.length !== 2) return undefined;
     const trainingId = parseInt(parts[0], 10);
@@ -786,7 +744,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return comparison.coders.find(c => c.trainingId === trainingId && c.coderId === coderId);
   }
 
-  getCoderForWithin(comparison: WithinTrainingComparison, jobId: number) {
+  protected getCoderForWithin(comparison: WithinTrainingComparison, jobId: number) {
     return comparison.coders.find(c => c.jobId === jobId);
   }
 
@@ -799,123 +757,23 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   private getSelectedCodeSlots(comparison: TrainingComparison | WithinTrainingComparison): SelectedCodeSlot[] {
-    if (this.comparisonMode === 'between-trainings') {
-      const item = comparison as TrainingComparison;
-      const selectedKeys = this.codersFromTrainingsFormControl.value || [];
-      const slots = selectedKeys.map(key => {
-        const coder = this.getCoderFromTraining(item, key);
-        const trainingId = parseInt(key.split('_')[0], 10);
-        return {
-          code: coder?.code ?? null,
-          hasEntry: !!coder,
-          trainingId
-        };
-      });
-
-      const trainingsWithSelectedCoder = new Set(slots.map(slot => slot.trainingId));
-      this.selectedTrainings.selected.forEach(trainingId => {
-        if (!trainingsWithSelectedCoder.has(trainingId)) {
-          slots.push({
-            code: null,
-            hasEntry: false,
-            trainingId
-          });
-        }
-      });
-
-      return slots;
-    }
-
-    const item = comparison as WithinTrainingComparison;
-    return (this.codersFormControl.value || []).map(jobId => {
-      const coder = this.getCoderForWithin(item, jobId);
-      return {
-        code: coder?.code ?? null,
-        hasEntry: !!coder
-      };
-    });
+    return selectedCodeSlots(comparison, this.comparisonSelection());
   }
 
   getComparisonStatus(comparison: TrainingComparison | WithinTrainingComparison): ComparisonStatus {
-    const selectedSlots = this.getSelectedCodeSlots(comparison);
-    if (selectedSlots.length < 2) {
-      return 'not_comparable';
-    }
-
-    if (selectedSlots.some(slot => !slot.hasEntry || slot.code === null)) {
-      return 'incomplete';
-    }
-
-    const firstCode = selectedSlots[0].code;
-    return selectedSlots.every(slot => slot.code === firstCode) ? 'match' : 'differ';
+    return this.getComparisonPresentation(comparison).status;
   }
 
-  getComparisonStatusIcon(comparison: TrainingComparison | WithinTrainingComparison): string {
-    switch (this.getComparisonStatus(comparison)) {
-      case 'match':
-        return 'check_circle';
-      case 'differ':
-        return 'cancel';
-      case 'incomplete':
-        return 'warning';
-      default:
-        return 'remove_circle_outline';
-    }
+  protected getComparisonStatusIcon(comparison: TrainingComparison | WithinTrainingComparison): string {
+    return this.getComparisonPresentation(comparison).icon;
   }
 
-  getComparisonStatusTooltip(comparison: TrainingComparison | WithinTrainingComparison): string {
-    switch (this.getComparisonStatus(comparison)) {
-      case 'match':
-        return 'Alle ausgewählten Kodierer stimmen überein.';
-      case 'differ':
-        return 'Mindestens zwei ausgewählte Kodierer weichen ab.';
-      case 'incomplete':
-        return 'Mindestens ein ausgewählter Kodierer hat für diesen Fall noch keinen Code.';
-      default:
-        return 'Für einen Vergleich müssen mindestens zwei Kodierer ausgewählt sein.';
-    }
-  }
-
-  private sortCodeValues(values: string[]): string[] {
-    return [...values].sort((a, b) => {
-      const aNumber = Number(a);
-      const bNumber = Number(b);
-      const bothNumeric = Number.isFinite(aNumber) && Number.isFinite(bNumber);
-      return bothNumeric ? aNumber - bNumber : a.localeCompare(b);
-    });
+  protected getComparisonStatusTooltip(comparison: TrainingComparison | WithinTrainingComparison): string {
+    return this.translate.instant(this.getComparisonPresentation(comparison).tooltipKey);
   }
 
   private getModalValueSummary(comparison: TrainingComparison | WithinTrainingComparison): ModalValueSummary {
-    const values = this.getSelectedCoderResults(comparison)
-      .map(coder => coder.code)
-      .filter((code): code is string => code !== null);
-
-    if (values.length === 0) {
-      return {
-        modalValue: null,
-        deviationCount: null,
-        validCount: 0,
-        isTie: false
-      };
-    }
-
-    const counts = new Map<string, number>();
-    values.forEach(value => counts.set(value, (counts.get(value) || 0) + 1));
-
-    const maxCount = Math.max(...counts.values());
-    const modalCandidates = this.sortCodeValues(
-      Array.from(counts.entries())
-        .filter(([, count]) => count === maxCount)
-        .map(([value]) => value)
-    );
-    const modalValue = modalCandidates[0] ?? null;
-
-    return {
-      modalValue,
-      deviationCount: modalValue === null ? null : values.length - maxCount,
-      validCount: values.length,
-      isTie: modalCandidates.length > 1
-    };
+    return modalValueSummary(this.getSelectedCoderResults(comparison));
   }
 
   private getModalValueText(summary: ModalValueSummary): string {
@@ -961,11 +819,11 @@ export class CodingResultsComparisonComponent implements OnInit {
     });
   }
 
-  getDeviationComparisons(): number {
+  protected getDeviationComparisons(): number {
     return this.comparisonSummary.deviationRows;
   }
 
-  getVisibleCompletionRate(): number {
+  protected getVisibleCompletionRate(): number {
     return this.comparisonSummary.completionRate;
   }
 
@@ -1004,441 +862,63 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   mapCodeForDisplay(code: string | number | null | undefined): string {
-    if (code === null || code === undefined || code === '') {
-      return '';
-    }
-    const codeNum = typeof code === 'string' ? parseInt(code, 10) : code;
-    if (Number.isNaN(codeNum)) {
-      return String(code);
-    }
-    if (codeNum === -1 || codeNum === -2) {
-      return '';
-    }
-    return String(codeNum);
+    return mapDiscussionCodeForDisplay(code);
   }
 
-  private getDiscussionScoreFromKnownCodes(comparison: WithinTrainingComparison, codeAsNumber: number): number | null {
-    const matchedCoder = comparison.coders.find(c => c.code !== null && parseInt(c.code, 10) === codeAsNumber && c.score !== null);
-    if (matchedCoder) {
-      return matchedCoder.score;
+  protected onDiscussionCodeInput(comparison: TrainingComparison | WithinTrainingComparison, value: string): void {
+    if (this.canEditDiscussion && this.comparisonMode === 'within-training') {
+      this.discussionEditor.inputCode(comparison as WithinTrainingComparison, value);
     }
-
-    if (comparison.replayCode !== null && comparison.replayCode !== undefined && comparison.replayCode === codeAsNumber) {
-      return comparison.replayScore ?? null;
-    }
-
-    if (codeAsNumber < 0) {
-      return 0;
-    }
-
-    return null;
   }
 
-  onDiscussionCodeInput(comparison: TrainingComparison | WithinTrainingComparison, value: string): void {
-    if (this.comparisonMode !== 'within-training') {
-      return;
+  protected onDiscussionNotesInput(comparison: TrainingComparison | WithinTrainingComparison, value: string): void {
+    if (this.canEditDiscussion && this.comparisonMode === 'within-training') {
+      this.discussionEditor.inputNotes(comparison as WithinTrainingComparison, value);
     }
-    const responseId = (comparison as WithinTrainingComparison).responseId;
-    this.discussionCodeByResponseId[responseId] = value;
-    this.discussionErrorByResponseId[responseId] = '';
-
-    const codeAsNumber = parseInt(value, 10);
-    if (Number.isNaN(codeAsNumber)) {
-      this.discussionScoreByResponseId[responseId] = null;
-      return;
-    }
-
-    this.discussionScoreByResponseId[responseId] = this.getDiscussionScoreFromKnownCodes(
-      comparison as WithinTrainingComparison,
-      codeAsNumber
-    );
   }
 
-  private parseDiscussionCode(value: string): number | null | undefined {
-    const normalized = (value || '').trim();
-    if (!normalized) {
-      return null;
-    }
-
-    if (!/^-?\d+$/.test(normalized)) {
-      return undefined;
-    }
-
-    return parseInt(normalized, 10);
-  }
-
-  private isUnchangedDiscussionValue(
-    comparison: WithinTrainingComparison,
-    parsedCode: number | null,
-    score: number | null,
-    notes: string | null,
-    scoreOverride?: number | null
-  ): boolean {
-    if (scoreOverride !== undefined) {
-      return false;
-    }
-
-    return parsedCode === (comparison.discussionCode ?? null) &&
-      score === (comparison.discussionScore ?? null) &&
-      notes === ((comparison.discussionNotes || '').trim() || null);
-  }
-
-  onDiscussionNotesInput(comparison: TrainingComparison | WithinTrainingComparison, value: string): void {
-    if (this.comparisonMode !== 'within-training') {
-      return;
-    }
-    const responseId = (comparison as WithinTrainingComparison).responseId;
-    this.discussionNotesByResponseId[responseId] = value;
-    this.discussionErrorByResponseId[responseId] = '';
-  }
-
-  onDiscussionNotesBlur(comparison: TrainingComparison | WithinTrainingComparison): void {
+  protected onDiscussionNotesBlur(comparison: TrainingComparison | WithinTrainingComparison): void {
     this.onDiscussionCodeBlur(comparison);
   }
 
-  onDiscussionCodeBlur(
-    comparison: TrainingComparison | WithinTrainingComparison,
-    scoreOverride?: number | null
-  ): void {
-    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) {
-      return;
-    }
-
-    const withinComparison = comparison as WithinTrainingComparison;
-    const responseId = withinComparison.responseId;
-    const rawValue = this.discussionCodeByResponseId[responseId] || '';
-    const parsedCode = this.parseDiscussionCode(rawValue);
-
-    if (parsedCode === undefined) {
-      this.discussionErrorByResponseId[responseId] = 'Bitte nur ganze Zahlen für den Diskussionscode eingeben.';
-      this.snackBar.open('Bitte nur ganze Zahlen für den Diskussionscode eingeben.', this.translate.instant('common.close'), { duration: 3000 });
-      return;
-    }
-
-    const notes = (this.discussionNotesByResponseId[responseId] || '').trim() || null;
-    const trainingId = this.selectedTrainingForWithin;
-
-    let score: number | null = null;
-    if (parsedCode !== null) {
-      score = scoreOverride !== undefined ?
-        scoreOverride :
-        this.getDiscussionScoreFromKnownCodes(withinComparison, parsedCode);
-    }
-    this.discussionErrorByResponseId[responseId] = '';
-
-    if (this.isUnchangedDiscussionValue(withinComparison, parsedCode, score, notes, scoreOverride)) {
-      this.discussionCodeByResponseId[responseId] = parsedCode !== null ? parsedCode.toString() : '';
-      this.discussionScoreByResponseId[responseId] = withinComparison.discussionScore ?? null;
-      this.discussionNotesByResponseId[responseId] = withinComparison.discussionNotes || '';
-      this.clearTrainingDiscussionRecoveryEntry(responseId);
-      return;
-    }
-
-    this.isSavingDiscussionByResponseId[responseId] = true;
-
-    this.codingTrainingBackendService.saveDiscussionResult(
-      this.data.workspaceId,
-      trainingId,
-      responseId,
-      parsedCode,
-      score,
-      notes
-    ).pipe(takeUntil(this.ngUnsubscribe))
-      .subscribe({
-        next: result => {
-          if (this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            this.isSavingDiscussionByResponseId[responseId] = false;
-            return;
-          }
-          const hasPendingNotes = Object.prototype.hasOwnProperty.call(
-            this.pendingDiscussionNotesByResponseId,
-            responseId
-          );
-          const pendingNotes = hasPendingNotes ?
-            this.pendingDiscussionNotesByResponseId[responseId] :
-            '';
-
-          this.discussionCodeByResponseId[responseId] = result.code !== null ? result.code.toString() : '';
-          this.discussionScoreByResponseId[responseId] = result.score;
-          this.discussionNotesByResponseId[responseId] = hasPendingNotes ? pendingNotes : result.notes || '';
-          withinComparison.discussionCode = result.code;
-          withinComparison.discussionScore = result.score;
-          withinComparison.discussionNotes = result.notes;
-          withinComparison.discussionManagerUserId = result.managerUserId;
-          withinComparison.discussionManagerName = result.managerName;
-          withinComparison.discussionSource = result.source;
-          this.discussionErrorByResponseId[responseId] = '';
-          if (result.managerName) {
-            this.discussionManagerLabel = result.managerName;
-          }
-          this.isSavingDiscussionByResponseId[responseId] = false;
-
-          if (hasPendingNotes) {
-            delete this.pendingDiscussionNotesByResponseId[responseId];
-            const normalizedPendingNotes = pendingNotes.trim() || null;
-            const normalizedSavedNotes = (result.notes || '').trim() || null;
-            if (normalizedPendingNotes !== normalizedSavedNotes) {
-              this.onDiscussionCodeBlur(withinComparison, result.score);
-              return;
-            }
-          }
-          this.clearTrainingDiscussionRecoveryEntry(responseId);
-        },
-        error: error => {
-          if (this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            this.isSavingDiscussionByResponseId[responseId] = false;
-            return;
-          }
-          this.isSavingDiscussionByResponseId[responseId] = false;
-          if (this.isRecoverableDiscussionAuthError(error)) {
-            const message = 'Diskussionsergebnis wird nach erneuter Anmeldung gespeichert.';
-            this.discussionErrorByResponseId[responseId] = message;
-            const draft = this.createTrainingDiscussionRecoveryDraft();
-            if (draft) {
-              this.saveTrainingDiscussionRecoveryDraft(draft);
-            }
-            this.snackBar.open(message, this.translate.instant('common.close'), { duration: 4000 });
-            return;
-          }
-          delete this.pendingDiscussionNotesByResponseId[responseId];
-          const message = this.getDiscussionSaveErrorMessage(error);
-          this.discussionErrorByResponseId[responseId] = message;
-          this.snackBar.open(message, this.translate.instant('common.close'), { duration: 4000 });
-        }
-      });
+  onDiscussionCodeBlur(comparison: TrainingComparison | WithinTrainingComparison, scoreOverride?: number | null): void {
+    const context = this.discussionEditContext();
+    if (context) this.discussionEditor.save(comparison as WithinTrainingComparison, context, scoreOverride);
   }
 
-  private getDiscussionSaveErrorMessage(error: unknown): string {
-    const fallbackMessage = 'Diskussionsergebnis konnte nicht gespeichert werden.';
-    if (!(error instanceof HttpErrorResponse)) {
-      return fallbackMessage;
-    }
-
-    const responseMessage = error.error?.message;
-    const message = Array.isArray(responseMessage) ?
-      responseMessage.join(' ') :
-      responseMessage || error.message;
-
-    if (typeof message !== 'string' || !message.trim()) {
-      return fallbackMessage;
-    }
-
-    if (message.includes('Unsupported code for variable')) {
-      return 'Der Code ist im Kodierschema dieser Variable nicht vorhanden.';
-    }
-
-    if (message.includes('Unsupported missing code')) {
-      return 'Der Code ist im Missing-Profil nicht als negativer Code hinterlegt.';
-    }
-
-    if (message.includes('Conflicting missing profiles')) {
-      return 'Für diesen Fall sind unterschiedliche Missing-Profile im Training hinterlegt.';
-    }
-
-    if (message.includes('Missing profile') && message.includes('not found')) {
-      return 'Das Missing-Profil des Kodierjobs konnte nicht geladen werden.';
-    }
-
-    if (message.includes('Coding scheme not found') || message.includes('Coding scheme variable not found')) {
-      return 'Der Score konnte nicht aus dem Kodierschema abgeleitet werden.';
-    }
-
-    if (message.includes('Discussion code must be an integer')) {
-      return 'Bitte nur ganze Zahlen für den Diskussionscode eingeben.';
-    }
-
-    return message;
+  private discussionEditContext(): DiscussionEditContext | null {
+    const trainingId = this.selectedTrainingForWithin;
+    if (!this.contextActive || this.comparisonMode !== 'within-training' || !trainingId) return null;
+    const contextId = this.discussionContextId;
+    return {
+      workspaceId: this.data.workspaceId,
+      trainingId,
+      canEdit: () => this.canEditDiscussion,
+      isCurrent: () => this.contextActive && contextId === this.discussionContextId &&
+        this.comparisonMode === 'within-training' && this.selectedTrainingForWithin === trainingId,
+      rows: () => this.withinTrainingData
+    };
   }
 
   openApplyTrainingDiscussionResults(source: TrainingDiscussionApplySource): void {
-    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) {
-      this.snackBar.open('Bitte zuerst eine Schulung auswählen.', this.translate.instant('common.close'), { duration: 3000 });
-      return;
-    }
-
+    if (!this.permissions.canApply) return;
     const trainingId = this.selectedTrainingForWithin;
-    this.isApplyingDiscussionResults = true;
-    this.codingTrainingBackendService.previewApplyDiscussionResults(
-      this.data.workspaceId,
-      trainingId,
-      source
-    ).pipe(takeUntil(this.ngUnsubscribe))
-      .subscribe({
-        next: preview => {
-          if (this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            this.isApplyingDiscussionResults = false;
-            return;
-          }
-          this.isApplyingDiscussionResults = false;
-          const dialogRef = this.dialog.open<ApplyTrainingDiscussionResultsDialogComponent, ApplyTrainingDiscussionResultsDialogData, ApplyTrainingDiscussionResultsDialogResult | undefined>(ApplyTrainingDiscussionResultsDialogComponent, {
-            width: '720px',
-            data: { preview, source }
-          });
-
-          dialogRef.afterClosed()
-            .pipe(takeUntil(this.ngUnsubscribe))
-            .subscribe(result => {
-              if (!result ||
-                this.comparisonMode !== 'within-training' ||
-                this.selectedTrainingForWithin !== trainingId) {
-                return;
-              }
-              this.applyTrainingDiscussionResults(source, result, trainingId);
-            });
-        },
-        error: error => {
-          if (this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            this.isApplyingDiscussionResults = false;
-            return;
-          }
-          this.isApplyingDiscussionResults = false;
-          this.snackBar.open(
-            this.getApplyDiscussionResultsErrorMessage(error),
-            this.translate.instant('common.close'),
-            { duration: 4000 }
-          );
-        }
-      });
-  }
-
-  private applyTrainingDiscussionResults(
-    source: TrainingDiscussionApplySource,
-    strategies: ApplyTrainingDiscussionResultsDialogResult,
-    trainingId = this.selectedTrainingForWithin
-  ): void {
-    if (!trainingId) {
+    if (this.comparisonMode !== 'within-training' || !trainingId) {
+      this.snackBar.open(this.translate.instant('coding.trainings.compare.training-required'), this.translate.instant('common.close'), { duration: 3000 });
       return;
     }
-
-    this.isApplyingDiscussionResults = true;
-    this.codingTrainingBackendService.applyDiscussionResults(
-      this.data.workspaceId,
+    this.discussionApply.open(source, {
+      workspaceId: this.data.workspaceId,
       trainingId,
-      {
-        source,
-        existingResultStrategy: strategies.existingResultStrategy,
-        jobConflictStrategy: strategies.jobConflictStrategy
-      }
-    ).pipe(takeUntil(this.ngUnsubscribe))
-      .subscribe({
-        next: result => {
-          if (this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            this.isApplyingDiscussionResults = false;
-            return;
-          }
-          this.isApplyingDiscussionResults = false;
-          this.snackBar.open(
-            this.getApplyDiscussionResultsMessage(result),
-            this.translate.instant('common.close'),
-            { duration: 5000 }
-          );
-          if (result.updatedResponsesCount > 0 || result.removedJobUnitCount > 0) {
-            this.testPersonCodingService.notifyTestResultsChanged({
-              workspaceId: this.data.workspaceId,
-              statisticsVersion: 'v2'
-            });
-          }
-          this.loadComparison();
-        },
-        error: error => {
-          if (this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            this.isApplyingDiscussionResults = false;
-            return;
-          }
-          this.isApplyingDiscussionResults = false;
-          this.snackBar.open(
-            this.getApplyDiscussionResultsErrorMessage(error),
-            this.translate.instant('common.close'),
-            { duration: 5000 }
-          );
-        }
-      });
-  }
-
-  private getApplyDiscussionResultsMessage(result: {
-    success: boolean;
-    updatedResponsesCount: number;
-    skippedExistingResultsCount: number;
-    overwrittenExistingResultsCount: number;
-    skippedJobConflictCount: number;
-    skippedMissingScoreCount: number;
-    removedJobUnitCount: number;
-  }): string {
-    if (!result.success) {
-      return 'Schulungsergebnisse konnten nicht angewendet werden.';
-    }
-
-    const parts = [`${result.updatedResponsesCount} Ergebnisse angewendet`];
-    if (result.overwrittenExistingResultsCount > 0) {
-      parts.push(`${result.overwrittenExistingResultsCount} bestehende Ergebnisse überschrieben`);
-    }
-    if (result.skippedExistingResultsCount > 0) {
-      parts.push(`${result.skippedExistingResultsCount} bestehende Ergebnisse übersprungen`);
-    }
-    if (result.skippedJobConflictCount > 0) {
-      parts.push(`${result.skippedJobConflictCount} Fälle wegen Kodierjob-Konflikten übersprungen`);
-    }
-    if (result.skippedMissingScoreCount > 0) {
-      parts.push(`${result.skippedMissingScoreCount} Fälle ohne Score übersprungen`);
-    }
-    if (result.removedJobUnitCount > 0) {
-      parts.push(`${result.removedJobUnitCount} Fälle aus Kodierjobs entfernt`);
-    }
-
-    return `${parts.join(', ')}.`;
-  }
-
-  private getApplyDiscussionResultsErrorMessage(error: unknown): string {
-    const fallbackMessage = 'Schulungsergebnisse konnten nicht angewendet werden.';
-    if (!(error instanceof HttpErrorResponse)) {
-      return fallbackMessage;
-    }
-
-    const responseMessage = error.error?.message;
-    const message = Array.isArray(responseMessage) ?
-      responseMessage.join(' ') :
-      responseMessage || error.message;
-
-    return typeof message === 'string' && message.trim() ?
-      message :
-      fallbackMessage;
-  }
-
-  private initDiscussionValues(data: WithinTrainingComparison[]): void {
-    this.discussionCodeByResponseId = {};
-    this.discussionScoreByResponseId = {};
-    this.discussionNotesByResponseId = {};
-    this.discussionErrorByResponseId = {};
-    this.isSavingDiscussionByResponseId = {};
-    this.pendingDiscussionNotesByResponseId = {};
-
-    const persistedManager = data.find(item => !!item.discussionManagerName)?.discussionManagerName;
-    if (persistedManager) {
-      this.discussionManagerLabel = persistedManager;
-    }
-
-    data.forEach(item => {
-      if (item.discussionCode !== null && item.discussionCode !== undefined) {
-        this.discussionCodeByResponseId[item.responseId] = this.mapCodeForDisplay(item.discussionCode.toString());
-        this.discussionScoreByResponseId[item.responseId] = item.discussionScore ?? this.getDiscussionScoreFromKnownCodes(item, item.discussionCode);
-        this.discussionNotesByResponseId[item.responseId] = item.discussionNotes || '';
-      } else {
-        this.discussionCodeByResponseId[item.responseId] = '';
-        this.discussionScoreByResponseId[item.responseId] = null;
-        this.discussionNotesByResponseId[item.responseId] = '';
-      }
+      canApply: () => this.permissions.canApply,
+      isCurrent: () => this.contextActive &&
+        this.comparisonMode === 'within-training' && this.selectedTrainingForWithin === trainingId,
+      reload: () => this.loadComparison()
     });
   }
 
-  private isRecoverableDiscussionAuthError(error: unknown): boolean {
-    return this.appService.needsReAuthentication ||
-      (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403));
+  private initDiscussionValues(data: WithinTrainingComparison[]): void {
+    this.discussionEditor.initialize(data);
   }
 
   openReplay(comparison: TrainingComparison | WithinTrainingComparison): void {
@@ -1460,11 +940,11 @@ export class CodingResultsComparisonComponent implements OnInit {
               this.getReplayDisplayOptions(comparison)
             ), '_blank');
           } else {
-            this.snackBar.open('Replay-URL konnte nicht erzeugt werden.', this.translate.instant('common.close'), { duration: 3000 });
+            this.snackBar.open(this.translate.instant('coding.trainings.compare.replay-url-error'), this.translate.instant('common.close'), { duration: 3000 });
           }
         },
         error: () => {
-          this.snackBar.open('Replay konnte nicht geöffnet werden.', this.translate.instant('common.close'), { duration: 3000 });
+          this.snackBar.open(this.translate.instant('coding.trainings.compare.replay-open-error'), this.translate.instant('common.close'), { duration: 3000 });
         }
       });
   }
@@ -1494,52 +974,7 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   private getReviewCodeSelections(comparison: TrainingComparison | WithinTrainingComparison): ReviewCodeSelection[] {
-    const coderNamesByCode = new Map<number, string[]>();
-
-    comparison.coders.forEach(coder => {
-      const coderName = this.getCoderSourceLabel(coder);
-      this.getReviewSelectionCodes(coder).forEach(code => {
-        const coderNames = coderNamesByCode.get(code) || [];
-        if (!coderNames.includes(coderName)) {
-          coderNames.push(coderName);
-        }
-        coderNamesByCode.set(code, coderNames);
-      });
-    });
-
-    return Array.from(coderNamesByCode.entries())
-      .sort(([codeA], [codeB]) => codeA - codeB)
-      .map(([code, coderNames]) => ({ code, coderNames }));
-  }
-
-  private getReviewSelectionCodes(coder: ComparisonCoderResult): number[] {
-    if (
-      coder.codingIssueOption !== null &&
-      coder.codingIssueOption !== undefined &&
-      this.standaloneCodingIssueOptionIds.has(coder.codingIssueOption)
-    ) {
-      return [coder.codingIssueOption];
-    }
-
-    const codes = new Set<number>();
-    const code = this.parseReviewCode(coder.code);
-    if (code !== null) {
-      codes.add(code);
-    }
-    if (coder.codingIssueOption !== null && coder.codingIssueOption !== undefined) {
-      codes.add(coder.codingIssueOption);
-    }
-    return Array.from(codes);
-  }
-
-  private parseReviewCode(code: string | null): number | null {
-    const trimmedCode = code?.trim();
-    if (!trimmedCode) {
-      return null;
-    }
-
-    const parsedCode = Number(trimmedCode);
-    return Number.isFinite(parsedCode) ? parsedCode : null;
+    return buildReviewCodeSelections(comparison, coder => this.getCoderSourceLabel(coder));
   }
 
   private buildReplayUrl(
@@ -1552,6 +987,7 @@ export class CodingResultsComparisonComponent implements OnInit {
       const [path, query = ''] = value.split('?', 2);
       const params = new URLSearchParams(query);
       params.set('mode', 'coding-decision');
+      params.set('decisionReadOnly', String(this.comparisonMode !== 'within-training' || !this.canEditDiscussion));
       params.set('originResponseId', responseId.toString());
       if (displayOptions.showScore !== undefined) {
         params.set('showScore', String(displayOptions.showScore));
@@ -1594,8 +1030,8 @@ export class CodingResultsComparisonComponent implements OnInit {
               workspaceId !== this.data.workspaceId) {
               return;
             }
-            this.availableTrainings = trainings;
-            this.filteredTrainings = [...trainings];
+            this.availableTrainings.set([...trainings]);
+            this.trainingFilter.set('');
             resolve();
           },
           error: () => {
@@ -1615,117 +1051,76 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   getTrainingOptionMeta(training: CoderTraining): string {
-    return getTrainingOptionMeta(training, 'Kodierer', 'Kodierer');
+    return getTrainingOptionMeta(this.uiTranslate, training, this.translate.instant('coding.trainings.compare.coder'), this.translate.instant('coding.trainings.compare.coder'));
   }
 
   getTrainingCoderOptionLabel(coder: { trainingId: number; trainingLabel: string; coderName: string }): string {
-    return `${coder.trainingLabel} · ID ${coder.trainingId}: ${coder.coderName}`;
+    return this.translate.instant('coding.trainings.compare.training-coder', { training: coder.trainingLabel, id: coder.trainingId, coder: coder.coderName });
+  }
+
+  private invalidateDiscussionContext(): void {
+    // A -> B -> A is a different editing session. Accepted server writes may
+    // finish, but their responses cannot replace drafts in the new cohort.
+    this.discussionContextId += 1;
+    this.discussionEditor.resetPending();
   }
 
   onModeChange(): void {
+    this.invalidateDiscussionContext();
     this.cancelComparisonRequest();
-    this.resetKappaState();
+    this.reliability.reset();
     this.selectedTrainings.clear();
-    this.filteredTrainings = [...this.availableTrainings];
+    this.trainingFilter.set('');
     this.selectedTrainingForWithin = null;
-    this.comparisonData = [];
-    this.withinTrainingData = [];
-    this.availableCoders = [];
-    this.availableCodersFromTrainings = [];
-    this.codersFormControl.setValue([]);
-    this.codersFromTrainingsFormControl.setValue([]);
-    this.hasInitializedBetweenCoderSelection = false;
-    this.hasInitializedWithinCoderSelection = false;
-    this.selectedCodersFromTrainings.clear();
-    this.selectedCoderIds.clear();
-    this.dataSource.data = [];
+    this.coderSelection.reset();
     this.resetTableFilters();
     this.updateDisplayedColumns();
   }
 
-  onTrainingSelectionChange(): void {
-    this.resetKappaState();
-    this.hasInitializedBetweenCoderSelection = false;
-    this.codersFromTrainingsFormControl.setValue([]);
-    this.selectedCodersFromTrainings.clear();
-    if (this.comparisonMode === 'between-trainings' && this.selectedTrainings.selected.length >= 2) {
-      this.clearComparisonRows();
-      this.reloadComparisonFirstPage();
-    } else {
-      this.cancelComparisonRequest();
-      this.hasInitializedBetweenCoderSelection = false;
-      this.clearComparisonRows();
-      this.availableCodersFromTrainings = [];
-      this.updateDisplayedColumns();
-    }
+  protected onTrainingSelectionChange(): void {
+    this.changeComparisonSource();
   }
 
-  onTrainingForWithinChange(): void {
-    this.resetKappaState();
-    this.hasInitializedWithinCoderSelection = false;
-    if (this.comparisonMode === 'within-training' && this.selectedTrainingForWithin) {
-      this.availableCoders = [];
-      this.codersFormControl.setValue([]);
-      this.selectedCoderIds.clear();
-      this.updateDisplayedColumns();
-      this.clearComparisonRows();
-      this.reloadComparisonFirstPage();
-    } else {
-      this.cancelComparisonRequest();
-      this.clearComparisonRows();
-      this.availableCoders = [];
-      this.codersFormControl.setValue([]);
-      this.selectedCoderIds.clear();
-      this.updateDisplayedColumns();
-    }
+  protected onTrainingForWithinChange(): void {
+    this.changeComparisonSource();
+  }
+
+  private changeComparisonSource(): void {
+    this.invalidateDiscussionContext();
+    this.reliability.reset();
+    this.coderSelection.reset();
+    this.clearComparisonRows();
+    this.updateDisplayedColumns();
+    if (this.canLoadCurrentComparison()) this.reloadComparisonFirstPage();
+    else this.cancelComparisonRequest();
   }
 
   private updateDisplayedColumns(): void {
-    const baseColumns = ['index', 'unitVariable', 'personInfo', 'replay', 'givenAnswer'];
-    this.dynamicCoderColumns = [];
-
-    if (this.comparisonMode === 'between-trainings') {
-      // Generate columns for selected coders
-      this.availableCodersFromTrainings.forEach(coder => {
-        const key = `${coder.trainingId}_${coder.coderId}`;
-        if (this.selectedCodersFromTrainings.has(key)) {
-          this.dynamicCoderColumns.push(`coder_${key}`);
-        }
-      });
-
-      this.displayedColumns = [...baseColumns, 'match', ...this.dynamicCoderColumns];
-    } else if (this.comparisonMode === 'within-training') {
-      if (this.selectedTrainingForWithin && this.withinTrainingData.length > 0) {
-        // Filter columns based on selected coders
-        const selectedCoderIds = this.codersFormControl.value || [];
-        this.dynamicCoderColumns = selectedCoderIds.map(jobId => `coder_${jobId}`);
-        this.displayedColumns = [...baseColumns, 'match', 'modalValue', ...this.dynamicCoderColumns, 'discussion'];
-      } else {
-        this.displayedColumns = [...baseColumns, 'match', 'modalValue', 'discussion'];
-      }
-    }
+    const columns = this.coderSelection.columns(
+      this.comparisonMode, !!this.selectedTrainingForWithin && this.withinTrainingData.length > 0
+    );
+    this.dynamicCoderColumns = columns.dynamic;
+    this.displayedColumns = columns.displayed;
   }
 
-  onCodersFromTrainingsSelectionChange(): void {
-    const selectedKeys = this.codersFromTrainingsFormControl.value || [];
-    this.hasInitializedBetweenCoderSelection = true;
-    this.selectedCodersFromTrainings = new Set(selectedKeys);
+  protected onCodersFromTrainingsSelectionChange(): void {
+    this.invalidateDiscussionContext();
     this.updateDisplayedColumns();
     this.reloadComparisonFirstPage();
   }
 
-  getCoderFromTrainingColumnName(key: string): string {
+  protected getCoderFromTrainingColumnName(key: string): string {
     const parts = key.split('_');
     if (parts.length !== 2) return key;
     const trainingId = parseInt(parts[0], 10);
     const coderId = parseInt(parts[1], 10);
-    const coder = this.availableCodersFromTrainings.find(c => c.trainingId === trainingId && c.coderId === coderId);
+    const coder = this.coderSelection.betweenOptions.find(c => c.trainingId === trainingId && c.coderId === coderId);
     return coder ? `${coder.trainingLabel} - ${coder.coderName}` : key;
   }
 
-  getCoderName(jobId: number): string {
-    const coder = this.availableCoders.find(c => c.jobId === jobId);
-    return coder ? coder.coderName : `Kodierer ${jobId}`;
+  protected getCoderName(jobId: number): string {
+    const coder = this.coderSelection.withinOptions.find(c => c.jobId === jobId);
+    return coder ? coder.coderName : this.translate.instant('coding.trainings.compare.coder-number', { id: jobId });
   }
 
   getCoderFromTrainingCode(comparison: TrainingComparison, key: string): string | null {
@@ -1746,7 +1141,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return coder ? coder.score : null;
   }
 
-  hasCoderFromTrainingDisplayData(comparison: TrainingComparison, key: string): boolean {
+  protected hasCoderFromTrainingDisplayData(comparison: TrainingComparison, key: string): boolean {
     const parts = key.split('_');
     if (parts.length !== 2) return false;
     const trainingId = parseInt(parts[0], 10);
@@ -1830,25 +1225,11 @@ export class CodingResultsComparisonComponent implements OnInit {
       sortDirection: this.sortDirection,
       filters: {
         ...this.tableFilters,
-        regexSearch: this.enableRegexSearch
+        regexSearch: this.enableRegexSearch()
       }
     };
 
-    if (this.comparisonMode === 'between-trainings') {
-      return {
-        ...baseOptions,
-        selectedCoderKeys: this.hasInitializedBetweenCoderSelection ?
-          (this.codersFromTrainingsFormControl.value || []) :
-          undefined
-      };
-    }
-
-    return {
-      ...baseOptions,
-      selectedJobIds: this.hasInitializedWithinCoderSelection ?
-        (this.codersFormControl.value || []) :
-        undefined
-    };
+    return { ...baseOptions, ...this.coderSelection.query(this.comparisonMode) };
   }
 
   private clearComparisonRows(): void {
@@ -1860,9 +1241,6 @@ export class CodingResultsComparisonComponent implements OnInit {
 
   private reloadComparisonFirstPage(): void {
     this.pageIndex = 0;
-    if (this.paginator) {
-      this.paginator.pageIndex = 0;
-    }
 
     if (this.canLoadCurrentComparison()) {
       this.loadComparison();
@@ -1872,7 +1250,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     this.clearComparisonRows();
   }
 
-  onComparisonPageChange(event: PageEvent): void {
+  protected onComparisonPageChange(event: PageEvent): void {
     this.pageIndex = event.pageIndex;
     this.pageSize = event.pageSize;
     if (this.canLoadCurrentComparison()) {
@@ -1880,7 +1258,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     }
   }
 
-  onComparisonSortChange(sort: Sort): void {
+  protected onComparisonSortChange(sort: Sort): void {
     if (this.isSupportedComparisonSort(sort.active) && sort.direction) {
       this.sortBy = sort.active;
       this.sortDirection = sort.direction;
@@ -1903,158 +1281,53 @@ export class CodingResultsComparisonComponent implements OnInit {
   }
 
   loadComparison(): void {
-    if (this.comparisonMode === 'between-trainings') {
-      if (this.selectedTrainings.selected.length < 2) {
-        this.snackBar.open(this.translate.instant('coding.trainings.compare.notEnough'), this.translate.instant('common.close'), { duration: 3000 });
-        return;
-      }
+    if (!this.contextActive) return;
+    const mode = this.comparisonMode;
+    if (mode === 'between-trainings' && this.selectedTrainings.selected.length < 2) {
+      this.snackBar.open(this.translate.instant('coding.trainings.compare.notEnough'), this.translate.instant('common.close'), { duration: 3000 });
+      return;
+    }
+    if (mode === 'within-training' && !this.selectedTrainingForWithin) {
+      this.snackBar.open(this.translate.instant('coding.trainings.select-training'), this.translate.instant('common.close'), { duration: 3000 });
+      return;
+    }
+    this.resetKappaState();
+    const trainingIds = [...this.selectedTrainings.selected];
+    const trainingId = this.selectedTrainingForWithin;
+    this.comparisons.load({
+      workspaceId: this.data.workspaceId,
+      options: this.getComparisonQueryOptions(),
+      ...(mode === 'between-trainings' ? { mode, trainingIds } : { mode, trainingId: trainingId! }),
+      isCurrent: () => this.contextActive && this.comparisonMode === mode && (mode === 'between-trainings' ?
+        this.selectedTrainings.selected.join(',') === trainingIds.join(',') : this.selectedTrainingForWithin === trainingId)
+    });
+  }
 
-      const requestId = this.startComparisonRequest();
-      this.resetKappaState();
-      const trainingIds = this.selectedTrainings.selected.join(',');
-      this.codingTrainingBackendService.compareTrainingCodingResults(
-        this.data.workspaceId,
-        trainingIds,
-        this.getComparisonQueryOptions()
-      )
-        .pipe(
-          takeUntil(this.comparisonRequestCancel$),
-          takeUntil(this.ngUnsubscribe)
-        )
-        .subscribe({
-          next: response => {
-            if (requestId !== this.comparisonRequestId ||
-              this.comparisonMode !== 'between-trainings' ||
-              this.selectedTrainings.selected.join(',') !== trainingIds) {
-              return;
-            }
-            this.comparisonData = response.data;
-            this.availableCodersFromTrainings = response.availableCoders;
-            this.applyComparisonSummary(response.summary, response.total);
+  private acceptBetweenComparison(response: TrainingCodingComparisonPageDto): void {
+    this.comparisonData = response.data;
+    this.coderSelection.acceptBetween(response.availableCoders);
+    this.applyComparisonSummary(response.summary, response.total);
+    this.updateDisplayedColumns();
+    this.refreshDisplayedRows();
+  }
 
-            const previousSelection = this.codersFromTrainingsFormControl.value || [];
-            const allKeys = this.availableCodersFromTrainings.map(c => `${c.trainingId}_${c.coderId}`);
-
-            let newSelection: string[];
-            if (!this.hasInitializedBetweenCoderSelection) {
-              newSelection = allKeys;
-              this.hasInitializedBetweenCoderSelection = true;
-            } else {
-              const currentlySelectedTrainings = new Set(previousSelection.map(key => key.split('_')[0]));
-              newSelection = allKeys.filter(key => {
-                const [trainingId] = key.split('_');
-                return previousSelection.includes(key) || !currentlySelectedTrainings.has(trainingId);
-              });
-            }
-
-            this.codersFromTrainingsFormControl.setValue(newSelection);
-            this.selectedCodersFromTrainings = new Set(newSelection);
-            this.updateDisplayedColumns();
-            this.refreshDisplayedRows();
-            this.isLoading = false;
-          },
-          error: () => {
-            if (requestId !== this.comparisonRequestId ||
-              this.comparisonMode !== 'between-trainings' ||
-              this.selectedTrainings.selected.join(',') !== trainingIds) {
-              return;
-            }
-            this.snackBar.open(this.translate.instant('variable-analysis.error-loading-results'), this.translate.instant('common.close'), { duration: 3000 });
-            this.isLoading = false;
-          }
-        });
-    } else if (this.comparisonMode === 'within-training') {
-      if (!this.selectedTrainingForWithin) {
-        this.snackBar.open(this.translate.instant('coding.trainings.select-training'), this.translate.instant('common.close'), { duration: 3000 });
-        return;
-      }
-
-      const requestId = this.startComparisonRequest();
-      const trainingId = this.selectedTrainingForWithin;
-      this.resetKappaState();
-      this.codingTrainingBackendService.getCachedWithinTrainingCodingResults(
-        this.data.workspaceId,
-        trainingId,
-        this.getComparisonQueryOptions()
-      )
-        .pipe(
-          takeUntil(this.comparisonRequestCancel$),
-          takeUntil(this.ngUnsubscribe)
-        )
-        .subscribe({
-          next: response => {
-            if (requestId !== this.comparisonRequestId ||
-              this.comparisonMode !== 'within-training' ||
-              this.selectedTrainingForWithin !== trainingId) {
-              return;
-            }
-            this.availableCoders = response.availableCoders;
-            this.applyComparisonSummary(response.summary, response.total);
-            const data = response.data;
-            const mappedData: WithinTrainingComparison[] = data.map(item => ({
-              responseId: item.responseId,
-              unitName: item.unitName,
-              variableId: item.variableId,
-              testperson: item.testPerson,
-              personLogin: item.personLogin,
-              personCode: item.personCode,
-              personGroup: item.personGroup,
-              bookletName: item.bookletName,
-              givenAnswer: item.givenAnswer,
-              replayCode: item.replayCode,
-              replayScore: item.replayScore,
-              discussionCode: item.discussionCode,
-              discussionScore: item.discussionScore,
-              discussionNotes: item.discussionNotes,
-              discussionManagerUserId: item.discussionManagerUserId,
-              discussionManagerName: item.discussionManagerName,
-              discussionSource: item.discussionSource,
-              coders: item.coders
-            }));
-
-            if (this.availableCoders.length > 0) {
-              const allCoderIds = this.availableCoders.map(c => c.jobId);
-              const currentSelection = this.codersFormControl.value || [];
-              const selectedIds = this.hasInitializedWithinCoderSelection ?
-                currentSelection.filter(jobId => allCoderIds.includes(jobId)) :
-                allCoderIds;
-              this.hasInitializedWithinCoderSelection = true;
-              this.codersFormControl.setValue(selectedIds);
-              this.selectedCoderIds.setSelection(...selectedIds);
-            } else {
-              this.codersFormControl.setValue([]);
-              this.selectedCoderIds.clear();
-              this.hasInitializedWithinCoderSelection = true;
-            }
-
-            this.withinTrainingData = mappedData;
-            this.initDiscussionValues(mappedData);
-            this.updateDisplayedColumns();
-            this.refreshDisplayedRows();
-            this.restoreTrainingDiscussionRecoveryDraft();
-            if (this.showKappaStatistics) {
-              this.loadKappaStatistics();
-            }
-            this.isLoading = false;
-          },
-          error: () => {
-            if (requestId !== this.comparisonRequestId ||
-              this.comparisonMode !== 'within-training' ||
-              this.selectedTrainingForWithin !== trainingId) {
-              return;
-            }
-            this.snackBar.open(this.translate.instant('variable-analysis.error-loading-results'), this.translate.instant('common.close'), { duration: 3000 });
-            this.isLoading = false;
-          }
-        });
+  private acceptWithinComparison(response: WithinTrainingCodingComparisonPageDto): void {
+    this.coderSelection.acceptWithin(response.availableCoders);
+    this.applyComparisonSummary(response.summary, response.total);
+    const mappedData = response.data.map(item => ({ ...item, testperson: item.testPerson }));
+    this.withinTrainingData = mappedData;
+    this.initDiscussionValues(mappedData);
+    this.updateDisplayedColumns();
+    this.refreshDisplayedRows();
+    this.restoreTrainingDiscussionRecoveryDraft();
+    if (this.showKappaStatistics()) {
+      this.loadKappaStatistics();
     }
   }
 
-  onCoderSelectionChange(): void {
-    const selectedIds = this.codersFormControl.value || [];
-    this.hasInitializedWithinCoderSelection = true;
-    this.selectedCoderIds.clear();
-    this.selectedCoderIds.select(...selectedIds);
+  protected onCoderSelectionChange(): void {
+    this.invalidateDiscussionContext();
+    this.reliability.reset();
     this.updateDisplayedColumns();
     this.reloadComparisonFirstPage();
   }
@@ -2069,7 +1342,7 @@ export class CodingResultsComparisonComponent implements OnInit {
     return coder ? coder.score : null;
   }
 
-  hasCoderDisplayDataForWithin(comparison: WithinTrainingComparison, jobId: number): boolean {
+  protected hasCoderDisplayDataForWithin(comparison: WithinTrainingComparison, jobId: number): boolean {
     const coder = comparison.coders.find(c => c.jobId === jobId);
     return this.hasCoderDisplayData(coder);
   }
@@ -2081,160 +1354,82 @@ export class CodingResultsComparisonComponent implements OnInit {
 
   applyTrainingFilter(event: Event): void {
     const value = ((event.target as HTMLInputElement)?.value || '').trim().toLowerCase();
-    if (!value) {
-      this.filteredTrainings = [...this.availableTrainings];
-      return;
-    }
-
-    this.filteredTrainings = this.availableTrainings.filter(training => (
-      `${training.label} ${training.id} ${this.getTrainingOptionMeta(training)}`.toLowerCase().includes(value)
-    ));
+    this.trainingFilter.set(value);
   }
 
   trackByCoder(index: number, coder: { jobId: number; coderName: string }): number {
     return coder.jobId;
   }
 
-  loadKappaStatistics(): void {
-    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) {
-      this.resetKappaState();
-      return;
-    }
+  private reliabilityContext(): TrainingReliabilityContext | null {
+    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) return null;
+    return {
+      workspaceId: this.data.workspaceId,
+      trainingId: this.selectedTrainingForWithin,
+      weighted: this.useWeightedMean(),
+      level: this.useCodeLevel() ? 'code' : 'score',
+      coderIds: [...(this.codersFormControl.value || [])]
+    };
+  }
 
-    this.resetKappaState();
-    const requestId = this.startKappaRequest();
-    const trainingId = this.selectedTrainingForWithin;
-    const level = this.useCodeLevel ? 'code' : 'score';
-    this.codingTrainingBackendService
-      .getTrainingCohensKappa(
-        this.data.workspaceId,
-        trainingId,
-        this.useWeightedMean,
-        level,
-        this.codersFormControl.value || []
-      )
-      .pipe(
-        takeUntil(this.kappaRequestCancel$),
-        takeUntil(this.ngUnsubscribe)
-      )
-      .subscribe({
-        next: stats => {
-          if (requestId !== this.kappaRequestId ||
-            this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            return;
-          }
-          this.originalKappaStatistics = stats;
-          this.filterKappaStatistics();
-          this.isLoadingKappa = false;
-        },
-        error: () => {
-          if (requestId !== this.kappaRequestId ||
-            this.comparisonMode !== 'within-training' ||
-            this.selectedTrainingForWithin !== trainingId) {
-            return;
-          }
-          this.isLoadingKappa = false;
-          this.snackBar.open(
-            this.translate.instant('coding.trainings.kappa.error'),
-            this.translate.instant('common.close'),
-            { duration: 3000 }
-          );
-        }
-      });
+  private isCurrentReliabilityContext(context: TrainingReliabilityContext): boolean {
+    return this.comparisonMode === 'within-training' && this.selectedTrainingForWithin === context.trainingId;
+  }
+
+  loadKappaStatistics(): void {
+    const context = this.reliabilityContext();
+    if (!context) { this.reliability.reset(); return; }
+    this.reliability.load(context, () => this.isCurrentReliabilityContext(context));
   }
 
   exportTrainingReliability(): void {
     if (
       this.comparisonMode !== 'within-training' ||
       !this.selectedTrainingForWithin ||
-      !this.kappaStatistics ||
-      this.isExportingReliability
+      !this.kappaStatistics() ||
+      this.isExportingReliability()
     ) {
       return;
     }
 
-    const trainingId = this.selectedTrainingForWithin;
-    const level = this.useCodeLevel ? 'code' : 'score';
-    this.isExportingReliability = true;
-    this.codingTrainingBackendService.exportTrainingReliabilityAsCsv(
-      this.data.workspaceId,
-      trainingId,
-      this.useWeightedMean,
-      level,
-      this.codersFormControl.value || []
-    ).pipe(
-      finalize(() => { this.isExportingReliability = false; }),
-      takeUntil(this.ngUnsubscribe)
-    ).subscribe({
-      next: blob => {
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `interrater-reliability-training-${trainingId}-${new Date().toISOString().slice(0, 10)}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        window.URL.revokeObjectURL(url);
-      },
-      error: () => {
-        this.snackBar.open(
-          this.translate.instant('coding.trainings.compare.reliability-export-error'),
-          this.translate.instant('common.close'),
-          { duration: 3000 }
-        );
-      }
-    });
+    const context = this.reliabilityContext();
+    if (!context) return;
+    this.reliability.exportCsv(context, () => this.isCurrentReliabilityContext(context));
   }
 
-  filterKappaStatistics(): void {
-    if (!this.originalKappaStatistics) {
-      this.kappaStatistics = null;
-      this.variableKappaSummaries = [];
-      return;
-    }
+  private downloadReliability(blob: Blob, trainingId: number): void {
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `interrater-reliability-training-${trainingId}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
+  }
 
-    // The backend response is already scoped to the selected job IDs.
-    this.kappaStatistics = JSON.parse(JSON.stringify(this.originalKappaStatistics));
-    this.buildVariableKappaSummaries();
-    this.calculateMeanAgreement();
+  setWeightingMethod(weighted: boolean): void {
+    this.reliability.setWeightingMethod(weighted);
+  }
+
+  setCalculationLevel(codeLevel: boolean): void {
+    this.reliability.setCalculationLevel(codeLevel);
   }
 
   private buildVariableSummaryKey(unitName: string, variableId: string): string {
     return `${unitName}::${variableId}`;
   }
 
-  private buildVariableKappaSummaries(): void {
-    if (!this.kappaStatistics) {
-      this.variableKappaSummaries = [];
-      return;
-    }
-
-    this.variableKappaSummaries = this.kappaStatistics.variables.map(variable => ({
-      key: this.buildVariableSummaryKey(variable.unitName, variable.variableId),
-      unitName: variable.unitName,
-      variableId: variable.variableId,
-      meanKappa: variable.meanKappa ?? null,
-      meanBrennanPredigerKappa: variable.meanBrennanPredigerKappa ?? null,
-      fleissKappa: variable.fleissKappa ?? null,
-      fleissCaseCount: variable.fleissCaseCount ?? 0,
-      fleissPossibleCaseCount: variable.fleissPossibleCaseCount ?? 0,
-      meanAgreement: variable.meanAgreement ?? null,
-      caseCount: variable.caseCount ?? 0,
-      validPairCount: variable.validPairCount ?? 0
-    }));
-  }
-
-  getVariableSummary(variable: Pick<KappaVariable, 'unitName' | 'variableId'>): VariableKappaSummary | undefined {
+  protected getVariableSummary(variable: Pick<KappaVariable, 'unitName' | 'variableId'>): VariableKappaSummary | undefined {
     const key = this.buildVariableSummaryKey(variable.unitName, variable.variableId);
-    return this.variableKappaSummaries.find(summary => summary.key === key);
+    return this.variableKappaSummaries().find(summary => summary.key === key);
   }
 
-  getVariableLabel(variable: Pick<KappaVariable, 'unitName' | 'variableId'>): string {
+  protected getVariableLabel(variable: Pick<KappaVariable, 'unitName' | 'variableId'>): string {
     return `${variable.unitName} - ${variable.variableId}`;
   }
 
-  getKappaCellClass(kappa: number | null): string {
+  protected getKappaCellClass(kappa: number | null): string {
     if (kappa === null) {
       return 'kappa-na';
     }
@@ -2253,84 +1448,30 @@ export class CodingResultsComparisonComponent implements OnInit {
     return 'kappa-perfect';
   }
 
-  calculateMeanAgreement(): void {
-    if (!this.kappaStatistics) return;
-
-    let totalAgreementWeighted = 0;
-    let totalWeight = 0;
-    let totalAgreementSum = 0;
-    let pairCount = 0;
-
-    this.kappaStatistics.variables.forEach(variable => {
-      variable.coderPairs.forEach(pair => {
-        if (pair.validPairs > 0) { // Only consider pairs with data
-          totalAgreementWeighted += pair.agreement * pair.validPairs;
-          totalWeight += pair.validPairs;
-          totalAgreementSum += pair.agreement;
-          pairCount += 1;
-        }
-      });
-    });
-
-    if (this.useWeightedMean) {
-      this.kappaStatistics.workspaceSummary.meanAgreement = totalWeight > 0 ? totalAgreementWeighted / totalWeight : null;
-    } else {
-      this.kappaStatistics.workspaceSummary.meanAgreement = pairCount > 0 ? totalAgreementSum / pairCount : null;
-    }
-  }
-
   private resetKappaState(): void {
-    this.cancelKappaRequest();
-    this.kappaStatistics = null;
-    this.originalKappaStatistics = null;
-    this.variableKappaSummaries = [];
+    this.reliability.resetStatistics();
   }
 
-  toggleKappaStatistics(): void {
-    this.showKappaStatistics = !this.showKappaStatistics;
-    if (this.showKappaStatistics && !this.kappaStatistics) {
+  protected toggleKappaStatistics(): void {
+    this.showKappaStatistics.set(!this.showKappaStatistics());
+    if (this.showKappaStatistics() && !this.kappaStatistics()) {
       this.loadKappaStatistics();
     }
   }
 
-  toggleWeightingMethod(): void {
+  protected toggleWeightingMethod(): void {
+    this.reliability.reset();
     this.loadKappaStatistics();
   }
 
-  toggleCalculationLevel(): void {
+  protected toggleCalculationLevel(): void {
+    this.reliability.reset();
     this.loadKappaStatistics();
   }
 
   private findWithinTrainingReplayRow(
     data: Pick<ReplayCodeSelectedMessage, 'testPerson' | 'unitId' | 'variableId' | 'responseId'>
-  ): WithinTrainingComparison | null {
-    const targetVarId = (data.variableId || '').toLowerCase();
-    const targetUnitId = (data.unitId || '').toLowerCase();
-    const normalizedMsgTP = normalizeTestperson(data.testPerson || '').toLowerCase();
-
-    // 1. Primary match: responseId (most reliable)
-    let row = data.responseId ? this.withinTrainingData.find(d => d.responseId === data.responseId &&
-      (d.variableId || '').toLowerCase() === targetVarId
-    ) : null;
-
-    // 2. Fallback match: unitName + variableId + testperson
-    if (!row) {
-      row = this.withinTrainingData.find(d => {
-        const rowUnitId = (d.unitName || '').toLowerCase();
-        const rowVarId = (d.variableId || '').toLowerCase();
-        const rowTP = normalizeTestperson(d.testperson || '').toLowerCase();
-        return rowUnitId === targetUnitId && rowVarId === targetVarId && rowTP === normalizedMsgTP;
-      });
-    }
-
-    return row || null;
-  }
-
-  private getDiscussionScoreOverride(responseId: number): number | null | undefined {
-    return Object.prototype.hasOwnProperty.call(this.discussionScoreByResponseId, responseId) ?
-      this.discussionScoreByResponseId[responseId] :
-      undefined;
-  }
+  ): WithinTrainingComparison | null { return findReplayRow(this.withinTrainingData, data); }
 
   private handleReplayCodeSelected(data: ReplayCodeSelectedMessage): void {
     if (this.comparisonMode !== 'within-training') return;
@@ -2338,16 +1479,10 @@ export class CodingResultsComparisonComponent implements OnInit {
     const row = this.findWithinTrainingReplayRow(data);
 
     if (row) {
-      this.discussionCodeByResponseId[row.responseId] = this.mapCodeForDisplay(data.code);
-      this.discussionScoreByResponseId[row.responseId] =
-        data.score !== undefined ? data.score : this.getDiscussionScoreFromKnownCodes(row, parseInt(data.code, 10));
-      if (Object.prototype.hasOwnProperty.call(data, 'notes')) {
-        this.discussionNotesByResponseId[row.responseId] = data.notes || '';
-      }
-      this.onDiscussionCodeBlur(row, data.score);
+      this.discussionEditor.selectReplayCode(row, data, this.discussionEditContext());
 
       this.snackBar.open(
-        `Kodierung für ${data.variableId} aus Replay übernommen`,
+        this.translate.instant('coding.trainings.compare.code-from-replay', { variable: data.variableId }),
         this.translate.instant('common.close'),
         { duration: 3000 }
       );
@@ -2362,164 +1497,18 @@ export class CodingResultsComparisonComponent implements OnInit {
       return;
     }
 
-    const responseId = row.responseId;
-    const notes = data.notes || '';
-    this.discussionNotesByResponseId[responseId] = notes;
-    this.discussionErrorByResponseId[responseId] = '';
-
-    const currentCode = (this.discussionCodeByResponseId[responseId] || '').trim() ||
-      (row.discussionCode !== null && row.discussionCode !== undefined ? row.discussionCode.toString() : '');
-    if (!currentCode) {
-      return;
-    }
-
-    this.discussionCodeByResponseId[responseId] = currentCode;
-    if (this.isSavingDiscussionByResponseId[responseId]) {
-      this.pendingDiscussionNotesByResponseId[responseId] = notes;
-      return;
-    }
-
-    this.onDiscussionCodeBlur(row, this.getDiscussionScoreOverride(responseId));
+    this.discussionEditor.commitReplayNotes(row, data.notes || '', this.discussionEditContext());
   }
 
   private createTrainingDiscussionRecoveryDraft(): TrainingDiscussionRecoveryDraft | null {
-    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) {
-      return null;
-    }
-
-    const entries = this.withinTrainingData
-      .map(row => this.createTrainingDiscussionRecoveryEntry(row))
-      .filter((entry): entry is TrainingDiscussionRecoveryEntry => entry !== null);
-
-    if (entries.length === 0) {
-      return null;
-    }
-
-    return {
-      workspaceId: this.data.workspaceId,
-      trainingId: this.selectedTrainingForWithin,
-      entries
-    };
-  }
-
-  private createTrainingDiscussionRecoveryEntry(row: WithinTrainingComparison): TrainingDiscussionRecoveryEntry | null {
-    const responseId = row.responseId;
-    const codeValue = Object.prototype.hasOwnProperty.call(this.discussionCodeByResponseId, responseId) ?
-      this.discussionCodeByResponseId[responseId] :
-      this.getPersistedDiscussionCodeValue(row);
-    const score = Object.prototype.hasOwnProperty.call(this.discussionScoreByResponseId, responseId) ?
-      this.discussionScoreByResponseId[responseId] :
-      row.discussionScore ?? null;
-    const notes = Object.prototype.hasOwnProperty.call(this.discussionNotesByResponseId, responseId) ?
-      this.discussionNotesByResponseId[responseId] :
-      row.discussionNotes || '';
-
-    const hasPendingNotes = Object.prototype.hasOwnProperty.call(this.pendingDiscussionNotesByResponseId, responseId);
-    const isDirty = codeValue !== this.getPersistedDiscussionCodeValue(row) ||
-      score !== (row.discussionScore ?? null) ||
-      notes !== (row.discussionNotes || '') ||
-      hasPendingNotes ||
-      !!this.isSavingDiscussionByResponseId[responseId] ||
-      !!this.discussionErrorByResponseId[responseId];
-    if (!isDirty) {
-      return null;
-    }
-
-    return {
-      responseId,
-      codeValue,
-      score,
-      notes: hasPendingNotes ? this.pendingDiscussionNotesByResponseId[responseId] : notes
-    };
-  }
-
-  private getPersistedDiscussionCodeValue(row: WithinTrainingComparison): string {
-    return row.discussionCode !== null && row.discussionCode !== undefined ?
-      this.mapCodeForDisplay(row.discussionCode.toString()) :
-      '';
+    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) return null;
+    return this.discussionEditor.capture(this.data.workspaceId, this.selectedTrainingForWithin, this.withinTrainingData);
   }
 
   private restoreTrainingDiscussionRecoveryDraft(): boolean {
-    const draft = this.sessionRecoveryService.peekDraft<TrainingDiscussionRecoveryDraft>(
-      this.trainingDiscussionRecoveryKey
+    if (this.comparisonMode !== 'within-training' || !this.selectedTrainingForWithin) return false;
+    return this.discussionEditor.restore(
+      this.data.workspaceId, this.selectedTrainingForWithin, this.withinTrainingData, this.discussionEditContext()
     );
-    if (!draft || !this.isTrainingDiscussionRecoveryDraftForCurrentContext(draft)) {
-      return false;
-    }
-    if (this.withinTrainingData.length === 0) {
-      return false;
-    }
-
-    let restoredAnyEntry = false;
-    draft.entries.forEach(entry => {
-      const row = this.withinTrainingData.find(item => item.responseId === entry.responseId);
-      if (!row) {
-        return;
-      }
-
-      restoredAnyEntry = true;
-      this.discussionCodeByResponseId[entry.responseId] = entry.codeValue;
-      this.discussionScoreByResponseId[entry.responseId] = entry.score;
-      this.discussionNotesByResponseId[entry.responseId] = entry.notes;
-      this.discussionErrorByResponseId[entry.responseId] = '';
-      this.onDiscussionCodeBlur(row, entry.score);
-    });
-
-    return restoredAnyEntry;
-  }
-
-  private isTrainingDiscussionRecoveryDraftForCurrentContext(draft: TrainingDiscussionRecoveryDraft): boolean {
-    return draft.workspaceId === this.data.workspaceId &&
-      draft.trainingId === this.selectedTrainingForWithin &&
-      this.comparisonMode === 'within-training';
-  }
-
-  private saveTrainingDiscussionRecoveryDraft(draft: TrainingDiscussionRecoveryDraft): void {
-    const existingDraft = this.sessionRecoveryService.peekDraft<TrainingDiscussionRecoveryDraft>(
-      this.trainingDiscussionRecoveryKey
-    );
-    if (!existingDraft || !this.isSameTrainingDiscussionRecoveryContext(existingDraft, draft)) {
-      this.sessionRecoveryService.saveDraft(this.trainingDiscussionRecoveryKey, draft);
-      return;
-    }
-
-    const entriesByResponseId = new Map<number, TrainingDiscussionRecoveryEntry>();
-    existingDraft.entries.forEach(entry => entriesByResponseId.set(entry.responseId, entry));
-    draft.entries.forEach(entry => entriesByResponseId.set(entry.responseId, entry));
-    this.sessionRecoveryService.saveDraft(this.trainingDiscussionRecoveryKey, {
-      ...draft,
-      entries: Array.from(entriesByResponseId.values())
-    });
-  }
-
-  private clearTrainingDiscussionRecoveryEntry(responseId: number): void {
-    const draft = this.sessionRecoveryService.peekDraft<TrainingDiscussionRecoveryDraft>(
-      this.trainingDiscussionRecoveryKey
-    );
-    if (!draft || !this.isTrainingDiscussionRecoveryDraftForCurrentContext(draft)) {
-      return;
-    }
-
-    const entries = draft.entries.filter(entry => entry.responseId !== responseId);
-    if (entries.length === draft.entries.length) {
-      return;
-    }
-
-    if (entries.length > 0) {
-      this.sessionRecoveryService.saveDraft(this.trainingDiscussionRecoveryKey, {
-        ...draft,
-        entries
-      });
-    } else {
-      this.sessionRecoveryService.clearDraft(this.trainingDiscussionRecoveryKey);
-    }
-  }
-
-  private isSameTrainingDiscussionRecoveryContext(
-    first: TrainingDiscussionRecoveryDraft,
-    second: TrainingDiscussionRecoveryDraft
-  ): boolean {
-    return first.workspaceId === second.workspaceId &&
-      first.trainingId === second.trainingId;
   }
 }

@@ -1,12 +1,8 @@
+import { TranslateModule } from '@ngx-translate/core';
 import {
-  Component,
-  Input,
-  Output,
-  EventEmitter,
-  OnInit,
-  OnDestroy
+  Component, OnInit, OnDestroy, signal, computed, input, output, ChangeDetectionStrategy, inject
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -16,6 +12,7 @@ import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { Subscription } from 'rxjs';
+import { injectUiTranslator } from '../../../../../shared/utils/ui-translator';
 import { ValidationTaskDto } from '../../../../../models/validation-task.dto';
 import {
   ValidationPanelHeaderComponent,
@@ -40,10 +37,10 @@ interface GroupResponsesValidationResult {
  * Displays validation results showing which test person groups have responses.
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-group-responses-validation-panel',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatExpansionModule,
     MatButtonModule,
     MatProgressSpinnerModule,
@@ -132,55 +129,56 @@ interface GroupResponsesValidationResult {
 })
 export class GroupResponsesValidationPanelComponent
 implements OnInit, OnDestroy {
-  @Input() disabled = false;
-  @Output() validate = new EventEmitter<void>();
+  private readonly uiTranslate = injectUiTranslator();
 
-  isRunning = false;
-  wasRun = false;
-  isLoadingPage = false;
-  isExporting = false;
-  errorMessage: string | null = null;
-  result: GroupResponsesValidationResult | null = null;
-  expandedPanel = false;
-  paginatedGroupResponses = new MatTableDataSource<{
+  private groupResponsesValidationService = inject(GroupResponsesValidationService);
+  private snackBar = inject(MatSnackBar);
+
+  readonly disabled = input(false);
+  readonly validate = output<void>();
+
+  protected readonly isRunning = signal(false);
+  readonly wasRun = signal(false);
+  protected readonly isLoadingPage = signal(false);
+  protected readonly isExporting = signal(false);
+  protected readonly errorMessage = signal<string | null>(null);
+  protected readonly result = signal<GroupResponsesValidationResult | null>(null);
+  protected readonly expandedPanel = signal(false);
+  protected paginatedGroupResponses = new MatTableDataSource<{
     group: string;
     hasResponse: boolean;
   }>([]);
 
-  displayedColumns = ['group', 'status'];
+  protected displayedColumns = ['group', 'status'];
 
   // Pagination state
-  totalItems = 0;
-  pageSize = 10;
-  currentPage = 1;
-  activeTask: ValidationTaskDto | null = null;
+  protected readonly totalItems = signal(0);
+  protected readonly pageSize = signal(10);
+  protected readonly currentPage = signal(1);
+  protected readonly activeTask = signal<ValidationTaskDto | null>(null);
 
   private subscription?: Subscription;
   private stateSubscription?: Subscription;
   private taskSubscription?: Subscription;
-
-  constructor(
-    private groupResponsesValidationService: GroupResponsesValidationService,
-    private snackBar: MatSnackBar
-  ) {}
 
   ngOnInit(): void {
     const cachedResult =
       this.groupResponsesValidationService.observeValidationResult();
 
     this.stateSubscription = cachedResult.subscribe(result => {
-      if (result && !this.isRunning) {
-        this.wasRun = true;
+      if (result && !this.isRunning()) {
+        this.wasRun.set(true);
         const details = result.details as Record<string, unknown>;
         if (result.status === 'failed' && details?.error) {
-          this.errorMessage = details.error as string;
-          this.result = null;
+          this.errorMessage.set(details.error as string);
+          this.result.set(null);
         } else if (result.details) {
-          this.errorMessage = null;
-          this.result = result.details as GroupResponsesValidationResult;
-          this.totalItems = this.result.total || 0;
-          this.currentPage = this.result.page || 1;
-          this.pageSize = this.result.limit || 10;
+          this.errorMessage.set(null);
+          const groupResult = result.details as GroupResponsesValidationResult;
+          this.result.set(groupResult);
+          this.totalItems.set(groupResult.total || 0);
+          this.currentPage.set(groupResult.page || 1);
+          this.pageSize.set(groupResult.limit || 10);
           this.updatePaginatedGroupResponses();
         }
       }
@@ -190,8 +188,8 @@ implements OnInit, OnDestroy {
     this.taskSubscription = this.groupResponsesValidationService
       .observeValidationTask()
       .subscribe(task => {
-        this.activeTask = task;
-        this.isRunning = !!task;
+        this.activeTask.set(task);
+        this.isRunning.set(!!task);
       });
   }
 
@@ -201,35 +199,33 @@ implements OnInit, OnDestroy {
     this.taskSubscription?.unsubscribe();
   }
 
-  get status(): ValidationStatus {
+  protected get status(): ValidationStatus {
     return this.groupResponsesValidationService.getValidationStatus();
   }
 
-  get errorCount(): number {
-    return this.result?.totalGroupsWithoutResponses || 0;
-  }
+  protected readonly errorCount = computed<number>(() => this.result()?.totalGroupsWithoutResponses || 0);
 
-  onValidate(): void {
-    if (this.isRunning || this.disabled) {
+  protected onValidate(): void {
+    if (this.isRunning() || this.disabled()) {
       return;
     }
 
-    this.isRunning = true;
+    this.isRunning.set(true);
     this.subscription = this.groupResponsesValidationService
-      .validate(this.currentPage, this.pageSize)
+      .validate(this.currentPage(), this.pageSize())
       .subscribe({
         next: result => {
-          this.result = result;
-          this.totalItems = result.total || 0;
-          this.currentPage = result.page || 1;
-          this.pageSize = result.limit || 10;
-          this.wasRun = true;
-          this.isRunning = false;
+          this.result.set(result);
+          this.totalItems.set(result.total || 0);
+          this.currentPage.set(result.page || 1);
+          this.pageSize.set(result.limit || 10);
+          this.wasRun.set(true);
+          this.isRunning.set(false);
           this.updatePaginatedGroupResponses();
         },
         error: () => {
-          this.isRunning = false;
-          this.snackBar.open('Fehler bei der Validierung', 'Schließen', {
+          this.isRunning.set(false);
+          this.snackBar.open(this.uiTranslate('coding-management-manual.errors.validation-failed'), this.uiTranslate('deferred-view.close'), {
             duration: 5000
           });
         }
@@ -238,47 +234,50 @@ implements OnInit, OnDestroy {
     this.validate.emit();
   }
 
-  onPageChange(event: PageEvent): void {
-    this.currentPage = event.pageIndex + 1;
-    this.pageSize = event.pageSize;
-    this.isLoadingPage = true;
+  protected onPageChange(event: PageEvent): void {
+    this.currentPage.set(event.pageIndex + 1);
+    this.pageSize.set(event.pageSize);
+    this.isLoadingPage.set(true);
     this.subscription?.unsubscribe();
     this.subscription = this.groupResponsesValidationService
-      .fetchPage(this.currentPage, this.pageSize)
+      .fetchPage(this.currentPage(), this.pageSize())
       .subscribe({
         next: result => {
-          this.result = result;
-          this.totalItems = result.total || 0;
-          this.currentPage = result.page || 1;
-          this.pageSize = result.limit || 10;
+          this.result.set(result);
+          this.totalItems.set(result.total || 0);
+          this.currentPage.set(result.page || 1);
+          this.pageSize.set(result.limit || 10);
           this.updatePaginatedGroupResponses();
-          this.isLoadingPage = false;
+          this.isLoadingPage.set(false);
         },
         error: () => {
-          this.isLoadingPage = false;
-          this.snackBar.open('Fehler beim Laden der Seite', 'Schließen', {
+          this.isLoadingPage.set(false);
+
+          this.snackBar.open(this.uiTranslate('ui-text.duplicate-responses-validation-panel.page-load-failed'), this.uiTranslate('deferred-view.close'), {
             duration: 5000
           });
         }
       });
   }
 
-  toggleExpansion(): void {
-    this.expandedPanel = !this.expandedPanel;
+  protected toggleExpansion(): void {
+    this.expandedPanel.set(!this.expandedPanel());
   }
 
   private updatePaginatedGroupResponses(): void {
-    if (this.result?.groupsWithResponses) {
-      this.paginatedGroupResponses.data = this.result.groupsWithResponses;
+    const resultValue = this.result();
+
+    if (resultValue?.groupsWithResponses) {
+      this.paginatedGroupResponses.data = resultValue.groupsWithResponses;
     }
   }
 
-  exportCsv(): void {
-    if (this.isExporting) {
+  protected exportCsv(): void {
+    if (this.isExporting()) {
       return;
     }
 
-    this.isExporting = true;
+    this.isExporting.set(true);
     this.subscription?.unsubscribe();
     this.subscription = this.groupResponsesValidationService
       .fetchPage(1, Number.MAX_SAFE_INTEGER)
@@ -288,22 +287,23 @@ implements OnInit, OnDestroy {
             .filter(groupResponse => !groupResponse.hasResponse);
 
           const csvContent = buildCsv(groupsWithoutResponses, [
-            { header: 'Gruppe', value: row => row.group },
+            { header: this.uiTranslate('test-results-search.search-field.group'), value: row => row.group },
             {
-              header: 'Hat Antwort',
-              value: row => (row.hasResponse ? 'Ja' : 'Nein')
+              header: this.uiTranslate('ui-text.group-responses-validation-panel.has-response'),
+              value: row => (row.hasResponse ? this.uiTranslate('process-overview.values.yes') : this.uiTranslate('process-overview.values.no'))
             }
           ]);
 
           downloadCsvFile('validierung-gruppenantworten.csv', csvContent);
-          this.snackBar.open('CSV-Export erfolgreich erstellt', 'OK', {
+          this.snackBar.open(this.uiTranslate('ui-text.duplicate-responses-validation-panel.export-success'), 'OK', {
             duration: 3000
           });
-          this.isExporting = false;
+          this.isExporting.set(false);
         },
         error: () => {
-          this.isExporting = false;
-          this.snackBar.open('Fehler beim CSV-Export', 'Schließen', {
+          this.isExporting.set(false);
+
+          this.snackBar.open(this.uiTranslate('ui-text.duplicate-responses-validation-panel.export-failed'), this.uiTranslate('deferred-view.close'), {
             duration: 5000
           });
         }

@@ -7,10 +7,12 @@ import {
   provideHttpClient,
   withInterceptorsFromDi
 } from '@angular/common/http';
+import { SUPPRESS_GLOBAL_HTTP_ERROR } from '../../../core/interceptors/http-error-context';
 import { VariableAnalysisService } from './variable-analysis.service';
 import { SERVER_URL } from '../../../injection-tokens';
 import { CodingBackgroundJobsService } from '../../../coding/services/coding-background-jobs.service';
 import { TestPersonCodingService } from '../../../coding/services/test-person-coding.service';
+import { AuthService } from '../../../core/services/auth.service';
 
 describe('VariableAnalysisService', () => {
   let service: VariableAnalysisService;
@@ -24,7 +26,10 @@ describe('VariableAnalysisService', () => {
   beforeEach(() => {
     Object.defineProperty(window, 'localStorage', {
       value: {
-        getItem: jest.fn().mockReturnValue('mock-token')
+        getItem: jest.fn().mockReturnValue('mock-token'),
+        setItem: jest.fn(),
+        removeItem: jest.fn(),
+        clear: jest.fn()
       },
       writable: true
     });
@@ -34,7 +39,13 @@ describe('VariableAnalysisService', () => {
         VariableAnalysisService,
         provideHttpClient(withInterceptorsFromDi()),
         provideHttpClientTesting(),
-        { provide: SERVER_URL, useValue: mockServerUrl }
+        { provide: SERVER_URL, useValue: mockServerUrl },
+        {
+          provide: AuthService,
+          useValue: {
+            getValidToken: jest.fn().mockResolvedValue('mock-token')
+          }
+        }
       ]
     });
 
@@ -45,11 +56,9 @@ describe('VariableAnalysisService', () => {
   });
 
   afterEach(() => {
+    service.ngOnDestroy();
+    jest.useRealTimers();
     httpMock.verify();
-  });
-
-  it('should be created', () => {
-    expect(service).toBeTruthy();
   });
 
   it('should keep the response-analysis guard until active variable analysis jobs finish', () => {
@@ -116,6 +125,33 @@ describe('VariableAnalysisService', () => {
     }
   });
 
+  it('cancels an in-flight guard poll when the guard is cleared and does not restart it', () => {
+    jest.useFakeTimers();
+    const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/variable-analysis/jobs`;
+    const invalidate = jest.spyOn(testPersonCodingService, 'invalidateCodingStatusCache');
+    service.trackVariableAnalysisGuardUntilComplete(mockWorkspaceId);
+    jest.advanceTimersByTime(5000);
+    const pending = httpMock.expectOne(url);
+    service.setVariableAnalysisGuardRunning(mockWorkspaceId, false);
+    expect(pending.cancelled).toBe(true);
+    jest.advanceTimersByTime(15000);
+    httpMock.expectNone(url);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('keeps background polling across views but stops all requests and timers on service destruction', () => {
+    jest.useFakeTimers();
+    service.trackVariableAnalysisGuardUntilComplete(1);
+    service.trackVariableAnalysisGuardUntilComplete(2);
+    jest.advanceTimersByTime(5000);
+    const pending = httpMock.match(request => request.url.endsWith('/variable-analysis/jobs'));
+    expect(pending).toHaveLength(2);
+    service.ngOnDestroy();
+    expect(pending.every(request => request.cancelled)).toBe(true);
+    jest.advanceTimersByTime(15000);
+    httpMock.expectNone(request => request.url.endsWith('/variable-analysis/jobs'));
+  });
+
   describe('createAnalysisJob', () => {
     it('should create job with optional params', () => {
       service.createAnalysisJob(mockWorkspaceId, 10, 'var1').subscribe();
@@ -168,6 +204,7 @@ describe('VariableAnalysisService', () => {
           r.params.get('sortBy') === 'count' &&
           r.params.get('sortDirection') === 'desc'
       );
+      expect(req.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
       expect(req.request.method).toBe('GET');
       req.flush({});
     });
@@ -175,13 +212,14 @@ describe('VariableAnalysisService', () => {
 
   describe('exports', () => {
     it('should export results as CSV with filters', () => {
+      const blob = new Blob(['binary export']);
       service
         .exportAnalysisResultsAsCsv(mockWorkspaceId, 5, {
           search: 'VAR',
           onlyEmpty: true,
           includeSchemaCodes: true
         })
-        .subscribe();
+        .subscribe(result => expect(result).toBe(blob));
 
       const req = httpMock.expectOne(
         r => r.url ===
@@ -192,15 +230,16 @@ describe('VariableAnalysisService', () => {
       );
       expect(req.request.method).toBe('GET');
       expect(req.request.responseType).toBe('blob');
-      req.flush(new Blob(['csv'], { type: 'text/csv' }));
+      req.flush(blob);
     });
 
     it('should export results as XLSX with filters', () => {
+      const blob = new Blob(['binary export']);
       service
         .exportAnalysisResultsAsXlsx(mockWorkspaceId, 5, {
           search: 'VAR'
         })
-        .subscribe();
+        .subscribe(result => expect(result).toBe(blob));
 
       const req = httpMock.expectOne(
         r => r.url ===
@@ -210,9 +249,14 @@ describe('VariableAnalysisService', () => {
       );
       expect(req.request.method).toBe('GET');
       expect(req.request.responseType).toBe('blob');
-      req.flush(new Blob(['xlsx'], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      }));
+      req.flush(blob);
     });
+  });
+  it('sends the selected analysis mode and coding run when creating a job', () => {
+    service.createAnalysisJob(mockWorkspaceId, undefined, undefined, { analysisMode: 'codes', codingVersion: 'v3' }).subscribe();
+    const req = httpMock.expectOne(request => request.url.endsWith('/variable-analysis/jobs'));
+    expect(req.request.params.get('analysisMode')).toBe('codes');
+    expect(req.request.params.get('codingVersion')).toBe('v3');
+    req.flush({});
   });
 });

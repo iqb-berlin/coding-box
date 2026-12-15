@@ -1,32 +1,34 @@
-<div class="app" [style.background]="appService.appLogo.bodyBackground">
+<div class="app"
+     [class.app--home]="homeLayout()"
+     [class.app--welcome]="homeLayout() && !isLoggedIn()"
+     [class.app--standard-logo]="homeLayout() && isStandardLogo()"
+     [style.--home-logo-background]="homeLayout() && !isStandardLogo() ? appBackground() : null"
+     [style.background]="appBackground()">
   @if (appService.dataLoading) {
     <div class="spinner-container fx-column-start-center">
       <mat-spinner class="fx-flex-fix-100"></mat-spinner>
-      <button mat-button class="fx-flex-fill"></button>
+      <span class="fx-flex-fill" aria-hidden="true"></span>
     </div>
   }
 
   @if (!url.path().includes('replay') && !url.path().includes('print-view'))
   {
-    <div class="fx-row-space-between-center app-header">
+    <header class="app-header">
       <a [routerLink]="['/']" [attr.aria-label]="'home.go-home' | translate">
         <img
           [src]="appService.appLogo.data"
-          [alt]="appService.appLogo ? appService.appLogo.alt : 'home.home-page' | translate"
-          [matTooltip]="appService.appLogo ? appService.appLogo.alt : 'home.home-page' | translate"
+          [alt]="logoAltText()"
+          [matTooltip]="logoAltText()"
         />
       </a>
 
-      <h1
-        class="app-title"
-        [class.margin-logged-in]="authService.isLoggedIn()"
-        [class.margin-logged-out]="!authService.isLoggedIn()">
-        IQB-Kodierbox
+      <h1 class="app-title">
+        {{ 'ui-text.app.title' | translate }}
       </h1>
 
       <div class="admin-section">
-        @if (currentWorkspaceName) {
-          <span class="workspace-name" [matTooltip]="currentWorkspaceName">{{ currentWorkspaceName }}</span>
+        @if (currentWorkspaceName()) {
+          <span class="workspace-name" [matTooltip]="currentWorkspaceName()">{{ currentWorkspaceName() }}</span>
         }
 
         @if (isAdminUser()) {
@@ -34,11 +36,10 @@
             mat-button
             class="icon-button-large admin-button"
             [routerLink]="['/admin']"
-            [style]="{color:'lightgrey'}"
             [matTooltip]="'home.goto-admin' | translate"
             matTooltipPosition="above"
             data-cy="goto-admin"
-          >
+           [attr.aria-label]="'home.goto-admin' | translate">
             <coding-box-wrapped-icon icon="settings"></coding-box-wrapped-icon>
           </button>
         }
@@ -48,12 +49,12 @@
           <coding-box-user-menu></coding-box-user-menu>
         }
       </div>
-    </div>
+    </header>
     <coding-box-system-notification-banner></coding-box-system-notification-banner>
   }
   <div class="app-main">
     <router-outlet></router-outlet>
   </div>
   <coding-box-export-toast></coding-box-export-toast>
-  <app-error-message-display></app-error-message-display>
+  <coding-box-error-message-display (authenticationRestored)="handleAuthenticationRestored()"></coding-box-error-message-display>
 </div>

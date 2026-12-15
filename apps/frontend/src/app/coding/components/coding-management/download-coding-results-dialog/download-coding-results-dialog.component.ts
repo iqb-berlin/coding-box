@@ -1,5 +1,8 @@
-import { Component, Inject, OnInit } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import {
+  ChangeDetectorRef, Component, OnInit, ChangeDetectionStrategy, DestroyRef, inject
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
 import { MatDialogModule, MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -22,10 +25,10 @@ export interface DownloadCodingResultsDialogData {
 }
 
 @Component({
-  selector: 'app-download-coding-results-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-download-coding-results-dialog',
   standalone: true,
   imports: [
-    CommonModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -112,14 +115,14 @@ export interface DownloadCodingResultsDialogData {
             <mat-radio-button value="csv" class="radio-option">
               <div class="radio-content">
                 <mat-icon>table_chart</mat-icon>
-                <span class="option-title">CSV</span>
+                <span class="option-title">{{ 'ws-admin.export-options.results-format-csv' | translate }}</span>
               </div>
             </mat-radio-button>
 
             <mat-radio-button value="excel" class="radio-option">
               <div class="radio-content">
                 <mat-icon>table_chart</mat-icon>
-                <span class="option-title">Excel</span>
+                <span class="option-title">{{ 'ws-admin.export-options.results-format-excel' | translate }}</span>
               </div>
             </mat-radio-button>
           </mat-radio-group>
@@ -392,23 +395,28 @@ export interface DownloadCodingResultsDialogData {
   `]
 })
 export class DownloadCodingResultsDialogComponent implements OnInit {
+  dialogRef = inject<MatDialogRef<DownloadCodingResultsDialogComponent>>(MatDialogRef);
+  protected data = inject<DownloadCodingResultsDialogData>(MAT_DIALOG_DATA);
+  private readonly missingsProfileService = inject(MissingsProfileService);
+  private readonly changeDetectorRef = inject(ChangeDetectorRef);
+
+  private readonly destroyRef = inject(DestroyRef);
+
   selectedVersion: 'v1' | 'v2' | 'v3' = 'v1';
-  selectedFormat: CodingResultsExportFormat = 'csv';
-  includeReplayUrls: boolean = false;
-  includeResponseValues: boolean = true;
-  includeGeoGebraFiles: boolean = false;
-  includeGeoGebraResponseValues: boolean = false;
-  missingsProfiles: { label: string; id: number }[] = [];
+  protected selectedFormat: CodingResultsExportFormat = 'csv';
+  protected includeReplayUrls: boolean = false;
+  protected includeResponseValues: boolean = true;
+  protected includeGeoGebraFiles: boolean = false;
+  protected includeGeoGebraResponseValues: boolean = false;
+  protected missingsProfiles: { label: string; id: number }[] = [];
   selectedMissingsProfileId: number | null = null;
   isLoadingMissingsProfiles = false;
-  missingsProfilesError = false;
+  protected missingsProfilesError = false;
   private hasLoadedMissingsProfiles = false;
 
-  constructor(
-    public dialogRef: MatDialogRef<DownloadCodingResultsDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: DownloadCodingResultsDialogData,
-    private readonly missingsProfileService: MissingsProfileService
-  ) {
+  constructor() {
+    const data = this.data;
+
     this.selectedVersion = data.currentVersion;
   }
 
@@ -438,8 +446,9 @@ export class DownloadCodingResultsDialogComponent implements OnInit {
 
     this.missingsProfilesError = false;
     this.isLoadingMissingsProfiles = true;
+    this.changeDetectorRef.markForCheck();
     this.missingsProfileService
-      .getExportMissingsProfilesOrThrow(this.data.workspaceId)
+      .getExportMissingsProfilesOrThrow(this.data.workspaceId).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: profiles => {
           this.missingsProfiles = profiles.filter(profile => (
@@ -452,23 +461,25 @@ export class DownloadCodingResultsDialogComponent implements OnInit {
             this.missingsProfiles[0]?.id ?? null;
           this.hasLoadedMissingsProfiles = true;
           this.isLoadingMissingsProfiles = false;
+          this.changeDetectorRef.markForCheck();
         },
         error: () => {
           this.missingsProfilesError = true;
           this.isLoadingMissingsProfiles = false;
+          this.changeDetectorRef.markForCheck();
         }
       });
   }
 
-  onIncludeResponseValuesChange(): void {
+  protected onIncludeResponseValuesChange(): void {
     this.clearUnsupportedGeoGebraOption();
   }
 
-  onSelectedFormatChange(): void {
+  protected onSelectedFormatChange(): void {
     this.clearUnsupportedGeoGebraOption();
   }
 
-  onIncludeGeoGebraFilesChange(): void {
+  protected onIncludeGeoGebraFilesChange(): void {
     this.clearUnsupportedGeoGebraOption();
   }
 
@@ -498,7 +509,7 @@ export class DownloadCodingResultsDialogComponent implements OnInit {
     });
   }
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close();
   }
 }

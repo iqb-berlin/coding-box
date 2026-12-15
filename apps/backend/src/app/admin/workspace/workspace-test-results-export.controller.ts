@@ -1,22 +1,8 @@
 import {
-  BadRequestException,
-  Body,
-  ConflictException,
-  Controller,
-  Delete,
-  ForbiddenException,
-  Get,
-  Logger,
-  NotFoundException,
-  Param,
-  Post,
-  Req,
-  Res,
-  UseGuards,
-  ParseIntPipe
+  BadRequestException, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, InternalServerErrorException, Logger, NotFoundException, Param, Post, Req, Res, UseGuards, ParseIntPipe
 } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Job, Queue } from 'bull';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Job, Queue } from 'bullmq';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -25,18 +11,27 @@ import {
   ApiResponse,
   ApiTags
 } from '@nestjs/swagger';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import * as fs from 'fs';
+import { pipeline } from 'node:stream';
+import { constants, createZstdCompress } from 'node:zlib';
+import { isCancelledExport } from '../../job-queue/exceptions/export-job-cancelled.exception';
+import { WorkspaceDownloadTicket, workspaceDownloadPath } from './workspace-download-ticket';
+import { WORKSPACE_SQLITE_RETENTION_MS } from '../database/database-export-retention';
+import { isTestDataCsvExport, requireJobId, withQueueJobId } from '../../job-queue/job-queue.util';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import { ValidatedBody } from '../../http/validated-body.decorator';
+import { httpErrorSchema } from '../../http/http-error.schema';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { WorkspaceGuard } from './workspace.guard';
+import { ExportArtifactService } from '../../database/services/coding/export-artifact.service';
 import { WorkspaceTestResultsService } from '../../database/services/test-results';
 import {
   ExportJobData,
   ExportJobProgress,
   JobQueueService
 } from '../../job-queue/job-queue.service';
-import { CacheService } from '../../cache/cache.service';
 import { JournalService } from '../../database/services/shared';
 import {
   DatabaseExportJobData,
@@ -44,11 +39,13 @@ import {
 } from '../database/database-export.processor';
 import {
   ExportJobStatus,
-  ExportResult,
-  RequestWithUser
+  type RequestWithUser
 } from './dto/workspace-test-results.interfaces';
 
+import { readDatabaseExportProgress, type DatabaseExportPhase } from '../database/database-export-progress';
+
 interface DatabaseExportJobStatusResponse {
+  phase?: DatabaseExportPhase;
   status: string;
   progress: number;
   result?: PublicDatabaseExportJobResult;
@@ -65,39 +62,18 @@ export class WorkspaceTestResultsExportController {
   constructor(
     private workspaceTestResultsService: WorkspaceTestResultsService,
     private jobQueueService: JobQueueService,
-    private cacheService: CacheService,
+    private readonly exportArtifactService: ExportArtifactService,
     private journalService: JournalService,
     @InjectQueue('database-export')
-    private readonly databaseExportQueue: Queue<DatabaseExportJobData>
+    private readonly databaseExportQueue: Queue<DatabaseExportJobData>,
+    private readonly downloadTicket: WorkspaceDownloadTicket
   ) { }
 
   private mapDataExportJobState(
     state: string,
     job: Job<ExportJobData>
   ): string {
-    const failedReason = job.failedReason;
-    const failedBecauseCancelled = typeof failedReason === 'string' &&
-      (
-        failedReason.includes('ExportJobCancelledException') ||
-        /^Export job .* was cancelled$/.test(failedReason)
-      );
-
-    if (
-      job.data?.isCancelled === true &&
-      (
-        state === 'waiting' ||
-        state === 'delayed' ||
-        state === 'active' ||
-        state === 'completed' ||
-        state === 'failed'
-      )
-    ) {
-      return 'cancelled';
-    }
-
-    if (state === 'failed' && failedBecauseCancelled) {
-      return 'cancelled';
-    }
+    if (isCancelledExport(state, job)) return 'cancelled';
 
     return state;
   }
@@ -136,11 +112,12 @@ export class WorkspaceTestResultsExportController {
   @RequireAccessLevel(3)
   async startWorkspaceDatabaseExportJob(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Req() req: RequestWithUser
+    @Req() req: RequestWithUser
   ): Promise<{ jobId: string; message: string }> {
     const runningJobs = await this.databaseExportQueue.getJobs([
       'active',
       'waiting',
+      'prioritized',
       'delayed'
     ]);
 
@@ -163,11 +140,11 @@ export class WorkspaceTestResultsExportController {
       );
     }
 
-    const job = await this.databaseExportQueue.add({
+    const job = await this.databaseExportQueue.add('database-export', {
       requestedByUserId: Number(req.user.id),
       scope: 'workspace',
       workspaceId: workspace_id
-    });
+    }, withQueueJobId());
 
     await this.tryRecordAuditEvent({
       workspaceId: workspace_id,
@@ -209,17 +186,15 @@ export class WorkspaceTestResultsExportController {
   @RequireAccessLevel(3)
   async getWorkspaceDatabaseExportJobStatus(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<DatabaseExportJobStatusResponse> {
     const job = await this.getWorkspaceDatabaseExportJob(jobId, workspace_id);
     const state = await job.getState();
     const status = this.mapJobState(state, job);
-    const progressValue = await job.progress();
-    const progress = this.toNumericProgress(progressValue, status);
 
     return {
       status,
-      progress,
+      ...readDatabaseExportProgress(job.progress, status),
       ...(status === 'completed' && job.returnvalue ?
         { result: this.toPublicJobResult(job.returnvalue as DatabaseExportJobResult) } :
         {}),
@@ -232,7 +207,7 @@ export class WorkspaceTestResultsExportController {
   @Get(':workspace_id/export/sqlite/job/:jobId/download')
   @ApiOperation({
     summary: 'Download completed workspace database export',
-    description: 'Downloads the SQLite file of a completed workspace database export job.'
+    description: 'Downloads SQLite with HTTP zstd when accepted. Only the identity representation supports byte ranges.'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -249,52 +224,140 @@ export class WorkspaceTestResultsExportController {
   @RequireAccessLevel(3)
   async downloadWorkspaceDatabaseExport(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Param('jobId') jobId: string,
-      @Req() req: RequestWithUser,
-      @Res() res: Response
+    @Param('jobId') jobId: string,
+    @Req() req: RequestWithUser,
+    @Res() res: Response
   ): Promise<void> {
-    const job = await this.getWorkspaceDatabaseExportJob(jobId, workspace_id);
+    const result = await this.availableDatabaseFile(jobId, workspace_id, Number(req.user.id));
+    this.sendDatabaseFile(result, req, res);
+  }
 
-    const state = await job.getState();
-    if (state !== 'completed') {
-      throw new BadRequestException(
-        'Der Export ist noch nicht abgeschlossen und kann noch nicht heruntergeladen werden.'
-      );
+  @Get(':workspace_id/export/sqlite/available')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  async availableWorkspaceDatabaseExport(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Req() req: RequestWithUser
+  ): Promise<{ readyJobId?: string; runningJobId?: string }> {
+    const ownsJob = (job: Job<DatabaseExportJobData>) => job.data.scope === 'workspace' &&
+      job.data.workspaceId === workspaceId && job.data.requestedByUserId === Number(req.user.id);
+    const pending = await this.databaseExportQueue.getJobs(['active', 'waiting', 'prioritized', 'delayed']);
+    const runningJobId = pending.find(job => ownsJob(job) && !job.data.isCancelled)?.id;
+    const cutoff = Date.now() - WORKSPACE_SQLITE_RETENTION_MS;
+    for (let offset = 0; ; offset += 50) {
+      const jobs = await this.databaseExportQueue.getCompleted(offset, offset + 49);
+      for (const job of jobs) {
+        if (job.finishedOn && job.finishedOn < cutoff) return { runningJobId };
+        const result: DatabaseExportJobResult | undefined = job.returnvalue;
+        if (ownsJob(job) && result && result.createdAt > cutoff && fs.existsSync(result.filePath)) {
+          return { readyJobId: job.id, runningJobId };
+        }
+      }
+      if (jobs.length < 50) return { runningJobId };
     }
+  }
 
+  @Get(':workspace_id/export/sqlite/job/:jobId/download/prepare')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  async prepareDatabaseDownload(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('jobId') jobId: string,
+    @Req() req: RequestWithUser,
+    @Res() res: Response
+  ): Promise<void> {
+    await this.availableDatabaseFile(jobId, workspaceId, Number(req.user.id));
+    this.downloadTicket.issue(workspaceDownloadPath(req).replace(/\/prepare$/, '/file'), res);
+    res.json({});
+  }
+
+  @Get(':workspace_id/export/sqlite/job/:jobId/download/file')
+  async downloadPreparedDatabaseFile(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('jobId') jobId: string,
+    @Req() req: Request,
+    @Res() res: Response
+  ): Promise<void> {
+    if (!this.downloadTicket.matches(workspaceDownloadPath(req), req.get('cookie'))) {
+      throw new NotFoundException('Export download unavailable');
+    }
+    this.sendDatabaseFile(await this.availableDatabaseFile(jobId, workspaceId), req, res);
+  }
+
+  private async availableDatabaseFile(jobId: string, workspaceId: number, userId?: number): Promise<DatabaseExportJobResult> {
+    const job = await this.getWorkspaceDatabaseExportJob(jobId, workspaceId);
+    if (await job.getState() !== 'completed') {
+      throw new BadRequestException('Der Export ist noch nicht abgeschlossen.');
+    }
     const result = job.returnvalue as DatabaseExportJobResult | undefined;
-    if (!result?.filePath) {
-      throw new NotFoundException('Export result metadata is missing.');
+    if (!result?.filePath || result.workspaceId !== workspaceId || result.createdAt <= Date.now() - WORKSPACE_SQLITE_RETENTION_MS ||
+      !fs.existsSync(result.filePath)) {
+      throw new NotFoundException('Die Exportdatei ist nicht mehr verfügbar.');
+    }
+    if (userId !== undefined && result.requestedByUserId !== userId) {
+      throw new ForbiddenException('Dieser Export wurde von einem anderen Benutzer angefordert.');
+    }
+    return result;
+  }
+
+  private sendDatabaseFile(result: DatabaseExportJobResult, req: Request, res: Response): void {
+    res.vary('Accept-Encoding');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    const supportsZstd = req.get('Accept-Encoding')?.split(',').some(
+      value => value.split(';')[0].trim().toLowerCase() === 'zstd'
+    );
+    const encodings = supportsZstd ? ['zstd', 'identity'] : ['identity'];
+    const encoding = req.acceptsEncodings(...encodings);
+    if (!encoding) {
+      res.sendStatus(406);
+      return;
+    }
+    if (encoding === 'identity') {
+      res.download(result.filePath, result.fileName, { headers: { 'Content-Type': 'application/x-sqlite3' } });
+      return;
     }
 
-    if (result.requestedByUserId !== Number(req.user.id)) {
-      throw new ForbiddenException(
-        'Dieser Export wurde von einem anderen Benutzer angefordert.'
-      );
+    // The streamed representation exists but has no ETag or Last-Modified of its own.
+    // Only the wildcard matches it. Evaluate If-Match first, including on HEAD.
+    const ifMatch = req.get('If-Match');
+    if (ifMatch !== undefined && ifMatch !== '*') {
+      res.status(412).end();
+      return;
+    }
+    if (req.get('If-None-Match') === '*') {
+      res.status(304).end();
+      return;
     }
 
-    if (result.workspaceId !== workspace_id) {
-      throw new BadRequestException('Invalid workspace ID.');
-    }
-
-    if (!fs.existsSync(result.filePath)) {
-      throw new NotFoundException('Die Exportdatei wurde nicht gefunden.');
-    }
-
+    res.attachment(result.fileName);
     res.setHeader('Content-Type', 'application/x-sqlite3');
-    res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
-    res.setHeader('Content-Length', String(result.fileSize));
+    res.setHeader('Content-Encoding', 'zstd');
+    res.setHeader('Accept-Ranges', 'none');
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
 
-    const stream = fs.createReadStream(result.filePath);
-    this.cleanupExportFileAfterResponse(res, result.filePath);
-    stream.on('error', () => {
-      this.cleanupExportFile(result.filePath);
-      if (!res.headersSent) {
-        res.status(500).json({ error: 'Fehler beim Lesen der Exportdatei.' });
+    // RFC 9659 limits HTTP encoders to an 8 MiB window. Match repeated data across SQLite pages.
+    const compressor = createZstdCompress({
+      params: {
+        [constants.ZSTD_c_compressionLevel]: 3,
+        [constants.ZSTD_c_windowLog]: 23,
+        [constants.ZSTD_c_enableLongDistanceMatching]: 1
       }
     });
-
-    stream.pipe(res);
+    const started = Date.now();
+    let encodedBytes = 0;
+    compressor.on('data', (chunk: Buffer) => { encodedBytes += chunk.length; });
+    pipeline(fs.createReadStream(result.filePath, { highWaterMark: 256 * 1024 }), compressor, res, error => {
+      if (error) {
+        this.logger.warn(`SQLite download interrupted (${error.message})`);
+      } else {
+        this.logger.log(
+          `SQLite download completed (zstd, ${compressor.bytesWritten} input bytes, ${encodedBytes} encoded bytes, ${Date.now() - started} ms)`
+        );
+      }
+    });
   }
 
   @Get(':workspace_id/results/export')
@@ -323,7 +386,7 @@ export class WorkspaceTestResultsExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async exportTestResults(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Res() response: Response
+    @Res() response: Response
   ): Promise<void> {
     try {
       response.setHeader('Content-Type', 'text/csv');
@@ -364,15 +427,9 @@ export class WorkspaceTestResultsExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async startExportTestResultsJob(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Req() req: RequestWithUser,
-      @Body()
-                                         filters?: {
-                                           groupNames?: string[];
-                                           bookletNames?: string[];
-                                           unitNames?: string[];
-                                           personIds?: number[];
-                                           includeLogAnomalies?: boolean;
-                                         }
+    @Req() req: RequestWithUser,
+    @ValidatedBody('WorkspaceTestResultsExportController_startExportTestResultsJob', true)
+                                         filters?: RequestBody<'WorkspaceTestResultsExportController_startExportTestResultsJob'>
   ): Promise<{ jobId: string; message: string }> {
     const job = await this.jobQueueService.addExportJob({
       workspaceId: Number(workspace_id),
@@ -398,7 +455,7 @@ export class WorkspaceTestResultsExportController {
     });
 
     return {
-      jobId: job.id.toString(),
+      jobId: requireJobId(job),
       message: 'Export job started successfully'
     };
   }
@@ -423,14 +480,9 @@ export class WorkspaceTestResultsExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async startExportTestLogsJob(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Req() req: RequestWithUser,
-      @Body()
-                                         filters?: {
-                                           groupNames?: string[];
-                                           bookletNames?: string[];
-                                           unitNames?: string[];
-                                           personIds?: number[];
-                                         }
+    @Req() req: RequestWithUser,
+    @ValidatedBody('WorkspaceTestResultsExportController_startExportTestLogsJob', true)
+                                         filters?: RequestBody<'WorkspaceTestResultsExportController_startExportTestLogsJob'>
   ): Promise<{ jobId: string; message: string }> {
     const job = await this.jobQueueService.addExportJob({
       workspaceId: Number(workspace_id),
@@ -456,7 +508,7 @@ export class WorkspaceTestResultsExportController {
     });
 
     return {
-      jobId: job.id.toString(),
+      jobId: requireJobId(job),
       message: 'Export job started successfully'
     };
   }
@@ -498,19 +550,51 @@ export class WorkspaceTestResultsExportController {
 
     const result: ExportJobStatus[] = [];
     for (const job of jobs) {
-      const state = await job.getState();
-      const progress = this.toPublicProgress(await job.progress());
-      result.push({
-        jobId: job.id.toString(),
-        status: this.mapDataExportJobState(state, job),
-        progress: progress,
-        exportType: job.data.exportType,
-        createdAt: new Date(job.timestamp),
-        error: job.failedReason
-      });
+      const status = await this.getPublicExportStatus(job);
+      if (status) result.push(status);
     }
 
     return result.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+  }
+
+  @Get(':workspace_id/results/export/jobs/:jobId')
+  @ApiOperation({ summary: 'Get a test results or test logs export job by ID' })
+  @ApiParam({ name: 'workspace_id', type: Number })
+  @ApiParam({ name: 'jobId', type: String })
+  @ApiOkResponse({ description: 'The current export job status.' })
+  @ApiResponse({ status: 404, description: 'The export job or its completed file is unavailable.' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  async getExportJobStatus(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('jobId') jobId: string
+  ): Promise<ExportJobStatus> {
+    const job = await this.jobQueueService.getExportJob(jobId);
+    if (job && Number(job.data.workspaceId) === workspaceId && isTestDataCsvExport(job.data.exportType)) {
+      const status = await this.getPublicExportStatus(job);
+      if (status) return status;
+    }
+    throw new NotFoundException('Export job not found or expired.');
+  }
+
+  private async getPublicExportStatus(job: Job<ExportJobData>): Promise<ExportJobStatus | null> {
+    const state = await job.getState();
+    if (state === 'unknown') return null;
+
+    const jobId = requireJobId(job);
+    const { exportType } = job.data;
+    const status = this.mapDataExportJobState(state, job);
+    if (status === 'completed' && isTestDataCsvExport(exportType) && !(await this.exportArtifactService.getArtifact(jobId, { strict: true }))) {
+      return null;
+    }
+    return {
+      jobId,
+      status,
+      progress: this.toPublicProgress(job.progress),
+      exportType,
+      createdAt: new Date(job.timestamp),
+      error: job.failedReason ?? ''
+    };
   }
 
   @Get(':workspace_id/results/export/jobs/:jobId/download')
@@ -531,12 +615,10 @@ export class WorkspaceTestResultsExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async downloadExportJobResult(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Param('jobId') jobId: string,
-      @Res() res: Response
+    @Param('jobId') jobId: string,
+    @Res() res: Response
   ): Promise<void> {
-    const result = await this.cacheService.get<ExportResult>(
-      `export-result:${jobId}`
-    );
+    const result = await this.exportArtifactService.getArtifact(jobId);
 
     if (!result) {
       throw new BadRequestException('Export result not found or expired.');
@@ -567,9 +649,10 @@ export class WorkspaceTestResultsExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @RequireAccessLevel(3)
   async deleteExportJob(
+    @Param('workspace_id', ParseIntPipe) workspace_id: number,
     @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
-    const success = await this.jobQueueService.deleteExportJob(jobId);
+    const success = await this.jobQueueService.deleteExportJob(jobId, workspace_id);
     if (!success) {
       throw new BadRequestException('Failed to delete job');
     }
@@ -577,6 +660,10 @@ export class WorkspaceTestResultsExportController {
   }
 
   @Post(':workspace_id/results/export/jobs/:jobId/cancel')
+  @HttpCode(200)
+  @ApiResponse({ status: 404, description: 'Export job not found in this workspace.', schema: httpErrorSchema })
+  @ApiResponse({ status: 409, description: 'The export job has already finished.', schema: httpErrorSchema })
+  @ApiResponse({ status: 500, description: 'Cancellation could not be processed.', schema: httpErrorSchema })
   @ApiOperation({
     summary: 'Cancel export job',
     description: 'Cancels an active or queued test results/logs export job'
@@ -588,37 +675,34 @@ export class WorkspaceTestResultsExportController {
   })
   @ApiParam({ name: 'jobId', type: String, description: 'ID of the job' })
   @ApiOkResponse({
-    description: 'Job cancellation requested successfully.'
+    description: 'Job cancellation requested successfully.',
+    schema: { type: 'object', required: ['success', 'message'], properties: { success: { type: 'boolean' }, message: { type: 'string' } } }
   })
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @RequireAccessLevel(3)
   async cancelExportJob(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
     const job = await this.jobQueueService.getExportJob(jobId);
-    if (!job) {
-      return { success: false, message: 'Export job not found' };
-    }
-
-    if (
+    if (!job ||
       job.data.workspaceId !== Number(workspace_id) ||
-      (job.data.exportType !== 'test-results' && job.data.exportType !== 'test-logs')
+      !isTestDataCsvExport(job.data.exportType)
     ) {
-      throw new BadRequestException('Invalid export job for this workspace.');
+      throw new NotFoundException('Export job not found');
     }
 
     const state = await job.getState();
     if (state === 'completed') {
-      return { success: false, message: 'Job already completed' };
+      throw new ConflictException('Job already completed');
     }
     if (state === 'failed' && !job.data.isCancelled) {
-      return { success: false, message: 'Job already failed' };
+      throw new ConflictException('Job already failed');
     }
 
-    const marked = await this.jobQueueService.markExportJobCancelled(jobId);
-    const cancelled = await this.jobQueueService.cancelExportJob(jobId);
+    const marked = await this.jobQueueService.markExportJobCancelled(jobId, workspace_id);
+    const cancelled = await this.jobQueueService.cancelExportJob(jobId, workspace_id);
 
     const stateAfterCancellationRequest = await job.getState();
     if (stateAfterCancellationRequest === 'completed') {
@@ -628,14 +712,11 @@ export class WorkspaceTestResultsExportController {
           message: 'Export job cancellation requested'
         };
       }
-      return { success: false, message: 'Job already completed' };
+      throw new ConflictException('Job already completed');
     }
 
     if (!marked && !cancelled) {
-      return {
-        success: false,
-        message: 'Export job cancellation could not be requested'
-      };
+      throw new InternalServerErrorException('Export job cancellation could not be requested');
     }
 
     return {
@@ -665,7 +746,7 @@ export class WorkspaceTestResultsExportController {
     job: Job<DatabaseExportJobData>
   ): 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' {
     if (
-      (state === 'waiting' || state === 'delayed' || state === 'active') &&
+      (state === 'waiting' || state === 'prioritized' || state === 'delayed' || state === 'active') &&
       job.data?.isCancelled
     ) {
       return 'cancelled';
@@ -677,6 +758,7 @@ export class WorkspaceTestResultsExportController {
 
     switch (state) {
       case 'waiting':
+      case 'prioritized':
       case 'delayed':
         return 'queued';
       case 'active':
@@ -690,18 +772,6 @@ export class WorkspaceTestResultsExportController {
     }
   }
 
-  private toNumericProgress(progress: unknown, status: string): number {
-    if (typeof progress === 'number') {
-      return Math.max(0, Math.min(100, Math.round(progress)));
-    }
-
-    if (status === 'completed') {
-      return 100;
-    }
-
-    return 0;
-  }
-
   private toPublicJobResult(
     result: DatabaseExportJobResult
   ): PublicDatabaseExportJobResult {
@@ -713,36 +783,5 @@ export class WorkspaceTestResultsExportController {
       scope: result.scope,
       workspaceId: result.workspaceId
     };
-  }
-
-  private cleanupExportFileAfterResponse(
-    res: Response,
-    filePath: string
-  ): void {
-    let cleaned = false;
-    const cleanup = () => {
-      if (cleaned) {
-        return;
-      }
-      cleaned = true;
-      this.cleanupExportFile(filePath);
-    };
-
-    res.once('finish', cleanup);
-    res.once('close', () => {
-      if (res.writableEnded) {
-        cleanup();
-      }
-    });
-  }
-
-  private cleanupExportFile(filePath: string): void {
-    try {
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
-      }
-    } catch {
-      // Best-effort cleanup; download failures should surface through the stream.
-    }
   }
 }

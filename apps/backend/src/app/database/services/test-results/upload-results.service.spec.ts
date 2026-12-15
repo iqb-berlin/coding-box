@@ -1,11 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { Job } from 'bull';
+import { Job } from 'bullmq';
 import { createMock } from '@golevelup/ts-jest';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { DataSource, Repository } from 'typeorm';
 import { UploadResultsService } from './upload-results.service';
+import { responseImportCases } from './response-import-test.factory';
 import { PersonService } from './person.service';
 import { PersonQueryService } from './person-query.service';
 import { PersonPersistenceService } from './person-persistence.service';
@@ -27,15 +28,19 @@ import { BookletLog } from '../../entities/bookletLog.entity';
 import { Session } from '../../entities/session.entity';
 import { UnitLog } from '../../entities/unitLog.entity';
 import { Person } from '../shared';
+import { JournalService } from '../shared/journal.service';
 
 describe('UploadResultsService', () => {
   let service: UploadResultsService;
+  let fixtureDirectory: string;
   let personService: PersonService;
   let workspaceTestResultsService: WorkspaceTestResultsService;
   let codingFreshnessService: CodingFreshnessService;
   let codingAnalysisService: CodingAnalysisService;
 
   beforeEach(async () => {
+    fixtureDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'upload-results-test-'));
+    jest.spyOn(JournalService, 'recordEventInTransaction').mockResolvedValue({} as never);
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UploadResultsService,
@@ -88,6 +93,7 @@ describe('UploadResultsService', () => {
         {
           provide: DataSource,
           useValue: {
+            transaction: jest.fn(callback => callback({})),
             createQueryRunner: jest.fn().mockReturnValue({
               connect: jest.fn().mockResolvedValue(undefined),
               query: jest.fn().mockResolvedValue([]),
@@ -107,18 +113,47 @@ describe('UploadResultsService', () => {
     codingAnalysisService = module.get<CodingAnalysisService>(CodingAnalysisService);
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
+  afterEach(() => fs.rmSync(fixtureDirectory, { recursive: true, force: true }));
+
+  it('enqueues the complete batch with trusted provenance and without file buffers', async () => {
+    const queue = (service as unknown as { jobQueueService: JobQueueService }).jobQueueService;
+    jest.mocked(queue.addUploadJobs).mockResolvedValue([{ id: '123' }, { id: '124' }] as never);
+    const files = ['one.csv', 'two.csv'].map(originalname => ({
+      buffer: Buffer.from('raw answers'), originalname
+    } as FileIo));
+    const jobIdForFile = (file: { originalname: string }) => `multipart-${file.originalname}`;
+    await expect(service.uploadTestResults(3, files, 'responses', false, 'strict', 'skip', 'person', undefined, 7, { jobIdForFile }))
+      .resolves.toEqual([{ jobId: '123' }, { jobId: '124' }]);
+    expect(queue.addUploadJobs).toHaveBeenCalledTimes(1);
+    expect(queue.addUploadJobs).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 3, requestedByUserId: 7 }),
+      [{ originalname: 'one.csv' }, { originalname: 'two.csv' }],
+      { jobIdForFile }
+    );
   });
 
-  it('treats saved responses as response import mutations', () => {
-    const responseImportMutatedTestResults = (
-      service as unknown as {
-        responseImportMutatedTestResults(summary: { savedResponseCount?: number }): boolean;
+  it('records failed import outcomes with trusted provenance and no file contents or names', async () => {
+    jest.mocked(JournalService.recordEventInTransaction).mockClear();
+    await service.processUpload({
+      id: '123',
+      data: {
+        workspaceId: 3,
+        requestedByUserId: 7,
+        resultType: 'responses',
+        overwriteExisting: false,
+        file: { mimetype: 'application/invalid', originalname: 'private-person.csv' }
       }
-    ).responseImportMutatedTestResults.bind(service);
-
-    expect(responseImportMutatedTestResults({ savedResponseCount: 1 })).toBe(true);
+    } as never);
+    expect(JournalService.recordEventInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      workspaceId: 3,
+      actorUserId: 7,
+      actorType: 'job',
+      jobId: '123',
+      eventType: 'TEST_RESULTS_IMPORTED',
+      result: 'failure',
+      details: expect.objectContaining({ source: 'upload', savedResponses: 0, savedLogs: 0 })
+    }));
+    expect(JSON.stringify(jest.mocked(JournalService.recordEventInTransaction).mock.calls)).not.toContain('private-person.csv');
   });
 
   describe('uploadTestResults', () => {
@@ -128,8 +163,8 @@ describe('UploadResultsService', () => {
 test-group;test-user;code;booklet1;unit1;id1;123456789;KEY:VALUE
 test-group;test-user;code;booklet1;unit1;id2;123456789;KEY:VALUE`;
 
-      const filePath = path.join(os.tmpdir(), 'test-logs.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-logs.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const file: FileIo = {
         buffer: Buffer.from(fileContent),
@@ -163,12 +198,49 @@ test-group;test-user;code;booklet1;unit1;id2;123456789;KEY:VALUE`;
       ).toHaveBeenCalledWith(1);
     });
 
+    it('imports Source19 quoted log CSV without changing embedded JSON or multiline cells', async () => {
+      const columns = ['groupname', 'loginname', 'code', 'bookletname', 'unitname', 'originalUnitId', 'timestamp', 'logentry'];
+      const entries = [
+        `EVENT = ${JSON.stringify({
+          text: 'A;B\nC', empty: '', quoted: 'say "yes"', values: ['', 'A']
+        })}`,
+        '"QUOTED:KEY" : "first; second"\nthird line'
+      ];
+      const quote = (value: string) => `"${value.replace(/"/g, '""')}"`;
+      const content = `\uFEFF${[columns, ...entries.map((entry, index) => ['G', 'P', '', 'B', 'U', 'original', String(100 + index), entry])]
+        .map(row => row.map(quote).join(';')).join('\n')}`;
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'quoted-log-csv-'));
+      const filePath = path.join(directory, 'source19.csv');
+      fs.writeFileSync(filePath, content);
+      try {
+        const file: FileIo = {
+          buffer: Buffer.from(content),
+          originalname: 'source19.csv',
+          mimetype: 'text/csv',
+          size: Buffer.byteLength(content),
+          fieldname: 'files',
+          encoding: 'utf-8',
+          path: filePath
+        };
+        const result = await service.processUpload(createMock<Job<TestResultsUploadJobData>>({
+          id: 'quoted-source19', data: { workspaceId: 1, file, resultType: 'logs' }
+        }));
+        expect(result.issues?.filter(issue => issue.level === 'error') || []).toEqual([]);
+        expect(result.importSummary).toMatchObject({ logRows: 2, totalRows: 2 });
+        const rows = jest.mocked(personService.createPersonList).mock.calls[0][0];
+        expect(rows).toEqual(entries.map(logentry => expect.objectContaining({ logentry })));
+        expect(rows.map(row => row.loginname)).toEqual(['P', 'P']);
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    });
+
     it('should report missing CSV columns before importing rows', async () => {
       const fileContent = `groupname;loginname;code;bookletname;unitname;timestamp
 test-group;test-user;code;booklet1;unit1;123456789`;
 
-      const filePath = path.join(os.tmpdir(), 'test-missing-log-columns.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-missing-log-columns.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const file: FileIo = {
         buffer: Buffer.from(fileContent),
@@ -209,8 +281,8 @@ test-group;test-user;code;booklet1;unit1;123456789`;
 test-group;test-user;code2;;unit2;id2;;KEY=VALUE
 test-group;test-user;code3;booklet3;;id3;123456789;`;
 
-      const filePath = path.join(os.tmpdir(), 'test-log-warnings.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-log-warnings.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       jest.spyOn(personService, 'processPersonLogs').mockResolvedValue({
         success: true,
@@ -272,8 +344,8 @@ test-group;test-user;code3;booklet3;;id3;123456789;`;
       const fileContent = `groupname;loginname;code;bookletname;unitname;originalUnitId;timestamp;logentry
 test-group;test-user;;booklet1;;id1;123456789;KEY=VALUE`;
 
-      const filePath = path.join(os.tmpdir(), 'test-empty-code-log.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-empty-code-log.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       jest.spyOn(personService, 'processPersonLogs').mockResolvedValue({
         success: true,
@@ -312,8 +384,8 @@ test-group;test-user;;booklet1;;id1;123456789;KEY=VALUE`;
       const fileContent = `groupname;loginname;code;bookletname;unitname;originalUnitId;timestamp;logentry
 test-group;test-user;code;booklet1;;id1;123456789;KEY=VALUE`;
 
-      const filePath = path.join(os.tmpdir(), 'test-no-logs-saved.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-no-logs-saved.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       jest.spyOn(personService, 'processPersonLogs').mockResolvedValue({
         success: true,
@@ -363,8 +435,8 @@ test-group;test-user;code;booklet1;;id1;123456789;KEY=VALUE`;
 test-group;test-user;code;booklet1;; ;123456788;BOOKLET : value
 test-group;test-user;code;booklet1;unit1;id1;123456789;KEY=VALUE`;
 
-      const filePath = path.join(os.tmpdir(), 'test-separated-logs.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-separated-logs.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const booklet = {
         id: 'booklet1',
@@ -425,8 +497,8 @@ test-group;test-user;code;booklet1;unit1;id1;123456789;KEY=VALUE`;
 group-a;login-a;code-a;booklet1;unit1;id1;111;KEY=A
 group-b;login-b;code-b;booklet1;unit1;id1;222;KEY=B`;
 
-      const filePath = path.join(os.tmpdir(), 'test-person-scoped-unit-logs.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-person-scoped-unit-logs.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const bookletA = {
         id: 'booklet1',
@@ -507,8 +579,8 @@ group-b;login-b;code-b;booklet1;unit1;id1;222;KEY=B`;
         ...rows
       ].join('\n');
 
-      const filePath = path.join(os.tmpdir(), 'test-large-logs.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-large-logs.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const booklet = {
         id: 'booklet1',
@@ -566,8 +638,8 @@ group-b;login-b;code-b;booklet1;unit1;id1;222;KEY=B`;
       const fileContent = `groupname;loginname;code;bookletname;unitname;originalUnitId;timestamp;logentry
 "test-group";"test-user";"code";"booklet1";"";"";"123456788";TESTLETS_TIMELEFT : "{""BM"":40}"`;
 
-      const filePath = path.join(os.tmpdir(), 'test-quoted-logs.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-quoted-logs.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const person = {
         workspace_id: 1,
@@ -621,8 +693,8 @@ group-b;login-b;code-b;booklet1;unit1;id1;222;KEY=B`;
 test-group;test-user;code;booklet1;unit1;id1;[];""
 test-group;test-user;code;booklet1;unit1;id2;[];""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-responses.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-responses.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const file: FileIo = {
         buffer: Buffer.from(fileContent),
@@ -655,8 +727,8 @@ test-group;test-user;code;booklet1;unit1;id2;[];""`;
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 test-group;test-user;code;booklet1;unit1;"[{""content"":""[{\\""id\\"":\\""var1\\"",\\""status\\"":\\""UNKNOWN\\""}]""}]";""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-invalid.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-invalid.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const file: FileIo = {
         buffer: Buffer.from(fileContent),
@@ -684,12 +756,12 @@ test-group;test-user;code;booklet1;unit1;"[{""content"":""[{\\""id\\"":\\""var1\
       expect(result.issues?.some(i => i.category === 'invalid_status')).toBe(true);
     });
 
-    it('should mark the overview as pending when upload stats cannot be read', async () => {
+    it('invalidates the overview and marks it pending even when the initial statistics are unavailable', async () => {
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 test-group;test-user;code;booklet1;unit1;[];""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-stats-failure.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-stats-failure.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       jest.spyOn(personService, 'getWorkspaceUploadStats').mockRejectedValue(new Error('DB Error'));
 
@@ -712,6 +784,7 @@ test-group;test-user;code;booklet1;unit1;[];""`;
         }
       }));
 
+      expect(workspaceTestResultsService.invalidateWorkspaceStatsCache).toHaveBeenCalledWith(1);
       expect(result.overviewPending).toBe(true);
       expect(result.overviewMessage).toContain('aggregierten Datenbankzahlen');
       expect(result.issues?.some(issue => issue.category === 'other')).toBe(true);
@@ -721,8 +794,8 @@ test-group;test-user;code;booklet1;unit1;[];""`;
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 existing-group;new-login;new-code;booklet1;unit1;"[{""subForm"":"""",""content"":""[{\\""id\\"":\\""VAR_1\\"",\\""status\\"":\\""VALUE_CHANGED\\""}]""}]";""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-merge-new-person-existing-group.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-merge-new-person-existing-group.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       jest.spyOn(personService, 'getWorkspaceUploadStats')
         .mockResolvedValueOnce({
@@ -814,7 +887,9 @@ existing-group;new-login;new-code;booklet1;unit1;"[{""subForm"":"""",""content""
         [newPersonWithUnits],
         1,
         'merge',
-        'person'
+        'person',
+        expect.any(Array),
+        expect.objectContaining({ workspaceId: 1, actorType: 'job', source: 'upload' })
       );
       expect(result.expected).toMatchObject({
         testPersons: 1,
@@ -846,8 +921,8 @@ existing-group;new-login;new-code;booklet1;unit1;"[{""subForm"":"""",""content""
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""",""content"":""[{\\""id\\"":\\""VAR_1\\"",\\""status\\"":\\""VALUE_CHANGED\\""}]""}]";""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-merge-new-unit-existing-person.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-merge-new-unit-existing-person.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       jest.spyOn(personService, 'getWorkspaceUploadStats')
         .mockResolvedValueOnce({
@@ -942,7 +1017,9 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
         [existingPersonWithNewUnit],
         1,
         'merge',
-        'person'
+        'person',
+        expect.any(Array),
+        expect.objectContaining({ workspaceId: 1, actorType: 'job', source: 'upload' })
       );
       expect(result.delta).toEqual({
         testPersons: 0,
@@ -1029,6 +1106,18 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
       jest.spyOn(responseRepository, 'find').mockResolvedValue([]);
       jest.spyOn(responseRepository, 'save').mockResolvedValue([] as never);
 
+      const transactionRepositories = new Map<unknown, unknown>([
+        [Unit, unitRepository], [UnitLastState, unitLastStateRepository],
+        [ChunkEntity, chunkRepository], [ResponseEntity, responseRepository],
+        [Persons, personsRepository], [Booklet, bookletRepository], [BookletInfo, bookletInfoRepository],
+        [BookletLog, bookletLogRepository], [Session, sessionRepository], [UnitLog, unitLogRepository]
+      ]);
+      jest.spyOn(unitRepository.manager, 'query').mockResolvedValue([]);
+      jest.spyOn(unitRepository.manager, 'getRepository')
+        .mockImplementation(entity => transactionRepositories.get(entity) as never);
+      jest.spyOn(unitRepository.manager, 'transaction').mockImplementation((async callback => callback({
+        query: jest.fn().mockResolvedValue([]), getRepository: entity => transactionRepositories.get(entity)
+      })) as never);
       const realPersonService = new PersonService(
         createMock<PersonQueryService>({
           getWorkspaceUploadStats: jest.fn()
@@ -1047,24 +1136,14 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
               uniqueResponses: 2
             })
         }),
-        new PersonPersistenceService(
-          personsRepository,
-          bookletRepository,
-          unitRepository,
-          unitLastStateRepository,
-          bookletInfoRepository,
-          responseRepository,
-          chunkRepository,
-          bookletLogRepository,
-          sessionRepository,
-          unitLogRepository
-        )
+        new PersonPersistenceService(unitRepository.manager)
       );
       const realUploadService = new UploadResultsService(
         realPersonService,
         createMock<JobQueueService>(),
         realWorkspaceService,
         {
+          transaction: jest.fn(callback => callback({})),
           createQueryRunner: jest.fn().mockReturnValue({
             connect: jest.fn().mockResolvedValue(undefined),
             query: jest.fn().mockResolvedValue([]),
@@ -1102,8 +1181,8 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
           csvField(laststate)
         ].join(';')
       ].join('\n');
-      const filePath = path.join(os.tmpdir(), 'test-merge-new-unit-real-person-services.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-merge-new-unit-real-person-services.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const file: FileIo = {
         buffer: Buffer.from(fileContent),
@@ -1134,7 +1213,7 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
         name: 'unit2',
         bookletid: 201
       }));
-      expect(responseRepository.find).toHaveBeenCalledWith(expect.objectContaining({
+      expect(responseRepository.find).not.toHaveBeenCalledWith(expect.objectContaining({
         where: expect.objectContaining({
           unitid: 202,
           subform: '',
@@ -1178,8 +1257,8 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 test-group;test-user;code;booklet1;unit1;[];""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-response-cache-invalidation.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-response-cache-invalidation.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const person = {
         workspace_id: 1,
@@ -1255,11 +1334,8 @@ test-group;test-user;code;booklet1;unit1;[];""`;
           { statusValue: 5, isDerived: false, count: '2' }
         ])
       };
-      const codingStatisticsAfterImportService = new CodingStatisticsService(
-        statisticsRepository as never,
+      const codingStatisticsAfterImportService = new CodingStatisticsService(statisticsRepository as never,
         statisticsCacheService as never,
-        {} as never,
-        {} as never,
         {} as never,
         {
           resolveExclusionsForQueries: jest.fn().mockResolvedValue({
@@ -1321,12 +1397,46 @@ test-group;test-user;code;booklet1;unit1;[];""`;
       ).toBeLessThan(statisticsRepository.query.mock.invocationCallOrder[0]);
     });
 
+    it.each(responseImportCases())('updates all coding caches consistently for $name', async ({ mode, summary, invalidate }) => {
+      const content = 'groupname;loginname;code;bookletname;unitname;responses;laststate\ng1;p1;c;b;u;[];""';
+      const filePath = path.join(fixtureDirectory, 'responses.csv');
+      fs.writeFileSync(filePath, content, { flag: 'wx', mode: 0o600 });
+      const person = {
+        workspace_id: 1, group: 'g1', login: 'p1', code: 'c', booklets: []
+      };
+      jest.mocked(personService.createPersonList).mockResolvedValue([person]);
+      jest.mocked(personService.assignBookletsToPerson).mockResolvedValue(person);
+      jest.mocked(personService.assignUnitsToBookletAndPerson).mockResolvedValue(person);
+      jest.mocked(personService.processPersonBooklets).mockResolvedValue(summary);
+      const file = {
+        path: filePath,
+        originalname: 'responses.csv',
+        size: content.length,
+        mimetype: 'text/csv',
+        fieldname: 'file',
+        encoding: 'utf-8',
+        buffer: Buffer.from(content)
+      };
+      await service.processUpload(createMock<Job<TestResultsUploadJobData>>({
+        id: '1',
+        data: {
+          workspaceId: 1, file, resultType: 'responses', overwriteMode: mode, scope: 'person'
+        }
+      }));
+
+      expect(personService.processPersonBooklets).toHaveBeenCalledTimes(1);
+      const expected = invalidate ? 1 : 0;
+      expect(codingAnalysisService.invalidateCache).toHaveBeenCalledTimes(expected);
+      expect(workspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledTimes(expected);
+      expect(workspaceTestResultsService.invalidateCodingAvailabilityCache).toHaveBeenCalledTimes(expected);
+    });
+
     it('should report response skip mode counts without treating skipped units as mutations', async () => {
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 test-group;test-user;code;booklet1;unit1;[];""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-response-skip-summary.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-response-skip-summary.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const person = {
         workspace_id: 1,
@@ -1405,7 +1515,9 @@ test-group;test-user;code;booklet1;unit1;[];""`;
         [personWithUnits],
         1,
         'skip',
-        'person'
+        'person',
+        expect.any(Array),
+        expect.objectContaining({ workspaceId: 1, actorType: 'job', source: 'upload' })
       );
       expect(result.importSummary).toMatchObject({
         totalRows: 1,
@@ -1425,8 +1537,8 @@ test-group;test-user;code;booklet1;unit1;[];""`;
       const fileContent = `groupname;loginname;code;bookletname;unitname;responses;laststate
 test-group;test-user;code;booklet1;unit1;[];""`;
 
-      const filePath = path.join(os.tmpdir(), 'test-response-cache-invalidation-after-error.csv');
-      fs.writeFileSync(filePath, fileContent);
+      const filePath = path.join(fixtureDirectory, 'test-response-cache-invalidation-after-error.csv');
+      fs.writeFileSync(filePath, fileContent, { flag: 'wx', mode: 0o600 });
 
       const person = {
         workspace_id: 1,

@@ -1,5 +1,7 @@
 import { NestFactory } from '@nestjs/core';
-import { json } from 'express';
+import {
+  json, Request, Response, NextFunction
+} from 'express';
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
@@ -7,31 +9,37 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { DataSource } from 'typeorm';
 import * as fs from 'fs';
 import * as path from 'path';
+import { configureShutdownHooks } from './app/config/shutdown';
 import { AppModule } from './app/app.module';
 import { ExportWorkerModule } from './app/export-worker/export-worker.module';
 import { isExportWorkerProcess } from './app/export-worker/export-worker-role';
+import { createRequestValidationPipe } from './app/http/request-validation';
 import { GlobalHttpExceptionFilter } from './app/http/global-http-exception.filter';
 import {
   createRequestMonitoringMiddleware
 } from './app/http/request-monitoring.middleware';
+import { useReplayAssetCompression } from './app/http/replay-asset-compression';
 import { REQUEST_ID_HEADER } from './app/http/request-id';
 import { requestIdMiddleware } from './app/http/request-id.middleware';
 import { createPostgresPoolSnapshotProvider } from './app/database/postgres-pool-monitor';
 import { releaseCacheStartupWarmups } from './app/cache/cache-startup-warmup.queue';
 import { RuntimeConfigService } from './app/config/runtime-config.service';
+import { parseTrustedProxies } from './app/http/trusted-proxies';
 
 async function bootstrap() {
   if (isExportWorkerProcess()) {
     const workerApp = await NestFactory.createApplicationContext(ExportWorkerModule);
-    workerApp.enableShutdownHooks();
+    configureShutdownHooks(workerApp);
     Logger.log('Export worker started');
     return;
   }
 
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  configureShutdownHooks(app);
   const configService = app.get(ConfigService);
+  app.set('trust proxy', parseTrustedProxies(configService.get('HTTP_TRUSTED_PROXIES')));
   const runtimeConfig = app.get(RuntimeConfigService);
-  const host = configService.get('API_HOST') || 'localhost';
+  const host = configService.get('API_HOST') || '0.0.0.0';
   const port = 3333;
   const globalPrefix = 'api';
   const getPoolSnapshot = createPostgresPoolSnapshotProvider(
@@ -40,8 +48,9 @@ async function bootstrap() {
 
   app.use(requestIdMiddleware);
   app.useGlobalFilters(new GlobalHttpExceptionFilter());
+  app.useGlobalPipes(createRequestValidationPipe());
 
-  app.use((req, _res, next) => {
+  app.use((req: Request, _res: Response, next: NextFunction) => {
     const [pathname, query = ''] = req.url.split('?', 2);
     const normalizedPathname = pathname.replace(/\/{2,}/g, '/');
     req.url = query ? `${normalizedPathname}?${query}` : normalizedPathname;
@@ -53,6 +62,8 @@ async function bootstrap() {
     logStartedRequests: runtimeConfig.requestStartLogging,
     slowRequestThresholdMs: runtimeConfig.slowRequestThresholdMs
   }));
+
+  useReplayAssetCompression(app);
 
   const packagesRoot = path.resolve('./packages');
   const packageDirectoryMap = new Map<string, string>();
@@ -71,7 +82,7 @@ async function bootstrap() {
   app.useStaticAssets('./packages/Geogebra/GeoGebra', { prefix: '/api/packages/GeoGebra' });
   app.useStaticAssets('./packages/Geogebra', { prefix: '/api/packages/GeoGebra' });
 
-  app.use('/api/packages', (req, _res, next) => {
+  app.use('/api/packages', (req: Request, _res: Response, next: NextFunction) => {
     // Resolve top-level package directory case-insensitively.
     const match = req.url.match(/^\/([^/]+)(\/.*)?$/);
     if (match) {
@@ -92,7 +103,10 @@ async function bootstrap() {
   app.use(json({ limit: '50mb' }));
   app.setGlobalPrefix(globalPrefix);
   app.enableCors({
-    exposedHeaders: [REQUEST_ID_HEADER]
+    exposedHeaders: [
+      REQUEST_ID_HEADER, 'Date', 'Age', 'Retry-After', 'X-RateLimit-Limit',
+      'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'X-Archive-Range', 'X-Archive-Id'
+    ]
   });
 
   // Enable Swagger-UI

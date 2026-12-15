@@ -27,10 +27,6 @@ describe('MissingsProfileService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should get missings profiles', () => {
     const mockRes = [{ label: 'test', id: 1 }];
     service.getMissingsProfiles(1).subscribe(res => {

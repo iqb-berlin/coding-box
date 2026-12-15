@@ -2,29 +2,29 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class WorkspaceUserInListDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty()
-    name!: string;
+  name!: string;
 
   @ApiProperty()
-    username!: string;
+  username!: string;
 
   @ApiProperty()
-    isAdmin!: boolean;
+  isAdmin!: boolean;
 
   @ApiProperty()
-    description?: string;
+  description?: string;
 
   @ApiProperty()
-    displayName?: string;
+  displayName?: string;
 
   @ApiProperty()
-    accessLevel!: number;
+  accessLevel!: number;
 
   @ApiProperty({ required: false })
-    canCode?: boolean;
+  canCode?: boolean;
 
   @ApiProperty()
-    email?: string;
+  email?: string;
 }

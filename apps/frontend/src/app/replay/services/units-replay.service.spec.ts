@@ -24,10 +24,6 @@ describe('UnitsReplayService', () => {
     service = TestBed.inject(UnitsReplayService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getUnitsFromFileUpload', () => {
     it('should map booklet units to replay structure', () => {
       const mockBookletFile = [{ file_id: 'b1' }];

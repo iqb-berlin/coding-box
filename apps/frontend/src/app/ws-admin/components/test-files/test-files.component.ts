@@ -1,10 +1,10 @@
 import {
-  Component, OnDestroy, OnInit, ViewChild, inject
+  Component, DestroyRef, OnDestroy, OnInit, inject, signal, computed, ChangeDetectionStrategy
 } from '@angular/core';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
 import { MatDialog } from '@angular/material/dialog';
-import { UntypedFormGroup, FormsModule } from '@angular/forms';
-import { MatSort } from '@angular/material/sort';
+import { FormsModule } from '@angular/forms';
 import {
   MatCell,
   MatCellDef,
@@ -26,12 +26,12 @@ import { MatCheckbox } from '@angular/material/checkbox';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatAnchor, MatButton, MatIconButton } from '@angular/material/button';
 import { DatePipe } from '@angular/common';
-import { HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatOption, MatSelect } from '@angular/material/select';
 import { MatProgressBar } from '@angular/material/progress-bar';
 import {
-  of,
+  Observable,
+  BehaviorSubject,
   Subject,
   Subscription,
   timer
@@ -39,10 +39,10 @@ import {
 import {
   debounceTime,
   filter,
+  map,
   finalize,
   switchMap,
-  take,
-  tap
+  takeUntil
 } from 'rxjs/operators';
 import {
   MatPaginator,
@@ -50,8 +50,11 @@ import {
   PageEvent
 } from '@angular/material/paginator';
 import { MetadataResolver } from '@iqb/metadata-resolver';
+import { FileValidationProgressFacade, ValidationProgressStep } from './file-validation-progress.facade';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { FilesValidationDialogComponent } from '../files-validation-result/files-validation.component';
 import { TestCenterImportComponent } from '../test-center-import/test-center-import.component';
+import { openWorkspaceProcessOverview } from '../process-overview/process-overview.component';
 import { ResourcePackagesDialogComponent } from '../resource-packages-dialog/resource-packages-dialog.component';
 import { SchemeEditorDialogComponent } from '../../../coding/components/scheme-editor-dialog/scheme-editor-dialog.component';
 import { AppService } from '../../../core/services/app.service';
@@ -68,6 +71,7 @@ import { FileDownloadDto } from '../../../../../../../api-dto/files/file-downloa
 import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import { ContentDialogComponent } from '../../../shared/dialogs/content-dialog/content-dialog.component';
 import { ConfirmDialogComponent } from '../../../shared/dialogs/confirm-dialog.component';
+import { downloadInBrowser } from '../../../shared/utils/browser-download';
 import {
   TestFilesUploadConflictsDialogComponent,
   TestFilesUploadConflictsDialogResult
@@ -90,10 +94,10 @@ import {
 } from '../github-releases-dialog/github-releases-dialog.component';
 import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { ContentPoolIntegrationService } from '../../services/content-pool-integration.service';
-import { ContentPoolSettings } from '../../models/content-pool.model';
+import { ContentPoolSettings } from '../../../shared/models/content-pool.model';
 import { ValidationService } from '../../../shared/services/validation/validation.service';
 import { ValidationTaskDto } from '../../../models/validation-task.dto';
-import { WorkspaceSettingsService } from '../../services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { hasInvalidRegexFilter } from '../../../shared/utils/regex-filter.util';
 import {
   ContentPoolImportDialogComponent,
@@ -104,18 +108,14 @@ import {
   ContentPoolUploadDialogResult
 } from '../content-pool-upload-dialog/content-pool-upload-dialog.component';
 
-const VALIDATION_TASK_POLL_INTERVAL_MS = 300;
-
-type ValidationProgressStep = {
-  threshold: number;
-  label: string;
-};
+type TrackedUpload = { workspaceId: number };
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-files',
   templateUrl: './test-files.component.html',
   styleUrls: ['./test-files.component.scss'],
-  providers: [{ provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
+  providers: [FileValidationProgressFacade, { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [
     TranslateModule,
     DatePipe,
@@ -151,6 +151,10 @@ type ValidationProgressStep = {
   ]
 })
 export class TestFilesComponent implements OnInit, OnDestroy {
+  private readonly uiTranslate = injectUiTranslator();
+
+  private readonly validationState = inject(FileValidationProgressFacade);
+
   appService = inject(AppService);
   fileService = inject(FileService);
   private fileBackendService = inject(FileBackendService);
@@ -159,9 +163,10 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   private translate = inject(TranslateService);
   private contentPoolIntegrationService = inject(ContentPoolIntegrationService);
   private validationService = inject(ValidationService);
+  private readonly destroyRef = inject(DestroyRef);
   private workspaceSettingsService = inject(WorkspaceSettingsService);
 
-  displayedColumns: string[] = [
+  protected displayedColumns: string[] = [
     'selectCheckbox',
     'filename',
     'file_size',
@@ -172,74 +177,67 @@ export class TestFilesComponent implements OnInit, OnDestroy {
 
   dataSource = new MatTableDataSource<FilesInListDto>([]);
   tableCheckboxSelection = new SelectionModel<FilesInListDto>(true, []);
-  isLoading = false;
-  isValidating = false;
-  isDownloadingAllFiles = false;
-  isLoadingContentPoolConfig = false;
-  isDeleting = false;
-  isUploading = false;
-  downloadProgressPercent = 0;
-  downloadProgressLoadedBytes = 0;
-  downloadProgressTotalBytes = 0;
-  downloadProgressStatus: 'preparing' | 'downloading' = 'preparing';
-  validationProgress = 0;
-  validationProgressMessage = '';
-  readonly validationProgressSteps: ValidationProgressStep[] = [
-    { threshold: 0, label: 'Änderungen prüfen' },
-    { threshold: 3, label: 'Vorbereiten' },
-    { threshold: 8, label: 'Ausschlüsse laden' },
-    { threshold: 12, label: 'Booklets analysieren' },
-    { threshold: 22, label: 'Aufgabenreferenzen' },
-    { threshold: 30, label: 'Ressourcen laden' },
-    { threshold: 38, label: 'XML-Schemata' },
-    { threshold: 48, label: 'Kodierschemata' },
-    { threshold: 55, label: 'TestTakers verarbeiten' },
-    { threshold: 84, label: 'Unbenutzte Dateien' },
-    { threshold: 88, label: 'Doppelte TestTaker' },
-    { threshold: 90, label: 'Personenstatus' },
-    { threshold: 92, label: 'GeoGebra-Aufgaben' },
-    { threshold: 94, label: 'GeoGebra-Paket' },
-    { threshold: 98, label: 'Ergebnis vorbereiten' },
-    { threshold: 100, label: 'Abgeschlossen' }
-  ];
+  readonly isLoading = signal(false);
+  readonly isValidating = signal(false);
+  readonly isDownloadingAllFiles = signal(false);
+  readonly isLoadingContentPoolConfig = signal(false);
+  readonly isDeleting = signal(false);
+  readonly isUploading = signal(false);
+  private readonly uploads = new BehaviorSubject<TrackedUpload | null>(null);
+  protected readonly trackedUpload = toSignal(this.uploads, { requireSync: true });
+  protected readonly validationProgress = this.validationState.progress;
+  protected readonly validationProgressMessage = this.validationState.message;
+  protected get validationProgressSteps(): ValidationProgressStep[] { return this.validationState.steps(); }
 
-  selectedFileType: string = '';
-  selectedFileSize: string = '';
-  enableRegexSearch = false;
-  fileTypes: string[] = [];
-  fileSizeRanges: { value: string; display: string }[] = [
-    { value: '', display: 'Alle Größen' },
-    { value: '0-10KB', display: '< 10KB' },
-    { value: '10KB-100KB', display: '10KB - 100KB' },
-    { value: '100KB-1MB', display: '100KB - 1MB' },
-    { value: '1MB-10MB', display: '1MB - 10MB' },
-    { value: '10MB+', display: '> 10MB' }
-  ];
+  protected readonly selectedFileType = signal<string>('');
+  protected readonly selectedFileSize = signal<string>('');
+  readonly enableRegexSearch = signal(false);
+  protected readonly fileTypes = signal<string[]>([]);
+  private readonly localizedFileSizeRanges = computed<{ value: string; display: string }[]>(() => ([
+    { value: '', display: this.uiTranslate('ui-text.test-files.all-file-sizes') },
+    { value: '0-10KB', display: this.uiTranslate('ui-text.test-files.size-under-10kb') },
+    { value: '10KB-100KB', display: this.uiTranslate('ui-text.test-files.size-10kb-to-100kb') },
+    { value: '100KB-1MB', display: this.uiTranslate('ui-text.test-files.size-100kb-to-1mb') },
+    { value: '1MB-10MB', display: this.uiTranslate('ui-text.test-files.size-1mb-to-10mb') },
+    { value: '10MB+', display: this.uiTranslate('ui-text.test-files.size-over-10mb') }
+  ]));
 
-  getFileTypeLabel = getFileTypeLabel;
+  protected get fileSizeRanges(): { value: string; display: string }[] { return this.localizedFileSizeRanges(); }
 
-  resourcePackagesModified = false;
-  contentPoolSettings: ContentPoolSettings = {
+  protected getFileTypeLabel = getFileTypeLabel.bind(undefined, this.uiTranslate);
+
+  readonly resourcePackagesModified = signal(false);
+  readonly contentPoolSettings = signal<ContentPoolSettings>({
     enabled: false,
     baseUrl: '',
     hasApplicationToken: false
-  };
+  });
 
-  textFilterValue: string = '';
-  @ViewChild(MatSort) sort!: MatSort;
+  readonly textFilterValue = signal<string>('');
 
   private textFilterChanged: Subject<string> = new Subject<string>();
   private textFilterSubscription: Subscription | undefined;
+  private fileListSubscription: Subscription | undefined;
 
-  page: number = 1;
-  limit: number = 100;
-  total: number = 0;
+  readonly page = signal<number>(1);
+  protected readonly limit = signal<number>(100);
+  protected readonly total = signal<number>(0);
 
   ngOnInit(): void {
+    const workspaceId = this.appService.selectedWorkspaceId;
     this.workspaceSettingsService
-      .getEnableRegexSearch(this.appService.selectedWorkspaceId)
+      .getEnableRegexSearch(workspaceId)
+      .pipe(
+        takeUntil(this.appService.selectedWorkspaceId$.pipe(filter(id => id !== workspaceId))),
+        takeUntilDestroyed(this.destroyRef)
+      )
       .subscribe(enabled => {
-        this.enableRegexSearch = enabled;
+        const modeChanged = this.enableRegexSearch() !== enabled;
+        this.enableRegexSearch.set(enabled);
+        if (modeChanged && this.textFilterValue()) {
+          this.fileListSubscription?.unsubscribe();
+          this.applyFilters();
+        }
       });
     this.loadTestFiles();
     this.loadContentPoolSettings();
@@ -264,46 +262,30 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     });
   }
 
-  get matSort(): MatSort {
-    if (this.dataSource) {
-      this.dataSource.sort = this.sort;
-    }
-    return this.sort;
-  }
-
-  get isBusy(): boolean {
-    return (
-      this.isDeleting ||
-      this.isUploading ||
-      this.isDownloadingAllFiles ||
-      this.isValidating ||
-      this.isLoading
-    );
-  }
+  readonly isBusy = computed<boolean>(() => (
+    this.isDeleting() ||
+      this.isUploading() ||
+      this.isDownloadingAllFiles() ||
+      this.isValidating() ||
+      this.isLoading()
+  ));
 
   get busyText(): string {
-    if (this.isDeleting) {
-      return 'Datei(en) werden gelöscht...';
+    if (this.isDeleting()) {
+      return this.uiTranslate('ui-text.test-files.deleting');
     }
-    if (this.isDownloadingAllFiles) {
-      if (this.downloadProgressStatus === 'preparing') {
-        return 'ZIP-Datei wird vorbereitet...';
-      }
-
-      const totalText = this.downloadProgressTotalBytes > 0 ?
-        ` / ${this.formatBytes(this.downloadProgressTotalBytes)}` :
-        '';
-      return `ZIP-Download: ${this.downloadProgressPercent}% (${this.formatBytes(this.downloadProgressLoadedBytes)}${totalText})`;
+    if (this.isDownloadingAllFiles()) {
+      return this.uiTranslate('ui-text.test-files.preparing-zip');
     }
-    if (this.isValidating) {
-      return this.validationProgressMessage ||
-        'Validierung wird durchgeführt...';
+    if (this.isValidating()) {
+      return this.validationProgressMessage() ||
+        this.uiTranslate('export-dialog.validation.validation-running');
     }
-    if (this.isUploading) {
-      return 'Datei(en) werden hochgeladen...';
+    if (this.isUploading()) {
+      return this.uiTranslate('ui-text.test-files.uploading');
     }
-    if (this.isLoading) {
-      return 'Dateiliste wird geladen...';
+    if (this.isLoading()) {
+      return this.uiTranslate('ui-text.test-files.loading-list');
     }
     return '';
   }
@@ -314,7 +296,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     return numSelected === numRows;
   }
 
-  masterToggle(): void {
+  protected masterToggle(): void {
     this.isAllSelected() ?
       this.tableCheckboxSelection.clear() :
       this.dataSource?.data.forEach(row => this.tableCheckboxSelection.select(row)
@@ -326,34 +308,38 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.isLoading = true;
-    this.isValidating = false;
-    this.fileService
+    this.fileListSubscription?.unsubscribe();
+    const workspaceId = this.appService.selectedWorkspaceId;
+    this.isLoading.set(true);
+
+    this.fileListSubscription = this.fileService
       .getFilesList(
-        this.appService.selectedWorkspaceId,
-        this.page,
-        this.limit,
-        this.selectedFileType,
-        this.selectedFileSize,
-        this.textFilterValue,
-        this.enableRegexSearch
+        workspaceId,
+        this.page(),
+        this.limit(),
+        this.selectedFileType(),
+        this.selectedFileSize(),
+        this.textFilterValue(),
+        this.enableRegexSearch()
       )
       .pipe(
+        takeUntil(this.appService.selectedWorkspaceId$.pipe(filter(id => id !== workspaceId))),
+        takeUntilDestroyed(this.destroyRef),
         finalize(() => {
-          this.isLoading = false;
+          this.isLoading.set(false);
         })
       )
       .subscribe({
         next: response => {
-          this.total = response.total;
-          this.page = response.page;
-          this.limit = response.limit;
+          this.total.set(response.total);
+          this.page.set(response.page);
+          this.limit.set(response.limit);
           this.updateTable(response);
         },
         error: () => {
           this.snackBar.open(
-            'Fehler beim Laden der Dateiliste.',
-            this.translate.instant('error'),
+            this.uiTranslate('ui-text.test-files.list-load-failed'),
+            this.translate.instant('error.error_title'),
             { duration: 3000 }
           );
         }
@@ -365,7 +351,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     fileTypes: string[];
   }): void {
     this.dataSource = new MatTableDataSource(files.data);
-    this.fileTypes = files.fileTypes;
+    this.fileTypes.set(files.fileTypes);
   }
 
   applyFilters(): void {
@@ -373,89 +359,92 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.page = 1;
+    this.page.set(1);
     this.tableCheckboxSelection.clear();
     this.loadTestFiles();
   }
 
-  onTextFilterChange(value: string): void {
-    this.textFilterValue = value.trim();
+  protected onTextFilterChange(value: string): void {
+    this.textFilterValue.set(value.trim());
     if (this.isTextFilterRegexInvalid()) {
       return;
     }
-    this.textFilterChanged.next(this.textFilterValue);
+    this.textFilterChanged.next(this.textFilterValue());
   }
 
-  clearFilters(): void {
-    this.textFilterValue = '';
-    this.selectedFileType = '';
-    this.selectedFileSize = '';
+  protected clearFilters(): void {
+    this.textFilterValue.set('');
+    this.selectedFileType.set('');
+    this.selectedFileSize.set('');
     this.applyFilters();
   }
 
   isTextFilterRegexInvalid(): boolean {
-    return hasInvalidRegexFilter(this.textFilterValue, this.enableRegexSearch);
+    return hasInvalidRegexFilter(this.textFilterValue(), this.enableRegexSearch());
   }
 
   private loadContentPoolSettings(): void {
-    this.isLoadingContentPoolConfig = true;
+    const workspaceId = this.appService.selectedWorkspaceId;
+    this.isLoadingContentPoolConfig.set(true);
     this.contentPoolIntegrationService
-      .getWorkspaceConfig(this.appService.selectedWorkspaceId)
+      .getWorkspaceConfig(workspaceId)
       .pipe(
+        takeUntil(this.appService.selectedWorkspaceId$.pipe(filter(id => id !== workspaceId))),
+        takeUntilDestroyed(this.destroyRef),
         finalize(() => {
-          this.isLoadingContentPoolConfig = false;
+          this.isLoadingContentPoolConfig.set(false);
         })
       )
       .subscribe({
         next: settings => {
-          this.contentPoolSettings = {
+          this.contentPoolSettings.set({
             enabled: !!settings.enabled,
             baseUrl: (settings.baseUrl || '').trim(),
             hasApplicationToken: !!settings.hasApplicationToken
-          };
+          });
         },
         error: () => {
-          this.contentPoolSettings = {
+          this.contentPoolSettings.set({
             enabled: false,
             baseUrl: '',
             hasApplicationToken: false
-          };
+          });
         }
       });
   }
 
-  canUploadSelectedFilesToContentPool(): boolean {
+  protected canUploadSelectedFilesToContentPool(): boolean {
     return Boolean(
-      !this.isLoadingContentPoolConfig &&
-      this.contentPoolSettings.enabled &&
-      this.contentPoolSettings.baseUrl &&
-      this.contentPoolSettings.hasApplicationToken &&
+      !this.isLoadingContentPoolConfig() &&
+      this.contentPoolSettings().enabled &&
+      this.contentPoolSettings().baseUrl &&
+      this.contentPoolSettings().hasApplicationToken &&
       this.tableCheckboxSelection.selected.length > 0
     );
   }
 
-  openContentPoolUploadDialogForSelectedFiles(): void {
-    if (!this.contentPoolSettings.enabled) {
+  protected openContentPoolUploadDialogForSelectedFiles(): void {
+    if (!this.contentPoolSettings().enabled) {
       this.snackBar.open(
-        'Die Content-Pool-Integration ist aktuell deaktiviert.',
+        this.uiTranslate('ui-text.test-files.content-pool-disabled'),
         'OK',
         { duration: 3000 }
       );
       return;
     }
 
-    if (!this.contentPoolSettings.baseUrl) {
+    if (!this.contentPoolSettings().baseUrl) {
       this.snackBar.open(
-        'In den Systemeinstellungen ist keine Content-Pool URL hinterlegt.',
+        this.uiTranslate('ui-text.test-files.content-pool-url-missing'),
         'OK',
         { duration: 4000 }
       );
       return;
     }
 
-    if (!this.contentPoolSettings.hasApplicationToken) {
+    if (!this.contentPoolSettings().hasApplicationToken) {
       this.snackBar.open(
-        'In den Systemeinstellungen ist kein Content-Pool Application-Token hinterlegt.',
+        this.uiTranslate('ui-text.test-files.content-pool-token-missing'),
         'OK',
         { duration: 4000 }
       );
@@ -463,7 +452,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     }
 
     if (this.tableCheckboxSelection.selected.length === 0) {
-      this.snackBar.open('Bitte mindestens eine Datei auswählen.', 'OK', {
+      this.snackBar.open(this.uiTranslate('ui-text.test-files.selection-required'), 'OK', {
         duration: 3000
       });
       return;
@@ -478,11 +467,11 @@ export class TestFilesComponent implements OnInit, OnDestroy {
           id: file.id,
           filename: file.filename
         })),
-        settings: this.contentPoolSettings
+        settings: this.contentPoolSettings()
       }
     });
 
-    ref.afterClosed().subscribe(
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
       (payload?: ContentPoolUploadDialogResult | { success: false }) => {
         if (!payload?.success) {
           return;
@@ -493,28 +482,28 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     );
   }
 
-  openContentPoolImportDialog(): void {
-    if (!this.contentPoolSettings.enabled) {
+  protected openContentPoolImportDialog(): void {
+    if (!this.contentPoolSettings().enabled) {
       this.snackBar.open(
-        'Die Content-Pool-Integration ist aktuell deaktiviert.',
+        this.uiTranslate('ui-text.test-files.content-pool-disabled'),
         'OK',
         { duration: 3000 }
       );
       return;
     }
 
-    if (!this.contentPoolSettings.baseUrl) {
+    if (!this.contentPoolSettings().baseUrl) {
       this.snackBar.open(
-        'In den Systemeinstellungen ist keine Content-Pool URL hinterlegt.',
+        this.uiTranslate('ui-text.test-files.content-pool-url-missing'),
         'OK',
         { duration: 4000 }
       );
       return;
     }
 
-    if (!this.contentPoolSettings.hasApplicationToken) {
+    if (!this.contentPoolSettings().hasApplicationToken) {
       this.snackBar.open(
-        'In den Systemeinstellungen ist kein Content-Pool Application-Token hinterlegt.',
+        this.uiTranslate('ui-text.test-files.content-pool-token-missing'),
         'OK',
         { duration: 4000 }
       );
@@ -526,11 +515,11 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       maxWidth: '95vw',
       data: {
         workspaceId: this.appService.selectedWorkspaceId,
-        settings: this.contentPoolSettings
+        settings: this.contentPoolSettings()
       }
     });
 
-    ref.afterClosed().subscribe(
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(
       (payload?: ContentPoolImportDialogResult | { success: false }) => {
         if (!payload?.success) {
           return;
@@ -565,19 +554,19 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     }
 
     const ref = this.dialog.open<
-    TestFilesUploadConflictsDialogComponent,
-    { conflicts: typeof conflicts },
-    TestFilesUploadConflictsDialogResult
+      TestFilesUploadConflictsDialogComponent,
+      { conflicts: typeof conflicts },
+      TestFilesUploadConflictsDialogResult
     >(TestFilesUploadConflictsDialogComponent, {
       width: '800px',
       maxWidth: '95vw',
       data: { conflicts }
     });
 
-    ref.afterClosed().subscribe(resultChoice => {
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(resultChoice => {
       if (resultChoice?.overwrite === true) {
-        this.isLoading = true;
-        this.isUploading = true;
+        this.isLoading.set(true);
+        this.isUploading.set(true);
         const overwriteSelectedCount = (resultChoice.overwriteFileIds || [])
           .length;
         this.contentPoolIntegrationService
@@ -588,10 +577,10 @@ export class TestFilesComponent implements OnInit, OnDestroy {
           })
           .pipe(
             finalize(() => {
-              this.isLoading = false;
-              this.isUploading = false;
+              this.isLoading.set(false);
+              this.isUploading.set(false);
             })
-          )
+          ).pipe(takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: overwriteResult => {
               this.showUploadSummary(overwriteResult);
@@ -625,8 +614,8 @@ export class TestFilesComponent implements OnInit, OnDestroy {
             },
             error: () => {
               this.snackBar.open(
-                'Fehler beim Überschreiben der Dateien aus dem Content Pool.',
-                this.translate.instant('error'),
+                this.uiTranslate('ui-text.test-files.content-pool-overwrite-failed'),
+                this.translate.instant('error.error_title'),
                 { duration: 3000 }
               );
             }
@@ -653,14 +642,16 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       `, Version ${result.versionNumber}` :
       '';
     const skippedInfo = result.skipped > 0 ?
-      `, übersprungen: ${result.skipped}` :
+      this.uiTranslate('ui-text.test-files.skipped-count', { skipped: result.skipped }) :
       '';
     const failedInfo = result.failed > 0 ?
       `, fehlgeschlagen: ${result.failed}` :
       '';
 
     this.snackBar.open(
-      `Content-Pool-Upload abgeschlossen: ${result.replaced} ersetzt${skippedInfo}${failedInfo}${versionInfo}`,
+      this.uiTranslate('ui-text.test-files.content-pool-upload-complete', {
+        replaced: result.replaced, skippedInfo: skippedInfo, failedInfo: failedInfo, versionInfo: versionInfo
+      }),
       'OK',
       { duration: 6000 }
     );
@@ -668,10 +659,10 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     if (result.skippedFiles.length > 0 || result.failedFiles.length > 0) {
       const details = [
         ...result.skippedFiles.map(file => (
-          `Übersprungen: ${file.filename} (${file.reason || 'kein Treffer'})`
+          this.uiTranslate('ui-text.test-files.skipped-file', { filename: file.filename, value2: file.reason || this.uiTranslate('ui-text.test-files.no-match') })
         )),
         ...result.failedFiles.map(file => (
-          `Fehlgeschlagen: ${file.filename} (${file.reason || 'Fehler'})`
+          `Fehlgeschlagen: ${file.filename} (${file.reason || this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error')})`
         ))
       ].join('\n');
 
@@ -679,7 +670,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
         width: '760px',
         maxWidth: '95vw',
         data: {
-          title: 'Content-Pool-Upload Ergebnis',
+          title: this.uiTranslate('ui-text.test-files.content-pool-upload-result'),
           content: details
         }
       });
@@ -687,15 +678,11 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   }
 
   private showUploadSummary(result: TestFilesUploadResultDto): void {
-    const conflicts = result.conflicts || [];
-    const conflictInfo =
-      conflicts.length > 0 ? `, Konflikte: ${conflicts.length}` : '';
-    const failedCount =
-      result.failedFiles && result.failedFiles.length > 0 ?
-        deduplicateTestFilesUploadFailedFiles(result.failedFiles).length :
-        result.failed;
+    const conflictCount = result.conflicts?.length ?? 0;
+    const conflictInfo = conflictCount ? `, Konflikte: ${conflictCount}` : '';
+    const failedCount = deduplicateTestFilesUploadFailedFiles(result.failedFiles).length || result.failed;
     this.snackBar.open(
-      `Upload abgeschlossen: ${result.uploaded} erfolgreich, ${failedCount} fehlgeschlagen${conflictInfo}`,
+      this.uiTranslate('ui-text.test-files.upload-complete', { uploaded: result.uploaded, failedCount: failedCount, conflictInfo: conflictInfo }),
       'OK',
       { duration: 5000 }
     );
@@ -726,34 +713,19 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     }
 
     const ref = this.dialog.open<
-    TestFilesUploadConflictsDialogComponent,
-    { conflicts: typeof conflicts },
-    TestFilesUploadConflictsDialogResult
+      TestFilesUploadConflictsDialogComponent,
+      { conflicts: typeof conflicts },
+      TestFilesUploadConflictsDialogResult
     >(TestFilesUploadConflictsDialogComponent, {
       width: '800px',
       maxWidth: '95vw',
       data: { conflicts }
     });
 
-    ref.afterClosed().subscribe(resultChoice => {
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(resultChoice => {
       if (resultChoice?.overwrite === true) {
-        this.isLoading = true;
-        this.isUploading = true;
-        const overwriteSelectedCount = (resultChoice.overwriteFileIds || [])
-          .length;
-        this.fileService
-          .uploadTestFiles(
-            workspaceId,
-            files,
-            true,
-            resultChoice.overwriteFileIds
-          )
-          .pipe(
-            finalize(() => {
-              this.isLoading = false;
-              this.isUploading = false;
-            })
-          )
+        const overwriteSelectedCount = (resultChoice.overwriteFileIds || []).length;
+        this.trackUpload(workspaceId, this.fileService.uploadTestFiles(workspaceId, files, true, resultChoice.overwriteFileIds))
           .subscribe({
             next: overwriteResult => {
               this.showUploadSummary(overwriteResult);
@@ -787,8 +759,8 @@ export class TestFilesComponent implements OnInit, OnDestroy {
             },
             error: () => {
               this.snackBar.open(
-                'Fehler beim Überschreiben der Dateien.',
-                this.translate.instant('error'),
+                this.uiTranslate('ui-text.test-files.overwrite-failed'),
+                this.translate.instant('error.error_title'),
                 { duration: 3000 }
               );
             }
@@ -808,30 +780,38 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     });
   }
 
+  private trackUpload(workspaceId: number, request: Observable<TestFilesUploadResultDto>): Observable<TestFilesUploadResultDto> {
+    const upload = { workspaceId };
+    this.uploads.next(upload);
+    this.isUploading.set(true);
+    this.isLoading.set(true);
+    return request.pipe(takeUntilDestroyed(this.destroyRef), finalize(() => {
+      if (this.uploads.value === upload) {
+        this.uploads.next(null);
+        this.isUploading.set(false);
+        this.isLoading.set(false);
+      }
+    }));
+  }
+
+  protected openProcessOverview({ workspaceId }: TrackedUpload): void {
+    const uploadPending$ = this.uploads.pipe(map(upload => upload?.workspaceId === workspaceId));
+    openWorkspaceProcessOverview(this.dialog, { workspaceId, uploadPending$ });
+  }
+
   onFileSelected(target: EventTarget | null): void {
-    if (!target) return;
-    const inputElement = target as HTMLInputElement;
-    const files = inputElement.files;
-    if (files && files.length) {
-      this.isLoading = true;
-      this.isUploading = true;
+    const files = (target as HTMLInputElement | null)?.files;
+    if (files?.length) {
       const workspaceId = this.appService.selectedWorkspaceId;
-      this.fileService
-        .uploadTestFiles(workspaceId, files, false)
-        .pipe(
-          finalize(() => {
-            this.isLoading = false;
-            this.isUploading = false;
-          })
-        )
+      this.trackUpload(workspaceId, this.fileService.uploadTestFiles(workspaceId, files, false))
         .subscribe({
           next: result => {
             this.handleUploadResult(workspaceId, files, result);
           },
           error: () => {
             this.snackBar.open(
-              'Fehler beim Hochladen der Dateien.',
-              this.translate.instant('error'),
+              this.uiTranslate('ui-text.test-files.upload-failed'),
+              this.translate.instant('error.error_title'),
               { duration: 3000 }
             );
           }
@@ -843,12 +823,12 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     setTimeout(() => {
       this.loadTestFiles();
     }, 1000);
-    this.isLoading = false;
-    this.isUploading = false;
-    this.isValidating = false;
+    this.isLoading.set(false);
+    this.isUploading.set(false);
+    this.isValidating.set(false);
   }
 
-  testCenterImport(): void {
+  protected testCenterImport(): void {
     const dialogRef = this.dialog.open(TestCenterImportComponent, {
       width: '1000px',
       maxWidth: '95vw',
@@ -857,7 +837,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
         importType: 'testFiles'
       }
     });
-    dialogRef.afterClosed().subscribe((result: unknown) => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: unknown) => {
       const maybePayload = result as
         | {
           didImport?: boolean;
@@ -866,7 +846,6 @@ export class TestFilesComponent implements OnInit, OnDestroy {
           overwriteSelectedCount?: number;
         }
         | boolean
-        | UntypedFormGroup
         | undefined;
 
       if (
@@ -906,7 +885,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
         return;
       }
 
-      if (result instanceof UntypedFormGroup || result) {
+      if (result) {
         this.loadTestFiles();
       }
     });
@@ -914,14 +893,14 @@ export class TestFilesComponent implements OnInit, OnDestroy {
 
   deleteFiles(): void {
     const fileIds = this.tableCheckboxSelection.selected.map(file => file.id);
-    this.isDeleting = true;
+    this.isDeleting.set(true);
     this.fileService
       .deleteFilesWithResult(this.appService.selectedWorkspaceId, fileIds)
       .pipe(
         finalize(() => {
-          this.isDeleting = false;
+          this.isDeleting.set(false);
         })
-      )
+      ).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: result => {
           this.handleDeleteResponse(result.success, result.requestHandled);
@@ -929,16 +908,16 @@ export class TestFilesComponent implements OnInit, OnDestroy {
         error: () => {
           this.snackBar.open(
             this.translate.instant('ws-admin.files-not-deleted'),
-            this.translate.instant('error'),
+            this.translate.instant('error.error_title'),
             { duration: 3000 }
           );
         }
       });
   }
 
-  downloadFile(row: FilesInListDto): void {
+  protected downloadFile(row: FilesInListDto): void {
     this.fileService
-      .downloadFile(this.appService.selectedWorkspaceId, row.id)
+      .downloadFile(this.appService.selectedWorkspaceId, row.id).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (res: FileDownloadDto) => {
           const decodedString = base64ToUtf8(res.base64Data);
@@ -949,202 +928,118 @@ export class TestFilesComponent implements OnInit, OnDestroy {
           const blob = new Blob([byteArray], {
             type: res.mimeType || 'application/xml'
           });
-          const url = window.URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = url;
-          anchor.download = row.filename || 'download';
-          document.body.appendChild(anchor);
-          anchor.click();
-          document.body.removeChild(anchor);
-          window.URL.revokeObjectURL(url);
+          downloadInBrowser(blob, row.filename || 'download');
         }
       });
   }
 
-  downloadAllFilesAsZip(): void {
+  protected downloadAllFilesAsZip(): void {
     const ref = this.dialog.open(TestFilesZipExportOptionsDialogComponent, {
       width: '700px',
       maxWidth: '95vw',
       data: {
-        availableFileTypes: this.fileTypes || [],
-        selectedFileTypes: this.fileTypes || []
+        availableFileTypes: this.fileTypes() || [],
+        selectedFileTypes: this.fileTypes() || []
       }
     });
 
-    ref.afterClosed().subscribe((result?: TestFilesZipExportOptions) => {
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result?: TestFilesZipExportOptions) => {
       if (!result) {
         return;
       }
       if (!result.fileTypes || result.fileTypes.length === 0) {
-        this.snackBar.open('Keine Dateitypen ausgewählt.', 'OK', {
+        this.snackBar.open(this.uiTranslate('ui-text.test-files.file-types-required'), 'OK', {
           duration: 3000
         });
         return;
       }
 
-      this.isDownloadingAllFiles = true;
-      this.downloadProgressPercent = 0;
-      this.downloadProgressLoadedBytes = 0;
-      this.downloadProgressTotalBytes = 0;
-      this.downloadProgressStatus = 'preparing';
-      this.fileBackendService
-        .downloadWorkspaceFilesAsZipWithProgress(
-          this.appService.selectedWorkspaceId,
-          result.fileTypes
-        )
-        .subscribe({
-          next: event => {
-            if (event.type === HttpEventType.DownloadProgress) {
-              this.downloadProgressStatus = 'downloading';
-              this.downloadProgressLoadedBytes = event.loaded;
-              this.downloadProgressTotalBytes = event.total || 0;
-              this.downloadProgressPercent =
-                event.total && event.total > 0 ?
-                  Math.min(
-                    100,
-                    Math.round((event.loaded / event.total) * 100)
-                  ) :
-                  0;
-              return;
-            }
-
-            if (event instanceof HttpResponse) {
-              const blob = event.body;
-              if (!blob) {
-                throw new Error('Leere ZIP-Antwort erhalten.');
-              }
-
-              const url = window.URL.createObjectURL(blob);
-              const anchor = document.createElement('a');
-              anchor.href = url;
-              anchor.download = `workspace-${this.appService.selectedWorkspaceId}-files.zip`;
-              document.body.appendChild(anchor);
-              anchor.click();
-              document.body.removeChild(anchor);
-              window.URL.revokeObjectURL(url);
-              this.downloadProgressPercent = 100;
-              this.downloadProgressLoadedBytes = blob.size;
-              this.downloadProgressTotalBytes = blob.size;
-              this.isDownloadingAllFiles = false;
-
-              this.snackBar.open(
-                'ZIP-Datei wurde erfolgreich heruntergeladen.',
-                'OK',
-                { duration: 3000 }
-              );
-            }
-          },
-          error: () => {
-            this.isDownloadingAllFiles = false;
-            this.snackBar.open(
-              'Fehler beim Herunterladen der ZIP-Datei.',
-              'OK',
-              { duration: 3000 }
-            );
-          }
-        });
+      const workspaceId = this.appService.selectedWorkspaceId;
+      this.isDownloadingAllFiles.set(true);
+      const transfer: Observable<string | Blob> = window.isSecureContext ?
+        this.fileBackendService.prepareWorkspaceZip(workspaceId, result.fileTypes) :
+        this.fileBackendService.downloadWorkspaceFilesAsZip(workspaceId, result.fileTypes);
+      transfer.pipe(
+        takeUntilDestroyed(this.destroyRef),
+        finalize(() => this.isDownloadingAllFiles.set(false))
+      ).subscribe({
+        next: archive => {
+          downloadInBrowser(archive, `workspace-${workspaceId}-files.zip`);
+          this.snackBar.open(this.uiTranslate('ui-text.test-files.zip-download-started'), 'OK', {
+            duration: 5000
+          });
+        },
+        error: () => {
+          this.snackBar.open(this.uiTranslate('ui-text.test-files.zip-download-failed'), 'OK', {
+            duration: 3000
+          });
+        }
+      });
     });
   }
 
-  get downloadProgressValue(): number {
-    return this.downloadProgressStatus === 'downloading' ?
-      this.downloadProgressPercent :
-      0;
-  }
-
-  get isDownloadProgressIndeterminate(): boolean {
-    return (
-      this.isDownloadingAllFiles &&
-      this.downloadProgressStatus === 'preparing'
-    );
-  }
-
-  get busyProgressValue(): number {
-    return this.isValidating ?
-      this.validationProgress :
-      this.downloadProgressValue;
-  }
-
-  get isBusyProgressIndeterminate(): boolean {
-    return this.isValidating ? false : this.isDownloadProgressIndeterminate;
-  }
-
-  get completedValidationStepCount(): number {
+  protected get completedValidationStepCount(): number {
     return this.validationProgressSteps.filter(
       step => this.isValidationStepComplete(step)
     ).length;
   }
 
-  isValidationStepComplete(step: ValidationProgressStep): boolean {
-    if (this.validationProgress >= 100) {
+  protected isValidationStepComplete(step: ValidationProgressStep): boolean {
+    if (this.validationProgress() >= 100) {
       return true;
     }
-    return this.validationProgress > step.threshold;
+    return this.validationProgress() > step.threshold;
   }
 
-  isValidationStepActive(index: number): boolean {
+  protected isValidationStepActive(index: number): boolean {
     const step = this.validationProgressSteps[index];
     const nextStep = this.validationProgressSteps[index + 1];
-    return this.validationProgress >= step.threshold &&
-      (!nextStep || this.validationProgress < nextStep.threshold);
+    return this.validationProgress() >= step.threshold &&
+      (!nextStep || this.validationProgress() < nextStep.threshold);
   }
 
-  private formatBytes(bytes: number): string {
-    if (!bytes || bytes < 0) {
-      return '0 B';
-    }
-    if (bytes < 1024) {
-      return `${bytes} B`;
-    }
-
-    const units = ['KB', 'MB', 'GB', 'TB'];
-    let value = bytes / 1024;
-    let unitIndex = 0;
-
-    while (value >= 1024 && unitIndex < units.length - 1) {
-      value /= 1024;
-      unitIndex += 1;
-    }
-
-    return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unitIndex]}`;
-  }
-
-  validateFiles(): void {
-    this.isValidating = true;
-    this.validationProgress = 0;
-    this.validationProgressMessage =
-      'Testdateien werden auf Änderungen geprüft...';
+  protected validateFiles(): void {
+    if (this.isValidating()) return;
+    this.isValidating.set(true);
+    this.validationState.start(this.uiTranslate('ui-text.files-validation.checking-changes'));
 
     const workspaceId = this.appService.selectedWorkspaceId;
 
     this.validationService
       .createValidationTask(workspaceId, 'testFiles')
       .pipe(
+        filter(() => this.appService.selectedWorkspaceId === workspaceId),
         switchMap(task => this.waitForValidationTask(workspaceId, task)),
+        filter(() => this.appService.selectedWorkspaceId === workspaceId),
         switchMap(task => {
           if (task.status === 'failed') {
-            throw new Error(task.error || 'Validierung fehlgeschlagen');
+            throw new Error(task.error || this.uiTranslate('ui-text.files-validation.validation-failed'));
           }
-          this.validationProgress = 100;
-          this.validationProgressMessage =
-            task.progress_message || 'Validierungsergebnis wird geladen...';
+          this.validationState.finish(task.progress_message);
+
           return this.validationService.getValidationResults(
             workspaceId,
             task.id
           );
         }),
+        takeUntil(this.appService.selectedWorkspaceId$.pipe(
+          filter(selectedWorkspaceId => selectedWorkspaceId !== workspaceId)
+        )),
+        takeUntilDestroyed(this.destroyRef),
         finalize(() => {
-          this.isValidating = false;
+          this.isValidating.set(false);
         })
       )
       .subscribe({
         next: result => {
-          this.handleValidationResponse(result as FileValidationResultDto);
+          if (this.appService.selectedWorkspaceId !== workspaceId) return;
+          this.handleValidationResponse(result as FileValidationResultDto, workspaceId);
         },
         error: () => {
+          if (this.appService.selectedWorkspaceId !== workspaceId) return;
           this.snackBar.open(
             this.translate.instant('ws-admin.validation-failed'),
-            this.translate.instant('error'),
+            this.translate.instant('error.error_title'),
             { duration: 3000 }
           );
         }
@@ -1154,32 +1049,9 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   private waitForValidationTask(
     workspaceId: number,
     task: ValidationTaskDto
-  ) {
-    this.updateValidationProgress(task);
-    if (task.status === 'completed' || task.status === 'failed') {
-      return of(task);
-    }
+  ) { return this.validationState.watch(workspaceId, task); }
 
-    return timer(0, VALIDATION_TASK_POLL_INTERVAL_MS).pipe(
-      switchMap(() => this.validationService.getValidationTask(workspaceId, task.id)),
-      tap(nextTask => this.updateValidationProgress(nextTask)),
-      filter(nextTask => nextTask.status !== 'pending' && nextTask.status !== 'processing'),
-      take(1)
-    );
-  }
-
-  private updateValidationProgress(task: ValidationTaskDto): void {
-    const progress = task.progress ?? 0;
-    this.validationProgress = Math.max(this.validationProgress, progress);
-    if (task.progress_message) {
-      this.validationProgressMessage = `${this.validationProgress}% - ${task.progress_message}`;
-      return;
-    }
-    this.validationProgressMessage =
-      this.validationProgress >= 100 ?
-        'Validierungsergebnis wird geladen...' :
-        `Validierung wird durchgeführt (${this.validationProgress}%)...`;
-  }
+  private updateValidationProgress(task: ValidationTaskDto): void { this.validationState.accept(task); }
 
   private handleDeleteResponse(
     success: boolean,
@@ -1189,7 +1061,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       success ?
         this.translate.instant('ws-admin.files-deleted') :
         this.translate.instant('ws-admin.files-not-deleted'),
-      success ? '' : this.translate.instant('error'),
+      success ? '' : this.translate.instant('error.error_title'),
       { duration: 1000 }
     );
     if (requestHandled) {
@@ -1199,14 +1071,17 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   }
 
   private handleValidationResponse(
-    res: boolean | FileValidationResultDto
+    res: boolean | FileValidationResultDto,
+    workspaceId = this.appService.selectedWorkspaceId
   ): void {
-    this.isLoading = false;
-    this.isValidating = false;
+    const workspaceChanged$ = this.appService.selectedWorkspaceId$.pipe(
+      filter(selectedWorkspaceId => selectedWorkspaceId !== workspaceId)
+    );
+    this.isValidating.set(false);
     if (res === false) {
       this.snackBar.open(
         this.translate.instant('ws-admin.validation-failed'),
-        this.translate.instant('error'),
+        this.translate.instant('error.error_title'),
         { duration: 3000 }
       );
     } else if (typeof res !== 'boolean') {
@@ -1214,51 +1089,68 @@ export class TestFilesComponent implements OnInit, OnDestroy {
         const confirmRef = this.dialog.open(ConfirmDialogComponent, {
           width: '400px',
           data: {
-            title: 'Keine Testtaker gefunden',
+            title: this.uiTranslate('ui-text.test-files.no-test-takers-title'),
             content:
-              'Es wurden keine Testtaker-Dateien gefunden. Möchten Sie eine automatisch generierte Testtaker-Datei erstellen?',
-            confirmButtonLabel: 'Ja',
+              this.uiTranslate('ui-text.test-files.create-test-takers-question'),
+            confirmButtonLabel: this.uiTranslate('process-overview.values.yes'),
             showCancel: true
           }
         });
 
-        confirmRef.afterClosed().subscribe(result => {
+        confirmRef.afterClosed().pipe(
+          takeUntil(workspaceChanged$),
+          takeUntilDestroyed(this.destroyRef)
+        ).subscribe(result => {
           if (result === true) {
-            this.isLoading = true;
+            this.isLoading.set(true);
+
+            let creationPending = true;
             this.fileService
-              .createDummyTestTakerFile(this.appService.selectedWorkspaceId)
+              .createDummyTestTakerFile(workspaceId)
+              .pipe(
+                takeUntil(workspaceChanged$),
+                takeUntilDestroyed(this.destroyRef),
+                finalize(() => {
+                  if (creationPending) this.isLoading.set(false);
+                })
+              )
               .subscribe({
                 next: success => {
-                  this.isLoading = false;
+                  creationPending = false;
+                  this.isLoading.set(false);
+
                   if (success) {
                     this.snackBar.open(
-                      'Testtaker-Datei wurde erfolgreich erstellt.',
+                      this.uiTranslate('ui-text.test-files.test-takers-created'),
                       'OK',
                       { duration: 3000 }
                     );
                     this.loadTestFiles();
-                    setTimeout(() => {
-                      this.validateFiles();
-                    }, 1000);
+                    timer(1000).pipe(
+                      takeUntil(workspaceChanged$),
+                      takeUntilDestroyed(this.destroyRef)
+                    ).subscribe(() => this.validateFiles());
                   } else {
                     this.snackBar.open(
-                      'Fehler beim Erstellen der Testtaker-Datei.',
-                      this.translate.instant('error'),
+                      this.uiTranslate('ui-text.test-files.test-takers-create-failed'),
+                      this.translate.instant('error.error_title'),
                       { duration: 3000 }
                     );
                   }
                 },
                 error: () => {
-                  this.isLoading = false;
+                  creationPending = false;
+                  this.isLoading.set(false);
+
                   this.snackBar.open(
-                    'Fehler beim Erstellen der Testtaker-Datei.',
-                    this.translate.instant('error'),
+                    this.uiTranslate('ui-text.test-files.test-takers-create-failed'),
+                    this.translate.instant('error.error_title'),
                     { duration: 3000 }
                   );
                 }
               });
           } else {
-            this.snackBar.open('Keine Testtaker-Dateien vorhanden.', 'OK', {
+            this.snackBar.open(this.uiTranslate('ui-text.test-files.no-test-takers'), 'OK', {
               duration: 3000
             });
 
@@ -1277,11 +1169,14 @@ export class TestFilesComponent implements OnInit, OnDestroy {
                   duplicateTestTakers: res.duplicateTestTakers,
                   unusedTestFiles: res.unusedTestFiles,
                   geogebra: res.geogebra,
-                  workspaceId: this.appService.selectedWorkspaceId
+                  workspaceId
                 }
               });
 
-              dialogRef.afterClosed().subscribe((dialogResult: boolean) => {
+              dialogRef.afterClosed().pipe(
+                takeUntil(workspaceChanged$),
+                takeUntilDestroyed(this.destroyRef)
+              ).subscribe((dialogResult: boolean) => {
                 if (dialogResult) {
                   this.loadTestFiles();
                 }
@@ -1303,11 +1198,14 @@ export class TestFilesComponent implements OnInit, OnDestroy {
             duplicateTestTakers: res.duplicateTestTakers,
             unusedTestFiles: res.unusedTestFiles,
             geogebra: res.geogebra,
-            workspaceId: this.appService.selectedWorkspaceId
+            workspaceId
           }
         });
 
-        dialogRef.afterClosed().subscribe((result: boolean) => {
+        dialogRef.afterClosed().pipe(
+          takeUntil(workspaceChanged$),
+          takeUntilDestroyed(this.destroyRef)
+        ).subscribe((result: boolean) => {
           if (result) {
             this.loadTestFiles();
           }
@@ -1316,7 +1214,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     }
   }
 
-  openResourcePackagesDialog(): void {
+  protected openResourcePackagesDialog(): void {
     const dialogRef = this.dialog.open(ResourcePackagesDialogComponent, {
       width: '94vw',
       maxWidth: '1440px',
@@ -1326,14 +1224,14 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       }
     });
 
-    dialogRef.afterClosed().subscribe(result => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
       if (result === true) {
-        this.resourcePackagesModified = true;
+        this.resourcePackagesModified.set(true);
       }
     });
   }
 
-  openGithubReleasesDialog(): void {
+  protected openGithubReleasesDialog(): void {
     const dialogRef = this.dialog.open(GithubReleasesDialogComponent, {
       width: '800px',
       maxWidth: '95vw',
@@ -1342,7 +1240,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       }
     });
 
-    dialogRef.afterClosed().subscribe(result => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
       if (result === true) {
         this.loadTestFiles();
       }
@@ -1350,15 +1248,15 @@ export class TestFilesComponent implements OnInit, OnDestroy {
   }
 
   onPageChange(event: PageEvent): void {
-    this.page = event.pageIndex + 1;
-    this.limit = event.pageSize;
+    this.page.set(event.pageIndex + 1);
+    this.limit.set(event.pageSize);
     this.tableCheckboxSelection.clear();
     this.loadTestFiles();
   }
 
   showFileContent(file: FilesInListDto): void {
     this.fileService
-      .downloadFile(this.appService.selectedWorkspaceId, file.id)
+      .downloadFile(this.appService.selectedWorkspaceId, file.id).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(fileData => {
         const decodedContent = base64ToUtf8(fileData.base64Data);
 
@@ -1379,7 +1277,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
             panelClass: 'scheme-editor-dialog-container'
           });
 
-          dialogRef.afterClosed().subscribe(result => {
+          dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
             if (result === true) {
               this.loadTestFiles();
             }
@@ -1424,7 +1322,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
 
       const unitProfile = vomdData.profiles?.[0];
       if (!unitProfile) {
-        this.snackBar.open('Keine Metadaten in der Datei gefunden', 'Schließen', {
+        this.snackBar.open(this.uiTranslate('ui-text.test-files.no-metadata'), this.uiTranslate('deferred-view.close'), {
           duration: 5000
         });
         return;
@@ -1466,11 +1364,11 @@ export class TestFilesComponent implements OnInit, OnDestroy {
           metadataValues: vomdData,
           resolver: resolver,
           language: 'de',
-          mode: 'readonly'
+          mode: 'edit'
         }
       });
 
-      dialogRef.afterClosed().subscribe(result => {
+      dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
         if (result) {
           this.saveMetadata(file, result);
         }
@@ -1478,14 +1376,14 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('Error parsing vomd file:', error);
-      this.snackBar.open('Fehler beim Parsen der Metadaten-Datei', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('ui-text.test-files.metadata-parse-failed'), this.uiTranslate('deferred-view.close'), {
         duration: 5000
       });
     }
   }
 
   private saveMetadata(originalFile: FilesInListDto, newMetadata: VomdMetadata): void {
-    this.isLoading = true;
+    this.isLoading.set(true);
     const jsonContent = JSON.stringify(newMetadata, null, 2);
     const blob = new Blob([jsonContent], { type: 'application/octet-stream' });
     const file = new File([blob], originalFile.filename, { type: 'application/octet-stream' });
@@ -1502,15 +1400,15 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       [originalFile.filename]
     ).pipe(
       finalize(() => {
-        this.isLoading = false;
+        this.isLoading.set(false);
       })
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
-        this.snackBar.open('Metadaten erfolgreich gespeichert.', 'OK', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.test-files.metadata-saved'), 'OK', { duration: 3000 });
         this.loadTestFiles();
       },
       error: () => {
-        this.snackBar.open('Fehler beim Speichern der Metadaten.', 'Fehler', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.test-files.metadata-save-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
       }
     });
   }

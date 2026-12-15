@@ -6,6 +6,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import AdmZip = require('adm-zip');
+import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
 import { CodingListStreamService } from './coding-list-stream.service';
 import { CodingResponseFilterService } from './coding-response-filter.service';
 import { CodingItemBuilderService, CodingItemVersionRow } from './coding-item-builder.service';
@@ -102,16 +103,22 @@ describe('CodingListStreamService', () => {
     scoreV3: null
   });
 
+  async function* versionedBatches(...batches: CodingItemVersionRow[][]) {
+    for (const rows of batches) yield { rows, resolvePage: async () => '1' };
+  }
+
   beforeEach(async () => {
     mockResponseFilterService = {
       getResponsesBatch: jest.fn(),
+      readCodingListResponseBatches: jest.fn(() => versionedBatches()),
       getVersionedResponsesBatchRaw: jest.fn(),
+      readVersionedResponseBatches: jest.fn(() => versionedBatches()),
       countResponses: jest.fn().mockResolvedValue(0)
     } as unknown as jest.Mocked<CodingResponseFilterService>;
 
     mockItemBuilderService = {
       buildCodingItem: jest.fn(),
-      buildCodingItemWithVersions: jest.fn(),
+      buildCodingItemFromRow: jest.fn(),
       buildCodingItemWithVersionRow: jest.fn(),
       getHeadersForVersion: jest.fn().mockReturnValue([
         'unit_key',
@@ -140,6 +147,7 @@ describe('CodingListStreamService', () => {
     } as unknown as jest.Mocked<ConfigService>;
 
     mockReplayAnchorService = {
+      getWorkspaceVariableAnchorMaps: jest.fn().mockResolvedValue(new Map()),
       getVariableAnchorMaps: jest.fn().mockResolvedValue(new Map())
     } as unknown as jest.Mocked<CodingReplayAnchorService>;
     mockWorkspaceFilesService = {
@@ -164,7 +172,7 @@ describe('CodingListStreamService', () => {
         { provide: ConfigService, useValue: mockConfigService },
         { provide: CodingReplayAnchorService, useValue: mockReplayAnchorService },
         {
-          provide: WorkspaceFilesService,
+          provide: WORKSPACE_FILE_METADATA_READER,
           useValue: mockWorkspaceFilesService
         },
         { provide: getRepositoryToken(Setting), useValue: mockSettingRepository }
@@ -212,7 +220,6 @@ describe('CodingListStreamService', () => {
       };
       mockResponseFilterService.getResponsesBatch
         .mockResolvedValueOnce([])
-        .mockResolvedValueOnce([])
         .mockResolvedValueOnce([]);
 
       const csvStream = await service.getCodingListCsvStream(
@@ -238,7 +245,8 @@ describe('CodingListStreamService', () => {
       });
 
       expect(mockResponseFilterService.countResponses).toHaveBeenCalledTimes(3);
-      expect(mockResponseFilterService.getResponsesBatch).toHaveBeenCalledTimes(3);
+      expect(mockResponseFilterService.getResponsesBatch).toHaveBeenCalledTimes(2);
+      expect(mockResponseFilterService.readCodingListResponseBatches).toHaveBeenCalledWith(1, 500, expectedFilterOptions);
       mockResponseFilterService.countResponses.mock.calls.forEach(call => {
         expect(call).toEqual([1, expectedFilterOptions]);
       });
@@ -273,8 +281,6 @@ describe('CodingListStreamService', () => {
     });
 
     it('should create versioned CSV stream', async () => {
-      mockResponseFilterService.getVersionedResponsesBatchRaw.mockResolvedValueOnce([]);
-
       const stream = await service.getCodingResultsByVersionCsvStream(
         1,
         'v1',
@@ -316,12 +322,74 @@ describe('CodingListStreamService', () => {
 
       expect(mockResponseFilterService.countResponses).not.toHaveBeenCalled();
       expect(mockResponseFilterService.getResponsesBatch).not.toHaveBeenCalled();
-      expect(mockResponseFilterService.getVersionedResponsesBatchRaw).not.toHaveBeenCalled();
+      expect(mockResponseFilterService.readVersionedResponseBatches).not.toHaveBeenCalled();
+    });
+
+    it('releases the coding list CSV writer when closed while waiting for drain', async () => {
+      const responses = Array.from({ length: 250 }, (_, i) => createMockResponse(i + 1));
+      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce(responses).mockResolvedValueOnce([]);
+      mockItemBuilderService.buildCodingItem.mockResolvedValue({
+        unit_key: 'unit1',
+        unit_alias: 'Unit 1',
+        person_login: 'user1',
+        person_code: 'code1',
+        person_group: 'group1',
+        booklet_name: 'booklet1',
+        variable_id: 'var1',
+        variable_page: '1',
+        variable_anchor: 'var1',
+        url: 'x'.repeat(4096)
+      });
+      const stream = await service.getCodingListCsvStream(1, '', '');
+      const cleaned = new Promise<void>(resolve => {
+        mockFileCacheService.clearCaches.mockImplementationOnce(() => resolve());
+      });
+      const tick = () => new Promise<void>(resolve => { setImmediate(resolve); });
+      for (let i = 0; i < 100 && !stream.writableNeedDrain; i += 1) await tick();
+      expect(stream.writableNeedDrain).toBe(true);
+      expect(stream.listenerCount('drain')).toBeGreaterThan(0);
+      const closed = new Promise<void>(resolve => { stream.once('close', resolve); });
+      const built = mockItemBuilderService.buildCodingItem.mock.calls.length;
+      stream.destroy();
+      await closed;
+      await cleaned;
+      expect(mockItemBuilderService.buildCodingItem).toHaveBeenCalledTimes(built);
+      expect(mockResponseFilterService.getResponsesBatch).toHaveBeenCalledTimes(1);
+      expect({
+        drainListeners: stream.listenerCount('drain'),
+        cacheClears: mockFileCacheService.clearCaches.mock.calls.length
+      }).toEqual({ drainListeners: 0, cacheClears: 2 });
+    });
+
+    it('closes the batch iterator when the CSV stream closes during backpressure', async () => {
+      let closeBatches!: () => void;
+      const batchesClosed = new Promise<void>(resolve => { closeBatches = resolve; });
+      const rows = Array.from({ length: 250 }, (_, index) => createMockVersionRow(index + 1));
+      mockResponseFilterService.readVersionedResponseBatches.mockImplementationOnce(async function* trackBatchClosure() {
+        try {
+          yield { rows, resolvePage: async () => '1' };
+        } finally {
+          closeBatches();
+        }
+      });
+      mockItemBuilderService.buildCodingItemWithVersionRow.mockResolvedValue({
+        value: 'x'.repeat(4096)
+      } as Awaited<ReturnType<CodingItemBuilderService['buildCodingItemWithVersionRow']>>);
+      const stream = await service.getCodingResultsByVersionCsvStream(1, 'v1', 1, '', '');
+
+      for (let attempt = 0; attempt < 20 && !stream.writableNeedDrain; attempt += 1) {
+        await new Promise(resolve => { setImmediate(resolve); });
+      }
+      expect(stream.writableNeedDrain).toBe(true);
+      expect(stream.listenerCount('drain')).toBeGreaterThan(0);
+      const built = mockItemBuilderService.buildCodingItemWithVersionRow.mock.calls.length;
+      stream.destroy();
+      await batchesClosed;
+      expect(mockItemBuilderService.buildCodingItemWithVersionRow).toHaveBeenCalledTimes(built);
+      expect(stream.listenerCount('drain')).toBe(0);
     });
 
     it('should write headers for empty versioned CSV exports', async () => {
-      mockResponseFilterService.getVersionedResponsesBatchRaw.mockResolvedValueOnce([]);
-
       const stream = await service.getCodingResultsByVersionCsvStream(
         1,
         'v1',
@@ -397,12 +465,11 @@ describe('CodingListStreamService', () => {
         ['var1', '1']
       ]));
       mockResponseFilterService.countResponses.mockResolvedValueOnce(1);
-      mockResponseFilterService.getVersionedResponsesBatchRaw
-        .mockResolvedValueOnce([{
+      mockResponseFilterService.readVersionedResponseBatches
+        .mockReturnValueOnce(versionedBatches([{
           ...createMockVersionRow(1),
           statusV1: 1
-        }])
-        .mockResolvedValueOnce([]);
+        }]));
 
       const stream = await integrationService.getCodingResultsByVersionCsvStream(
         1,
@@ -437,9 +504,8 @@ describe('CodingListStreamService', () => {
 
     it('should include replay URL column in versioned CSV exports when requested', async () => {
       const versionRow = createMockVersionRow(1);
-      mockResponseFilterService.getVersionedResponsesBatchRaw
-        .mockResolvedValueOnce([versionRow])
-        .mockResolvedValueOnce([]);
+      mockResponseFilterService.readVersionedResponseBatches
+        .mockReturnValueOnce(versionedBatches([versionRow]));
       mockItemBuilderService.buildCodingItemWithVersionRow.mockResolvedValue({
         unit_key: 'unit1',
         unit_alias: 'Unit 1',
@@ -479,24 +545,25 @@ describe('CodingListStreamService', () => {
         'http://server/#/replay/user1@code1@group1@booklet1/unit1/1/var1?auth=token'
       );
       expect(mockItemBuilderService.buildCodingItemWithVersionRow).toHaveBeenCalledWith(
-        versionRow,
-        'v1',
-        'token',
-        'http://server',
-        1,
-        true,
-        true,
-        false,
-        expect.any(Map),
-        { v1: { code: '', score: '' } }
+        versionRow, {
+          version: 'v1',
+          authToken: 'token',
+          serverUrl: 'http://server',
+          workspaceId: 1,
+          includeReplayUrls: true,
+          includeResponseValues: true,
+          includeGeoGebraResponseValues: false,
+          variableAnchorMaps: expect.any(Map),
+          exportProfile: expect.objectContaining({ id: 7 }),
+          snapshotPage: '1'
+        }
       );
     });
 
     it('should pass response value option to versioned CSV item builder', async () => {
       const row = createMockVersionRow(1);
-      mockResponseFilterService.getVersionedResponsesBatchRaw
-        .mockResolvedValueOnce([row])
-        .mockResolvedValueOnce([]);
+      mockResponseFilterService.readVersionedResponseBatches
+        .mockReturnValueOnce(versionedBatches([row]));
       mockItemBuilderService.buildCodingItemWithVersionRow.mockResolvedValue({
         unit_key: 'unit1',
         unit_alias: 'Unit 1',
@@ -537,23 +604,25 @@ describe('CodingListStreamService', () => {
         1,
         versionExportOptions
       );
-      expect(mockResponseFilterService.getVersionedResponsesBatchRaw).toHaveBeenCalledWith(
+      expect(mockResponseFilterService.readVersionedResponseBatches).toHaveBeenCalledWith(
         1,
-        0,
         250,
-        versionExportOptions
+        versionExportOptions,
+        false
       );
       expect(mockItemBuilderService.buildCodingItemWithVersionRow).toHaveBeenCalledWith(
-        row,
-        'v1',
-        'token',
-        'http://server',
-        1,
-        false,
-        false,
-        false,
-        expect.any(Map),
-        { v1: { code: '', score: '' } }
+        row, {
+          version: 'v1',
+          authToken: 'token',
+          serverUrl: 'http://server',
+          workspaceId: 1,
+          includeReplayUrls: false,
+          includeResponseValues: false,
+          includeGeoGebraResponseValues: false,
+          variableAnchorMaps: expect.any(Map),
+          exportProfile: expect.objectContaining({ id: 7 }),
+          snapshotPage: '1'
+        }
       );
     });
 
@@ -566,10 +635,8 @@ describe('CodingListStreamService', () => {
       ];
       const progressCallback = jest.fn().mockResolvedValue(undefined);
       mockResponseFilterService.countResponses.mockResolvedValueOnce(rows.length);
-      mockResponseFilterService.getVersionedResponsesBatchRaw
-        .mockResolvedValueOnce(rows.slice(0, 2))
-        .mockResolvedValueOnce(rows.slice(2))
-        .mockResolvedValueOnce([]);
+      mockResponseFilterService.readVersionedResponseBatches
+        .mockReturnValueOnce(versionedBatches(rows.slice(0, 2), rows.slice(2)));
       mockItemBuilderService.buildCodingItemWithVersionRow.mockImplementation(async row => ({
         unit_key: row.unitKey,
         unit_alias: row.unitAlias,
@@ -693,9 +760,7 @@ describe('CodingListStreamService', () => {
   });
 
   describe('Excel streaming', () => {
-    it('should create Excel buffer', async () => {
-      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce([]);
-
+    it('should create an Excel buffer and clear the caches', async () => {
       const result = await service.getCodingListAsExcel(
         1,
         'token',
@@ -706,25 +771,15 @@ describe('CodingListStreamService', () => {
       expect(mockFileCacheService.clearCaches).toHaveBeenCalledTimes(2);
     });
 
-    it('should include correct worksheet columns', async () => {
-      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce([]);
-
-      await service.getCodingListAsExcel(1, 'token', 'http://server');
-
-      expect(mockFileCacheService.clearCaches).toHaveBeenCalled();
-    });
-
     it('uses the configured batch size for coding-list Excel exports', async () => {
       mockConfigService.get.mockImplementation((key: string) => (
         key === 'EXPORT_CODING_LIST_BATCH_SIZE' ? '37' : undefined
       ));
-      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce([]);
 
       await service.getCodingListAsExcel(1, 'token', 'http://server');
 
-      expect(mockResponseFilterService.getResponsesBatch).toHaveBeenCalledWith(
+      expect(mockResponseFilterService.readCodingListResponseBatches).toHaveBeenCalledWith(
         1,
-        0,
         37,
         {
           manualCodingCandidatesOnly: true
@@ -735,18 +790,16 @@ describe('CodingListStreamService', () => {
     it('checks cancellation during large coding-list Excel batches', async () => {
       const responses = Array(51)
         .fill(null)
-        .map((_, index) => createMockResponse(index + 1));
+        .map((_, index) => createMockVersionRow(index + 1));
       const cancellationError = new Error('cancelled');
-      let cancellationChecks = 0;
       const checkCancellation = jest.fn(async () => {
-        cancellationChecks += 1;
-        if (cancellationChecks >= 10) {
+        if (mockItemBuilderService.buildCodingItemFromRow.mock.calls.length >= 50) {
           throw cancellationError;
         }
       });
       mockResponseFilterService.countResponses.mockResolvedValueOnce(responses.length);
-      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce(responses);
-      mockItemBuilderService.buildCodingItem.mockResolvedValue({
+      mockResponseFilterService.readCodingListResponseBatches.mockReturnValueOnce(versionedBatches(responses));
+      mockItemBuilderService.buildCodingItemFromRow.mockResolvedValue({
         unit_key: 'unit1',
         unit_alias: 'Unit 1',
         person_login: 'user1',
@@ -768,7 +821,7 @@ describe('CodingListStreamService', () => {
         checkCancellation
       )).rejects.toThrow('cancelled');
 
-      expect(mockItemBuilderService.buildCodingItem).toHaveBeenCalledTimes(50);
+      expect(mockItemBuilderService.buildCodingItemFromRow).toHaveBeenCalledTimes(50);
     });
 
     it('should handle versioned Excel export', async () => {
@@ -1015,7 +1068,8 @@ describe('CodingListStreamService', () => {
           validCodingVariablesOnly: true,
           givenResponsesOnly: true,
           includePartlyDisplayed: true
-        }
+        },
+        true
       );
     });
 
@@ -1087,7 +1141,7 @@ describe('CodingListStreamService', () => {
       expect(entries).toContain('geogebra/login__code__Booklet__Unit_1__Geo_Var__response-1.ggb');
 
       const workbook = new ExcelJS.Workbook();
-      await workbook.xlsx.load(zip.readFile('coding-results-v1.xlsx')!);
+      await workbook.xlsx.load(zip.readFile('coding-results-v1.xlsx')! as unknown as Parameters<typeof workbook.xlsx.load>[0]);
       const worksheet = workbook.getWorksheet('Coding Results')!;
       expect(worksheet.getCell('J2').value).toEqual(expect.objectContaining({
         text: 'login__code__Booklet__Unit_1__Geo_Var__response-1.ggb',
@@ -1328,14 +1382,6 @@ describe('CodingListStreamService', () => {
         variableAnchorMaps
       );
     });
-
-    it('should clear caches after export', async () => {
-      mockResponseFilterService.getResponsesBatch.mockResolvedValueOnce([]);
-
-      await service.getCodingListAsExcel(1, 'token', 'http://server');
-
-      expect(mockFileCacheService.clearCaches).toHaveBeenCalled();
-    });
   });
 
   describe('Error handling in streams', () => {
@@ -1385,7 +1431,7 @@ describe('CodingListStreamService', () => {
       expect(output).toBe('');
     });
 
-    it.skip('should handle rejected promises in batch processing', async () => {
+    it('should emit item-building failures and clear caches', async () => {
       mockResponseFilterService.getResponsesBatch
         .mockResolvedValueOnce([createMockResponse(1)])
         .mockResolvedValueOnce([]);
@@ -1398,12 +1444,11 @@ describe('CodingListStreamService', () => {
         'token',
         'http://server'
       );
-      stream.on('data', () => {});
-      await new Promise(resolve => {
-        stream.on('end', resolve);
-      });
+      const failure = new Promise((_, reject) => { stream.on('error', reject); });
+      stream.resume();
+      await expect(failure).rejects.toThrow('Build error');
 
-      expect(mockFileCacheService.clearCaches).toHaveBeenCalled();
+      expect(mockFileCacheService.clearCaches).toHaveBeenCalledTimes(2);
     });
 
     it('should emit error on JSON stream processing failure', async () => {

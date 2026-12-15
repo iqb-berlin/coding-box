@@ -1,5 +1,6 @@
-import { Component, Inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { TranslateModule } from '@ngx-translate/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+
 import { MAT_DIALOG_DATA, MatDialogModule } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -13,10 +14,10 @@ export type SessionDistributionsDialogData = {
 };
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-session-distributions-dialog',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -24,96 +25,102 @@ export type SessionDistributionsDialogData = {
     MatTooltipModule
   ],
   template: `
-    <h2 mat-dialog-title>Sitzungen: Browser / OS / Screen</h2>
+    <h2 mat-dialog-title>{{ 'ui-text.session-distributions-dialog.title' | translate }}</h2>
     <mat-dialog-content>
       <div class="dist-grid">
         <div class="dist-card">
-          <div class="dist-title">Browser</div>
-          <ng-container *ngIf="browserItems.length > 0; else emptyState">
-            <div
-              *ngFor="let it of browserItems"
-              class="dist-row"
-              [matTooltip]="getTooltip(it.key, it.count, browserTotal)"
-            >
-              <div class="dist-label">{{ it.key }}</div>
-              <div class="dist-bar">
-                <div
-                  class="dist-bar-fill"
-                  [style.width.%]="getPercent(it.count, browserTotal)"
-                ></div>
-              </div>
-              <div class="dist-value">
-                {{ it.count }}
-                <span class="dist-percent"
-                  >({{ getPercent(it.count, browserTotal) }}%)</span
+          <div class="dist-title">{{ 'ui-text.test-results-flat-table-settings-dialog.browser' | translate }}</div>
+          @if (browserItems.length > 0) {
+            @for (it of browserItems; track it) {
+              <div
+                class="dist-row"
+                [matTooltip]="getTooltip(it.key, it.count, browserTotal)"
                 >
+                <div class="dist-label">{{ it.key }}</div>
+                <div class="dist-bar">
+                  <div
+                    class="dist-bar-fill"
+                    [style.width.%]="getPercent(it.count, browserTotal)"
+                  ></div>
+                </div>
+                <div class="dist-value">
+                  {{ it.count }}
+                  <span class="dist-percent"
+                    >({{ getPercent(it.count, browserTotal) }}%)</span
+                    >
+                  </div>
+                </div>
+              }
+            } @else {
+              <div class="dist-empty">{{ 'ui-text.session-distributions-dialog.no-data' | translate }}</div>
+            }
+          </div>
+
+          <div class="dist-card">
+            <div class="dist-title">{{ 'ui-text.test-results-flat-table-settings-dialog.operating-system' | translate }}</div>
+            @if (osItems.length > 0) {
+              @for (it of osItems; track it) {
+                <div
+                  class="dist-row"
+                  [matTooltip]="getTooltip(it.key, it.count, osTotal)"
+                  >
+                  <div class="dist-label">{{ it.key }}</div>
+                  <div class="dist-bar">
+                    <div
+                      class="dist-bar-fill"
+                      [style.width.%]="getPercent(it.count, osTotal)"
+                    ></div>
+                  </div>
+                  <div class="dist-value">
+                    {{ it.count }}
+                    <span class="dist-percent"
+                      >({{ getPercent(it.count, osTotal) }}%)</span
+                      >
+                    </div>
+                  </div>
+                }
+              } @else {
+                <div class="dist-empty">{{ 'ui-text.session-distributions-dialog.no-data' | translate }}</div>
+              }
+            </div>
+
+            <div class="dist-card">
+              <div class="dist-title">{{ 'ui-text.test-results-flat-table-settings-dialog.screen' | translate }}</div>
+              @if (screenItems.length > 0) {
+                @for (it of screenItems; track it) {
+                  <div
+                    class="dist-row"
+                    [matTooltip]="getTooltip(it.key, it.count, screenTotal)"
+                    >
+                    <div class="dist-label">{{ it.key }}</div>
+                    <div class="dist-bar">
+                      <div
+                        class="dist-bar-fill"
+                        [style.width.%]="getPercent(it.count, screenTotal)"
+                      ></div>
+                    </div>
+                    <div class="dist-value">
+                      {{ it.count }}
+                      <span class="dist-percent"
+                        >({{ getPercent(it.count, screenTotal) }}%)</span
+                        >
+                      </div>
+                    </div>
+                  }
+                } @else {
+                  <div class="dist-empty">{{ 'ui-text.session-distributions-dialog.no-data' | translate }}</div>
+                }
               </div>
             </div>
-          </ng-container>
-        </div>
 
-        <div class="dist-card">
-          <div class="dist-title">OS</div>
-          <ng-container *ngIf="osItems.length > 0; else emptyState">
-            <div
-              *ngFor="let it of osItems"
-              class="dist-row"
-              [matTooltip]="getTooltip(it.key, it.count, osTotal)"
-            >
-              <div class="dist-label">{{ it.key }}</div>
-              <div class="dist-bar">
-                <div
-                  class="dist-bar-fill"
-                  [style.width.%]="getPercent(it.count, osTotal)"
-                ></div>
-              </div>
-              <div class="dist-value">
-                {{ it.count }}
-                <span class="dist-percent"
-                  >({{ getPercent(it.count, osTotal) }}%)</span
-                >
-              </div>
-            </div>
-          </ng-container>
-        </div>
+          </mat-dialog-content>
 
-        <div class="dist-card">
-          <div class="dist-title">Screen</div>
-          <ng-container *ngIf="screenItems.length > 0; else emptyState">
-            <div
-              *ngFor="let it of screenItems"
-              class="dist-row"
-              [matTooltip]="getTooltip(it.key, it.count, screenTotal)"
-            >
-              <div class="dist-label">{{ it.key }}</div>
-              <div class="dist-bar">
-                <div
-                  class="dist-bar-fill"
-                  [style.width.%]="getPercent(it.count, screenTotal)"
-                ></div>
-              </div>
-              <div class="dist-value">
-                {{ it.count }}
-                <span class="dist-percent"
-                  >({{ getPercent(it.count, screenTotal) }}%)</span
-                >
-              </div>
-            </div>
-          </ng-container>
-        </div>
-      </div>
+          <mat-divider></mat-divider>
 
-      <ng-template #emptyState>
-        <div class="dist-empty">Keine Sitzungsdaten</div>
-      </ng-template>
-    </mat-dialog-content>
-
-    <mat-divider></mat-divider>
-
-    <mat-dialog-actions align="end">
-      <button mat-button type="button" mat-dialog-close>Schließen</button>
-    </mat-dialog-actions>
-  `,
+          <mat-dialog-actions align="end">
+            <button mat-button type="button" mat-dialog-close>{{ 'deferred-view.close' | translate }}</button>
+          </mat-dialog-actions>
+    `,
   styles: [
     `
       .dist-grid {
@@ -192,18 +199,15 @@ export type SessionDistributionsDialogData = {
   ]
 })
 export class SessionDistributionsDialogComponent {
-  readonly browserItems = this.toSortedCountList(this.data.browserCounts);
-  readonly osItems = this.toSortedCountList(this.data.osCounts);
-  readonly screenItems = this.toSortedCountList(this.data.screenCounts);
+  data = inject<SessionDistributionsDialogData>(MAT_DIALOG_DATA);
 
-  readonly browserTotal = this.totalCount(this.browserItems);
-  readonly osTotal = this.totalCount(this.osItems);
-  readonly screenTotal = this.totalCount(this.screenItems);
+  protected readonly browserItems = this.toSortedCountList(this.data.browserCounts);
+  protected readonly osItems = this.toSortedCountList(this.data.osCounts);
+  protected readonly screenItems = this.toSortedCountList(this.data.screenCounts);
 
-  constructor(
-    @Inject(MAT_DIALOG_DATA)
-    public data: SessionDistributionsDialogData
-  ) {}
+  protected readonly browserTotal = this.totalCount(this.browserItems);
+  protected readonly osTotal = this.totalCount(this.osItems);
+  protected readonly screenTotal = this.totalCount(this.screenItems);
 
   private toSortedCountList(
     map?: Record<string, number>
@@ -219,7 +223,7 @@ export class SessionDistributionsDialogComponent {
     return list.reduce((sum, x) => sum + (Number(x.count) || 0), 0);
   }
 
-  getPercent(count: number, total: number): number {
+  protected getPercent(count: number, total: number): number {
     const t = Number(total) || 0;
     if (t <= 0) {
       return 0;
@@ -227,7 +231,7 @@ export class SessionDistributionsDialogComponent {
     return Math.round((Number(count) / t) * 1000) / 10;
   }
 
-  getTooltip(label: string, count: number, total: number): string {
+  protected getTooltip(label: string, count: number, total: number): string {
     return `${label}: ${count} (${this.getPercent(count, total)}%)`;
   }
 }

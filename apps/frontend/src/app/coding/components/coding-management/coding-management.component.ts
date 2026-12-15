@@ -1,11 +1,8 @@
 import {
-  Component,
-  OnInit,
-  OnDestroy,
-  Input,
-  inject
+  Component, OnInit, OnDestroy, inject, signal, computed, input, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
 import {
   concatMap,
   finalize,
@@ -27,33 +24,37 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { isTerminalJobStatus } from '../../services/coding-job-state';
+import { codingResponseRow } from './coding-response-row';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
 import { AppService } from '../../../core/services/app.service';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { CodingStatistics } from '../../../../../../../api-dto/coding/coding-statistics';
 import {
   ExportDialogComponent,
   ExportFormat
 } from '../export-dialog/export-dialog.component';
 import { Success } from '../../models/success.model';
-import { ResponseEntity } from '../../../shared/models/response-entity.model';
 import {
   TestPersonCodingDialogComponent,
   TestPersonCodingDialogData,
   TestPersonCodingDialogResult
 } from '../test-person-coding-dialog/test-person-coding-dialog.component';
 import {
-  AppliedResultsOverview,
   TestPersonCodingService,
   TestResultsChangedEvent
 } from '../../services/test-person-coding.service';
-import {
-  CodingBackgroundJobsService,
-  CodingStatusGuardClearedEvent
-} from '../../services/coding-background-jobs.service';
+import { CodingBackgroundJobsService } from '../../services/coding-background-jobs.service';
 import { ExportCodingBookComponent } from '../export-coding-book/export-coding-book.component';
 import { VariableAnalysisDialogComponent } from '../variable-analysis-dialog/variable-analysis-dialog.component';
 import { CodingVariablesDialogComponent } from '../../../coding-management/coding-variables-dialog/coding-variables-dialog.component';
-import { ResetVersionDialogComponent } from './reset-version-dialog/reset-version-dialog.component';
+import {
+  ResetVersionDialogComponent,
+  ResetVersionDialogData,
+  ResetVersionDialogResult,
+  createResetVersionDialogData
+} from './reset-version-dialog/reset-version-dialog.component';
 import { DownloadCodingResultsDialogComponent } from './download-coding-results-dialog/download-coding-results-dialog.component';
 import {
   CodingManagementService,
@@ -62,6 +63,10 @@ import {
   CodingResultsExportFormat
 } from '../../services/coding-management.service';
 import { CodingManagementUiService } from './services/coding-management-ui.service';
+import { CodingStatusRefreshCoordinator } from './services/coding-status-refresh-coordinator';
+import { CodingStatusDataFacade } from './services/coding-status-data.facade';
+import { CodingFreshnessPollingFacade } from './services/coding-freshness-polling.facade';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { StatisticsCardComponent } from './components/statistics-card/statistics-card.component';
 import { ResponseFiltersComponent } from './components/response-filters/response-filters.component';
 import { ResponseTableComponent } from './components/response-table/response-table.component';
@@ -73,14 +78,11 @@ import {
 import { ItemListDialogComponent } from '../../../shared/dialogs/item-list-dialog/item-list-dialog.component';
 import { ReviewListDialogComponent } from './components/review-list-dialog/review-list-dialog.component';
 import {
-  CodingFreshnessScopeDto,
   CodingFreshnessState,
-  CodingFreshnessSummaryDto,
   CodingFreshnessSummaryItemDto
 } from '../../../../../../../api-dto/coding/coding-freshness.dto';
-import { AutocodingReadinessDto } from '../../../../../../../api-dto/coding/autocoding-readiness.dto';
 import {
-  CODING_FRESHNESS_TASK_RESULT_HELP,
+  CODING_FRESHNESS_TASK_RESULT_HELP_KEY,
   getCodingFreshnessAffectedResponseCount,
   getCodingFreshnessAffectedTaskResultCount,
   getCodingFreshnessAttentionTitle,
@@ -92,20 +94,15 @@ import {
   getCodingFreshnessStateLabel,
   getCodingFreshnessSummaryText,
   getCodingFreshnessVersionLabel,
-  getSecondAutocodingFreshnessWarnings,
-  hasOnlyManualCodingFreshnessWarnings,
-  isCodingFreshnessOpenWarning,
-  isSecondAutocodingWaitingForManualCoding
+  hasOnlyManualCodingFreshnessWarnings
 } from '../../../shared/utils/coding-freshness-text.util';
-import { getResponseStatusLabel } from '../../../shared/utils/response-status-metadata.util';
-import { extractGeoGebraBase64 } from '../../utils/geogebra-value.util';
 
 @Component({
-  selector: 'app-coding-management',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-coding-management',
   templateUrl: './coding-management.component.html',
   standalone: true,
   imports: [
-    CommonModule,
     MatSnackBarModule,
     MatIcon,
     MatAnchor,
@@ -118,12 +115,20 @@ import { extractGeoGebraBase64 } from '../../utils/geogebra-value.util';
     ResponseTableComponent,
     MatProgressSpinnerModule
   ],
+  providers: [CodingStatusDataFacade, CodingFreshnessPollingFacade],
   styleUrls: ['./coding-management.component.scss']
 })
 export class CodingManagementComponent implements OnInit, OnDestroy {
-  @Input() hideActionButtons = false;
+  private readonly uiTranslate = injectUiTranslator();
+
+  readonly permissions = inject(CodingPermissionsService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly hideActionButtons = input(false);
 
   private appService = inject(AppService);
+  private readonly statusData = inject(CodingStatusDataFacade);
+  private readonly freshnessPolling = inject(CodingFreshnessPollingFacade);
   private workspaceSettingsService = inject(WorkspaceSettingsService);
   private snackBar = inject(MatSnackBar);
   private dialog = inject(MatDialog);
@@ -139,7 +144,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
 
   // State
   data: Success[] = [];
-  displayedColumns: string[] = [
+  protected displayedColumns: string[] = [
     'unitname',
     'variableid',
     'value',
@@ -153,48 +158,48 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     'actions'
   ];
 
-  isLoading = false;
-  isLoadingStatistics = false;
-  isLoadingReview = false;
-  isDownloadInProgress = false;
-  resetProgress: number | null = null;
-  downloadProgress: number | null = null;
-  codingListDownloadProgress: number | null = null;
+  protected readonly filterFailed = signal(false);
+  protected readonly isLoading = signal(false);
+  protected readonly isLoadingStatistics = signal(false);
+  protected readonly isLoadingReview = signal(false);
+  protected readonly isDownloadInProgress = signal(false);
+  protected readonly resetProgress = signal<number | null>(null);
+  protected readonly downloadProgress = signal<number | null>(null);
+  protected readonly codingListDownloadProgress = signal<number | null>(null);
 
   // Statistics state
-  codingStatistics: CodingStatistics = { totalResponses: 0, statusCounts: {} };
-  referenceStatistics: CodingStatistics | null = null;
-  referenceVersion: StatisticsVersion | null = null;
-  statisticsLoaded = false;
-  isGeogebraAvailable = false;
+  readonly codingStatistics = signal<CodingStatistics>({ totalResponses: 0, statusCounts: {} });
+  protected readonly referenceStatistics = signal<CodingStatistics | null>(null);
+  protected readonly referenceVersion = signal<StatisticsVersion | null>(null);
+  readonly statisticsLoaded = signal(false);
+  protected readonly isGeogebraAvailable = signal(false);
 
-  currentStatusFilter: string | null = null;
-  pageSizeOptions = [100, 200, 500, 1000];
-  pageSize = 100;
-  totalRecords = 0;
-  pageIndex = 0;
-  sortBy: CodingResponseSortBy | '' = '';
-  sortDirection: CodingResponseSortDirection | '' = '';
+  protected pageSizeOptions = [100, 200, 500, 1000];
+  readonly pageSize = signal(100);
+  readonly totalRecords = signal(0);
+  readonly pageIndex = signal(0);
+  readonly sortBy = signal<CodingResponseSortBy | ''>('');
+  readonly sortDirection = signal<CodingResponseSortDirection | ''>('');
 
-  selectedStatisticsVersion: 'v1' | 'v2' | 'v3' = 'v1';
-  codingFreshnessSummary: CodingFreshnessSummaryDto | null = null;
-  codingFreshnessScope: CodingFreshnessScopeDto | null = null;
-  isLoadingCodingFreshness = false;
-  autocodingReadiness: AutocodingReadinessDto | null = null;
-  isLoadingAutocodingReadiness = false;
-  autocodingReadinessLoadFailed = false;
-  manualAppliedResultsOverview: AppliedResultsOverview | null = null;
-  isLoadingManualAppliedResultsOverview = false;
-  manualAppliedResultsOverviewLoadFailed = false;
-  evaluationMode = false;
-  enableRegexSearch = false;
-  autoRefreshManualCodingJobs = true;
-  hasLoadedFullCodingStatusOverview = false;
-  isStartingFreshnessCoding = false;
-  activeFreshnessJobId: string | null = null;
-  activeFreshnessJobProgress: number | null = null;
+  readonly selectedStatisticsVersion = signal<'v1' | 'v2' | 'v3'>('v1');
+  readonly codingFreshnessSummary = this.statusData.codingFreshnessSummary;
+  readonly codingFreshnessScope = this.statusData.codingFreshnessScope;
+  readonly isLoadingCodingFreshness = this.statusData.isLoadingCodingFreshness;
+  readonly autocodingReadiness = this.statusData.autocodingReadiness;
+  protected readonly isLoadingAutocodingReadiness = this.statusData.isLoadingAutocodingReadiness;
+  readonly autocodingReadinessLoadFailed = this.statusData.autocodingReadinessLoadFailed;
+  readonly manualAppliedResultsOverview = this.statusData.manualAppliedResultsOverview;
+  protected readonly isLoadingManualAppliedResultsOverview = this.statusData.isLoadingManualAppliedResultsOverview;
+  readonly manualAppliedResultsOverviewLoadFailed = this.statusData.manualAppliedResultsOverviewLoadFailed;
+  readonly evaluationMode = signal(false);
+  protected readonly enableRegexSearch = signal(false);
+  readonly autoRefreshManualCodingJobs = signal(true);
+  readonly hasLoadedFullCodingStatusOverview = this.statusData.hasLoadedFullCodingStatusOverview;
+  protected readonly isStartingFreshnessCoding = signal(false);
+  readonly activeFreshnessJobId = computed(() => this.freshnessPolling.jobId);
+  readonly activeFreshnessJobProgress = this.freshnessPolling.progress;
 
-  filterParams: FilterParams = {
+  readonly filterParams = signal<FilterParams>({
     value: '',
     unitName: '',
     codedStatus: '',
@@ -208,165 +213,24 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     geogebra: false,
     responseSource: 'all',
     personLogin: ''
-  };
+  });
 
   private destroy$ = new Subject<void>();
-  private freshnessJobPollingInterval: number | null = null;
-  private activeFreshnessJobWorkspaceId: number | null = null;
-  private lastResetProgress: number | null | undefined;
   private hasLoadedManualCodingJobRefreshSetting = false;
-  private pendingAutomaticCodingStatusRefreshAfterBackgroundJob = false;
-  private pendingForcedCodingStatusRefreshAfterBackgroundJob = false;
-  private scheduledAutomaticCodingStatusRefresh: number | null = null;
-  private freshnessJobCompletionRefreshHandledIds = new Set<string>();
-  private resetCompletionRefreshHandledAfterGuardClear = false;
-  private hasShownFreshnessJobStatusPollingError = false;
+  private readonly statusRefresh = new CodingStatusRefreshCoordinator(
+    () => this.codingBackgroundJobsService.isStatusCheckGuardActive(this.appService.selectedWorkspaceId),
+    force => this.performCodingStatusOverviewRefresh(force),
+    () => this.refreshCodingStatusOverviewAfterChange()
+  );
+
   private readonly responseTableRequestCancel$ = new Subject<void>();
   private responseTableRequestId = 0;
-  private readonly automaticCodingStatusRefreshDebounceMs = 250;
 
   ngOnInit(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    let pendingStatisticsVersion: StatisticsVersion | null = null;
-
-    if (workspaceId) {
-      pendingStatisticsVersion = this.testPersonCodingService.consumePendingStatisticsVersion(workspaceId);
-      if (pendingStatisticsVersion) {
-        this.selectStatisticsVersion(pendingStatisticsVersion);
-      }
-
-      combineLatest([
-        this.workspaceSettingsService.getEvaluationMode(workspaceId),
-        this.workspaceSettingsService.getAutoFetchCodingStatistics(workspaceId),
-        this.workspaceSettingsService.getAutoRefreshManualCodingJobs(workspaceId)
-      ])
-        .pipe(takeUntil(this.destroy$))
-        .subscribe(([evaluationMode, autoFetch, autoRefresh]) => {
-          const effectiveAutoRefresh = !evaluationMode && autoRefresh;
-          const shouldFetchInitialStatistics =
-            !evaluationMode && (autoFetch || pendingStatisticsVersion);
-
-          this.evaluationMode = evaluationMode;
-          this.hasLoadedManualCodingJobRefreshSetting = true;
-          this.autoRefreshManualCodingJobs = effectiveAutoRefresh;
-
-          if (shouldFetchInitialStatistics) {
-            this.fetchCodingStatistics();
-          }
-          if (effectiveAutoRefresh) {
-            this.loadInitialCodingStatusOverview();
-          } else if (!evaluationMode) {
-            this.loadCachedAutocodingReadiness();
-          }
-        });
-      this.workspaceSettingsService
-        .getEnableRegexSearch(workspaceId)
-        .pipe(takeUntil(this.destroy$))
-        .subscribe(enabled => {
-          this.enableRegexSearch = enabled;
-        });
-
-      this.codingManagementService.hasGeogebraResponses()
-        .pipe(takeUntil(this.destroy$))
-        .subscribe(available => {
-          this.isGeogebraAvailable = available;
-        });
-
-      this.codingBackgroundJobsService.statusGuardCleared$
-        .pipe(takeUntil(this.destroy$))
-        .subscribe(event => {
-          if (event.workspaceId === this.appService.selectedWorkspaceId) {
-            this.refreshPendingCodingStatusOverviewAfterBackgroundJob(event);
-          }
-        });
-    }
-
-    // Subscribe to service state
-    this.codingManagementService.codingStatistics$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(stats => {
-        if (stats) {
-          this.codingStatistics = stats;
-          this.statisticsLoaded = true;
-        }
-      });
-
-    this.codingManagementService.referenceStatistics$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(stats => {
-        this.referenceStatistics = stats;
-      });
-
-    this.codingManagementService.referenceVersion$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(version => {
-        this.referenceVersion = version;
-      });
-
-    this.codingManagementService.isLoadingStatistics$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(isLoading => {
-        this.isLoadingStatistics = isLoading;
-      });
-
-    this.codingManagementService.resetProgress$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(progress => {
-        const previousProgress = this.lastResetProgress;
-        this.lastResetProgress = progress;
-        this.resetProgress = progress;
-        if (previousProgress !== undefined &&
-          previousProgress !== null &&
-          progress === null) {
-          this.invalidateCodingStatusOverviewCache();
-          if (this.resetCompletionRefreshHandledAfterGuardClear) {
-            this.resetCompletionRefreshHandledAfterGuardClear = false;
-            return;
-          }
-          this.refreshCodingStatusOverviewAfterChange();
-        }
-      });
-
-    this.codingManagementService.downloadProgress$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(progress => {
-        this.downloadProgress = progress;
-        this.isDownloadInProgress = progress !== null;
-      });
-
-    this.codingManagementService.codingListDownloadProgress$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(progress => {
-        this.codingListDownloadProgress = progress;
-      });
-
-    this.testPersonCodingService.autoCodingCompleted$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(event => {
-        if (event?.jobId &&
-          this.consumeHandledFreshnessJobCompletionRefresh(event.jobId)) {
-          if (event.jobId === this.activeFreshnessJobId) {
-            this.finishFreshnessCodingJob(event.jobId);
-            this.stopFreshnessJobPolling();
-          }
-          return;
-        }
-
-        if (event?.jobId && event.jobId === this.activeFreshnessJobId) {
-          const pendingRefreshHandled = this.finishFreshnessCodingJob(event.jobId);
-          this.stopFreshnessJobPolling();
-          if (pendingRefreshHandled) {
-            return;
-          }
-        }
-        this.refreshCodingStatusOverviewAfterChange();
-      });
-
-    this.testPersonCodingService.testResultsChanged$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(event => {
-        this.refreshAfterTestResultsChanged(event);
-      });
+    this.observeFreshnessJob();
+    this.initializeWorkspace();
+    this.observeStatisticsAndProgress();
+    this.observeCodingChanges();
 
     // Check for active reset job (persists across navigation)
     this.codingManagementService.checkActiveResetJob();
@@ -380,15 +244,165 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       });
   }
 
-  ngOnDestroy(): void {
-    if (this.activeFreshnessJobId) {
-      this.testPersonCodingService.trackFreshnessCodingGuardUntilComplete(
-        this.activeFreshnessJobWorkspaceId || this.appService.selectedWorkspaceId,
-        this.activeFreshnessJobId
-      );
+  private observeFreshnessJob(): void {
+    this.statusData.deferredRefresh$.pipe(takeUntil(this.destroy$)).subscribe(force => {
+      this.statusRefresh.deferIfGuarded(force);
+    });
+    this.freshnessPolling.errors$.pipe(takeUntil(this.destroy$)).subscribe(error => {
+      this.snackBar.open(error, this.uiTranslate('deferred-view.close'), { duration: 5000 });
+    });
+    this.freshnessPolling.completed$.pipe(takeUntil(this.destroy$)).subscribe(({ jobId, status }) => {
+      const pendingRefreshHandled = this.finishFreshnessCodingJob(jobId);
+      this.stopFreshnessJobPolling();
+      if (status.status === 'completed') {
+        this.statusRefresh.rememberFreshnessCompletion(jobId);
+        this.testPersonCodingService.notifyAutoCodingCompleted(jobId);
+        this.snackBar.open(this.uiTranslate('ui-text.coding-management.affected-results-coded'), this.uiTranslate('deferred-view.close'), { duration: 4000 });
+      } else if (status.status === 'failed') {
+        this.snackBar.open(status.error || this.uiTranslate('ui-text.coding-management.affected-autocoding-failed'), this.uiTranslate('deferred-view.close'), { duration: 6000 });
+      }
+      if (!pendingRefreshHandled) this.statusRefresh.refreshImmediately();
+    });
+  }
+
+  private initializeWorkspace(): void {
+    const workspaceId = this.appService.selectedWorkspaceId;
+    if (!workspaceId) return;
+
+    this.permissions.load(workspaceId);
+    const pendingStatisticsVersion = this.testPersonCodingService.consumePendingStatisticsVersion(workspaceId);
+    if (pendingStatisticsVersion) {
+      this.selectStatisticsVersion(pendingStatisticsVersion);
     }
-    this.stopFreshnessJobPolling();
-    this.clearScheduledAutomaticCodingStatusRefresh();
+
+    combineLatest([
+      this.workspaceSettingsService.getEvaluationMode(workspaceId),
+      this.workspaceSettingsService.getAutoFetchCodingStatistics(workspaceId),
+      this.workspaceSettingsService.getAutoRefreshManualCodingJobs(workspaceId)
+    ])
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(([evaluationMode, autoFetch, autoRefresh]) => {
+        const effectiveAutoRefresh = !evaluationMode && autoRefresh;
+        const shouldFetchInitialStatistics =
+          !evaluationMode && (autoFetch || pendingStatisticsVersion);
+
+        this.evaluationMode.set(evaluationMode);
+        this.hasLoadedManualCodingJobRefreshSetting = true;
+        this.autoRefreshManualCodingJobs.set(effectiveAutoRefresh);
+
+        if (shouldFetchInitialStatistics) {
+          this.fetchCodingStatistics();
+        }
+        if (effectiveAutoRefresh) {
+          this.loadInitialCodingStatusOverview();
+        } else if (!evaluationMode) {
+          this.loadCachedAutocodingReadiness();
+        }
+      });
+    this.workspaceSettingsService
+      .getEnableRegexSearch(workspaceId)
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(enabled => {
+        this.enableRegexSearch.set(enabled);
+      });
+
+    this.codingManagementService.hasGeogebraResponses()
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(available => {
+        this.isGeogebraAvailable.set(available);
+      });
+
+    this.codingBackgroundJobsService.statusGuardCleared$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(event => {
+        if (event.workspaceId === this.appService.selectedWorkspaceId) {
+          this.statusRefresh.guardCleared(event);
+        }
+      });
+  }
+
+  private observeStatisticsAndProgress(): void {
+    this.codingManagementService.codingStatistics$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(stats => {
+        if (stats) {
+          this.codingStatistics.set(stats);
+          this.statisticsLoaded.set(true);
+        }
+      });
+
+    this.codingManagementService.referenceStatistics$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(stats => {
+        this.referenceStatistics.set(stats);
+      });
+
+    this.codingManagementService.referenceVersion$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(version => {
+        this.referenceVersion.set(version);
+      });
+
+    this.codingManagementService.isLoadingStatistics$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(isLoading => {
+        this.isLoadingStatistics.set(isLoading);
+      });
+
+    this.codingManagementService.resetProgress$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(progress => {
+        const previousProgress = this.resetProgress();
+        this.resetProgress.set(progress);
+        if (previousProgress !== null && progress === null) {
+          this.invalidateCodingStatusOverviewCache();
+          if (this.statusRefresh.consumeHandledReset()) {
+            return;
+          }
+          this.refreshCodingStatusOverviewAfterChange();
+        }
+      });
+
+    this.codingManagementService.downloadProgress$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(progress => {
+        this.downloadProgress.set(progress);
+        this.isDownloadInProgress.set(progress !== null);
+      });
+
+    this.codingManagementService.codingListDownloadProgress$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(progress => {
+        this.codingListDownloadProgress.set(progress);
+      });
+  }
+
+  private observeCodingChanges(): void {
+    this.testPersonCodingService.autoCodingCompleted$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(event => {
+        const jobId = event?.jobId;
+        const alreadyRefreshed = jobId && this.statusRefresh.consumeFreshnessCompletion(jobId);
+        if (jobId && jobId === this.activeFreshnessJobId()) {
+          const pendingRefreshHandled = this.finishFreshnessCodingJob(jobId);
+          this.stopFreshnessJobPolling();
+          if (pendingRefreshHandled) return;
+        }
+        if (alreadyRefreshed) return;
+        this.refreshCodingStatusOverviewAfterChange();
+      });
+
+    this.testPersonCodingService.testResultsChanged$
+      .pipe(takeUntil(this.destroy$))
+      .subscribe(event => {
+        this.refreshAfterTestResultsChanged(event);
+      });
+  }
+
+  ngOnDestroy(): void {
+    this.freshnessPolling.dispose();
+    this.statusData.dispose();
+    this.statusRefresh.cancelScheduledRefresh();
     this.codingManagementService.cancelViewBoundStatisticsFetches(this.appService.selectedWorkspaceId);
     this.responseTableRequestCancel$.next();
     this.responseTableRequestCancel$.complete();
@@ -400,22 +414,17 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   onVersionChange(version: 'v1' | 'v2' | 'v3'): void {
     this.selectStatisticsVersion(version);
 
-    if (this.statisticsLoaded) {
+    if (this.statisticsLoaded()) {
       this.fetchCodingStatistics();
     }
   }
 
   private selectStatisticsVersion(version: 'v1' | 'v2' | 'v3'): void {
-    this.selectedStatisticsVersion = version;
-    this.filterParams = {
-      ...this.filterParams,
-      version
-    };
-    this.data = [];
-    this.currentStatusFilter = null;
-    this.totalRecords = 0;
-    this.referenceStatistics = null;
-    this.referenceVersion = null;
+    this.selectedStatisticsVersion.set(version);
+    this.filterParams.update(filters => ({ ...filters, version }));
+    this.resetResponseTable();
+    this.referenceStatistics.set(null);
+    this.referenceVersion.set(null);
   }
 
   private refreshAfterTestResultsChanged(event: TestResultsChangedEvent = {}): void {
@@ -434,147 +443,31 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   fetchCodingStatistics(): void {
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(false)) {
+    if (this.statusRefresh.deferIfGuarded(false)) {
       return;
     }
 
-    this.codingManagementService.fetchCodingStatistics(this.selectedStatisticsVersion);
+    this.codingManagementService.fetchCodingStatistics(this.selectedStatisticsVersion());
   }
 
   loadCodingFreshness(loadScopeOnWarnings = true): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(false)) {
-      return;
-    }
-
-    this.isLoadingCodingFreshness = true;
-    this.testPersonCodingService.getCodingFreshness(workspaceId)
-      .pipe(
-        finalize(() => {
-          this.isLoadingCodingFreshness = false;
-        }),
-        takeUntil(this.destroy$)
-      )
-      .subscribe(summary => {
-        this.codingFreshnessSummary = summary;
-        if (loadScopeOnWarnings && this.hasCodingFreshnessWarnings) {
-          this.loadCodingFreshnessScope();
-        } else {
-          this.codingFreshnessScope = null;
-        }
-        if (!loadScopeOnWarnings && this.hasSecondAutocodingFreshnessWarnings) {
-          this.loadManualAppliedResultsOverview();
-        }
-      });
+    this.statusData.loadCodingFreshness(loadScopeOnWarnings);
   }
 
   loadCodingFreshnessScope(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    this.testPersonCodingService.getCodingFreshnessScope(workspaceId)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(scope => {
-        this.codingFreshnessScope = scope;
-      });
+    this.statusData.loadCodingFreshnessScope();
   }
 
   loadManualAppliedResultsOverview(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.manualAppliedResultsOverview = null;
-      this.manualAppliedResultsOverviewLoadFailed = false;
-      return;
-    }
-
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(false)) {
-      return;
-    }
-
-    this.isLoadingManualAppliedResultsOverview = true;
-    this.manualAppliedResultsOverviewLoadFailed = false;
-    this.testPersonCodingService.getAppliedResultsOverview(workspaceId)
-      .pipe(
-        finalize(() => {
-          this.isLoadingManualAppliedResultsOverview = false;
-        }),
-        takeUntil(this.destroy$)
-      )
-      .subscribe(overview => {
-        this.manualAppliedResultsOverview = overview;
-        this.manualAppliedResultsOverviewLoadFailed = overview === null;
-      });
+    this.statusData.loadManualAppliedResultsOverview();
   }
 
   loadAutocodingReadiness(forceRefresh = false): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(forceRefresh)) {
-      return;
-    }
-
-    this.isLoadingAutocodingReadiness = true;
-    this.autocodingReadinessLoadFailed = false;
-    this.testPersonCodingService.getAutocodingReadiness(workspaceId, 1, forceRefresh)
-      .pipe(
-        finalize(() => {
-          this.isLoadingAutocodingReadiness = false;
-        }),
-        takeUntil(this.destroy$)
-      )
-      .subscribe({
-        next: readiness => {
-          this.autocodingReadiness = readiness;
-          this.hasLoadedFullCodingStatusOverview = true;
-        },
-        error: () => {
-          this.autocodingReadiness = null;
-          this.autocodingReadinessLoadFailed = true;
-        }
-      });
+    this.statusData.loadAutocodingReadiness(forceRefresh);
   }
 
   private loadCachedAutocodingReadiness(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
-      return;
-    }
-
-    const cachedOverview =
-      this.testPersonCodingService.getCachedCodingStatusOverview(workspaceId, 1);
-    if (cachedOverview) {
-      this.codingFreshnessSummary = cachedOverview.codingFreshness;
-      this.autocodingReadiness = cachedOverview.autocodingReadiness;
-      this.manualAppliedResultsOverview = cachedOverview.appliedResultsOverview;
-      this.autocodingReadinessLoadFailed = false;
-      this.manualAppliedResultsOverviewLoadFailed = false;
-      this.hasLoadedFullCodingStatusOverview = true;
-      return;
-    }
-
-    this.testPersonCodingService.getCachedAutocodingReadiness(workspaceId, 1)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(readiness => {
-        if (!readiness) {
-          return;
-        }
-
-        this.autocodingReadiness = readiness;
-        this.autocodingReadinessLoadFailed = false;
-      });
+    this.statusData.loadCachedAutocodingReadiness();
   }
 
   refreshAutocodingReadiness(): void {
@@ -582,11 +475,11 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   refreshCodingStatusOverview(): void {
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(true)) {
+    if (this.statusRefresh.deferIfGuarded(true)) {
       return;
     }
 
-    this.performCodingStatusOverviewRefresh(true);
+    this.statusRefresh.refreshImmediately();
   }
 
   private performCodingStatusOverviewRefresh(includeAutocodingReadiness = false): void {
@@ -597,34 +490,30 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private refreshCodingStatusOverviewAfterChange(): void {
-    this.hasLoadedFullCodingStatusOverview = false;
+    this.hasLoadedFullCodingStatusOverview.set(false);
     if (!this.hasLoadedManualCodingJobRefreshSetting ||
-      !this.autoRefreshManualCodingJobs) {
+      !this.autoRefreshManualCodingJobs()) {
       return;
     }
 
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(false)) {
-      return;
-    }
-
-    this.scheduleAutomaticCodingStatusOverviewRefresh();
+    this.statusRefresh.requestAutomatic();
   }
 
   private invalidateCodingStatusOverviewCache(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (workspaceId) {
-      this.hasLoadedFullCodingStatusOverview = false;
+      this.hasLoadedFullCodingStatusOverview.set(false);
       this.testPersonCodingService.invalidateCodingStatusCache(workspaceId);
     }
   }
 
   loadCodingStatusOverview(includeAutocodingReadiness = false): void {
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(includeAutocodingReadiness)) {
+    if (this.statusRefresh.deferIfGuarded(includeAutocodingReadiness)) {
       return;
     }
 
     if (includeAutocodingReadiness) {
-      this.hasLoadedFullCodingStatusOverview = false;
+      this.hasLoadedFullCodingStatusOverview.set(false);
     }
     this.loadCodingFreshness();
     this.loadManualAppliedResultsOverview();
@@ -634,110 +523,32 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private loadInitialCodingStatusOverview(): void {
-    if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(false)) {
+    if (this.statusRefresh.deferIfGuarded(false)) {
       return;
     }
 
-    this.hasLoadedFullCodingStatusOverview = false;
+    this.hasLoadedFullCodingStatusOverview.set(false);
     this.loadCodingFreshness(false);
     this.loadCachedAutocodingReadiness();
   }
 
-  private scheduleAutomaticCodingStatusOverviewRefresh(): void {
-    if (this.scheduledAutomaticCodingStatusRefresh !== null) {
-      return;
-    }
-
-    this.scheduledAutomaticCodingStatusRefresh = window.setTimeout(() => {
-      this.scheduledAutomaticCodingStatusRefresh = null;
-      if (this.deferCodingStatusRefreshIfBackgroundJobIsRunning(false)) {
-        return;
-      }
-      this.performCodingStatusOverviewRefresh();
-    }, this.automaticCodingStatusRefreshDebounceMs);
-  }
-
-  private clearScheduledAutomaticCodingStatusRefresh(): void {
-    if (this.scheduledAutomaticCodingStatusRefresh !== null) {
-      clearTimeout(this.scheduledAutomaticCodingStatusRefresh);
-      this.scheduledAutomaticCodingStatusRefresh = null;
-    }
-  }
-
-  private deferCodingStatusRefreshIfBackgroundJobIsRunning(forceRefresh: boolean): boolean {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
-      return false;
-    }
-
-    if (forceRefresh) {
-      this.pendingForcedCodingStatusRefreshAfterBackgroundJob = true;
-    } else {
-      this.pendingAutomaticCodingStatusRefreshAfterBackgroundJob = true;
-    }
-    return true;
-  }
-
-  private hasPendingCodingStatusOverviewRefreshAfterBackgroundJob(): boolean {
-    return this.pendingForcedCodingStatusRefreshAfterBackgroundJob ||
-      this.pendingAutomaticCodingStatusRefreshAfterBackgroundJob;
-  }
-
-  private refreshPendingCodingStatusOverviewAfterBackgroundJob(
-    event?: CodingStatusGuardClearedEvent
-  ): void {
-    const forceRefresh = this.pendingForcedCodingStatusRefreshAfterBackgroundJob;
-    const shouldRefresh = this.hasPendingCodingStatusOverviewRefreshAfterBackgroundJob();
-
-    this.pendingForcedCodingStatusRefreshAfterBackgroundJob = false;
-    this.pendingAutomaticCodingStatusRefreshAfterBackgroundJob = false;
-
-    if (!shouldRefresh) {
-      return;
-    }
-
-    if (forceRefresh) {
-      this.performCodingStatusOverviewRefresh(true);
-      this.rememberGuardClearedCompletionRefresh(event);
-      return;
-    }
-
-    this.refreshCodingStatusOverviewAfterChange();
-    this.rememberGuardClearedCompletionRefresh(event);
-  }
-
-  private rememberGuardClearedCompletionRefresh(
-    event?: CodingStatusGuardClearedEvent
-  ): void {
-    if (event?.kind === 'freshness-coding' && event.jobId) {
-      this.freshnessJobCompletionRefreshHandledIds.add(event.jobId);
-    }
-
-    if (event?.kind === 'autocoder-reset') {
-      this.resetCompletionRefreshHandledAfterGuardClear = true;
-    }
-  }
-
-  private consumeHandledFreshnessJobCompletionRefresh(jobId: string): boolean {
-    return this.freshnessJobCompletionRefreshHandledIds.delete(jobId);
-  }
-
   shouldShowManualCodingStatusRefresh(): boolean {
-    if (this.isStartingFreshnessCoding || this.activeFreshnessJobId) {
+    if (this.isStartingFreshnessCoding() || this.activeFreshnessJobId()) {
       return false;
     }
 
-    return !this.autoRefreshManualCodingJobs ||
-      !this.hasLoadedFullCodingStatusOverview;
+    return !this.autoRefreshManualCodingJobs() ||
+      !this.hasLoadedFullCodingStatusOverview();
   }
 
   startFreshnessCoding(version: 'v1' | 'v3'): void {
+    if (this.hideActionButtons() || !this.permissions.canApply) return;
     const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId || this.isStartingFreshnessCoding) {
+    if (!workspaceId || this.isStartingFreshnessCoding()) {
       return;
     }
 
-    if (version === 'v3' && this.isSecondAutocodingWaitingForManualCoding) {
+    if (version === 'v3' && this.isSecondAutocodingWaitingForManualCoding()) {
       this.snackBar.open(
         this.translateService.instant('coding-management.readiness.second-autocoding-waits-snackbar'),
         this.translateService.instant('coding-management.actions.close'),
@@ -746,22 +557,23 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.isStartingFreshnessCoding = true;
+    this.isStartingFreshnessCoding.set(true);
     this.testPersonCodingService.startFreshnessCoding(workspaceId, {
       version,
       states: ['PENDING', 'STALE']
     })
       .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
         finalize(() => {
-          this.isStartingFreshnessCoding = false;
+          this.isStartingFreshnessCoding.set(false);
         }),
         takeUntil(this.destroy$)
       )
       .subscribe(result => {
         if (!result.jobId) {
           this.snackBar.open(
-            result.message || 'Keine betroffenen Ergebnisse für Auto-Coding gefunden.',
-            'Schließen',
+            result.message || this.uiTranslate('ui-text.coding-management.no-affected-results'),
+            this.uiTranslate('deferred-view.close'),
             { duration: 5000 }
           );
           this.invalidateCodingStatusOverviewCache();
@@ -775,9 +587,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
           true,
           result.jobId
         );
-        this.activeFreshnessJobId = result.jobId;
-        this.activeFreshnessJobWorkspaceId = workspaceId;
-        this.activeFreshnessJobProgress = 0;
+        this.freshnessPolling.track(result.jobId, workspaceId);
         const dialogRef = this.openTestPersonCodingDialog({
           initialJobId: result.jobId,
           initialAutoCoderRun: version === 'v3' ? 2 : 1
@@ -785,20 +595,20 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         dialogRef.afterClosed()
           .pipe(takeUntil(this.destroy$))
           .subscribe(dialogResult => {
-            if (this.activeFreshnessJobId !== result.jobId) {
+            if (this.activeFreshnessJobId() !== result.jobId) {
               return;
             }
 
             const dialogStatus = dialogResult?.jobId === result.jobId ?
               dialogResult.jobStatus :
               null;
-            if (this.isTerminalJobStatus(dialogStatus)) {
+            if (isTerminalJobStatus(dialogStatus)) {
               const alreadyRefreshed =
-                this.consumeHandledFreshnessJobCompletionRefresh(result.jobId);
+                this.statusRefresh.consumeFreshnessCompletion(result.jobId);
               const pendingRefreshHandled = this.finishFreshnessCodingJob(result.jobId);
               this.stopFreshnessJobPolling();
               if (!alreadyRefreshed && !pendingRefreshHandled) {
-                this.performCodingStatusOverviewRefresh(true);
+                this.statusRefresh.refreshImmediately();
               }
               return;
             }
@@ -806,107 +616,93 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
             this.startFreshnessJobPolling(result.jobId, workspaceId);
           });
         this.snackBar.open(
-          `Auto-Coding für ${result.unitCount} betroffene Einträge gestartet.`,
-          'Schließen',
+          this.uiTranslate('ui-text.coding-management.affected-autocoding-started', { unitCount: result.unitCount }),
+          this.uiTranslate('deferred-view.close'),
           { duration: 5000 }
         );
       });
   }
 
-  onDownloadResults(): void {
+  protected onDownloadResults(): void {
     this.openDownloadCodingResultsDialog();
   }
 
-  onCancelDownloadResults(): void {
+  protected onCancelDownloadResults(): void {
     this.codingManagementService.cancelCodingResultsDownload();
   }
 
-  cancelCodingListDownload(): void {
+  protected cancelCodingListDownload(): void {
     this.codingManagementService.cancelCodingListDownload();
   }
 
-  onResetVersion(): void {
+  protected onResetVersion(): void {
     this.openResetVersionDialog();
   }
 
   onStatusClick(status: string): void {
-    this.filterParams = {
-      ...this.filterParams,
-      version: this.selectedStatisticsVersion,
+    this.filterParams.set({
+      ...this.filterParams(),
+      version: this.selectedStatisticsVersion(),
       codedStatus: status,
       responseSource: 'all'
-    };
-    this.currentStatusFilter = null;
-    this.pageIndex = 0;
+    });
+    this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
 
   onDerivedClick(): void {
-    this.filterParams = {
-      ...this.createDefaultFilterParams(this.selectedStatisticsVersion),
+    this.filterParams.set({
+      ...this.createDefaultFilterParams(this.selectedStatisticsVersion()),
       responseSource: 'derived'
-    };
-    this.currentStatusFilter = null;
-    this.pageIndex = 0;
+    });
+    this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
 
   // Filter Event Handlers
   onFilterChange(filterParams: FilterParams): void {
-    this.filterParams = this.normalizeFilterParams({
+    this.filterParams.set(this.normalizeFilterParams({
       ...filterParams,
-      version: this.selectedStatisticsVersion
-    });
+      version: this.selectedStatisticsVersion()
+    }));
 
-    if (!this.hasActiveFilters(this.filterParams)) {
-      this.data = [];
-      this.totalRecords = 0;
-      this.currentStatusFilter = null;
-      this.pageIndex = 0;
-      return;
-    }
-
-    this.currentStatusFilter = null;
-    this.pageIndex = 0;
+    this.pageIndex.set(0);
     this.fetchResponsesWithFilters();
   }
 
   onClearFilters(): void {
-    this.filterParams = this.createDefaultFilterParams(this.selectedStatisticsVersion);
+    this.filterParams.set(this.createDefaultFilterParams(this.selectedStatisticsVersion()));
+    this.resetResponseTable();
+  }
+
+  private resetResponseTable(): void {
+    this.startResponseTableRequest();
+    this.isLoading.set(false);
     this.data = [];
-    this.totalRecords = 0;
-    this.currentStatusFilter = null;
-    this.pageIndex = 0;
+    this.totalRecords.set(0);
+    this.pageIndex.set(0);
   }
 
   // Table Event Handlers
   onPageChange(event: PageEvent): void {
-    this.pageSize = event.pageSize;
-    this.pageIndex = event.pageIndex;
+    this.pageSize.set(event.pageSize);
+    this.pageIndex.set(event.pageIndex);
 
-    if (this.currentStatusFilter) {
-      this.fetchResponsesByStatus(
-        this.currentStatusFilter,
-        this.pageIndex + 1,
-        this.pageSize
-      );
-    } else if (this.hasActiveFilters()) {
+    if (this.hasActiveFilters()) {
       this.fetchResponsesWithFilters();
     }
   }
 
   onSortChange(sort: Sort): void {
-    this.sortBy = this.isSupportedResponseSort(sort.active) && sort.direction ?
+    this.sortBy.set(this.isSupportedResponseSort(sort.active) && sort.direction ?
       sort.active :
-      '';
-    this.sortDirection = sort.direction === 'asc' || sort.direction === 'desc' ?
+      '');
+    this.sortDirection.set(sort.direction === 'asc' || sort.direction === 'desc' ?
       sort.direction :
-      '';
-    this.pageIndex = 0;
+      '');
+    this.pageIndex.set(0);
 
-    if (this.currentStatusFilter) {
-      this.fetchResponsesByStatus(this.currentStatusFilter, 1, this.pageSize);
-    } else if (this.hasActiveFilters()) {
+    if (this.hasActiveFilters()) {
       this.fetchResponsesWithFilters();
     }
   }
@@ -921,18 +717,18 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       });
   }
 
-  onShowCodingScheme(unitId: number): void {
+  onShowCodingScheme(unitId: string): void {
     this.uiService.getCodingSchemeFromUnit(unitId)
       .pipe(takeUntil(this.destroy$))
       .subscribe(codingSchemeRef => {
         if (codingSchemeRef) {
-          this.uiService.showCodingSchemeDialog(codingSchemeRef);
+          this.uiService.showCodingSchemeDialog(codingSchemeRef, this.destroyRef);
         }
       });
   }
 
-  onShowUnitXml(unitId: number): void {
-    this.uiService.showUnitXmlDialog(unitId);
+  onShowUnitXml(unitId: string): void {
+    this.uiService.showUnitXmlDialog(unitId, this.destroyRef);
   }
 
   onReviewClick(): void {
@@ -945,13 +741,13 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.hasActiveFilters() && this.totalRecords > this.data.length) {
-      if (this.totalRecords > this.maxReviewResponses) {
+    if (this.hasActiveFilters() && this.totalRecords() > this.data.length) {
+      if (this.totalRecords() > this.maxReviewResponses) {
         this.snackBar.open(
           this.translateService.instant(
             'coding-management.messages.review-too-many-results',
             {
-              count: this.totalRecords,
+              count: this.totalRecords(),
               max: this.maxReviewResponses
             }
           ),
@@ -968,7 +764,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private loadAllReviewResponses(): void {
-    const totalReviewRecords = this.totalRecords;
+    const totalReviewRecords = this.totalRecords();
     if (totalReviewRecords <= 0) {
       this.snackBar.open(
         this.translateService.instant('coding-management.messages.no-data-to-review'),
@@ -978,31 +774,24 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       return;
     }
 
-    this.isLoadingReview = true;
+    this.isLoadingReview.set(true);
     const reviewFilterParams = {
-      ...this.filterParams,
-      regexSearch: this.enableRegexSearch
+      ...this.filterParams(),
+      regexSearch: this.enableRegexSearch()
     };
     const reviewBatchSize = Math.min(this.reviewBatchSize, totalReviewRecords);
     const reviewPageCount = Math.ceil(totalReviewRecords / reviewBatchSize);
 
+    // A sort change in the table must not move responses between review pages.
+    const sortBy = this.sortBy() || undefined;
+    const sortDirection = this.sortDirection() || undefined;
     range(0, reviewPageCount).pipe(
       concatMap(batchIndex => this.codingManagementService.searchResponses(
-        reviewFilterParams,
-        batchIndex + 1,
-        reviewBatchSize,
-        this.sortBy || undefined,
-        this.sortDirection || undefined
+        reviewFilterParams, batchIndex + 1, reviewBatchSize, sortBy, sortDirection
       )),
-      reduce(
-        (
-          responses: Success[],
-          response: { data: SearchResponseItem[]; total: number }
-        ) => responses.concat(this.mapSearchResponseItemsToSuccess(response.data)),
-        [] as Success[]
-      ),
+      reduce((responses: Success[], response) => responses.concat(response.data.map(codingResponseRow)), [] as Success[]),
       finalize(() => {
-        this.isLoadingReview = false;
+        this.isLoadingReview.set(false);
       }),
       takeUntil(this.destroy$)
     ).subscribe({
@@ -1040,99 +829,61 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     });
   }
 
-  get codingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return this.allCodingFreshnessWarnings
-      .filter(item => !(item.version === 'v3' && this.isSecondAutocodingWaitingForManualCoding));
-  }
+  readonly codingFreshnessWarnings = this.statusData.warnings;
+  readonly hasCodingFreshnessWarnings = this.statusData.hasWarnings;
+  readonly codingFreshnessChipWarnings = this.statusData.chipWarnings;
 
-  get hasCodingFreshnessWarnings(): boolean {
-    return this.codingFreshnessWarnings.length > 0 ||
-      this.shouldShowSecondAutocodingWaitingState;
-  }
+  protected readonly hasImportedResultsWithoutCoding = computed<boolean>(() => this.statisticsLoaded() &&
+      !this.hasCodingFreshnessWarnings() &&
+      (this.codingFreshnessSummary()?.currentRevision || 0) > 0 &&
+      (this.codingFreshnessSummary()?.items || []).length === 0 &&
+      (this.codingStatistics().totalResponses || 0) === 0);
 
-  get codingFreshnessChipWarnings(): CodingFreshnessSummaryItemDto[] {
-    if (this.codingFreshnessWarnings.length > 0) {
-      return this.codingFreshnessWarnings;
-    }
+  protected readonly isAutocodingReadinessBlocked = computed<boolean>(() => this.autocodingReadiness()?.readiness === 'BLOCKED');
 
-    if (this.shouldShowSecondAutocodingWaitingState) {
-      return this.secondAutocodingFreshnessWarnings;
-    }
-
-    return [];
-  }
-
-  get hasImportedResultsWithoutCoding(): boolean {
-    return this.statisticsLoaded &&
-      !this.hasCodingFreshnessWarnings &&
-      (this.codingFreshnessSummary?.currentRevision || 0) > 0 &&
-      (this.codingFreshnessSummary?.items || []).length === 0 &&
-      (this.codingStatistics.totalResponses || 0) === 0;
-  }
-
-  get isAutocodingReadinessBlocked(): boolean {
-    return this.autocodingReadiness?.readiness === 'BLOCKED';
-  }
-
-  get hasAutocodingReadinessLoadFailed(): boolean {
-    return this.autocodingReadinessLoadFailed;
-  }
+  readonly hasAutocodingReadinessLoadFailed = computed<boolean>(() => this.autocodingReadinessLoadFailed());
 
   get hasCodingFreshnessAttention(): boolean {
     return this.isCodingStatusOverviewPendingManualRefresh ||
-      this.hasAutocodingReadinessLoadFailed ||
-      this.isAutocodingReadinessBlocked ||
-      this.hasCodingFreshnessWarnings ||
-      this.hasImportedResultsWithoutCoding;
+      this.hasAutocodingReadinessLoadFailed() ||
+      this.isAutocodingReadinessBlocked() ||
+      this.hasCodingFreshnessWarnings() ||
+      this.hasImportedResultsWithoutCoding();
   }
 
-  get isFullCodingStatusCheckLoading(): boolean {
-    return this.isLoadingAutocodingReadiness;
-  }
+  readonly isFullCodingStatusCheckLoading = computed<boolean>(() => this.isLoadingAutocodingReadiness());
 
   get isCodingStatusOverviewPendingManualRefresh(): boolean {
-    return !this.hasLoadedFullCodingStatusOverview &&
+    return !this.hasLoadedFullCodingStatusOverview() &&
       this.shouldShowManualCodingStatusRefresh() &&
-      !this.hasAutocodingReadinessLoadFailed &&
-      !this.isAutocodingReadinessBlocked &&
-      !this.hasCodingFreshnessWarnings &&
-      !this.hasImportedResultsWithoutCoding;
+      !this.hasAutocodingReadinessLoadFailed() &&
+      !this.isAutocodingReadinessBlocked() &&
+      !this.hasCodingFreshnessWarnings() &&
+      !this.hasImportedResultsWithoutCoding();
   }
 
-  get autoCodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return getCodingFreshnessAutoCodingWarnings(this.codingFreshnessWarnings);
-  }
+  readonly autoCodingFreshnessWarnings = computed<CodingFreshnessSummaryItemDto[]>(() => getCodingFreshnessAutoCodingWarnings(this.codingFreshnessWarnings()));
 
-  get manualCodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return getCodingFreshnessManualReviewWarnings(this.codingFreshnessWarnings);
-  }
+  readonly manualCodingFreshnessWarnings = computed<CodingFreshnessSummaryItemDto[]>(() => getCodingFreshnessManualReviewWarnings(this.codingFreshnessWarnings()));
 
-  get hasManualCodingFreshnessAction(): boolean {
-    return this.manualCodingFreshnessWarnings.length > 0 ||
-      this.shouldShowSecondAutocodingWaitingState;
-  }
+  readonly hasManualCodingFreshnessAction = computed<boolean>(() => this.manualCodingFreshnessWarnings().length > 0 ||
+      this.shouldShowSecondAutocodingWaitingState());
 
-  get hasOnlyManualCodingFreshnessWarnings(): boolean {
-    return hasOnlyManualCodingFreshnessWarnings(this.codingFreshnessWarnings);
-  }
+  readonly hasOnlyManualCodingFreshnessWarnings = computed<boolean>(() => hasOnlyManualCodingFreshnessWarnings(this.codingFreshnessWarnings()));
 
-  get codingFreshnessAffectedUnits(): number {
-    return getCodingFreshnessAffectedTaskResultCount(this.codingFreshnessWarnings);
-  }
+  readonly codingFreshnessAffectedUnits = computed<number>(() => getCodingFreshnessAffectedTaskResultCount(this.codingFreshnessWarnings()));
 
-  get codingFreshnessAffectedResponses(): number {
-    return getCodingFreshnessAffectedResponseCount(this.codingFreshnessWarnings);
-  }
+  readonly codingFreshnessAffectedResponses = computed<number>(() => getCodingFreshnessAffectedResponseCount(this.codingFreshnessWarnings()));
 
   get codingFreshnessSummaryText(): string {
-    if (this.shouldShowSecondAutocodingWaitingState) {
-      if (this.manualAppliedResultsOverviewLoadFailed) {
+    if (this.shouldShowSecondAutocodingWaitingState()) {
+      if (this.manualAppliedResultsOverviewLoadFailed()) {
         return this.translateService.instant(
           'coding-management.readiness.manual-results-overview-load-failed'
         );
       }
 
-      const remaining = this.manualAppliedResultsOverview?.remainingResponses || 0;
+      const remaining = this.manualAppliedResultsOverview()?.remainingResponses || 0;
       const remainingText = remaining > 0 ?
         this.translateService.instant(
           'coding-management.readiness.second-autocoding-waits-remaining',
@@ -1146,18 +897,18 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       );
     }
 
-    return getCodingFreshnessSummaryText(this.codingFreshnessWarnings);
+    return getCodingFreshnessSummaryText(this.uiTranslate, this.codingFreshnessWarnings());
   }
 
-  get codingFreshnessExplanationText(): string {
-    if (this.shouldShowSecondAutocodingWaitingState) {
+  protected get codingFreshnessExplanationText(): string {
+    if (this.shouldShowSecondAutocodingWaitingState()) {
       return this.translateService.instant(
         'coding-management.readiness.second-autocoding-waits-help',
-        { taskResultHelp: CODING_FRESHNESS_TASK_RESULT_HELP }
+        { taskResultHelp: this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY) }
       );
     }
 
-    return CODING_FRESHNESS_TASK_RESULT_HELP;
+    return this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY);
   }
 
   get codingFreshnessPanelTitle(): string {
@@ -1165,79 +916,83 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       return this.translateService.instant('coding-management.readiness.title-not-checked');
     }
 
-    if (this.hasAutocodingReadinessLoadFailed) {
+    if (this.hasAutocodingReadinessLoadFailed()) {
       return this.translateService.instant('coding-management.readiness.title-load-failed');
     }
 
-    if (this.isAutocodingReadinessBlocked) {
+    if (this.isAutocodingReadinessBlocked()) {
       return this.translateService.instant('coding-management.readiness.title-blocked');
     }
 
-    if (this.hasImportedResultsWithoutCoding) {
+    if (this.hasImportedResultsWithoutCoding()) {
       return this.translateService.instant('coding-management.readiness.title-not-started');
     }
 
-    if (this.shouldShowSecondAutocodingWaitingState) {
+    if (this.shouldShowSecondAutocodingWaitingState()) {
       return this.translateService.instant('coding-management.readiness.title-manual-coding-open');
     }
 
-    return getCodingFreshnessAttentionTitle(this.codingFreshnessWarnings);
+    return getCodingFreshnessAttentionTitle(this.uiTranslate, this.codingFreshnessWarnings());
   }
 
   get autocodingReadinessSummaryText(): string {
-    if (!this.autocodingReadiness) {
+    const autocodingReadinessValue = this.autocodingReadiness();
+
+    if (!autocodingReadinessValue) {
       return '';
     }
 
     return this.translateService.instant(
       'coding-management.readiness.summary',
       {
-        rawResponsesTotal: this.autocodingReadiness.rawResponsesTotal,
-        rawResponsesWithRelevantStatus: this.autocodingReadiness.rawResponsesWithRelevantStatus,
-        codeableResponses: this.autocodingReadiness.codeableResponses
+        rawResponsesTotal: autocodingReadinessValue.rawResponsesTotal,
+        rawResponsesWithRelevantStatus: autocodingReadinessValue.rawResponsesWithRelevantStatus,
+        codeableResponses: autocodingReadinessValue.codeableResponses
       }
     );
   }
 
   get autocodingReadinessDetailsText(): string {
-    if (!this.autocodingReadiness) {
+    const autocodingReadinessValue = this.autocodingReadiness();
+
+    if (!autocodingReadinessValue) {
       return '';
     }
 
     return [
       this.translateService.instant(
         'coding-management.readiness.details-result-units',
-        { count: this.autocodingReadiness.resultUnitKeysTotal }
+        { count: autocodingReadinessValue.resultUnitKeysTotal }
       ),
       this.translateService.instant(
         'coding-management.readiness.details-unit-files',
-        { count: this.autocodingReadiness.matchedUnitFiles }
+        { count: autocodingReadinessValue.matchedUnitFiles }
       ),
       this.translateService.instant(
         'coding-management.readiness.details-coding-schemes',
-        { count: this.autocodingReadiness.matchedCodingSchemes }
+        { count: autocodingReadinessValue.matchedCodingSchemes }
       ),
       this.translateService.instant(
         'coding-management.readiness.details-valid-responses',
-        { count: this.autocodingReadiness.validResponses }
+        { count: autocodingReadinessValue.validResponses }
       )
     ].join(' · ');
   }
 
   get autocodingReadinessMissingUnitPreview(): string {
-    return this.formatPreview(this.autocodingReadiness?.missingUnitFiles || [], 5);
+    return this.formatPreview(this.autocodingReadiness()?.missingUnitFiles || [], 5);
   }
 
-  get autocodingReadinessMissingCodingSchemePreview(): string {
-    return this.formatPreview(this.autocodingReadiness?.missingCodingSchemes || [], 5);
+  protected get autocodingReadinessMissingCodingSchemePreview(): string {
+    return this.formatPreview(this.autocodingReadiness()?.missingCodingSchemes || [], 5);
   }
 
   get autocodingReadinessInvalidCodingSchemePreview(): string {
-    return this.formatPreview(this.autocodingReadiness?.invalidCodingSchemes || [], 5);
+    return this.formatPreview(this.autocodingReadiness()?.invalidCodingSchemes || [], 5);
   }
 
   get autocodingReadinessInvalidVariablePreview(): string {
-    const samples = this.autocodingReadiness?.invalidVariableSamples || [];
+    const samples = this.autocodingReadiness()?.invalidVariableSamples || [];
     if (samples.length === 0) {
       return '';
     }
@@ -1258,108 +1013,60 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       visible;
   }
 
-  get manualCodingFreshnessGuidanceText(): string {
-    return getCodingFreshnessManualReviewGuidanceText(this.codingFreshnessWarnings);
-  }
+  protected readonly manualCodingFreshnessGuidanceText = computed<string>(() => getCodingFreshnessManualReviewGuidanceText(this.uiTranslate, this.codingFreshnessWarnings()));
 
-  get codingFreshnessGroupPreview(): string {
-    const groupNames = this.codingFreshnessScope?.groupNames || [];
+  protected readonly codingFreshnessGroupPreview = computed<string>(() => {
+    const groupNames = this.codingFreshnessScope()?.groupNames || [];
     if (groupNames.length === 0) {
       return '';
     }
     const visible = groupNames.slice(0, 4).join(', ');
     const hidden = groupNames.length - 4;
     return hidden > 0 ? `${visible} +${hidden}` : visible;
-  }
+  });
 
   hasFreshnessAutoCodingWork(version: 'v1' | 'v3'): boolean {
-    return this.autoCodingFreshnessWarnings.some(item => item.version === version);
+    return this.autoCodingFreshnessWarnings().some(item => item.version === version);
   }
 
   getFreshnessVersionLabel(version: 'v1' | 'v2' | 'v3'): string {
-    return getCodingFreshnessVersionLabel(version);
+    return getCodingFreshnessVersionLabel(this.uiTranslate, version);
   }
 
   getFreshnessStateLabel(state: CodingFreshnessState): string {
-    return getCodingFreshnessStateLabel(state);
+    return getCodingFreshnessStateLabel(this.uiTranslate, state);
   }
 
   getFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string {
-    if (item.version === 'v3' && this.isSecondAutocodingWaitingForManualCoding) {
+    if (item.version === 'v3' && this.isSecondAutocodingWaitingForManualCoding()) {
       const count = getCodingFreshnessAffectedTaskResultCount([item]);
-      const countLabel = `${count} ${count === 1 ? 'Aufgabenbearbeitung' : 'Aufgabenbearbeitungen'}`;
+      const countLabel = `${count} ${count === 1 ? this.uiTranslate('ui-text.coding-management.task-result-singular') : this.uiTranslate('ui-text.coding-management.task-result-plural')}`;
       return this.translateService.instant(
         'coding-management.readiness.second-autocoding-waits-chip',
         {
-          version: getCodingFreshnessVersionLabel(item.version),
+          version: getCodingFreshnessVersionLabel(this.uiTranslate, item.version),
           count: countLabel
         }
       );
     }
 
-    return getCodingFreshnessChipLabel(item);
+    return getCodingFreshnessChipLabel(this.uiTranslate, item);
   }
 
-  getFreshnessAutoCodingButtonLabel(version: 'v1' | 'v3'): string {
-    return getCodingFreshnessAutoCodingButtonLabel(this.autoCodingFreshnessWarnings, version);
+  protected getFreshnessAutoCodingButtonLabel(version: 'v1' | 'v3'): string {
+    return getCodingFreshnessAutoCodingButtonLabel(this.uiTranslate, this.autoCodingFreshnessWarnings(), version);
   }
 
   private startFreshnessJobPolling(
     jobId: string,
-    workspaceId = this.activeFreshnessJobWorkspaceId || this.appService.selectedWorkspaceId
+    workspaceId = this.freshnessPolling.workspaceId || this.appService.selectedWorkspaceId
   ): void {
-    this.stopFreshnessJobPolling();
-    this.activeFreshnessJobId = jobId;
-    this.activeFreshnessJobWorkspaceId = workspaceId;
-    this.freshnessJobPollingInterval = window.setInterval(() => {
-      const currentWorkspaceId = this.activeFreshnessJobWorkspaceId || this.appService.selectedWorkspaceId;
-      if (!currentWorkspaceId) {
-        this.stopFreshnessJobPolling();
-        return;
-      }
-
-      this.testPersonCodingService.getJobStatus(currentWorkspaceId, jobId)
-        .pipe(takeUntil(this.destroy$))
-        .subscribe(status => {
-          if (!('status' in status)) {
-            if (!this.hasShownFreshnessJobStatusPollingError) {
-              this.hasShownFreshnessJobStatusPollingError = true;
-              this.snackBar.open(status.error, 'Schließen', { duration: 5000 });
-            }
-            return;
-          }
-
-          this.hasShownFreshnessJobStatusPollingError = false;
-          this.activeFreshnessJobProgress = status.progress;
-          if (['completed', 'failed', 'cancelled', 'paused'].includes(status.status)) {
-            const pendingRefreshHandled = this.finishFreshnessCodingJob(jobId);
-            this.stopFreshnessJobPolling();
-            if (status.status === 'completed') {
-              this.freshnessJobCompletionRefreshHandledIds.add(jobId);
-              this.testPersonCodingService.notifyAutoCodingCompleted(jobId);
-              this.snackBar.open(
-                'Betroffene Ergebnisse wurden kodiert.',
-                'Schließen',
-                { duration: 4000 }
-              );
-            } else if (status.status === 'failed') {
-              this.snackBar.open(
-                status.error || 'Auto-Coding für betroffene Ergebnisse fehlgeschlagen.',
-                'Schließen',
-                { duration: 6000 }
-              );
-            }
-            if (!pendingRefreshHandled) {
-              this.performCodingStatusOverviewRefresh(true);
-            }
-          }
-        });
-    }, 2000);
+    this.freshnessPolling.start(jobId, workspaceId);
   }
 
   private finishFreshnessCodingJob(jobId: string): boolean {
-    const workspaceId = this.activeFreshnessJobWorkspaceId || this.appService.selectedWorkspaceId;
-    const hadPendingRefresh = this.hasPendingCodingStatusOverviewRefreshAfterBackgroundJob();
+    const workspaceId = this.freshnessPolling.workspaceId || this.appService.selectedWorkspaceId;
+    const hadPendingRefresh = this.statusRefresh.hasPendingRefresh;
     this.codingBackgroundJobsService.setJobRunning(
       workspaceId,
       'freshness-coding',
@@ -1370,43 +1077,15 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       !this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId);
   }
 
-  private get allCodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return (this.codingFreshnessSummary?.items || [])
-      .filter(isCodingFreshnessOpenWarning);
-  }
-
-  private get secondAutocodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return getSecondAutocodingFreshnessWarnings(this.allCodingFreshnessWarnings);
-  }
-
-  private get hasSecondAutocodingFreshnessWarnings(): boolean {
-    return this.secondAutocodingFreshnessWarnings.length > 0;
-  }
-
-  private get isSecondAutocodingWaitingForManualCoding(): boolean {
-    return isSecondAutocodingWaitingForManualCoding(
-      this.allCodingFreshnessWarnings,
-      this.manualAppliedResultsOverview,
-      this.manualAppliedResultsOverviewLoadFailed
-    );
-  }
-
-  private get shouldShowSecondAutocodingWaitingState(): boolean {
-    return this.isSecondAutocodingWaitingForManualCoding &&
-      this.codingFreshnessWarnings.length === 0;
-  }
+  private readonly isSecondAutocodingWaitingForManualCoding = this.statusData.isSecondAutocodingWaiting;
+  private readonly shouldShowSecondAutocodingWaitingState = this.statusData.shouldShowSecondAutocodingWaiting;
 
   private stopFreshnessJobPolling(): void {
-    if (this.freshnessJobPollingInterval) {
-      clearInterval(this.freshnessJobPollingInterval);
-      this.freshnessJobPollingInterval = null;
-    }
-    this.activeFreshnessJobId = null;
-    this.activeFreshnessJobWorkspaceId = null;
-    this.activeFreshnessJobProgress = null;
+    this.freshnessPolling.stop();
   }
 
   private startResponseTableRequest(): number {
+    this.filterFailed.set(false);
     this.responseTableRequestCancel$.next();
     this.responseTableRequestId += 1;
     return this.responseTableRequestId;
@@ -1416,95 +1095,26 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     return requestId === this.responseTableRequestId;
   }
 
-  // Data Fetching Methods
-  private fetchResponsesByStatus(
-    status: string,
-    page: number = 1,
-    limit: number = this.pageSize
-  ): void {
+  protected fetchResponsesWithFilters(): void {
     const requestId = this.startResponseTableRequest();
-    this.isLoading = true;
-    this.currentStatusFilter = status;
-
-    this.codingManagementService.fetchResponsesByStatus(
-      status,
-      this.selectedStatisticsVersion,
-      page,
-      limit,
-      this.sortBy || undefined,
-      this.sortDirection || undefined
-    ).pipe(
-      takeUntil(this.responseTableRequestCancel$),
-      takeUntil(this.destroy$)
-    ).subscribe({
-      next: response => {
-        if (!this.isCurrentResponseTableRequest(requestId)) {
-          return;
-        }
-        this.data = response.data.map((item: ResponseEntity) => {
-          const codeKey = `code_${this.selectedStatisticsVersion}` as keyof ResponseEntity;
-          const scoreKey = `score_${this.selectedStatisticsVersion}` as keyof ResponseEntity;
-          const statusKey = `status_${this.selectedStatisticsVersion}` as keyof ResponseEntity;
-
-          return {
-            id: item.id,
-            unitid: item.unitId,
-            variableid: item.variableid || '',
-            status: item.status || '',
-            value: item.value || '',
-            subform: item.subform || '',
-            code: (item[codeKey] as number)?.toString() || null,
-            score: (item[scoreKey] as number)?.toString() || null,
-            unit: item.unit,
-            codedstatus: (item[statusKey] as string) || '',
-            unitname: item.unit?.name || '',
-            login_name: item.unit?.booklet?.person?.login || '',
-            login_group: (item.unit?.booklet?.person as { group?: string } | undefined)?.group || '',
-            login_code: item.unit?.booklet?.person?.code || '',
-            booklet_id: item.unit?.booklet?.bookletinfo?.name || ''
-          } as Success;
-        });
-        this.totalRecords = response.total;
-        this.isLoading = false;
-
-        if (this.data.length === 0) {
-          const statusName = getResponseStatusLabel(status);
-          this.snackBar.open(
-            this.translateService.instant('coding-management.descriptions.no-results', { status: statusName === 'null' ? this.translateService.instant('coding-management.statistics.uncoded-responses-title') : statusName }),
-            this.translateService.instant('close'),
-            { duration: 5000 }
-          );
-        }
-      },
-      error: () => {
-        if (!this.isCurrentResponseTableRequest(requestId)) {
-          return;
-        }
-        this.isLoading = false;
-      }
-    });
-  }
-
-  private fetchResponsesWithFilters(): void {
-    const requestId = this.startResponseTableRequest();
-    this.isLoading = true;
+    this.isLoading.set(true);
 
     if (!this.hasActiveFilters()) {
       this.data = [];
-      this.totalRecords = 0;
-      this.isLoading = false;
+      this.totalRecords.set(0);
+      this.isLoading.set(false);
       return;
     }
 
     this.codingManagementService.searchResponses(
       {
-        ...this.filterParams,
-        regexSearch: this.enableRegexSearch
+        ...this.filterParams(),
+        regexSearch: this.enableRegexSearch()
       },
-      this.pageIndex + 1,
-      this.pageSize,
-      this.sortBy || undefined,
-      this.sortDirection || undefined
+      this.pageIndex() + 1,
+      this.pageSize(),
+      this.sortBy() || undefined,
+      this.sortDirection() || undefined
     ).pipe(
       takeUntil(this.responseTableRequestCancel$),
       takeUntil(this.destroy$)
@@ -1513,14 +1123,14 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (!this.isCurrentResponseTableRequest(requestId)) {
           return;
         }
-        this.data = this.mapSearchResponseItemsToSuccess(response.data);
-        this.totalRecords = response.total;
-        this.isLoading = false;
+        this.data = response.data.map(codingResponseRow);
+        this.totalRecords.set(response.total);
+        this.isLoading.set(false);
 
         if (this.data.length === 0) {
           this.snackBar.open(
-            'Keine Daten mit den angegebenen Filtern gefunden.',
-            'Schließen',
+            this.uiTranslate('ui-text.coding-management.no-filter-matches'),
+            this.uiTranslate('deferred-view.close'),
             { duration: 5000 }
           );
         }
@@ -1529,45 +1139,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (!this.isCurrentResponseTableRequest(requestId)) {
           return;
         }
-        this.isLoading = false;
+        this.data = [];
+        this.totalRecords.set(0);
+        this.isLoading.set(false);
+        this.filterFailed.set(true);
       }
     });
-  }
-
-  private mapSearchResponseItemsToSuccess(items: SearchResponseItem[]): Success[] {
-    return items.map(item => this.mapSearchResponseItemToSuccess(item));
-  }
-
-  private mapSearchResponseItemToSuccess(item: SearchResponseItem): Success {
-    const geoGebraBase64 = extractGeoGebraBase64(item.value);
-    return {
-      id: item.responseId,
-      unitid: item.unitId,
-      variableid: item.variableId || '',
-      status: item.status || '',
-      value: item.value || '',
-      isGeoGebraValue: !!geoGebraBase64,
-      geoGebraBase64,
-      subform: '',
-      code: item.code?.toString() || null,
-      score: item.score?.toString() || null,
-      unit: { name: item.unitName },
-      codedstatus: item.codedStatus || '',
-      unitname: item.unitName || '',
-      login_name: item.personLogin || '',
-      login_group: item.personGroup || '',
-      login_code: item.personCode || '',
-      booklet_id: item.bookletName || '',
-      person_code: item.personCode || '',
-      person_group: item.personGroup || '',
-      variable_page: item.variablePage || '0',
-      code_v1: item.code_v1,
-      code_v2: item.code_v2,
-      code_v3: item.code_v3,
-      status_v1: item.status_v1,
-      status_v2: item.status_v2,
-      status_v3: item.status_v3
-    };
   }
 
   private isSupportedResponseSort(sortBy: string): sortBy is CodingResponseSortBy {
@@ -1586,7 +1163,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   // Dialog Methods
-  onAutoCode(): void {
+  protected onAutoCode(): void {
     this.openTestPersonCodingDialog();
   }
 
@@ -1607,7 +1184,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (data?.initialJobId) {
           return;
         }
-        if (this.isTerminalJobStatus(dialogResult?.jobStatus)) {
+        if (isTerminalJobStatus(dialogResult?.jobStatus)) {
           this.refreshCodingStatusOverviewAfterChange();
         }
       });
@@ -1615,23 +1192,19 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     return dialogRef;
   }
 
-  private isTerminalJobStatus(status?: string | null): boolean {
-    return ['completed', 'failed', 'cancelled', 'paused'].includes(status || '');
-  }
-
-  fetchCodingList(): void {
+  protected fetchCodingList(): void {
     const dialogRef = this.dialog.open(ExportDialogComponent, {
       width: '500px'
     });
 
-    dialogRef.afterClosed().subscribe((result: { format: ExportFormat; trainingRequired?: boolean } | undefined) => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: { format: ExportFormat; trainingRequired?: boolean } | undefined) => {
       if (result && result.format) {
         this.codingManagementService.downloadCodingList(result.format, result.trainingRequired);
       }
     });
   }
 
-  openExportCodingBook(): void {
+  protected openExportCodingBook(): void {
     this.dialog.open(ExportCodingBookComponent, {
       width: '80%',
       height: '80%'
@@ -1639,6 +1212,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   openManualCoding(focusManualFreshness = false): void {
+    if (this.hideActionButtons() || !this.permissions.canApply) return;
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
       return;
@@ -1660,7 +1234,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     this.router.navigate([`/workspace-admin/${workspaceId}/test-files`]);
   }
 
-  fetchVariableAnalysis(): void {
+  protected fetchVariableAnalysis(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
 
     this.dialog.open(VariableAnalysisDialogComponent, {
@@ -1672,7 +1246,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     });
   }
 
-  fetchUnitVariables(): void {
+  protected fetchUnitVariables(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
 
     this.dialog.open(CodingVariablesDialogComponent, {
@@ -1685,11 +1259,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private openResetVersionDialog(): void {
+    if (this.hideActionButtons() || !this.permissions.canApply) return;
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
       this.snackBar.open(
-        'Fehler: Kein Workspace ausgewählt',
-        'Schließen',
+        this.uiTranslate('ui-text.coding-management.no-workspace'),
+        this.uiTranslate('deferred-view.close'),
         {
           duration: 5000,
           panelClass: ['error-snackbar']
@@ -1698,41 +1273,26 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const versionOption = [
-      { value: 'v1', label: 'coding-management.statistics.first-autocode-run' },
-      { value: 'v2', label: 'coding-management.statistics.manual-coding-run' },
-      { value: 'v3', label: 'coding-management.statistics.second-autocode-run' }
-    ].find(opt => opt.value === this.selectedStatisticsVersion);
-
-    const versionLabel = versionOption?.label || '';
-    const cascadeVersions = this.selectedStatisticsVersion === 'v2' ? ['v3'] : [];
-
-    const dialogRef = this.dialog.open(ResetVersionDialogComponent, {
-      width: '500px',
-      data: {
-        version: this.selectedStatisticsVersion,
-        versionLabel: versionLabel,
-        cascadeVersions: cascadeVersions
-      }
+    const version = this.selectedStatisticsVersion();
+    const dialogRef = this.dialog.open<ResetVersionDialogComponent, ResetVersionDialogData, ResetVersionDialogResult>(ResetVersionDialogComponent, {
+      width: '650px',
+      maxWidth: '95vw',
+      data: createResetVersionDialogData(workspaceId, version)
     });
 
-    dialogRef.afterClosed().subscribe((result: boolean | undefined) => {
-      if (result === true) {
-        this.resetCodingVersion(this.selectedStatisticsVersion);
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
+      if (result && this.appService.selectedWorkspaceId === workspaceId) {
+        this.codingManagementService.resetCodingVersion(version, result.unitFilters, result.variableFilters);
       }
     });
-  }
-
-  private resetCodingVersion(version: 'v1' | 'v2' | 'v3'): void {
-    this.codingManagementService.resetCodingVersion(version);
   }
 
   private openDownloadCodingResultsDialog(): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
       this.snackBar.open(
-        'Fehler: Kein Workspace ausgewählt',
-        'Schließen',
+        this.uiTranslate('ui-text.coding-management.no-workspace'),
+        this.uiTranslate('deferred-view.close'),
         {
           duration: 5000,
           panelClass: ['error-snackbar']
@@ -1745,12 +1305,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       width: '550px',
       data: {
         workspaceId,
-        currentVersion: this.selectedStatisticsVersion,
-        hasGeoGebraResponses: this.isGeogebraAvailable
+        currentVersion: this.selectedStatisticsVersion(),
+        hasGeoGebraResponses: this.isGeogebraAvailable()
       }
     });
 
-    dialogRef.afterClosed().subscribe((result: {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: {
       version: StatisticsVersion;
       format: CodingResultsExportFormat;
       includeReplayUrls: boolean;
@@ -1779,7 +1339,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
           includeGeoGebraResponseValues
         )
           .finally(() => {
-            this.isDownloadInProgress = false;
+            this.isDownloadInProgress.set(false);
           });
       }
     });
@@ -1790,20 +1350,18 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
       '0', '1', '2', '3', '10',
       'UNSET', 'NOT_REACHED', 'DISPLAYED', 'VALUE_CHANGED', 'PARTLY_DISPLAYED'
     ];
-    return Object.keys(this.codingStatistics.statusCounts).filter(s => !ignoredStatuses.includes(s));
+    return Object.keys(this.codingStatistics().statusCounts).filter(s => !ignoredStatuses.includes(s));
   }
 
   private refreshTableData(): void {
     if (this.data.length === 0) return;
 
-    if (this.currentStatusFilter) {
-      this.fetchResponsesByStatus(this.currentStatusFilter);
-    } else if (this.hasActiveFilters()) {
+    if (this.hasActiveFilters()) {
       this.fetchResponsesWithFilters();
     }
   }
 
-  private createDefaultFilterParams(version: StatisticsVersion = this.selectedStatisticsVersion): FilterParams {
+  private createDefaultFilterParams(version: StatisticsVersion = this.selectedStatisticsVersion()): FilterParams {
     return {
       value: '',
       unitName: '',
@@ -1832,7 +1390,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     return filterParams;
   }
 
-  private hasActiveFilters(filterParams: FilterParams = this.filterParams): boolean {
+  private hasActiveFilters(filterParams: FilterParams = this.filterParams()): boolean {
     return Object.entries(filterParams).some(
       ([key, value]) => {
         if (key === 'version') return false;
@@ -1854,7 +1412,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     return hidden > 0 ? `${visible} +${hidden}` : visible;
   }
 
-  openItemListDialog(): void {
+  protected openItemListDialog(): void {
     this.dialog.open(ItemListDialogComponent, {
       width: '600px',
       maxHeight: '80vh'

@@ -1,6 +1,7 @@
-import { Component, inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { MatDialogRef } from '@angular/material/dialog';
-import { CommonModule } from '@angular/common';
+
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -10,10 +11,10 @@ import { CodingJobDefinitionsComponent } from '../coding-job-definitions/coding-
 import { JobDefinition } from '../../services/coding-job-backend.service';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-job-definition-selection-dialog',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatButtonModule,
     MatIconModule,
     MatFormFieldModule,
@@ -23,16 +24,16 @@ import { JobDefinition } from '../../services/coding-job-backend.service';
   ],
   template: `
     <div class="dialog-header">
-      <h2>Jobdefinition auswählen</h2>
-      <button mat-icon-button (click)="close()">
+      <h2>{{ 'coding.job-definition-picker-title' | translate }}</h2>
+      <button mat-icon-button (click)="close()" [attr.aria-label]="'deferred-view.close' | translate">
         <mat-icon>close</mat-icon>
       </button>
     </div>
     <div class="dialog-config">
       <mat-form-field appearance="outline" class="sample-count-field">
-        <mat-label>Standard-Stichprobenanzahl</mat-label>
+        <mat-label>{{ 'ui-text.job-definition-selection-dialog.default-sample-count' | translate }}</mat-label>
         <input matInput type="number" [formControl]="defaultSampleCountControl" min="1" max="1000">
-        <mat-hint>Dieser Wert wird für alle importierten Variablen verwendet</mat-hint>
+        <mat-hint>{{ 'ui-text.job-definition-selection-dialog.sample-count-hint' | translate }}</mat-hint>
       </mat-form-field>
     </div>
     <div class="dialog-content">
@@ -73,17 +74,17 @@ import { JobDefinition } from '../../services/coding-job-backend.service';
 export class JobDefinitionSelectionDialogComponent {
   private dialogRef = inject(MatDialogRef<JobDefinitionSelectionDialogComponent>);
 
-  defaultSampleCountControl = new FormControl(10, [
+  protected defaultSampleCountControl = new FormControl(10, [
     Validators.required,
     Validators.min(1),
     Validators.max(1000)
   ]);
 
-  close(): void {
+  protected close(): void {
     this.dialogRef.close();
   }
 
-  onSelect(definition: JobDefinition): void {
+  protected onSelect(definition: JobDefinition): void {
     if (this.defaultSampleCountControl.valid) {
       this.dialogRef.close({
         jobDefinition: definition,

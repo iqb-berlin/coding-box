@@ -1,11 +1,8 @@
 import {
-  AfterViewInit,
-  Component,
-  Inject,
-  OnInit,
-  ViewChild
+  AfterViewInit, Component, OnInit, signal, computed, WritableSignal, viewChild, effect, ChangeDetectionStrategy, DestroyRef, inject
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
 import { FormsModule } from '@angular/forms';
 import {
   MAT_DIALOG_DATA,
@@ -27,7 +24,9 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatSelectModule } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule } from '@ngx-translate/core';
-import { forkJoin } from 'rxjs';
+import { finalize, forkJoin } from 'rxjs';
+import { injectUiTranslator } from '../../shared/utils/ui-translator';
+import { activateOnKeyboard } from '../../shared/utils/keyboard-activation.util';
 import { FileService } from '../../shared/services/file/file.service';
 import {
   FileBackendService,
@@ -62,18 +61,18 @@ export interface FlattenedVariable {
   hasManualInstruction?: boolean;
   hasClosedCoding?: boolean;
   coderTrainingRequired?: boolean;
-  replayAnchor?: string;
-  savedReplayAnchor?: string;
-  isSavingReplayAnchor?: boolean;
+  readonly replayAnchor: WritableSignal<string>;
+  readonly savedReplayAnchor: WritableSignal<string>;
+  readonly isSavingReplayAnchor: WritableSignal<boolean>;
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coding-variables-dialog',
   templateUrl: './coding-variables-dialog.component.html',
   styleUrls: ['./coding-variables-dialog.component.scss'],
   standalone: true,
   imports: [
-    CommonModule,
     FormsModule,
     MatDialogModule,
     MatButtonModule,
@@ -92,31 +91,38 @@ export interface FlattenedVariable {
   ]
 })
 export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
+  private readonly uiTranslate = injectUiTranslator();
+
+  dialogRef = inject<MatDialogRef<CodingVariablesDialogComponent>>(MatDialogRef);
+  data = inject<CodingVariablesDialogData>(MAT_DIALOG_DATA);
+  private fileService = inject(FileService);
+  private fileBackendService = inject(FileBackendService);
+  private dialog = inject(MatDialog);
+  private snackBar = inject(MatSnackBar);
+
+  protected readonly onActionKeydown = activateOnKeyboard;
+
+  private readonly destroyRef = inject(DestroyRef);
+
   dataSource = new MatTableDataSource<FlattenedVariable>([]);
-  displayedColumns: string[] = ['unitName', 'variableId', 'variableType', 'replayAnchor', 'actions'];
+  protected displayedColumns: string[] = ['unitName', 'variableId', 'variableType', 'replayAnchor', 'actions'];
 
-  unitNameFilter = '';
-  variableIdFilter = '';
-  hasCodingSchemeFilter = false;
-  hasCodesFilter = false;
-  isDerivedFilter = false;
-  isManualOnlyFilter = false;
-  isClosedCodingFilter = false;
-  trainingRequiredFilter: 'all' | 'required' | 'not-required' = 'all';
-  selectedTypes: string[] = [];
-  availableTypes = ['string', 'integer', 'number', 'boolean', 'attachment', 'json'];
-  isLoading = false;
+  protected readonly unitNameFilter = signal('');
+  readonly variableIdFilter = signal('');
+  readonly hasCodingSchemeFilter = signal(false);
+  readonly hasCodesFilter = signal(false);
+  readonly isDerivedFilter = signal(false);
+  protected readonly isManualOnlyFilter = signal(false);
+  protected readonly isClosedCodingFilter = signal(false);
+  readonly trainingRequiredFilter = signal<'all' | 'required' | 'not-required'>('all');
+  readonly selectedTypes = signal<string[]>([]);
+  protected availableTypes = ['string', 'integer', 'number', 'boolean', 'attachment', 'json'];
+  protected readonly isLoading = signal(false);
 
-  @ViewChild(MatSort) sort!: MatSort;
-
-  constructor(
-    public dialogRef: MatDialogRef<CodingVariablesDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: CodingVariablesDialogData,
-    private fileService: FileService,
-    private fileBackendService: FileBackendService,
-    private dialog: MatDialog,
-    private snackBar: MatSnackBar
-  ) { }
+  readonly sort = viewChild(MatSort);
+  private readonly synchronizeSort = effect(() => {
+    this.dataSource.sort = this.sort() ?? null;
+  });
 
   ngOnInit(): void {
     this.setupFilter();
@@ -124,7 +130,7 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
   }
 
   ngAfterViewInit(): void {
-    this.dataSource.sort = this.sort;
+    this.dataSource.sort = this.sort() ?? null;
   }
 
   get hasVariables(): boolean {
@@ -135,19 +141,17 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
     return this.dataSource.filteredData.length > 0;
   }
 
-  get hasActiveFilters(): boolean {
-    return !!(
-      this.unitNameFilter.trim() ||
-      this.variableIdFilter.trim() ||
-      this.hasCodingSchemeFilter ||
-      this.hasCodesFilter ||
-      this.isDerivedFilter ||
-      this.isManualOnlyFilter ||
-      this.isClosedCodingFilter ||
-      this.trainingRequiredFilter !== 'all' ||
-      this.selectedTypes.length
-    );
-  }
+  protected readonly hasActiveFilters = computed<boolean>(() => !!(
+    this.unitNameFilter().trim() ||
+      this.variableIdFilter().trim() ||
+      this.hasCodingSchemeFilter() ||
+      this.hasCodesFilter() ||
+      this.isDerivedFilter() ||
+      this.isManualOnlyFilter() ||
+      this.isClosedCodingFilter() ||
+      this.trainingRequiredFilter() !== 'all' ||
+      this.selectedTypes().length
+  ));
 
   private setupFilter(): void {
     this.dataSource.filterPredicate = (data: FlattenedVariable, filter: string): boolean => {
@@ -215,12 +219,12 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
   }
 
   private loadData(): void {
-    this.isLoading = true;
+    this.isLoading.set(true);
 
     forkJoin({
       unitVariableDetails: this.fileBackendService.getUnitVariables(this.data.workspaceId),
       replayAnchorOverrides: this.fileBackendService.getReplayAnchorOverrides(this.data.workspaceId)
-    }).subscribe({
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ unitVariableDetails, replayAnchorOverrides }) => {
         const replayAnchorByVariable = this.toReplayAnchorMap(replayAnchorOverrides);
         const flattenedData: FlattenedVariable[] = [];
@@ -255,53 +259,55 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
               hasManualInstruction: variable.hasManualInstruction,
               hasClosedCoding: variable.hasClosedCoding,
               coderTrainingRequired: variable.coderTrainingRequired,
-              replayAnchor: savedReplayAnchor,
-              savedReplayAnchor
+              replayAnchor: signal(savedReplayAnchor),
+              savedReplayAnchor: signal(savedReplayAnchor),
+              isSavingReplayAnchor: signal(false)
             });
           });
         });
 
         this.dataSource.data = flattenedData;
-        if (this.sort) {
-          this.dataSource.sort = this.sort;
+        const sort = this.sort();
+        if (sort) {
+          this.dataSource.sort = sort;
         }
         this.applyFilter();
-        this.isLoading = false;
+        this.isLoading.set(false);
       },
       error: () => {
-        this.snackBar.open('Fehler beim Laden der Kodiervariablen', 'Schließen', {
+        this.snackBar.open(this.uiTranslate('ui-text.coding-variables-dialog.load-failed'), this.uiTranslate('deferred-view.close'), {
           duration: 5000,
           panelClass: ['error-snackbar']
         });
-        this.isLoading = false;
+        this.isLoading.set(false);
       }
     });
   }
 
-  saveReplayAnchor(variable: FlattenedVariable): void {
-    const replayAnchor = (variable.replayAnchor || '').trim();
+  protected saveReplayAnchor(variable: FlattenedVariable): void {
+    const replayAnchor = variable.replayAnchor().trim();
     if (!replayAnchor) {
       this.clearReplayAnchor(variable);
       return;
     }
 
-    variable.isSavingReplayAnchor = true;
+    variable.isSavingReplayAnchor.set(true);
     this.fileBackendService.saveReplayAnchorOverride(this.data.workspaceId, {
       unitName: variable.unitName,
       variableId: variable.variableId,
       replayAnchor
-    }).subscribe({
+    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: saved => {
-        variable.replayAnchor = saved.replayAnchor;
-        variable.savedReplayAnchor = saved.replayAnchor;
-        variable.isSavingReplayAnchor = false;
-        this.snackBar.open('Replay-Anchor gespeichert', 'Schließen', {
+        variable.replayAnchor.set(saved.replayAnchor);
+        variable.savedReplayAnchor.set(saved.replayAnchor);
+        variable.isSavingReplayAnchor.set(false);
+        this.snackBar.open(this.uiTranslate('ui-text.coding-variables-dialog.anchor-saved'), this.uiTranslate('deferred-view.close'), {
           duration: 2500
         });
       },
       error: () => {
-        variable.isSavingReplayAnchor = false;
-        this.snackBar.open('Replay-Anchor konnte nicht gespeichert werden', 'Schließen', {
+        variable.isSavingReplayAnchor.set(false);
+        this.snackBar.open(this.uiTranslate('ui-text.coding-variables-dialog.anchor-save-failed'), this.uiTranslate('deferred-view.close'), {
           duration: 5000,
           panelClass: ['error-snackbar']
         });
@@ -309,24 +315,24 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
     });
   }
 
-  clearReplayAnchor(variable: FlattenedVariable): void {
-    variable.isSavingReplayAnchor = true;
+  protected clearReplayAnchor(variable: FlattenedVariable): void {
+    variable.isSavingReplayAnchor.set(true);
     this.fileBackendService.deleteReplayAnchorOverride(
       this.data.workspaceId,
       variable.unitName,
       variable.variableId
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: () => {
-        variable.replayAnchor = '';
-        variable.savedReplayAnchor = '';
-        variable.isSavingReplayAnchor = false;
-        this.snackBar.open('Replay-Anchor zurückgesetzt', 'Schließen', {
+        variable.replayAnchor.set('');
+        variable.savedReplayAnchor.set('');
+        variable.isSavingReplayAnchor.set(false);
+        this.snackBar.open(this.uiTranslate('ui-text.coding-variables-dialog.anchor-reset'), this.uiTranslate('deferred-view.close'), {
           duration: 2500
         });
       },
       error: () => {
-        variable.isSavingReplayAnchor = false;
-        this.snackBar.open('Replay-Anchor konnte nicht zurückgesetzt werden', 'Schließen', {
+        variable.isSavingReplayAnchor.set(false);
+        this.snackBar.open(this.uiTranslate('ui-text.coding-variables-dialog.anchor-reset-failed'), this.uiTranslate('deferred-view.close'), {
           duration: 5000,
           panelClass: ['error-snackbar']
         });
@@ -334,8 +340,8 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
     });
   }
 
-  hasReplayAnchorChanges(variable: FlattenedVariable): boolean {
-    return (variable.replayAnchor || '').trim() !== (variable.savedReplayAnchor || '');
+  protected hasReplayAnchorChanges(variable: FlattenedVariable): boolean {
+    return variable.replayAnchor().trim() !== variable.savedReplayAnchor();
   }
 
   private toReplayAnchorMap(
@@ -355,29 +361,29 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
 
   applyFilter(): void {
     const filterValue = JSON.stringify({
-      unitName: this.unitNameFilter.trim(),
-      variableId: this.variableIdFilter.trim(),
-      hasCodingScheme: this.hasCodingSchemeFilter,
-      hasCodes: this.hasCodesFilter,
-      isDerived: this.isDerivedFilter,
-      isManualOnly: this.isManualOnlyFilter,
-      isClosedCoding: this.isClosedCodingFilter,
-      trainingRequired: this.trainingRequiredFilter,
-      types: this.selectedTypes
+      unitName: this.unitNameFilter().trim(),
+      variableId: this.variableIdFilter().trim(),
+      hasCodingScheme: this.hasCodingSchemeFilter(),
+      hasCodes: this.hasCodesFilter(),
+      isDerived: this.isDerivedFilter(),
+      isManualOnly: this.isManualOnlyFilter(),
+      isClosedCoding: this.isClosedCodingFilter(),
+      trainingRequired: this.trainingRequiredFilter(),
+      types: this.selectedTypes()
     });
     this.dataSource.filter = filterValue;
   }
 
   clearFilters(): void {
-    this.unitNameFilter = '';
-    this.variableIdFilter = '';
-    this.hasCodingSchemeFilter = false;
-    this.hasCodesFilter = false;
-    this.isDerivedFilter = false;
-    this.isManualOnlyFilter = false;
-    this.isClosedCodingFilter = false;
-    this.trainingRequiredFilter = 'all';
-    this.selectedTypes = [];
+    this.unitNameFilter.set('');
+    this.variableIdFilter.set('');
+    this.hasCodingSchemeFilter.set(false);
+    this.hasCodesFilter.set(false);
+    this.isDerivedFilter.set(false);
+    this.isManualOnlyFilter.set(false);
+    this.isClosedCodingFilter.set(false);
+    this.trainingRequiredFilter.set('all');
+    this.selectedTypes.set([]);
     this.applyFilter();
   }
 
@@ -396,7 +402,7 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
     }
   }
 
-  getTypeClass(type: string): string {
+  protected getTypeClass(type: string): string {
     switch (type) {
       case 'boolean':
         return 'type-boolean';
@@ -411,15 +417,15 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
 
   openUnitInfo(unitId: string): void {
     const loadingSnackBar = this.snackBar.open(
-      'Aufgaben-Informationen werden geladen...',
+      this.uiTranslate('ui-text.unit-info-dialog.loading'),
       '',
       { duration: 0 }
     );
 
-    this.fileService.getUnitInfo(this.data.workspaceId, unitId).subscribe({
+    this.fileService.getUnitInfo(this.data.workspaceId, unitId).pipe(
+      takeUntilDestroyed(this.destroyRef), finalize(() => loadingSnackBar.dismiss())
+    ).subscribe({
       next: (unitInfo: UnitInfoDto) => {
-        loadingSnackBar.dismiss();
-
         this.dialog.open(UnitInfoDialogComponent, {
           width: '1200px',
           height: '80vh',
@@ -429,8 +435,8 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
       error: () => {
         loadingSnackBar.dismiss();
         this.snackBar.open(
-          'Fehler beim Laden der Aufgaben-Informationen',
-          'Schließen',
+          this.uiTranslate('test-results-table.unit-error'),
+          this.uiTranslate('deferred-view.close'),
           { duration: 3000 }
         );
       }
@@ -439,19 +445,19 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
 
   openCodingScheme(codingSchemeRef: string): void {
     const loadingSnackBar = this.snackBar.open(
-      'Kodierungsschema wird geladen...',
+      this.uiTranslate('ui-text.coding-variables-dialog.schema-loading'),
       '',
       { duration: 0 }
     );
 
-    this.fileService.getCodingSchemeFile(this.data.workspaceId, codingSchemeRef).subscribe({
+    this.fileService.getCodingSchemeFile(this.data.workspaceId, codingSchemeRef).pipe(
+      takeUntilDestroyed(this.destroyRef), finalize(() => loadingSnackBar.dismiss())
+    ).subscribe({
       next: (schemeFile: FileDownloadDto | null) => {
-        loadingSnackBar.dismiss();
-
         if (!schemeFile) {
           this.snackBar.open(
-            'Kodierungsschema-Datei nicht gefunden',
-            'Schließen',
+            this.uiTranslate('ui-text.coding-job-result-dialog.schema-file-missing'),
+            this.uiTranslate('deferred-view.close'),
             { duration: 3000 }
           );
           return;
@@ -475,15 +481,15 @@ export class CodingVariablesDialogComponent implements OnInit, AfterViewInit {
       error: () => {
         loadingSnackBar.dismiss();
         this.snackBar.open(
-          'Fehler beim Laden des Kodierungsschemas',
-          'Schließen',
+          this.uiTranslate('ui-text.coding-job-result-dialog.schema-load-failed'),
+          this.uiTranslate('deferred-view.close'),
           { duration: 3000 }
         );
       }
     });
   }
 
-  close(): void {
+  protected close(): void {
     this.dialogRef.close();
   }
 }

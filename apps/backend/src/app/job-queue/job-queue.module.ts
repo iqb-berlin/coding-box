@@ -1,22 +1,26 @@
-import { Module, Type, forwardRef } from '@nestjs/common';
+import { Module, Type } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ContentPoolModule } from '../admin/content-pool/content-pool.module';
+import { ContentPoolProcessor } from './processors/content-pool.processor';
 import { JobQueueClientModule } from './job-queue-client.module';
 import { TestPersonCodingProcessor } from './processors/test-person-coding.processor';
 import { CodingStatisticsProcessor } from './processors/coding-statistics.processor';
+import { ExportJobFileWriter } from './processors/export-job-file-writer';
 import { ExportJobProcessor } from './processors/export-job.processor';
 import { FlatResponseFilterOptionsProcessor } from './processors/flat-response-filter-options.processor';
 import { UploadResultsProcessor } from './processors/upload-results.processor';
 import { CodebookGenerationProcessor } from './processors/codebook-generation.processor';
 import { ResetCodingVersionProcessor } from './processors/reset-coding-version.processor';
+import { CodingResetPreviewProcessor } from './processors/coding-reset-preview.processor';
 import { ValidationTaskProcessor } from './processors/validation-task.processor';
 import { CodingAnalysisProcessor } from './processors/coding-analysis.processor';
 import { VariableAnalysisProcessor } from './processors/variable-analysis.processor';
 import { ExternalCodingImportProcessor } from './processors/external-coding-import.processor';
 import { getEnabledProcessorNames } from './job-queue-processor-selection';
 import { AutocoderRunService } from './autocoder-run.service';
-// eslint-disable-next-line import/no-cycle
+
 import { CodingModule } from '../coding/coding.module';
-// eslint-disable-next-line import/no-cycle
+
 import { WorkspaceModule } from '../workspace/workspace.module';
 import { CacheClientModule } from '../cache/cache-client.module';
 import { ResponseEntity } from '../database/entities/response.entity';
@@ -30,10 +34,12 @@ const processorProviders = {
   'test-results-upload': UploadResultsProcessor,
   'codebook-generation': CodebookGenerationProcessor,
   'reset-coding-version': ResetCodingVersionProcessor,
+  'coding-reset-preview': CodingResetPreviewProcessor,
   'validation-task': ValidationTaskProcessor,
   'response-analysis': CodingAnalysisProcessor,
   'variable-analysis': VariableAnalysisProcessor,
-  'external-coding-import': ExternalCodingImportProcessor
+  'external-coding-import': ExternalCodingImportProcessor,
+  'content-pool': ContentPoolProcessor
 } satisfies Record<string, Type<unknown>>;
 
 type JobQueueProcessorName = keyof typeof processorProviders;
@@ -51,13 +57,15 @@ export function getEnabledJobQueueProcessors(
 @Module({
   imports: [
     JobQueueClientModule,
+    ContentPoolModule,
     TypeOrmModule.forFeature([ResponseEntity, ValidationTask]),
-    forwardRef(() => CodingModule),
-    forwardRef(() => WorkspaceModule),
+    CodingModule,
+    WorkspaceModule,
     CacheClientModule
   ],
   providers: [
     AutocoderRunService,
+    ExportJobFileWriter,
     ...getEnabledJobQueueProcessors()
   ],
   exports: [JobQueueClientModule]

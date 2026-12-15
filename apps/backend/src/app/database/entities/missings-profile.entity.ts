@@ -1,9 +1,12 @@
 import {
+  JoinColumn, ManyToOne,
   Column,
   Entity,
   Index,
   PrimaryGeneratedColumn
 } from 'typeorm';
+import type { Relation } from 'typeorm';
+import Workspace from './workspace.entity';
 
 /**
  * Entity for storing missings profiles dedicated table
@@ -14,15 +17,19 @@ import {
 @Entity('missings_profile')
 @Index(['workspace_id', 'label'], { unique: true })
 export class MissingsProfile {
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
   @PrimaryGeneratedColumn()
-    id: number;
+  id: number;
 
   @Column()
-    workspace_id: number;
+  workspace_id: number;
 
   @Column('varchar', { length: 255 })
-    label: string;
+  label: string;
 
   @Column('text')
-    missings: string;
+  missings: string;
 }

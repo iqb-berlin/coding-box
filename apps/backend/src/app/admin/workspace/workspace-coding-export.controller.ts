@@ -1,30 +1,19 @@
 import {
-  Controller,
-  Get,
-  Query,
-  Res,
-  Req,
-  UseGuards,
-  Body,
-  Post,
-  Param,
-  Delete,
-  Logger,
-  BadRequestException,
-  ForbiddenException,
-  NotFoundException
+  Controller, Get, Query, Res, Req, UseGuards, Post, Param, Delete, Logger, BadRequestException, ForbiddenException, NotFoundException,
+  ParseBoolPipe, DefaultValuePipe, ParseEnumPipe
 } from '@nestjs/common';
 import {
-  ApiOkResponse,
-  ApiBadRequestResponse,
-  ApiParam,
-  ApiQuery,
-  ApiTags,
-  ApiBody
+  ApiOkResponse, ApiBadRequestResponse, ApiParam, ApiQuery, ApiTags
 } from '@nestjs/swagger';
 import { Response, Request } from 'express';
 import * as fs from 'fs';
 import { Readable } from 'stream';
+import { isCancelledExport } from '../../job-queue/exceptions/export-job-cancelled.exception';
+import { requireJobId } from '../../job-queue/job-queue.util';
+import { getErrorMessage, getErrorStack } from '../../utils/error.util';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import { ValidatedBody } from '../../http/validated-body.decorator';
+import { rethrowDownloadError } from '../../http/download-error';
 import {
   JobQueueService,
   ExportJobProgress,
@@ -41,9 +30,12 @@ import {
   CodingPsychometricExportService,
   ExportArtifactService
 } from '../../database/services/coding';
+import type { AggregatedExportOptions } from '../../database/services/coding/coding-export.types';
 import { PsychometricDomainCandidatesDto } from '../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import {
   BackgroundExportRequest,
+  EXPORT_VERSIONS,
+  type ExportVersion,
   ExportJobErrorMetadataDto,
   ExportJobProgressPhaseDto,
   ExportJobResultDto,
@@ -51,6 +43,7 @@ import {
   ExportJobStatusResponseDto,
   ExportRequestValidationError,
   ItemDatasetOptionsDto,
+  ItemMatrixDiagnosticsArchiveEntryDto,
   ItemMatrixExportDiagnosticsDto,
   ITEM_MATRIX_UNRESOLVED_CELLS_ERROR_CODE,
   parseExportRequest
@@ -60,6 +53,16 @@ import {
 } from '../../database/services/coding/item-matrix-export-incomplete.error';
 
 type RequestUser = { id?: number | string; userId?: number | string };
+
+const defaultExportVersion: ExportVersion = 'v2';
+const exportVersionQuery = {
+  name: 'version',
+  required: false,
+  description: 'Coding version to export',
+  enum: [...EXPORT_VERSIONS],
+  default: defaultExportVersion
+};
+
 type ByVariableExportEstimateResponse = {
   exportType: 'by-variable' | 'by-variable-compact';
   unitVariableCount: number;
@@ -82,10 +85,7 @@ export class WorkspaceCodingExportController {
     private readonly exportArtifactService: ExportArtifactService
   ) {}
 
-  private parseVersionedExportMissingsProfileId(
-    _version: 'v1' | 'v2' | 'v3',
-    value?: string
-  ): number {
+  private parseVersionedExportMissingsProfileId(value?: string): number {
     if (value === undefined || value === '') {
       throw new BadRequestException(
         'Versioned exports require missingsProfileId to be a positive integer'
@@ -104,26 +104,7 @@ export class WorkspaceCodingExportController {
     state: string,
     job: { data?: { isCancelled?: boolean }; failedReason?: string }
   ): ExportJobStateDto {
-    const failedReason = job.failedReason;
-    const failedBecauseCancelled =
-      typeof failedReason === 'string' &&
-      (failedReason.includes('ExportJobCancelledException') ||
-        /^Export job .* was cancelled$/.test(failedReason));
-
-    if (
-      job.data?.isCancelled === true &&
-      (state === 'waiting' ||
-        state === 'delayed' ||
-        state === 'active' ||
-        state === 'completed' ||
-        state === 'failed')
-    ) {
-      return 'cancelled';
-    }
-
-    if (state === 'failed' && failedBecauseCancelled) {
-      return 'cancelled';
-    }
+    if (isCancelledExport(state, job)) return 'cancelled';
 
     switch (state) {
       case 'completed':
@@ -285,17 +266,12 @@ export class WorkspaceCodingExportController {
   })
   async getCodingListAsCsv(
     @WorkspaceId() workspace_id: number,
-      @Query('authToken') authToken: string,
-      @Query('serverUrl') serverUrl: string,
-      @Query('trainingRequired') trainingRequired: string,
-      @Res() res: Response
+    @Query('authToken') authToken: string,
+    @Query('serverUrl') serverUrl: string,
+    @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired: boolean | undefined,
+    @Res() res: Response
   ): Promise<void> {
-    let trainingRequiredParam: boolean | undefined;
-    if (trainingRequired === 'true') {
-      trainingRequiredParam = true;
-    } else if (trainingRequired === 'false') {
-      trainingRequiredParam = false;
-    }
+    const trainingRequiredParam = trainingRequired;
     return this.codingListExportService.exportCodingListAsCsv(
       workspace_id,
       authToken,
@@ -340,17 +316,12 @@ export class WorkspaceCodingExportController {
   })
   async getCodingListAsExcel(
     @WorkspaceId() workspace_id: number,
-      @Query('authToken') authToken: string,
-      @Query('serverUrl') serverUrl: string,
-      @Query('trainingRequired') trainingRequired: string,
-      @Res() res: Response
+    @Query('authToken') authToken: string,
+    @Query('serverUrl') serverUrl: string,
+    @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired: boolean | undefined,
+    @Res() res: Response
   ): Promise<void> {
-    let trainingRequiredParam: boolean | undefined;
-    if (trainingRequired === 'true') {
-      trainingRequiredParam = true;
-    } else if (trainingRequired === 'false') {
-      trainingRequiredParam = false;
-    }
+    const trainingRequiredParam = trainingRequired;
     return this.codingListExportService.exportCodingListAsExcel(
       workspace_id,
       authToken,
@@ -409,17 +380,12 @@ export class WorkspaceCodingExportController {
   })
   async getCodingListAsJson(
     @WorkspaceId() workspace_id: number,
-      @Query('authToken') authToken: string,
-      @Query('serverUrl') serverUrl: string,
-      @Query('trainingRequired') trainingRequired: string,
-      @Res() res: Response
+    @Query('authToken') authToken: string,
+    @Query('serverUrl') serverUrl: string,
+    @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired: boolean | undefined,
+    @Res() res: Response
   ): Promise<void> {
-    let trainingRequiredParam: boolean | undefined;
-    if (trainingRequired === 'true') {
-      trainingRequiredParam = true;
-    } else if (trainingRequired === 'false') {
-      trainingRequiredParam = false;
-    }
+    const trainingRequiredParam = trainingRequired;
     return this.codingListExportService.exportCodingListAsJson(
       workspace_id,
       authToken,
@@ -433,12 +399,8 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'version',
-    required: true,
-    description: 'Coding version to export: v1, v2, or v3',
-    enum: ['v1', 'v2', 'v3']
-  })
+  @ApiQuery(exportVersionQuery)
+  @ApiBadRequestResponse({ description: 'Invalid coding version or export parameters' })
   @ApiQuery({
     name: 'authToken',
     required: true,
@@ -489,25 +451,20 @@ export class WorkspaceCodingExportController {
   })
   async getCodingResultsByVersion(
     @WorkspaceId() workspace_id: number,
-      @Query('version') version: 'v1' | 'v2' | 'v3',
-      @Query('authToken') authToken: string,
-      @Query('serverUrl') serverUrl: string,
-      @Query('includeReplayUrls', { transform: value => value === 'true' })
+    @Query('version', new DefaultValuePipe(defaultExportVersion), new ParseEnumPipe(EXPORT_VERSIONS)) version: ExportVersion,
+    @Query('authToken') authToken: string,
+    @Query('serverUrl') serverUrl: string,
+    @Query('includeReplayUrls', new DefaultValuePipe(false), ParseBoolPipe)
                    includeReplayUrls: boolean,
-      @Query('includeResponseValues', { transform: value => value !== 'false' })
+    @Query('includeResponseValues', new DefaultValuePipe(true), ParseBoolPipe)
                    includeResponseValues: boolean,
-      @Query('includeGeoGebraResponseValues', {
-        transform: value => value === 'true'
-      })
+    @Query('includeGeoGebraResponseValues', new DefaultValuePipe(false), ParseBoolPipe)
                    includeGeoGebraResponseValues: boolean,
                    @Res() res: Response,
                    @Query('missingsProfileId') missingsProfileId?: string
   ): Promise<void> {
     try {
-      const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(
-        version,
-        missingsProfileId
-      );
+      const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(missingsProfileId);
       const csvStream =
         await this.codingExportOrchestratorService.exportResultsByVersionAsCsv({
           workspaceId: workspace_id,
@@ -537,8 +494,8 @@ export class WorkspaceCodingExportController {
       );
     } catch (error) {
       this.logger.error(
-        `Error preparing coding results export for workspace ${workspace_id}, version ${version}: ${error.message}`,
-        error.stack
+        `Error preparing coding results export for workspace ${workspace_id}, version ${version}: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
 
       if (!res.headersSent) {
@@ -557,12 +514,8 @@ export class WorkspaceCodingExportController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiQuery({
-    name: 'version',
-    required: true,
-    description: 'Coding version to export: v1, v2, or v3',
-    enum: ['v1', 'v2', 'v3']
-  })
+  @ApiQuery(exportVersionQuery)
+  @ApiBadRequestResponse({ description: 'Invalid coding version or export parameters' })
   @ApiQuery({
     name: 'authToken',
     required: true,
@@ -627,18 +580,16 @@ export class WorkspaceCodingExportController {
   })
   async getCodingResultsByVersionAsExcel(
     @WorkspaceId() workspace_id: number,
-      @Query('version') version: 'v1' | 'v2' | 'v3',
-      @Query('authToken') authToken: string,
-      @Query('serverUrl') serverUrl: string,
-      @Query('includeReplayUrls', { transform: value => value === 'true' })
+    @Query('version', new DefaultValuePipe(defaultExportVersion), new ParseEnumPipe(EXPORT_VERSIONS)) version: ExportVersion,
+    @Query('authToken') authToken: string,
+    @Query('serverUrl') serverUrl: string,
+    @Query('includeReplayUrls', new DefaultValuePipe(false), ParseBoolPipe)
                    includeReplayUrls: boolean,
-      @Query('includeResponseValues', { transform: value => value !== 'false' })
+    @Query('includeResponseValues', new DefaultValuePipe(true), ParseBoolPipe)
                    includeResponseValues: boolean,
-      @Query('includeGeoGebraResponseValues', {
-        transform: value => value === 'true'
-      })
+    @Query('includeGeoGebraResponseValues', new DefaultValuePipe(false), ParseBoolPipe)
                    includeGeoGebraResponseValues: boolean,
-      @Query('includeGeoGebraFiles', { transform: value => value === 'true' })
+    @Query('includeGeoGebraFiles', new DefaultValuePipe(false), ParseBoolPipe)
                    includeGeoGebraFiles: boolean,
                    @Res() res: Response,
                    @Query('missingsProfileId') missingsProfileId?: string
@@ -649,10 +600,7 @@ export class WorkspaceCodingExportController {
       );
     }
 
-    const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(
-      version,
-      missingsProfileId
-    );
+    const resolvedMissingsProfileId = this.parseVersionedExportMissingsProfileId(missingsProfileId);
     const buffer =
       await this.codingExportOrchestratorService.exportResultsByVersionAsExcel({
         workspaceId: workspace_id,
@@ -756,46 +704,33 @@ export class WorkspaceCodingExportController {
   })
   async exportCodingResultsAggregated(
     @WorkspaceId() workspace_id: number,
-      @Res() res: Response,
-      @Req() req: Request,
-      @Query('outputCommentsInsteadOfCodes')
-                   outputCommentsInsteadOfCodes?: string,
-                   @Query('includeReplayUrl') includeReplayUrl?: string,
+    @Res() res: Response,
+    @Req() req: Request,
+    @Query('outputCommentsInsteadOfCodes', new ParseBoolPipe({ optional: true }))
+                   outputCommentsInsteadOfCodes?: boolean,
+                   @Query('includeReplayUrl', new ParseBoolPipe({ optional: true })) includeReplayUrl?: boolean,
                    @Query('authToken') authToken?: string,
-                   @Query('anonymizeCoders') anonymizeCoders?: string,
-                   @Query('usePseudoCoders') usePseudoCoders?: string,
-                   @Query('doubleCodingMethod') doubleCodingMethod?: string,
-                   @Query('includeComments') includeComments?: string,
-                   @Query('includeModalValue') includeModalValue?: string,
-                   @Query('excludeAutoCoded') excludeAutoCoded?: string
+                   @Query('anonymizeCoders', new ParseBoolPipe({ optional: true })) anonymizeCoders?: boolean,
+                   @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
+                   @Query('doubleCodingMethod') doubleCodingMethod?: AggregatedExportOptions['doubleCodingMethod'],
+                   @Query('includeComments', new ParseBoolPipe({ optional: true })) includeComments?: boolean,
+                   @Query('includeModalValue', new ParseBoolPipe({ optional: true })) includeModalValue?: boolean,
+                   @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const outputCommentsParam = outputCommentsInsteadOfCodes === 'true';
-      const includeReplayUrlParam = includeReplayUrl === 'true';
-      const anonymizeCodersParam = anonymizeCoders === 'true';
-      const usePseudoCodersParam = usePseudoCoders === 'true';
-      const doubleCodingMethodParam =
-        (doubleCodingMethod as
-          'new-row-per-variable' | 'new-column-per-coder' | 'most-frequent') ||
-        'most-frequent';
-      const includeCommentsParam = includeComments === 'true';
-      const includeModalValueParam = includeModalValue === 'true';
-      const excludeAutoCodedParam = excludeAutoCoded === 'true'; // Default false
-
-      const buffer =
-        await this.codingExportService.exportCodingResultsAggregated(
-          workspace_id,
-          outputCommentsParam,
-          includeReplayUrlParam,
-          anonymizeCodersParam,
-          usePseudoCodersParam,
-          doubleCodingMethodParam,
-          includeCommentsParam,
-          includeModalValueParam,
-          authToken || '',
-          req,
-          excludeAutoCodedParam
-        );
+      const buffer = await this.codingExportService.exportCodingResultsAggregated({
+        workspaceId: workspace_id,
+        outputCommentsInsteadOfCodes,
+        includeReplayUrl,
+        anonymizeCoders,
+        usePseudoCoders,
+        doubleCodingMethod: doubleCodingMethod || 'most-frequent',
+        includeComments,
+        includeModalValue,
+        authToken,
+        req,
+        excludeAutoCoded
+      });
 
       res.setHeader(
         'Content-Type',
@@ -809,7 +744,7 @@ export class WorkspaceCodingExportController {
       );
       res.send(buffer);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      rethrowDownloadError(error, res);
     }
   }
 
@@ -868,32 +803,27 @@ export class WorkspaceCodingExportController {
   })
   async exportCodingResultsByCoder(
     @WorkspaceId() workspace_id: number,
-      @Res() res: Response,
-      @Req() req: Request,
-      @Query('outputCommentsInsteadOfCodes')
-                   outputCommentsInsteadOfCodes?: string,
-                   @Query('includeReplayUrl') includeReplayUrl?: string,
+    @Res() res: Response,
+    @Req() req: Request,
+    @Query('outputCommentsInsteadOfCodes', new ParseBoolPipe({ optional: true }))
+                   outputCommentsInsteadOfCodes?: boolean,
+                   @Query('includeReplayUrl', new ParseBoolPipe({ optional: true })) includeReplayUrl?: boolean,
                    @Query('authToken') authToken?: string,
-                   @Query('anonymizeCoders') anonymizeCoders?: string,
-                   @Query('usePseudoCoders') usePseudoCoders?: string,
-                   @Query('excludeAutoCoded') excludeAutoCoded?: string
+                   @Query('anonymizeCoders', new ParseBoolPipe({ optional: true })) anonymizeCoders?: boolean,
+                   @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
+                   @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const outputCommentsParam = outputCommentsInsteadOfCodes === 'true';
-      const includeReplayUrlParam = includeReplayUrl === 'true';
-      const anonymizeCodersParam = anonymizeCoders === 'true';
-      const usePseudoCodersParam = usePseudoCoders === 'true';
-      const excludeAutoCodedParam = excludeAutoCoded === 'true';
-      const buffer = await this.codingExportService.exportCodingResultsByCoder(
-        workspace_id,
-        outputCommentsParam,
-        includeReplayUrlParam,
-        anonymizeCodersParam,
-        usePseudoCodersParam,
-        authToken || '',
+      const buffer = await this.codingExportService.exportCodingResultsByCoder({
+        workspaceId: workspace_id,
         req,
-        excludeAutoCodedParam
-      );
+        authToken: authToken || '',
+        outputCommentsInsteadOfCodes: outputCommentsInsteadOfCodes === true,
+        includeReplayUrl: includeReplayUrl === true,
+        anonymizeCoders: anonymizeCoders === true,
+        usePseudoCoders: usePseudoCoders === true,
+        excludeAutoCoded: excludeAutoCoded === true
+      });
 
       res.setHeader(
         'Content-Type',
@@ -907,7 +837,7 @@ export class WorkspaceCodingExportController {
       );
       res.send(buffer);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      rethrowDownloadError(error, res);
     }
   }
 
@@ -985,42 +915,34 @@ export class WorkspaceCodingExportController {
   })
   async exportCodingResultsByVariable(
     @WorkspaceId() workspace_id: number,
-      @Res() res: Response,
-      @Req() req: Request,
-      @Query('includeModalValue') includeModalValue?: string,
-      @Query('includeDoubleCoded') includeDoubleCoded?: string,
-      @Query('includeComments') includeComments?: string,
-      @Query('outputCommentsInsteadOfCodes')
-                   outputCommentsInsteadOfCodes?: string,
-                   @Query('includeReplayUrl') includeReplayUrl?: string,
+    @Res() res: Response,
+    @Req() req: Request,
+    @Query('includeModalValue', new ParseBoolPipe({ optional: true })) includeModalValue?: boolean,
+    @Query('includeDoubleCoded', new ParseBoolPipe({ optional: true })) includeDoubleCoded?: boolean,
+    @Query('includeComments', new ParseBoolPipe({ optional: true })) includeComments?: boolean,
+    @Query('outputCommentsInsteadOfCodes', new ParseBoolPipe({ optional: true }))
+                   outputCommentsInsteadOfCodes?: boolean,
+                   @Query('includeReplayUrl', new ParseBoolPipe({ optional: true })) includeReplayUrl?: boolean,
                    @Query('authToken') authToken?: string,
-                   @Query('anonymizeCoders') anonymizeCoders?: string,
-                   @Query('usePseudoCoders') usePseudoCoders?: string,
-                   @Query('excludeAutoCoded') excludeAutoCoded?: string
+                   @Query('anonymizeCoders', new ParseBoolPipe({ optional: true })) anonymizeCoders?: boolean,
+                   @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
+                   @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const includeModal = includeModalValue === 'true';
-      const includeDouble = includeDoubleCoded === 'true';
-      const includeCommentsParam = includeComments === 'true';
-      const outputCommentsParam = outputCommentsInsteadOfCodes === 'true';
-      const includeReplayUrlParam = includeReplayUrl === 'true';
-      const anonymizeCodersParam = anonymizeCoders === 'true';
-      const usePseudoCodersParam = usePseudoCoders === 'true';
-      const excludeAutoCodedParam = excludeAutoCoded === 'true';
-      const buffer =
-        await this.codingExportService.exportCodingResultsByVariable(
-          workspace_id,
-          includeModal,
-          includeDouble,
-          includeCommentsParam,
-          outputCommentsParam,
-          includeReplayUrlParam,
-          anonymizeCodersParam,
-          usePseudoCodersParam,
-          authToken || '',
-          req,
-          excludeAutoCodedParam
-        );
+      const buffer = await this.codingExportService.exportCodingResultsByVariable({
+        workspaceId: workspace_id,
+        req,
+        authToken: authToken || '',
+        includeModalValue: includeModalValue === true,
+        includeDoubleCoded: includeDoubleCoded === true,
+        includeComments: includeComments === true,
+        outputCommentsInsteadOfCodes: outputCommentsInsteadOfCodes === true,
+        includeReplayUrl: includeReplayUrl === true,
+        anonymizeCoders: anonymizeCoders === true,
+        usePseudoCoders: usePseudoCoders === true,
+        excludeAutoCoded: excludeAutoCoded === true
+      });
+
       res.setHeader(
         'Content-Type',
         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -1033,7 +955,7 @@ export class WorkspaceCodingExportController {
       );
       res.send(buffer);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      rethrowDownloadError(error, res);
     }
   }
 
@@ -1092,22 +1014,22 @@ export class WorkspaceCodingExportController {
   })
   async exportCodingResultsDetailed(
     @WorkspaceId() workspace_id: number,
-      @Res() res: Response,
-      @Req() req: Request,
-      @Query('outputCommentsInsteadOfCodes')
-                   outputCommentsInsteadOfCodes?: string,
-                   @Query('includeReplayUrl') includeReplayUrl?: string,
+    @Res() res: Response,
+    @Req() req: Request,
+    @Query('outputCommentsInsteadOfCodes', new ParseBoolPipe({ optional: true }))
+                   outputCommentsInsteadOfCodes?: boolean,
+                   @Query('includeReplayUrl', new ParseBoolPipe({ optional: true })) includeReplayUrl?: boolean,
                    @Query('authToken') authToken?: string,
-                   @Query('anonymizeCoders') anonymizeCoders?: string,
-                   @Query('usePseudoCoders') usePseudoCoders?: string,
-                   @Query('excludeAutoCoded') excludeAutoCoded?: string
+                   @Query('anonymizeCoders', new ParseBoolPipe({ optional: true })) anonymizeCoders?: boolean,
+                   @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
+                   @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
     try {
-      const outputCommentsParam = outputCommentsInsteadOfCodes === 'true';
-      const includeReplayUrlParam = includeReplayUrl === 'true';
-      const anonymizeCodersParam = anonymizeCoders === 'true';
-      const usePseudoCodersParam = usePseudoCoders === 'true';
-      const excludeAutoCodedParam = excludeAutoCoded === 'true';
+      const outputCommentsParam = outputCommentsInsteadOfCodes === true;
+      const includeReplayUrlParam = includeReplayUrl === true;
+      const anonymizeCodersParam = anonymizeCoders === true;
+      const usePseudoCodersParam = usePseudoCoders === true;
+      const excludeAutoCodedParam = excludeAutoCoded === true;
       const buffer = await this.codingExportOrchestratorService.exportDetailed({
         workspaceId: workspace_id,
         outputCommentsInsteadOfCodes: outputCommentsParam,
@@ -1128,7 +1050,7 @@ export class WorkspaceCodingExportController {
       );
       res.send(buffer);
     } catch (error) {
-      res.status(500).json({ error: error.message });
+      rethrowDownloadError(error, res);
     }
   }
 
@@ -1169,20 +1091,17 @@ export class WorkspaceCodingExportController {
   })
   async exportCodingTimesReport(
     @WorkspaceId() workspace_id: number,
-      @Res() res: Response,
-      @Query('anonymizeCoders') anonymizeCoders?: string,
-      @Query('usePseudoCoders') usePseudoCoders?: string,
-      @Query('excludeAutoCoded') excludeAutoCoded?: string
+    @Res() res: Response,
+    @Query('anonymizeCoders', new ParseBoolPipe({ optional: true })) anonymizeCoders?: boolean,
+    @Query('usePseudoCoders', new ParseBoolPipe({ optional: true })) usePseudoCoders?: boolean,
+    @Query('excludeAutoCoded', new ParseBoolPipe({ optional: true })) excludeAutoCoded?: boolean
   ): Promise<void> {
-    const anonymizeCodersParam = anonymizeCoders === 'true';
-    const usePseudoCodersParam = usePseudoCoders === 'true';
-    const excludeAutoCodedParam = excludeAutoCoded === 'true';
-    const buffer = await this.codingExportService.exportCodingTimesReport(
-      workspace_id,
-      anonymizeCodersParam,
-      usePseudoCodersParam,
-      excludeAutoCodedParam
-    );
+    const buffer = await this.codingExportService.exportCodingTimesReport({
+      workspaceId: workspace_id,
+      anonymizeCoders: anonymizeCoders === true,
+      usePseudoCoders: usePseudoCoders === true,
+      excludeAutoCoded: excludeAutoCoded === true
+    });
 
     res.setHeader(
       'Content-Type',
@@ -1203,7 +1122,7 @@ export class WorkspaceCodingExportController {
   @ApiParam({ name: 'workspace_id', type: Number })
   async estimateExportJob(
     @WorkspaceId() workspace_id: number,
-      @Body() body: BackgroundExportRequest
+    @ValidatedBody('BackgroundExportRequest') body: RequestBody<'BackgroundExportRequest'>
   ): Promise<ByVariableExportEstimateResponse> {
     if (
       body.exportType !== 'by-variable' &&
@@ -1214,125 +1133,21 @@ export class WorkspaceCodingExportController {
       );
     }
 
-    const exportType = body.exportType;
-    return this.codingExportService.estimateCodingResultsByVariableExport(
-      workspace_id,
-      exportType,
-      body.excludeAutoCoded || false,
-      body.jobDefinitionIds,
-      body.coderTrainingIds,
-      body.coderIds
-    );
+    return this.codingExportService.estimateCodingResultsByVariableExport({
+      workspaceId: workspace_id,
+      exportType: body.exportType,
+      excludeAutoCoded: body.excludeAutoCoded ?? false,
+      jobDefinitionIds: body.jobDefinitionIds,
+      coderTrainingIds: body.coderTrainingIds,
+      coderIds: body.coderIds
+    });
   }
 
   @Post(':workspace_id/coding/export/start')
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiBody({
-    description: 'Start a background export job',
-    schema: {
-      type: 'object',
-      required: ['exportType'],
-      properties: {
-        exportType: {
-          type: 'string',
-          enum: [
-            'aggregated',
-            'by-coder',
-            'by-variable',
-            'by-variable-compact',
-            'detailed',
-            'coding-times',
-            'coding-list',
-            'results-by-version',
-            'item-matrix',
-            'psychometrics'
-          ],
-          description: 'Type of export to generate'
-        },
-        version: {
-          type: 'string',
-          enum: ['v1', 'v2', 'v3'],
-          description: 'Coding result version for results-by-version exports'
-        },
-        format: {
-          type: 'string',
-          enum: ['csv', 'excel', 'json'],
-          description:
-            'File format for exports that support multiple formats. results-by-version supports csv and excel; coding-list supports csv, excel and json.'
-        },
-        matrixValue: {
-          type: 'string',
-          enum: ['code', 'score'],
-          description: 'Cell value for item-matrix exports'
-        },
-        partWholeCorrection: {
-          type: 'boolean',
-          description:
-            'Subtract the current item score from its domain score. Defaults to true.'
-        },
-        missingsProfileId: {
-          type: 'number',
-          description:
-            'Missing profile used for codes and missing scores. Required for item-matrix and every results-by-version export.'
-        },
-        notReachedScope: {
-          type: 'string',
-          enum: ['unit', 'testlet', 'booklet'],
-          description: 'Range used to distinguish mnr from omitted items'
-        },
-        recodeTrailingOmissions: {
-          type: 'boolean',
-          description:
-            'Recode trailing omissions as mnr for testlet or booklet scope'
-        },
-        items: {
-          type: 'array',
-          items: {
-            type: 'object',
-            required: ['unitId', 'itemId'],
-            properties: {
-              unitId: { type: 'string' },
-              itemId: { type: 'string' }
-            }
-          },
-          description: 'Selected VOMD items; omitted means all items'
-        },
-        domain: {
-          type: 'object',
-          description:
-            'Psychometric domain selection: the whole workspace or one complete, single-valued VOMD field'
-        },
-        maxCategoryCount: {
-          type: 'number',
-          description:
-            'Maximum number of raw categories per item. Defaults to 10.'
-        },
-        outputCommentsInsteadOfCodes: { type: 'boolean' },
-        includeReplayUrl: { type: 'boolean' },
-        includeResponseValues: { type: 'boolean' },
-        includeGeoGebraResponseValues: { type: 'boolean' },
-        includeGeoGebraFiles: { type: 'boolean' },
-        anonymizeCoders: { type: 'boolean' },
-        usePseudoCoders: { type: 'boolean' },
-        doubleCodingMethod: {
-          type: 'string',
-          enum: [
-            'new-row-per-variable',
-            'new-column-per-coder',
-            'most-frequent'
-          ]
-        },
-        includeComments: { type: 'boolean' },
-        includeModalValue: { type: 'boolean' },
-        includeDoubleCoded: { type: 'boolean' },
-        excludeAutoCoded: { type: 'boolean' },
-        trainingRequired: { type: 'boolean' },
-        authToken: { type: 'string' }
-      }
-    }
-  })
+
   @ApiOkResponse({
     description: 'Export job created successfully',
     schema: {
@@ -1348,8 +1163,8 @@ export class WorkspaceCodingExportController {
   })
   async startExportJob(
     @WorkspaceId() workspace_id: number,
-      @Req() req: Request,
-      @Body() body: unknown
+    @Req() req: Request,
+    @ValidatedBody('BackgroundExportRequest') body: RequestBody<'BackgroundExportRequest'>
   ): Promise<{ jobId: string; message: string }> {
     let request: BackgroundExportRequest;
     try {
@@ -1374,13 +1189,13 @@ export class WorkspaceCodingExportController {
       );
 
       return {
-        jobId: job.id.toString(),
+        jobId: requireJobId(job),
         message: `Export job created successfully. Job ID: ${job.id}`
       };
     } catch (error) {
       this.logger.error(
-        `Error creating export job: ${error.message}`,
-        error.stack
+        `Error creating export job: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw error;
     }
@@ -1479,7 +1294,7 @@ export class WorkspaceCodingExportController {
   })
   async getExportJobStatus(
     @WorkspaceId() workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<ExportJobStatusResponseDto> {
     try {
       const job = await this.jobQueueService.getExportJob(jobId);
@@ -1491,7 +1306,7 @@ export class WorkspaceCodingExportController {
       }
 
       const state = await job.getState();
-      const progress = this.toPublicExportProgress(await job.progress());
+      const progress = this.toPublicExportProgress(job.progress);
       const failedReason = job.failedReason;
       const status = this.mapExportJobState(state, job);
 
@@ -1517,10 +1332,10 @@ export class WorkspaceCodingExportController {
       };
     } catch (error) {
       this.logger.error(
-        `Error getting export job status: ${error.message}`,
-        error.stack
+        `Error getting export job status: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      return { error: error.message };
+      throw error;
     }
   }
 
@@ -1560,8 +1375,8 @@ export class WorkspaceCodingExportController {
   })
   async downloadExport(
     @Param('jobId') jobId: string,
-      @WorkspaceId() workspace_id: number,
-      @Res() res: Response
+    @WorkspaceId() workspace_id: number,
+    @Res() res: Response
   ): Promise<void> {
     try {
       const metadata = await this.exportArtifactService.getArtifact(jobId);
@@ -1608,11 +1423,60 @@ export class WorkspaceCodingExportController {
       );
     } catch (error) {
       this.logger.error(
-        `Error downloading export: ${error.message}`,
-        error.stack
+        `Error downloading export: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      res.status(500).json({ error: error.message });
+      rethrowDownloadError(error, res);
     }
+  }
+
+  @Get(':workspace_id/coding/export/item-matrix-diagnostics')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @ApiTags('coding')
+  @ApiParam({ name: 'workspace_id', type: Number })
+  @ApiOkResponse({ description: 'Persisted item matrix diagnoses, independent of export jobs' })
+  async listArchivedItemMatrixDiagnostics(
+    @WorkspaceId() workspaceId: number
+  ): Promise<ItemMatrixDiagnosticsArchiveEntryDto[]> {
+    return this.exportArtifactService.diagnosticsArchive.list(workspaceId);
+  }
+
+  @Get(':workspace_id/coding/export/item-matrix-diagnostics/:archiveId')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @ApiTags('coding')
+  @ApiParam({ name: 'workspace_id', type: Number })
+  @ApiParam({ name: 'archiveId', type: String })
+  @ApiOkResponse({ description: 'Persisted grouped item matrix diagnosis' })
+  async getArchivedItemMatrixDiagnostics(
+    @WorkspaceId() workspaceId: number,
+    @Param('archiveId') archiveId: string
+  ): Promise<ItemMatrixExportDiagnosticsDto> {
+    const archived = await this.exportArtifactService.diagnosticsArchive.get(workspaceId, archiveId);
+    if (!archived) throw new NotFoundException('Item matrix diagnosis not found');
+    return archived.diagnostics;
+  }
+
+  @Get(':workspace_id/coding/export/item-matrix-diagnostics/:archiveId/download')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @ApiTags('coding')
+  @ApiParam({ name: 'workspace_id', type: Number })
+  @ApiParam({ name: 'archiveId', type: String })
+  @ApiOkResponse({
+    description: 'Complete cell diagnosis as CSV',
+    content: {
+      'text/csv': { schema: { type: 'string', format: 'binary' } }
+    }
+  })
+  async downloadArchivedItemMatrixDiagnostics(
+    @WorkspaceId() workspaceId: number,
+    @Param('archiveId') archiveId: string,
+    @Res() res: Response
+  ): Promise<void> {
+    const filePath = await this.exportArtifactService.diagnosticsArchive.getCsvPath(workspaceId, archiveId);
+    if (!filePath) throw new NotFoundException('Item matrix diagnosis not found');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="Itemdatensatz-Diagnose-${archiveId}.csv"`);
+    await this.pipeExportStream(fs.createReadStream(filePath), res, 'Error streaming item matrix diagnosis');
   }
 
   @Get(':workspace_id/coding/export/job/:jobId/item-matrix-diagnostics')
@@ -1623,7 +1487,7 @@ export class WorkspaceCodingExportController {
   @ApiOkResponse({ description: 'Non-personal item matrix diagnostics' })
   async getItemMatrixExportDiagnostics(
     @WorkspaceId() workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<ItemMatrixExportDiagnosticsDto> {
     const job = await this.jobQueueService.getExportJob(jobId);
     if (!job) {
@@ -1660,8 +1524,8 @@ export class WorkspaceCodingExportController {
   })
   async downloadIncompleteItemMatrix(
     @WorkspaceId() workspace_id: number,
-      @Param('jobId') jobId: string,
-      @Res() res: Response
+    @Param('jobId') jobId: string,
+    @Res() res: Response
   ): Promise<void> {
     const job = await this.jobQueueService.getExportJob(jobId);
     if (!job) {
@@ -1743,17 +1607,17 @@ export class WorkspaceCodingExportController {
     }
   })
   async getExportJobs(@WorkspaceId() workspace_id: number): Promise<
-  Array<{
-    jobId: string;
-    status: ExportJobStateDto;
-    progress: number;
-    progressPhase?: ExportJobProgressPhaseDto;
-    processedRows?: number;
-    totalRows?: number;
-    progressMessage?: string;
-    exportType: string;
-    createdAt: number;
-  }>
+    Array<{
+      jobId: string;
+      status: ExportJobStateDto;
+      progress: number;
+      progressPhase?: ExportJobProgressPhaseDto;
+      processedRows?: number;
+      totalRows?: number;
+      progressMessage?: string;
+      exportType: string;
+      createdAt: number;
+    }>
   > {
     try {
       const jobs = await this.jobQueueService.getExportJobs(workspace_id);
@@ -1761,10 +1625,10 @@ export class WorkspaceCodingExportController {
       return await Promise.all(
         jobs.map(async job => {
           const state = await job.getState();
-          const progress = this.toPublicExportProgress(await job.progress());
+          const progress = this.toPublicExportProgress(job.progress);
 
           return {
-            jobId: job.id.toString(),
+            jobId: requireJobId(job),
             status: this.mapExportJobState(state, job),
             ...progress,
             exportType: job.data.exportType,
@@ -1774,8 +1638,8 @@ export class WorkspaceCodingExportController {
       );
     } catch (error) {
       this.logger.error(
-        `Error getting export jobs: ${error.message}`,
-        error.stack
+        `Error getting export jobs: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw error;
     }
@@ -1802,7 +1666,7 @@ export class WorkspaceCodingExportController {
   })
   async deleteExportJob(
     @WorkspaceId() workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
     try {
       const job = await this.jobQueueService.getExportJob(jobId);
@@ -1821,7 +1685,7 @@ export class WorkspaceCodingExportController {
 
       await this.exportArtifactService.deleteArtifacts(jobId);
 
-      const success = await this.jobQueueService.deleteExportJob(jobId);
+      const success = await this.jobQueueService.deleteExportJob(jobId, workspace_id);
       if (success) {
         return {
           success: true,
@@ -1834,13 +1698,10 @@ export class WorkspaceCodingExportController {
       };
     } catch (error) {
       this.logger.error(
-        `Error deleting export job: ${error.message}`,
-        error.stack
+        `Error deleting export job: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      return {
-        success: false,
-        message: error.message
-      };
+      throw error;
     }
   }
 
@@ -1865,7 +1726,7 @@ export class WorkspaceCodingExportController {
   })
   async cancelExportJob(
     @WorkspaceId() workspace_id: number,
-      @Param('jobId') jobId: string
+    @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
     try {
       // First, check the job state
@@ -1901,10 +1762,10 @@ export class WorkspaceCodingExportController {
       }
 
       // Mark the job as cancelled (for active jobs to check)
-      const marked = await this.jobQueueService.markExportJobCancelled(jobId);
+      const marked = await this.jobQueueService.markExportJobCancelled(jobId, workspace_id);
 
       // Try to remove the job from queue
-      const removed = await this.jobQueueService.cancelExportJob(jobId);
+      const removed = await this.jobQueueService.cancelExportJob(jobId, workspace_id);
 
       const stateAfterCancellationRequest = await job.getState();
       if (stateAfterCancellationRequest === 'completed') {
@@ -1952,13 +1813,10 @@ export class WorkspaceCodingExportController {
       };
     } catch (error) {
       this.logger.error(
-        `Error cancelling export job: ${error.message}`,
-        error.stack
+        `Error cancelling export job: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
-      return {
-        success: false,
-        message: error.message
-      };
+      throw error;
     }
   }
 }

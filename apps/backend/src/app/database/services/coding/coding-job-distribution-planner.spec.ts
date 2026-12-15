@@ -1,4 +1,4 @@
-import { CodingJobDistributionPlanner } from './coding-job-distribution-planner';
+import { CodingJobDistributionPlanner, distributionHash } from './coding-job-distribution-planner';
 
 type TestCoder = {
   id: number;
@@ -13,7 +13,7 @@ describe('CodingJobDistributionPlanner', () => {
     return Array.from({ length: count }, (_, index) => ({
       id: index + 1,
       weight: 1,
-      tieBreaker: planner.stableHash(`coder:${index + 1}`)
+      tieBreaker: distributionHash(`coder:${index + 1}`)
     }));
   }
 

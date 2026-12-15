@@ -6,10 +6,9 @@ import {
   Observable,
   of
 } from 'rxjs';
-import { CreateUserDto } from '../../../../../../../api-dto/user/create-user-dto';
+import type { RequestBody } from '../../../../../../../api-dto/request-contracts';
 import { UserFullDto } from '../../../../../../../api-dto/user/user-full-dto';
 import { UserInListDto } from '../../../../../../../api-dto/user/user-in-list-dto';
-import { UserWorkspaceAccessDto } from '../../../../../../../api-dto/workspaces/user-workspace-access-dto';
 import { SERVER_URL } from '../../../injection-tokens';
 
 @Injectable({
@@ -24,24 +23,22 @@ export class UserService {
       .get<UserInListDto[]>(`${this.serverUrl}admin/users/access/${workspaceId}`, {});
   }
 
-  saveUsers(workspaceId: number, users: UserWorkspaceAccessDto[]): Observable<UserWorkspaceAccessDto[]> {
+  saveUsers(workspaceId: number, users: RequestBody<'UsersController_updateUsersAccess'>): Observable<boolean> {
     return this.http
-      .patch<UserWorkspaceAccessDto[]>(`${this.serverUrl}admin/users/access/${workspaceId}`,
-      users,
-      {});
+      .patch<boolean>(`${this.serverUrl}admin/users/access/${workspaceId}`,
+        users,
+        {})
+      .pipe(catchError(() => of(false)));
   }
 
   getUsersFull(): Observable<UserFullDto[]> {
     return this.http
       .get<UserFullDto[]>(
-      `${this.serverUrl}admin/users/full`,
-      {})
-      .pipe(
-        catchError(() => of([]))
-      );
+        `${this.serverUrl}admin/users/full`,
+        {});
   }
 
-  addUser(newUser: CreateUserDto): Observable<boolean> {
+  addUser(newUser: RequestBody<'CreateUserDto'>): Observable<boolean> {
     return this.http
       .post(
         `${this.serverUrl}admin/users`,
@@ -49,20 +46,20 @@ export class UserService {
         {}
       )
       .pipe(
-        catchError(() => of(false)),
-        map(() => true)
+        map(() => true),
+        catchError(() => of(false))
       );
   }
 
-  changeUserData(userId: number, newData: UserFullDto): Observable<boolean> {
+  changeUserData(userId: number, newData: RequestBody<'UserFullDto'>): Observable<boolean> {
     return this.http
       .patch(
         `${this.serverUrl}admin/users/${userId}`,
         newData,
         {})
       .pipe(
-        catchError(() => of(false)),
-        map(() => true)
+        map(() => true),
+        catchError(() => of(false))
       );
   }
 
@@ -71,15 +68,15 @@ export class UserService {
       .delete(`${this.serverUrl}admin/users/${users.join(';')}`,
         {})
       .pipe(
-        catchError(() => of(false)),
-        map(() => true)
+        map(() => true),
+        catchError(() => of(false))
       );
   }
 
   getWorkspacesByUserList(userId: number): Observable<number[]> {
     return this.http
       .get<number[]>(`${this.serverUrl}admin/users/${userId}/workspaces`,
-      {})
+        {})
       .pipe(
         catchError(() => of([]))
       );
@@ -89,6 +86,7 @@ export class UserService {
     return this.http.post<boolean>(
       `${this.serverUrl}admin/users/${userId}/workspaces/`,
       workspaceIds,
-      {});
+      {})
+      .pipe(catchError(() => of(false)));
   }
 }

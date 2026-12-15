@@ -1,15 +1,20 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
 import { TranslateModule } from '@ngx-translate/core';
 import { provideHttpClient } from '@angular/common/http';
-import { ActivatedRoute, Router } from '@angular/router';
+import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { ActivatedRoute, NavigationStart, Router } from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import {
   BehaviorSubject, Observable, Subject, of, throwError
 } from 'rxjs';
+import { GermanTranslationsTestingModule, translateGerman } from '../../../testing/german-translations';
 import { HomeComponent } from './home.component';
 import { AuthService } from '../../core/services/auth.service';
 import { environment } from '../../../environments/environment';
-import { AppService, AuthBootstrapStatus } from '../../core/services/app.service';
+import {
+  AppService, AuthBootstrapStatus, AuthDataRefreshOutcome
+} from '../../core/services/app.service';
 import { SERVER_URL } from '../../injection-tokens';
 import { AuthDataDto } from '../../../../../../api-dto/auth-data-dto';
 import { UserService } from '../../shared/services/user/user.service';
@@ -72,6 +77,7 @@ describe('HomeComponent', () => {
   let snackBarOpen: jest.Mock;
   let routerNavigate: jest.Mock;
   let getUsers: jest.Mock;
+  let routerEvents: Subject<NavigationStart>;
 
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -81,13 +87,15 @@ describe('HomeComponent', () => {
     snackBarOpen = jest.fn();
     routerNavigate = jest.fn();
     getUsers = jest.fn();
+    routerEvents = new Subject<NavigationStart>();
     mockActivatedRoute.queryParams = queryParamsSubject.asObservable();
     mockAppService.authBootstrapStatus$ = authStatusSubject.asObservable();
     mockAppService.authData$ = authDataSubject.asObservable();
+    mockAppService.refreshAuthData.mockReturnValue(of('updated'));
     mockAuthService.isLoggedIn.mockReturnValue(true);
 
     await TestBed.configureTestingModule({
-      imports: [HomeComponent, TranslateModule.forRoot()],
+      imports: [GermanTranslationsTestingModule, HomeComponent, TranslateModule.forRoot()],
       providers: [
         { provide: ActivatedRoute, useValue: mockActivatedRoute },
         { provide: AuthService, useValue: mockAuthService },
@@ -107,13 +115,17 @@ describe('HomeComponent', () => {
         {
           provide: Router,
           useValue: {
+            currentNavigation: () => null,
+            lastSuccessfulNavigation: () => ({ previousNavigation: { id: 1 } }),
             navigate: routerNavigate,
             createUrlTree: jest.fn().mockReturnValue({}),
             serializeUrl: jest.fn().mockReturnValue('/workspace-admin/11'),
-            events: of({})
+            events: routerEvents.asObservable()
           }
         },
-        provideHttpClient()
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideZonelessChangeDetection()
       ]
     }).compileComponents();
   });
@@ -124,10 +136,40 @@ describe('HomeComponent', () => {
     fixture.detectChanges();
   }
 
-  it('should create', () => {
+  it.each(['rights', 'refresh'])('does not redirect after navigation starts during pending %s', async pending => {
+    const rights = new Subject<{ id: number; accessLevel: number; canCode: boolean }[]>();
+    const refresh = new Subject<AuthDataRefreshOutcome>();
+    getUsers.mockReturnValue(rights);
+    if (pending === 'refresh') mockAppService.refreshAuthData.mockReturnValue(refresh);
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11 } as WorkspaceFullDto]
+    });
+    createComponent();
+    routerEvents.next(new NavigationStart(2, '/workspace-admin/11/test-results'));
+    refresh.next('updated');
+    refresh.complete();
+    rights.next([{ id: 7, accessLevel: 1, canCode: true }]);
+    rights.complete();
+    await fixture.whenStable();
+    expect(routerNavigate).not.toHaveBeenCalledWith(['/coding']);
+  });
+
+  it('shows the empty state when authentication completes outside a template event', async () => {
+    authStatusSubject = new BehaviorSubject<AuthBootstrapStatus>('backend-login-running');
+    mockAppService.authBootstrapStatus$ = authStatusSubject.asObservable();
     createComponent();
 
-    expect(component).toBeTruthy();
+    expect(fixture.nativeElement.textContent).toContain(translateGerman('home.loading-user-workspaces'));
+
+    authDataSubject.next({ ...defaultAuthData, userId: 1 });
+    authStatusSubject.next('ready');
+    await fixture.whenStable();
+
+    expect(fixture.nativeElement.querySelector('h2').textContent.trim()).toBe('Keine Arbeitsbereiche verfügbar');
+    expect(fixture.nativeElement.textContent).toContain('Ihnen sind noch keine Arbeitsbereiche zugewiesen.');
+    expect(fixture.nativeElement.textContent).not.toContain(translateGerman('home.loading-user-workspaces'));
   });
 
   it('should require reauthentication for expired-session query params when Keycloak is logged out', () => {
@@ -248,6 +290,122 @@ describe('HomeComponent', () => {
 
     authStatusSubject.next('ready');
     expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the just-loaded memberships once on initial navigation and refreshes on return', async () => {
+    const router = TestBed.inject(Router);
+    const previous = jest.spyOn(router, 'lastSuccessfulNavigation');
+    previous.mockReturnValueOnce({ previousNavigation: null } as ReturnType<Router['lastSuccessfulNavigation']>);
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11, accessLevel: 1, canCode: true }]
+    });
+    createComponent();
+    await fixture.whenStable();
+    expect(mockAppService.refreshAuthData).not.toHaveBeenCalled();
+    expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
+    fixture.destroy();
+    createComponent();
+    expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(1);
+  });
+
+  it('should refresh existing auth data when returning to home', () => {
+    authDataSubject = new BehaviorSubject<AuthDataDto>({
+      ...defaultAuthData,
+      userId: 7,
+      isAdmin: true,
+      workspaces: [{ id: 11, name: 'Old' } as WorkspaceFullDto]
+    });
+    mockAppService.authData$ = authDataSubject.asObservable();
+    mockAppService.refreshAuthData.mockImplementation(() => {
+      authDataSubject.next({
+        ...defaultAuthData,
+        userId: 7,
+        isAdmin: true,
+        workspaces: [{ id: 12, name: 'Current' } as WorkspaceFullDto]
+      });
+      return of('updated');
+    });
+
+    createComponent();
+
+    expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(1);
+    expect(component.workspaces()).toEqual([{ id: 12, name: 'Current' }]);
+  });
+
+  it('should retry a failed background refresh on the next home visit', () => {
+    mockAppService.refreshAuthData.mockReturnValueOnce(of('failed'));
+
+    createComponent();
+    fixture.destroy();
+    createComponent();
+
+    expect(mockAppService.refreshAuthData).toHaveBeenCalledTimes(2);
+  });
+
+  it('redirects with the memberships from auth-data without loading other users', async () => {
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11, accessLevel: 1, canCode: true }]
+    });
+    createComponent();
+    await fixture.whenStable();
+    expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
+    expect(getUsers).not.toHaveBeenCalled();
+  });
+
+  it('should use existing auth data for pure coder routing when background refresh fails', async () => {
+    mockAppService.refreshAuthData.mockReturnValueOnce(of('failed'));
+    getUsers.mockReturnValue(of([{ id: 7, accessLevel: 1, canCode: true }]));
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11 } as WorkspaceFullDto]
+    });
+
+    createComponent();
+    await fixture.whenStable();
+
+    expect(getUsers).toHaveBeenCalledWith(11);
+    expect(routerNavigate).toHaveBeenCalledWith(['/coding']);
+  });
+
+  it('should cancel the background refresh when leaving home', () => {
+    const refreshResult = new Subject<AuthDataRefreshOutcome>();
+    mockAppService.refreshAuthData.mockReturnValueOnce(refreshResult);
+    getUsers.mockReturnValue(of([{ id: 7, accessLevel: 1, canCode: true }]));
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11 } as WorkspaceFullDto]
+    });
+
+    createComponent();
+    fixture.destroy();
+    refreshResult.next('updated');
+
+    expect(getUsers).not.toHaveBeenCalled();
+    expect(routerNavigate).not.toHaveBeenCalledWith(['/coding']);
+  });
+
+  it('cancels pending workspace access checks when leaving home', () => {
+    const users = new Subject<unknown[]>();
+    getUsers.mockReturnValue(users);
+    authDataSubject.next({
+      ...defaultAuthData,
+      userId: 7,
+      workspaces: [{ id: 11 } as WorkspaceFullDto]
+    });
+    createComponent();
+    expect(users.observed).toBe(true);
+
+    fixture.destroy();
+    expect(users.observed).toBe(false);
+    users.next([{ id: 7, accessLevel: 1, canCode: true }]);
+    users.complete();
+    expect(routerNavigate).not.toHaveBeenCalledWith(['/coding']);
   });
 
   it('should not route to coding when canCode is explicitly false for a level 1 user', async () => {

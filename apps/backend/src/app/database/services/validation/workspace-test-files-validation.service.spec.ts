@@ -2,6 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
+import publishedSchema from '@iqbspecs/coding-scheme/coding-scheme.schema.json';
+import validationSchema from '../../../schemas/coding-scheme.schema.json';
+import packagedSchema from '../../../../../../../schemas/coding-scheme.schema.json';
 import {
   TEST_FILES_VALIDATION_CACHE_VERSION,
   WorkspaceTestFilesValidationService
@@ -106,7 +109,7 @@ describe('WorkspaceTestFilesValidationService', () => {
 
     const expectedHash = crypto.createHash('sha256');
     expectedHash.update(JSON.stringify({
-      cacheVersion: 5,
+      cacheVersion: 6,
       exclusions: {
         ignoredUnits: [],
         ignoredBooklets: [],
@@ -116,7 +119,7 @@ describe('WorkspaceTestFilesValidationService', () => {
     }));
     expectedHash.update('\n');
 
-    expect(TEST_FILES_VALIDATION_CACHE_VERSION).toBe(5);
+    expect(TEST_FILES_VALIDATION_CACHE_VERSION).toBe(6);
     expect(fingerprint).toBe(expectedHash.digest('hex'));
   });
 
@@ -307,17 +310,7 @@ describe('WorkspaceTestFilesValidationService', () => {
     expect(firstFingerprint).toBe(secondFingerprint);
   });
 
-  it('should treat missing IQB-SCHEMER-1.1 as present (with warning) if IQB-SCHEMER-2.5 exists', async () => {
-    const workspaceId = 1;
-
-    // Mock data
-    const unitContent = `
-      <Unit>
-        <Metadata><Id>UNIT1</Id></Metadata>
-        <CodingSchemeRef schemer="IQB-SCHEMER-1.1"/>
-      </Unit>
-    `;
-
+  function mockValidationFiles(unitIds: string[], references: string, schemer = 'IQB-SCHEMER-2.5.HTML') {
     const testTakerContent = `
       <TestTakers>
         <Group id="G1">
@@ -331,15 +324,19 @@ describe('WorkspaceTestFilesValidationService', () => {
     const bookletContent = `
       <Booklet>
          <Units>
-           <Unit id="UNIT1" />
+           ${unitIds.map(id => `<Unit id="${id}" />`).join('')}
          </Units>
       </Booklet>
     `;
 
     const mockBooklets = [{ file_id: 'BOOKLET1', data: bookletContent, file_type: 'Booklet' }];
-    const mockUnits = [{ file_id: 'UNIT1', data: unitContent, file_type: 'Unit' }];
+    const mockUnits = unitIds.map(id => ({
+      file_id: id,
+      data: `<Unit><Metadata><Id>${id}</Id></Metadata>${references}</Unit>`,
+      file_type: 'Unit'
+    }));
     const mockSchemers = [{
-      file_id: 'IQB-SCHEMER-2.5.HTML', filename: 'IQB-SCHEMER-2.5.HTML', data: '{}', file_type: 'Schemer'
+      file_id: schemer, filename: schemer, data: '{}', file_type: 'Schemer'
     }];
     const mockTestTakers = [{ file_id: 'TESTTAKER1', data: testTakerContent, file_type: 'TestTakers' }];
     const mockAllFiles = [...mockBooklets, ...mockUnits, ...mockSchemers, ...mockTestTakers].map((f, i) => ({ ...f, id: i + 1 }));
@@ -382,16 +379,45 @@ describe('WorkspaceTestFilesValidationService', () => {
     // getAllResourceIds using QueryBuilder
     const qbMock = fileUploadRepository.createQueryBuilder();
     qbMock.getRawMany
-      .mockResolvedValueOnce([{ file_id: 'IQB-SCHEMER-2.5.HTML', filename: 'IQB-SCHEMER-2.5.HTML' }])
+      .mockResolvedValueOnce([{ file_id: schemer, filename: schemer }])
       .mockResolvedValueOnce([]); // end loop
+  }
 
-    // Execute
-    const result = await service.validateTestFiles(workspaceId);
+  it('reports a shared missing reference once overall and once for each affected unit', async () => {
+    mockValidationFiles(['UNIT1', 'UNIT2'], '<DefinitionRef>shared.voud</DefinitionRef>');
+    const result = await service.validateTestFiles(1);
+    expect(result.validationResults[0].definitions).toEqual({
+      complete: false,
+      missing: ['SHARED.VOUD'],
+      files: [{ filename: 'SHARED.VOUD', exists: false }],
+      missingRefsPerUnit: [
+        { unit: 'UNIT1', missingRefs: ['SHARED.VOUD'] },
+        { unit: 'UNIT2', missingRefs: ['SHARED.VOUD'] }
+      ]
+    });
+  });
 
-    // Verification
+  it.each([
+    { reference: 'IQB-SCHEMER-2.5', used: true },
+    { reference: 'IQB-SCHEMER-2.5.1', used: false }
+  ])('agrees on patch matching and unused files for $reference', async ({ reference, used }) => {
+    const filename = 'IQB-SCHEMER-2.5.2.HTML';
+    mockValidationFiles(['UNIT1'], `<CodingSchemeRef schemer="${reference}"/>`, filename);
+    const result = await service.validateTestFiles(1);
+
+    expect(result.validationResults[0].schemer.complete).toBe(used);
+    expect((result.unusedTestFiles ?? []).some(file => file.filename === filename)).toBe(!used);
+  });
+
+  it('should treat missing IQB-SCHEMER-1.1 as present (with warning) if IQB-SCHEMER-2.5 exists', async () => {
+    mockValidationFiles(['UNIT1'], '<CodingSchemeRef schemer="IQB-SCHEMER-1.1"/>');
+    const result = await service.validateTestFiles(1);
     const files = result.validationResults[0].schemer.files || [];
     const schemerFileEntry = files.find(f => f.filename === 'IQB-SCHEMER-1.1');
 
+    expect(result.validationResults[0].schemer).toMatchObject({
+      complete: true, missing: [], missingRefsPerUnit: []
+    });
     expect(schemerFileEntry).toBeDefined();
     expect(schemerFileEntry?.exists).toBe(true);
     expect(schemerFileEntry?.schemaErrors).toEqual(expect.arrayContaining([
@@ -430,6 +456,39 @@ describe('WorkspaceTestFilesValidationService', () => {
     const result = results.get('UNIT_A.VOCS');
 
     expect(result).toEqual({ schemaValid: true, errors: [], warnings: [] });
+  });
+
+  it('keeps both distributed VOCS schemas aligned with the installed coding scheme', () => {
+    expect(validationSchema).toEqual(publishedSchema);
+    expect(packagedSchema).toEqual(publishedSchema);
+  });
+
+  it('accepts the 3.5 source options and still rejects unknown options', async () => {
+    const file = (name: string, processing: string[]) => ({
+      file_id: name,
+      filename: name,
+      file_type: 'Resource',
+      data: JSON.stringify({
+        version: '3.5',
+        variableCodings: [{
+          id: 'combined',
+          sourceType: 'CONCAT_CODE',
+          deriveSources: ['a', 'b'],
+          sourceParameters: { processing },
+          codes: [{ id: 1 }]
+        }]
+      })
+    });
+    fileUploadRepository.find.mockResolvedValue([
+      file('CURRENT.VOCS', ['TAKE_DISPLAYED_AS_ZERO_IF_PARTIAL', 'TAKE_EMPTY_AS_ZERO_IF_PARTIAL']),
+      file('UNKNOWN.VOCS', ['UNKNOWN_OPTION'])
+    ]);
+    const validator = service as unknown as {
+      validateAllCodingSchemes(workspaceId: number): Promise<Map<string, { schemaValid: boolean }>>;
+    };
+    const results = await validator.validateAllCodingSchemes(1);
+    expect(results.get('CURRENT.VOCS')).toEqual({ schemaValid: true, errors: [], warnings: [] });
+    expect(results.get('UNKNOWN.VOCS')?.schemaValid).toBe(false);
   });
 
   it('should tolerate legacy codeModel NONE as a validation warning', async () => {

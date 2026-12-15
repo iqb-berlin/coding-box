@@ -1,6 +1,6 @@
-import { CommonModule } from '@angular/common';
+import { TranslateModule } from '@ngx-translate/core';
 import {
-  Component, Inject, ViewChild, AfterViewInit
+  Component, viewChild, ChangeDetectionStrategy, inject
 } from '@angular/core';
 import {
   MAT_DIALOG_DATA,
@@ -10,6 +10,7 @@ import {
 import { MatButtonModule } from '@angular/material/button';
 import { FormsModule } from '@angular/forms';
 import { MatListModule, MatSelectionList } from '@angular/material/list';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { getFileTypeLabel } from '../../utils/file-utils';
 
 export type TestFilesZipExportOptions = {
@@ -22,23 +23,23 @@ export type TestFilesZipExportOptionsDialogData = {
 };
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-files-zip-export-options-dialog',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatDialogModule,
     MatButtonModule,
     MatListModule,
     FormsModule
   ],
   template: `
-    <h1 mat-dialog-title>Export-Optionen</h1>
+    <h1 mat-dialog-title>{{ 'ui-text.test-files-zip-export-options-dialog.title' | translate }}</h1>
     <div mat-dialog-content>
-      <p>Wählen Sie aus, welche Dateitypen im ZIP enthalten sein sollen.</p>
+      <p>{{ 'ui-text.test-files-zip-export-options-dialog.description' | translate }}</p>
 
       <div class="selection-actions">
-        <button mat-button (click)="selectAll()">Alle auswählen</button>
-        <button mat-button (click)="deselectAll()">Alle abwählen</button>
+        <button mat-button (click)="selectAll()">{{ 'manual-coding-export.select-all' | translate }}</button>
+        <button mat-button (click)="deselectAll()">{{ 'manual-coding-export.deselect-all' | translate }}</button>
       </div>
 
       <div class="list-container">
@@ -47,16 +48,16 @@ export type TestFilesZipExportOptionsDialogData = {
           (selectionChange)="onSelectionChange()"
         >
           @for (type of dialogData.availableFileTypes; track type) {
-          <mat-list-option [value]="type">{{ getFileTypeLabel(type) }}</mat-list-option>
+          <mat-list-option [value]="type" [selected]="data.fileTypes.includes(type)">{{ getFileTypeLabel(type) }}</mat-list-option>
           }
         </mat-selection-list>
       </div>
     </div>
 
     <div mat-dialog-actions align="end">
-      <button mat-button (click)="cancel()">Abbrechen</button>
+      <button mat-button (click)="cancel()">{{ 'cancel' | translate }}</button>
       <button mat-raised-button color="primary" (click)="download()">
-        Download
+        {{ 'ui-text.test-files-zip-export-options-dialog.download' | translate }}
       </button>
     </div>
   `,
@@ -78,58 +79,49 @@ export type TestFilesZipExportOptionsDialogData = {
     `
   ]
 })
-export class TestFilesZipExportOptionsDialogComponent implements AfterViewInit {
-  @ViewChild('fileTypesList') fileTypesList!: MatSelectionList;
+export class TestFilesZipExportOptionsDialogComponent {
+  private readonly uiTranslate = injectUiTranslator();
 
-  data: TestFilesZipExportOptions = {
+  private dialogRef = inject<MatDialogRef<TestFilesZipExportOptionsDialogComponent>>(MatDialogRef);
+  protected dialogData = inject<TestFilesZipExportOptionsDialogData>(MAT_DIALOG_DATA);
+
+  readonly fileTypesList = viewChild.required<MatSelectionList>('fileTypesList');
+
+  protected data: TestFilesZipExportOptions = {
     fileTypes: []
   };
 
-  getFileTypeLabel = getFileTypeLabel;
+  protected getFileTypeLabel = getFileTypeLabel.bind(undefined, this.uiTranslate);
 
-  constructor(
-    private dialogRef: MatDialogRef<TestFilesZipExportOptionsDialogComponent>,
-    @Inject(MAT_DIALOG_DATA)
-    public dialogData: TestFilesZipExportOptionsDialogData
-  ) {
+  constructor() {
+    const dialogData = this.dialogData;
+
     this.data.fileTypes = [
       ...(dialogData.selectedFileTypes || dialogData.availableFileTypes || [])
     ];
   }
 
-  ngAfterViewInit(): void {
-    setTimeout(() => {
-      if (this.fileTypesList && this.data.fileTypes.length > 0) {
-        this.fileTypesList.options.forEach(option => {
-          if (this.data.fileTypes.includes(option.value)) {
-            option.selected = true;
-          }
-        });
-      }
-    });
-  }
-
-  onSelectionChange(): void {
-    this.data.fileTypes = this.fileTypesList.selectedOptions.selected.map(
+  protected onSelectionChange(): void {
+    this.data.fileTypes = this.fileTypesList().selectedOptions.selected.map(
       option => option.value
     );
   }
 
-  selectAll(): void {
-    this.fileTypesList.selectAll();
+  protected selectAll(): void {
+    this.fileTypesList().selectAll();
     this.onSelectionChange();
   }
 
-  deselectAll(): void {
-    this.fileTypesList.deselectAll();
+  protected deselectAll(): void {
+    this.fileTypesList().deselectAll();
     this.onSelectionChange();
   }
 
-  download(): void {
+  protected download(): void {
     this.dialogRef.close(this.data);
   }
 
-  cancel(): void {
+  protected cancel(): void {
     this.dialogRef.close(undefined);
   }
 }

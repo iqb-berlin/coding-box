@@ -57,10 +57,6 @@ describe('TestResultService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getTestResults', () => {
     it('should delegate to cache service', () => {
       const mockResponse = { data: [], total: 0 };
@@ -72,6 +68,15 @@ describe('TestResultService', () => {
 
       expect(cacheServiceMock.getTestResults).toHaveBeenCalledWith(mockWorkspaceId, 1, 10, 'search');
     });
+  });
+
+  it('handles a failed deletion preview locally without submitting a deletion job', () => {
+    const result = jest.fn();
+    service.previewDeleteTestResults(mockWorkspaceId, { scope: 'filteredPersons' }).subscribe(result);
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/delete-preview`);
+    expect(req.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
+    req.flush('Error', { status: 500, statusText: 'Server Error' });
+    expect(result).toHaveBeenCalledWith(null);
   });
 
   describe('getFlatResponses', () => {
@@ -232,6 +237,15 @@ describe('TestResultService', () => {
   });
 
   describe('quickSearch', () => {
+    it('requests the bounded preview only for response searches', () => {
+      service.quickSearch(mockWorkspaceId, '01', 8, 'response').subscribe();
+      const request = httpMock.expectOne(req => req.params.get('q') === '01' &&
+        req.params.get('kind') === 'response' &&
+        req.url === `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results/quick-search`);
+      expect(request.request.params.get('responsePreview')).toBe('true');
+      request.flush({});
+    });
+
     it('should fetch quick search results', () => {
       const mockResponse = {
         query: 'unit',

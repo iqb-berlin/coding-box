@@ -1,6 +1,8 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 import WorkspaceUser from '../../entities/workspace_user.entity';
 import { UsersService } from './users.service';
+import { JournalService } from '../shared/journal.service';
 
 const createLockedRowsQuery = (rows: unknown[] = []) => ({
   setLock: jest.fn().mockReturnThis(),
@@ -15,6 +17,7 @@ const createRepo = () => {
     findOne: jest.fn(),
     create: jest.fn(value => ({ id: 77, ...value })),
     save: jest.fn(value => Promise.resolve(Array.isArray(value) ? value : { id: 77, ...value })),
+    exists: jest.fn().mockResolvedValue(true),
     upsert: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
@@ -42,6 +45,7 @@ describe('UsersService', () => {
   let service: UsersService;
 
   beforeEach(() => {
+    jest.spyOn(JournalService, 'recordEventInTransaction').mockResolvedValue({} as never);
     usersRepository = createRepo();
     workspaceUserRepository = createRepo();
     const transactionManager = {
@@ -55,6 +59,36 @@ describe('UsersService', () => {
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger, 'error').mockImplementation(jest.fn());
   });
 
+  it('does not persist a supplied primary key or relations when creating a user', async () => {
+    usersRepository.findOne.mockResolvedValue(null);
+    await service.createUser({ username: 'New', id: 99, workspaces: [{ workspaceId: 88 }] } as never);
+    expect(usersRepository.create.mock.calls[0][0]).not.toHaveProperty('id');
+    expect(usersRepository.create.mock.calls[0][0]).not.toHaveProperty('workspaces');
+    expect(usersRepository.save).toHaveBeenCalledWith(expect.objectContaining({ id: 77, username: 'New' }));
+  });
+
+  it('uses the URL user ID and ignores protected properties in update JSON', async () => {
+    usersRepository.findOne.mockResolvedValue({ id: 7, username: 'Original' });
+    await service.updateUser(7, {
+      id: 99,
+      username: 'Updated',
+      isAdmin: false,
+      description: '',
+      identity: 'foreign-identity',
+      issuer: 'foreign-issuer',
+      workspaces: [{ workspaceId: 88 }]
+    } as never);
+    expect(usersRepository.save).toHaveBeenCalledWith({
+      id: 7, username: 'Updated', isAdmin: false, description: ''
+    });
+  });
+
+  it('returns 404 and performs no write when updating a missing user', async () => {
+    usersRepository.findOne.mockResolvedValue(null);
+    await expect(service.updateUser(7, { username: 'Updated' })).rejects.toBeInstanceOf(NotFoundException);
+    expect(usersRepository.save).not.toHaveBeenCalled();
+  });
+
   it('lists users with and without workspace filters', async () => {
     workspaceUserRepository.find.mockResolvedValue([{ userId: 2, accessLevel: 3, canCode: true }]);
     usersRepository.find.mockResolvedValue([
@@ -62,11 +96,14 @@ describe('UsersService', () => {
       { id: 2, username: 'bob', isAdmin: false }
     ]);
 
-    await expect(service.getAllUsers(10)).resolves.toEqual([{ id: 2, username: 'bob', isAdmin: false }]);
+    await expect(service.getAllUsers(10)).resolves.toEqual([{
+      id: 2, username: 'bob', displayName: '', isAdmin: false
+    }]);
     await expect(service.getUsersWithWorkspaceAccess(10)).resolves.toEqual([{
       id: 2,
       name: 'bob',
       username: 'bob',
+      displayName: '',
       accessLevel: 3,
       canCode: true,
       isAdmin: false
@@ -267,7 +304,7 @@ describe('UsersService', () => {
         canCode: true,
         accessLevel: expect.any(Object)
       }),
-      select: ['userId']
+      select: { userId: true }
     }));
 
     workspaceUserRepository.find.mockResolvedValueOnce([{ userId: 1 }]);
@@ -285,12 +322,25 @@ describe('UsersService', () => {
         accessLevel: expect.any(Object),
         canCode: true
       }),
-      select: ['userId']
+      select: { userId: true }
     }));
 
     workspaceUserRepository.findOne.mockResolvedValueOnce(null);
     await expect(service.canUserCodeInWorkspace(2, 7)).resolves.toBe(false);
     await expect(service.canUserCodeInWorkspace(0, 7)).resolves.toBe(false);
+  });
+
+  it('reads coding capability from the caller transaction when supplied', async () => {
+    const findOne = jest.fn().mockResolvedValue(null);
+    const manager = { getRepository: jest.fn().mockReturnValue({ findOne }) };
+    workspaceUserRepository.findOne.mockResolvedValue({ userId: 1 });
+
+    await expect(service.canUserCodeInWorkspace(1, 7, manager as unknown as EntityManager)).resolves.toBe(false);
+    expect(manager.getRepository).toHaveBeenCalledWith(WorkspaceUser);
+    expect(findOne).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ workspaceId: 7, userId: 1, canCode: true })
+    }));
+    expect(workspaceUserRepository.findOne).not.toHaveBeenCalled();
   });
 
   it('returns access levels, workspace ids and users by identity or id', async () => {
@@ -345,6 +395,44 @@ describe('UsersService', () => {
     await expect(service.removeIds([2, 3], 1)).rejects.toBeInstanceOf(ForbiddenException);
     usersRepository.count.mockResolvedValueOnce(5);
     await expect(service.removeIds([2], 1)).resolves.toBeUndefined();
+  });
+
+  it('reports success when removing all workspace assignments', async () => {
+    workspaceUserRepository.find.mockResolvedValueOnce([{
+      userId: 1,
+      workspaceId: 2,
+      accessLevel: 1,
+      canCode: true
+    }]);
+    mockLockedWorkspaceUsers(workspaceUserRepository, [
+      {
+        userId: 1,
+        workspaceId: 2,
+        accessLevel: 1,
+        canCode: true
+      },
+      {
+        userId: 9,
+        workspaceId: 2,
+        accessLevel: 3,
+        canCode: false
+      }
+    ]);
+
+    await expect(service.assignUserWorkspaces(1, [])).resolves.toBe(true);
+    expect(workspaceUserRepository.delete).toHaveBeenCalledWith({
+      userId: 1,
+      workspaceId: expect.any(Object)
+    });
+    expect(workspaceUserRepository.save).not.toHaveBeenCalled();
+  });
+
+  it('rejects empty workspace assignments for a missing user', async () => {
+    usersRepository.exists.mockResolvedValueOnce(false);
+
+    await expect(service.assignUserWorkspaces(99, [])).rejects.toBeInstanceOf(NotFoundException);
+    expect(workspaceUserRepository.delete).not.toHaveBeenCalled();
+    expect(workspaceUserRepository.save).not.toHaveBeenCalled();
   });
 
   it('rejects user deletions that remove the final workspace study manager', async () => {
@@ -473,6 +561,51 @@ describe('UsersService', () => {
     ]);
   });
 
+  it('audits a membership re-created after it was removed before acquiring the workspace lock', async () => {
+    workspaceUserRepository.find.mockResolvedValueOnce([{
+      userId: 1, workspaceId: 2, accessLevel: 1, canCode: true
+    }]);
+    mockLockedWorkspaceUsers(workspaceUserRepository, [{
+      userId: 9, workspaceId: 2, accessLevel: 3, canCode: false
+    }]);
+    jest.mocked(JournalService.recordEventInTransaction).mockClear();
+
+    await expect(service.assignUserWorkspaces(1, [2], 8)).resolves.toBe(true);
+
+    expect(JournalService.recordEventInTransaction).toHaveBeenCalledTimes(1);
+    expect(JournalService.recordEventInTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      workspaceId: 2,
+      actorUserId: 8,
+      eventType: 'ACCESS_LEVEL_CHANGED',
+      entityId: 1,
+      details: {
+        previousAccessLevel: 0, accessLevel: 1, previousCanCode: false, canCode: true
+      }
+    }));
+  });
+
+  it('does not audit stale rights when the locked membership already has the requested rights', async () => {
+    workspaceUserRepository.find.mockResolvedValueOnce([{
+      userId: 1, workspaceId: 2, accessLevel: 1, canCode: true
+    }]);
+    mockLockedWorkspaceUsers(workspaceUserRepository, [
+      {
+        userId: 1, workspaceId: 2, accessLevel: 2, canCode: false
+      },
+      {
+        userId: 9, workspaceId: 2, accessLevel: 3, canCode: false
+      }
+    ]);
+    jest.mocked(JournalService.recordEventInTransaction).mockClear();
+
+    await expect(service.assignUserWorkspaces(1, [2], 8)).resolves.toBe(true);
+
+    expect(workspaceUserRepository.save).toHaveBeenCalledWith([{
+      userId: 1, workspaceId: 2, accessLevel: 2, canCode: false
+    }]);
+    expect(JournalService.recordEventInTransaction).not.toHaveBeenCalled();
+  });
+
   it('rejects workspace assignment changes that remove the final study manager', async () => {
     workspaceUserRepository.find.mockResolvedValueOnce([{
       userId: 1,
@@ -509,7 +642,7 @@ describe('UsersService', () => {
     await expect(service.createUser({ username: 'new' } as never)).resolves.toBe(77);
   });
 
-  it('handles admin checks and keycloak users', async () => {
+  it('handles admin checks and OIDC provider users', async () => {
     usersRepository.findOne
       .mockResolvedValueOnce({ isAdmin: true })
       .mockResolvedValueOnce(null)
@@ -520,24 +653,111 @@ describe('UsersService', () => {
 
     await expect(service.getUserIsAdmin(1)).resolves.toBe(true);
     await expect(service.getUserIsAdmin(2)).resolves.toBe(false);
-    await expect(service.createKeycloakUser({
+    await expect(service.createOidcProviderUser({
       username: 'u', identity: 'new', issuer: 'iss', isAdmin: true
     } as never)).resolves.toBe(10);
     expect(usersRepository.update).toHaveBeenCalledWith({ id: 10 }, { identity: 'new', isAdmin: true });
-    await expect(service.createKeycloakUser({
+    await expect(service.createOidcProviderUser({
       username: 'fresh', identity: 'id', issuer: 'iss', isAdmin: false
     } as never)).resolves.toBe(77);
   });
 
-  it('does not demote existing database admins during keycloak login', async () => {
+  it('does not demote existing database admins during OIDC login', async () => {
     usersRepository.findOne.mockResolvedValueOnce({
       id: 10, username: 'u', identity: 'old', issuer: 'iss', isAdmin: true
     });
 
-    await expect(service.createKeycloakUser({
+    await expect(service.createOidcProviderUser({
       username: 'u', identity: 'new', issuer: 'iss', isAdmin: false
     } as never)).resolves.toBe(10);
 
     expect(usersRepository.update).toHaveBeenCalledWith({ id: 10 }, { identity: 'new' });
+  });
+
+  describe.each(['createOidcProviderUser', 'syncKeycloakUser'] as const)('%s profile names', method => {
+    const profile = {
+      username: 'profile-user', identity: 'subject', issuer: 'https://issuer.example', isAdmin: false
+    };
+
+    it('persists trimmed given and family names for new users', async () => {
+      usersRepository.findOne.mockResolvedValue(null);
+      await service[method]({ ...profile, firstName: ' Ada ', lastName: ' Lovelace ' });
+      expect(usersRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        firstName: 'Ada', lastName: 'Lovelace'
+      }));
+    });
+
+    it('fills and refreshes names of existing users without changing their ID or admin rights', async () => {
+      usersRepository.findOne.mockResolvedValue({
+        ...profile, id: 7, isAdmin: true, firstName: null, lastName: 'Old name'
+      });
+      await expect(service[method]({ ...profile, firstName: 'Ada', lastName: 'Lovelace' })).resolves.toBe(7);
+      expect(usersRepository.update).toHaveBeenCalledWith({ id: 7 }, { firstName: 'Ada', lastName: 'Lovelace' });
+    });
+
+    it('retains names when claims are omitted and skips unchanged profiles', async () => {
+      usersRepository.findOne.mockResolvedValue({
+        ...profile, id: 7, firstName: 'Ada', lastName: 'Lovelace'
+      });
+      await service[method](profile);
+      await service[method]({ ...profile, firstName: null, lastName: null } as never);
+      await service[method]({ ...profile, firstName: 'Ada', lastName: 'Lovelace' });
+      expect(usersRepository.update).not.toHaveBeenCalled();
+    });
+
+    it('clears an explicitly empty name without clearing an omitted name', async () => {
+      usersRepository.findOne.mockResolvedValue({
+        ...profile, id: 7, firstName: 'Ada', lastName: 'Lovelace'
+      });
+      await service[method]({ ...profile, firstName: '  ' });
+      expect(usersRepository.update).toHaveBeenCalledWith({ id: 7 }, { firstName: '' });
+    });
+  });
+
+  it.each(['createOidcProviderUser', 'syncKeycloakUser'] as const)('logs only event and internal user ID during %s', async method => {
+    const profile = {
+      username: 'private-login',
+      identity: 'private-subject',
+      issuer: 'https://private-issuer.example',
+      email: 'private@example.org',
+      firstName: 'Private',
+      lastName: 'Person',
+      isAdmin: false
+    };
+    const logger = (service as unknown as { logger: { log: jest.Mock } }).logger;
+    usersRepository.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      ...profile, id: 77, firstName: 'Old'
+    });
+
+    await service[method](profile);
+    await service[method](profile);
+
+    const provider = method === 'createOidcProviderUser' ? 'oidc' : 'keycloak';
+    expect(logger.log.mock.calls).toEqual([
+      [{ event: `user.${provider}.created`, userId: 77 }],
+      [{ event: `user.${provider}.updated`, userId: 77 }]
+    ]);
+  });
+
+  it.each([
+    [' Ada ', ' Lovelace ', 'Ada Lovelace'],
+    ['Ada', null, 'Ada'],
+    [undefined, 'Lovelace', 'Lovelace'],
+    [null, null, '']
+  ])('returns display names for full and workspace lists (%s, %s)', async (firstName, lastName, displayName) => {
+    usersRepository.find.mockResolvedValue([{
+      id: 7, username: 'ada-login', isAdmin: false, firstName, lastName
+    }]);
+    workspaceUserRepository.find.mockResolvedValue([{ userId: 7, accessLevel: 3 }]);
+    await expect(service.getAllUsers()).resolves.toEqual([
+      {
+        id: 7, username: 'ada-login', isAdmin: false, displayName
+      }
+    ]);
+    await expect(service.getUsersWithWorkspaceAccess(1)).resolves.toEqual([
+      expect.objectContaining({
+        id: 7, name: 'ada-login', username: 'ada-login', displayName
+      })
+    ]);
   });
 });

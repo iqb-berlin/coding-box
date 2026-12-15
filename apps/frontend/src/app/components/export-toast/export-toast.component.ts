@@ -1,8 +1,8 @@
 import {
-  Component, inject, OnDestroy, OnInit
+  Component, DestroyRef, inject, linkedSignal,
+  computed, ChangeDetectionStrategy
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { MatCardModule } from '@angular/material/card';
+
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
@@ -10,8 +10,8 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { Subject } from 'rxjs';
-import { take, takeUntil } from 'rxjs/operators';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { take } from 'rxjs/operators';
 import {
   ExportJob,
   ExportJobService
@@ -27,11 +27,10 @@ import {
 import { ItemMatrixDiagnosticsDialogComponent } from './item-matrix-diagnostics-dialog.component';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-export-toast',
   standalone: true,
   imports: [
-    CommonModule,
-    MatCardModule,
     MatButtonModule,
     MatIconModule,
     MatProgressBarModule,
@@ -43,12 +42,13 @@ import { ItemMatrixDiagnosticsDialogComponent } from './item-matrix-diagnostics-
   templateUrl: './export-toast.component.html',
   styleUrls: ['./export-toast.component.scss']
 })
-export class ExportToastComponent implements OnInit, OnDestroy {
+export class ExportToastComponent {
   private exportJobService = inject(ExportJobService);
   private translateService = inject(TranslateService);
   private dialog = inject(MatDialog);
   private snackBar = inject(MatSnackBar);
-  private destroy$ = new Subject<void>();
+
+  private readonly destroyRef = inject(DestroyRef);
   private readonly exportTypeLabelKeys: Record<string, string> = {
     aggregated: 'export-toast.types.aggregated',
     'by-coder': 'export-toast.types.by-coder',
@@ -61,44 +61,40 @@ export class ExportToastComponent implements OnInit, OnDestroy {
     psychometrics: 'export-toast.types.psychometrics'
   };
 
-  jobs: ExportJob[] = [];
-  isCollapsed = false;
+  readonly jobs = toSignal(this.exportJobService.jobs$, { requireSync: true });
+  readonly hasJobs = computed<boolean>(() => this.jobs().length > 0);
 
-  ngOnInit(): void {
-    this.exportJobService.jobs$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(jobs => {
-        this.jobs = jobs;
-      });
-  }
+  readonly isCollapsed = linkedSignal({
+    source: this.hasJobs,
+    computation: () => true
+  });
 
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
-  }
-
-  get hasJobs(): boolean {
-    return this.jobs.length > 0;
-  }
-
-  get activeJobCount(): number {
-    return this.jobs.filter(
-      j => j.status === 'waiting' ||
+  readonly activeJobCount = computed<number>(() => this.jobs().filter(
+    j => j.status === 'waiting' ||
         j.status === 'active' ||
         j.status === 'downloading'
-    ).length;
-  }
+  ).length);
 
-  get completedJobCount(): number {
-    return this.jobs.filter(j => j.status === 'completed').length;
-  }
+  readonly completedJobCount = computed<number>(() => this.jobs().filter(j => j.status === 'completed').length);
 
-  get failedJobCount(): number {
-    return this.jobs.filter(j => j.status === 'failed').length;
-  }
+  readonly failedJobCount = computed<number>(() => this.jobs().filter(j => j.status === 'failed').length);
+
+  protected readonly statusCounts = computed(() => [
+    { label: 'export-toast.running', icon: 'schedule', count: this.activeJobCount() },
+    { label: 'export-toast.completed', icon: 'check_circle', count: this.completedJobCount() },
+    { label: 'export-toast.failed', icon: 'error', count: this.failedJobCount() },
+    { label: 'export-toast.cancelled', icon: 'cancel', count: this.jobs().filter(job => job.status === 'cancelled').length }
+  ].filter(status => status.count > 0));
 
   toggleCollapse(): void {
-    this.isCollapsed = !this.isCollapsed;
+    this.isCollapsed.set(!this.isCollapsed());
+  }
+
+  protected closeOutside(target: EventTarget | null, panel: HTMLElement): void {
+    // Keep the job available when returning from its Material dialogs.
+    if (target instanceof Element && !panel.contains(target) && !target.closest('.cdk-overlay-container')) {
+      this.isCollapsed.set(true);
+    }
   }
 
   getStatusIcon(status: ExportJob['status']): string {
@@ -241,7 +237,7 @@ export class ExportToastComponent implements OnInit, OnDestroy {
   removeJob(job: ExportJob): void {
     this.exportJobService
       .removeJob(job.jobId)
-      .pipe(take(1), takeUntil(this.destroy$))
+      .pipe(take(1), takeUntilDestroyed(this.destroyRef))
       .subscribe(removed => {
         if (!removed) {
           this.snackBar.open(
@@ -257,7 +253,7 @@ export class ExportToastComponent implements OnInit, OnDestroy {
     this.exportJobService.cancelJob(job);
   }
 
-  isItemMatrixResolutionError(
+  protected isItemMatrixResolutionError(
     job: ExportJob
   ): job is ExportJob & ItemMatrixExportJobErrorDto {
     return job.errorCode === ITEM_MATRIX_UNRESOLVED_CELLS_ERROR_CODE;
@@ -280,10 +276,13 @@ export class ExportToastComponent implements OnInit, OnDestroy {
   openItemMatrixDiagnostics(job: ExportJob): void {
     this.exportJobService
       .getItemMatrixDiagnostics(job)
-      .pipe(take(1), takeUntil(this.destroy$))
+      .pipe(take(1), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: diagnostics => this.dialog.open(ItemMatrixDiagnosticsDialogComponent, {
-          data: diagnostics,
+          data: diagnostics.archiveId ? {
+            ...diagnostics,
+            downloadFullCsv: () => this.downloadFullItemMatrixDiagnostics(job, diagnostics.archiveId!)
+          } : diagnostics,
           maxWidth: '95vw',
           maxHeight: '85vh',
           width: '1000px'
@@ -292,6 +291,27 @@ export class ExportToastComponent implements OnInit, OnDestroy {
           this.translateService.instant(
             'export-toast.errors.item-matrix-diagnostics-load-failed'
           ),
+          this.translateService.instant('close'),
+          { duration: 5000 }
+        )
+      });
+  }
+
+  private downloadFullItemMatrixDiagnostics(job: ExportJob, archiveId: string): void {
+    this.exportJobService.downloadArchivedItemMatrixDiagnostics(job.workspaceId, archiveId)
+      .pipe(take(1), takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: blob => {
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `Itemdatensatz-Diagnose-${archiveId}.csv`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          URL.revokeObjectURL(url);
+        },
+        error: () => this.snackBar.open(
+          this.translateService.instant('ws-admin.diagnostics-history.failed'),
           this.translateService.instant('close'),
           { duration: 5000 }
         )
@@ -319,12 +339,12 @@ export class ExportToastComponent implements OnInit, OnDestroy {
     });
     dialogRef
       .afterClosed()
-      .pipe(take(1), takeUntil(this.destroy$))
+      .pipe(take(1), takeUntilDestroyed(this.destroyRef))
       .subscribe(confirmed => {
         if (confirmed === true) {
           this.exportJobService
             .downloadIncompleteItemMatrix(job)
-            .pipe(take(1), takeUntil(this.destroy$))
+            .pipe(take(1), takeUntilDestroyed(this.destroyRef))
             .subscribe({
               error: () => this.snackBar.open(
                 this.translateService.instant(
@@ -339,7 +359,7 @@ export class ExportToastComponent implements OnInit, OnDestroy {
   }
 
   clearCompleted(): void {
-    const completedJobs = this.jobs.filter(
+    const completedJobs = this.jobs().filter(
       j => j.status === 'completed' ||
         j.status === 'failed' ||
         j.status === 'cancelled'

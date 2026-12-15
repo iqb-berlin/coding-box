@@ -1,0 +1,81 @@
+@let overviewValue = overview();
+<div class="overview-card">
+    <h2 class="section-title">{{ 'ui-text.test-results-overview.title' | translate }}</h2>
+    <p class="section-description">
+      {{ 'ui-text.test-results-overview.workspace-scope-hint' | translate }}
+    </p>
+    <mat-divider></mat-divider>
+
+    @if (loading()) {
+    <div class="loading-container">
+      <mat-spinner class="mat-spinner"></mat-spinner>
+      <p class="loading-text">{{ 'ui-text.test-results-overview.loading' | translate }}</p>
+    </div>
+    } @if (!loading() && overviewValue) {
+    <div class="overview-grid">
+      <div class="overview-metric">
+        <div class="label">{{ 'ws-admin.test-groups' | translate }}</div>
+        <div class="value">{{ overviewValue.testGroups | number:'1.0-0' }}</div>
+      </div>
+      <div class="overview-metric">
+        <div class="label">{{ 'ws-admin.test-persons' | translate }}</div>
+        <div class="value">{{ overviewValue.testPersons | number:'1.0-0' }}</div>
+      </div>
+      <div class="overview-metric">
+        <div class="label">{{ 'ui-text.test-results-overview.distinct-units' | translate }}</div>
+        <div class="value">{{ overviewValue.uniqueUnits | number:'1.0-0' }}</div>
+      </div>
+      <div class="overview-metric">
+        <div class="label">{{ 'ui-text.test-results-overview.distinct-booklets' | translate }}</div>
+        <div class="value">{{ overviewValue.uniqueBooklets | number:'1.0-0' }}</div>
+      </div>
+      <div class="overview-metric">
+        <div class="label">{{ 'ui-text.test-results-overview.total-responses' | translate }}</div>
+        <div class="value">{{ overviewValue.uniqueResponses | number:'1.0-0' }}</div>
+      </div>
+    </div>
+
+    <div class="overview-status">
+      <h3 class="sub-title">{{ 'ui-text.test-results-overview.response-status-distribution' | translate }}</h3>
+      <div class="status-grid">
+        @for (sc of overviewStatusCounts; track sc.status) {
+        <button
+          type="button"
+          class="status-chip"
+          [class.is-active]="selectedStatus() === sc.status"
+          [matTooltip]="getResponseStatusTooltip(sc.status)"
+          [attr.aria-label]="'Antwortstatus ' + sc.status + ' in der Tabellenansicht anzeigen'"
+          (click)="statusSelected.emit(sc.status)"
+        >
+          <span class="status">{{ sc.status }}</span>
+          <span class="count">{{ sc.count | number:'1.0-0' }}</span>
+          <span class="percent">{{ sc.percent | number:'1.0-1' }}%</span>
+        </button>
+        }
+      </div>
+    </div>
+
+    <p class="overview-scope-note">
+      {{ 'ui-text.test-results-overview.data-scope-hint' | translate }}
+    </p>
+
+    <div class="overview-distributions">
+      <button
+        mat-stroked-button
+        type="button"
+        (click)="sessionDetailsRequested.emit()"
+      >
+        <mat-icon>devices</mat-icon>
+        {{ 'ui-text.test-results-overview.session-data' | translate }}
+      </button>
+    </div>
+    } @if (!loading() && !overviewValue) {
+    <div class="empty-state-container" style="max-width: unset">
+      <mat-icon class="empty-state-icon">info</mat-icon>
+      <h2 class="empty-state-title">{{ 'ui-text.test-results-overview.empty-title' | translate }}</h2>
+      <p class="empty-state-description">
+        {{ 'ui-text.test-results-overview.load-failed' | translate }}
+      </p>
+    </div>
+    }
+  </div>

@@ -1,8 +1,7 @@
 import { readFileSync } from 'fs';
 import * as path from 'path';
 import { Repository } from 'typeorm';
-import { CodingExportService } from './coding-export.service';
-import { CodingResultsExportService } from './coding-results-export.service';
+import { createCodingExportService } from './coding-export-test.factory';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobVariable } from '../../entities/coding-job-variable.entity';
@@ -10,7 +9,6 @@ import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { CoderTrainingDiscussionResult } from '../../entities/coder-training-discussion-result.entity';
 import User from '../../entities/user.entity';
 import { CodingListService } from './coding-list.service';
-import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 
 jest.mock('./coding-list.service', () => ({
@@ -137,7 +135,6 @@ function createCodingJobUnitRepository(
     getCount: jest.fn().mockResolvedValue(1)
   });
   const unitsBatchQueryBuilder = chainableQueryBuilder({
-    getMany: jest.fn().mockResolvedValue([codingJobUnit]),
     getRawMany: jest.fn().mockResolvedValue([toDetailedRawRow(codingJobUnit)])
   });
 
@@ -150,7 +147,7 @@ function createCodingJobUnitRepository(
 }
 
 describe('CodingExportService golden dataset: minimal-valid', () => {
-  it('keeps detailed CSV output equal between monolithic and specialized exporters', async () => {
+  it('matches the expected detailed CSV from the application export service', async () => {
     const manifest = JSON.parse(readFixture('manifest.json')) as GoldenManifest;
     const expectedCsv = readFixture('expected-detailed.csv').trim();
     const codedAt = new Date(2026, 4, 17, 8, 30, 0);
@@ -206,48 +203,21 @@ describe('CodingExportService golden dataset: minimal-valid', () => {
       get: jest.fn((name: string) => (name === 'host' ? 'localhost:4200' : undefined))
     };
 
-    const monolithicService = new CodingExportService(
-      {} as Repository<ResponseEntity>,
+    const service = createCodingExportService({} as Repository<ResponseEntity>,
       {} as Repository<CodingJob>,
       {} as Repository<CodingJobVariable>,
       createCodingJobUnitRepository(goldenCodingJobUnit),
       {} as Repository<CoderTrainingDiscussionResult>,
       {} as Repository<User>,
       codingListService,
-      {} as WorkspaceCoreService,
-      workspaceExclusionService
-    );
-    const specializedService = new CodingResultsExportService(
-      {} as Repository<ResponseEntity>,
-      {} as Repository<CodingJob>,
-      {} as Repository<CodingJobVariable>,
-      createCodingJobUnitRepository(goldenCodingJobUnit),
-      codingListService,
-      {} as WorkspaceCoreService,
       workspaceExclusionService
     );
 
-    const monolithicCsv = normalizeCsv(await monolithicService.exportCodingResultsDetailed(
-      manifest.workspaceId,
-      false,
-      true,
-      false,
-      false,
-      'export-token',
-      req as never
-    ));
-    const specializedCsv = normalizeCsv(await specializedService.exportCodingResultsDetailed(
-      manifest.workspaceId,
-      false,
-      true,
-      false,
-      false,
-      'export-token',
-      req as never
-    ));
+    const csv = normalizeCsv(await service.exportCodingResultsDetailed({
+      workspaceId: manifest.workspaceId, includeReplayUrl: true, authToken: 'export-token', req: req as never
+    }));
 
-    expect(monolithicCsv).toBe(expectedCsv);
-    expect(specializedCsv).toBe(monolithicCsv);
+    expect(csv).toBe(expectedCsv);
     expect(codingListService.getVariablePageMap).toHaveBeenCalledWith(
       manifest.unit.name,
       manifest.workspaceId

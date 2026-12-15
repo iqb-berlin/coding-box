@@ -87,6 +87,8 @@ describe('ExportToastComponent', () => {
     const translateService = TestBed.inject(TranslateService);
     translateService.setTranslation('de', {
       'export-toast': {
+        failed: 'Fehlgeschlagen',
+        cancelled: 'Abgebrochen',
         types: {
           aggregated: 'Aggregierte Ansicht',
           'by-coder': 'Nach Kodierer',
@@ -141,13 +143,36 @@ describe('ExportToastComponent', () => {
     Object.assign(component, { dialog });
   });
 
-  it('summarizes jobs and delegates user actions', () => {
-    component.ngOnInit();
+  it('starts compact, restores focus on Escape and resets after the last job disappears', () => {
+    fixture.detectChanges();
+    const button = fixture.nativeElement.querySelector('.toast-header') as HTMLButtonElement;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(button.textContent).toContain('Fehlgeschlagen');
+    expect(button.textContent).toContain('Abgebrochen');
+    button.click();
+    fixture.detectChanges();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const action = fixture.nativeElement.querySelector('.job-actions button') as HTMLButtonElement;
+    action.focus();
+    action.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    fixture.detectChanges();
+    expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-expanded')).toBe('false');
 
-    expect(component.hasJobs).toBe(true);
-    expect(component.activeJobCount).toBe(2);
-    expect(component.completedJobCount).toBe(1);
-    expect(component.failedJobCount).toBe(1);
+    button.click();
+    fixture.detectChanges();
+    jobs$.next([]);
+    fixture.detectChanges();
+    jobs$.next(jobs);
+    fixture.detectChanges();
+    expect(component.isCollapsed()).toBe(true);
+  });
+
+  it('summarizes jobs and delegates user actions', () => {
+    expect(component.hasJobs()).toBe(true);
+    expect(component.activeJobCount()).toBe(2);
+    expect(component.completedJobCount()).toBe(1);
+    expect(component.failedJobCount()).toBe(1);
     expect(component.getStatusIcon('waiting')).toBe('hourglass_empty');
     expect(component.getStatusIcon('active')).toBe('sync');
     expect(component.getStatusIcon('downloading')).toBe('file_download');
@@ -176,7 +201,7 @@ describe('ExportToastComponent', () => {
     expect(component.getErrorTitle(jobs[3])).toBe('Export fehlgeschlagen');
 
     component.toggleCollapse();
-    expect(component.isCollapsed).toBe(true);
+    expect(component.isCollapsed()).toBe(false);
     component.downloadFile(jobs[0]);
     component.removeJob(jobs[0]);
     component.cancelJob(jobs[1]);
@@ -197,15 +222,14 @@ describe('ExportToastComponent', () => {
   });
 
   it('updates from the jobs stream and tears down subscriptions', () => {
-    component.ngOnInit();
     jobs$.next([]);
 
-    expect(component.jobs).toEqual([]);
-    expect(component.hasJobs).toBe(false);
+    expect(component.jobs()).toEqual([]);
+    expect(component.hasJobs()).toBe(false);
 
-    component.ngOnDestroy();
+    fixture.destroy();
     jobs$.next(jobs);
-    expect(component.jobs).toEqual([]);
+    expect(component.jobs()).toEqual([]);
   });
 
   it('keeps a job visible and reports a failed removal', () => {
@@ -296,6 +320,7 @@ describe('ExportToastComponent', () => {
     expect(component.canDownloadIncompleteItemMatrix(job)).toBe(false);
 
     jobs$.next([job]);
+    component.toggleCollapse();
     fixture.detectChanges();
 
     const diagnosticsButton = fixture.nativeElement.querySelector(

@@ -1,11 +1,22 @@
+import { By } from '@angular/platform-browser';
+import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
+import { MatSelectHarness } from '@angular/material/select/testing';
+import { ChangeDetectorRef, computed } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { FormGroup } from '@angular/forms';
-import { of, throwError } from 'rxjs';
+import {
+  finalize, of, Subject, throwError
+} from 'rxjs';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
+import { TrainingParticipantSelectionComponent } from './training-participant-selection.component';
+import { TrainingSampleEditorComponent, TrainingSampleView } from './training-sample-editor.component';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
 import { CoderTrainingComponent } from './coder-training.component';
+import { Variable, VariableBundle } from '../../models/coding-job.model';
+import { CoderTraining } from '../../models/coder-training.model';
 import { CoderService } from '../../services/coder.service';
 import { VariableBundleService } from '../../services/variable-bundle.service';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
@@ -30,6 +41,24 @@ describe('CoderTrainingComponent', () => {
   let variableBundleService: Record<string, jest.Mock>;
   let codingJobBackendService: Record<string, jest.Mock>;
   let codingTrainingBackendService: Record<string, jest.Mock>;
+
+  it('memoizes the sample view and updates it for control edits, ordering and removals', () => {
+    component.addVariable('VAR', 'UNIT', 2);
+    const view = component as unknown as { sampleEditorView(): TrainingSampleView };
+    const initial = view.sampleEditorView();
+    component.isLoading.set(true);
+    component.trainingForm.controls.trainingLabel.setValue('Another label');
+    expect(view.sampleEditorView()).toBe(initial);
+
+    component.variablesFormArray.at(0).controls.sampleCount.setValue(100);
+    const edited = view.sampleEditorView();
+    expect(edited).not.toBe(initial);
+    expect(edited.manual[0].insufficient).toBe(true);
+    component.trainingForm.controls.caseOrderingMode.setValue('alternating');
+    expect(view.sampleEditorView()).not.toBe(edited);
+    component.removeVariable(0);
+    expect(view.sampleEditorView().manual).toEqual([]);
+  });
 
   beforeEach(async () => {
     coderService = createDependencyMock();
@@ -92,12 +121,17 @@ describe('CoderTrainingComponent', () => {
     }));
 
     await TestBed.configureTestingModule({
-      imports: [
+      imports: [GermanTranslationsTestingModule,
         CoderTrainingComponent,
-        NoopAnimationsModule,
         TranslateModule.forRoot()
       ],
       providers: [
+        {
+          provide: CodingPermissionsService,
+          useValue: {
+            load: jest.fn(), canCreate: true, canApply: true, canEdit: jest.fn(() => true)
+          }
+        },
         { provide: CoderService, useValue: coderService },
         { provide: VariableBundleService, useValue: variableBundleService },
         { provide: CodingJobBackendService, useValue: codingJobBackendService },
@@ -111,7 +145,7 @@ describe('CoderTrainingComponent', () => {
 
     fixture = TestBed.createComponent(CoderTrainingComponent);
     component = fixture.componentInstance;
-    component.availableVariables = [
+    component.availableVariables.set([
       {
         unitName: 'UNIT',
         variableId: 'VAR',
@@ -124,8 +158,8 @@ describe('CoderTrainingComponent', () => {
       {
         unitName: 'UNIT3', variableId: 'DERIVED', responseCount: 6, uniqueCasesAfterAggregation: 6, isDerived: true
       }
-    ] as never;
-    component.availableBundles = [
+    ] as never);
+    component.availableBundles.set([
       {
         id: 5,
         name: 'Bundle',
@@ -148,18 +182,85 @@ describe('CoderTrainingComponent', () => {
         createdAt: new Date(),
         updatedAt: new Date()
       }
-    ] as never;
-    component.coders = [
+    ] as never);
+    component.coders.set([
       { id: 1, name: 'Coder 1', username: 'coder1' },
       { id: 2, name: 'Coder 2', username: 'coder2' }
-    ] as never;
+    ] as never);
   });
 
   afterEach(() => {
     TestBed.inject(SessionRecoveryService).clearAllDrafts();
   });
 
+  it('preserves validation rows while updating their status', () => {
+    fixture.detectChanges();
+    const rows = Array.from(fixture.nativeElement.querySelectorAll('.validation-item')) as HTMLElement[];
+    expect(rows).toHaveLength(5);
+    expect(rows[0].classList.contains('invalid')).toBe(true);
+
+    component.trainingForm.get('trainingLabel')?.setValue('Training');
+    fixture.componentRef.injector.get(ChangeDetectorRef).detectChanges();
+
+    const updatedRows = fixture.nativeElement.querySelectorAll('.validation-item');
+    rows.forEach((row, index) => expect(updatedRows[index]).toBe(row));
+    expect(rows[0].classList.contains('valid')).toBe(true);
+    expect(rows[0].classList.contains('invalid')).toBe(false);
+  });
+
+  it('renders late option lists and derives the manual select value from the FormArray', async () => {
+    const variables = new Subject<Variable[]>();
+    const bundles = new Subject<{ bundles: VariableBundle[]; total: number }>();
+    const availableVariables = component.availableVariables();
+    const availableBundles = component.availableBundles();
+    codingJobBackendService.getCodingIncompleteVariables.mockReturnValue(variables);
+    variableBundleService.getBundles.mockReturnValue(bundles);
+    component.availableVariables.set([]);
+    component.availableBundles.set([]);
+    // Read the initial projections before either response arrives.
+    expect(component.filteredVariables()).toEqual([]);
+    expect(component.filteredBundles()).toEqual([]);
+    await fixture.whenStable();
+
+    variables.next(availableVariables);
+    await fixture.whenStable();
+    const loader = TestbedHarnessEnvironment.loader(fixture);
+    const manualSelect = await loader.getHarness(MatSelectHarness.with({ selector: '.variable-multiselect-field mat-select' }));
+    await manualSelect.open();
+    await manualSelect.clickOptions({ text: /UNIT - VAR/ });
+    await manualSelect.clickOptions({ text: /UNIT2 - VAR2/ });
+    await manualSelect.close();
+    expect(component.manualVariableKeys()).toEqual(['UNIT::VAR', 'UNIT2::VAR2']);
+    const retainedControl = component.variablesFormArray.at(1);
+    retainedControl.controls.sampleCount.setValue(2);
+
+    component.removeVariable(0);
+    await fixture.whenStable();
+    expect(await manualSelect.getValueText()).toContain('UNIT2 - VAR2');
+    expect(await manualSelect.getValueText()).not.toContain('UNIT - VAR');
+    expect(component.variablesFormArray.at(0)).toBe(retainedControl);
+    expect(retainedControl.controls.sampleCount.value).toBe(2);
+
+    bundles.next({ bundles: availableBundles, total: availableBundles.length });
+    await fixture.whenStable();
+    const bundleSelect = await loader.getHarness(MatSelectHarness.with({ selector: '.bundle-select-field mat-select' }));
+    await bundleSelect.open();
+    expect(await bundleSelect.getOptions()).toHaveLength(2);
+    await bundleSelect.close();
+    component.bundleFilterCtrl.setValue('Derived');
+    await bundleSelect.open();
+    expect(await (await bundleSelect.getOptions())[0].getText()).toContain('Derived Bundle');
+    expect(await bundleSelect.getOptions()).toHaveLength(1);
+    await bundleSelect.close();
+    variables.complete();
+    bundles.complete();
+  });
+
   it('covers the common training selection workflow', () => {
+    const trainingStarted = jest.fn();
+    const closed = jest.fn();
+    component.startTraining.subscribe(trainingStarted);
+    component.trainingClosed.subscribe(closed);
     component.ngOnInit();
     component.addVariable('VAR', 'UNIT', 3);
     component.onVariableChange('VAR2', 0);
@@ -169,11 +270,11 @@ describe('CoderTrainingComponent', () => {
     component.updateBundleSampleCount(5, 2);
     component.updateBundleCaseOrderingMode(5, 'continuous');
 
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.selectAllCoders();
     component.trainingForm.get('trainingLabel')?.setValue('Training');
 
-    expect(component.isCoderSelected(component.coders[0])).toBe(true);
+    expect(component.isCoderSelected(component.coders()[0])).toBe(true);
     expect(component.getSelectedCoders()).toHaveLength(2);
     expect(component.hasAtLeastOneVariableSelected()).toBe(true);
     expect(component.getTotalSamples()).toBeGreaterThan(0);
@@ -183,12 +284,96 @@ describe('CoderTrainingComponent', () => {
     expect(component.selectedManualVariableIds).toContain('VAR');
     expect(component.groupedVariables).toBeDefined();
     expect(component.getVariablesGroupedByBundle().bundles).toBeDefined();
-    expect(component.trackByCoderId(0, component.coders[0])).toBe(1);
+    expect(component.trackByCoderId(0, component.coders()[0])).toBe(1);
     expect(component.canStartTraining()).toBe(true);
 
     component.onStartTraining();
 
     expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalled();
+    expect(trainingStarted).toHaveBeenCalledWith(expect.objectContaining({
+      selectedCoders: component.coders()
+    }));
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
+
+  it('invalidates bundle ordering computations without mutating the previous bundle', () => {
+    component.ngOnInit();
+    const previousBundles = component.availableBundles();
+    const previousBundle = previousBundles[0];
+    const ordering = computed(() => component.availableBundles()[0].caseOrderingMode);
+    expect(ordering()).toBe('alternating');
+
+    component.updateBundleCaseOrderingMode(5, 'continuous');
+    expect(ordering()).toBe('continuous');
+    expect(component.availableBundles()).not.toBe(previousBundles);
+    expect(component.availableBundles()[0]).not.toBe(previousBundle);
+    expect(previousBundle.caseOrderingMode).toBe('alternating');
+
+    component.addBundleVariables(5, 2, 'alternating');
+    expect(ordering()).toBe('alternating');
+  });
+
+  it('releases pending training requests when the component is destroyed', () => {
+    const pendingResult = new Subject<{ success: boolean; message: string; jobsCreated: number }>();
+    const releaseRequest = jest.fn();
+    codingTrainingBackendService.createCoderTrainingJobs.mockReturnValue(
+      pendingResult.pipe(finalize(releaseRequest))
+    );
+    fixture.detectChanges();
+    component.selectAllCoders();
+    component.addVariable('VAR', 'UNIT', 2);
+    component.trainingForm.get('trainingLabel')?.setValue('Training');
+    component.onStartTraining();
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledTimes(1);
+    expect(releaseRequest).not.toHaveBeenCalled();
+
+    fixture.destroy();
+
+    expect(releaseRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an old reference response after a reopened view has received fresh references', async () => {
+    const oldReferences = new Subject<CoderTraining[]>();
+    const freshReferences = new Subject<CoderTraining[]>();
+    codingTrainingBackendService.getCoderTrainings
+      .mockReturnValueOnce(oldReferences)
+      .mockReturnValueOnce(freshReferences);
+    fixture.detectChanges();
+    const closedComponent = component;
+    expect(oldReferences.observed).toBe(true);
+    fixture.destroy();
+    expect(oldReferences.observed).toBe(false);
+
+    fixture = TestBed.createComponent(CoderTrainingComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    const freshTraining: CoderTraining = {
+      id: 8,
+      workspace_id: 1,
+      label: 'Fresh reference',
+      created_at: new Date(),
+      updated_at: new Date(),
+      jobsCount: 1
+    };
+    freshReferences.next([freshTraining]);
+    await fixture.whenStable();
+    oldReferences.next([{ ...freshTraining, id: 7, label: 'Old reference' }]);
+    await fixture.whenStable();
+
+    expect(closedComponent.availableTrainings()).toEqual([]);
+    expect(component.availableTrainings()).toEqual([freshTraining]);
+  });
+
+  it('releases the coder subscription when the component is destroyed', () => {
+    const pendingCoders = new Subject<never[]>();
+    const releaseRequest = jest.fn();
+    coderService.getCoders.mockReturnValue(pendingCoders.pipe(finalize(releaseRequest)));
+    fixture.detectChanges();
+    expect(releaseRequest).not.toHaveBeenCalled();
+
+    fixture.destroy();
+
+    expect(releaseRequest).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the bundle sample input mounted while updating its value', () => {
@@ -216,6 +401,84 @@ describe('CoderTrainingComponent', () => {
     ).toEqual([3, 3]);
   });
 
+  it('keeps a remaining variable input focused after removing another variable', () => {
+    component.addVariable('VAR', 'UNIT', 2);
+    component.addVariable('VAR2', 'UNIT2', 3);
+    fixture.detectChanges();
+    const sampleInput = fixture.nativeElement.querySelectorAll(
+      '.variable-item .sample-count-field input'
+    )[1] as HTMLInputElement;
+    sampleInput.focus();
+
+    component.removeVariable(0);
+    fixture.componentRef.injector.get(ChangeDetectorRef).detectChanges();
+
+    expect(fixture.nativeElement.querySelector('.variable-item .sample-count-field input')).toBe(sampleInput);
+    expect(document.activeElement).toBe(sampleInput);
+    sampleInput.value = '4';
+    sampleInput.dispatchEvent(new Event('input'));
+    expect(component.variablesFormArray.at(0).get('sampleCount')?.value).toBe(4);
+    expect(component.variablesFormArray.at(0).get('variableId')?.value).toBe('VAR2');
+  });
+
+  it('keeps a foreign training readable and prevents selection changes in its template', () => {
+    fixture.componentRef.setInput('editTraining', {
+      id: 99,
+      workspace_id: 1,
+      creatorUserId: 2,
+      label: 'Foreign training',
+      created_at: new Date(),
+      updated_at: new Date(),
+      jobsCount: 1,
+      assigned_coders: [1],
+      assigned_variables: [{ unitName: 'UNIT', variableId: 'VAR', sampleCount: 3 }]
+    });
+    jest.mocked(component.permissions.canEdit).mockReturnValue(false);
+    fixture.detectChanges();
+
+    expect(component.trainingForm.disabled).toBe(true);
+    expect(component.trainingForm.get('trainingLabel')?.value).toBe('Foreign training');
+    const codersBefore = [...component.selectedCoders()];
+    const variablesBefore = component.variablesFormArray.getRawValue();
+    const card = fixture.nativeElement.querySelector('.coder-item') as HTMLElement;
+    expect(card.getAttribute('aria-disabled')).toBe('true');
+    expect(card.getAttribute('tabindex')).toBe('-1');
+    card.click();
+    card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    component.selectAllCoders();
+    component.deselectAllCoders();
+    component.onBundleSelectionChange([5]);
+    component.onVariablesSelectionChange(['UNIT2::VAR2']);
+    component.onStartTraining();
+
+    expect([...component.selectedCoders()]).toEqual(codersBefore);
+    expect(component.variablesFormArray.getRawValue()).toEqual(variablesBefore);
+    expect(codingTrainingBackendService.updateCoderTraining).not.toHaveBeenCalled();
+    expect(codingTrainingBackendService.createCoderTrainingJobs).not.toHaveBeenCalled();
+  });
+
+  it('keeps asynchronously loaded foreign training variables disabled', () => {
+    const variables = new Subject<typeof component.availableVariables>();
+    codingJobBackendService.getCodingIncompleteVariables.mockReturnValue(variables);
+    fixture.componentRef.setInput('editTraining', {
+      id: 99,
+      workspace_id: 1,
+      creatorUserId: 2,
+      label: 'Foreign training',
+      assigned_variables: [{ unitName: 'UNIT', variableId: 'VAR', sampleCount: 3 }]
+    });
+    jest.mocked(component.permissions.canEdit).mockReturnValue(false);
+    fixture.detectChanges();
+    expect(component.trainingForm.disabled).toBe(true);
+
+    variables.next([{ unitName: 'UNIT', variableId: 'VAR', responseCount: 10 }]);
+    fixture.detectChanges();
+    expect(component.variablesFormArray).toHaveLength(1);
+    expect(component.variablesFormArray.at(0).disabled).toBe(true);
+    expect(component.trainingForm.disabled).toBe(true);
+    variables.complete();
+  });
+
   it('renders coder selection as toggle cards without checkboxes', () => {
     fixture.detectChanges();
 
@@ -230,7 +493,7 @@ describe('CoderTrainingComponent', () => {
 
     const selectedCoderCard = fixture.nativeElement.querySelector('.coder-grid .coder-item') as HTMLElement;
 
-    expect(component.isCoderSelected(component.coders[0])).toBe(true);
+    expect(component.isCoderSelected(component.coders()[0])).toBe(true);
     expect(selectedCoderCard.classList.contains('selected')).toBe(true);
     expect(selectedCoderCard.querySelector('.selected-icon')).not.toBeNull();
   });
@@ -253,7 +516,7 @@ describe('CoderTrainingComponent', () => {
     component.removeBundle(5);
     component.onBundleRemoved(5);
     component.onClose();
-    component.ngOnDestroy();
+    fixture.destroy();
 
     expect(component.canStartTraining()).toBe(false);
   });
@@ -262,7 +525,7 @@ describe('CoderTrainingComponent', () => {
     expect(component.includeDerivedVariables).toBe(true);
     expect(component.getDerivedVariablesCount()).toBe(1);
     expect(component.isVariableDerived({ unitName: 'UNIT3', variableId: 'DERIVED' })).toBe(true);
-    expect(component.getBundleDerivedVariablesCount(component.availableBundles[0])).toBe(1);
+    expect(component.getBundleDerivedVariablesCount(component.availableBundles()[0])).toBe(1);
 
     component.addVariable('DERIVED', 'UNIT3', 2);
 
@@ -271,7 +534,7 @@ describe('CoderTrainingComponent', () => {
   });
 
   it('warns about duplicate training labels without blocking the workflow', () => {
-    component.availableTrainings = [
+    component.availableTrainings.set([
       {
         id: 10,
         workspace_id: 1,
@@ -280,7 +543,7 @@ describe('CoderTrainingComponent', () => {
         updated_at: new Date('2026-05-13T10:00:00'),
         jobsCount: 2
       }
-    ];
+    ]);
     component.selectAllCoders();
     component.addVariable('VAR', 'UNIT', 1);
     component.trainingForm.get('trainingLabel')?.setValue('  Training  ');
@@ -316,7 +579,7 @@ describe('CoderTrainingComponent', () => {
     expect(component.variablesFormArray.length).toBe(1);
     expect(component.variablesFormArray.at(0).get('variableId')?.value).toBe('VAR');
     expect(component.getSelectedDerivedVariablesCount()).toBe(0);
-    expect(component.manualVariablesSelectControl.value).toEqual(['UNIT::VAR']);
+    expect(component.manualVariableKeys()).toEqual(['UNIT::VAR']);
   });
 
   it('selects all currently filtered manual variables and respects the derived filter', () => {
@@ -324,7 +587,7 @@ describe('CoderTrainingComponent', () => {
 
     component.selectAllManualVariables();
 
-    expect(component.manualVariablesSelectControl.value).toEqual(['UNIT2::VAR2']);
+    expect(component.manualVariableKeys()).toEqual(['UNIT2::VAR2']);
     expect(component.selectedManualVariableIds).toEqual(['VAR2']);
 
     component.variableFilterCtrl.setValue('');
@@ -332,7 +595,7 @@ describe('CoderTrainingComponent', () => {
 
     component.selectAllManualVariables();
 
-    expect(new Set(component.manualVariablesSelectControl.value || [])).toEqual(new Set(['UNIT::VAR', 'UNIT2::VAR2']));
+    expect(new Set(component.manualVariableKeys() || [])).toEqual(new Set(['UNIT::VAR', 'UNIT2::VAR2']));
     expect(component.getSelectedDerivedVariablesCount()).toBe(0);
     expect(component.hasSelectableManualVariables()).toBe(false);
   });
@@ -362,35 +625,31 @@ describe('CoderTrainingComponent', () => {
 
     expect(component.getSelectedVariablesCount()).toBe(2);
     expect(component.getSelectedDerivedVariablesCount()).toBe(0);
-    expect(new Set(component.manualVariablesSelectControl.value || [])).toEqual(new Set(['UNIT::VAR', 'UNIT2::VAR2']));
+    expect(new Set(component.manualVariableKeys() || [])).toEqual(new Set(['UNIT::VAR', 'UNIT2::VAR2']));
 
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.trainingForm.get('trainingLabel')?.setValue('Bulk Derived');
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders[0]],
-      [
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [
         { variableId: 'VAR', unitId: 'UNIT', sampleCount: 8 },
         { variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }
       ],
-      'Bulk Derived',
-      undefined,
-      [
+      trainingLabel: 'Bulk Derived',
+      assignedVariables: [
         { variableId: 'VAR', unitName: 'UNIT', sampleCount: 8 },
         { variableId: 'VAR2', unitName: 'UNIT2', sampleCount: 4 }
       ],
-      [],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      assignedVariableBundles: [],
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('removes derived-only bundle selections when derived variables are excluded', () => {
@@ -400,7 +659,7 @@ describe('CoderTrainingComponent', () => {
     expect(component.selectedBundleArray).toContain(6);
 
     component.trainingForm.get('includeDerivedVariables')?.setValue(false);
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.trainingForm.get('trainingLabel')?.setValue('Derived disabled');
 
     expect(component.variablesFormArray.length).toBe(0);
@@ -411,7 +670,7 @@ describe('CoderTrainingComponent', () => {
 
   it('requires a reference mode when reference trainings are selected', () => {
     component.addVariable('VAR', 'UNIT', 2);
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.trainingForm.get('trainingLabel')?.setValue('Reference validation');
 
     expect(component.canStartTraining()).toBe(true);
@@ -433,7 +692,7 @@ describe('CoderTrainingComponent', () => {
   });
 
   it('shows edit action labels and consistent summary counts', () => {
-    component.editTraining = { id: 1, label: 'Existing training' } as never;
+    fixture.componentRef.setInput('editTraining', { id: 1, label: 'Existing training' } as never);
     component.addVariable('VAR', 'UNIT', 2);
     component.onBundleSelectionChange([5]);
 
@@ -450,7 +709,7 @@ describe('CoderTrainingComponent', () => {
     expect(component.hasBundleOrderingOverrides()).toBe(true);
     expect(component.getBundleOrderingDetails()).toContain('Bundle: Abwechselnd');
 
-    component.isLoading = true;
+    component.isLoading.set(true);
 
     expect(component.getPrimaryActionLabel()).toBe('Schulung wird aktualisiert...');
   });
@@ -458,7 +717,7 @@ describe('CoderTrainingComponent', () => {
   it('populates saved edit settings even when no variables or bundles are available', () => {
     codingJobBackendService.getCodingIncompleteVariables.mockReturnValueOnce(of([]));
     variableBundleService.getBundles.mockReturnValueOnce(of({ bundles: [], total: 0 }));
-    component.editTraining = {
+    fixture.componentRef.setInput('editTraining', {
       id: 80,
       workspace_id: 1,
       label: 'Saved empty training',
@@ -473,7 +732,7 @@ describe('CoderTrainingComponent', () => {
       jobsCount: 1,
       created_at: new Date(),
       updated_at: new Date()
-    };
+    });
 
     component.ngOnInit();
 
@@ -483,12 +742,12 @@ describe('CoderTrainingComponent', () => {
     expect(component.trainingForm.get('referenceTrainingIds')?.value).toEqual([99]);
     expect(component.trainingForm.get('referenceMode')?.value).toBe('same');
     expect(component.trainingForm.get('suppressGeneralInstructions')?.value).toBe(true);
-    expect(component.isCoderSelected(component.coders[1])).toBe(true);
+    expect(component.isCoderSelected(component.coders()[1])).toBe(true);
   });
 
   it('keeps saved manual variables when bundle loading fails while editing', () => {
     variableBundleService.getBundles.mockReturnValueOnce(throwError(() => new Error('bundle load failed')));
-    component.editTraining = {
+    fixture.componentRef.setInput('editTraining', {
       id: 81,
       workspace_id: 1,
       label: 'Manual variables only',
@@ -505,7 +764,7 @@ describe('CoderTrainingComponent', () => {
       jobsCount: 1,
       created_at: new Date(),
       updated_at: new Date()
-    };
+    });
 
     component.ngOnInit();
 
@@ -517,7 +776,7 @@ describe('CoderTrainingComponent', () => {
   });
 
   it('preserves saved bundle ordering when editing and updating a training', () => {
-    component.editTraining = {
+    fixture.componentRef.setInput('editTraining', {
       id: 77,
       workspace_id: 1,
       label: 'Existing training',
@@ -535,7 +794,7 @@ describe('CoderTrainingComponent', () => {
       jobsCount: 1,
       created_at: new Date(),
       updated_at: new Date()
-    } as never;
+    } as never);
 
     (component as unknown as { populateFormFromTraining: () => void }).populateFormFromTraining();
 
@@ -550,7 +809,7 @@ describe('CoderTrainingComponent', () => {
 
     expect(codingTrainingBackendService.updateCoderTraining).toHaveBeenCalled();
     const updateCall = codingTrainingBackendService.updateCoderTraining.mock.calls[0];
-    expect(updateCall[7]).toEqual([
+    expect(updateCall[2].assignedVariableBundles).toEqual([
       {
         id: 5,
         name: 'Bundle',
@@ -562,11 +821,11 @@ describe('CoderTrainingComponent', () => {
         ]
       }
     ]);
-    expect(updateCall[8]).toBe('continuous');
+    expect(updateCall[2].caseOrderingMode).toBe('continuous');
   });
 
   it('preserves saved case selection and reference options when editing a training', () => {
-    component.editTraining = {
+    fixture.componentRef.setInput('editTraining', {
       id: 78,
       workspace_id: 1,
       label: 'Reference training',
@@ -586,7 +845,7 @@ describe('CoderTrainingComponent', () => {
       jobsCount: 1,
       created_at: new Date(),
       updated_at: new Date()
-    } as never;
+    } as never);
 
     (component as unknown as { populateFormFromTraining: () => void }).populateFormFromTraining();
 
@@ -598,13 +857,13 @@ describe('CoderTrainingComponent', () => {
 
     expect(codingTrainingBackendService.updateCoderTraining).toHaveBeenCalled();
     const updateCall = codingTrainingBackendService.updateCoderTraining.mock.calls[0];
-    expect(updateCall[9]).toBe('random_per_testgroup');
-    expect(updateCall[10]).toEqual([99]);
-    expect(updateCall[11]).toBe('different');
+    expect(updateCall[2].caseSelectionMode).toBe('random_per_testgroup');
+    expect(updateCall[2].referenceTrainingIds).toEqual([99]);
+    expect(updateCall[2].referenceMode).toBe('different');
   });
 
   it('submits an empty reference list when references are cleared while editing', () => {
-    component.editTraining = {
+    fixture.componentRef.setInput('editTraining', {
       id: 79,
       workspace_id: 1,
       label: 'Clear references',
@@ -624,7 +883,7 @@ describe('CoderTrainingComponent', () => {
       jobsCount: 1,
       created_at: new Date(),
       updated_at: new Date()
-    } as never;
+    } as never);
 
     (component as unknown as { populateFormFromTraining: () => void }).populateFormFromTraining();
 
@@ -633,14 +892,14 @@ describe('CoderTrainingComponent', () => {
 
     expect(codingTrainingBackendService.updateCoderTraining).toHaveBeenCalled();
     const updateCall = codingTrainingBackendService.updateCoderTraining.mock.calls[0];
-    expect(updateCall[10]).toEqual([]);
-    expect(updateCall[11]).toBeUndefined();
+    expect(updateCall[2].referenceTrainingIds).toEqual([]);
+    expect(updateCall[2].referenceMode).toBeUndefined();
   });
 
   it('skips derived variables from bundles when disabled and submits only included variables', () => {
     component.trainingForm.get('includeDerivedVariables')?.setValue(false);
     component.onBundleSelectionChange([5]);
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.trainingForm.get('trainingLabel')?.setValue('No Derived');
 
     expect(component.variablesFormArray.length).toBe(1);
@@ -649,14 +908,12 @@ describe('CoderTrainingComponent', () => {
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders[0]],
-      [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
-      'No Derived',
-      undefined,
-      [],
-      [
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
+      trainingLabel: 'No Derived',
+      assignedVariables: [],
+      assignedVariableBundles: [
         {
           id: 5,
           name: 'Bundle',
@@ -667,21 +924,19 @@ describe('CoderTrainingComponent', () => {
           ]
         }
       ],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('submits manual variables and variable bundles together for training jobs', () => {
     component.trainingForm.get('includeDerivedVariables')?.setValue(false);
     component.onVariablesSelectionChange(['UNIT::VAR']);
     component.onBundleSelectionChange([5]);
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.trainingForm.get('trainingLabel')?.setValue('Mixed Selection');
 
     expect(component.getManualVariablesCount()).toBe(1);
@@ -690,19 +945,17 @@ describe('CoderTrainingComponent', () => {
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders[0]],
-      [
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [
         { variableId: 'VAR', unitId: 'UNIT', sampleCount: 8 },
         { variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }
       ],
-      'Mixed Selection',
-      undefined,
-      [
+      trainingLabel: 'Mixed Selection',
+      assignedVariables: [
         { variableId: 'VAR', unitName: 'UNIT', sampleCount: 8 }
       ],
-      [
+      assignedVariableBundles: [
         {
           id: 5,
           name: 'Bundle',
@@ -713,14 +966,12 @@ describe('CoderTrainingComponent', () => {
           ]
         }
       ],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('submits DERIVE_ERROR opt-in for selected training variables', () => {
@@ -728,41 +979,37 @@ describe('CoderTrainingComponent', () => {
     const variableControl = component.variablesFormArray.at(0) as FormGroup;
     component.setDeriveErrorIncludedForControl(variableControl, true);
     expect(component.getAvailableCount({ control: variableControl })).toBe(9);
-    component.toggleCoderSelection(component.coders[0]);
+    component.toggleCoderSelection(component.coders()[0]);
     component.trainingForm.get('trainingLabel')?.setValue('Derive opt-in');
 
     component.onStartTraining();
 
-    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(
-      1,
-      [component.coders[0]],
-      [{
+    expect(codingTrainingBackendService.createCoderTrainingJobs).toHaveBeenCalledWith(1, {
+      selectedCoders: [component.coders()[0]],
+      variableConfigs: [{
         variableId: 'VAR',
         unitId: 'UNIT',
         sampleCount: 8,
         includeDeriveError: true
       }],
-      'Derive opt-in',
-      undefined,
-      [{
+      trainingLabel: 'Derive opt-in',
+      assignedVariables: [{
         variableId: 'VAR',
         unitName: 'UNIT',
         sampleCount: 8,
         includeDeriveError: true
       }],
-      [],
-      'continuous',
-      'oldest_first',
-      undefined,
-      undefined,
-      false,
-      true,
-      false
-    );
+      assignedVariableBundles: [],
+      caseOrderingMode: 'continuous',
+      caseSelectionMode: 'oldest_first',
+      showScore: false,
+      allowComments: true,
+      suppressGeneralInstructions: false
+    });
   });
 
   it('preserves bundle ordering overrides when importing a job definition', () => {
-    component.availableBundles = [
+    component.availableBundles.set([
       {
         id: 5,
         name: 'Bundle',
@@ -773,7 +1020,7 @@ describe('CoderTrainingComponent', () => {
         createdAt: new Date(),
         updatedAt: new Date()
       }
-    ] as never;
+    ] as never);
 
     (component as unknown as {
       importJobDefinitionSelections: (
@@ -824,7 +1071,7 @@ describe('CoderTrainingComponent', () => {
       referenceTrainingIds: [99],
       referenceMode: 'same'
     });
-    component.toggleCoderSelection(component.coders[1]);
+    component.toggleCoderSelection(component.coders()[1]);
     component.onVariablesSelectionChange(['UNIT::VAR']);
     component.setDeriveErrorIncludedForControl(component.variablesFormArray.at(0) as FormGroup, true);
     component.onBundleSelectionChange([5]);
@@ -846,14 +1093,6 @@ describe('CoderTrainingComponent', () => {
     fixture.destroy();
     fixture = TestBed.createComponent(CoderTrainingComponent);
     component = fixture.componentInstance;
-    let restoredFilteredVariableKeys: string[] = [];
-    let restoredFilteredBundleNames: string[] = [];
-    component.filteredVariables$.subscribe(variables => {
-      restoredFilteredVariableKeys = variables.map(variable => `${variable.unitName}::${variable.variableId}`);
-    });
-    component.filteredBundles$.subscribe(bundles => {
-      restoredFilteredBundleNames = bundles.map(bundle => bundle.name);
-    });
     component.ngOnInit();
 
     expect(component.trainingForm.get('trainingLabel')?.value).toBe('Recovered training');
@@ -864,13 +1103,13 @@ describe('CoderTrainingComponent', () => {
     expect(component.trainingForm.get('suppressGeneralInstructions')?.value).toBe(true);
     expect(component.trainingForm.get('referenceTrainingIds')?.value).toEqual([99]);
     expect(component.trainingForm.get('referenceMode')?.value).toBe('same');
-    expect(component.selectedCoders.has(2)).toBe(true);
+    expect(component.selectedCoders().has(2)).toBe(true);
     expect(component.selectedBundleArray).toEqual([5]);
-    expect(component.manualVariablesSelectControl.value).toEqual(['UNIT::VAR']);
+    expect(component.manualVariableKeys()).toEqual(['UNIT::VAR']);
     expect(component.variableFilterCtrl.value).toBe('VAR');
     expect(component.bundleFilterCtrl.value).toBe('Derived');
-    expect(restoredFilteredVariableKeys).toEqual(['UNIT::VAR']);
-    expect(restoredFilteredBundleNames).toEqual(['Derived Bundle']);
+    expect(component.filteredVariables().map(variable => `${variable.unitName}::${variable.variableId}`)).toEqual(['UNIT::VAR']);
+    expect(component.filteredBundles().map(bundle => bundle.name)).toEqual(['Derived Bundle']);
     expect(component.variablesFormArray.controls).toEqual(expect.arrayContaining([
       expect.objectContaining({
         value: expect.objectContaining({
@@ -887,5 +1126,42 @@ describe('CoderTrainingComponent', () => {
         })
       })
     ]));
+  });
+
+  it('edits the owner FormArray through the sample editor and recalculates derive-error availability', () => {
+    fixture.detectChanges();
+    const editor = fixture.debugElement.query(By.directive(TrainingSampleEditorComponent)).componentInstance as TrainingSampleEditorComponent;
+    expect(editor.form()).toBe(component.trainingForm);
+    editor.variablesChanged.emit(['UNIT::VAR']);
+    fixture.detectChanges();
+    const control = component.variablesFormArray.at(0);
+    expect(editor.view().manual[0].control).toBe(control);
+    expect(editor.view().manual[0].availableCount).toBe(8);
+
+    const input = fixture.nativeElement.querySelector('.sample-count-field input') as HTMLInputElement;
+    input.value = '9';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(control.controls.sampleCount.value).toBe(9);
+    expect(component.hasValidCaseCounts()).toBe(false);
+    editor.deriveErrorChanged.emit({ control, included: true });
+    fixture.detectChanges();
+    expect(editor.view().manual[0].availableCount).toBe(9);
+    expect(component.hasValidCaseCounts()).toBe(true);
+    expect(component.variablesFormArray.length).toBe(1);
+    expect(component.manualVariableKeys()).toEqual(['UNIT::VAR']);
+  });
+
+  it('shares reference controls with the participant view and applies owner validation', () => {
+    fixture.detectChanges();
+    const participants = fixture.debugElement.query(By.directive(TrainingParticipantSelectionComponent)).componentInstance as TrainingParticipantSelectionComponent;
+    expect(participants.form()).toBe(component.trainingForm);
+    participants.coderToggled.emit(component.coders()[0]);
+    expect(component.selectedCoders().has(component.coders()[0].id)).toBe(true);
+    participants.form().controls.referenceTrainingIds.setValue([99]);
+    expect(component.hasValidReferenceMode()).toBe(false);
+    participants.form().controls.referenceMode.setValue('same');
+    expect(component.hasValidReferenceMode()).toBe(true);
+    participants.form().controls.referenceTrainingIds.setValue([]);
+    expect(participants.form().controls.referenceMode.value).toBeNull();
   });
 });
