@@ -48,8 +48,16 @@
 
     .operator {
       flex-basis: 100%;
-      flex-direction: column;
-      gap: 0.25rem;
+
+      @media (height > 25rem) {
+        flex-direction: column;
+        gap: 0.25rem;
+      }
     }
+  }
+
+  @media (max-height: 25rem) {
+    padding-block: 0;
+    row-gap: 0;
   }
 }

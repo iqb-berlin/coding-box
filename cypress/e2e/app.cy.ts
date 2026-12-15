@@ -53,6 +53,20 @@ describe('Kodierbox App E2E', () => {
     }
   });
 
+  it('keeps sign-in reachable above the footer even when the welcome text wraps', () => {
+    for (const width of [568, 320]) {
+      cy.viewport(width, 320);
+      cy.get('.login-button').scrollIntoView();
+      cy.get('.login-button').should($button => {
+        const footer = $button[0].ownerDocument.querySelector('footer')!;
+        expect($button[0].getBoundingClientRect().bottom).to.be.at.most(footer.getBoundingClientRect().top);
+      });
+    }
+    cy.intercept('GET', '**/api/auth/login*', { headers: { 'content-type': 'text/html' }, body: '<p>Login</p>' }).as('login');
+    cy.get('.login-button').click();
+    cy.wait('@login');
+  });
+
   it('should redirect to home or login when accessing protected route without auth', () => {
     cy.window().then(win => { win.location.hash = '/coding'; });
     cy.location('hash').should('include', '/home');
@@ -70,4 +84,37 @@ describe('Kodierbox App E2E', () => {
       expect(new URL(redirect || '').hash).to.equal('#/coding');
     });
   });
+});
+
+describe('Workspace selection in short landscape windows', () => {
+  for (const withNotice of [false, true]) {
+    it(`opens the only search result ${withNotice ? 'with' : 'without'} a system notice`, () => {
+      cy.viewport(640, withNotice ? 360 : 300);
+      cy.mockKeycloakAuthentication();
+      cy.stubWorkspace({ workspaceId: 13 });
+      cy.intercept('GET', '**/api/auth-data*', {
+        body: {
+          userId: 2, userName: 'e2e-user', isAdmin: true,
+          workspaces: [
+            ...Array.from({ length: 5 }, (_, i) => ({ id: i + 1, name: `Bereich ${i + 1}` })),
+            { id: 13, name: 'VERA Deutsch' }
+          ]
+        }
+      });
+      if (withNotice) {
+        cy.intercept('GET', '**/api/system-notifications/active', {
+          body: [{ id: 1, title: 'Wartung', message: 'Die Kodierbox wird morgen aktualisiert.', severity: 'medium' }]
+        });
+      }
+
+      cy.visit('/');
+      if (withNotice) cy.contains('.system-notification', 'Wartung').should('be.visible');
+      cy.get('footer').should($footer => {
+        expect($footer[0].getBoundingClientRect().bottom).to.be.at.most($footer[0].ownerDocument.documentElement.clientHeight);
+      });
+      cy.get('input[type="search"]').type('vera');
+      cy.get('.workspace-list a').should('have.length', 1).and('contain.text', 'VERA Deutsch').click();
+      cy.location('hash').should('include', '/workspace-admin/13/');
+    });
+  }
 });
