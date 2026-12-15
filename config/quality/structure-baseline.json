@@ -968,7 +968,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-results-comparison/coding-results-comparison.component.ts": {
       "file": {
-        "max-lines": 1302
+        "max-lines": 1301
       },
       "functions": {}
     },

@@ -704,7 +704,8 @@
                     @if (!hasNoSelectedCodersState() && !hasFilterEmptyState()) {
                       <coding-box-training-comparison-table [rows]="comparisonTableRows" [columns]="displayedColumns"
                         [coderColumns]="comparisonCoderColumns" [total]="totalItems" [pageIndex]="pageIndex" [pageSize]="pageSize"
-                        [sortBy]="sortBy" [sortDirection]="sortDirection" [managerLabel]="discussionManagerLabel()"
+                        [sortBy]="sortBy" [sortDirection]="sortDirection"
+                        [canEditDiscussion]="canEditDiscussion" [managerLabel]="discussionManagerLabel()"
                         (pageChanged)="onComparisonPageChange($event)" (sortChanged)="onComparisonSortChange($event)"
                         (replayRequested)="openReplay($event)" (discussionCodeChanged)="onDiscussionCodeInput($event.row, $event.value)"
                         (discussionNotesChanged)="onDiscussionNotesInput($event.row, $event.value)" (discussionCommitted)="onDiscussionCodeBlur($event)" />

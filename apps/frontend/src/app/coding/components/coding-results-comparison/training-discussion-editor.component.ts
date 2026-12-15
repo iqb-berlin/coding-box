@@ -14,13 +14,21 @@ import { MatInputModule } from '@angular/material/input';
 })
 export class TrainingDiscussionEditorComponent {
   readonly view = input.required<TrainingDiscussionView>();
+  readonly editable = input.required<boolean>();
   readonly codeChanged = output<string>();
   readonly notesChanged = output<string>();
   readonly committed = output<void>();
+
+  protected scrollComment(event: Event, direction: 1 | -1): void {
+    const comment = event.currentTarget as HTMLElement;
+    const previous = comment.scrollTop;
+    comment.scrollTop += direction * comment.clientHeight;
+    // Let the surrounding dialog scroll once the comment reaches its boundary.
+    if (comment.scrollTop !== previous) event.preventDefault();
+  }
 }
 
 export interface TrainingDiscussionView {
-  editable: boolean;
   code: string;
   score: number | null;
   notes: string;

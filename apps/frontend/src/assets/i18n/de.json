@@ -1218,6 +1218,8 @@
         "open-replay-hint": "Replay inkl. Kodieranweisungen öffnen",
         "given-response": "Gegebene Antwort",
         "discussion-result": "Diskussionsergebnis",
+        "read-only": "Nur Lesezugriff",
+        "discussion-comment": "Kommentar zur Auflösung",
         "code-label": "Code:",
         "coder-note": "Kodierer-Notiz",
         "code": "Code",

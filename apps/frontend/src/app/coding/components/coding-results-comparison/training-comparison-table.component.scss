@@ -48,6 +48,21 @@
         font-weight: 600;
       }
 
+      .discussion-read-only {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: #455a64;
+        font-size: 12px;
+        font-weight: 500;
+
+        mat-icon {
+          width: 16px;
+          height: 16px;
+          font-size: 16px;
+        }
+      }
+
       .discussion-header-manager {
         color: #616161;
         font-size: 11px;
