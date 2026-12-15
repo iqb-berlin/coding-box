@@ -49,6 +49,7 @@ describe('CodingResultsService', () => {
   >>;
 
   const createQueryBuilderMock = (rows: unknown[]) => ({
+    innerJoin: jest.fn().mockReturnThis(),
     leftJoinAndSelect: jest.fn().mockReturnThis(),
     leftJoin: jest.fn().mockReturnThis(),
     distinct: jest.fn().mockReturnThis(),
@@ -1349,6 +1350,9 @@ describe('CodingResultsService', () => {
   });
 
   it('applies empty response coding and invalidates dependent caches', async () => {
+    workspaceExclusionService.resolveExclusionsForQueries.mockResolvedValue({
+      globalIgnoredUnits: ['BLOCKED'], ignoredBooklets: ['EXCLUDED'], testletIgnoredUnits: []
+    });
     const rows = [
       { id: 1 },
       { id: 2 }
@@ -1393,6 +1397,18 @@ describe('CodingResultsService', () => {
       call[0] === 'response.status_v1 IN (:...statuses)'
     ));
     expect(statusFilterCall?.[1].statuses).not.toContain(statusStringToNumber('DERIVE_ERROR'));
+    expect(statusFilterCall?.[1].statuses).not.toContain(statusStringToNumber('DISPLAYED'));
+    expect(workspaceExclusionService.resolveExclusionsForQueries).toHaveBeenCalledWith(17, queryRunner.manager);
+    expect(queryBuilder.innerJoin).toHaveBeenCalledWith('booklet.bookletinfo', 'bookletinfo');
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(expect.stringContaining('workspaceExclusionIgnoredUnits'), {
+      workspaceExclusionIgnoredUnits: ['BLOCKED']
+    });
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(expect.stringContaining('workspaceExclusionIgnoredBooklets'), {
+      workspaceExclusionIgnoredBooklets: ['EXCLUDED']
+    });
+    expect(queryBuilder.andWhere).toHaveBeenCalledWith(expect.stringContaining('response.code_v2'), {
+      aggregatedCode: -111, emptyCode: -98
+    });
     expect(queryBuilder.andWhere).toHaveBeenCalledWith(
       'response.status_v2 IS NULL'
     );

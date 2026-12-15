@@ -458,7 +458,7 @@
       "file": {},
       "functions": {
         "class CodingResultsService#1/method applyEmptyResponseCodingLocked#1": {
-          "max-lines-per-function": 118
+          "max-lines-per-function": 111
         }
       }
     },

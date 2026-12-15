@@ -33,6 +33,7 @@ import { CodingValidationService } from './coding-validation.service';
 import { MissingsProfilesService } from './missings-profiles.service';
 import { getNonCodingIssueReviewJobSqlCondition } from './coding-job-type.util';
 import { EmptyResponseSelectionService } from './empty-response-selection.service';
+import { createResponseAnalysisScope, filterResponseAnalysisCandidates } from './response-analysis-query';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { loadAggregationCandidates, loadAggregationSources } from './coding-result-aggregation';
 import type { CodingJob } from '../../entities/coding-job.entity';
@@ -735,28 +736,27 @@ export class CodingResultsService {
           queryRunner.manager
         );
 
-      // Find all empty responses that don't have v2 coding yet
-      // Only target unit responses (status_v1 = CODING_INCOMPLETE)
-      const emptyResponseCandidateQuery = responseRepository
-        .createQueryBuilder('response')
-        .leftJoinAndSelect('response.unit', 'unit')
-        .leftJoin('unit.booklet', 'booklet')
-        .leftJoin('booklet.person', 'person')
-        .where('person.workspace_id = :workspaceId', { workspaceId })
-        .andWhere('person.consider = :consider', { consider: true })
-        .andWhere('response.status_v1 IN (:...statuses)', {
-          statuses: [
-            statusStringToNumber('CODING_INCOMPLETE'),
-            statusStringToNumber('INTENDED_INCOMPLETE')
-          ]
-        })
+      const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId, queryRunner.manager);
+      const emptyResponseMissing = await this.missingsProfilesService.getMissingByIdForProfileOrDefault(
+        workspaceId,
+        null,
+        'mir',
+        queryRunner.manager
+      );
+
+      const emptyResponseCandidateQuery = filterResponseAnalysisCandidates(
+        createResponseAnalysisScope(responseRepository, workspaceId, exclusions),
+        emptyResponseMissing.code
+      )
+        .addSelect('unit')
         .andWhere('response.status_v2 IS NULL');
 
       emptyResponseCandidateQuery.andWhere(new Brackets(candidateQuery => {
         candidateQuery.where(
           '(response.value IS NULL OR TRIM(BOTH :whitespaces FROM response.value) = :emptyString OR response.value = :emptyArrayString)',
           {
-            whitespaces: ' \r\n\t',
+            // Keep the SQL prefilter in sync with String.trim() in isAggregatableValue.
+            whitespaces: ' \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff',
             emptyString: '',
             emptyArrayString: '[]'
           }
@@ -798,13 +798,6 @@ export class CodingResultsService {
       }
 
       this.logger.log(`Found ${emptyResponses.length} empty responses to code`);
-      const emptyResponseMissing = await this.missingsProfilesService.getMissingByIdForProfileOrDefault(
-        workspaceId,
-        null,
-        'mir',
-        queryRunner.manager
-      );
-
       const batchSize = 500;
       let totalUpdated = 0;
 

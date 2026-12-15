@@ -11,10 +11,11 @@ import { ResponseEntity } from '../../database/entities/response.entity';
 import { ResponseMatchingFlag } from '../../database/services/coding/coding-job.service';
 import type { EmptyResponseDto } from '../../../../../../api-dto/coding/response-analysis.dto';
 import { CacheService } from '../../cache/cache.service';
-import { MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES } from '../../database/utils/manual-coding-candidate.util';
+import {
+  createResponseAnalysisScope, filterResponseAnalysisCandidates
+} from '../../database/services/coding/response-analysis-query';
 import { CodingAnalysisJobData } from '../job-queue.service';
 import {
-  applyResolvedExclusionsToQuery,
   ResolvedWorkspaceExclusions,
   WorkspaceExclusionService
 } from '../../database/services/workspace/workspace-exclusion.service';
@@ -250,24 +251,11 @@ export class CodingAnalysisProcessor extends WorkspaceWorkerHost implements OnMo
   }
 
   private async createAnalysisQuery(workspaceId: number, exclusions: ResolvedWorkspaceExclusions, defaultMirCode: number) {
-    const scopedQuery = this.responseRepository.createQueryBuilder('response')
-      .innerJoin('response.unit', 'unit')
-      .innerJoin('unit.booklet', 'booklet')
-      .innerJoin('booklet.bookletinfo', 'bookletinfo')
-      .innerJoin('booklet.person', 'person')
-      .where('person.workspace_id = :workspaceId', { workspaceId })
-      .andWhere('person.consider = :consider', { consider: true });
-    applyResolvedExclusionsToQuery(scopedQuery, exclusions);
-
+    const scopedQuery = createResponseAnalysisScope(this.responseRepository, workspaceId, exclusions);
     const isAggregationApplied = await scopedQuery.clone()
       .andWhere('response.code_v2 = :aggregatedCode', { aggregatedCode: -111 })
       .getExists();
-    const query = scopedQuery
-      .andWhere('response.status_v1 IN (:...statuses)', { statuses: MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES })
-      .andWhere(
-        '(response.code_v2 IS NULL OR (response.code_v2 != :aggregatedCode AND response.code_v2 != :emptyCode))',
-        { aggregatedCode: -111, emptyCode: defaultMirCode }
-      );
+    const query = filterResponseAnalysisCandidates(scopedQuery, defaultMirCode);
     query.select([
       'response.id AS id', 'response.unitid AS unitid', 'response.variableid AS variableid',
       'response.value AS value', 'response.status_v1 AS status_v1',

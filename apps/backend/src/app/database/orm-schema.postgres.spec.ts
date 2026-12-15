@@ -5,6 +5,9 @@ import Workspace from './entities/workspace.entity';
 import WorkspaceUser from './entities/workspace_user.entity';
 import { assertCodingResourceCreation, getCodingActor } from './services/shared/coding-ownership.policy';
 import { JobDefinition } from './entities/job-definition.entity';
+import { CodingResultsService } from './services/coding/coding-results.service';
+import { EmptyResponseSelectionService } from './services/coding/empty-response-selection.service';
+import { createResponseAnalysisScope, filterResponseAnalysisCandidates } from './services/coding/response-analysis-query';
 import { CodingJob } from './entities/coding-job.entity';
 import { MissingsProfile } from './entities/missings-profile.entity';
 import { ResponseEntity } from './entities/response.entity';
@@ -19,6 +22,46 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
 
   beforeAll(async () => fixture.open(process.env.KAPPA_QUERY_TEST_DATABASE_URL!), 60000);
   afterAll(async () => fixture.close());
+
+  it('only codes the empty responses in scope for the analysis and leaves DISPLAYED answers unchanged', async () => {
+    const { workspaceId } = await fixture.workspace('Empty answer preparation');
+    const repo = fixture.db.getRepository(ResponseEntity);
+    const add = async (unitName: string, status: number, value: string, code: number | null = null) => {
+      const id = await fixture.response(workspaceId, unitName, 'A', unitName);
+      await repo.update(id, {
+        status_v1: status, status: status === 2 ? 2 : 3, value, code_v2: code
+      });
+      return id;
+    };
+    const eligible = [await add('INCOMPLETE', 8, '\u00a0'), await add('INTENDED', 12, '[]')];
+    const skipped = [
+      await add('DISPLAYED', 2, ''), await add('EXCLUDED', 8, ''), await add('TESTLET', 8, ''),
+      await add('AGGREGATED', 8, '', -111), await add('PREPARED', 8, '', -96), await add('ANSWERED', 8, 'A')
+    ];
+    const exclusions = {
+      globalIgnoredUnits: ['EXCLUDED'], ignoredBooklets: [], testletIgnoredUnits: [{ bookletId: 'BOOKLET', unitId: 'TESTLET' }]
+    };
+    const selector = new EmptyResponseSelectionService(repo, {
+      getDerivedVariableMetadata: async () => ({
+        metadataAvailable: true, derivedVariableMap: new Map(), derivedVariablesBySourceMap: new Map()
+      })
+    } as never);
+    const query = filterResponseAnalysisCandidates(createResponseAnalysisScope(repo, workspaceId, exclusions), -96);
+    const analysis = await selector.filterEffectivelyEmptyResponses(
+      await query.addSelect('unit').orderBy('response.id').getMany(),
+      await selector.createContext(workspaceId)
+    );
+    expect(analysis.map(row => row.id)).toEqual(eligible);
+    const results = new CodingResultsService(
+      repo, { invalidateCache: jest.fn() } as never, {} as never, { invalidateIncompleteVariablesCache: jest.fn() } as never, { invalidateCache: jest.fn() } as never, { getMissingByIdForProfileOrDefault: async () => ({ code: -96, score: 0 }) } as never, selector, { resolveExclusionsForQueries: async () => exclusions } as never
+    );
+    const read = async (ids: number[]) => repo.find({ where: ids.map(id => ({ id })), order: { id: 'ASC' } });
+    const before = await read(skipped);
+    expect(await results.applyEmptyResponseCoding(workspaceId)).toMatchObject({ success: true, updatedCount: 2 });
+    expect((await read(eligible)).map(row => [Number(row.code_v2), row.status_v2])).toEqual([[-96, 5], [-96, 5]]);
+    expect(await read(skipped)).toEqual(before);
+    expect(await results.applyEmptyResponseCoding(workspaceId)).toMatchObject({ success: true, updatedCount: 0 });
+  });
 
   it('backs every active entity identity with a matching physical primary key', async () => {
     const rows: { table: string; columns: string[] }[] = await fixture.db.query(`
