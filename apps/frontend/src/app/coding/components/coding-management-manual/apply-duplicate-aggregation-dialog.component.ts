@@ -79,28 +79,28 @@ export interface ApplyDuplicateAggregationDialogData {
   styles: [`
     .dialog-content {
       min-width: 400px;
-      padding: 16px 0;
+      padding: var(--space-md) 0;
     }
 
     .info-text {
-      margin-bottom: 20px;
-      color: rgba(0, 0, 0, 0.87);
+      margin-bottom: var(--space-roomy);
+      color: var(--ui-muted);
       line-height: 1.5;
     }
 
     .stats-container {
-      background: #f5f5f5;
-      border-radius: 8px;
-      padding: 16px;
-      margin-bottom: 20px;
+      background: var(--ui-canvas);
+      border-radius: var(--radius-md);
+      padding: var(--space-md);
+      margin-bottom: var(--space-roomy);
     }
 
     .stat-item {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 8px 0;
-      border-bottom: 1px solid #e0e0e0;
+      padding: var(--space-sm) 0;
+      border-bottom: 1px solid var(--ui-line);
     }
 
     .stat-item:last-child {
@@ -109,46 +109,46 @@ export interface ApplyDuplicateAggregationDialogData {
 
     .stat-label {
       font-weight: 500;
-      color: rgba(0, 0, 0, 0.6);
+      color: var(--ui-muted);
     }
 
     .stat-value {
       font-weight: 600;
-      color: #1976d2;
-      font-size: 1.1em;
+      color: var(--ui-info);
+      font-size: var(--type-title);
     }
 
     .warning-box {
       display: flex;
-      gap: 12px;
-      background: #fff3e0;
-      border-left: 4px solid #ff9800;
-      padding: 16px;
-      margin-bottom: 20px;
-      border-radius: 4px;
+      gap: var(--space-compact);
+      background: var(--ui-warning-tint);
+      border-left: 4px solid var(--ui-warning-accent);
+      padding: var(--space-md);
+      margin-bottom: var(--space-roomy);
+      border-radius: var(--radius-sm);
     }
 
     .warning-box mat-icon {
-      color: #ff9800;
+      color: var(--ui-warning);
       flex-shrink: 0;
     }
 
     .warning-title {
       font-weight: 600;
-      margin: 0 0 8px 0;
-      color: rgba(0, 0, 0, 0.87);
+      margin: 0 0 var(--space-sm) 0;
+      color: var(--ui-muted);
     }
 
     .warning-text {
       margin: 0;
-      color: rgba(0, 0, 0, 0.6);
-      font-size: 0.9em;
+      color: var(--ui-muted);
+      font-size: var(--type-label);
       line-height: 1.4;
     }
 
     .explanation-text {
-      color: rgba(0, 0, 0, 0.6);
-      font-size: 0.9em;
+      color: var(--ui-muted);
+      font-size: var(--type-label);
       line-height: 1.5;
       margin: 0;
     }
@@ -156,11 +156,11 @@ export interface ApplyDuplicateAggregationDialogData {
     h2 {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     mat-dialog-actions button {
-      margin-left: 8px;
+      margin-left: var(--space-sm);
     }
   `]
 })

@@ -7,7 +7,7 @@
     width: 100%;
     max-width: 800px;
     margin: 0 auto;
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     overflow: hidden;
   }
 
@@ -16,27 +16,27 @@
   }
 
   .placeholder-message {
-    margin: 30px 0;
-    padding: clamp(12px, 2vw, 20px);
-    background-color: #f5f5f5;
-    border-radius: 8px;
+    margin: var(--space-lg-plus) 0;
+    padding: clamp(var(--space-compact), 2vw, var(--space-roomy));
+    background-color: var(--ui-canvas);
+    border-radius: var(--radius-md);
     border-left: 4px solid var(--primary);
 
     p {
       margin: 0;
-      color: #616161;
+      color: var(--ui-muted);
     }
   }
 
   mat-card-actions {
-    padding: 16px;
+    padding: var(--space-md);
     display: flex;
     justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: var(--space-sm-plus);
 
     button {
-      border-radius: 8px;
+      border-radius: var(--radius-md);
       min-height: 40px;
       height: auto;
       line-height: 1.2;

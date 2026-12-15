@@ -6,29 +6,29 @@
 h2[mat-dialog-title] {
   align-items: center;
   display: flex;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .manual-export-content {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--space-md-plus);
   max-width: 620px;
 }
 
 .manual-export-subtitle {
-  color: rgba(0, 0, 0, 0.65);
+  color: var(--ui-muted);
   margin: 0;
 }
 
 .manual-export-section {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-sm-plus);
 }
 
 .manual-export-section h3 {
-  font-size: 0.95rem;
+  font-size: var(--type-subtitle);
   font-weight: 600;
   margin: 0;
 }
@@ -37,7 +37,7 @@ h2[mat-dialog-title] {
 .manual-export-options {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .manual-export-field {
@@ -45,5 +45,5 @@ h2[mat-dialog-title] {
 }
 
 mat-dialog-actions button mat-icon {
-  margin-right: 6px;
+  margin-right: var(--space-xs-plus);
 }

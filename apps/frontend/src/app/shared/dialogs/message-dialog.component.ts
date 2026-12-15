@@ -1,11 +1,11 @@
 import {
-  MAT_DIALOG_DATA, MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose
+  MAT_DIALOG_DATA, MatDialogClose
 } from '@angular/material/dialog';
 import {
   Component, OnInit, inject, ChangeDetectionStrategy
 } from '@angular/core';
 import { MatButton } from '@angular/material/button';
-import { MatIcon } from '@angular/material/icon';
+import { DialogComponent } from '../components/dialog/dialog.component';
 import { injectUiTranslator } from '../utils/ui-translator';
 
 export enum MessageType {
@@ -17,27 +17,15 @@ export enum MessageType {
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <h1 mat-dialog-title>
-      @if (messageData.type === 0) {
-        <mat-icon>error</mat-icon>
-      }
-      @if (messageData.type === 1) {
-        <mat-icon>warning</mat-icon>
-      }
-      @if (messageData.type === 2) {
-        <mat-icon>info</mat-icon>
-      }
-      {{ messageData.title }}
-    </h1>
-    <mat-dialog-content>
+    <coding-box-dialog [titleText]="messageData.title"
+      [variant]="messageData.type === 0 ? 'error' : messageData.type === 1 ? 'warning' : 'info'">
       {{ messageData.content }}
-    </mat-dialog-content>
-    <mat-dialog-actions  align="end">
-      <button mat-raised-button color="primary" [mat-dialog-close]="false">{{ messageData.closeButtonLabel }}</button>
-    </mat-dialog-actions>
-    `,
-  styles: ['mat-dialog-content { padding-bottom: 30px;}'],
-  imports: [MatDialogTitle, MatIcon, MatDialogContent, MatDialogActions, MatButton, MatDialogClose]
+      <button dialogAction mat-raised-button color="primary" [mat-dialog-close]="false">
+        {{ messageData.closeButtonLabel }}
+      </button>
+    </coding-box-dialog>
+  `,
+  imports: [DialogComponent, MatButton, MatDialogClose]
 })
 export class MessageDialogComponent implements OnInit {
   private readonly uiTranslate = injectUiTranslator();

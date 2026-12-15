@@ -1,27 +1,27 @@
 .dialog-title {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-sm-plus);
 }
 
 .cleanup-content {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-compact-plus);
   min-width: min(560px, 86vw);
 }
 
 .date-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--space-compact);
 }
 
 .loading-state,
 .message-state {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-compact);
   min-height: 72px;
 }
 

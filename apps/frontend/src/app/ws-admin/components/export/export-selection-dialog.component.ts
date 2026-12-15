@@ -125,13 +125,13 @@ export interface ExportSelectionDialogResult {
     }
 
     .section {
-      padding: 12px 4px;
+      padding: var(--space-compact) var(--space-xs);
     }
 
     .list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .definition-panel {
@@ -141,43 +141,43 @@ export interface ExportSelectionDialogResult {
     mat-expansion-panel-header {
       height: auto;
       min-height: 48px;
-      padding: 8px var(--ws-inset);
+      padding: var(--space-sm) var(--ws-inset);
     }
 
     mat-panel-title {
       display: grid;
-      gap: 4px;
+      gap: var(--space-xs);
       min-width: 0;
-      margin-inline-end: 8px;
+      margin-inline-end: var(--space-sm);
     }
 
     .definition-summary {
-      padding-inline-start: 40px;
-      font-size: 0.875rem;
+      padding-inline-start: var(--space-2xl);
+      font-size: var(--type-label);
       color: var(--ws-muted);
     }
 
     .details {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 8px 0;
+      gap: var(--space-sm-plus);
+      padding: var(--space-sm) 0;
     }
 
     .details-row {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
-      gap: 12px;
+      gap: var(--space-compact);
       align-items: start;
     }
 
     .details-title {
       font-weight: 600;
-      color: rgba(0, 0, 0, 0.72);
+      color: var(--ui-muted);
     }
 
     .details-value {
-      color: rgba(0, 0, 0, 0.84);
+      color: var(--ui-muted);
     }
 
     .prewrap {
@@ -187,12 +187,12 @@ export interface ExportSelectionDialogResult {
     }
 
     .training-row {
-      padding: 6px 0;
+      padding: var(--space-xs-plus) 0;
     }
 
     .empty {
-      padding: 12px 0;
-      color: rgba(0, 0, 0, 0.6);
+      padding: var(--space-compact) 0;
+      color: var(--ui-muted);
     }
   `]
 })

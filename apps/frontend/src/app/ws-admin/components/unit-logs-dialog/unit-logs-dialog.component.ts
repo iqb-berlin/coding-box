@@ -69,17 +69,17 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       /* Dialog Header */
       .dialog-header {
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--space-sm);
         display: flex;
         justify-content: space-between;
         align-items: center;
-        padding: 0 16px;
-        margin-bottom: 8px;
+        padding: 0 var(--space-md);
+        margin-bottom: var(--space-sm);
       }
 
       h1 {
         margin: 0;
-        font-size: 24px;
+        font-size: var(--type-display);
         color: var(--primary);
       }
 
@@ -87,27 +87,27 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
         display: flex;
         flex-direction: column;
         align-items: flex-end;
-        gap: 8px;
+        gap: var(--space-sm);
       }
 
       .log-count {
         background-color: var(--ws-canvas);
         color: var(--primary);
-        padding: 4px 8px;
-        border-radius: 16px;
-        font-size: 14px;
+        padding: var(--space-xs) var(--space-sm);
+        border-radius: var(--radius-xl);
+        font-size: var(--type-label);
         font-weight: 500;
       }
 
       .processing-duration {
-        background-color: #e8f5e9;
-        color: #2e7d32;
-        padding: 4px 8px;
-        border-radius: 16px;
-        font-size: 14px;
+        background-color: var(--ui-success-bg);
+        color: var(--ui-success);
+        padding: var(--space-xs) var(--space-sm);
+        border-radius: var(--radius-xl);
+        font-size: var(--type-label);
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: var(--space-xs-plus);
       }
 
       .duration-label {
@@ -121,28 +121,28 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       /* Section Headers */
       .section-header {
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--space-sm);
         display: flex;
         justify-content: space-between;
         align-items: center;
-        margin-bottom: 16px;
-        border-bottom: 1px solid #e0e0e0;
-        padding-bottom: 8px;
+        margin-bottom: var(--space-md);
+        border-bottom: 1px solid var(--ui-line);
+        padding-bottom: var(--space-sm);
       }
 
       h2 {
         margin: 0;
-        font-size: 18px;
-        color: #333;
+        font-size: var(--type-title);
+        color: var(--ui-ink);
         font-weight: 500;
       }
 
       /* Logs Section */
       .logs-section {
-        background-color: #f9f9f9;
-        border-radius: 8px;
-        padding: 16px;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+        background-color: var(--ui-canvas);
+        border-radius: var(--radius-md);
+        padding: var(--space-md);
+        box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
       }
 
       .search-box {
@@ -154,17 +154,17 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       .search-box input {
         box-sizing: border-box;
         width: 100%;
-        padding: 8px 12px;
-        border: 1px solid #ddd;
-        border-radius: 20px;
-        font-size: 14px;
+        padding: var(--space-sm) var(--space-compact);
+        border: 1px solid var(--ui-line);
+        border-radius: var(--radius-2xl);
+        font-size: var(--type-label);
         outline: none;
         transition: border-color 0.2s ease, box-shadow 0.2s ease;
       }
 
       .search-box input:focus {
-        border-color: #1976d2;
-        box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.2);
+        border-color: var(--ui-info-accent);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--ui-info-accent) 20%, transparent);
       }
 
       .logs-list {
@@ -176,44 +176,44 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       .logs-list > mat-list-item.log-item {
         height: auto;
         white-space: normal;
-        border-bottom: 1px solid #eee;
+        border-bottom: 1px solid var(--ui-surface-muted);
         transition: background-color 0.2s ease;
       }
 
       .log-item:hover {
-        background-color: #f5f5f5;
+        background-color: var(--ui-canvas);
       }
 
       .log-content {
         white-space: normal;
         overflow-wrap: anywhere;
-        padding: 8px 0;
+        padding: var(--space-sm) 0;
         width: 100%;
       }
 
       .log-header {
         flex-wrap: wrap;
-        gap: 4px;
+        gap: var(--space-xs);
         display: flex;
         justify-content: space-between;
         align-items: center;
-        margin-bottom: 4px;
+        margin-bottom: var(--space-xs);
       }
 
       .log-key {
         font-weight: 600;
         color: var(--primary);
-        font-size: 14px;
+        font-size: var(--type-label);
       }
 
       .log-timestamp {
-        font-size: 12px;
-        color: #757575;
+        font-size: var(--type-caption);
+        color: var(--ui-subtle);
       }
 
       .log-parameter {
-        font-size: 14px;
-        color: #555;
+        font-size: var(--type-label);
+        color: var(--ui-muted);
         word-break: break-word;
       }
 
@@ -221,13 +221,13 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       mat-dialog-content {
         max-height: 600px;
         overflow-y: auto;
-        padding: 0 16px;
+        padding: 0 var(--space-md);
       }
 
       mat-dialog-actions {
-        margin-top: 16px;
-        padding: 8px 16px;
-        border-top: 1px solid #eee;
+        margin-top: var(--space-md);
+        padding: var(--space-sm) var(--space-md);
+        border-top: 1px solid var(--ui-surface-muted);
       }
 
       button[mat-stroked-button] {

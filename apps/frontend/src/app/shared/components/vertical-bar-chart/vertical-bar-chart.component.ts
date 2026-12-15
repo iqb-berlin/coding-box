@@ -44,11 +44,6 @@ export class VerticalBarChartComponent {
   private readonly document = inject(DOCUMENT);
   private readonly zone = inject(NgZone);
   private readonly reducedMotion = signal(false);
-  private readonly colors = [
-    '#647c8a', '#3f51b5', '#2196f3', '#00b862', '#afdf0a',
-    '#a7b61a', '#f3e562', '#ff9800', '#ff5722', '#ff4514'
-  ];
-
   private chart?: Chart<'bar', number[], string>;
   private motionQuery?: MediaQueryList;
   private readonly motionChanged = (event: MediaQueryListEvent): void => {
@@ -74,7 +69,9 @@ export class VerticalBarChartComponent {
       const width = this.width();
       const height = this.height();
       const styles = this.document.defaultView?.getComputedStyle(canvas);
-      const color = styles?.color || '#666';
+      const color = styles?.color || 'CanvasText';
+      const series = styles?.getPropertyValue('--ui-chart-series').trim();
+      const colors = series ? series.split(/\s*,\s*/) : [color];
       const configuration: ChartConfiguration<'bar', number[], string> = {
         type: 'bar',
         data: {
@@ -82,7 +79,7 @@ export class VerticalBarChartComponent {
           datasets: [{
             label: this.yAxisLabel(),
             data: this.rows().map(row => row.value),
-            backgroundColor: labels.map((_, index) => this.colors[index % this.colors.length]),
+            backgroundColor: labels.map((_, index) => colors[index % colors.length]),
             borderRadius: 5,
             borderSkipped: 'start',
             maxBarThickness: 90

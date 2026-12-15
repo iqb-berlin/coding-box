@@ -1,6 +1,6 @@
 .export-toast-container {
-  background: white;
-  border-top: 1px solid var(--ws-line, #d9e2e5);
+  background: var(--ui-surface);
+  border-top: 1px solid var(--ws-line, var(--ui-line));
 }
 
 .export-toast-card {
@@ -13,11 +13,11 @@
 .toast-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   min-height: 44px;
-  padding: 4px 16px;
+  padding: var(--space-xs) var(--space-md);
   border: 0;
-  background: white;
+  background: var(--ui-surface);
   color: var(--primary);
   font: inherit;
   font-weight: 500;
@@ -25,7 +25,7 @@
 
   &:hover,
   &[aria-expanded='true'] {
-    background: var(--ws-tint, #eef6f6);
+    background: var(--ws-tint, var(--ui-canvas));
   }
 
   &:focus-visible {
@@ -34,7 +34,7 @@
   }
 
   mat-icon {
-    font-size: 20px;
+    font-size: var(--type-heading);
     width: 20px;
     height: 20px;
   }
@@ -44,20 +44,20 @@
 .counts > span {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 
 .counts {
   flex-wrap: wrap;
-  gap: 4px 12px;
-  color: var(--ws-ink, #263b42);
+  gap: var(--space-xs) var(--space-compact);
+  color: var(--ws-ink, var(--ui-ink));
 
   .check_circle {
-    color: var(--ws-success, #28753c);
+    color: var(--ws-success, var(--ui-success));
   }
 
   .error {
-    color: var(--ws-error, #b71c1c);
+    color: var(--ws-error, var(--ui-error-line));
   }
 }
 
@@ -70,18 +70,18 @@
   max-height: min(480px, 65dvh);
   overflow-y: auto;
   overscroll-behavior: contain;
-  background: white;
-  border-radius: var(--ws-radius, 8px) var(--ws-radius, 8px) 0 0;
-  box-shadow: 0 2px 16px rgb(0 0 0 / 20%);
+  background: var(--ui-surface);
+  border-radius: var(--ws-radius, var(--radius-md)) var(--ws-radius, var(--radius-md)) 0 0;
+  box-shadow: 0 2px 16px color-mix(in srgb, var(--ui-shadow) 20%, transparent);
 }
 
 .job-list {
-  padding: 8px 0;
+  padding: var(--space-sm) 0;
 }
 
 .job-item {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--ws-line, #e0e0e0);
+  padding: var(--space-compact) var(--space-md);
+  border-bottom: 1px solid var(--ws-line, var(--ui-line));
 
   &:last-child {
     border-bottom: none;
@@ -90,100 +90,100 @@
   .job-info {
     display: flex;
     align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-sm);
 
     .status-icon {
-      font-size: 18px;
+      font-size: var(--type-title);
       width: 18px;
       height: 18px;
 
       &.status-waiting {
-        color: var(--ws-warning, #ff9800);
+        color: var(--ws-warning, var(--ui-warning));
       }
 
       &.status-active {
-        color: var(--ws-active, #2196f3);
+        color: var(--ws-active, var(--ui-info));
         animation: spin 1s linear infinite;
       }
 
       &.status-downloading {
-        color: var(--ws-active, #1976d2);
+        color: var(--ws-active, var(--ui-info));
       }
 
       &.status-completed {
-        color: var(--ws-success, #4caf50);
+        color: var(--ws-success, var(--ui-success));
       }
 
       &.status-failed {
-        color: var(--ws-error-line, #f44336);
+        color: var(--ws-error-line, var(--ui-error));
       }
 
       &.status-cancelled {
-        color: var(--ws-muted, #9e9e9e);
+        color: var(--ws-muted, var(--ui-subtle));
       }
     }
 
     .job-type {
-      font-size: 14px;
+      font-size: var(--type-label);
       font-weight: 500;
-      color: var(--ws-ink, #333);
+      color: var(--ws-ink, var(--ui-ink));
     }
   }
 
   .job-progress {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: var(--space-xs);
 
     .progress-bar-row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     mat-progress-bar {
       flex: 1;
       height: 6px;
-      border-radius: 3px;
+      border-radius: var(--radius-xs);
     }
 
     .progress-text {
-      font-size: 12px;
-      color: var(--ws-muted, #666);
+      font-size: var(--type-caption);
+      color: var(--ws-muted, var(--ui-muted));
       min-width: 36px;
       text-align: right;
     }
 
     .progress-message {
-      font-size: 12px;
-      color: var(--ws-muted, #666);
+      font-size: var(--type-caption);
+      color: var(--ws-muted, var(--ui-muted));
       line-height: 1.3;
       overflow-wrap: anywhere;
     }
   }
 
   .job-error {
-    margin-top: 4px;
+    margin-top: var(--space-xs);
 
     .error-title {
-      color: var(--ws-error, #b71c1c);
-      font-size: 13px;
+      color: var(--ws-error, var(--ui-error-line));
+      font-size: var(--type-small);
       font-weight: 600;
-      margin-bottom: 4px;
+      margin-bottom: var(--space-xs);
     }
 
     .error-text {
-      font-size: 12px;
-      color: var(--ws-error, #b71c1c);
+      font-size: var(--type-caption);
+      color: var(--ws-error, var(--ui-error-line));
       line-height: 1.45;
       overflow-wrap: anywhere;
     }
 
     .error-details {
-      margin-top: 6px;
-      font-size: 12px;
-      color: var(--ws-muted, #666);
+      margin-top: var(--space-xs-plus);
+      font-size: var(--type-caption);
+      color: var(--ws-muted, var(--ui-muted));
 
       summary {
         cursor: pointer;
@@ -191,7 +191,7 @@
 
       code {
         display: block;
-        margin-top: 4px;
+        margin-top: var(--space-xs);
         white-space: pre-wrap;
         overflow-wrap: anywhere;
       }
@@ -200,13 +200,13 @@
     .item-matrix-error-actions {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      margin-top: 10px;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm-plus);
 
       button {
         height: auto;
         min-height: 36px;
-        padding-block: 6px;
+        padding-block: var(--space-xs-plus);
         white-space: normal;
         line-height: 1.25;
       }
@@ -216,8 +216,8 @@
   .job-actions {
     display: flex;
     justify-content: flex-end;
-    margin-top: 8px;
-    gap: 4px;
+    margin-top: var(--space-sm);
+    gap: var(--space-xs);
 
     button[mat-icon-button] {
       width: var(--export-action-size, 32px);
@@ -225,21 +225,21 @@
       line-height: var(--export-action-size, 32px);
 
       mat-icon {
-        font-size: 18px;
+        font-size: var(--type-title);
       }
     }
   }
 }
 
 .toast-footer {
-  padding: 8px 16px;
-  border-top: 1px solid var(--ws-line, #e0e0e0);
+  padding: var(--space-sm) var(--space-md);
+  border-top: 1px solid var(--ws-line, var(--ui-line));
   display: flex;
   justify-content: flex-end;
 
   button {
-    font-size: 12px;
-    color: var(--ws-muted, #666);
+    font-size: var(--type-caption);
+    color: var(--ws-muted, var(--ui-muted));
   }
 }
 
@@ -250,7 +250,7 @@
   .toast-header {
     max-width: 100%;
     padding-inline: var(--ws-inset);
-    font-size: 0.9375rem;
+    font-size: var(--type-subtitle);
     font-weight: 600;
     overflow-wrap: anywhere;
 
@@ -262,14 +262,14 @@
 
   .counts {
     min-width: 0;
-    column-gap: 6px;
+    column-gap: var(--space-xs-plus);
     font-variant-numeric: tabular-nums;
   }
 
   .toast-content {
     box-sizing: border-box;
     border: 1px solid var(--ws-line);
-    box-shadow: 0 -3px 14px rgb(7 70 94 / 12%);
+    box-shadow: 0 -3px 14px color-mix(in srgb, var(--ui-header) 12%, transparent);
   }
 
   .job-list {
@@ -282,7 +282,7 @@
     line-height: 1.4;
 
     .job-type {
-      font-size: 0.9375rem;
+      font-size: var(--type-subtitle);
       font-weight: 600;
     }
 
@@ -301,7 +301,7 @@
     .error-title,
     .error-text,
     .error-details {
-      font-size: 0.875rem;
+      font-size: var(--type-label);
     }
 
     .progress-text {
@@ -313,8 +313,8 @@
     .job-error {
       background: var(--ws-error-bg);
       border-inline-start: 4px solid var(--ws-error-line);
-      border-radius: 8px;
-      padding: 10px 12px;
+      border-radius: var(--radius-md);
+      padding: var(--space-sm-plus) var(--space-compact);
     }
 
     .job-actions button[mat-icon-button] {
@@ -328,14 +328,14 @@
       color: var(--ws-error);
       min-height: 40px;
       height: auto;
-      padding-block: 6px;
+      padding-block: var(--space-xs-plus);
       white-space: normal;
     }
 
     &:has(.job-progress) {
       display: grid;
       grid-template-columns: minmax(0, 1fr) auto;
-      gap: 8px;
+      gap: var(--space-sm);
       align-items: center;
 
       .job-info,
@@ -359,7 +359,7 @@
     background: var(--ws-canvas);
 
     button {
-      font-size: 0.875rem;
+      font-size: var(--type-label);
     }
   }
 }

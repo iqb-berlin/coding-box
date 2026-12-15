@@ -9,21 +9,21 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  border: 1px solid #d7dce2;
-  border-radius: 4px;
-  background: #fbfcfe;
-  color: #1f2933;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
+  background: var(--ui-surface-raised);
+  color: var(--ui-ink);
 }
 
 .xml-toolbar {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-xs);
   min-height: 40px;
-  padding: 4px 8px;
-  border-bottom: 1px solid #d7dce2;
-  background: #f3f6f9;
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: 1px solid var(--ui-line);
+  background: var(--ui-canvas);
 
   button {
     width: 36px;
@@ -32,8 +32,8 @@
   }
 
   .is-active {
-    color: #1565c0;
-    background: rgba(21, 101, 192, 0.1);
+    color: var(--ui-info);
+    background: color-mix(in srgb, var(--ui-info) 10%, transparent);
   }
 }
 
@@ -44,15 +44,15 @@
 .parse-warning {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-xs-plus);
   min-width: 0;
-  color: #8a5a00;
-  font-size: 13px;
+  color: var(--ui-warning);
+  font-size: var(--type-small);
 
   mat-icon {
     width: 18px;
     height: 18px;
-    font-size: 18px;
+    font-size: var(--type-title);
     flex: 0 0 18px;
   }
 }
@@ -62,17 +62,17 @@
   margin: 0;
   min-height: 140px;
   max-height: var(--xml-viewer-code-max-height, min(68vh, 720px));
-  padding: 16px;
+  padding: var(--space-md);
   overflow: auto;
   white-space: pre;
   word-break: normal;
   overflow-wrap: normal;
   tab-size: 2;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.5;
-  color: #263238;
-  background: #fbfcfe;
+  color: var(--ui-ink);
+  background: var(--ui-surface-raised);
 }
 
 .xml-code.wrap {

@@ -2,23 +2,23 @@
 
 @mixin layout {
   @include mat.dialog-overrides((
-    container-shape: 12px,
-    headline-padding: 14px var(--ws-inset),
+    container-shape: var(--radius-lg),
+    headline-padding: var(--space-compact-plus) var(--ws-inset),
     content-padding: var(--ws-inset),
     with-actions-content-padding: var(--ws-inset),
-    actions-padding: 10px var(--ws-inset),
+    actions-padding: var(--space-sm-plus) var(--ws-inset),
     subhead-color: var(--ws-ink),
     subhead-size: 1.125rem,
     subhead-line-height: 1.4,
     subhead-tracking: normal,
     supporting-text-color: var(--ws-ink),
-    supporting-text-size: 0.9375rem,
+    supporting-text-size: var(--type-subtitle),
     supporting-text-tracking: normal,
   ));
   @include mat.menu-overrides((
     container-shape: var(--ws-radius),
     item-label-text-color: var(--ws-ink),
-    item-label-text-size: 0.9375rem,
+    item-label-text-size: var(--type-subtitle),
     item-label-text-tracking: normal,
     divider-color: var(--ws-line),
   ));
@@ -29,7 +29,7 @@
       max-inline-size: 100%;
       height: auto;
       min-height: 36px;
-      padding-block: 6px;
+      padding-block: var(--space-xs-plus);
       line-height: 1.35;
       white-space: normal;
       overflow-wrap: anywhere;
@@ -43,7 +43,7 @@
     :is(.mat-mdc-dialog-title, .dialog-header) > h2 {
       margin: 0;
       color: var(--ws-ink);
-      font-size: 1.125rem;
+      font-size: var(--type-title);
       line-height: 1.4;
     }
 
@@ -66,16 +66,16 @@
   .mat-mdc-dialog-title,
   .dialog-header,
   :is(.dialog-container, .bulk-dialog-container) > .dialog-title {
-    padding: 14px var(--ws-inset);
+    padding: var(--space-compact-plus) var(--ws-inset);
     margin: 0;
     border-bottom: 1px solid var(--ws-line);
-    background-color: #f5fafa;
+    background-color: var(--ui-canvas);
   }
 
   .mat-mdc-dialog-title,
   .dialog-title {
     color: var(--ws-ink);
-    font-size: 1.125rem;
+    font-size: var(--type-title);
     line-height: 1.4;
     font-weight: 500;
     letter-spacing: normal;
@@ -100,10 +100,10 @@
 
   :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions) {
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 10px var(--ws-inset);
+    gap: var(--space-sm);
+    padding: var(--space-sm-plus) var(--ws-inset);
     border-top: 1px solid var(--ws-line);
-    background-color: #f8fbfb;
+    background-color: var(--ui-surface-raised);
 
     > button {
       margin: 0;
@@ -147,7 +147,7 @@
 
       :is(mat-header-cell, mat-cell) {
         box-sizing: border-box;
-        padding-inline: 6px;
+        padding-inline: var(--space-xs-plus);
       }
     }
   }
@@ -177,11 +177,11 @@
 
       .quick-selection-tools {
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--space-sm);
       }
 
       .mat-expansion-panel-body {
-        padding-inline: 10px;
+        padding-inline: var(--space-sm-plus);
       }
     }
 

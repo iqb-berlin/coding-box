@@ -1,6 +1,6 @@
 @let activeJobValue = activeJob();
 <div class="dialog-container">
-  <h2 class="dialog-title">{{ data.title }}</h2>
+  <h2 mat-dialog-title class="dialog-title">{{ data.title }}</h2>
   <mat-divider></mat-divider>
 
   <mat-tab-group [selectedIndex]="selectedTab()" (selectedIndexChange)="selectedTab.set($event)">
@@ -26,7 +26,7 @@
           </mat-form-field>
           }
         </div>
-        <div class="top-actions">
+        <coding-box-action-group class="top-actions" [label]="'ui-text.variable-analysis-dialog.results-tab' | translate">
           <button mat-button (click)="refreshJobs()" [disabled]="isJobsLoading() || isInitializing()">
             <mat-icon>refresh</mat-icon>
             {{ 'variable-analysis.refresh' | translate }}
@@ -36,19 +36,17 @@
             <mat-icon>add</mat-icon>
             {{ 'variable-analysis.start-new-analysis' | translate }}
           </button>
-          <button mat-button (click)="downloadAnalysisResults('csv')" [disabled]="!canExportAnalysisResults()">
-            <mat-icon>download</mat-icon>
-            {{ 'variable-analysis.export-csv' | translate }}
-          </button>
-          <button mat-button (click)="downloadAnalysisResults('xlsx')" [disabled]="!canExportAnalysisResults()">
-            <mat-icon>download</mat-icon>
-            {{ 'variable-analysis.export-xlsx' | translate }}
-          </button>
+          @for (format of exportFormats; track format.value) {
+            <button mat-button (click)="downloadAnalysisResults(format.value)" [disabled]="!canExportAnalysisResults()">
+              <mat-icon>download</mat-icon>
+              {{ format.label | translate }}
+            </button>
+          }
           <button mat-button (click)="isInfoVisible.set(!isInfoVisible())" class="info-toggle">
             <mat-icon>{{ isInfoVisible() ? 'expand_less' : 'help_outline' }}</mat-icon>
             {{ (isInfoVisible() ? 'variable-analysis.hide-info' : 'variable-analysis.show-info') | translate }}
           </button>
-        </div>
+        </coding-box-action-group>
 
         @if (expiredJob(); as previousJob) {
         <div role="status">
@@ -176,7 +174,7 @@
           </div>
           }
 
-          <div class="table-container analysis-table-container">
+          <coding-box-table-region class="table-container analysis-table-container" [label]="'ui-text.variable-analysis-dialog.results-tab' | translate">
             <table mat-table [dataSource]="analysisRows()" matSort matSortDisableClear
               [matSortActive]="sortBy()" [matSortDirection]="sortDirection()"
               (matSortChange)="onSortChange($event)" class="analysis-table">
@@ -325,7 +323,7 @@
               <tr mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></tr>
               <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
             </table>
-          </div>
+          </coding-box-table-region>
 
           <mat-paginator [length]="getTotalFilteredVariables()" [pageSize]="pageSize()"
             [pageSizeOptions]="pageSizeOptions" [pageIndex]="currentPage()" (page)="onPageChange($event)"
@@ -345,7 +343,7 @@
         }
       </ng-template>
       <div class="dialog-content">
-        <div class="actions-container">
+        <coding-box-action-group class="actions-container" [label]="'variable-analysis.analysis-jobs' | translate">
           <button mat-raised-button color="primary" (click)="startNewAnalysis()"
             [disabled]="isJobsLoading() || !!activeJobValue || isStartingJob()">
             <mat-icon>add</mat-icon>
@@ -358,7 +356,7 @@
             {{ 'variable-analysis.delete-all-jobs' | translate }}
           </button>
           }
-        </div>
+        </coding-box-action-group>
 
         @if (activeJobValue) {
         <div class="active-job-container">
@@ -375,17 +373,16 @@
         }
 
         @if (isJobsLoading()) {
-        <div class="loading-container">
-          <mat-spinner diameter="40"></mat-spinner>
-          <p>{{ 'variable-analysis.loading-jobs' | translate }}</p>
-        </div>
+        <coding-box-loading-state class="loading-container">
+          {{ 'variable-analysis.loading-jobs' | translate }}
+        </coding-box-loading-state>
         } @else if (jobs().length === 0) {
         <div class="empty-state">
           <mat-icon class="empty-icon">info</mat-icon>
           <p>{{ 'variable-analysis.no-analysis-jobs-found' | translate }}</p>
         </div>
         } @else {
-        <div class="table-container">
+        <coding-box-table-region class="table-container" [label]="'variable-analysis.analysis-jobs' | translate">
           <table mat-table [dataSource]="jobs()" class="jobs-table">
             <!-- ID Column -->
             <ng-container matColumnDef="id">
@@ -474,7 +471,7 @@
             <tr mat-header-row *matHeaderRowDef="jobsDisplayedColumns"></tr>
             <tr mat-row *matRowDef="let row; columns: jobsDisplayedColumns;"></tr>
           </table>
-        </div>
+        </coding-box-table-region>
         }
       </div>
     </mat-tab>

@@ -81,10 +81,10 @@ export interface DialogData {
     }
 
     .content-container {
-      padding: 1rem;
-      border: 1px solid #e0e0e0;
-      border-radius: 4px;
-      background-color: #f9f9f9;
+      padding: var(--space-md);
+      border: 1px solid var(--ui-line);
+      border-radius: var(--radius-sm);
+      background-color: var(--ui-canvas);
     }
 
     .content-container.xml-content-container {
@@ -104,7 +104,7 @@ export interface DialogData {
 
     .json-content {
       font-family: 'Consolas', 'Monaco', monospace;
-      color: #333;
+      color: var(--ui-ink);
     }
 
     coding-box-xml-viewer {

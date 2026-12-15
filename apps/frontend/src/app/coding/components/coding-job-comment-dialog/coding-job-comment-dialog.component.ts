@@ -34,7 +34,7 @@ import { TranslateModule } from '@ngx-translate/core';
   styles: [`
     .comment-input {
       width: 100%;
-      margin-top: 16px;
+      margin-top: var(--space-md);
     }
 
     mat-dialog-content {
@@ -42,8 +42,8 @@ import { TranslateModule } from '@ngx-translate/core';
     }
 
     mat-dialog-actions {
-      margin-top: 16px;
-      padding: 8px 16px;
+      margin-top: var(--space-md);
+      padding: var(--space-sm) var(--space-md);
     }
   `],
   imports: [

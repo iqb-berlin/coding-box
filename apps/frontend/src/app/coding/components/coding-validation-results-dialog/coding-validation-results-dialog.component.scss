@@ -8,111 +8,93 @@
     .section-description {
       margin: 0;
       color: var(--ws-muted);
-      font-size: 14px;
+      font-size: var(--type-label);
     }
 
     hr {
       border: none;
-      border-top: 1px solid #e0e0e0;
-      margin: 16px 0;
+      border-top: 1px solid var(--ui-line);
+      margin: var(--space-md) 0;
     }
 
     .pagination-controls {
-      margin: 16px 0;
+      margin: var(--space-md) 0;
       color: var(--ws-muted);
-      font-size: 14px;
+      font-size: var(--type-label);
 
       .pagination-info {
-        margin: 0 8px;
+        margin: 0 var(--space-sm);
         font-weight: 500;
       }
 
       label {
-        margin-right: 8px;
+        margin-right: var(--space-sm);
         font-weight: 500;
       }
 
       select {
-        padding: 4px 8px;
-        border: 1px solid #ccc;
-        border-radius: 4px;
-        background: white;
-        font-size: 14px;
+        padding: var(--space-xs) var(--space-sm);
+        border: 1px solid var(--ui-line);
+        border-radius: var(--radius-sm);
+        background: var(--ui-surface);
+        font-size: var(--type-label);
       }
     }
 
     .validation-content {
-      margin: 16px 0;
+      margin: var(--space-md) 0;
       overflow-x: auto;
       overflow-wrap: normal;
 
       .results-table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 14px;
+        font-size: var(--type-label);
 
         th {
-          background: #edf5f5;
-          padding: 12px 8px;
+          background: var(--ui-tint);
+          padding: var(--space-compact) var(--space-sm);
           text-align: left;
-          border-bottom: 2px solid #e0e0e0;
+          border-bottom: 2px solid var(--ui-line);
           font-weight: 600;
           color: var(--ws-ink);
           white-space: nowrap;
         }
 
         td {
-          padding: 8px;
-          border-bottom: 1px solid #e0e0e0;
+          padding: var(--space-sm);
+          border-bottom: 1px solid var(--ui-line);
           vertical-align: top;
 
           &.missing {
-            background-color: #ffebee;
+            background-color: var(--ui-error-tint);
           }
 
-          // Status chip styling
-          ::ng-deep .mat-mdc-chip {
-            border-radius: 16px !important;
-            height: 28px !important;
-
-            &.status-present {
-              background-color: #e8f5e8 !important;
-              color: #2e7d2e !important;
-              border-color: #4caf50 !important;
-
-              mat-icon {
-                color: #2e7d2e !important;
-              }
-            }
+          .status-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: var(--space-xs);
+            border-radius: var(--space-md);
+            padding: var(--space-xs) var(--space-sm);
+            font-size: var(--type-caption);
+            background: var(--ui-success-bg);
+            color: var(--ui-success);
 
             &.status-missing {
-              background-color: #ffebee !important;
-              color: #c62828 !important;
-              border-color: #f44336 !important;
-
-              mat-icon {
-                color: #c62828 !important;
-              }
+              background: var(--ui-error-bg);
+              color: var(--ui-error);
             }
 
             mat-icon {
-              font-size: 16px !important;
-              height: 16px !important;
-              width: 16px !important;
-              margin-right: 4px !important;
-            }
-
-            .mdc-evolution-chip__cell,
-            .mat-mdc-chip-action-label {
-              font-size: 12px !important;
-              line-height: 1 !important;
-              padding: 4px 8px !important;
+              font-size: var(--type-body);
+              height: 1em;
+              width: 1em;
             }
           }
         }
 
         tr:hover {
-          background-color: #f9f9f9;
+          background-color: var(--ui-canvas);
         }
       }
     }
@@ -143,5 +125,5 @@
 }
 
 .fx-gap-10 {
-  gap: 10px;
+  gap: var(--space-sm-plus);
 }

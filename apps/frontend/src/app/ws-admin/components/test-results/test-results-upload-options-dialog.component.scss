@@ -4,17 +4,17 @@
 
 .help {
   display: grid;
-  gap: 10px;
-  margin: 4px 0 12px;
+  gap: var(--space-sm-plus);
+  margin: var(--space-xs) 0 var(--space-compact);
 }
 
 .help-row {
   display: grid;
   grid-template-columns: 90px 1fr;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 10px;
+  gap: var(--space-sm-plus);
+  padding: var(--space-sm-plus) var(--space-compact);
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  border-radius: var(--radius-card);
 }
 
 .mode {
@@ -23,5 +23,5 @@
 
 .desc {
   opacity: 0.9;
-  font-size: 13px;
+  font-size: var(--type-small);
 }

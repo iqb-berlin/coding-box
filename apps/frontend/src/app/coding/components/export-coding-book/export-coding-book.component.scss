@@ -21,10 +21,10 @@
 .export-layout {
   display: flex;
   flex-direction: row;
-  gap: 20px;
+  gap: var(--space-roomy);
   height: 100%;
   min-height: 0;
-  padding: 16px;
+  padding: var(--space-md);
 
   @media (max-width: 960px) {
     flex-direction: column;
@@ -35,9 +35,9 @@
 // Shared panel styles
 .unit-selection-panel,
 .settings-panel {
-  border-radius: 8px;
-  padding: 16px;
-  background-color: white;
+  border-radius: var(--radius-md);
+  padding: var(--space-md);
+  background-color: var(--ui-surface);
 }
 
 // Unit selection panel styles
@@ -58,7 +58,7 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 
   h3 {
     margin: 0;
@@ -66,22 +66,22 @@
   }
 
   .selection-count {
-    background-color: #f0f0f0;
-    padding: 4px 8px;
-    border-radius: 16px;
-    font-size: 14px;
-    color: rgba(0, 0, 0, 0.7);
+    background-color: var(--ui-surface-muted);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-xl);
+    font-size: var(--type-label);
+    color: var(--ui-muted);
   }
 }
 
 // Select all container
 .select-all-container {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 }
 
 // Search container
 .search-container {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 
   .search-field {
     width: 100%;
@@ -94,11 +94,11 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 32px;
+  padding: var(--space-xl);
 
   .loading-text {
-    margin-top: 16px;
-    color: rgba(0, 0, 0, 0.6);
+    margin-top: var(--space-md);
+    color: var(--ui-muted);
   }
 }
 
@@ -107,8 +107,8 @@
   overflow-y: auto; // Enable vertical scrolling
   flex: 1;
   min-height: 0;
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
   display: flex;
   flex-direction: column;
 
@@ -116,7 +116,7 @@
   -webkit-overflow-scrolling: touch;
 
   // Add some bottom padding to ensure last row is fully visible when scrolled to bottom
-  padding-bottom: 4px;
+  padding-bottom: var(--space-xs);
 }
 
 // Units table styles
@@ -127,16 +127,16 @@
   overflow: auto;
 
   .mat-mdc-header-cell {
-    background-color: #f5f5f5;
+    background-color: var(--ui-canvas);
     font-weight: 500;
-    padding: 12px 16px;
+    padding: var(--space-compact) var(--space-md);
     position: sticky;
     top: 0;
     z-index: 1;
   }
 
   .mat-mdc-cell {
-    padding: 12px 16px;
+    padding: var(--space-compact) var(--space-md);
     height: 48px; // Match row height
     vertical-align: middle; // Center content vertically
     box-sizing: border-box; // Include padding in height calculation
@@ -147,11 +147,11 @@
     min-height: 48px; // Ensure minimum height
 
     &.selected {
-      background-color: rgba(33, 150, 243, 0.08);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
     }
 
     &:hover {
-      background-color: #f9f9f9;
+      background-color: var(--ui-canvas);
     }
   }
 
@@ -167,9 +167,9 @@
 
     .mat-mdc-cell {
       text-align: center;
-      padding: 12px 16px; // Match regular cell padding
+      padding: var(--space-compact) var(--space-md); // Match regular cell padding
       height: 48px; // Match regular cell height
-      color: rgba(0, 0, 0, 0.6);
+      color: var(--ui-muted);
       vertical-align: middle;
     }
   }
@@ -192,11 +192,11 @@
 
 // Settings section styles
 .settings-section {
-  padding: 16px 0;
+  padding: var(--space-md) 0;
 
   h3 {
     margin-top: 0;
-    margin-bottom: 16px;
+    margin-bottom: var(--space-md);
     font-weight: 500;
   }
 
@@ -211,19 +211,19 @@
 
 // Warning section styles
 .warning-section {
-  padding: 16px;
-  background-color: rgba(244, 67, 54, 0.08);
-  border-radius: 4px;
+  padding: var(--space-md);
+  background-color: color-mix(in srgb, var(--ui-error-accent) 8%, transparent);
+  border-radius: var(--radius-sm);
 }
 
 // Options grid for checkboxes
 .options-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 12px;
+  gap: var(--space-compact);
 
   mat-checkbox {
-    margin-bottom: 8px;
+    margin-bottom: var(--space-sm);
   }
 }
 
@@ -233,14 +233,14 @@
 }
 
 .job-definition-filter {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 }
 
 .job-definition-filter-label {
   display: block;
-  margin: 0 0 6px;
-  color: rgba(0, 0, 0, 0.66);
-  font-size: 12px;
+  margin: 0 0 var(--space-xs-plus);
+  color: var(--ui-muted);
+  font-size: var(--type-caption);
   font-weight: 500;
 }
 
@@ -249,14 +249,14 @@
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: stretch;
   min-height: 64px;
-  border: 1px solid rgba(0, 0, 0, 0.14);
-  border-radius: 6px;
-  background: #fff;
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 14%, transparent);
+  border-radius: var(--radius-compact);
+  background: var(--ui-surface);
   overflow: hidden;
 
   &:focus-within {
-    border-color: #006064;
-    box-shadow: 0 0 0 1px rgba(0, 96, 100, 0.2);
+    border-color: var(--ui-brand);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--ui-brand) 20%, transparent);
   }
 }
 
@@ -264,9 +264,9 @@
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: var(--space-sm-plus);
   min-width: 0;
-  padding: 10px 12px;
+  padding: var(--space-sm-plus) var(--space-compact);
   border: 0;
   background: transparent;
   color: inherit;
@@ -275,7 +275,7 @@
   cursor: pointer;
 
   &:hover:not(:disabled) {
-    background: rgba(0, 96, 100, 0.04);
+    background: color-mix(in srgb, var(--ui-brand) 4%, transparent);
   }
 
   &:focus-visible {
@@ -288,7 +288,7 @@
   }
 
   mat-icon {
-    color: #006064;
+    color: var(--ui-brand);
   }
 }
 
@@ -296,9 +296,9 @@
   display: flex;
   align-items: center;
   align-self: stretch;
-  padding: 0 4px;
-  border-left: 1px solid rgba(0, 0, 0, 0.08);
-  background: #fafafa;
+  padding: 0 var(--space-xs);
+  border-left: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  background: var(--ui-surface-raised);
 }
 
 .job-definition-picker-text,
@@ -313,7 +313,7 @@
 }
 
 .job-definition-picker-title {
-  color: rgba(0, 0, 0, 0.87);
+  color: var(--ui-muted);
   font-weight: 600;
   line-height: 1.3;
   overflow: hidden;
@@ -322,8 +322,8 @@
 }
 
 .job-definition-picker-summary {
-  color: rgba(0, 0, 0, 0.62);
-  font-size: 12px;
+  color: var(--ui-muted);
+  font-size: var(--type-caption);
   line-height: 1.3;
   overflow: hidden;
   display: -webkit-box;
@@ -335,44 +335,44 @@
 .export-format-group {
   display: flex;
   flex-direction: row;
-  gap: 16px;
+  gap: var(--space-md);
 }
 
 // Codebook generation progress section
 .codebook-progress-section {
-  padding: 12px 24px;
-  border-top: 1px solid #e0e0e0;
+  padding: var(--space-compact) var(--space-lg);
+  border-top: 1px solid var(--ui-line);
 }
 
 .progress-container {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-sm);
 
   &.completed,
   &.failed {
     flex-direction: row;
     align-items: center;
-    gap: 8px;
+    gap: var(--space-sm);
   }
 }
 
 .progress-header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .progress-label {
-  font-size: 14px;
-  color: rgba(0, 0, 0, 0.7);
+  font-size: var(--type-label);
+  color: var(--ui-muted);
 }
 
 .progress-percentage {
   margin-left: auto;
-  font-size: 14px;
+  font-size: var(--type-label);
   font-weight: 500;
-  color: rgba(0, 0, 0, 0.87);
+  color: var(--ui-muted);
 }
 
 @keyframes spin {

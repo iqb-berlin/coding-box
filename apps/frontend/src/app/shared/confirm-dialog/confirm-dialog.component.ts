@@ -1,7 +1,7 @@
 import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
-import { MAT_DIALOG_DATA, MatDialogRef, MatDialogModule } from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
-import { TranslateModule } from '@ngx-translate/core';
+import { DialogComponent } from '../components/dialog/dialog.component';
 
 export interface ConfirmDialogData {
   title: string;
@@ -18,9 +18,8 @@ export interface ConfirmDialogData {
   templateUrl: './confirm-dialog.component.html',
   standalone: true,
   imports: [
-    MatDialogModule,
-    MatButtonModule,
-    TranslateModule
+    DialogComponent,
+    MatButtonModule
   ]
 })
 export class ConfirmDialogComponent {

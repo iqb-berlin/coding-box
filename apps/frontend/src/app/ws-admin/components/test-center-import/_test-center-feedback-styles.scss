@@ -2,32 +2,32 @@
   .error-message,
   .success-message {
     display: flex;
-    gap: 12px;
-    padding: 16px;
-    border-radius: 8px;
-    margin: 16px 0;
+    gap: var(--space-compact);
+    padding: var(--space-md);
+    border-radius: var(--radius-md);
+    margin: var(--space-md) 0;
 
     mat-icon {
-      font-size: 24px;
+      font-size: var(--type-display);
       height: 24px;
       width: 24px;
     }
 
     span {
-      font-size: 14px;
+      font-size: var(--type-label);
       font-weight: 500;
     }
   }
 
   .error-message {
     align-items: flex-start;
-    background-color: #ffebee;
-    border: 1px solid #ffcdd2;
-    color: #d32f2f;
+    background-color: var(--ui-error-tint);
+    border: 1px solid var(--ui-brown-bg);
+    color: var(--ui-error);
 
     mat-icon {
       flex-shrink: 0;
-      color: #d32f2f;
+      color: var(--ui-error);
     }
 
     > div {

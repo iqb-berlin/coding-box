@@ -2,7 +2,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px var(--ws-gap);
+  gap: var(--space-sm-plus) var(--ws-gap);
   container-type: inline-size;
 }
 
@@ -19,13 +19,13 @@
 }
 
 .primary-actions {
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 .tool-group {
-  background: white;
+  background: var(--ui-surface);
   border: 1px solid var(--ws-line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 @container (max-width: 36rem) {

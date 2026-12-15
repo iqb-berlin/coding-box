@@ -3696,6 +3696,11 @@
     "no-anomalies": "Keine Log-Auffälligkeiten für dieses Testheft erkannt."
   },
   "ui-text": {
+    "action-groups": {
+      "coding": "Kodieren und Vergleichen",
+      "manage": "Kodieraufträge verwalten",
+      "dataset": "Datensätze auswählen"
+    },
     "coding-statistics": {
       "status-load-failed": "Der Status der Kodierstatistik konnte nicht geladen werden."
     },

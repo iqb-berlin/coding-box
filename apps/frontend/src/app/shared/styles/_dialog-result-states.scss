@@ -5,19 +5,19 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 40px 0;
+    padding: var(--space-2xl) 0;
     width: 100%;
-    background-color: white;
-    border-radius: 12px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    margin-bottom: 24px;
+    background-color: var(--ui-surface);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+    margin-bottom: var(--space-lg);
     height: 200px;
-    border: 1px solid rgba(0, 0, 0, 0.03);
+    border: 1px solid color-mix(in srgb, var(--ui-shadow) 3%, transparent);
 
     .loading-text {
-      margin-top: 16px;
-      font-size: 16px;
-      color: #666;
+      margin-top: var(--space-md);
+      font-size: var(--type-body);
+      color: var(--ui-muted);
     }
   }
 
@@ -27,33 +27,33 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 40px 0;
+    padding: var(--space-2xl) 0;
     text-align: center;
-    background-color: white;
-    border-radius: 12px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    margin-bottom: 24px;
-    border: 1px solid rgba(0, 0, 0, 0.03);
+    background-color: var(--ui-surface);
+    border-radius: var(--radius-lg);
+    box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+    margin-bottom: var(--space-lg);
+    border: 1px solid color-mix(in srgb, var(--ui-shadow) 3%, transparent);
     animation: fadeIn 0.3s ease-in-out;
 
     .empty-icon {
-      font-size: 64px;
+      font-size: var(--type-icon-3xl);
       height: 64px;
       width: 64px;
-      color: #bbdefb;
-      margin-bottom: 16px;
+      color: var(--ui-info-line);
+      margin-bottom: var(--space-md);
     }
 
     h3 {
-      font-size: 20px;
+      font-size: var(--type-heading);
       font-weight: 500;
-      color: #1976d2;
-      margin: 0 0 8px 0;
+      color: var(--ui-info);
+      margin: 0 0 var(--space-sm) 0;
     }
 
     p {
-      font-size: 16px;
-      color: #666;
+      font-size: var(--type-body);
+      color: var(--ui-muted);
       max-width: 400px;
       line-height: 1.5;
       margin: $description-margin;

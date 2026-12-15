@@ -5,7 +5,7 @@
   height: 100%;
   width: 100%;
   overflow: hidden;
-  background: white;
+  background: var(--ui-surface);
 }
 
 .coder-training-container {
@@ -13,7 +13,7 @@
   flex-direction: column;
   height: 100%;
   width: 100%;
-  background: #ffffff;
+  background: var(--ui-surface);
   overflow: hidden;
 }
 
@@ -22,14 +22,14 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px var(--ws-inset);
-  background: #f5fafa;
+  padding: var(--space-sm-plus) var(--ws-inset);
+  background: var(--ui-canvas);
   border-bottom: 1px solid var(--ws-line);
   flex-shrink: 0;
 
   .title {
     margin: 0;
-    font-size: 1.125rem;
+    font-size: var(--type-title);
     font-weight: 500;
     color: var(--ws-ink);
   }
@@ -47,7 +47,7 @@
   padding: var(--ws-inset);
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--space-roomy);
 }
 
 // Global Form Field Fix
@@ -58,16 +58,16 @@ mat-form-field {
 .duplicate-label-warning {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  margin-top: 8px;
-  color: #805b10;
-  font-size: 0.85rem;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+  color: var(--ui-warning);
+  font-size: var(--type-label);
   line-height: 1.35;
 
   mat-icon {
     flex: 0 0 auto;
-    color: #b7791f;
-    font-size: 18px;
+    color: var(--ui-warning);
+    font-size: var(--type-title);
     height: 18px;
     width: 18px;
   }
@@ -77,36 +77,36 @@ mat-form-field {
 .strategy-info {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-top: -4px;
+  gap: var(--space-sm-plus);
+  padding: var(--space-sm-plus) var(--space-compact);
+  margin-top: calc(-1 * var(--space-xs));
   color: var(--ws-ink);
   background: var(--ws-tint);
   border: 1px solid var(--ws-line);
-  border-radius: 6px;
+  border-radius: var(--radius-compact);
   max-width: 720px;
 
   mat-icon {
     flex-shrink: 0;
     color: var(--primary);
-    font-size: 20px;
+    font-size: var(--type-heading);
     height: 20px;
     width: 20px;
-    margin-top: 1px;
+    margin-top: var(--space-hairline);
   }
 
   div {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--space-2xs);
   }
 
   strong {
-    font-size: 0.85rem;
+    font-size: var(--type-label);
   }
 
   span {
-    font-size: 0.8rem;
+    font-size: var(--type-small);
     line-height: 1.35;
   }
 }
@@ -114,19 +114,19 @@ mat-form-field {
 // Summary
 .training-summary {
   padding: 0 var(--ws-inset);
-  margin-top: 8px;
+  margin-top: var(--space-sm);
   flex-shrink: 0;
 
   .summary-card {
-    padding: 12px 20px;
+    padding: var(--space-compact) var(--space-roomy);
     background: var(--ws-tint);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     border: 1px solid var(--ws-line);
     border-left: 4px solid var(--primary);
 
     h4 {
-      margin: 0 0 8px 0;
-      font-size: 0.75rem;
+      margin: 0 0 var(--space-sm) 0;
+      font-size: var(--type-caption);
       font-weight: 700;
       color: var(--ws-ink);
       text-transform: uppercase;
@@ -139,15 +139,15 @@ mat-form-field {
       list-style: none;
       display: flex;
       flex-wrap: wrap;
-      gap: 6px 20px;
+      gap: var(--space-xs-plus) var(--space-roomy);
 
       li {
-        font-size: 0.85rem;
+        font-size: var(--type-label);
         color: var(--ws-ink);
 
         strong {
           font-weight: 700;
-          color: #1a365d;
+          color: var(--ui-ink);
         }
       }
     }
@@ -155,13 +155,13 @@ mat-form-field {
     .summary-note {
       display: flex;
       align-items: center;
-      gap: 6px;
-      margin-top: 10px;
+      gap: var(--space-xs-plus);
+      margin-top: var(--space-sm-plus);
       color: var(--ws-ink);
-      font-size: 0.8rem;
+      font-size: var(--type-small);
 
       mat-icon {
-        font-size: 18px;
+        font-size: var(--type-title);
         height: 18px;
         width: 18px;
       }
@@ -170,30 +170,30 @@ mat-form-field {
     .validation-checklist {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px 14px;
-      margin-top: 10px;
-      padding-top: 10px;
+      gap: var(--space-xs-plus) var(--space-compact-plus);
+      margin-top: var(--space-sm-plus);
+      padding-top: var(--space-sm-plus);
       border-top: 1px solid var(--ws-line);
 
       .validation-item {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        font-size: 0.78rem;
+        gap: var(--space-xs);
+        font-size: var(--type-caption);
         color: var(--ws-muted);
 
         mat-icon {
-          font-size: 16px;
+          font-size: var(--type-body);
           height: 16px;
           width: 16px;
         }
 
         &.valid {
-          color: #2f855a;
+          color: var(--ui-success);
         }
 
         &.invalid {
-          color: #c53030;
+          color: var(--ui-error-line);
           font-weight: 600;
         }
       }
@@ -203,24 +203,24 @@ mat-form-field {
 
 // Footer
 .action-buttons {
-  padding: 10px var(--ws-inset);
+  padding: var(--space-sm-plus) var(--ws-inset);
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
-  background: #f8fbfb;
+  gap: var(--space-compact);
+  background: var(--ui-surface-raised);
   border-top: 1px solid var(--ws-line);
   flex-shrink: 0;
 
   .start-training-button {
     height: 40px;
-    padding: 0 24px;
+    padding: 0 var(--space-lg);
     font-weight: 600;
   }
 
   .cancel-button {
     height: 40px;
-    padding: 0 20px;
-    color: #4a5568;
+    padding: 0 var(--space-roomy);
+    color: var(--ui-muted);
   }
 }
 
@@ -236,7 +236,7 @@ mat-form-field {
   }
 
   .action-buttons {
-    margin-top: 12px;
+    margin-top: var(--space-compact);
   }
 }
 

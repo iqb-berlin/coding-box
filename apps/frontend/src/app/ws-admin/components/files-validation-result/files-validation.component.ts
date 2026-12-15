@@ -70,7 +70,7 @@ import {
   FilesValidation,
   FilesValidationView,
   isValidationUnitIgnored,
-  UNIT_FILE_CARDS, ValidationIgnoreContext, ValidationSummary
+  SUMMARY_CARDS, UNIT_FILE_CARDS, ValidationIgnoreContext, ValidationSummary
 } from './files-validation-view-model';
 
 const VALIDATION_REFRESH_POLL_INTERVAL_MS = 300;
@@ -121,6 +121,8 @@ export class FilesValidationDialogComponent implements OnInit {
   readonly unusedTestFiles = signal<UnusedTestFile[]>([]);
   protected readonly geogebra = signal<GeoGebraValidationResult | undefined>(undefined);
   protected readonly replayCompatibilityWarnings = signal<ReplayCompatibilityWarning[]>([]);
+  protected readonly summaryCards = SUMMARY_CARDS;
+
   protected readonly unitFileCards = UNIT_FILE_CARDS;
   protected readonly validationResults = signal<FilesValidationView[]>([]);
 
@@ -182,19 +184,15 @@ export class FilesValidationDialogComponent implements OnInit {
   readonly expandedSummaryLists = signal<Set<string>>(new Set());
 
   protected toggleSummaryList(section: string): void {
-    if (this.expandedSummaryLists().has(section)) {
-      this.expandedSummaryLists.update(value => {
-        const next = new Set(value);
+    this.expandedSummaryLists.update(value => {
+      const next = new Set(value);
+      if (next.has(section)) {
         next.delete(section);
-        return next;
-      });
-    } else {
-      this.expandedSummaryLists.update(value => {
-        const next = new Set(value);
+      } else {
         next.add(section);
-        return next;
-      });
-    }
+      }
+      return next;
+    });
   }
 
   protected isSummaryListExpanded(section: string): boolean {

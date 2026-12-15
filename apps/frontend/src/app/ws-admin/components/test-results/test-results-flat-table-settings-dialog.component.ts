@@ -59,7 +59,7 @@ export type TestResultsFlatTableSettingsDialogResult = {
     label {
       display: block;
       font-weight: 500;
-      margin-bottom: 6px;
+      margin-bottom: var(--space-xs-plus);
     }
 
     .threshold {

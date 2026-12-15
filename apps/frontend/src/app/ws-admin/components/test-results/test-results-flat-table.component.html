@@ -8,91 +8,16 @@
 
     <div class="table-section">
       <div class="flat-filter-bar">
-        <mat-form-field appearance="outline" class="flat-filter-field flat-filter-field-sm"
-          [class.regex-filter-invalid]="isRegexFilterInvalid('code')">
-          <mat-label>{{ 'test-results-table.code' | translate }}</mat-label>
-          <input matInput [ngModel]="flatFilters().code" (ngModelChange)="setFlatFiltersField('code', $event); onFlatFilterChanged()"
-            [matAutocomplete]="codeAuto" />
-          @if (isRegexFilterInvalid('code')) {
-          <mat-hint class="regex-filter-error">{{ 'search-filter.invalid-regex' | translate }}</mat-hint>
-          }
-        </mat-form-field>
-        <mat-autocomplete #codeAuto="matAutocomplete" (optionSelected)="onFlatFilterOptionSelected()">
-          @for (opt of filteredCodes(); track opt) {
-          <mat-option [value]="opt">{{ opt }}</mat-option>
-          }
-        </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field flat-filter-field-sm"
-          [class.regex-filter-invalid]="isRegexFilterInvalid('group')">
-          <mat-label>{{ 'test-results-table.group' | translate }}</mat-label>
-          <input matInput [ngModel]="flatFilters().group" (ngModelChange)="setFlatFiltersField('group', $event); onFlatFilterChanged()"
-            [matAutocomplete]="groupAuto" />
-          @if (isRegexFilterInvalid('group')) {
-          <mat-hint class="regex-filter-error">{{ 'search-filter.invalid-regex' | translate }}</mat-hint>
-          }
-        </mat-form-field>
-        <mat-autocomplete #groupAuto="matAutocomplete" (optionSelected)="onFlatFilterOptionSelected()">
-          @for (opt of filteredGroups(); track opt) {
-          <mat-option [value]="opt">{{ opt }}</mat-option>
-          }
-        </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field flat-filter-field-sm"
-          [class.regex-filter-invalid]="isRegexFilterInvalid('login')">
-          <mat-label>{{ 'test-results-table.login' | translate }}</mat-label>
-          <input matInput [ngModel]="flatFilters().login" (ngModelChange)="setFlatFiltersField('login', $event); onFlatFilterChanged()"
-            [matAutocomplete]="loginAuto" />
-          @if (isRegexFilterInvalid('login')) {
-          <mat-hint class="regex-filter-error">{{ 'search-filter.invalid-regex' | translate }}</mat-hint>
-          }
-        </mat-form-field>
-        <mat-autocomplete #loginAuto="matAutocomplete" (optionSelected)="onFlatFilterOptionSelected()">
-          @for (opt of filteredLogins(); track opt) {
-          <mat-option [value]="opt">{{ opt }}</mat-option>
-          }
-        </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field"
-          [class.regex-filter-invalid]="isRegexFilterInvalid('booklet')">
-          <mat-label>{{ 'test-results-table.booklet' | translate }}</mat-label>
-          <input matInput [ngModel]="flatFilters().booklet" (ngModelChange)="setFlatFiltersField('booklet', $event); onFlatFilterChanged()"
-            [matAutocomplete]="bookletAuto" />
-          @if (isRegexFilterInvalid('booklet')) {
-          <mat-hint class="regex-filter-error">{{ 'search-filter.invalid-regex' | translate }}</mat-hint>
-          }
-        </mat-form-field>
-        <mat-autocomplete #bookletAuto="matAutocomplete" (optionSelected)="onFlatFilterOptionSelected()">
-          @for (opt of filteredBooklets(); track opt) {
-          <mat-option [value]="opt">{{ opt }}</mat-option>
-          }
-        </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field"
-          [class.regex-filter-invalid]="isRegexFilterInvalid('unit')">
-          <mat-label>{{ 'test-results-table.unit' | translate }}</mat-label>
-          <input matInput [ngModel]="flatFilters().unit" (ngModelChange)="setFlatFiltersField('unit', $event); onFlatFilterChanged()"
-            [matAutocomplete]="unitAuto" />
-          @if (isRegexFilterInvalid('unit')) {
-          <mat-hint class="regex-filter-error">{{ 'search-filter.invalid-regex' | translate }}</mat-hint>
-          }
-        </mat-form-field>
-        <mat-autocomplete #unitAuto="matAutocomplete" (optionSelected)="onFlatFilterOptionSelected()">
-          @for (opt of filteredUnits(); track opt) {
-          <mat-option [value]="opt">{{ opt }}</mat-option>
-          }
-        </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field"
-          [class.regex-filter-invalid]="isRegexFilterInvalid('response')">
-          <mat-label>{{ 'test-results-table.variable' | translate }}</mat-label>
-          <input matInput [ngModel]="flatFilters().response" (ngModelChange)="setFlatFiltersField('response', $event); onFlatFilterChanged()"
-            [matAutocomplete]="responseAuto" />
-          @if (isRegexFilterInvalid('response')) {
-          <mat-hint class="regex-filter-error">{{ 'search-filter.invalid-regex' | translate }}</mat-hint>
-          }
-        </mat-form-field>
-        <mat-autocomplete #responseAuto="matAutocomplete" (optionSelected)="onFlatFilterOptionSelected()">
-          @for (opt of filteredResponses(); track opt + '@@' + $index) {
-          <mat-option [value]="opt">{{ opt }}</mat-option>
-          }
-        </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field">
+        @for (filter of regexFilters; track filter.key) {
+          <coding-box-autocomplete-filter class="flat-filter-field"
+            [label]="filter.label | translate"
+            [value]="flatFilters()[filter.key]"
+            [options]="filter.options()"
+            [errorText]="isRegexFilterInvalid(filter.key) ? ('search-filter.invalid-regex' | translate) : ''"
+            (valueChange)="setFlatFiltersField(filter.key, $event); onFlatFilterChanged()"
+            (selected)="onFlatFilterOptionSelected()" />
+        }
+        <mat-form-field subscriptSizing="dynamic" appearance="outline" class="flat-filter-field">
           <mat-label>{{ 'test-results-table.response-status' | translate }}</mat-label>
           <input matInput [ngModel]="flatFilters().responseStatus" (ngModelChange)="setFlatFiltersField('responseStatus', $event); onFlatFilterChanged()"
             [matAutocomplete]="responseStatusAuto" />
@@ -102,12 +27,12 @@
           <mat-option [value]="opt">{{ opt }}</mat-option>
           }
         </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field">
+        <mat-form-field subscriptSizing="dynamic" appearance="outline" class="flat-filter-field">
           <mat-label>{{ 'test-results-table.response-value' | translate }}</mat-label>
           <input matInput [ngModel]="flatFilters().responseValue" (ngModelChange)="setFlatFiltersField('responseValue', $event); onFlatFilterChanged()"
             [matTooltip]="'search-filter.response-value-prefix-hint' | translate" />
         </mat-form-field>
-        <mat-form-field appearance="outline" class="flat-filter-field">
+        <mat-form-field subscriptSizing="dynamic" appearance="outline" class="flat-filter-field">
           <mat-label>{{ 'test-results-table.tags' | translate }}</mat-label>
           <input matInput [ngModel]="flatFilters().tags" (ngModelChange)="setFlatFiltersField('tags', $event); onFlatFilterChanged()"
             [matAutocomplete]="tagsAuto" />
@@ -117,7 +42,7 @@
           <mat-option [value]="opt">{{ opt }}</mat-option>
           }
         </mat-autocomplete>
-        <mat-form-field appearance="outline" class="flat-filter-field flat-filter-field-xl">
+        <mat-form-field subscriptSizing="dynamic" appearance="outline" class="flat-filter-field flat-filter-field-xl">
           <mat-label>{{ 'test-results-table.special-filters' | translate }}</mat-label>
           <mat-select [(ngModel)]="mediaFilters" (ngModelChange)="onMediaFiltersChanged()" multiple>
             <mat-option value="geogebra">{{ 'test-results-table.geogebra' | translate }}</mat-option>
@@ -226,7 +151,7 @@
         </button>
       </div>
       } @else {
-      <div class="table-container">
+      <coding-box-table-region class="table-container" [label]="'test-results-table.title' | translate">
         <table mat-table [dataSource]="flatData()" [trackBy]="trackByRow" class="persons-table">
           <ng-container matColumnDef="code">
             <th mat-header-cell *matHeaderCellDef>{{ 'test-results-table.code' | translate }}</th>
@@ -319,7 +244,7 @@
             <th mat-header-cell *matHeaderCellDef>{{ 'test-results-table.tags' | translate }}</th>
             <td mat-cell *matCellDef="let row">
               @for (t of row.tags; track trackByTag($index, t)) {
-              <span class="unit-tag" style="margin-right: 6px">{{ t }}</span>
+              <span class="unit-tag" style="margin-right: var(--space-xs-plus)">{{ t }}</span>
               }
             </td>
           </ng-container>
@@ -354,8 +279,8 @@
                     height: 16px;
                   ">
                   <mat-icon style="
-                      color: #2196f3;
-                      font-size: 10px;
+                      color: var(--ui-info);
+                      font-size: var(--type-caption);
                       height: 10px;
                       width: 10px;
                     ">circle</mat-icon>
@@ -382,7 +307,7 @@
           </p>
         </div>
         }
-      </div>
+      </coding-box-table-region>
 
       <mat-paginator [hidden]="flatLoadFailed()" [length]="flatTotalRecords()" [pageSize]="flatPageSize()" [pageIndex]="flatPageIndex()"
         [pageSizeOptions]="[50, 100, 200, 500]" showFirstLastButtons (page)="onFlatPaginatorChange($event)"

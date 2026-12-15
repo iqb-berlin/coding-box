@@ -161,3 +161,16 @@ export function localVariableAnalysis(
   }
   return { combos, frequencies };
 }
+
+export function formatMetric(row: VariableAnalysisTableRowDto): string {
+  const value = row.pointBiserial ?? row.codePbc ?? row.categoryPbc;
+  return value == null ? '-' : value.toFixed(3);
+}
+
+export function formatOptionalNumber(value: number | null | undefined): string {
+  return value == null ? '-' : value.toString();
+}
+
+export function formatOptionalPercentage(value: number | null | undefined): string {
+  return value == null ? '-' : `${value.toFixed(1)}%`;
+}

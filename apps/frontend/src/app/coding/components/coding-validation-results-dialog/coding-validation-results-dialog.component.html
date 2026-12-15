@@ -59,10 +59,10 @@
                 <td>{{result.combination.booklet_id}}</td>
                 <td>{{result.combination.variable_id}}</td>
                 <td>
-                  <mat-chip [class]="result.status === 'MISSING' ? 'status-missing' : 'status-present'">
+                  <span class="status-tag" [class.status-missing]="result.status === 'MISSING'">
                     <mat-icon>{{ result.status === 'MISSING' ? 'error_outline' : 'check_circle' }}</mat-icon>
                     {{ 'coding-validation-results.table.status.' + (result.status === 'MISSING' ? 'missing' : 'present') | translate }}
-                  </mat-chip>
+                  </span>
                 </td>
                 <td>{{result.issues?.join(' | ') || ''}}</td>
               </tr>

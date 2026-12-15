@@ -125,12 +125,12 @@ export interface ValidationTableColumn {
       }
 
       mat-paginator {
-        margin-top: 16px;
+        margin-top: var(--space-md);
       }
 
       .table-link {
         cursor: pointer;
-        color: #2196f3;
+        color: var(--ui-info);
         text-decoration: underline;
       }
 

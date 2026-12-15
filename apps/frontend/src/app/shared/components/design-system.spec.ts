@@ -1,0 +1,112 @@
+import { ApplicationRef } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { MatDialog } from '@angular/material/dialog';
+import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
+import { ConfirmDialogComponent } from '../dialogs/confirm-dialog.component';
+import { ConfirmDialogComponent as DeleteDialogComponent } from '../confirm-dialog/confirm-dialog.component';
+import { AutocompleteFilterComponent } from './autocomplete-filter/autocomplete-filter.component';
+import { LoadingStateComponent } from './loading-state/loading-state.component';
+import { TableRegionComponent } from './table-region/table-region.component';
+
+describe('Shared design system', () => {
+  beforeEach(() => {
+    TestBed.configureTestingModule({ imports: [GermanTranslationsTestingModule] });
+  });
+
+  it.each([
+    {
+      dialog: ConfirmDialogComponent,
+      data: {
+        content: '<b>Text</b>', confirmButtonLabel: 'OK', showCancel: true, alternativeButtonLabel: 'More'
+      }
+    },
+    {
+      dialog: DeleteDialogComponent,
+      data: {
+        message: '<b>Text</b>', confirmButtonText: 'OK', cancelButtonText: 'Cancel', alternativeButtonText: 'More'
+      }
+    }
+  ])('keeps content and all three actions in the intended dialog sections', async ({ dialog, data }) => {
+    const ref = TestBed.inject(MatDialog).open<unknown>(dialog, {
+      data: { ...data, title: 'Title', alternativeButtonValue: 0 }
+    });
+    const close = jest.spyOn(ref, 'close');
+    await TestBed.inject(ApplicationRef).whenStable();
+    const frame = document.querySelector('coding-box-dialog')!;
+    expect(frame.querySelector('h2')?.textContent?.trim()).toBe('Title');
+    const content = frame.querySelector('mat-dialog-content')!;
+    expect(content.querySelector('button')).toBeNull();
+    expect(content.textContent?.trim()).toBe('content' in data ? '<b>Text</b>' : 'Text');
+    const actions = Array.from(frame.querySelectorAll('mat-dialog-actions button'));
+    expect(actions).toHaveLength(3);
+    const alternative = actions.find(item => item.textContent?.trim() === 'More') as HTMLButtonElement;
+    alternative.click();
+    expect(close).toHaveBeenCalledWith(0);
+  });
+
+  it('only adds an extra tab stop when a labelled table overflows and disconnects on destroy', async () => {
+    const previous = globalThis.ResizeObserver;
+    let measure: () => void;
+    const disconnect = jest.fn();
+    const observe = jest.fn();
+    globalThis.ResizeObserver = jest.fn().mockImplementation(callback => {
+      measure = callback;
+      return { observe, disconnect };
+    });
+    try {
+      const fixture = TestBed.createComponent(TableRegionComponent);
+      fixture.componentRef.setInput('label', 'Data');
+      const host: HTMLElement = fixture.nativeElement;
+      Object.defineProperty(host, 'scrollWidth', { configurable: true, value: 400 });
+      Object.defineProperty(host, 'clientWidth', { configurable: true, value: 360 });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(host.getAttribute('aria-label')).toBe('Data');
+      expect(host.tabIndex).toBe(0);
+      expect(observe).toHaveBeenCalledWith(host);
+      Object.defineProperty(host, 'clientWidth', { value: 420 });
+      measure!();
+      await fixture.whenStable();
+      expect(host.hasAttribute('tabindex')).toBe(false);
+      disconnect.mockClear();
+      fixture.destroy();
+      expect(disconnect).toHaveBeenCalled();
+    } finally {
+      globalThis.ResizeObserver = previous;
+    }
+  });
+
+  it('keeps the input value and announces the validation hint until corrected', async () => {
+    const fixture = TestBed.createComponent(AutocompleteFilterComponent);
+    fixture.componentRef.setInput('label', 'Code');
+    fixture.componentRef.setInput('options', ['x', 'x']);
+    fixture.componentRef.setInput('value', '[');
+    fixture.componentRef.setInput('errorText', 'Invalid');
+    const changed = jest.fn();
+    fixture.componentInstance.valueChange.subscribe(changed);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    // The autocomplete value accessor schedules its write after NgModel has settled.
+    await Promise.resolve();
+    const host: HTMLElement = fixture.nativeElement;
+    const input = host.querySelector('input')!;
+    expect(input.value).toBe('[');
+    expect(host.querySelector('mat-error')?.textContent?.trim()).toBe('Invalid');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    input.value = 'x';
+    input.dispatchEvent(new Event('input'));
+    expect(changed).toHaveBeenCalledWith('x');
+    fixture.componentRef.setInput('errorText', '');
+    await fixture.whenStable();
+    expect(host.querySelector('mat-error')).toBeNull();
+    expect(input.getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  it('announces loading only once', () => {
+    const fixture = TestBed.createComponent(LoadingStateComponent);
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.getAttribute('role')).toBe('status');
+    expect(host.querySelector('mat-spinner')?.getAttribute('aria-hidden')).toBe('true');
+  });
+});

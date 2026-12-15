@@ -52,6 +52,8 @@ import {
   debounceTime, finalize,
   Subject, Subscription
 } from 'rxjs';
+import { LoadingStateComponent } from '../../../shared/components/loading-state/loading-state.component';
+import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import {
   calculateBookletProcessingTime, isBookletComplete, hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime
@@ -143,6 +145,8 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
   imports: [
+    TableRegionComponent,
+    LoadingStateComponent,
     WorkspaceActionsComponent,
     TestResultsOverviewComponent,
     CommonModule,
@@ -495,39 +499,18 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       return 'running';
     }
 
-    if (this.appService.selectedWorkspaceId) {
-      const results = this.validationTaskStateService.getAllValidationResults(
-        this.appService.selectedWorkspaceId
-      );
+    const workspaceId = this.appService.selectedWorkspaceId;
+    if (!workspaceId) return 'not-run';
 
-      if (Object.keys(results).length > 0) {
-        const hasFailedValidation = Object.values(results).some(
-          result => result.status === 'failed'
-        );
-        if (hasFailedValidation) {
-          return 'failed';
-        }
+    const results = this.validationTaskStateService.getAllValidationResults(workspaceId);
+    const validations = Object.values(results);
+    if (!validations.length) return 'not-run';
+    if (validations.some(result => result.status === 'failed')) return 'failed';
 
-        const validationTypes = [
-          'variables',
-          'variableTypes',
-          'responseStatus',
-          'testTakers',
-          'duplicateResponses',
-          'groupResponses'
-        ];
-        const hasAllValidations = validationTypes.every(
-          type => results[type]
-        );
-        if (hasAllValidations) {
-          return 'success';
-        }
-
-        return 'partial';
-      }
-    }
-
-    return 'not-run';
+    const required = [
+      'variables', 'variableTypes', 'responseStatus', 'testTakers', 'duplicateResponses', 'groupResponses'
+    ];
+    return required.every(type => results[type]) ? 'success' : 'partial';
   }
 
   onRowClick(row: P): void {

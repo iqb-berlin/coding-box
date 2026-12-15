@@ -19,24 +19,24 @@
   align-items: center;
   padding: var(--ws-gap);
   background-color: var(--ws-tint);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   margin-bottom: var(--ws-inset);
   border: 1px solid var(--ws-line);
 
   .user-info {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-compact);
 
     mat-icon {
       color: var(--primary);
-      font-size: 24px;
+      font-size: var(--type-display);
       height: 24px;
       width: 24px;
     }
 
     h3 {
-      font-size: 16px;
+      font-size: var(--type-body);
       font-weight: 500;
       color: var(--ws-ink);
       margin: 0;
@@ -45,50 +45,50 @@
 }
 
 .success-message {
-  background-color: #e8f5e9;
-  border: 1px solid #c8e6c9;
-  color: #2e7d32;
+  background-color: var(--ui-success-bg);
+  border: 1px solid var(--ui-line);
+  color: var(--ui-success);
   flex-direction: column;
   align-items: flex-start;
-  padding: 20px;
+  padding: var(--space-roomy);
 
   .success-header {
     display: flex;
     align-items: center;
-    gap: 12px;
-    margin-bottom: 16px;
+    gap: var(--space-compact);
+    margin-bottom: var(--space-md);
     width: 100%;
 
     mat-icon {
-      color: #2e7d32;
-      font-size: 24px;
+      color: var(--ui-success);
+      font-size: var(--type-display);
       height: 24px;
       width: 24px;
     }
 
     span {
-      font-size: 16px;
+      font-size: var(--type-body);
       font-weight: 500;
     }
   }
 
   mat-icon {
-    color: #2e7d32;
+    color: var(--ui-success);
   }
 
   .import-stats {
-    background-color: rgba(255, 255, 255, 0.7);
-    border-radius: 8px;
-    padding: 16px;
+    background-color: color-mix(in srgb, var(--ui-surface) 70%, transparent);
+    border-radius: var(--radius-md);
+    padding: var(--space-md);
     width: 100%;
-    margin-bottom: 16px;
-    border: 1px solid rgba(46, 125, 50, 0.1);
+    margin-bottom: var(--space-md);
+    border: 1px solid color-mix(in srgb, var(--ui-success) 10%, transparent);
 
     h4 {
-      font-size: 15px;
+      font-size: var(--type-subtitle);
       font-weight: 500;
-      margin: 0 0 12px 0;
-      color: #2e7d32;
+      margin: 0 0 var(--space-compact) 0;
+      color: var(--ui-success);
     }
 
     .stats-list {
@@ -97,18 +97,18 @@
       margin: 0;
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-      gap: 12px;
+      gap: var(--space-compact);
 
       li {
         display: flex;
         align-items: center;
-        gap: 8px;
-        font-size: 14px;
-        color: #444;
+        gap: var(--space-sm);
+        font-size: var(--type-label);
+        color: var(--ui-ink);
 
         mat-icon {
-          color: #2e7d32;
-          font-size: 18px;
+          color: var(--ui-success);
+          font-size: var(--type-title);
           height: 18px;
           width: 18px;
         }
@@ -124,39 +124,39 @@
     display: flex;
     justify-content: flex-end;
     width: 100%;
-    margin-top: 12px;
-    gap: 12px;
+    margin-top: var(--space-compact);
+    gap: var(--space-compact);
 
     button {
-      padding: 4px 16px;
+      padding: var(--space-xs) var(--space-md);
       transition: all 0.2s ease;
 
       &:hover {
         transform: translateY(-1px);
-        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 2px 5px color-mix(in srgb, var(--ui-shadow) 20%, transparent);
       }
 
       mat-icon {
-        margin-right: 8px;
+        margin-right: var(--space-sm);
       }
     }
 
     .back-to-groups-button {
       &:hover {
-        background-color: rgba(25, 118, 210, 0.08);
+        background-color: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
       }
     }
 
     .new-import-button {
-      background-color: #2e7d32;
-      color: white;
+      background-color: var(--ui-success);
+      color: var(--ui-on-dark);
 
       &:hover {
-        background-color: #1b5e20;
+        background-color: var(--ui-success-strong);
       }
 
       mat-icon {
-        color: white;
+        color: var(--ui-on-dark);
       }
     }
   }
@@ -166,7 +166,7 @@
 @media (max-width: 768px) {
   .session-info {
     flex-direction: column;
-    gap: 12px;
+    gap: var(--space-compact);
     align-items: flex-start;
 
     button {

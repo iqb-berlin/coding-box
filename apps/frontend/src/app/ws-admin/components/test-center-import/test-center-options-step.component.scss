@@ -26,8 +26,8 @@
 .options-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-compact);
 }
 
 .options-section {
@@ -35,15 +35,15 @@
   min-width: 0;
 
   .section-title {
-    font-size: 18px;
+    font-size: var(--type-title);
     font-weight: 500;
     color: var(--primary);
-    margin: 0 0 16px 0;
+    margin: 0 0 var(--space-md) 0;
     display: flex;
     align-items: center;
 
     mat-icon {
-      margin-right: 8px;
+      margin-right: var(--space-sm);
       color: var(--primary);
     }
   }
@@ -51,21 +51,21 @@
   .checkbox-grid {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: var(--space-sm-plus);
 
     .checkbox-item {
-      padding: 10px 12px;
+      padding: var(--space-sm-plus) var(--space-compact);
       border: 1px solid var(--ws-line);
-      border-radius: 8px;
-      background: #fff;
+      border-radius: var(--radius-md);
+      background: var(--ui-surface);
 
       .checkbox-label {
-        font-size: 14px;
+        font-size: var(--type-label);
         color: var(--ws-ink);
       }
 
       .checkbox-hint {
-        font-size: 14px;
+        font-size: var(--type-label);
         line-height: 1.35;
         color: var(--ws-muted);
       }

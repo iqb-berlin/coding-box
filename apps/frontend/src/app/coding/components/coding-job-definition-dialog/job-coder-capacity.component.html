@@ -42,7 +42,7 @@
                       <p class="coder-email">{{ coder.email }}</p>
                       }
                       @if (mode() === 'definition' && isSelected(coder)) {
-                      <mat-form-field appearance="outline" class="coder-capacity-field"
+                      <mat-form-field subscriptSizing="dynamic" appearance="outline" class="coder-capacity-field"
                         (click)="$event.stopPropagation()">
                         <mat-label>{{ 'ui-text.job-coder-capacity.capacity' | translate }}</mat-label>
                         <input #coderCapacityInput matInput type="number" min="10" max="300" step="10"

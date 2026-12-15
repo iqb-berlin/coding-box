@@ -44,7 +44,7 @@
       </div>
     }
   } @else {
-    <mat-form-field class="decision-select-field" appearance="outline">
+    <mat-form-field subscriptSizing="dynamic" class="decision-select-field" appearance="outline">
       <mat-label>{{
         'double-coded-review.decision.select-label' | translate
       }}</mat-label>
@@ -125,7 +125,7 @@
     </mat-form-field>
 
     @if (showComment) {
-      <mat-form-field class="comment-field" appearance="outline">
+      <mat-form-field subscriptSizing="dynamic" class="comment-field" appearance="outline">
         <mat-label>{{
           'double-coded-review.comment-label' | translate
         }}</mat-label>

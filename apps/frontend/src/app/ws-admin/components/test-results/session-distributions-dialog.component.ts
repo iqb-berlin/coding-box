@@ -126,45 +126,45 @@ export type SessionDistributionsDialogData = {
       .dist-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-        gap: 14px;
+        gap: var(--space-compact-plus);
       }
 
       .dist-card {
-        background-color: #f9fafc;
-        border: 1px solid rgba(0, 0, 0, 0.06);
-        border-radius: 10px;
-        padding: 12px 14px;
+        background-color: var(--ui-canvas);
+        border: 1px solid color-mix(in srgb, var(--ui-shadow) 6%, transparent);
+        border-radius: var(--radius-card);
+        padding: var(--space-compact) var(--space-compact-plus);
         overflow: hidden;
       }
 
       .dist-title {
         display: flex;
         align-items: center;
-        gap: 8px;
-        font-size: 13px;
+        gap: var(--space-sm);
+        font-size: var(--type-small);
         font-weight: 700;
         color: var(--primary);
-        margin-bottom: 10px;
+        margin-bottom: var(--space-sm-plus);
       }
 
       .dist-empty {
-        font-size: 12px;
-        color: #666;
-        padding: 6px 0;
+        font-size: var(--type-caption);
+        color: var(--ui-muted);
+        padding: var(--space-xs-plus) 0;
       }
 
       .dist-row {
         display: grid;
         grid-template-columns: minmax(90px, 1fr) 1.6fr auto;
-        gap: 10px;
+        gap: var(--space-sm-plus);
         align-items: center;
-        padding: 4px 0;
+        padding: var(--space-xs) 0;
       }
 
       .dist-label {
-        font-size: 12px;
+        font-size: var(--type-caption);
         font-weight: 600;
-        color: #444;
+        color: var(--ui-ink);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -172,19 +172,19 @@ export type SessionDistributionsDialogData = {
 
       .dist-bar {
         height: 8px;
-        background-color: rgba(25, 118, 210, 0.12);
-        border-radius: 999px;
+        background-color: color-mix(in srgb, var(--ui-info-accent) 12%, transparent);
+        border-radius: var(--radius-pill);
         overflow: hidden;
       }
 
       .dist-bar-fill {
         height: 100%;
-        background-color: #1976d2;
-        border-radius: 999px;
+        background-color: var(--ui-info-accent);
+        border-radius: var(--radius-pill);
       }
 
       .dist-value {
-        font-size: 12px;
+        font-size: var(--type-caption);
         font-weight: 700;
         color: var(--primary);
         white-space: nowrap;
@@ -192,8 +192,8 @@ export type SessionDistributionsDialogData = {
 
       .dist-percent {
         font-weight: 600;
-        color: #5c6b7a;
-        margin-left: 4px;
+        color: var(--ui-subtle);
+        margin-left: var(--space-xs);
       }
     `
   ]

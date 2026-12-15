@@ -13,26 +13,26 @@
 }
 
 .operation-progress {
-  border: 1px solid rgba(25, 118, 210, 0.18);
-  background: #f7fbff;
-  border-radius: 8px;
-  padding: 14px 16px;
-  margin-bottom: 18px;
+  border: 1px solid color-mix(in srgb, var(--ui-info-accent) 18%, transparent);
+  background: var(--ui-surface-raised);
+  border-radius: var(--radius-md);
+  padding: var(--space-compact-plus) var(--space-md);
+  margin-bottom: var(--space-md-plus);
 }
 
 .operation-progress-header {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  font-size: 14px;
-  color: #2f4f67;
-  margin-bottom: 8px;
+  gap: var(--space-md);
+  font-size: var(--type-label);
+  color: var(--ui-info-strong);
+  margin-bottom: var(--space-sm);
 }
 
 .operation-progress-details {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: #5f6f7a;
+  margin: var(--space-sm) 0 0;
+  font-size: var(--type-caption);
+  color: var(--ui-subtle);
 }
 
 // Loading container styles
@@ -41,26 +41,26 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 0;
+  padding: var(--space-2xl) 0;
   width: 100%;
-  background-color: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  margin-bottom: 24px;
+  background-color: var(--ui-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  margin-bottom: var(--space-lg);
 
   .mat-spinner {
-    margin-bottom: 16px;
+    margin-bottom: var(--space-md);
   }
 
   .loading-text {
-    font-size: 16px;
-    color: #666;
+    font-size: var(--type-body);
+    color: var(--ui-muted);
   }
 }
 
 // Search section styles
 .search-section {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-roomy);
 
   coding-box-search-filter {
     min-width: 100%;
@@ -71,13 +71,13 @@
 .filter-container {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  margin-bottom: 20px;
+  gap: var(--space-md);
+  margin-bottom: var(--space-roomy);
 
   .filter-selects {
     display: flex;
     flex-wrap: wrap;
-    gap: 16px;
+    gap: var(--space-md);
     align-items: center;
 
     @media (max-width: 768px) {
@@ -87,18 +87,18 @@
 
     .clear-filters-btn {
       min-height: 40px;
-      border-radius: 7px;
-      padding: 0 20px;
+      border-radius: var(--radius-compact);
+      padding: 0 var(--space-roomy);
       font-weight: 500;
       letter-spacing: 0.3px;
       transition: all 0.2s ease;
 
       mat-icon {
-        margin-right: 8px;
+        margin-right: var(--space-sm);
       }
 
       &:hover {
-        background-color: rgba(25, 118, 210, 0.08);
+        background-color: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
         transform: translateY(-1px);
       }
 
@@ -115,11 +115,11 @@
   overflow-x: auto;
   overflow-y: auto;
   max-height: clamp(440px, 54vh, 640px);
-  border-radius: 8px;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04);
-  background-color: white;
-  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--ui-shadow) 4%, transparent);
+  background-color: var(--ui-surface);
+  margin-bottom: var(--space-md);
 
   /* Custom scrollbar styling */
   &::-webkit-scrollbar {
@@ -128,17 +128,17 @@
   }
 
   &::-webkit-scrollbar-track {
-    background: #f1f1f1;
-    border-radius: 4px;
+    background: var(--ui-canvas);
+    border-radius: var(--radius-sm);
   }
 
   &::-webkit-scrollbar-thumb {
-    background: #c1d5e8;
-    border-radius: 4px;
+    background: var(--ui-info-line);
+    border-radius: var(--radius-sm);
   }
 
   &::-webkit-scrollbar-thumb:hover {
-    background: #a3c0e0;
+    background: var(--ui-info-line);
   }
 }
 
@@ -149,7 +149,7 @@
 
   mat-header-cell, mat-cell {
     white-space: nowrap;
-    padding: 14px 18px;
+    padding: var(--space-compact-plus) var(--space-md-plus);
   }
 
   mat-header-cell {
@@ -157,14 +157,14 @@
     color: var(--primary);
     background-color: var(--ws-canvas);
     letter-spacing: 0.2px;
-    font-size: 14px;
-    border-bottom: 2px solid rgba(25, 118, 210, 0.1);
+    font-size: var(--type-label);
+    border-bottom: 2px solid color-mix(in srgb, var(--ui-info-accent) 10%, transparent);
   }
 
   mat-cell {
-    font-size: 14px;
-    color: #444;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+    font-size: var(--type-label);
+    color: var(--ui-ink);
+    border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 5%, transparent);
   }
 
   .mat-column-actions {
@@ -174,7 +174,7 @@
 
   mat-header-cell.mat-column-actions,
   mat-cell.mat-column-actions {
-    padding: 8px 12px;
+    padding: var(--space-sm) var(--space-compact);
   }
 
   mat-row {
@@ -185,7 +185,7 @@
       background-color: var(--ws-canvas);
       cursor: default;
       transform: translateY(-1px);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
+      box-shadow: 0 2px 5px color-mix(in srgb, var(--ui-shadow) 5%, transparent);
     }
 
     &.clickable-row {
@@ -193,7 +193,7 @@
     }
 
     &:nth-child(even) {
-      background-color: #fafafa;
+      background-color: var(--ui-surface-raised);
 
       &:hover {
         background-color: var(--ws-canvas);
@@ -213,27 +213,27 @@
 .download-action-button {
   width: 40px;
   height: 40px;
-  color: #006c75;
-  background: #eef8f9;
+  color: var(--ui-focus);
+  background: var(--ui-canvas);
   border-radius: 50%;
   transition: background-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
 
   mat-icon {
-    font-size: 22px;
+    font-size: var(--type-heading-lg);
     width: 22px;
     height: 22px;
     line-height: 22px;
   }
 
   &:hover:not([disabled]) {
-    color: #004f57;
-    background: #d9f0f3;
+    color: var(--ui-header);
+    background: var(--ui-tint);
     transform: translateY(-1px);
   }
 
   &[disabled] {
-    color: rgba(0, 0, 0, 0.32);
-    background: #f3f4f5;
+    color: var(--ui-subtle);
+    background: var(--ui-canvas);
   }
 
   .button-spinner {
@@ -245,7 +245,7 @@
 .file-info {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-sm-plus);
 
   .file-icon {
     color: var(--primary);
@@ -255,13 +255,13 @@
 
 // Elements count styles
 .elements-count {
-  color: #555;
-  font-size: 13px;
-  background-color: #f0f7ff;
-  padding: 4px 10px;
-  border-radius: 12px;
+  color: var(--ui-muted);
+  font-size: var(--type-small);
+  background-color: var(--ui-info-bg);
+  padding: var(--space-xs) var(--space-sm-plus);
+  border-radius: var(--radius-lg);
   font-weight: 500;
-  border: 1px solid rgba(25, 118, 210, 0.1);
+  border: 1px solid color-mix(in srgb, var(--ui-info-accent) 10%, transparent);
 }
 
 .scope-badge {
@@ -269,32 +269,32 @@
   align-items: center;
   min-width: 76px;
   justify-content: center;
-  color: #555;
-  font-size: 13px;
-  background-color: #f4f5f7;
-  padding: 4px 10px;
-  border-radius: 12px;
+  color: var(--ui-muted);
+  font-size: var(--type-small);
+  background-color: var(--ui-canvas);
+  padding: var(--space-xs) var(--space-sm-plus);
+  border-radius: var(--radius-lg);
   font-weight: 500;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
 
   &.global {
-    color: #705200;
-    background-color: #fff7d6;
-    border-color: #ecd275;
+    color: var(--ui-warning);
+    background-color: var(--ui-warning-tint);
+    border-color: var(--ui-warning-line);
   }
 }
 
 // Date time styles
 .date-time {
-  color: #666;
-  font-size: 13px;
+  color: var(--ui-muted);
+  font-size: var(--type-small);
 }
 
 // Upload buttons styles
 .upload-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-sm);
   justify-content: flex-start;
   margin: 0 0 var(--ws-gap);
 
@@ -302,24 +302,24 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    padding: 0 20px;
+    padding: 0 var(--space-roomy);
     height: 44px;
     line-height: 44px;
-    border-radius: 22px;
+    border-radius: var(--radius-2xl);
     font-weight: 500;
     letter-spacing: 0.3px;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+    box-shadow: 0 3px 8px color-mix(in srgb, var(--ui-shadow) 12%, transparent);
     transition: all 0.2s ease;
     min-width: auto;
 
     &:hover {
       transform: translateY(-2px);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+      box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 18%, transparent);
     }
 
     &:active {
       transform: translateY(0);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
+      box-shadow: 0 2px 5px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
     }
 
     &[disabled] {
@@ -332,8 +332,8 @@
     }
 
     mat-icon {
-      margin-right: 10px;
-      font-size: 20px;
+      margin-right: var(--space-sm-plus);
+      font-size: var(--type-heading);
       height: 20px;
       width: 20px;
       vertical-align: middle;
@@ -347,20 +347,20 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 40px 0;
+  padding: var(--space-2xl) 0;
   text-align: center;
 
   .empty-icon {
-    font-size: 64px;
+    font-size: var(--type-icon-3xl);
     height: 64px;
     width: 64px;
-    color: #bbdefb;
-    margin-bottom: 16px;
+    color: var(--ui-info-line);
+    margin-bottom: var(--space-md);
   }
 
   .empty-text {
-    font-size: 16px;
-    color: #666;
+    font-size: var(--type-body);
+    color: var(--ui-muted);
     max-width: 400px;
     line-height: 1.5;
   }
@@ -368,17 +368,17 @@
 
 // Card styles
 .data-card {
-  background-color: white;
-  border-radius: 12px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  background-color: var(--ui-surface);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
   padding: var(--ws-inset);
   margin-bottom: var(--ws-gap);
   box-sizing: border-box;
   width: 100%;
   transition: box-shadow 0.3s ease, transform 0.2s ease;
-  border: 1px solid rgba(0, 0, 0, 0.03);
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 3%, transparent);
 
   &:hover {
-    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.1);
+    box-shadow: 0 6px 16px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
   }
 }

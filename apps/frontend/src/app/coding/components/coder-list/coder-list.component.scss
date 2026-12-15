@@ -12,7 +12,7 @@
 .form-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-sm);
 }
 
 button {
@@ -26,7 +26,7 @@ button {
   min-width: 0;
   border: 1px solid var(--ws-line);
   border-radius: var(--ws-radius);
-  background: white;
+  background: var(--ui-surface);
   box-shadow: var(--ws-shadow);
 }
 
@@ -62,7 +62,7 @@ mat-row:hover {
 .mat-column-selectCheckbox {
   flex: 0 0 56px;
   box-sizing: border-box;
-  padding-inline: 8px;
+  padding-inline: var(--space-sm);
 }
 
 @media (max-width: 36rem) {

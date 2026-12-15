@@ -3,72 +3,72 @@
 :host { display: block; }
 
 .coders-tab-content {
-  padding: 16px 0;
+  padding: var(--space-md) 0;
 
   .coders-info-panel {
     display: flex;
     align-items: flex-start;
     background-color: var(--ws-canvas);
-    border-radius: 4px;
-    padding: 16px;
-    margin-bottom: 20px;
+    border-radius: var(--radius-sm);
+    padding: var(--space-md);
+    margin-bottom: var(--space-roomy);
 
     .info-icon {
       color: var(--primary);
-      margin-right: 12px;
-      font-size: 24px;
+      margin-right: var(--space-compact);
+      font-size: var(--type-display);
     }
 
     .info-text {
       margin: 0;
-      color: rgba(0, 0, 0, 0.7);
+      color: var(--ui-muted);
       line-height: 1.5;
     }
   }
 }
 
 .coders-grid-container {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-roomy);
 
   .coders-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
-    gap: 16px;
+    gap: var(--space-md);
 
     .coder-card {
       position: relative;
       display: flex;
       align-items: center;
-      border: 2px solid rgba(0, 0, 0, 0.12);
-      border-radius: 8px;
-      padding: 16px;
-      background-color: white;
-      box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+      border: 2px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
+      border-radius: var(--radius-md);
+      padding: var(--space-md);
+      background-color: var(--ui-surface);
+      box-shadow: 0 2px 4px color-mix(in srgb, var(--ui-shadow) 5%, transparent);
       cursor: pointer;
       transition: all 0.2s ease-in-out;
 
       &:hover {
-        border-color: #1976d2;
-        box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+        border-color: var(--ui-info-accent);
+        box-shadow: 0 4px 8px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
       }
 
       &.selected {
-        border-color: #4caf50;
-        background-color: #f1f8e9;
-        box-shadow: 0 4px 8px rgba(76, 175, 80, 0.2);
+        border-color: var(--ui-success-accent);
+        background-color: var(--ui-success-tint);
+        box-shadow: 0 4px 8px color-mix(in srgb, var(--ui-success-accent) 20%, transparent);
       }
 
       &.read-only {
         cursor: default;
 
         &:hover {
-          border-color: rgba(0, 0, 0, 0.12);
-          box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+          border-color: color-mix(in srgb, var(--ui-shadow) 12%, transparent);
+          box-shadow: 0 2px 4px color-mix(in srgb, var(--ui-shadow) 5%, transparent);
         }
 
         &.selected:hover {
-          border-color: #4caf50;
-          box-shadow: 0 4px 8px rgba(76, 175, 80, 0.2);
+          border-color: var(--ui-success-accent);
+          box-shadow: 0 4px 8px color-mix(in srgb, var(--ui-success-accent) 20%, transparent);
         }
       }
 
@@ -79,12 +79,12 @@
         width: 50px;
         height: 50px;
         border-radius: 50%;
-        background-color: #bbdefb;
-        margin-right: 16px;
+        background-color: var(--ui-info-line);
+        margin-right: var(--space-md);
 
         .avatar-icon {
           color: var(--primary);
-          font-size: 30px;
+          font-size: var(--type-display-xl);
           width: 30px;
           height: 30px;
         }
@@ -95,34 +95,30 @@
         min-width: 0;
 
         .coder-name {
-          margin: 0 0 4px 0;
-          font-size: 1.1rem;
+          margin: 0 0 var(--space-xs) 0;
+          font-size: var(--type-title);
           font-weight: 500;
         }
 
         .coder-username {
-          margin: 0 0 4px 0;
-          font-size: 0.9rem;
-          color: rgba(0, 0, 0, 0.6);
+          margin: 0 0 var(--space-xs) 0;
+          font-size: var(--type-label);
+          color: var(--ui-muted);
         }
 
         .coder-id {
-          font-size: 0.8rem;
-          color: rgba(0, 0, 0, 0.5);
-          background-color: #f5f5f5;
+          font-size: var(--type-small);
+          color: var(--ui-subtle);
+          background-color: var(--ui-canvas);
           display: inline-block;
-          padding: 2px 8px;
-          border-radius: 12px;
+          padding: var(--space-2xs) var(--space-sm);
+          border-radius: var(--radius-lg);
         }
 
         .coder-capacity-field {
           display: block;
           width: 130px;
-          margin-top: 10px;
-
-          ::ng-deep .mat-mdc-form-field-subscript-wrapper {
-            display: none;
-          }
+          margin-top: var(--space-sm-plus);
         }
       }
     }

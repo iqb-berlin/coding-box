@@ -33,7 +33,7 @@ import { FormlyDurationComponent } from '@iqb/metadata-components';
     </div>
   `,
   styles: [`
-    .duration-input-group { display: inline-flex; align-items: baseline; gap: 8px; }
+    .duration-input-group { display: inline-flex; align-items: baseline; gap: var(--space-sm); }
     mat-form-field { width: 88px; }
   `]
 })

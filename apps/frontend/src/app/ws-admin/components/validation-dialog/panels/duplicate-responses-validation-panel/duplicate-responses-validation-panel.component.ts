@@ -53,93 +53,93 @@ import { buildCsv, downloadCsvFile } from '../../shared/validation-export.util';
       .validation-result {
         display: flex;
         align-items: center;
-        margin: 10px 0;
-        padding: 8px 16px;
-        border-radius: 4px;
+        margin: var(--space-sm-plus) 0;
+        padding: var(--space-sm) var(--space-md);
+        border-radius: var(--radius-sm);
         font-weight: 500;
       }
 
       .validation-success {
-        background-color: rgba(76, 175, 80, 0.1);
-        color: #4caf50;
-        border: 1px solid #4caf50;
+        background-color: color-mix(in srgb, var(--ui-success-accent) 10%, transparent);
+        color: var(--ui-success);
+        border: 1px solid var(--ui-success-accent);
       }
 
       .validation-error {
-        background-color: rgba(244, 67, 54, 0.1);
-        color: #f44336;
-        border: 1px solid #f44336;
+        background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+        color: var(--ui-error);
+        border: 1px solid var(--ui-error-accent);
       }
 
       .validation-result mat-icon {
-        margin-right: 8px;
+        margin-right: var(--space-sm);
       }
 
       .loading-container {
         display: flex;
         align-items: center;
-        margin: 10px 0;
+        margin: var(--space-sm-plus) 0;
       }
 
       .loading-text {
-        margin-left: 8px;
+        margin-left: var(--space-sm);
       }
 
       .actions-container {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 16px;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-md);
       }
 
       .validation-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--space-sm);
         align-items: center;
       }
 
       .duplicate-response-item {
-        margin-bottom: 24px;
-        padding: 16px;
-        border: 1px solid #e0e0e0;
-        border-radius: 4px;
-        background-color: #fafafa;
+        margin-bottom: var(--space-lg);
+        padding: var(--space-md);
+        border: 1px solid var(--ui-line);
+        border-radius: var(--radius-sm);
+        background-color: var(--ui-surface-raised);
       }
 
       .duplicate-response-header {
-        margin-bottom: 12px;
+        margin-bottom: var(--space-compact);
         font-weight: 500;
       }
 
       .duplicate-response-table {
         width: 100%;
         border-collapse: collapse;
-        background-color: white;
+        background-color: var(--ui-surface);
       }
 
       .duplicate-response-table th,
       .duplicate-response-table td {
-        padding: 8px;
-        border: 1px solid #e0e0e0;
+        padding: var(--space-sm);
+        border: 1px solid var(--ui-line);
         text-align: left;
       }
 
       .duplicate-response-table th {
-        background-color: #f5f5f5;
+        background-color: var(--ui-canvas);
         font-weight: 500;
       }
 
       .duplicate-row-selected {
-        background-color: rgba(33, 150, 243, 0.08);
+        background-color: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
       }
 
       .duplicate-cell-conflict {
-        background-color: rgba(244, 67, 54, 0.1);
+        background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
       }
 
       .duplicate-cell-selected {
-        outline: 2px solid rgba(33, 150, 243, 0.35);
+        outline: 2px solid color-mix(in srgb, var(--ui-info-accent) 35%, transparent);
       }
 
       .validation-panel-content {
@@ -160,26 +160,26 @@ import { buildCsv, downloadCsvFile } from '../../shared/validation-export.util';
       }
 
       .auto-resolve-info {
-        margin: 0 0 12px 0;
-        padding: 10px 12px;
-        border: 1px solid #b3e5fc;
-        border-radius: 4px;
-        background-color: #e1f5fe;
-        color: #01579b;
+        margin: 0 0 var(--space-compact) 0;
+        padding: var(--space-sm-plus) var(--space-compact);
+        border: 1px solid var(--ui-line);
+        border-radius: var(--radius-sm);
+        background-color: var(--ui-info-tint);
+        color: var(--ui-info);
       }
 
       .auto-resolve-info-title {
         font-weight: 600;
-        margin: 0 0 6px 0;
+        margin: 0 0 var(--space-xs-plus) 0;
       }
 
       .auto-resolve-info ul {
         margin: 0;
-        padding-left: 18px;
+        padding-left: var(--space-md-plus);
       }
 
       .auto-resolve-info li {
-        margin: 2px 0;
+        margin: var(--space-2xs) 0;
       }
     `
   ]

@@ -21,12 +21,12 @@
 
 .no-access-message {
   text-align: center;
-  padding: 50px;
-  font-size: 18px;
+  padding: var(--space-3xl);
+  font-size: var(--type-title);
 }
 
 @media (max-width: 768px) {
   .no-access-message {
-    padding: 32px 12px;
+    padding: var(--space-xl) var(--space-compact);
   }
 }

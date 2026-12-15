@@ -6,7 +6,7 @@
     <mat-card-content>
       <div class="form-container">
         <div class="group-selection-container">
-          <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
+          <mat-form-field appearance="outline" class="full-width" floatLabel="always" subscriptSizing="dynamic">
             <mat-label>{{ 'test-person-coding.select-groups-label' | translate }}</mat-label>
             <mat-select multiple [(ngModel)]="selectedGroups">
               @if (groupsLoading()) {
@@ -43,8 +43,8 @@
             <div class="autocoder-hint-box warning">
               <h4><mat-icon>warning</mat-icon> {{ 'test-person-coding.autocoder-run-selection.hint.v1.title' | translate }}</h4>
               <p [innerHTML]="'test-person-coding.autocoder-run-selection.hint.v1.text' | translate"></p>
-              <div class="process-info" style="margin-top: 12px; border-top: 1px solid rgba(0,0,0,0.1); padding-top: 8px;">
-                <h4 style="font-size: 14px; margin-bottom: 4px;">{{ 'test-person-coding.autocoder-run-selection.hint.process.title' | translate }}</h4>
+              <div class="process-info" style="margin-top: var(--space-compact); border-top: 1px solid color-mix(in srgb, var(--ui-shadow) 10%, transparent); padding-top: var(--space-sm);">
+                <h4 style="font-size: var(--type-label); margin-bottom: var(--space-xs);">{{ 'test-person-coding.autocoder-run-selection.hint.process.title' | translate }}</h4>
                 <div [innerHTML]="'test-person-coding.autocoder-run-selection.hint.process.text' | translate"></div>
               </div>
             </div>

@@ -10,14 +10,14 @@
   width: 100%;
   max-width: 50%;
   height: 100%;
-  background-color: #f1f1f1;
+  background-color: var(--ui-canvas);
   display: flex;
   justify-content: center;
   align-items: center;
 }
 
 .app{
-  background: linear-gradient(180deg, rgba(7,70,94,1) 0%, rgba(6,112,123,1) 24%, rgba(1,192,229,1) 85%);
+  background: linear-gradient(180deg, var(--ui-header) 0%, var(--ui-brand-mid) 24%, var(--ui-brand-end) 85%);
   height: 100vh;
   width: 100%;
   display: flex;
@@ -40,11 +40,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.75rem;
-  padding: 0.5rem clamp(0.75rem, 2vw, 1.5rem);
-  background: #07465e;
-  color: #fff;
-  --app-header-icon-color: #fff;
+  gap: var(--space-compact);
+  padding: var(--space-sm) clamp(var(--space-compact), 2vw, var(--space-lg));
+  background: var(--ui-header);
+  color: var(--ui-on-dark);
+  --app-header-icon-color: var(--ui-on-dark);
   --app-header-icon-button-width: 44px;
 }
 
@@ -59,10 +59,10 @@
 }
 
 .app-product {
-  margin-inline-start: 0.875rem;
-  padding-inline-start: 1rem;
-  border-inline-start: 1px solid rgb(255 255 255 / 35%);
-  font-size: 1rem;
+  margin-inline-start: var(--space-compact-plus);
+  padding-inline-start: var(--space-md);
+  border-inline-start: 1px solid color-mix(in srgb, var(--ui-surface) 35%, transparent);
+  font-size: var(--type-body);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -75,7 +75,7 @@
 
 .app-title {
   margin: 0;
-  font-size: clamp(1rem, 2vw, 1.5rem);
+  font-size: clamp(var(--type-body), 2vw, var(--type-display));
 }
 
 .admin-section {
@@ -100,7 +100,7 @@
 
 .workspace-name {
   margin: 0;
-  font-size: clamp(1.05rem, 1.4vw, 1.25rem);
+  font-size: clamp(var(--type-body), 1.4vw, var(--type-heading));
   font-weight: 500;
   line-height: 1.35;
   text-align: center;
@@ -118,14 +118,14 @@
 @media (max-width: 60rem) {
   .workspace-header {
     grid-template-columns: 1fr auto;
-    row-gap: 0.25rem;
-    padding-bottom: 0.875rem;
+    row-gap: var(--space-xs);
+    padding-bottom: var(--space-compact-plus);
   }
 
   .workspace-name {
     grid-column: 1 / -1;
     grid-row: 2;
-    font-size: 1rem;
+    font-size: var(--type-body);
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -134,7 +134,7 @@
 @media (max-width: 600px) {
   .app-header:not(.workspace-header) {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
-    gap: 0.5rem;
+    gap: var(--space-sm);
   }
 
   .app-title {
@@ -149,9 +149,9 @@
 .app--home {
   height: 100dvh;
   background:
-    radial-gradient(ellipse at bottom left, #daefee, transparent 55%),
-    radial-gradient(ellipse at top right, #deedf3, transparent 55%),
-    #f6f9fa;
+    radial-gradient(ellipse at bottom left, var(--ui-welcome-left), transparent 55%),
+    radial-gradient(ellipse at top right, var(--ui-welcome-right), transparent 55%),
+    var(--ui-welcome-bg);
 
   .app-header a {
     background: var(--home-logo-background, transparent);

@@ -6,63 +6,63 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  background-color: white;
-  padding: 8px 12px;
-  border-radius: 8px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+  background-color: var(--ui-surface);
+  padding: var(--space-sm) var(--space-compact);
+  border-radius: var(--radius-md);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
   min-width: 200px;
 }
 
 .progress-info {
   display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 4px;
-  font-size: 12px;
+  gap: var(--space-xs);
+  margin-bottom: var(--space-xs);
+  font-size: var(--type-caption);
 }
 
 .progress-text {
   font-weight: 600;
-  color: #333;
+  color: var(--ui-ink);
 }
 
 .progress-numbers {
   font-weight: 700;
-  color: #1976d2;
+  color: var(--ui-info);
 }
 
 .progress-percentage {
-  font-size: 10px;
-  color: #757575;
+  font-size: var(--type-caption);
+  color: var(--ui-subtle);
   font-weight: 500;
 }
 
 .progress-bar {
   width: 100%;
   height: 4px;
-  background-color: #e0e0e0;
-  border-radius: 2px;
+  background-color: var(--ui-line);
+  border-radius: var(--radius-xs);
   overflow: hidden;
 }
 
 .progress-fill {
   height: 100%;
-  background: linear-gradient(90deg, #1976d2 0%, #42a5f5 100%);
-  border-radius: 2px;
+  background: linear-gradient(90deg, var(--ui-info-accent) 0%, var(--ui-info-accent) 100%);
+  border-radius: var(--radius-xs);
   transition: width 0.3s ease;
 }
 
 .progress-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 6px;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs-plus);
 }
 
 .navigate-button {
-  background-color: rgba(255, 255, 255, 0.9);
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
   width: 50px;
   height: 42px;
   display: flex;
@@ -73,24 +73,24 @@
   flex-shrink: 0;
 
   &:hover {
-    background-color: #f5f5f5;
-    border-color: #1976d2;
+    background-color: var(--ui-canvas);
+    border-color: var(--ui-info-accent);
   }
 
   mat-icon {
-    font-size: 20px;
-    color: #666;
+    font-size: var(--type-heading);
+    color: var(--ui-muted);
   }
 
   &:hover mat-icon {
-    color: #1976d2;
+    color: var(--ui-info);
   }
 }
 
 .comment-button {
-  background-color: rgba(255, 255, 255, 0.9);
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
   width: 42px;
   height: 42px;
   display: flex;
@@ -101,24 +101,24 @@
   flex-shrink: 0;
 
   &:hover {
-    background-color: #f5f5f5;
-    border-color: #1976d2;
+    background-color: var(--ui-canvas);
+    border-color: var(--ui-info-accent);
   }
 
   mat-icon {
-    font-size: 20px;
-    color: #666;
+    font-size: var(--type-heading);
+    color: var(--ui-muted);
   }
 
   &:hover mat-icon {
-    color: #1976d2;
+    color: var(--ui-info);
   }
 }
 
 .pause-button {
-  background-color: rgba(255, 255, 255, 0.9);
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
+  background-color: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-sm);
   width: 42px;
   height: 42px;
   display: flex;
@@ -129,8 +129,8 @@
   flex-shrink: 0;
 
   &:hover {
-    background-color: #f5f5f5;
-    border-color: #1976d2;
+    background-color: var(--ui-canvas);
+    border-color: var(--ui-info-accent);
   }
 
   &:disabled {
@@ -139,11 +139,11 @@
   }
 
   mat-icon {
-    font-size: 20px;
-    color: #666;
+    font-size: var(--type-heading);
+    color: var(--ui-muted);
   }
 
   &:hover:not(:disabled) mat-icon {
-    color: #1976d2;
+    color: var(--ui-info);
   }
 }

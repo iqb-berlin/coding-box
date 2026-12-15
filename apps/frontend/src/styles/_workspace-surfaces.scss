@@ -8,7 +8,7 @@
 
     .error-message {
       flex-wrap: wrap;
-      gap: 8px;
+      gap: var(--space-sm);
       border-radius: var(--ws-radius);
     }
 
@@ -27,7 +27,7 @@
     color: var(--ws-error);
     border-inline-start: 4px solid var(--ws-error-line);
     padding: var(--ws-inset);
-    border-radius: 8px;
+    border-radius: var(--radius-md);
   }
 
   :is(coding-box-workspaces-selection, coding-box-users-selection, coding-box-ws-users) .search-field {
@@ -43,7 +43,7 @@
   }
 
   mat-tab-group .mat-mdc-tab {
-    padding-inline: clamp(12px, 1.5vw, 22px);
+    padding-inline: clamp(var(--space-compact), 1.5vw, var(--space-roomy));
 
     &[aria-selected='true'] {
       background: var(--ws-tint);
@@ -55,7 +55,7 @@
     height: auto;
     min-height: 40px;
     max-width: 100%;
-    padding-block: 8px;
+    padding-block: var(--space-sm);
     line-height: 1.35;
     white-space: normal;
     overflow-wrap: anywhere;
@@ -88,20 +88,20 @@
   .mat-mdc-card-title,
   :is(h2, h3).section-title {
     color: var(--ws-ink);
-    font-size: 1.125rem;
+    font-size: var(--type-title);
     line-height: 1.4;
     letter-spacing: normal;
     overflow-wrap: anywhere;
   }
 
   .mat-mdc-card-actions {
-    gap: 8px;
+    gap: var(--space-sm);
     flex-wrap: wrap;
   }
 
   .mat-mdc-table .mat-mdc-header-cell {
-    background-color: #edf5f5;
-    color: #234955;
+    background-color: var(--ui-tint);
+    color: var(--ui-ink);
     border-color: var(--ws-line);
     letter-spacing: normal;
     font-weight: 600;
@@ -112,8 +112,9 @@
   }
 
   .mat-mdc-paginator-container {
-    gap: 4px;
-    padding-block: 4px;
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+    padding-block: var(--space-xs);
   }
 
   .mat-mdc-paginator-range-actions {
@@ -128,7 +129,7 @@
   }
 
   :is(.empty-state, .empty-state-container, .no-data-message) > mat-icon {
-    color: #477a82;
+    color: var(--ui-teal);
   }
 
   :is(.error-message, .validation-error, .info-alert, [role='alert']) {
@@ -142,7 +143,7 @@
     }
 
     .mat-mdc-paginator-range-label {
-      margin-inline: 6px;
+      margin-inline: var(--space-xs-plus);
     }
 
     .mat-mdc-paginator-range-actions {
@@ -152,7 +153,7 @@
     .mat-expansion-panel-header {
       min-height: 48px;
       height: auto;
-      padding: 8px 12px;
+      padding: var(--space-sm) var(--space-compact);
       overflow-wrap: anywhere;
     }
   }
@@ -164,14 +165,14 @@
     min-width: 0;
     height: auto;
     min-height: 42px;
-    padding: 8px 14px;
+    padding: var(--space-sm) var(--space-compact-plus);
     line-height: 1.3;
     white-space: normal;
     overflow-wrap: anywhere;
 
     mat-icon {
       flex-shrink: 0;
-      font-size: 20px;
+      font-size: var(--type-heading);
       width: 20px;
       height: 20px;
     }
@@ -220,8 +221,8 @@
     :is(.primary-actions, .tool-group) > button {
       flex: 1 1 0;
       flex-direction: column;
-      gap: 4px;
-      padding: 8px 5px;
+      gap: var(--space-xs);
+      padding: var(--space-sm) var(--space-xs);
 
       mat-icon {
         margin: 0;

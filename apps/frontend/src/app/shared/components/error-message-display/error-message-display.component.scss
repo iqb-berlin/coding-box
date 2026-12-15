@@ -5,7 +5,7 @@
   z-index: 1000;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-compact);
   pointer-events: none;
 
   @media (max-width: 768px) {
@@ -40,47 +40,47 @@
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 16px;
-  border-radius: 4px;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+  padding: var(--space-md);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-shadow) 15%, transparent);
   animation: slideIn 0.3s ease-in-out;
   pointer-events: auto;
 
   &.backend-unavailable {
-    background-color: #fff3cd;
-    border-left: 4px solid #ff9800;
-    color: #856404;
+    background-color: var(--ui-warning-tint);
+    border-left: 4px solid var(--ui-warning-accent);
+    color: var(--ui-warning);
   }
 
   &.re-authentication {
-    background-color: #f8d7da;
-    border-left: 4px solid #dc3545;
-    color: #721c24;
+    background-color: var(--ui-brown-bg);
+    border-left: 4px solid var(--ui-error-accent);
+    color: var(--ui-error);
   }
 
   &.session-expiry-warning {
-    background-color: #fff3cd;
-    border-left: 4px solid #ff9800;
-    color: #856404;
+    background-color: var(--ui-warning-tint);
+    border-left: 4px solid var(--ui-warning-accent);
+    color: var(--ui-warning);
   }
 
   &.other-error {
-    background-color: #f8d7da;
-    border-left: 4px solid #dc3545;
-    color: #721c24;
+    background-color: var(--ui-brown-bg);
+    border-left: 4px solid var(--ui-error-accent);
+    color: var(--ui-error);
   }
 }
 
 .error-content {
   display: flex;
-  gap: 12px;
+  gap: var(--space-compact);
   flex: 1;
 }
 
 .error-icon {
   flex-shrink: 0;
-  margin-top: 2px;
-  font-size: 24px;
+  margin-top: var(--space-2xs);
+  font-size: var(--type-display);
   width: 24px;
   height: 24px;
 }
@@ -89,14 +89,14 @@
   flex: 1;
 
   h3 {
-    margin: 0 0 4px 0;
-    font-size: 14px;
+    margin: 0 0 var(--space-xs) 0;
+    font-size: var(--type-label);
     font-weight: 600;
   }
 
   p {
-    margin: 0 0 4px 0;
-    font-size: 13px;
+    margin: 0 0 var(--space-xs) 0;
+    font-size: var(--type-small);
     line-height: 1.4;
   }
 }
@@ -104,18 +104,18 @@
 .error-details {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  font-size: 11px;
+  gap: var(--space-2xs);
+  font-size: var(--type-caption);
   opacity: 0.7;
-  margin-top: 6px;
+  margin-top: var(--space-xs-plus);
   word-break: break-all;
 }
 
 .error-summary {
   display: block;
-  font-size: 12px;
+  font-size: var(--type-caption);
   opacity: 0.8;
-  margin-top: 4px;
+  margin-top: var(--space-xs);
 }
 
 .details-toggle {
@@ -123,14 +123,14 @@
   padding: 0;
   height: 28px;
   line-height: 28px;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .error-actions {
   display: flex;
-  gap: 8px;
+  gap: var(--space-sm);
   align-items: center;
-  margin-left: 12px;
+  margin-left: var(--space-compact);
 }
 
 .close-button {
@@ -140,7 +140,7 @@
   line-height: 32px;
 
   mat-icon {
-    font-size: 18px;
+    font-size: var(--type-title);
     width: 18px;
     height: 18px;
     line-height: 18px;

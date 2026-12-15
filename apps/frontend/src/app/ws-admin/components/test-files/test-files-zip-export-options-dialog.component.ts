@@ -67,16 +67,16 @@ export type TestFilesZipExportOptionsDialogData = {
         max-height: min(380px, 42dvh);
         overflow-y: auto;
         border: 1px solid var(--ws-line);
-        border-radius: 8px;
-        margin-top: 10px;
+        border-radius: var(--radius-md);
+        margin-top: var(--space-sm-plus);
       }
 
       .selection-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
-        margin-top: 10px;
-        margin-bottom: 5px;
+        gap: var(--space-sm);
+        margin-top: var(--space-sm-plus);
+        margin-bottom: var(--space-xs);
       }
     `
   ]
