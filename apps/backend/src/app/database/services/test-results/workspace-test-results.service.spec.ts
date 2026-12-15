@@ -904,9 +904,8 @@ describe('WorkspaceTestResultsService', () => {
       const booklets = mockQueryBuilder();
       (dataSource.createQueryBuilder as jest.Mock).mockReturnValue(booklets);
       qb.getRawMany.mockResolvedValueOnce([{ id: 5 }]);
-      (dataSource.query as jest.Mock)
-        .mockResolvedValueOnce([{ v: 'Kurz' }, { v: 'Lang' }])
-        .mockResolvedValueOnce([{ v: 'complete' }, { v: 'incomplete' }]);
+      (dataSource.query as jest.Mock).mockResolvedValueOnce([{ v: 'Kurz' }, { v: 'Lang' }]);
+      booklets.getRawMany.mockResolvedValue([{ v: 'complete' }, { v: 'incomplete' }]);
 
       const filterOptions = new TestResultsFilterOptionsService(responseRepository, dataSource, workspaceExclusionService);
       const result = await filterOptions.findFlatResponseFilterOptions(1, {
@@ -942,7 +941,7 @@ describe('WorkspaceTestResultsService', () => {
       expect(filterSql).not.toContain('s.id IN (:...sessionIds)');
 
       expect(booklets.andWhere).toHaveBeenCalledWith('bookletEntity.id = ANY(:bookletIds)', { bookletIds: [5] });
-      expect(dataSource.query).toHaveBeenCalledTimes(2);
+      expect(dataSource.query).toHaveBeenCalledTimes(1);
       expect((dataSource.query as jest.Mock).mock.calls[0][0]).toContain(
         'LEFT JOIN LATERAL'
       );
@@ -953,13 +952,7 @@ describe('WorkspaceTestResultsService', () => {
         [5],
         60000
       ]);
-      expect((dataSource.query as jest.Mock).mock.calls[1][0]).toContain(
-        'CROSS JOIN LATERAL'
-      );
-      expect((dataSource.query as jest.Mock).mock.calls[1][0]).toContain(
-        'COUNT(DISTINCT progress_unit.id)'
-      );
-      expect((dataSource.query as jest.Mock).mock.calls[1][1]).toEqual([[5]]);
+      expect(booklets.select).toHaveBeenCalledWith(expect.stringContaining('CURRENT_UNIT_ID'), 'v');
       expect(result.processingDurations).toEqual(['Kurz', 'Lang']);
       expect(result.unitProgresses).toEqual([
         'Vollständig',

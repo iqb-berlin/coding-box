@@ -595,29 +595,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/test-results/person-persistence.service.ts": {
-      "file": {
-        "max-lines": 1020
-      },
-      "functions": {
-        "class PersonPersistenceService#1/method processBookletWithTransaction#1": {
-          "max-lines-per-function": 106
-        },
-        "class PersonPersistenceService#1/method processPersonBooklets#1": {
-          "complexity": 27,
-          "max-depth": 5,
-          "max-lines-per-function": 114
-        },
-        "class PersonPersistenceService#1/method processPersonLogs#1": {
-          "complexity": 21,
-          "max-depth": 5,
-          "max-lines-per-function": 165
-        },
-        "class PersonPersistenceService#1/method saveSubformResponsesForUnit#1": {
-          "max-depth": 5
-        }
-      }
-    },
     "apps/backend/src/app/database/services/test-results/response-management.service.ts": {
       "file": {},
       "functions": {
@@ -636,26 +613,6 @@
         "class ResponseManagementService#1/method updateResponsesInDatabase#1/anonymous:3c9d860236452a15#1": {
           "complexity": 36,
           "max-lines-per-function": 112
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/test-results/test-results-anomalies.service.ts": {
-      "file": {
-        "max-lines": 1220
-      },
-      "functions": {
-        "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1": {
-          "max-lines-per-function": 425
-        },
-        "class TestResultsAnomaliesService#1/method findLogAnomaliesForBookletBatch#1/anonymous:17c488826f714fe7#1": {
-          "complexity": 41,
-          "max-lines-per-function": 281
-        },
-        "class TestResultsAnomaliesService#1/method getLogAnomalyDetails#1": {
-          "max-lines-per-function": 103
-        },
-        "class TestResultsAnomaliesService#1/method getLogAnomalySql#1": {
-          "max-lines-per-function": 249
         }
       }
     },
@@ -678,14 +635,6 @@
         },
         "class TestResultsExportService#1/method exportTestResultsToStream#1": {
           "max-lines-per-function": 249
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/test-results/test-results-filter-options.service.ts": {
-      "file": {},
-      "functions": {
-        "class TestResultsFilterOptionsService#1/method findFlatResponseFilterOptions#1": {
-          "max-lines-per-function": 132
         }
       }
     },
@@ -764,26 +713,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/validation/workspace-response-validation.service.ts": {
-      "file": {
-        "max-lines": 1185
-      },
-      "functions": {
-        "class WorkspaceResponseValidationService#1/method deleteAllInvalidResponsesUnlocked#1": {
-          "max-depth": 5
-        },
-        "class WorkspaceResponseValidationService#1/method validateVariables#1": {
-          "complexity": 32,
-          "max-depth": 5,
-          "max-lines-per-function": 169
-        },
-        "class WorkspaceResponseValidationService#1/method validateVariableTypes#1": {
-          "complexity": 39,
-          "max-depth": 6,
-          "max-lines-per-function": 180
-        }
-      }
-    },
     "apps/backend/src/app/database/services/validation/workspace-test-files-validation.service.ts": {
       "file": {
         "max-lines": 1536
@@ -830,19 +759,6 @@
         "class AutocoderRunService#1/method run#1": {
           "complexity": 23,
           "max-lines-per-function": 167
-        }
-      }
-    },
-    "apps/backend/src/app/job-queue/processors/variable-analysis.processor.ts": {
-      "file": {
-        "max-lines": 985
-      },
-      "functions": {
-        "class VariableAnalysisProcessor#1/method processWorkspaceJob#1": {
-          "max-lines-per-function": 190
-        },
-        "class VariableAnalysisProcessor#1/method recalculateMultipleVariableFrequencies#1": {
-          "max-lines-per-function": 113
         }
       }
     },
@@ -943,7 +859,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1238
+        "max-lines": 1236
       },
       "functions": {}
     },
@@ -983,7 +899,7 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1116
+        "max-lines": 1082
       },
       "functions": {}
     },

@@ -43,17 +43,7 @@ export class CodingExecutionService {
       );
   }
 
-  getCodingJobStatus(workspace_id: number, jobId: string): Observable<{
-    status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused';
-    progress: number;
-    result?: {
-      totalResponses: number;
-      statusCounts: {
-        [key: string]: number;
-      };
-    };
-    error?: string;
-  }> {
+  getCodingJobStatus(workspace_id: number, jobId: string): Observable<CodingJobStatus> {
     if (!jobId?.trim()) {
       return of({
         status: 'failed' as const,
@@ -63,17 +53,7 @@ export class CodingExecutionService {
     }
 
     return this.http
-      .get<{
-      status: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused';
-      progress: number;
-      result?: {
-        totalResponses: number;
-        statusCounts: {
-          [key: string]: number;
-        };
-      };
-      error?: string;
-    }>(
+      .get<CodingJobStatus>(
         `${this.serverUrl}admin/workspace/${workspace_id}/coding/job/${jobId}`
       );
   }

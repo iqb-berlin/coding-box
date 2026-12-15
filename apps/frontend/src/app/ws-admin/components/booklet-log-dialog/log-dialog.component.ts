@@ -11,6 +11,7 @@ import {
 } from '@angular/material/dialog';
 import { MatList, MatListItem } from '@angular/material/list';
 import { MatButton } from '@angular/material/button';
+import { hasCompleteUnitProgress } from '../test-results/booklet-result-status';
 import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../utils/log-display';
 
 @Component({
@@ -434,33 +435,7 @@ export class LogDialogComponent implements OnInit {
   ngOnInit(): void {
     this.filteredLogs = filterAndSortLogs(this.data.logs);
     this.calculateProcessingDuration();
-    this.checkUnitProgress();
-  }
-
-  /**
-   * Checks if all units in the booklet have corresponding log entries with log-key CURRENT_UNIT_ID
-   */
-  private checkUnitProgress(): void {
-    // If no units data is provided, we can't check unit progress
-    if (!this.data.units || this.data.units.length === 0) {
-      return;
-    }
-
-    // Get all log entries with key CURRENT_UNIT_ID
-    const unitIdLogs = this.data.logs.filter(
-      log => log.key === 'CURRENT_UNIT_ID'
-    );
-
-    // Get all unit aliases
-    const unitAliases = this.data.units
-      .map(unit => unit.alias)
-      .filter(alias => alias !== null) as string[];
-
-    // Check if each unit alias has a corresponding log entry
-    const allUnitsVisited = unitAliases.every(alias => unitIdLogs.some(log => log.parameter === alias)
-    );
-
-    this.unitProgressComplete = allUnitsVisited && unitAliases.length > 0;
+    this.unitProgressComplete = hasCompleteUnitProgress(this.data.units, this.data.logs);
   }
 
   /**

@@ -2020,6 +2020,43 @@ describe('TestPersonCodingService', () => {
       }
     });
 
+    it.each(['completed', 'paused', 'failed', 'cancelled'])('polls once through a slow %s response', status => {
+      jest.useFakeTimers();
+      try {
+        const jobId = 'slow';
+        const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/${jobId}`;
+        const invalidate = jest.spyOn(service, 'invalidateCodingStatusCache');
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, jobId);
+        jest.advanceTimersByTime(5000);
+        const first = httpMock.expectOne(url);
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, jobId);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
+        first.flush({ status, progress: 50 });
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('cancels the outstanding guard request on explicit release and never restarts it', () => {
+      jest.useFakeTimers();
+      try {
+        const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/outstanding`;
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, 'outstanding');
+        jest.advanceTimersByTime(5000);
+        const request = httpMock.expectOne(url);
+        service.setFreshnessCodingGuardRunning(mockWorkspaceId, 'outstanding', false);
+        expect(request.cancelled).toBe(true);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('releases the guard and stops polling when the tracked job is gone', () => {
       jest.useFakeTimers();
       try {

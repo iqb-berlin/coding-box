@@ -8,10 +8,15 @@ import {
   EMPTY,
   Observable,
   Subject,
+  Subscription,
   catchError,
   of,
   throwError
 } from 'rxjs';
+import {
+  isTerminalJobStatus, JobStatusError, observedJobStatus, pollCodingJob
+} from './coding-job-state';
+import type { CodingJobStatus } from '../../models/coding-interfaces';
 import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../api-dto/coding/coding-coverage.dto';
 import { readCodingPreview } from './coding-import-stream';
 import type { AutocodingSelection } from '../../../../../../api-dto/request-contracts';
@@ -102,8 +107,7 @@ export interface PaginatedCodingList {
 }
 
 export interface JobStatus {
-  status:
-  'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused';
+  status: CodingJobStatus['status'];
   progress: number;
   result?: CodingStatistics;
   error?: string;
@@ -189,10 +193,7 @@ export class TestPersonCodingService {
   number | undefined
   >();
 
-  private freshnessCodingGuardPollTimers = new Map<
-    string,
-    ReturnType<typeof setTimeout>
-  >();
+  private readonly freshnessPolls = new Map<string, Subscription>();
 
   private readonly responseAnalysisGuardPollIntervalMs = 5000;
   private readonly freshnessCodingGuardPollIntervalMs = 5000;
@@ -434,7 +435,7 @@ export class TestPersonCodingService {
   getJobStatus(
     workspaceId: number,
     jobId: string
-  ): Observable<JobStatus | { error: string; notFound?: boolean }> {
+  ): Observable<JobStatus | JobStatusError> {
     if (!this.hasJobId(jobId)) {
       return of({ error: this.uiTranslate('ui-text.coding-execution.status-job-id-missing') });
     }
@@ -991,7 +992,9 @@ export class TestPersonCodingService {
     }
 
     if (!isRunning) {
-      this.clearFreshnessCodingGuardPolling(workspaceId, jobId);
+      const key = `${workspaceId}:${jobId}`;
+      this.freshnessPolls.get(key)?.unsubscribe();
+      this.freshnessPolls.delete(key);
     }
 
     this.codingBackgroundJobsService.setJobRunning(
@@ -1010,61 +1013,17 @@ export class TestPersonCodingService {
       return;
     }
 
+    const key = `${workspaceId}:${jobId}`;
+    if (this.freshnessPolls.has(key)) return;
     this.setFreshnessCodingGuardRunning(workspaceId, jobId, true);
-    this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
-  }
-
-  private scheduleFreshnessCodingGuardPoll(
-    workspaceId: number,
-    jobId: string
-  ): void {
-    const pollKey = this.createFreshnessCodingGuardPollKey(workspaceId, jobId);
-    if (this.freshnessCodingGuardPollTimers.has(pollKey)) {
-      return;
-    }
-
-    const timeoutId = setTimeout(() => {
-      this.freshnessCodingGuardPollTimers.delete(pollKey);
-      this.pollFreshnessCodingGuard(workspaceId, jobId);
-    }, this.freshnessCodingGuardPollIntervalMs);
-    this.freshnessCodingGuardPollTimers.set(pollKey, timeoutId);
-  }
-
-  private pollFreshnessCodingGuard(workspaceId: number, jobId: string): void {
-    this.getJobStatus(workspaceId, jobId)
-      .subscribe(status => {
-        const finished = 'status' in status ? this.isTerminalCodingJobStatus(status.status) : status.notFound;
-        if (!finished) {
-          this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
-          return;
-        }
-
-        this.invalidateCodingStatusCache(workspaceId);
-        this.setFreshnessCodingGuardRunning(workspaceId, jobId, false);
-      });
-  }
-
-  private clearFreshnessCodingGuardPolling(
-    workspaceId: number,
-    jobId: string
-  ): void {
-    const pollKey = this.createFreshnessCodingGuardPollKey(workspaceId, jobId);
-    const timeoutId = this.freshnessCodingGuardPollTimers.get(pollKey);
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-      this.freshnessCodingGuardPollTimers.delete(pollKey);
-    }
-  }
-
-  private createFreshnessCodingGuardPollKey(
-    workspaceId: number,
-    jobId: string
-  ): string {
-    return `${workspaceId}:${jobId}`;
-  }
-
-  private isTerminalCodingJobStatus(status: JobStatus['status']): boolean {
-    return ['completed', 'failed', 'cancelled', 'paused'].includes(status);
+    const polling = pollCodingJob<JobStatus>(
+      () => this.getJobStatus(workspaceId, jobId), this.freshnessCodingGuardPollIntervalMs
+    ).subscribe(reply => {
+      if (!isTerminalJobStatus(observedJobStatus(reply))) return;
+      this.invalidateCodingStatusCache(workspaceId);
+      this.setFreshnessCodingGuardRunning(workspaceId, jobId, false);
+    });
+    this.freshnessPolls.set(key, polling);
   }
 
   getResponseAnalysis(

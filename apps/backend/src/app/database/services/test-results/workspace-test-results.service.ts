@@ -26,7 +26,7 @@ import { TestResultsFilterOptionsService } from './test-results-filter-options.s
 import { TestResultsResponsesService } from './test-results-responses.service';
 import { TestResultsSearchService } from './test-results-search.service';
 import {
-  FlatResponseOptions, FlatResponseResult, LogAnomalyDashboardSummary, LogAnomalyDetailsResponse, QuickSearchResult, QuickSearchResultKind, ResponseSearchSortBy, ResponseSearchSortDirection, TestResultsExportFilters, WorkspaceOverviewStats
+  FlatResponseFilterCriteria, FlatResponseFilterOptions, FlatResponseOptions, FlatResponseResult, LogAnomalyDashboardSummary, LogAnomalyDetailsResponse, QuickSearchResult, QuickSearchResultKind, ResponseSearchSortBy, ResponseSearchSortDirection, TestResultsExportFilters, WorkspaceOverviewStats
 } from './workspace-test-results.types';
 
 export type {
@@ -153,48 +153,8 @@ export class WorkspaceTestResultsService {
   }
 
   async findFlatResponseFilterOptions(
-    workspaceId: number,
-    options: {
-      code?: string;
-      group?: string;
-      login?: string;
-      booklet?: string;
-      unit?: string;
-      response?: string;
-      responseStatus?: string;
-      responseValue?: string;
-      tags?: string;
-      geogebra?: string;
-      audioLow?: string;
-      audioLowThreshold?: number | string;
-      shortProcessing?: string;
-      shortProcessingThresholdMs?: number | string;
-      longLoading?: string;
-      longLoadingThresholdMs?: number | string;
-      processingDurations?: string;
-      processingDurationThresholdMs?: number | string;
-      unitProgress?: string;
-      sessionBrowsers?: string;
-      sessionOs?: string;
-      sessionScreens?: string;
-      sessionIds?: string;
-    }
-  ): Promise<{
-    codes: string[];
-    groups: string[];
-    logins: string[];
-    booklets: string[];
-    units: string[];
-    responses: string[];
-    responseStatuses: string[];
-    tags: string[];
-    processingDurations: string[];
-    unitProgresses: string[];
-    sessionBrowsers: string[];
-    sessionOs: string[];
-    sessionScreens: string[];
-    sessionIds: string[];
-  }> {
+    workspaceId: number, options: FlatResponseFilterCriteria
+  ): Promise<FlatResponseFilterOptions> {
     return this.filterOptions.findFlatResponseFilterOptions(workspaceId, options);
   }
 

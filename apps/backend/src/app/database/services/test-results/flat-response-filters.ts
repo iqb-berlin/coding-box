@@ -1,4 +1,6 @@
 import { DataSource, QueryRunner, SelectQueryBuilder } from 'typeorm';
+import type { ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
+import { unitProgressSql } from './unit-progress-sql';
 import { ResponseEntity } from '../../entities/response.entity';
 import { FlatResponseOptions } from './workspace-test-results.types';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -76,7 +78,9 @@ export type FlatResponseFilters = ReturnType<typeof normalizeFlatResponseFilters
 type ResponseQuery = SelectQueryBuilder<ResponseEntity>;
 type QueryPurpose = 'responses' | 'options';
 
-export function applyFlatResponseFilters(qb: ResponseQuery, filters: FlatResponseFilters, purpose: QueryPurpose = 'responses'): void {
+export function applyFlatResponseFilters(
+  qb: ResponseQuery, filters: FlatResponseFilters, exclusions: ResolvedWorkspaceExclusions, purpose: QueryPurpose = 'responses'
+): void {
   if (purpose === 'options') {
     applyFilterOptionText(qb, filters);
   } else {
@@ -84,7 +88,10 @@ export function applyFlatResponseFilters(qb: ResponseQuery, filters: FlatRespons
   }
   applyResponseFilters(qb, filters, purpose);
   applyProcessingFilters(qb, filters);
-  applyUnitProgressFilter(qb, filters);
+  if (filters.unitProgress.length) {
+    const progress = unitProgressSql(exclusions);
+    qb.andWhere(`(${progress.sql}) IN (:...unitProgress)`, { ...progress.params, unitProgress: filters.unitProgress });
+  }
   applySessionFilters(qb, filters, purpose);
 }
 
@@ -210,37 +217,6 @@ function applyProcessingFilters(qb: ResponseQuery, filters: FlatResponseFilters)
         processingDurationMinMs: minMs,
         processingDurationMaxMs: maxMs
       }
-    );
-  }
-}
-
-function applyUnitProgressFilter(qb: ResponseQuery, filters: FlatResponseFilters): void {
-  const { unitProgress } = filters;
-  if (unitProgress.length > 0) {
-    qb.andWhere(
-      `(
-        CASE
-          WHEN EXISTS (
-            SELECT 1 FROM unit u2
-            WHERE u2.bookletid = "bookletEntity"."id"
-              AND u2.alias IS NOT NULL
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM unit u3
-            WHERE u3.bookletid = "bookletEntity"."id"
-              AND u3.alias IS NOT NULL
-              AND NOT EXISTS (
-                SELECT 1 FROM bookletlog bl
-                WHERE bl.bookletid = "bookletEntity"."id"
-                  AND bl.key = 'CURRENT_UNIT_ID'
-                  AND bl.parameter = u3.alias
-              )
-          )
-          THEN 'complete'
-          ELSE 'incomplete'
-        END
-      ) IN (:...unitProgress)`,
-      { unitProgress }
     );
   }
 }

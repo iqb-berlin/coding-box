@@ -52,6 +52,44 @@ describe('WorkspaceResponseValidationService.validateVariables', () => {
     getRawMany: jest.fn().mockResolvedValue(units.map(u => ({ unit_id: u.id })))
   });
 
+  it.each([
+    {
+      key: 'A1', value: 'abc', undefinedCount: 0, invalid: 1
+    },
+    {
+      key: 'V1', value: 'abc', undefinedCount: 0, invalid: 1
+    },
+    {
+      key: 'A1', value: '17', undefinedCount: 0, invalid: 0
+    },
+    {
+      key: 'V1', value: '17', undefinedCount: 0, invalid: 0
+    },
+    {
+      key: 'X1', value: 'abc', undefinedCount: 1, invalid: 0
+    }
+  ])('compares definition and type checks for $key and $value', async ({
+    key, value, undefinedCount, invalid
+  }) => {
+    const data = makeUnitXml('UNIT1', [{ id: 'V1', alias: 'A1', type: 'integer' }]);
+    const service = new WorkspaceResponseValidationService(
+      {
+        find: jest.fn().mockResolvedValue([{
+          id: 100, unitid: 10, variableid: key, value, status: 3
+        }])
+      } as unknown as Repository<ResponseEntity>,
+      { createQueryBuilder: jest.fn().mockReturnValue(makeQueryBuilder([{ id: 10, name: 'UNIT1' } as Unit])) } as unknown as Repository<Unit>,
+      { find: jest.fn().mockResolvedValue([{ id: 1, workspace_id: 1, consider: true }]) } as unknown as Repository<Persons>,
+      {} as Repository<Booklet>,
+      { find: jest.fn().mockResolvedValue([{ data }]) } as unknown as Repository<FileUpload>
+    );
+    const defs = await service.validateVariables(1, 1, 10);
+    const types = await service.validateVariableTypes(1, 1, 10);
+    expect(defs.total).toBe(undefinedCount);
+    expect(types.total).toBe(invalid);
+    if (invalid) expect(types.data[0].errorReason).toContain('integer');
+  });
+
   it('scans bounded response pages while counting findings beyond the requested page', async () => {
     const persons = { find: jest.fn().mockResolvedValue([{ id: 1 }]) };
     const units = makeQueryBuilder([{ id: 10, name: 'UNIT1' } as Unit]);
@@ -714,6 +752,11 @@ describe('WorkspaceResponseValidationService.validateVariableTypes', () => {
 
     return service.validateVariableTypes(1, 1, 10);
   };
+
+  it('reports an invalid array element without aborting validation when it cannot be converted to a string', async () => {
+    const result = await validateSingleVariableTypeResponse('[{"toString":"label"}]', valueChangedStatus, { multiple: true });
+    expect(result.data).toMatchObject([{ responseId: 100, expectedType: 'integer (array)' }]);
+  });
 
   it('accepts valid string value', async () => {
     const makeUnitXml = (
@@ -1612,6 +1655,53 @@ describe('WorkspaceResponseValidationService.deleteAllInvalidResponses', () => {
     orderBy: jest.fn().mockReturnThis(),
     getMany: jest.fn().mockResolvedValue(units),
     getRawMany: jest.fn().mockResolvedValue(units.map(u => ({ unit_id: u.id })))
+  });
+
+  it.each(['variables', 'variableTypes'] as const)('leaves conflicting definitions untouched when deleting %s', async check => {
+    const responses = {
+      find: jest.fn().mockResolvedValue([{
+        id: 100, unitid: 10, variableid: 'A1', value: 'abc', status: 3
+      }]),
+      delete: jest.fn(),
+      manager: createMutationLockMock().manager
+    };
+    const files = ['string', 'integer'].map(type => ({ data: makeUnitXml('U1', [{ alias: 'A1', type }]) }));
+    const service = new WorkspaceResponseValidationService(
+      responses as unknown as Repository<ResponseEntity>,
+      { createQueryBuilder: jest.fn().mockReturnValue(makeQueryBuilder([{ id: 10, name: 'U1' } as Unit])) } as unknown as Repository<Unit>,
+      { find: jest.fn().mockResolvedValue([{ id: 1 }]) } as unknown as Repository<Persons>,
+      {} as Repository<Booklet>,
+      { find: jest.fn().mockResolvedValue(files) } as unknown as Repository<FileUpload>
+    );
+    expect(await service.deleteAllInvalidResponses(1, check)).toBe(0);
+    expect(responses.find).toHaveBeenCalled();
+    expect(responses.delete).not.toHaveBeenCalled();
+  });
+
+  it('limits bulk type deletion to invalid responses matched by ID or alias', async () => {
+    const data = Buffer.from(
+      '<Unit><Metadata><Id>U1</Id></Metadata><BaseVariables><Variable id="V1" alias="A1" type="integer"/>' +
+      '<Variable id="V2" type="no-value"/></BaseVariables><DerivedVariables><Variable id="D1" type="integer"/></DerivedVariables></Unit>'
+    );
+    const rows = ['V1', 'A1', 'V1', 'A1', 'X1', 'V2', 'D1'].map((variableid, index) => ({
+      id: index + 1, unitid: 10, variableid, value: index === 2 || index === 3 ? '17' : 'abc', status: 3
+    }));
+    const responses = {
+      find: jest.fn().mockResolvedValueOnce(rows).mockResolvedValueOnce(rows.slice(0, 2)),
+      delete: jest.fn().mockResolvedValue({ affected: 2 }),
+      manager: createMutationLockMock().manager
+    } as unknown as Repository<ResponseEntity>;
+    enableDeletionTransactions(responses);
+    const service = new WorkspaceResponseValidationService(
+      responses,
+      { createQueryBuilder: jest.fn().mockReturnValue(makeQueryBuilder([{ id: 10, name: 'U1' } as Unit])) } as unknown as Repository<Unit>,
+      { find: jest.fn().mockResolvedValue([{ id: 1 }]) } as unknown as Repository<Persons>,
+      {} as Repository<Booklet>,
+      { find: jest.fn().mockResolvedValue([{ data }]) } as unknown as Repository<FileUpload>
+    );
+    expect(await service.deleteAllInvalidResponses(1, 'variableTypes')).toBe(2);
+    expect(responses.find).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: In([1, 2]) } }));
+    expect(responses.delete).toHaveBeenCalledWith({ id: In([1, 2]), unitid: In([10]) });
   });
 
   it('deletes invalid variable responses', async () => {

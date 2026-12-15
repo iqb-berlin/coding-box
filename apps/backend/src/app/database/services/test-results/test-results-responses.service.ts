@@ -144,7 +144,8 @@ export class TestResultsResponsesService {
 
     const loadingFilter = await buildLongLoadingFilter(queryRunner || this.connection, workspaceId, filters, 'responses');
     const createQuery = (runner = queryRunner) => {
-      const query = this.createFlatResponseQuery(workspaceId, filters, runner);
+      const query = this.createFlatResponseQuery(workspaceId, runner);
+      applyFlatResponseFilters(query, filters, exclusions);
       applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
       if (matchingBooklets) {
         // A semi-join lets PostgreSQL hash the matching IDs once for broad log filters.
@@ -296,7 +297,6 @@ export class TestResultsResponsesService {
 
   private createFlatResponseQuery(
     workspaceId: number,
-    filters?: FlatResponseFilters,
     queryRunner?: QueryRunner
   ): SelectQueryBuilder<ResponseEntity> {
     const query = this.responseRepository.createQueryBuilder('response', queryRunner)
@@ -307,7 +307,6 @@ export class TestResultsResponsesService {
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true });
     excludeAutocoderGeneratedResponses(query);
-    if (filters) applyFlatResponseFilters(query, filters);
     return query;
   }
 

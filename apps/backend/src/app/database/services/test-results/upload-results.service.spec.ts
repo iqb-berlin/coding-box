@@ -1118,10 +1118,6 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
       jest.spyOn(unitRepository.manager, 'transaction').mockImplementation((async callback => callback({
         query: jest.fn().mockResolvedValue([]), getRepository: entity => transactionRepositories.get(entity)
       })) as never);
-      jest.spyOn(personsRepository.manager, 'transaction').mockImplementation((async callback => callback({
-        query: jest.fn().mockResolvedValue([]), getRepository: entity => transactionRepositories.get(entity)
-      })) as never);
-
       const realPersonService = new PersonService(
         createMock<PersonQueryService>({
           getWorkspaceUploadStats: jest.fn()
@@ -1140,18 +1136,7 @@ existing-group;existing-login;existing-code;booklet1;unit2;"[{""subForm"":"""","
               uniqueResponses: 2
             })
         }),
-        new PersonPersistenceService(
-          personsRepository,
-          bookletRepository,
-          unitRepository,
-          unitLastStateRepository,
-          bookletInfoRepository,
-          responseRepository,
-          chunkRepository,
-          bookletLogRepository,
-          sessionRepository,
-          unitLogRepository
-        )
+        new PersonPersistenceService(unitRepository.manager)
       );
       const realUploadService = new UploadResultsService(
         realPersonService,

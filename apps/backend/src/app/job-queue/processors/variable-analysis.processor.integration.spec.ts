@@ -6,6 +6,7 @@ import { CodingFactory } from '@iqb/responses';
 import ExcelJS from 'exceljs';
 import { ResponseEntity } from '../../database/entities/response.entity';
 import { VariableAnalysisOptions } from '../../../../../../api-dto/coding/variable-analysis-options';
+import { getDedupedAnalysisSql } from './variable-analysis-queries';
 import { VariableAnalysisProcessor } from './variable-analysis.processor';
 import { getEmptyVariableAnalysisValueSql, getVariableAnalysisColumns } from './variable-analysis-query.util';
 import { isEmptyVariableAnalysisValue, isValidVariableAnalysisRawValue } from '../../../../../../api-dto/coding/variable-analysis-rules';
@@ -130,10 +131,7 @@ describeWithDatabase('Variable analysis SQL with PostgreSQL', () => {
 
   const analyze = async (options: VariableAnalysisOptions, variableId = 'VAR') => {
     const query = createQuery();
-    const internals = processor as unknown as {
-      getDedupedAnalysisSql: (query: unknown, keys: string[], options: VariableAnalysisOptions) => { sql: string; parameters: unknown[] };
-    };
-    const source = internals.getDedupedAnalysisSql(query, [`UNIT\u001F${variableId}`], options);
+    const source = getDedupedAnalysisSql(query, [`UNIT\u001F${variableId}`], options);
     const summary = await client.query(`
       SELECT COUNT(*)::int AS total,
         COUNT(*) FILTER (WHERE "analysisValid")::int AS valid,
