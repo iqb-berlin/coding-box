@@ -430,7 +430,7 @@ export class ProcessOverviewComponent implements OnInit {
 
   loadProcesses(scope: RefreshScope = 'all'): void {
     if (!this.workspaceId || (scope === 'upload' && this.loadRequest && !this.loadRequest.closed)) return;
-    if (scope === 'upload' && !this.filtering && this.pageIndex() > 0) return;
+    if (scope === 'upload' && (this.loadFailed() || (!this.filtering && this.pageIndex() > 0))) return;
     this.loadRequest?.unsubscribe();
     if (scope !== 'upload') {
       this.isLoading.set(true);
@@ -455,7 +455,12 @@ export class ProcessOverviewComponent implements OnInit {
         this.isLoading.set(false);
       },
       error: () => {
-        if (scope !== 'upload') this.loadFailed.set(true);
+        if (scope !== 'upload') {
+          // Keep the requested page for retry without offering actions on the previous page.
+          this.rows = [];
+          this.processes.data = this.rows;
+          this.loadFailed.set(true);
+        }
         this.isLoading.set(false);
       }
     });

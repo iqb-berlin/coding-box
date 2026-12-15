@@ -174,7 +174,7 @@ describe('zoneless Testcenter import with delayed responses', () => {
     cy.get('coding-box-process-overview-dialog').closest('mat-dialog-container').screenshot('content-pool-process-overview');
   });
 
-  it('requests the next process page and searches earlier pages by package name', () => {
+  it('retries a failed process page and searches earlier pages by package name', () => {
     cy.viewport(1440, 1000);
     cy.mockKeycloakAuthentication();
     cy.stubWorkspace({ workspaceId: 5 });
@@ -198,8 +198,16 @@ describe('zoneless Testcenter import with delayed responses', () => {
     cy.wait('@processPage').its('request.url').should('include', 'offset=0&limit=10');
     const dialog = 'coding-box-process-overview-dialog';
     cy.get(dialog).should('contain.text', 'package-0').and('not.contain.text', 'package-10');
+    cy.intercept({
+      method: 'GET', pathname: '/api/admin/workspace/5/processes', query: { offset: '10' }, times: 1
+    }, { statusCode: 503 }).as('failedPage');
     cy.get(`${dialog} .mat-mdc-paginator-navigation-next`).scrollIntoView().click();
+    cy.wait('@failedPage');
+    cy.get(`${dialog} [role="alert"]`).should('be.visible');
+    cy.get(`${dialog} tr[mat-row]`).should('not.exist');
+    cy.get(`${dialog} [role="alert"] button`).click();
     cy.wait('@processPage').its('request.url').should('include', 'offset=10&limit=10');
+    cy.get(`${dialog} [role="alert"]`).should('not.exist');
     cy.get(dialog).should('contain.text', 'package-10').and('not.contain.text', 'package-0');
     cy.get(`${dialog} .search-field input`).focus().trigger('keyup', { key: 'Tab' });
     cy.get(`${dialog} .mat-mdc-paginator-navigation-previous`).should('be.enabled');

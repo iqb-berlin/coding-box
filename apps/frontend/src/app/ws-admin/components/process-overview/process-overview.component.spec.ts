@@ -244,6 +244,52 @@ describe('ProcessOverviewComponent', () => {
     );
   });
 
+  it('removes stale jobs after a page error and retries the requested page', () => {
+    const firstPage: ProcessDto[] = Array.from({ length: 10 }, (_, index) => ({
+      id: String(index + 1), timestamp: 100 - index, queueName: 'data-export', status: 'waiting', progress: 0
+    }));
+    const lastJob = { ...firstPage[0], id: '11' };
+    const failedPage = new Subject<never>();
+    processesService.getProcessPage
+      .mockReturnValueOnce(of({ items: firstPage, total: 11, types: ['data-export'] }))
+      .mockReturnValueOnce(failedPage)
+      .mockReturnValueOnce(of({ items: [lastJob], total: 11, types: ['data-export'] }));
+    component.loadProcesses();
+    expect(component.processes.data).toEqual(firstPage);
+    component.changePage({ pageIndex: 1, pageSize: 10, length: 11 });
+    failedPage.error(new Error('Page unavailable'));
+    fixture.detectChanges();
+    expect(component.pageIndex()).toBe(1);
+    expect(component.processes.data).toEqual([]);
+    expect(fixture.nativeElement.querySelector('tr[mat-row]')).toBeNull();
+
+    fixture.nativeElement.querySelector('[role="alert"] button').click();
+    fixture.detectChanges();
+    expect(processesService.getProcessPage).toHaveBeenLastCalledWith(7, 10, 10);
+    expect(component.processes.data).toEqual([lastJob]);
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('does not rebuild a failed first page from the previous page during upload polling', () => {
+    const upload: ProcessDto = {
+      id: 'upload', timestamp: 2, queueName: 'test-files-upload', status: 'active', progress: 10
+    };
+    const job = {
+      ...upload, id: '11', queueName: 'data-export', timestamp: 1
+    };
+    const failedPage = new Subject<never>();
+    processesService.getProcessPage
+      .mockReturnValueOnce(of({ items: [job], total: 11, types: ['test-files-upload', 'data-export'] }))
+      .mockReturnValueOnce(failedPage);
+    processesService.getFileUpload.mockReturnValue(of(upload));
+    component.changePage({ pageIndex: 1, pageSize: 10, length: 11 });
+    component.changePage({ pageIndex: 0, pageSize: 10, length: 11 });
+    failedPage.error(new Error('Page unavailable'));
+    component.loadProcesses('upload');
+    expect(processesService.getFileUpload).not.toHaveBeenCalled();
+    expect(component.processes.data).toEqual([]);
+  });
+
   it('loads individual pages, then matches translated details across the workspace', () => {
     const row: ProcessDto = {
       id: 'later', timestamp: 2, queueName: 'data-export', status: 'active', progress: 5
