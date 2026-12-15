@@ -1,4 +1,9 @@
-<div class="app" [class.app--home]="homeLayout()" [style.background]="appBackground()">
+<div class="app"
+     [class.app--home]="homeLayout()"
+     [class.app--welcome]="homeLayout() && !isLoggedIn()"
+     [class.app--standard-logo]="homeLayout() && isStandardLogo()"
+     [style.--home-logo-background]="homeLayout() && !isStandardLogo() ? appBackground() : null"
+     [style.background]="appBackground()">
   @if (appService.dataLoading) {
     <div class="spinner-container fx-column-start-center">
       <mat-spinner class="fx-flex-fix-100"></mat-spinner>

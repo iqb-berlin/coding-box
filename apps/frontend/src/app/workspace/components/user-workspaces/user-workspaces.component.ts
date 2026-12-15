@@ -1,11 +1,13 @@
 import {
-  afterRenderEffect, ChangeDetectionStrategy, Component, computed, DestroyRef, ElementRef, inject, input, signal, viewChild
+  Component, DestroyRef, inject, signal, input, computed, linkedSignal, ChangeDetectionStrategy
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateModule } from '@ngx-translate/core';
 import { RouterLink } from '@angular/router';
-import { MatButton } from '@angular/material/button';
-import { MatFormField, MatLabel, MatPrefix } from '@angular/material/form-field';
+import { MatButton, MatIconButton } from '@angular/material/button';
+import {
+  MatFormField, MatLabel, MatPrefix, MatSuffix
+} from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
@@ -17,10 +19,12 @@ import { AppService, AuthBootstrapStatus } from '../../../core/services/app.serv
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-user-workspaces',
+  host: { '[style.--workspace-count]': 'workspaces().length' },
   templateUrl: './user-workspaces.component.html',
   styleUrls: ['./user-workspaces.component.scss'],
   imports: [
-    RouterLink, TranslateModule, MatButton, MatFormField, MatLabel, MatPrefix, MatInput, MatIcon, MatProgressSpinner
+    RouterLink, TranslateModule, MatButton, MatIconButton, MatFormField, MatLabel, MatPrefix, MatSuffix,
+    MatInput, MatIcon, MatProgressSpinner
   ]
 })
 
@@ -38,11 +42,11 @@ export class UserWorkspacesComponent {
     return workspace.name || this.uiTranslate('ui-text.user-workspaces.unnamed', { id: workspace.id });
   }
 
-  protected readonly searchQuery = signal('');
-  protected readonly needsSearch = signal(false);
-  private readonly results = viewChild<ElementRef<HTMLElement>>('results');
-  private readonly list = viewChild<ElementRef<HTMLElement>>('list');
-  private readonly searchSlot = viewChild<ElementRef<HTMLElement>>('searchSlot');
+  protected readonly showWorkspaceSearch = computed(() => this.workspaces().length >= 6);
+  protected readonly searchQuery = linkedSignal({
+    source: this.showWorkspaceSearch,
+    computation: () => ''
+  });
 
   protected readonly filteredWorkspaces = computed(() => {
     const workspaces = this.workspaces();
@@ -51,47 +55,6 @@ export class UserWorkspacesComponent {
       workspaces.filter(workspace => this.workspaceLabel(workspace).toLowerCase().includes(query)) :
       workspaces;
   });
-
-  constructor() {
-    afterRenderEffect({
-      read: onCleanup => {
-        const results = this.results()?.nativeElement;
-        const list = this.list()?.nativeElement;
-        const slot = this.searchSlot()?.nativeElement;
-        const viewport = results?.closest<HTMLElement>('.app-main');
-        if (!results || !list || !slot || !viewport || this.searchQuery()) return;
-
-        const visualViewport = viewport.ownerDocument.defaultView?.visualViewport;
-        const measure = () => {
-          const bounds = viewport.getBoundingClientRect();
-          const visibleHeight = visualViewport ?
-            Math.min(bounds.bottom, visualViewport.offsetTop + visualViewport.height) - Math.max(bounds.top, visualViewport.offsetTop) :
-            bounds.height;
-          const box = results.getBoundingClientRect();
-          const top = box.top - bounds.top + viewport.scrollTop;
-          // In very short windows the search field can push the footer down once the list
-          // reaches its minimum height. Only count space the list would actually regain.
-          const searchHeight = slot.getBoundingClientRect().height;
-          const pageOverflow = viewport.scrollHeight - viewport.clientHeight;
-          const listSpace = box.height + Math.max(0, searchHeight - pageOverflow);
-          const available = Math.min(listSpace, visibleHeight - top + searchHeight) - results.clientTop;
-          this.needsSearch.set(list.getBoundingClientRect().height > available + 0.5);
-        };
-        measure();
-        const observer = new ResizeObserver(measure);
-        observer.observe(viewport);
-        observer.observe(results);
-        observer.observe(list);
-        visualViewport?.addEventListener('resize', measure);
-        visualViewport?.addEventListener('scroll', measure);
-        onCleanup(() => {
-          observer.disconnect();
-          visualViewport?.removeEventListener('resize', measure);
-          visualViewport?.removeEventListener('scroll', measure);
-        });
-      }
-    });
-  }
 
   protected get authDataErrorMessage(): string {
     if (this.appService.authDataFailureCode === 'configuration-error') return 'error.auth_configuration_error_message';

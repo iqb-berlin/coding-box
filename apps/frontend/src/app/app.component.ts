@@ -54,6 +54,7 @@ export class AppComponent implements OnInit, OnDestroy {
 
   protected appService = inject(AppService);
   protected authService = inject(AuthService);
+  protected readonly isStandardLogo = computed(() => this.appService.appLogo.data === standardLogo.data);
   protected readonly logoAltText = computed(() => (this.appService.appLogo === standardLogo ?
     this.uiTranslate('home.home-page') : this.appService.appLogo.alt));
 

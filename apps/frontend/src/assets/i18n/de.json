@@ -4346,7 +4346,8 @@
     "user-workspaces": {
       "choose": "Arbeitsbereich auswählen",
       "empty-title": "Keine Arbeitsbereiche verfügbar",
-      "purpose": "Mit der IQB-Kodierbox kodieren Sie Antworten aus Testungen.",
+      "welcome": "Willkommen in der IQB-Kodierbox",
+      "purpose": "Hier können Sie Antworten aus Testungen kodieren, Kodieraufträge verwalten und Ergebnisse auswerten.",
       "login-required": "Bitte melden Sie sich an, um auf Ihre Arbeitsbereiche zuzugreifen.",
       "sign-in-again": "Erneut anmelden",
       "session-ended": "Ihre Sitzung ist abgelaufen. Offene Eingaben lassen sich erst nach der Anmeldung speichern.",

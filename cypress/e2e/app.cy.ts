@@ -33,7 +33,9 @@ describe('Kodierbox App E2E', () => {
 
   it('should display login button when not authenticated', () => {
     cy.get('.login-button').should('exist').and('be.visible');
-    cy.contains('Mit der IQB-Kodierbox kodieren Sie').should('be.visible');
+    cy.contains('h2', 'Willkommen in der IQB-Kodierbox').should('be.visible');
+    cy.contains('.login-description', 'Kodieraufträge verwalten und Ergebnisse auswerten').should('be.visible');
+    cy.get('.app-header img').should('have.css', 'filter', 'brightness(0) invert(1)');
     cy.get('.reauthentication-hint').should('not.exist');
   });
 
