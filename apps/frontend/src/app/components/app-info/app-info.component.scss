@@ -38,4 +38,26 @@
     outline: 2px solid var(--primary);
     outline-offset: 3px;
   }
+
+  @media (max-width: 46rem) {
+    &, .operator {
+      justify-content: center;
+      text-align: center;
+      text-wrap: balance;
+    }
+
+    .operator {
+      flex-basis: 100%;
+
+      @media (height > 25rem) {
+        flex-direction: column;
+        gap: 0.25rem;
+      }
+    }
+  }
+
+  @media (max-height: 25rem) {
+    padding-block: 0;
+    row-gap: 0;
+  }
 }

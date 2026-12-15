@@ -147,9 +147,27 @@
 }
 
 .app--home {
-  background: #f3f7f7;
   height: 100dvh;
+  background:
+    radial-gradient(ellipse at bottom left, #daefee, transparent 55%),
+    radial-gradient(ellipse at top right, #deedf3, transparent 55%),
+    #f6f9fa;
+
+  .app-header a {
+    background: var(--home-logo-background, transparent);
+  }
+
+  &.app--standard-logo .app-header a img {
+    filter: brightness(0) invert(1);
+  }
 }
+
+@media (max-width: 600px) {
+  .app--welcome .app-header {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  }
+}
+
 /* Spinner container */
 .spinner-container {
   width: 100%;

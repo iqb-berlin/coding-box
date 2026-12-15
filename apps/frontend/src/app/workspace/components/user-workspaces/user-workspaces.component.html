@@ -2,23 +2,28 @@
 @if (signInAgain || !authService.isLoggedIn()) {
   @let action = signInAgain ? 'ui-text.user-workspaces.sign-in-again' : 'home.login';
   <section class="login-panel" aria-labelledby="sign-in-title">
-    <h2 id="sign-in-title">{{ action | translate }}</h2>
-    <p class="login-description">{{ 'ui-text.user-workspaces.purpose' | translate }}</p>
+    <img class="login-illustration" src="assets/images/coding-sheet.svg" alt="" width="240" height="140" />
+    <h2 id="sign-in-title">{{ (signInAgain ? action : 'ui-text.user-workspaces.welcome') | translate }}</h2>
     @if (signInAgain) {
       <p class="reauthentication-hint" role="status">
         <mat-icon aria-hidden="true">lock</mat-icon>
         <span>{{ 'ui-text.user-workspaces.session-ended' | translate }}</span>
       </p>
+    } @else {
+      <p class="login-description">{{ 'ui-text.user-workspaces.purpose' | translate }}</p>
     }
     <button mat-flat-button color="primary" type="button" class="login-button" (click)="login()">
-      <mat-icon>login</mat-icon>
       {{ action | translate }}
+      <mat-icon iconPositionEnd aria-hidden="true">arrow_forward</mat-icon>
     </button>
   </section>
 } @else {
   @let emptyWorkspaceList = showEmptyWorkspaces;
   <section class="workspace-panel" aria-labelledby="workspace-title">
-    <h2 id="workspace-title">{{ (emptyWorkspaceList ? 'ui-text.user-workspaces.empty-title' : 'ui-text.user-workspaces.choose') | translate }}</h2>
+    <div class="workspace-heading">
+      <img class="workspace-illustration" src="assets/images/workspace-folder.svg" alt="" width="240" height="140" />
+      <h2 id="workspace-title">{{ (emptyWorkspaceList ? 'ui-text.user-workspaces.empty-title' : 'ui-text.user-workspaces.choose') | translate }}</h2>
+    </div>
     @if (showLoading) {
       <div class="workspace-state" role="status">
         <mat-spinner diameter="24"></mat-spinner>
@@ -47,21 +52,29 @@
     } @else if (emptyWorkspaceList) {
       <p class="workspace-feedback">{{ 'home.no-user-workspaces' | translate }}</p>
     } @else if (workspaces().length > 0) {
-      <div #searchSlot class="workspace-search-slot">
-        @if (needsSearch() || searchQuery()) {
-          <mat-form-field appearance="outline" class="workspace-search" subscriptSizing="dynamic">
+      @if (showWorkspaceSearch()) {
+        <div class="workspace-search">
+          <mat-form-field appearance="outline" subscriptSizing="dynamic">
             <mat-icon matIconPrefix aria-hidden="true">search</mat-icon>
             <mat-label>{{ 'ui-text.user-workspaces.search' | translate }}</mat-label>
             <input matInput type="search" #workspaceSearch [value]="searchQuery()" (input)="searchQuery.set(workspaceSearch.value)" />
+            @if (searchQuery()) {
+              <button mat-icon-button matIconSuffix type="button"
+                      [attr.aria-label]="'search-filter.delete-filter' | translate"
+                      (click)="searchQuery.set(''); workspaceSearch.focus()">
+                <mat-icon aria-hidden="true">close</mat-icon>
+              </button>
+            }
           </mat-form-field>
-        }
-      </div>
-      <div #results class="workspace-results">
+        </div>
+      }
+      <div class="workspace-results">
         @if (filteredWorkspaces().length) {
-          <ul #list class="workspace-list">
+          <ul class="workspace-list">
             @for (workspace of filteredWorkspaces(); track workspace.id) {
               <li>
                 <a class="workspace" [routerLink]="['/workspace-admin', workspace.id]">
+                  <mat-icon class="workspace-icon" aria-hidden="true">folder_open</mat-icon>
                   <span>{{ workspaceLabel(workspace) }}</span>
                   <mat-icon aria-hidden="true">chevron_right</mat-icon>
                 </a>

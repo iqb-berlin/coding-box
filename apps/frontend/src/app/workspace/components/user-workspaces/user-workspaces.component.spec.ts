@@ -20,7 +20,6 @@ const mockAppService = {
 };
 
 describe('UserWorkspacesComponent', () => {
-  let component: UserWorkspacesComponent;
   let fixture: ComponentFixture<UserWorkspacesComponent>;
 
   beforeEach(async () => {
@@ -41,7 +40,6 @@ describe('UserWorkspacesComponent', () => {
     }).compileComponents();
 
     fixture = TestBed.createComponent(UserWorkspacesComponent);
-    component = fixture.componentInstance;
     fixture.componentRef.setInput('workspaces', []);
     fixture.detectChanges();
   });
@@ -61,9 +59,15 @@ describe('UserWorkspacesComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('ui-text.user-workspaces.session-ended');
   });
 
-  it('should login with a pending reauthentication return URL', () => {
-    component.login();
+  it('welcomes signed-out users and keeps the requested destination when signing in', () => {
+    mockAuthService.isLoggedIn.mockReturnValue(false);
+    fixture.componentRef.setInput('authBootstrapStatus', 'ready');
+    fixture.detectChanges();
 
+    expect(fixture.nativeElement.querySelector('h2').textContent).toContain('ui-text.user-workspaces.welcome');
+    expect(fixture.nativeElement.textContent).toContain('ui-text.user-workspaces.purpose');
+    expect(fixture.nativeElement.querySelector('.reauthentication-hint')).toBeNull();
+    getButtonByText('home.login').click();
     expect(mockAuthService.login).toHaveBeenCalledWith('/coding');
   });
 
@@ -158,98 +162,51 @@ describe('UserWorkspacesComponent', () => {
 
     expect(fixture.nativeElement.querySelector('h2').textContent).toContain('ui-text.user-workspaces.sign-in-again');
     expect(fixture.nativeElement.textContent).toContain('ui-text.user-workspaces.session-ended');
+    expect(fixture.nativeElement.querySelector('.login-description')).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('ui-text.user-workspaces.login-required');
   });
 
-  it('shows search when the list exceeds the results area or the visible viewport', () => {
-    const appViewport = document.createElement('div');
-    appViewport.className = 'app-main';
-    const host = fixture.nativeElement as HTMLElement;
-    host.before(appViewport);
-    appViewport.append(host);
+  it.each([1, 5])('shows all %i workspaces without a search field', count => {
+    fixture.componentRef.setInput('authDataLoaded', true);
+    fixture.componentRef.setInput('workspaces', Array.from({ length: count }, (_, id) => ({ id, name: String(id) })));
+    fixture.detectChanges();
 
-    const visualViewport = Object.assign(new EventTarget(), { height: 850, offsetTop: 0 });
-    const originalVisualViewport = Object.getOwnPropertyDescriptor(window, 'visualViewport');
-    const originalResizeObserver = globalThis.ResizeObserver;
-    Object.defineProperty(window, 'visualViewport', { configurable: true, value: visualViewport });
-    globalThis.ResizeObserver = class {
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void {}
-    };
-    let resultsHeight = 260;
-    let searchHeight = 0;
-    let pageOverflow = 0;
-    Object.defineProperty(appViewport, 'scrollHeight', { get: () => pageOverflow });
-    const rect = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function getTestBounds(this: HTMLElement) {
-      if (this === appViewport) return new DOMRect(0, 60, 800, 790);
-      if (this.classList.contains('workspace-results')) return new DOMRect(0, 300, 800, resultsHeight);
-      if (this.classList.contains('workspace-search-slot')) return new DOMRect(0, 0, 800, searchHeight);
-      if (this.classList.contains('workspace-list')) return new DOMRect(0, 300, 800, 260);
-      return new DOMRect();
-    });
-    const search = () => host.querySelector('input[type="search"]');
-    const changeViewport = (event: string) => {
-      visualViewport.dispatchEvent(new Event(event));
-      fixture.detectChanges();
-    };
+    expect(fixture.nativeElement.querySelector('input[type="search"]')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.workspace')).toHaveLength(count);
+  });
 
-    try {
-      fixture.componentRef.setInput('authDataLoaded', true);
-      fixture.componentRef.setInput('workspaces', [{ id: 7, name: 'VERA Deutsch' }]);
-      fixture.detectChanges();
-      expect(search()).toBeNull();
+  it('clears the filter when the available list drops below six workspaces', () => {
+    const workspaces = Array.from({ length: 6 }, (_, index) => ({ id: index + 1, name: `Projekt ${index + 1}` }));
+    fixture.componentRef.setInput('authDataLoaded', true);
+    fixture.componentRef.setInput('workspaces', workspaces);
+    fixture.detectChanges();
+    const input = fixture.nativeElement.querySelector('input[type="search"]') as HTMLInputElement;
+    input.value = 'Projekt 6';
+    input.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelectorAll('.workspace')).toHaveLength(1);
+    expect(fixture.nativeElement.querySelector('input[type="search"]')).toBe(input);
 
-      resultsHeight = 250;
-      changeViewport('resize');
-      expect(search()).not.toBeNull();
+    fixture.componentRef.setInput('workspaces', workspaces.slice(0, 5));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('input[type="search"]')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.workspace')).toHaveLength(5);
 
-      // Part of the search field pushes the footer outside the viewport.
-      searchHeight = 60;
-      resultsHeight = 220;
-      pageOverflow = 30;
-      changeViewport('resize');
-      expect(search()).not.toBeNull();
-
-      pageOverflow = 0;
-      changeViewport('resize');
-      expect(search()).toBeNull();
-
-      searchHeight = 0;
-      resultsHeight = 260;
-      visualViewport.height = 525;
-      changeViewport('resize');
-      expect(search()).not.toBeNull();
-
-      visualViewport.offsetTop = 65;
-      changeViewport('scroll');
-      expect(search()).toBeNull();
-
-      visualViewport.offsetTop = 0;
-      changeViewport('scroll');
-      expect(search()).not.toBeNull();
-
-      visualViewport.height = 850;
-      changeViewport('resize');
-      expect(search()).toBeNull();
-    } finally {
-      fixture.destroy();
-      appViewport.remove();
-      rect.mockRestore();
-      globalThis.ResizeObserver = originalResizeObserver;
-      if (originalVisualViewport) Object.defineProperty(window, 'visualViewport', originalVisualViewport);
-      else Reflect.deleteProperty(window, 'visualViewport');
-    }
+    fixture.componentRef.setInput('workspaces', workspaces);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('input[type="search"]').value).toBe('');
+    expect(fixture.nativeElement.querySelectorAll('.workspace')).toHaveLength(6);
   });
 
   it('filters workspace names case-insensitively and restores the original order when cleared', () => {
-    // This test exercises filtering with the search open. Browser tests cover viewport geometry.
-    Reflect.get(component, 'needsSearch').set(true);
     fixture.componentRef.setInput('authDataLoaded', true);
     fixture.componentRef.setInput('workspaces', [
       { id: 7, name: 'VERA Deutsch' },
       { id: 2, name: 'Mathematik Pilotierung' },
-      { id: 3 }
+      { id: 3 },
+      { id: 4, name: 'Physik' },
+      { id: 5, name: 'Biologie' },
+      { id: 6, name: 'Französisch' }
     ]);
     fixture.detectChanges();
 
@@ -277,7 +234,14 @@ describe('UserWorkspacesComponent', () => {
     expect(workspaceLinks()).toEqual([]);
     expect(fixture.nativeElement.textContent).toContain('ui-text.user-workspaces.no-matches');
 
-    search('');
-    expect(workspaceLinks()).toEqual(['/workspace-admin/7', '/workspace-admin/2', '/workspace-admin/3']);
+    const reset = fixture.nativeElement.querySelector('.workspace-search button') as HTMLButtonElement;
+    reset.focus();
+    reset.click();
+    fixture.detectChanges();
+
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+    expect(fixture.nativeElement.querySelector('.workspace-search button')).toBeNull();
+    expect(workspaceLinks()).toEqual([7, 2, 3, 4, 5, 6].map(id => `/workspace-admin/${id}`));
   });
 });
