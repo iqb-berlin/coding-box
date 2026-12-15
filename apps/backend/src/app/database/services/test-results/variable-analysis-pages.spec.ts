@@ -1,6 +1,35 @@
 import { createAnalysisFixture, createJob } from './variable-analysis-test.factory';
 
 describe('VariableAnalysisService result pages', () => {
+  it.each(['direct', 'chunked'])('shows A and a exactly once across the default page boundary (%s)', async storage => {
+    const { jobQueueService, cacheService, service } = createAnalysisFixture();
+    const variableCombos = Array.from({ length: 49 }, (_, i) => ({
+      unitId: i + 1, unitName: `U${i + 1}`, variableId: 'v'
+    }));
+    // The last variable starts on row 49. Its values arrive in descending frequency order.
+    const frequencies = Object.fromEntries(variableCombos.map(({ unitId }) => [
+      `${unitId}:v`,
+      unitId === 49 ?
+        [{ value: 'A', count: 3 }, { value: 'a', count: 2 }, { value: '0', count: 1 }] :
+        [{ value: `x${unitId}`, count: 1 }]
+    ]));
+    jobQueueService.getVariableAnalysisJob.mockResolvedValue(createJob());
+    cacheService.get.mockImplementation(async (key: string) => {
+      if (storage === 'direct') return { variableCombos, frequencies, total: variableCombos.length };
+      if (key.endsWith(':variable-combos:0')) return variableCombos;
+      if (key.endsWith(':frequencies:0')) return Object.entries(frequencies);
+      return {
+        storage: 'chunked', total: variableCombos.length, variableComboChunks: 1, frequencyChunks: 1
+      };
+    });
+
+    const first = await service.getAnalysisResultsPage('job-1', 1);
+    const second = await service.getAnalysisResultsPage('job-1', 1, { page: 2 });
+    expect(first).toMatchObject({ rowTotal: 51, pageSize: 50, totalPages: 2 });
+    expect(first.rows?.slice(-2)).toMatchObject([{ value: '0', count: 1 }, { value: 'A', count: 3 }]);
+    expect(second.rows).toMatchObject([{ value: 'a', count: 2 }]);
+  });
+
   it.each([true, false])('returns identical sorted pages across cache blocks with schema visibility %s', async includeSchemaCodes => {
     const { jobQueueService, cacheService, service } = createAnalysisFixture();
     const variableCombos = ['A', 'B', 'C', 'hidden'].map((variableId, index) => ({

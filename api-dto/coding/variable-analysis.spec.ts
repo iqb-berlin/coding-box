@@ -36,6 +36,23 @@ describe('shared variable analysis', () => {
     expect(normalizeVariableAnalysisSort('unknown')).toEqual({ sortBy: 'unitName', sortDirection: 'asc' });
   });
 
+  it.each([
+    ['value', 'A', 'a'],
+    ['value', '01', '1'],
+    ['value', 'a', 'ä'],
+    ['variableId', 'V1', 'v1'],
+    ['label', 'Yes', 'yes'],
+    ['unitName', 'UNIT', 'Unit']
+  ])('breaks collation ties for %s (%s, %s) independently of input order', (field, first, second) => {
+    const [row] = variableAnalysisRows(combo, [value], '');
+    const a = { ...row, [field]: first };
+    const b = { ...row, [field]: second };
+    const sort = normalizeVariableAnalysisSort('count', 'desc');
+    expect(compareVariableAnalysisRows(a, b, sort)).toBeLessThan(0);
+    expect(compareVariableAnalysisRows(b, a, sort)).toBeGreaterThan(0);
+    expect(compareVariableAnalysisRows(a, a, sort)).toBe(0);
+  });
+
   it('keeps one combo in first occurrence order and filters empty values', () => {
     const other = { ...combo, unitId: 9, emptyCount: 1 };
     const rows = [other, other, combo].flatMap(item => variableAnalysisRows(item, [value], ''));

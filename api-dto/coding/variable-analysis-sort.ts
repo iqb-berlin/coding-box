@@ -32,6 +32,11 @@ function compareValues(a: SortValue, b: SortValue, direction: VariableAnalysisSo
   return direction === 'desc' ? -order : order;
 }
 
+function compareExactText(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
 // The bounded server-side heap and local pagination must break ties in the same ascending order.
 export function compareVariableAnalysisRows(
   a: VariableAnalysisTableRowDto,
@@ -45,5 +50,10 @@ export function compareVariableAnalysisRows(
     compareValues(a.schemaOrder, b.schemaOrder) ||
     compareValues(a.value, b.value) ||
     compareValues(a.position, b.position) ||
-    compareValues(a.label, b.label);
+    compareValues(a.label, b.label) ||
+    // The German collator treats distinct values such as "A"/"a" and "01"/"1" as equal.
+    compareExactText(a.unitName, b.unitName) ||
+    compareExactText(a.variableId, b.variableId) ||
+    compareExactText(a.value, b.value) ||
+    compareExactText(a.label ?? '', b.label ?? '');
 }
