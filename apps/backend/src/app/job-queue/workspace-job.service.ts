@@ -14,6 +14,14 @@ import { jobWorkspaceId, requireJobId } from './job-queue.util';
 
 const WORKSPACE_JOB_QUEUES = Symbol('WORKSPACE_JOB_QUEUES');
 
+function compareProcessPointers(a: ProcessPointer, b: ProcessPointer): number {
+  if (a.timestamp !== b.timestamp) return b.timestamp - a.timestamp;
+  // BullMQ groups jobs by state, which may change between page requests.
+  if (a.queueName !== b.queueName) return a.queueName < b.queueName ? -1 : 1;
+  if (a.id === b.id) return 0;
+  return a.id < b.id ? -1 : 1;
+}
+
 export const workspaceJobQueuesProvider = {
   provide: WORKSPACE_JOB_QUEUES,
   inject: JOB_QUEUE_NAMES.map(name => getQueueToken(name)),
@@ -124,7 +132,7 @@ export class WorkspaceJobService {
     })));
     const pointers: ProcessPointer[] = indexes.flat();
     if (upload) pointers.push({ queueName: upload.queueName, id: String(upload.id), timestamp: upload.timestamp });
-    pointers.sort((a, b) => b.timestamp - a.timestamp);
+    pointers.sort(compareProcessPointers);
     const page = pointers.slice(offset, offset + limit);
     const paused = new Map<string, boolean>();
     const types = [...new Set(pointers.map(pointer => pointer.queueName))];

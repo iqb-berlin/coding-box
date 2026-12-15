@@ -294,6 +294,29 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     }
   });
 
+  it('keeps equal-timestamp uploads on stable pages when a worker starts the oldest job', async () => {
+    const uploads = app.get<Queue>(getQueueToken('test-results-upload'));
+    const worker = new Worker(uploads.name, null, { ...options, autorun: false });
+    try {
+      const jobs = await uploads.addBulk(Array.from({ length: 6 }, (_, index) => ({
+        name: uploads.name,
+        data: { workspaceId: 83 },
+        opts: withQueueJobId({ jobId: `file-${index}`, timestamp: 100 }, 83)
+      })));
+      const first = await workspaceJobs.listProcessPage(83, 0, 5);
+      const active = await worker.getNextJob('test-worker', { block: false });
+      expect(active.id).toBe(jobs[0].id);
+      const last = await workspaceJobs.listProcessPage(83, 5, 5);
+
+      expect(first.total).toBe(6);
+      expect(last.total).toBe(6);
+      expect([...first.items, ...last.items].map(job => job.id).sort()).toEqual(jobs.map(job => job.id));
+    } finally {
+      await worker.close(true);
+      await uploads.obliterate({ force: true });
+    }
+  });
+
   it('uses the task row for persisted validation jobs and keeps the cleanup reference after deletion', async () => {
     const validationQueue = app.get<Queue>(getQueueToken('validation-task'));
     const legacy = await validationQueue.add('validation-task', { taskId: 71 });
