@@ -19,6 +19,7 @@ import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingFreshnessQueryService } from '../coding/coding-freshness-query.service';
 import { CodingJobFreshnessService } from '../coding/coding-job-freshness.service';
 import { CodingStatisticsService } from '../coding/coding-statistics.service';
+import { CodingReadinessService } from '../coding/coding-readiness.service';
 import { CodingFileCacheService } from '../coding/coding-file-cache.service';
 import { getCodingStatisticsCacheKey } from '../coding/coding-statistics-cache-key.util';
 import { getCodingIncompleteVariablesCacheKeys } from '../coding/coding-incomplete-variables-cache-key.util';
@@ -188,6 +189,33 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     return { workspace, unit };
   }
   const countFiles = (workspace: number) => db.getRepository(FileUpload).countBy({ workspace_id: workspace });
+
+  it('shares one cold metadata read across preflight batches on the same connection', async () => {
+    const { workspace, unit } = await fixture();
+    for (const [type, name, data] of [['Unit', 'UNIT', unitXml()], ['Resource', 'SCHEME.VOCS', scheme()]]) {
+      await insert('file_upload', {
+        workspace_id: workspace, filename: name, file_size: data.length, file_type: type, file_id: name, data, created_at: new Date()
+      });
+    }
+    const runner = db.createQueryRunner();
+    try {
+      await runner.connect();
+      const repository = db.getRepository(FileUpload);
+      const metadata = new WorkspaceFileMetadataService(repository, cache, {} as never);
+      const readiness = new CodingReadinessService({} as never, {} as never, repository, metadata, {} as never, cache);
+      const reads = jest.spyOn(runner.manager.getRepository(FileUpload), 'find');
+      const responses = [{ unitid: unit, variableid: 'VAR' } as ResponseEntity];
+      for (let batch = 0; batch < 3; batch++) {
+        expect(await readiness.filterResponsesCodeable(
+          workspace, responses, [{ id: unit, name: 'UNIT' } as never], runner.manager
+        )).toEqual(responses);
+      }
+      // Exclude the per-batch queries for individual unit and scheme IDs.
+      expect(reads.mock.calls.filter(([args]) => Array.isArray(args?.where))).toHaveLength(1);
+    } finally {
+      await runner.release();
+    }
+  });
 
   it.each([false, true])('discards late statistics after a Unit upload (new count already cached: %s)', async warm => {
     const { workspace } = await fixture();

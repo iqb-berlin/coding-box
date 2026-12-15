@@ -460,10 +460,10 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
         if (cached) return cached;
       }
       // Never wait on work that could be waiting for the caller's own connection.
-      if (manager) return await this.buildMetadata(workspaceId, repository);
+      if (manager) return await this.publishMetadata(workspaceId, key, repository);
       const active = this.refreshes.get(key);
       if (active) return await active;
-      const refresh = this.publishMetadata(workspaceId, key);
+      const refresh = this.publishMetadata(workspaceId, key, repository);
       this.refreshes.set(key, refresh);
       try {
         return await refresh;
@@ -484,11 +484,11 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
     return row ? `workspace_files:v3:${workspaceId}:${row.revision}` : null;
   }
 
-  private async publishMetadata(workspaceId: number, key: string): Promise<FileMetadataSnapshot> {
-    const snapshot = await this.buildMetadata(workspaceId, this.fileUploadRepository);
+  private async publishMetadata(workspaceId: number, key: string, repository: Repository<FileUpload>): Promise<FileMetadataSnapshot> {
+    const snapshot = await this.buildMetadata(workspaceId, repository);
     // If a writer committed between the revision read and the file query, the
     // snapshot still serves this reader but cannot be attributed to that key.
-    if (await this.metadataKey(workspaceId, this.fileUploadRepository) === key) {
+    if (await this.metadataKey(workspaceId, repository) === key) {
       await this.cacheService.set(key, snapshot);
     }
     return snapshot;
