@@ -5,6 +5,7 @@
 .gitkeep
 .vscode
 *Dockerfile*
+!Dockerfile
 *docker-compose*
 backup
 cache
