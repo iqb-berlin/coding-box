@@ -17,6 +17,13 @@ describe('booklet result status', () => {
     expect(isBookletComplete({ ...booklet, logs: [log('CURRENT_UNIT_ID', 'A'), log('CURRENT_UNIT_ID', 'B')] })).toBe(true);
     expect(isBookletComplete({ ...booklet, units: [], logs: [log('CURRENT_UNIT_ID', 'A')] })).toBe(false);
   });
+  it('matches the progress filter by trimming visited and expected aliases and ignoring blank aliases', () => {
+    const logs = [log('CURRENT_UNIT_ID', '\tA\u00a0'), log('CURRENT_UNIT_ID', ' B ')];
+    expect(isBookletComplete({ ...booklet, units: [unit(' A'), unit('B '), unit('  ')], logs })).toBe(true);
+    expect(isBookletComplete({ ...booklet, units: [unit('a')], logs })).toBe(false);
+    expect(isBookletComplete({ ...booklet, units: [unit(' ')], logs: [log('CURRENT_UNIT_ID', ' ')] })).toBe(false);
+  });
+
   it('calculates elapsed milliseconds and respects the strict short-time threshold', () => {
     const measured = { ...booklet, logs: [log('CONTROLLER', 'RUNNING', '1000'), log('CONTROLLER', 'TERMINATED', '3000')] };
     expect(calculateBookletProcessingTime(measured)).toBe(2000);

@@ -8,6 +8,8 @@ import {
   Repository,
   SelectQueryBuilder
 } from 'typeorm';
+import { logAnomalyCodes, logAnomalyFilter } from './log-anomaly-sql';
+import { analyzeBookletEvents, severityOrder } from './log-anomaly-rules';
 import { Booklet } from '../../entities/booklet.entity';
 import { BookletLog } from '../../entities/bookletLog.entity';
 import { Session } from '../../entities/session.entity';
@@ -17,12 +19,11 @@ import {
   ResolvedWorkspaceExclusions,
   WorkspaceExclusionService,
   isExcludedByResolvedExclusions,
-  normalizeExclusionBookletId,
-  normalizeExclusionUnitId
+  normalizeExclusionBookletId
 } from '../workspace/workspace-exclusion.service';
 import { applyIgnoredBookletsToQuery } from './test-results.util';
 import {
-  LogAnomalyCode, LogAnomalyDashboardSummary, LogAnomalyDetailRow, LogAnomalyDetailsResponse, LogAnomalySessionRow, LogAnomalySeverity, LogAnomalySqlFragment, LogAnomalySummary, LogAnomalyThresholds
+  LogAnomalyCode, LogAnomalyDashboardSummary, LogAnomalyDetailRow, LogAnomalyDetailsResponse, LogAnomalySessionRow, LogAnomalySeverity, LogAnomalySummary, LogAnomalyThresholds
 } from './workspace-test-results.types';
 
 @Injectable()
@@ -77,23 +78,7 @@ export class TestResultsAnomaliesService {
   }
 
   expandLogAnomalyCodes(rawCodes: string[]): LogAnomalyCode[] {
-    const allCodes: LogAnomalyCode[] = [
-      'controller_error',
-      'missing_termination',
-      'connection_lost',
-      'timestamp_zero',
-      'player_stuck_loading',
-      'repeated_start',
-      'long_loading',
-      'timer_left_on_exit',
-      'timer_never_finished',
-      'focus_lost_long',
-      'unit_progress_incomplete',
-      'progress_incomplete',
-      'debug_command',
-      'session_span_long',
-      'orphan_logs'
-    ];
+    const allCodes = logAnomalyCodes;
     const groups: Record<string, LogAnomalyCode[]> = {
       any: allCodes,
       all: allCodes,
@@ -138,7 +123,7 @@ export class TestResultsAnomaliesService {
     };
     const expanded = rawCodes.flatMap(raw => {
       const key = raw.trim().toLowerCase();
-      if (groups[key]) {
+      if (Object.prototype.hasOwnProperty.call(groups, key)) {
         return groups[key];
       }
       return allCodes.includes(key as LogAnomalyCode) ?
@@ -147,302 +132,6 @@ export class TestResultsAnomaliesService {
     });
 
     return Array.from(new Set(expanded));
-  }
-
-  private getNormalizedLogAnomalyUnitSql(expression: string): string {
-    return `REGEXP_REPLACE(UPPER(${expression}), '\\.XML$', '', 'i')`;
-  }
-
-  private buildLogAnomalyUnitVisibilitySql(
-    unitNameExpression: string,
-    exclusions: ResolvedWorkspaceExclusions | undefined,
-    parameterPrefix: string,
-    bookletNameExpression = 'bookletinfo.name'
-  ): LogAnomalySqlFragment {
-    const conditions: string[] = [];
-    const params: Record<string, string | string[]> = {};
-    const normalizedUnitExpression =
-      this.getNormalizedLogAnomalyUnitSql(unitNameExpression);
-
-    if (exclusions?.globalIgnoredUnits.length) {
-      conditions.push(
-        `${normalizedUnitExpression} NOT IN (:...${parameterPrefix}IgnoredUnits)`
-      );
-      params[`${parameterPrefix}IgnoredUnits`] =
-        exclusions.globalIgnoredUnits.map(normalizeExclusionUnitId);
-    }
-
-    if (exclusions?.testletIgnoredUnits.length) {
-      const testletCondition = exclusions.testletIgnoredUnits
-        .map((_, index) => (
-          `(UPPER(${bookletNameExpression}) = :${parameterPrefix}Booklet${index} ` +
-          `AND ${normalizedUnitExpression} = :${parameterPrefix}Unit${index})`
-        ))
-        .join(' OR ');
-      conditions.push(`NOT (${testletCondition})`);
-      exclusions.testletIgnoredUnits.forEach((ignoredUnit, index) => {
-        params[`${parameterPrefix}Booklet${index}`] =
-          normalizeExclusionBookletId(ignoredUnit.bookletId);
-        params[`${parameterPrefix}Unit${index}`] =
-          normalizeExclusionUnitId(ignoredUnit.unitId);
-      });
-    }
-
-    return {
-      sql: conditions.length > 0 ? conditions.join(' AND ') : 'TRUE',
-      params
-    };
-  }
-
-  private getLogAnomalySql(
-    code: LogAnomalyCode,
-    thresholds: LogAnomalyThresholds,
-    exclusions?: ResolvedWorkspaceExclusions,
-    parameterPrefix = 'logAnomaly'
-  ): LogAnomalySqlFragment | string {
-    const longLoadingThreshold = Math.round(thresholds.longLoadingThresholdMs);
-    const focusLostThreshold = Math.round(thresholds.focusLostThresholdMs);
-    const sessionSpanThreshold = Math.round(thresholds.sessionSpanThresholdMs);
-    const repeatedStartThreshold = Math.round(
-      thresholds.repeatedStartThreshold
-    );
-
-    switch (code) {
-      case 'controller_error':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'CONTROLLER'
-            AND bl.parameter = 'ERROR'
-        )`;
-      case 'missing_termination':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl_started
-          WHERE bl_started.bookletid = "bookletEntity"."id"
-            AND bl_started.key = 'CONTROLLER'
-            AND bl_started.parameter IN ('LOADING', 'RUNNING')
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM bookletlog bl_terminated
-          WHERE bl_terminated.bookletid = "bookletEntity"."id"
-            AND bl_terminated.key = 'CONTROLLER'
-            AND bl_terminated.parameter = 'TERMINATED'
-        )`;
-      case 'connection_lost':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'CONNECTION'
-            AND bl.parameter = 'LOST'
-        )`;
-      case 'timestamp_zero': {
-        const unitVisibility = this.buildLogAnomalyUnitVisibilitySql(
-          'u.name',
-          exclusions,
-          `${parameterPrefix}TimestampZero`
-        );
-        return {
-          sql: `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND COALESCE(bl.ts, 0) = 0
-        )
-        OR EXISTS (
-          SELECT 1 FROM unit u
-          JOIN unitlog ul ON ul.unitid = u.id
-          WHERE u.bookletid = "bookletEntity"."id"
-            AND ${unitVisibility.sql}
-            AND COALESCE(ul.ts, 0) = 0
-        )`,
-          params: unitVisibility.params
-        };
-      }
-      case 'player_stuck_loading': {
-        const unitVisibility = this.buildLogAnomalyUnitVisibilitySql(
-          'u.name',
-          exclusions,
-          `${parameterPrefix}PlayerLoading`
-        );
-        return {
-          sql: `EXISTS (
-          SELECT 1 FROM unit u
-          JOIN unitlog ul ON ul.unitid = u.id
-          WHERE u.bookletid = "bookletEntity"."id"
-            AND ${unitVisibility.sql}
-            AND ul.key = 'PLAYER' AND ul.parameter IN ('LOADING', 'RUNNING')
-          GROUP BY u.id
-          HAVING COUNT(*) FILTER (WHERE ul.parameter = 'LOADING')
-               > COUNT(*) FILTER (WHERE ul.parameter = 'RUNNING')
-        )`,
-          params: unitVisibility.params
-        };
-      }
-      case 'repeated_start':
-        return `(SELECT COUNT(*)
-          FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'CONTROLLER'
-            AND bl.parameter = 'LOADING'
-        ) >= ${repeatedStartThreshold}`;
-      case 'long_loading': {
-        const unitVisibility = this.buildLogAnomalyUnitVisibilitySql(
-          'u.name',
-          exclusions,
-          `${parameterPrefix}LongLoading`
-        );
-        return {
-          sql: `EXISTS (
-          SELECT 1 FROM session s
-          WHERE s.bookletid = "bookletEntity"."id"
-            AND COALESCE(s.loadcompletems, 0) >= ${longLoadingThreshold}
-        )
-        OR EXISTS (
-          SELECT 1
-          FROM unit u
-          JOIN unitlog ul ON ul.unitid = u.id
-          WHERE u.bookletid = "bookletEntity"."id"
-            AND ${unitVisibility.sql} AND ul.key IN ('STARTED', 'ENDED')
-          GROUP BY u.id
-          HAVING MAX(ul.ts) FILTER (WHERE ul.key = 'ENDED')
-               - MIN(ul.ts) FILTER (WHERE ul.key = 'STARTED') >= ${longLoadingThreshold}
-        )`,
-          params: unitVisibility.params
-        };
-      }
-      case 'timer_left_on_exit':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'TESTLETS_TIMELEFT'
-            AND bl.id = (
-              SELECT bl_last.id
-              FROM bookletlog bl_last
-              WHERE bl_last.bookletid = "bookletEntity"."id"
-                AND bl_last.key = 'TESTLETS_TIMELEFT'
-              ORDER BY bl_last.ts DESC NULLS LAST, bl_last.id DESC
-              LIMIT 1
-            )
-            AND COALESCE(bl.parameter, '') ~ ':[[:space:]]*(0\\.[0-9]*[1-9]|[1-9][0-9]*(\\.[0-9]+)?)'
-        )`;
-      case 'timer_never_finished':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'TESTLETS_TIMELEFT'
-            AND COALESCE(bl.parameter, '') ~ ':[[:space:]]*(0\\.[0-9]*[1-9]|[1-9][0-9]*(\\.[0-9]+)?)'
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM bookletlog bl_zero
-          WHERE bl_zero.bookletid = "bookletEntity"."id"
-            AND bl_zero.key = 'TESTLETS_TIMELEFT'
-            AND COALESCE(bl_zero.parameter, '') ~ ':[[:space:]]*0(\\.0+)?([,}])'
-        )`;
-      case 'focus_lost_long':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl_lost
-          WHERE bl_lost.bookletid = "bookletEntity"."id"
-            AND bl_lost.key = 'FOCUS'
-            AND bl_lost.parameter = 'HAS_NOT'
-            AND (
-              COALESCE(
-                (
-                  SELECT bl_has.ts
-                  FROM bookletlog bl_has
-                  WHERE bl_has.bookletid = bl_lost.bookletid
-                    AND bl_has.key = 'FOCUS'
-                    AND bl_has.parameter = 'HAS'
-                    AND (
-                      bl_has.ts > bl_lost.ts
-                      OR (bl_has.ts = bl_lost.ts AND bl_has.id > bl_lost.id)
-                    )
-                  ORDER BY bl_has.ts ASC NULLS LAST, bl_has.id ASC
-                  LIMIT 1
-                ),
-                (
-                  SELECT MAX(bl_any.ts)
-                  FROM bookletlog bl_any
-                  WHERE bl_any.bookletid = bl_lost.bookletid
-                ),
-                bl_lost.ts
-              ) - bl_lost.ts
-            ) >= ${focusLostThreshold}
-        )`;
-      case 'unit_progress_incomplete': {
-        const missingUnitVisibility =
-          this.buildLogAnomalyUnitVisibilitySql(
-            'u3.name',
-            exclusions,
-            `${parameterPrefix}UnitProgressMissing`
-          );
-        return {
-          sql: `EXISTS (
-          SELECT 1 FROM unit u3
-          WHERE u3.bookletid = "bookletEntity"."id"
-            AND u3.alias IS NOT NULL
-            AND ${missingUnitVisibility.sql}
-            AND NOT EXISTS (
-              SELECT 1 FROM bookletlog bl
-              WHERE bl.bookletid = "bookletEntity"."id"
-                AND bl.key = 'CURRENT_UNIT_ID'
-                AND bl.parameter = u3.alias
-            )
-        )`,
-          params: missingUnitVisibility.params
-        };
-      }
-      case 'progress_incomplete': {
-        const unitVisibility = this.buildLogAnomalyUnitVisibilitySql(
-          'u.name',
-          exclusions,
-          `${parameterPrefix}ProgressIncomplete`
-        );
-        return {
-          sql: `EXISTS (
-          SELECT 1 FROM unit u
-          JOIN unitlog ul ON ul.unitid = u.id
-          WHERE u.bookletid = "bookletEntity"."id"
-            AND ${unitVisibility.sql}
-            AND ul.key IN ('PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS')
-            AND ul.id = (
-              SELECT ul_last.id
-              FROM unitlog ul_last
-              WHERE ul_last.unitid = ul.unitid
-                AND ul_last.key = ul.key
-              ORDER BY ul_last.ts DESC NULLS LAST, ul_last.id DESC
-              LIMIT 1
-            )
-            AND COALESCE(ul.parameter, '') <> 'complete'
-        )`,
-          params: unitVisibility.params
-        };
-      }
-      case 'debug_command':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-            AND bl.key = 'command executed'
-            AND COALESCE(bl.parameter, '') ILIKE '%debug%'
-        )`;
-      case 'session_span_long':
-        return `(
-          COALESCE("bookletEntity"."lastts", 0) > 0
-          AND COALESCE("bookletEntity"."firstts", 0) > 0
-          AND ("bookletEntity"."lastts" - "bookletEntity"."firstts") >= ${sessionSpanThreshold}
-        )`;
-      case 'orphan_logs':
-        return `EXISTS (
-          SELECT 1 FROM bookletlog bl
-          WHERE bl.bookletid = "bookletEntity"."id"
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM bookletlog bl_started
-          WHERE bl_started.bookletid = "bookletEntity"."id"
-            AND bl_started.key = 'CONTROLLER'
-            AND bl_started.parameter IN ('LOADING', 'RUNNING')
-        )`;
-      default:
-        return 'FALSE';
-    }
   }
 
   applyLogAnomalyFilters(
@@ -454,63 +143,15 @@ export class TestResultsAnomaliesService {
     if (codes.length === 0) {
       return;
     }
-    const fragments = codes.map((code, index) => {
-      const fragment = this.getLogAnomalySql(
-        code,
-        thresholds,
-        exclusions,
-        `logAnomaly${index}`
-      );
-      return typeof fragment === 'string' ?
-        { sql: fragment, params: {} } :
-        fragment;
-    });
+    const fragments = codes.map((code, index) => logAnomalyFilter(code, {
+      thresholds, exclusions, parameterPrefix: `logAnomaly${index}`
+    }));
     const params = fragments.reduce<Record<string, string | string[]>>(
       (acc, fragment) => ({ ...acc, ...fragment.params }),
       {}
     );
     const anomalySql = fragments.map(fragment => `(${fragment.sql})`);
     qb.andWhere(`(${anomalySql.join(' OR ')})`, params);
-  }
-
-  private ensureLogAnomalyList(
-    map: Map<number, LogAnomalySummary[]>,
-    bookletId: number
-  ): LogAnomalySummary[] {
-    const existing = map.get(bookletId);
-    if (existing) {
-      return existing;
-    }
-    const created: LogAnomalySummary[] = [];
-    map.set(bookletId, created);
-    return created;
-  }
-
-  private addLogAnomaly(
-    map: Map<number, LogAnomalySummary[]>,
-    bookletId: number,
-    anomaly: LogAnomalySummary
-  ): void {
-    const list = this.ensureLogAnomalyList(map, bookletId);
-    const existing = list.find(a => a.code === anomaly.code);
-    if (existing) {
-      existing.count += anomaly.count;
-      return;
-    }
-    list.push(anomaly);
-  }
-
-  private getLogAnomalySortValue(severity: LogAnomalySeverity): number {
-    switch (severity) {
-      case 'critical':
-        return 0;
-      case 'warning':
-        return 1;
-      case 'info':
-        return 2;
-      default:
-        return 3;
-    }
   }
 
   private hasResolvedExclusions(
@@ -576,50 +217,7 @@ export class TestResultsAnomaliesService {
     );
   }
 
-  private toLogTimestamp(value: number | string | null | undefined): number | null {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-  }
-
-  private formatDurationForEvidence(ms: number): string {
-    const safeMs = Math.max(0, Math.round(ms));
-    const totalSeconds = Math.round(safeMs / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}:${String(seconds).padStart(2, '0')} min`;
-  }
-
-  private async findLogAnomaliesForBookletBatch(
-    bookletIds: number[],
-    thresholds: LogAnomalyThresholds,
-    exclusions?: ResolvedWorkspaceExclusions
-  ): Promise<Map<number, LogAnomalySummary[]>> {
-    let uniqueBookletIds = Array.from(
-      new Set(bookletIds.map(id => Number(id)).filter(id => id > 0))
-    );
-    const result = new Map<number, LogAnomalySummary[]>();
-    if (uniqueBookletIds.length === 0) {
-      return result;
-    }
-
-    const shouldApplyExclusions = this.hasResolvedExclusions(exclusions);
-    const bookletNamesById = shouldApplyExclusions ?
-      await this.getBookletNamesById(uniqueBookletIds) :
-      new Map<number, string>();
-
-    if (shouldApplyExclusions) {
-      uniqueBookletIds = uniqueBookletIds.filter(bookletId => (
-        !isExcludedByResolvedExclusions(
-          exclusions,
-          bookletNamesById.get(bookletId),
-          undefined
-        )
-      ));
-      if (uniqueBookletIds.length === 0) {
-        return result;
-      }
-    }
-
+  private async loadBookletEvents(uniqueBookletIds: number[]) {
     const [bookletLogs, sessions, units] = await Promise.all([
       this.loadLogAnomalyRowsInBatches(
         uniqueBookletIds,
@@ -671,7 +269,41 @@ export class TestResultsAnomaliesService {
           .getMany()
       )
     ]);
+    return { bookletLogs, sessions, units };
+  }
 
+  private async findLogAnomaliesForBookletBatch(
+    bookletIds: number[],
+    thresholds: LogAnomalyThresholds,
+    exclusions?: ResolvedWorkspaceExclusions
+  ): Promise<Map<number, LogAnomalySummary[]>> {
+    let uniqueBookletIds = Array.from(
+      new Set(bookletIds.map(id => Number(id)).filter(id => id > 0))
+    );
+    const result = new Map<number, LogAnomalySummary[]>();
+    if (uniqueBookletIds.length === 0) {
+      return result;
+    }
+
+    const shouldApplyExclusions = this.hasResolvedExclusions(exclusions);
+    const bookletNamesById = shouldApplyExclusions ?
+      await this.getBookletNamesById(uniqueBookletIds) :
+      new Map<number, string>();
+
+    if (shouldApplyExclusions) {
+      uniqueBookletIds = uniqueBookletIds.filter(bookletId => (
+        !isExcludedByResolvedExclusions(
+          exclusions,
+          bookletNamesById.get(bookletId),
+          undefined
+        )
+      ));
+      if (uniqueBookletIds.length === 0) {
+        return result;
+      }
+    }
+
+    const { bookletLogs, sessions, units } = await this.loadBookletEvents(uniqueBookletIds);
     const visibleUnits = shouldApplyExclusions ?
       (units || []).filter(unit => (
         !isExcludedByResolvedExclusions(
@@ -729,313 +361,16 @@ export class TestResultsAnomaliesService {
       unitLogsByUnit.set(log.unitid, list);
     });
 
-    const nonZeroTimerPattern =
-      /:\s*(?:0\.[0-9]*[1-9]|[1-9][0-9]*(?:\.[0-9]+)?)/;
-    const zeroTimerPattern = /:\s*0(?:\.0+)?(?=[,}])/;
-
-    uniqueBookletIds.forEach(bookletId => {
-      const logs = logsByBooklet.get(bookletId) || [];
-      const bookletSessions = sessionsByBooklet.get(bookletId) || [];
-      const bookletUnits = unitsByBooklet.get(bookletId) || [];
-      const controllerLogs = logs.filter(log => log.key === 'CONTROLLER');
-      const startedLogs = controllerLogs.filter(log => ['LOADING', 'RUNNING'].includes(String(log.parameter || '')));
-      const terminatedLogs = controllerLogs.filter(log => log.parameter === 'TERMINATED');
-      const allTimestamps = [
-        ...logs.map(log => this.toLogTimestamp(log.ts)),
-        ...bookletSessions.map(session => this.toLogTimestamp(session.ts))
-      ].filter((ts): ts is number => ts !== null);
-
-      const controllerError = controllerLogs.find(log => log.parameter === 'ERROR');
-      if (controllerError) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'controller_error',
-          severity: 'critical',
-          label: 'Controller-Fehler',
-          evidence: `CONTROLLER : ERROR bei ${controllerError.ts || 'unbekannter Zeit'}`,
-          count: 1
-        });
-      }
-
-      if (startedLogs.length > 0 && terminatedLogs.length === 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'missing_termination',
-          severity: 'critical',
-          label: 'Kein Abschluss',
-          evidence: 'CONTROLLER wurde gestartet, aber TERMINATED fehlt.',
-          count: 1
-        });
-      }
-
-      const connectionLostCount = logs.filter(
-        log => log.key === 'CONNECTION' && log.parameter === 'LOST'
-      ).length;
-      if (connectionLostCount > 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'connection_lost',
-          severity: 'critical',
-          label: 'Verbindung verloren',
-          evidence: `${connectionLostCount} CONNECTION : LOST Eintrag/Einträge`,
-          count: connectionLostCount
-        });
-      }
-
-      const unitLogZeroCount = bookletUnits
-        .flatMap(unit => unitLogsByUnit.get(unit.id) || [])
-        .filter(log => Number(log.ts || 0) === 0).length;
-      const timestampZeroCount =
-        logs.filter(log => Number(log.ts || 0) === 0).length + unitLogZeroCount;
-      if (timestampZeroCount > 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'timestamp_zero',
-          severity: 'info',
-          label: 'Timestamp 0',
-          evidence: `${timestampZeroCount} Logeintrag/Logeinträge ohne echte Clientzeit`,
-          count: timestampZeroCount
-        });
-      }
-
-      const loadingCount = controllerLogs.filter(log => log.parameter === 'LOADING').length;
-      if (loadingCount >= thresholds.repeatedStartThreshold) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'repeated_start',
-          severity: 'warning',
-          label: 'Mehrfach gestartet',
-          evidence: `${loadingCount} CONTROLLER : LOADING Einträge`,
-          count: loadingCount
-        });
-      }
-
-      const longLoadingSessions = bookletSessions
-        .map(session => Number(session.loadcompletems || 0))
-        .filter(loadCompleteMs => loadCompleteMs >= thresholds.longLoadingThresholdMs);
-      const longLoadingUnits: Array<{ unit: Unit; durationMs: number }> = [];
-      const toUnitLoadingTimestamp = (
-        value: number | string | null | undefined
-      ): number | null => {
-        if (value === null || value === undefined) {
-          return null;
-        }
-        if (typeof value === 'string' && value.trim() === '') {
-          return null;
-        }
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : null;
-      };
-      bookletUnits.forEach(unit => {
-        const logsForUnit = unitLogsByUnit.get(unit.id) || [];
-        const startedLogsForUnit = logsForUnit
-          .filter(log => log.key === 'STARTED')
-          .map(log => toUnitLoadingTimestamp(log.ts))
-          .filter((ts): ts is number => ts !== null);
-        const endedLogsForUnit = logsForUnit
-          .filter(log => log.key === 'ENDED')
-          .map(log => toUnitLoadingTimestamp(log.ts))
-          .filter((ts): ts is number => ts !== null);
-        const maxUnitDuration = Math.max(
-          0,
-          ...startedLogsForUnit.flatMap(startTs => endedLogsForUnit
-            .filter(endTs => endTs >= startTs)
-            .map(endTs => endTs - startTs))
-        );
-        if (maxUnitDuration >= thresholds.longLoadingThresholdMs) {
-          longLoadingUnits.push({ unit, durationMs: maxUnitDuration });
-        }
+    for (const bookletId of uniqueBookletIds) {
+      const findings = analyzeBookletEvents({
+        logs: logsByBooklet.get(bookletId) || [],
+        bookletSessions: sessionsByBooklet.get(bookletId) || [],
+        bookletUnits: unitsByBooklet.get(bookletId) || [],
+        unitLogsByUnit,
+        thresholds
       });
-      const maxSessionLoadTime = Math.max(0, ...longLoadingSessions);
-      const maxUnitLoadTime = Math.max(
-        0,
-        ...longLoadingUnits.map(item => item.durationMs)
-      );
-      const maxLoadTime = Math.max(maxSessionLoadTime, maxUnitLoadTime);
-      if (maxLoadTime >= thresholds.longLoadingThresholdMs) {
-        const evidence = maxUnitLoadTime > maxSessionLoadTime ?
-          `Maximale Unit-Ladezeit ${Math.round(maxUnitLoadTime)} ms` :
-          `Maximale LOADCOMPLETE-Ladezeit ${Math.round(maxSessionLoadTime)} ms`;
-        this.addLogAnomaly(result, bookletId, {
-          code: 'long_loading',
-          severity: 'warning',
-          label: 'Lange Ladezeit',
-          evidence,
-          count: longLoadingSessions.length + longLoadingUnits.length
-        });
-      }
-
-      const timerLogs = logs.filter(log => log.key === 'TESTLETS_TIMELEFT');
-      const lastTimer = [...timerLogs].sort((a, b) => {
-        const tsDelta = Number(b.ts || 0) - Number(a.ts || 0);
-        return tsDelta || (Number(b.id || 0) - Number(a.id || 0));
-      })[0];
-      if (
-        lastTimer &&
-        nonZeroTimerPattern.test(String(lastTimer.parameter || ''))
-      ) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'timer_left_on_exit',
-          severity: 'warning',
-          label: 'Restzeit am Ende',
-          evidence: `Letzter Timerstatus: ${lastTimer.parameter}`,
-          count: 1
-        });
-      }
-      if (
-        timerLogs.length > 0 &&
-        timerLogs.some(log => nonZeroTimerPattern.test(String(log.parameter || ''))) &&
-        !timerLogs.some(log => zeroTimerPattern.test(String(log.parameter || '')))
-      ) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'timer_never_finished',
-          severity: 'warning',
-          label: 'Timer nicht beendet',
-          evidence: 'Timer wurde gesetzt, aber kein 0-Status gefunden.',
-          count: 1
-        });
-      }
-
-      const focusLogs = logs.filter(log => log.key === 'FOCUS');
-      let currentFocusLost: BookletLog | null = null;
-      let maxFocusLostMs = 0;
-      for (const log of focusLogs) {
-        if (log.parameter === 'HAS_NOT' && currentFocusLost === null) {
-          currentFocusLost = log;
-          continue;
-        }
-        if (log.parameter === 'HAS' && currentFocusLost !== null) {
-          const startTs = this.toLogTimestamp(currentFocusLost.ts);
-          const endTs = this.toLogTimestamp(log.ts);
-          if (startTs !== null && endTs !== null && endTs >= startTs) {
-            maxFocusLostMs = Math.max(maxFocusLostMs, endTs - startTs);
-          }
-          currentFocusLost = null;
-        }
-      }
-      if (currentFocusLost !== null && allTimestamps.length > 0) {
-        const startTs = this.toLogTimestamp(currentFocusLost.ts);
-        const endTs = Math.max(...allTimestamps);
-        if (startTs !== null && endTs >= startTs) {
-          maxFocusLostMs = Math.max(maxFocusLostMs, endTs - startTs);
-        }
-      }
-      if (maxFocusLostMs >= thresholds.focusLostThresholdMs) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'focus_lost_long',
-          severity: 'warning',
-          label: 'Langer Fokusverlust',
-          evidence: `Längste Fokus-Abwesenheit ${this.formatDurationForEvidence(maxFocusLostMs)}`,
-          count: 1
-        });
-      }
-
-      const visitedUnitAliases = new Set(
-        logs
-          .filter(log => log.key === 'CURRENT_UNIT_ID')
-          .map(log => String(log.parameter || '').trim())
-          .filter(Boolean)
-      );
-      const unitAliases = bookletUnits
-        .map(unit => String(unit.alias || '').trim())
-        .filter(Boolean);
-      const missingUnitAliases = unitAliases.filter(alias => !visitedUnitAliases.has(alias));
-      if (unitAliases.length > 0 && missingUnitAliases.length > 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'unit_progress_incomplete',
-          severity: 'warning',
-          label: 'Units fehlen',
-          evidence: `${missingUnitAliases.length} von ${unitAliases.length} Unit-Aliasen ohne CURRENT_UNIT_ID`,
-          count: missingUnitAliases.length
-        });
-      }
-
-      let incompleteUnitProgressCount = 0;
-      let playerStuckCount = 0;
-      bookletUnits.forEach(unit => {
-        const logsForUnit = unitLogsByUnit.get(unit.id) || [];
-        ['PRESENTATION_PROGRESS', 'RESPONSE_PROGRESS'].forEach(key => {
-          const progressLogs = logsForUnit
-            .filter(log => log.key === key)
-            .sort((a, b) => {
-              const tsDelta = Number(b.ts || 0) - Number(a.ts || 0);
-              return tsDelta || (Number(b.id || 0) - Number(a.id || 0));
-            });
-          const lastProgress = progressLogs[0];
-          if (lastProgress && lastProgress.parameter !== 'complete') {
-            incompleteUnitProgressCount += 1;
-          }
-        });
-
-        const playerLoading = logsForUnit.filter(
-          log => log.key === 'PLAYER' && log.parameter === 'LOADING'
-        ).length;
-        const playerRunning = logsForUnit.filter(
-          log => log.key === 'PLAYER' && log.parameter === 'RUNNING'
-        ).length;
-        if (playerLoading > playerRunning) {
-          playerStuckCount += 1;
-        }
-      });
-      if (incompleteUnitProgressCount > 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'progress_incomplete',
-          severity: 'warning',
-          label: 'Progress unvollständig',
-          evidence: `${incompleteUnitProgressCount} finale Unit-Progress-Werte nicht complete`,
-          count: incompleteUnitProgressCount
-        });
-      }
-      if (playerStuckCount > 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'player_stuck_loading',
-          severity: 'critical',
-          label: 'Player hängt',
-          evidence: `${playerStuckCount} Unit(s) mit mehr PLAYER=LOADING als PLAYER=RUNNING`,
-          count: playerStuckCount
-        });
-      }
-
-      const debugCommands = logs.filter(
-        log => log.key === 'command executed' &&
-          String(log.parameter || '').toLowerCase().includes('debug')
-      );
-      if (debugCommands.length > 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'debug_command',
-          severity: 'info',
-          label: 'Debug-Befehl',
-          evidence: `${debugCommands.length} command executed : debug Eintrag/Einträge`,
-          count: debugCommands.length
-        });
-      }
-
-      if (allTimestamps.length > 1) {
-        const span = Math.max(...allTimestamps) - Math.min(...allTimestamps);
-        if (span >= thresholds.sessionSpanThresholdMs) {
-          this.addLogAnomaly(result, bookletId, {
-            code: 'session_span_long',
-            severity: 'info',
-            label: 'Lange Zeitspanne',
-            evidence: `Logs verteilen sich über ${this.formatDurationForEvidence(span)}`,
-            count: 1
-          });
-        }
-      }
-
-      if (logs.length > 0 && startedLogs.length === 0) {
-        this.addLogAnomaly(result, bookletId, {
-          code: 'orphan_logs',
-          severity: 'info',
-          label: 'Logs ohne Start',
-          evidence: 'Booklet-Logs vorhanden, aber kein CONTROLLER-Start gefunden.',
-          count: 1
-        });
-      }
-    });
-
-    result.forEach(list => list.sort((a, b) => {
-      const severityDelta =
-        this.getLogAnomalySortValue(a.severity) -
-        this.getLogAnomalySortValue(b.severity);
-      return severityDelta || a.label.localeCompare(b.label);
-    }));
-
+      if (findings.length) result.set(bookletId, findings);
+    }
     return result;
   }
 
@@ -1179,29 +514,7 @@ export class TestResultsAnomaliesService {
     return summary;
   }
 
-  async getLogAnomalyDetails(
-    workspaceId: number,
-    options: {
-      longLoadingThresholdMs?: number | string;
-      focusLostThresholdMs?: number | string;
-      sessionSpanThresholdMs?: number | string;
-      repeatedStartThreshold?: number | string;
-      limit?: number | string;
-    } = {}
-  ): Promise<LogAnomalyDetailsResponse> {
-    if (!workspaceId || workspaceId <= 0) {
-      throw new Error('Invalid workspaceId provided');
-    }
-
-    const parsedLimit = Number(String(options.limit ?? '').trim() || 200);
-    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ?
-      Math.min(Math.round(parsedLimit), 1000) :
-      200;
-
-    const exclusions =
-      await this.workspaceExclusionService.resolveExclusionsForQueries(
-        workspaceId
-      );
+  private async loadDetailBooklets(workspaceId: number, exclusions: ResolvedWorkspaceExclusions) {
     const rows = await this.bookletRepository
       .createQueryBuilder('bookletEntity')
       .innerJoin('bookletEntity.person', 'person')
@@ -1228,7 +541,7 @@ export class TestResultsAnomaliesService {
     const ignoredBooklets = new Set(
       exclusions.ignoredBooklets.map(normalizeExclusionBookletId)
     );
-    const filteredRows = rows.filter(row => {
+    return rows.filter(row => {
       if (ignoredBooklets.size === 0) {
         return true;
       }
@@ -1237,6 +550,32 @@ export class TestResultsAnomaliesService {
       );
       return !ignoredBooklets.has(normalizedBooklet);
     });
+  }
+
+  async getLogAnomalyDetails(
+    workspaceId: number,
+    options: {
+      longLoadingThresholdMs?: number | string;
+      focusLostThresholdMs?: number | string;
+      sessionSpanThresholdMs?: number | string;
+      repeatedStartThreshold?: number | string;
+      limit?: number | string;
+    } = {}
+  ): Promise<LogAnomalyDetailsResponse> {
+    if (!workspaceId || workspaceId <= 0) {
+      throw new Error('Invalid workspaceId provided');
+    }
+
+    const parsedLimit = Number(String(options.limit ?? '').trim() || 200);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ?
+      Math.min(Math.round(parsedLimit), 1000) :
+      200;
+
+    const exclusions =
+      await this.workspaceExclusionService.resolveExclusionsForQueries(
+        workspaceId
+      );
+    const filteredRows = await this.loadDetailBooklets(workspaceId, exclusions);
     const bookletIds = filteredRows
       .map(row => Number(row.bookletId))
       .filter(id => Number.isFinite(id) && id > 0);
@@ -1256,8 +595,8 @@ export class TestResultsAnomaliesService {
         }
         const maxSeverity = anomalies.reduce<LogAnomalySeverity>(
           (current, anomaly) => {
-            const anomalySort = this.getLogAnomalySortValue(anomaly.severity);
-            const currentSort = this.getLogAnomalySortValue(current);
+            const anomalySort = severityOrder[anomaly.severity];
+            const currentSort = severityOrder[current];
             return anomalySort < currentSort ? anomaly.severity : current;
           },
           'info'
@@ -1276,8 +615,8 @@ export class TestResultsAnomaliesService {
       .filter((row): row is LogAnomalyDetailRow => row !== null)
       .sort((a, b) => {
         const severityDelta =
-          this.getLogAnomalySortValue(a.maxSeverity) -
-          this.getLogAnomalySortValue(b.maxSeverity);
+          severityOrder[a.maxSeverity] -
+          severityOrder[b.maxSeverity];
         return severityDelta ||
           a.code.localeCompare(b.code) ||
           a.booklet.localeCompare(b.booklet);

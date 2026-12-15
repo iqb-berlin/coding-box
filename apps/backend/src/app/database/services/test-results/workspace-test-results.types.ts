@@ -226,9 +226,7 @@ export type LogAnomalySessionRow = {
   loadcompletems: number | null;
 };
 
-export interface FlatResponseOptions {
-  page: number;
-  limit: number;
+export interface FlatResponseFilterCriteria {
   code?: string;
   group?: string;
   login?: string;
@@ -240,7 +238,6 @@ export interface FlatResponseOptions {
   tags?: string;
   geogebra?: string;
   audioLow?: string;
-  hasValue?: string;
   audioLowThreshold?: number | string;
   shortProcessing?: string;
   shortProcessingThresholdMs?: number | string;
@@ -248,13 +245,36 @@ export interface FlatResponseOptions {
   longLoadingThresholdMs?: number | string;
   processingDurations?: string;
   processingDurationThresholdMs?: number | string;
-  processingDurationMin?: string;
-  processingDurationMax?: string;
   unitProgress?: string;
   sessionBrowsers?: string;
   sessionOs?: string;
   sessionScreens?: string;
   sessionIds?: string;
+}
+
+export interface FlatResponseFilterOptions {
+  codes: string[];
+  groups: string[];
+  logins: string[];
+  booklets: string[];
+  units: string[];
+  responses: string[];
+  responseStatuses: string[];
+  tags: string[];
+  processingDurations: string[];
+  unitProgresses: string[];
+  sessionBrowsers: string[];
+  sessionOs: string[];
+  sessionScreens: string[];
+  sessionIds: string[];
+}
+
+export interface FlatResponseOptions extends FlatResponseFilterCriteria {
+  page: number;
+  limit: number;
+  hasValue?: string;
+  processingDurationMin?: string;
+  processingDurationMax?: string;
   logAnomalies?: string;
   includeLogAnomalies?: string;
   focusLostThresholdMs?: number | string;
