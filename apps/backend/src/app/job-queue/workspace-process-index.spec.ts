@@ -7,9 +7,10 @@ describe('Workspace process index', () => {
 
   function indexedQueue() {
     const readEvents = jest.fn().mockResolvedValue([added]);
+    const readProjection = jest.fn().mockResolvedValue(['{"processOwner":7}', '100']);
     const client = {
       runCommand: async (command: string, args: string[]) => (
-        command === 'xrevrange' ? readEvents(args) : ['{"processOwner":7}', '100']
+        command === 'xrevrange' ? readEvents(args) : readProjection(args)
       )
     };
     const queue = {
@@ -20,8 +21,21 @@ describe('Workspace process index', () => {
     };
     const index = new WorkspaceProcessIndex();
     const lookup = () => index.lookup(queue as unknown as Queue, 7, jest.fn());
-    return { lookup, readEvents, getRanges: queue.getRanges };
+    return {
+      lookup, readEvents, readProjection, getRanges: queue.getRanges
+    };
   }
+
+  it.each([
+    { reason: 'job replacement', events: [['3-0', ['event', 'added', 'jobId', 'owned']], ['2-0', ['event', 'removed', 'jobId', 'owned']], added] },
+    { reason: 'stream gap', events: [progress('3-0')] }
+  ])('refreshes the timestamp of a reused ID after a $reason', async ({ events }) => {
+    const { lookup, readEvents, readProjection } = indexedQueue();
+    expect(await lookup()).toMatchObject([{ id: 'owned', timestamp: 100 }]);
+    readEvents.mockResolvedValueOnce(events);
+    readProjection.mockResolvedValueOnce(['{"processOwner":7}', '300']);
+    expect(await lookup()).toMatchObject([{ id: 'owned', timestamp: 300 }]);
+  });
 
   it('advances over consecutive progress updates without postponing reconciliation', async () => {
     const { lookup, readEvents, getRanges } = indexedQueue();

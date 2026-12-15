@@ -60,10 +60,10 @@ export class ExternalCodingImportProcessor extends WorkspaceWorkerHost {
         requestedByUserId
       );
 
-      // Store full result (including affectedRows) in cache for later retrieval
+      // A retry after job removal can reuse its receipt while the old result is still cached.
       await this.cacheService.set(
         `external-coding-import-result:${job.id}`,
-        result,
+        { ...result, importRunId: job.data.importRunId },
         3600
       );
 

@@ -273,11 +273,19 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
       expect(await workspaceJobs.listProcessPage(81, 0, 1, upload)).toMatchObject({ items: [upload], total: 2 });
       expect(load).not.toHaveBeenCalled();
       expect(ranges).toHaveBeenCalledTimes(1);
-      const newer = await stats.add('stats', { workspaceId: 81 }, { timestamp: 120 });
+      const newer = await stats.add('stats', { workspaceId: 81 }, withQueueJobId({ timestamp: 120 }, 81));
       expect(await workspaceJobs.listProcessPage(81, 1, 1, upload)).toMatchObject({ items: [upload], total: 3 });
       await owned.remove();
       expect(await workspaceJobs.listProcessPage(81, 0, 5)).toMatchObject({ items: [{ id: newer.id }], total: 1 });
       expect(load.mock.calls).toEqual([[newer.id]]);
+      // A receipt can be reused after removal without an intermediate lookup.
+      await newer.remove();
+      await stats.add('stats', { workspaceId: 81 }, withQueueJobId({ jobId: newer.id, timestamp: 140 }, 81));
+      const middle = await stats.add('stats', { workspaceId: 81 }, { timestamp: 130 });
+      expect(await workspaceJobs.listProcessPage(81, 0, 1)).toMatchObject({
+        items: [{ id: newer.id, timestamp: 140 }], total: 2
+      });
+      expect(await workspaceJobs.listProcessPage(81, 1, 1)).toMatchObject({ items: [{ id: middle.id }] });
     } finally {
       load.mockRestore();
       history.mockRestore();

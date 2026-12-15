@@ -29,7 +29,8 @@ describe('WorkspaceCodingImportController', () => {
         cacheService as never
       ),
       externalCodingImportService,
-      jobQueueService
+      jobQueueService,
+      cacheService
     };
   };
 
@@ -73,6 +74,20 @@ describe('WorkspaceCodingImportController', () => {
     } finally {
       if (file) removeExternalCodingImportFile(file);
     }
+  });
+
+  it('serves completed legacy results only for jobs without a run ID', async () => {
+    const { controller, jobQueueService, cacheService } = createController();
+    const result = {
+      message: 'done', processedRows: 5, updatedRows: 5, errors: [], affectedRows: []
+    };
+    cacheService.get.mockResolvedValue(result);
+    const legacy = { data: { workspaceId: 17 }, getState: async () => 'completed' };
+    jobQueueService.getExternalCodingImportJob.mockResolvedValueOnce(legacy).mockResolvedValueOnce({
+      ...legacy, data: { ...legacy.data, importRunId: 'replacement' }
+    });
+    await expect(controller.getExternalCodingImportResult(17, 'receipt')).resolves.toEqual(result);
+    await expect(controller.getExternalCodingImportResult(17, 'receipt')).rejects.toMatchObject({ status: 404 });
   });
 
   it('removes staged data if queue insertion fails', async () => {

@@ -8,6 +8,7 @@ export type ProcessPointer = {
 };
 
 type Entry = ProcessPointer & { owner?: number };
+type QueueEvent = [string, string[]];
 
 interface QueueIndex {
   cursor?: string;
@@ -19,15 +20,30 @@ interface QueueIndex {
 // Include the previous event so trimming or a burst beyond the limit forces reconciliation.
 const MAX_PROGRESS_EVENTS = 256;
 
-function isProgressEvent(fields: string[]): boolean {
+function eventField(fields: string[], name: string): string | undefined {
   for (let i = 0; i < fields.length; i += 2) {
-    if (fields[i] === 'event') return fields[i + 1] === 'progress';
+    if (fields[i] === name) return fields[i + 1];
   }
-  return false;
+  return undefined;
 }
 
-// Queue IDs, timestamps and owners are immutable. Never retain payloads, results
-// or state. For validation jobs the owner key is the authoritative task ID.
+function partitionEntries(ids: string[], previous: QueueIndex | undefined, changes: QueueEvent[] | undefined) {
+  // A removed job may be added again under the same ID between reads.
+  // After a stream gap even unchanged IDs need their projections checked.
+  const added = new Set(changes?.filter(([, fields]) => eventField(fields, 'event') === 'added')
+    .map(([, fields]) => eventField(fields, 'jobId')));
+  const entries = new Map<string, Entry>();
+  const missing: string[] = [];
+  for (const id of ids) {
+    const cached = changes && !added.has(id) && previous?.entries.get(id);
+    if (cached) entries.set(id, cached);
+    else missing.push(id);
+  }
+  return { entries, missing, added };
+}
+
+// Never retain payloads, results or state. For validation jobs the owner key
+// is the authoritative task ID.
 export class WorkspaceProcessIndex {
   private readonly indexes = new WeakMap<Queue, QueueIndex>();
   private readonly pending = new WeakMap<Queue, Promise<QueueIndex>>();
@@ -47,25 +63,25 @@ export class WorkspaceProcessIndex {
   private async refresh(queue: Queue): Promise<QueueIndex> {
     const client = await queue.getBackend().client;
     const previous = this.indexes.get(queue);
-    const anchor = previous && Date.now() - previous.builtAt < 60_000 ? previous.cursor : undefined;
+    const anchor = previous?.cursor;
     // Read the watermark before reconciliation. Only skip an ID scan when the
     // entire interval since the last lookup consists of progress updates.
     const events = await client.runCommand('xrevrange', [
       queue.toKey('events'), '+', anchor ?? '-', 'COUNT', anchor ? MAX_PROGRESS_EVENTS + 1 : 1
-    ]) as [string, string[]][];
+    ]) as QueueEvent[];
     const cursor = events[0]?.[0];
-    if (previous && anchor && events[events.length - 1]?.[0] === anchor &&
-        events.slice(0, -1).every(([, fields]) => isProgressEvent(fields))) {
+    const changes = anchor && events[events.length - 1]?.[0] === anchor ? events.slice(0, -1) : undefined;
+    if (previous && changes && Date.now() - previous.builtAt < 60_000 &&
+        changes.every(([, fields]) => eventField(fields, 'event') === 'progress')) {
       // Progress is read from the live job on the requested page. Keep the original rebuild deadline.
       previous.cursor = cursor;
       return previous;
     }
 
     const ids = await queue.getRanges(['active', 'waiting', 'prioritized', 'delayed', 'completed', 'failed'], 0, -1);
-    const entries = new Map<string, Entry>();
+    const { entries, missing, added } = partitionEntries(ids, previous, changes);
     const byOwner = new Map<number, ProcessPointer[]>();
     const batchSize = queue.name === 'test-results-upload' ? 1 : 25;
-    const missing = ids.filter(id => !previous?.entries.has(id));
     for (let i = 0; i < missing.length; i += batchSize) {
       await Promise.all(missing.slice(i, i + batchSize).map(async id => {
         const [opts, timestamp] = await client.runCommand('hmget', [queue.toKey(id), 'opts', 'timestamp']) as [string | null, string];
@@ -73,7 +89,12 @@ export class WorkspaceProcessIndex {
         const projected = JSON.parse(opts).processOwner;
         let owner = projected === undefined ? undefined : Number(projected);
         if (owner === undefined) {
-          // Existing jobs lack the projection. Read each legacy input only once.
+          // Avoid reloading large legacy inputs when only the event history was trimmed.
+          const cached = previous?.entries.get(id);
+          if (cached && !added.has(id) && cached.timestamp === Number(timestamp)) {
+            entries.set(id, cached);
+            return;
+          }
           const raw = await client.runCommand('hget', [queue.toKey(id), 'data']) as string | null;
           if (!raw) return;
           const data = JSON.parse(raw);
@@ -87,10 +108,8 @@ export class WorkspaceProcessIndex {
       }));
     }
     for (const id of ids) {
-      const entry = previous?.entries.get(id) ?? entries.get(id);
-      if (!entry) continue;
-      entries.set(id, entry);
-      if (!entry.owner) continue;
+      const entry = entries.get(id);
+      if (!entry?.owner) continue;
       const bucket = byOwner.get(entry.owner) ?? [];
       bucket.push(entry);
       byOwner.set(entry.owner, bucket);

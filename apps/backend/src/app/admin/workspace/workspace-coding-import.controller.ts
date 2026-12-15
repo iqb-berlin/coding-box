@@ -22,6 +22,7 @@ import { requireJobId } from '../../job-queue/job-queue.util';
 import { createExternalCodingImportFile, externalImportJobId, removeExternalCodingImportFile } from '../../job-queue/external-coding-import-file.util';
 import { getErrorMessage } from '../../utils/error.util';
 import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import type { ExternalCodingImportResultDto } from '../../../../../../api-dto/coding/external-coding-import-result.dto';
 import { ValidatedBody } from '../../http/validated-body.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
@@ -269,22 +270,21 @@ export class WorkspaceCodingImportController {
   async getExternalCodingImportResult(
     @WorkspaceId() workspace_id: number,
     @Param('jobId') jobId: string
-  ): Promise<unknown> {
+  ): Promise<ExternalCodingImportResultDto> {
     // Verify job belongs to this workspace
     const job = await this.jobQueueService.getExternalCodingImportJob(jobId);
-    if (!job || job.data.workspaceId !== workspace_id) {
+    if (!job || job.data.workspaceId !== workspace_id || await job.getState() !== 'completed') {
       throw new NotFoundException(`Job ${jobId} not found`);
     }
 
     const cacheKey = `external-coding-import-result:${jobId}`;
-    const result = await this.cacheService.get(cacheKey);
-    if (!result) {
-      throw new NotFoundException(
-        `Result for job ${jobId} not found. It may have expired.`
-      );
+    const cached = await this.cacheService.get<ExternalCodingImportResultDto & { importRunId?: string }>(cacheKey);
+    if (cached) {
+      // Older jobs and their matching cached results both lack an importRunId.
+      const { importRunId, ...result } = cached;
+      if (importRunId === job.data.importRunId) return result;
     }
-
-    return result;
+    throw new NotFoundException(`Result for job ${jobId} not found. It may have expired.`);
   }
 
   @Post(':workspace_id/coding/external-coding-import')

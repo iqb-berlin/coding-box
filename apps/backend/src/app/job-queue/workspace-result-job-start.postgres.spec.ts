@@ -6,7 +6,7 @@ import { ConflictException, ExecutionContext } from '@nestjs/common';
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getDataSourceToken, getRepositoryToken } from '@nestjs/typeorm';
-import { Queue } from 'bullmq';
+import { Queue, Worker } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { requestIdMiddleware } from '../http/request-id.middleware';
 import { WorkspaceCodingVersionController } from '../admin/workspace/workspace-coding-version.controller';
@@ -253,6 +253,49 @@ integration('Workspace result job starts with two API instances', () => {
       expect(await apps[1].get(JobQueueService).cancelWorkspaceJob(7, 'external-coding-import', job.id!)).toBe(true);
       expect(fs.existsSync(path.dirname(file))).toBe(false);
     } finally { removeExternalCodingImportFile(file); }
+  });
+
+  it('never returns a previous import result when a removed receipt is reused and the cache write fails', async () => {
+    const connection = { host: process.env.BULLMQ_TEST_REDIS_HOST, port: Number(process.env.BULLMQ_TEST_REDIS_PORT) };
+    const redis = new Redis({ ...connection, keyPrefix: prefix });
+    const cache = new CacheService(redis);
+    const worker = new Worker('external-coding-import', null, { prefix, connection, autorun: false });
+    const jobs = apps[0].get(JobQueueService);
+    const result = {
+      message: 'done', processedRows: 5, updatedRows: 5, errors: [], affectedRows: []
+    };
+    const importService = {
+      importExternalCoding: jest.fn().mockResolvedValueOnce(result).mockResolvedValueOnce({ ...result, updatedRows: 0 })
+    } as unknown as ExternalCodingImportService;
+    const controller = new WorkspaceCodingImportController(importService, jobs, cache);
+    const processor = new ExternalCodingImportProcessor(importService, cache);
+    const submit = () => controller.applyExternalCodingImport(17, {
+      file: Buffer.from('synthetic').toString('base64'), fileName: 'codes.csv'
+    }, { user: { id: 1 }, requestId: 'retry' });
+    const run = async () => {
+      const job = await worker.getNextJob('worker', { block: false });
+      const summary = await processor.processWorkspaceJob(job);
+      await job.moveToCompleted(summary, 'worker', false);
+      return job;
+    };
+    let key: string | undefined;
+    try {
+      const receipt = await submit();
+      key = `external-coding-import-result:${receipt.jobId}`;
+      const old = await run();
+      await expect(controller.getExternalCodingImportResult(17, receipt.jobId)).resolves.toEqual(result);
+      await old.remove();
+      expect(await submit()).toEqual(receipt);
+      await expect(controller.getExternalCodingImportResult(17, receipt.jobId)).rejects.toMatchObject({ status: 404 });
+      jest.spyOn(cache, 'set').mockResolvedValueOnce(false);
+      const current = await run();
+      expect(current.data.importRunId).not.toEqual(old.data.importRunId);
+      await expect(controller.getExternalCodingImportResult(17, receipt.jobId)).rejects.toMatchObject({ status: 404 });
+    } finally {
+      if (key) await cache.delete(key);
+      redis.disconnect();
+      await worker.close(true);
+    }
   });
 
   it('blocks a reset during an admitted result upload, independently of start order', async () => {

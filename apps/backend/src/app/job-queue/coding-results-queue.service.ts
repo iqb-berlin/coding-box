@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Job, JobsOptions, Queue } from 'bullmq';
@@ -29,6 +30,8 @@ export interface TestPersonCodingJobData {
 
 export interface ExternalCodingImportJobData {
   workspaceId: number;
+  // Jobs queued before the rollout have no run ID.
+  importRunId?: string;
   requestedByUserId: number;
   tempFilePath: string;
   fileName: string;
@@ -167,7 +170,7 @@ export class CodingResultsQueueService {
     options?: JobsOptions
   ): Promise<Job<ExternalCodingImportJobData>> {
     return this.startResultJob('external-coding-import', data.workspaceId, () => (
-      this.externalCodingImportQueue.add('external-coding-import', data, withQueueJobId({
+      this.externalCodingImportQueue.add('external-coding-import', { ...data, importRunId: randomUUID() }, withQueueJobId({
         attempts: 1,
         removeOnComplete: { age: 3600 },
         removeOnFail: { age: 86400 },
