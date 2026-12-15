@@ -32,6 +32,8 @@ export type ValidationStatus = 'not-run' | 'running' | 'success' | 'failed';
     .validation-panel-header {
       display: flex;
       justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 4px 8px;
       align-items: center;
       padding: 6px 10px;
       border-radius: 6px;
@@ -40,7 +42,7 @@ export type ValidationStatus = 'not-run' | 'running' | 'success' | 'failed';
 
     .validation-panel-header.validation-running {
       background-color: rgba(33, 150, 243, 0.04);
-      border-left-color: #2196F3;
+      border-left-color: var(--primary);
     }
 
     .validation-panel-header.validation-success {
@@ -64,6 +66,10 @@ export type ValidationStatus = 'not-run' | 'running' | 'success' | 'failed';
       gap: 8px;
     }
 
+    .header-badge {
+      margin-left: auto;
+    }
+
     .title-text {
       font-weight: 500;
     }
@@ -81,7 +87,7 @@ export type ValidationStatus = 'not-run' | 'running' | 'success' | 'failed';
 
     .validation-badge.validation-running {
       background-color: rgba(33, 150, 243, 0.06);
-      color: #0D47A1;
+      color: var(--primary);
     }
 
     .validation-badge.validation-success {

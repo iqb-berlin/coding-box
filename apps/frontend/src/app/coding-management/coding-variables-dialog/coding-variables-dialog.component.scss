@@ -280,6 +280,12 @@ mat-chip-set {
     align-items: stretch;
   }
 
+  .filter-container .coding-scheme-checkbox {
+    white-space: normal;
+    margin-left: 0;
+    min-width: 0;
+  }
+
   .table-container {
     max-height: 350px;
   }

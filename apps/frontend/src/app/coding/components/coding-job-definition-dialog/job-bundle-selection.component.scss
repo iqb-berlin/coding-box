@@ -7,7 +7,7 @@
 
   .bundles-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
     gap: 16px;
 
     .bundle-card {
@@ -26,7 +26,7 @@
 
       &.selected {
         border-color: #1976d2;
-        background-color: #e3f2fd;
+        background-color: var(--ws-canvas);
       }
 
       &.read-only {
@@ -100,7 +100,7 @@
 
             .variable-preview-more {
               font-size: 0.85rem;
-              color: #1976d2;
+              color: var(--primary);
               padding: 4px 0;
               font-weight: 500;
             }

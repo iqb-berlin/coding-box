@@ -23,6 +23,42 @@
     divider-color: var(--ws-line),
   ));
 
+  .mat-mdc-dialog-container {
+    // Let long labels grow while preserving the touch target and icon alignment.
+    .mdc-button {
+      max-inline-size: 100%;
+      height: auto;
+      min-height: 36px;
+      padding-block: 6px;
+      line-height: 1.35;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    mat-icon {
+      flex-shrink: 0;
+      overflow-wrap: normal;
+    }
+
+    :is(.mat-mdc-dialog-title, .dialog-header) > h2 {
+      margin: 0;
+      color: var(--ws-ink);
+      font-size: 1.125rem;
+      line-height: 1.4;
+    }
+
+    .dialog-header .mat-mdc-dialog-title,
+    .mat-mdc-dialog-title > .dialog-header {
+      padding: 0;
+      margin: 0;
+      border: 0;
+    }
+
+    :is(.mat-mdc-dialog-content, .dialog-content) > p:first-child {
+      margin-block-start: 0;
+    }
+  }
+
   .mat-mdc-dialog-title::before {
     display: none;
   }
@@ -59,7 +95,7 @@
   .mat-mdc-dialog-container .mat-mdc-dialog-content,
   .dialog-content {
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
 
   :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions) {
@@ -88,16 +124,31 @@
       max-height: calc(100dvh - 16px) !important;
     }
 
+    .cdk-overlay-pane.mat-mdc-dialog-panel:has(ngx-codebook-export) {
+      width: calc(100vw - 16px) !important;
+    }
+
+    .mat-mdc-dialog-container {
+      :is(coding-box-job-variable-selection, coding-box-job-bundle-selection, coding-box-variable-bundle-dialog) .filter-field {
+        flex: 1 1 12rem;
+        min-width: 0;
+      }
+
+      .quick-selection-tools {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .mat-expansion-panel-body {
+        padding-inline: 10px;
+      }
+    }
+
     :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions, .selection-actions) {
       flex-wrap: wrap;
 
       > button:not(.mat-mdc-icon-button) {
         min-height: 40px;
-        height: auto;
-        padding-block: 6px;
-        white-space: normal;
-        overflow-wrap: anywhere;
-        line-height: 1.35;
       }
     }
   }

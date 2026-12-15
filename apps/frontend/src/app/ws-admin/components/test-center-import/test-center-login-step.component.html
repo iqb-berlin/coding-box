@@ -40,7 +40,7 @@
           <mat-icon matSuffix>cloud</mat-icon>
         </mat-form-field>
 
-        <mat-form-field appearance="outline">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
           <mat-label>{{ 'ui-text.test-center-login-step.use-instance-url' | translate }}</mat-label>
           <input formControlName="testCenterIndividual" matInput type="text" [readonly]="authenticating()" />
           <mat-icon matSuffix>link</mat-icon>

@@ -36,14 +36,14 @@
       .section-title {
         font-size: 18px;
         font-weight: 500;
-        color: #1976d2;
+        color: var(--primary);
         margin: 0 0 16px 0;
         display: flex;
         align-items: center;
 
         mat-icon {
           margin-right: 8px;
-          color: #1976d2;
+          color: var(--primary);
         }
       }
 
@@ -72,7 +72,7 @@
 
     .workspace-section {
       flex: 1;
-      min-width: 250px;
+      min-width: 0;
     }
 
     .form-actions {

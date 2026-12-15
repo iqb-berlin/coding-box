@@ -1,4 +1,27 @@
 @mixin layout {
+  coding-box-error-message-display {
+    .auth-login-failed {
+      background: #fff3f1;
+      color: #8c2822;
+      border-inline-start: 4px solid #ba342c;
+    }
+
+    .error-message {
+      flex-wrap: wrap;
+      gap: 8px;
+      border-radius: var(--ws-radius);
+    }
+
+    .error-content {
+      flex: 1 1 16rem;
+      min-width: 0;
+    }
+
+    .error-actions {
+      margin-left: auto;
+    }
+  }
+
   .workspace-alert {
     background: #fff3f1;
     color: #8c2822;
@@ -27,6 +50,15 @@
   mat-form-field {
     min-inline-size: 0;
     max-inline-size: 100%;
+  }
+
+  .mat-mdc-form-field-infix {
+    min-width: 0;
+  }
+
+  .mat-button-toggle-group {
+    max-inline-size: 100%;
+    flex-wrap: wrap;
   }
 
   .mat-mdc-card {

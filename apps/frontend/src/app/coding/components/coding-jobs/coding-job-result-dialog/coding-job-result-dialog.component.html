@@ -229,9 +229,9 @@
   }
 
   <div class="dialog-actions">
-    <button mat-raised-button color="primary" type="button" (click)="closeDialog()">{{ 'deferred-view.close' | translate }}</button>
+    <button mat-button type="button" (click)="closeDialog()">{{ 'deferred-view.close' | translate }}</button>
     @if (data.canApplyResults !== false) {
-      <button mat-raised-button color="accent"
+      <button mat-raised-button color="primary"
         [disabled]="!canApplyCodingResults()"
         (click)="applyCodingResults()" [matTooltip]="getApplyButtonTooltip()">
         <mat-icon>input</mat-icon>

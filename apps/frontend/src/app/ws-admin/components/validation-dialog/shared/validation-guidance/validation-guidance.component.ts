@@ -69,9 +69,9 @@ import { MatIconModule } from '@angular/material/icon';
       align-items: flex-start;
       padding: 8px 16px;
       border-radius: 4px;
-      background-color: rgba(33, 150, 243, 0.1);
-      color: #2196F3;
-      border: 1px solid #2196F3;
+      background-color: var(--ws-canvas);
+      color: var(--ws-ink);
+      border-inline-start: 3px solid var(--primary);
     }
 
     .info-banner span {

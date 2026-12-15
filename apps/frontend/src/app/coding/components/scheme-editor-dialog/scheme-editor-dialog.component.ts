@@ -102,6 +102,8 @@ export interface SchemeEditorDialogData {
       display: flex;
       flex-direction: column;
       flex: 1;
+      min-height: 0;
+      max-height: none;
       padding: 0 !important;
       margin: 0 !important;
       overflow: hidden !important;
@@ -133,8 +135,7 @@ export interface SchemeEditorDialogData {
     }
 
     mat-dialog-actions {
-      margin: 0 !important;
-      padding: 0 !important;
+      margin: 0;
     }
 
     .save-warning {

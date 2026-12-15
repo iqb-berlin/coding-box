@@ -1,6 +1,6 @@
 <h2 mat-dialog-title>{{ 'ui-text.test-results-flat-table-settings-dialog.title' | translate }}</h2>
 
-<div mat-dialog-content style="overflow: auto; padding: 8px 24px 16px 24px">
+<div mat-dialog-content>
   <div style="margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">{{ 'ui-text.test-results-flat-table-settings-dialog.audio-filter' | translate }}</div>
   <mat-form-field
     appearance="outline"
@@ -9,7 +9,7 @@
     >
     <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.audio-threshold' | translate }}</mat-label>
     <input matInput type="number" step="0.01" [(ngModel)]="audioLowThreshold" />
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.audio-threshold-hint' | translate }}
     </mat-hint>
   </mat-form-field>
@@ -17,84 +17,64 @@
   <div style="margin-top: 8px; margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">
     {{ 'ui-text.test-results-flat-table-settings-dialog.log-filter' | translate }}
   </div>
-  <mat-form-field
-    appearance="outline"
-    style="width: 100%; margin-bottom: 16px"
-    subscriptSizing="dynamic"
-    >
-    <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.short-processing-threshold' | translate }}</mat-label>
-    <input
+  <label for="filter-short-processing-threshold">{{ 'ui-text.test-results-flat-table-settings-dialog.short-processing-threshold' | translate }}</label>
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="threshold">
+    <input id="filter-short-processing-threshold"
       matInput
       type="number"
       step="1000"
       [(ngModel)]="shortProcessingThresholdMs"
       />
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.short-processing-hint' | translate }}
     </mat-hint>
   </mat-form-field>
-  <mat-form-field
-    appearance="outline"
-    style="width: 100%; margin-top: 4px"
-    subscriptSizing="dynamic"
-    >
-    <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.long-loading-threshold' | translate }}</mat-label>
-    <input
+  <label for="filter-long-loading-threshold">{{ 'ui-text.test-results-flat-table-settings-dialog.long-loading-threshold' | translate }}</label>
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="threshold">
+    <input id="filter-long-loading-threshold"
       matInput
       type="number"
       step="1000"
       [(ngModel)]="longLoadingThresholdMs"
       />
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.long-loading-hint' | translate }}
     </mat-hint>
   </mat-form-field>
-  <mat-form-field
-    appearance="outline"
-    style="width: 100%; margin-top: 16px"
-    subscriptSizing="dynamic"
-    >
-    <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.focus-loss-threshold' | translate }}</mat-label>
-    <input
+  <label for="filter-focus-loss-threshold">{{ 'ui-text.test-results-flat-table-settings-dialog.focus-loss-threshold' | translate }}</label>
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="threshold">
+    <input id="filter-focus-loss-threshold"
       matInput
       type="number"
       step="10000"
       [(ngModel)]="focusLostThresholdMs"
       />
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.focus-loss-hint' | translate }}
     </mat-hint>
   </mat-form-field>
-  <mat-form-field
-    appearance="outline"
-    style="width: 100%; margin-top: 16px"
-    subscriptSizing="dynamic"
-    >
-    <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.session-span-threshold' | translate }}</mat-label>
-    <input
+  <label for="filter-session-span-threshold">{{ 'ui-text.test-results-flat-table-settings-dialog.session-span-threshold' | translate }}</label>
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="threshold">
+    <input id="filter-session-span-threshold"
       matInput
       type="number"
       step="60000"
       [(ngModel)]="sessionSpanThresholdMs"
       />
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.session-span-hint' | translate }}
     </mat-hint>
   </mat-form-field>
-  <mat-form-field
-    appearance="outline"
-    style="width: 100%; margin-top: 16px"
-    subscriptSizing="dynamic"
-    >
-    <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.repeated-start-threshold' | translate }}</mat-label>
-    <input
+  <label for="filter-repeated-start-threshold">{{ 'ui-text.test-results-flat-table-settings-dialog.repeated-start-threshold' | translate }}</label>
+  <mat-form-field appearance="outline" subscriptSizing="dynamic" class="threshold">
+    <input id="filter-repeated-start-threshold"
       matInput
       type="number"
       step="1"
       min="2"
       [(ngModel)]="repeatedStartThreshold"
       />
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.repeated-start-hint' | translate }}
     </mat-hint>
   </mat-form-field>
@@ -102,26 +82,24 @@
   <div style="margin-top: 16px; margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">
     {{ 'ui-text.test-results-flat-table-settings-dialog.processing-duration' | translate }}
   </div>
-  <div style="display: flex; gap: 12px; margin-bottom: 16px">
+  <div class="duration-range">
     <mat-form-field
       appearance="outline"
-      style="flex: 1"
       subscriptSizing="dynamic"
       >
       <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.minimum-duration' | translate }}</mat-label>
       <input matInput type="text" [(ngModel)]="processingDurationMin" />
-      <mat-hint style="white-space: normal; line-height: 1.35">
+      <mat-hint>
         {{ 'ui-text.test-results-flat-table-settings-dialog.duration-enabled-hint' | translate }}
       </mat-hint>
     </mat-form-field>
     <mat-form-field
       appearance="outline"
-      style="flex: 1"
       subscriptSizing="dynamic"
       >
       <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.maximum-duration' | translate }}</mat-label>
       <input matInput type="text" [(ngModel)]="processingDurationMax" />
-      <mat-hint style="white-space: normal; line-height: 1.35">
+      <mat-hint>
         {{ 'ui-text.test-results-flat-table-settings-dialog.duration-source-hint' | translate }}
       </mat-hint>
     </mat-form-field>
@@ -145,7 +123,7 @@
         </mat-option>
       }
     </mat-select>
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.session-filter-hint' | translate }}
     </mat-hint>
   </mat-form-field>
@@ -162,7 +140,7 @@
         </mat-option>
       }
     </mat-select>
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.session-filter-hint' | translate }}
     </mat-hint>
   </mat-form-field>
@@ -181,7 +159,7 @@
         </mat-option>
       }
     </mat-select>
-    <mat-hint style="white-space: normal; line-height: 1.35">
+    <mat-hint>
       {{ 'ui-text.test-results-flat-table-settings-dialog.session-filter-hint' | translate }}
     </mat-hint>
   </mat-form-field>

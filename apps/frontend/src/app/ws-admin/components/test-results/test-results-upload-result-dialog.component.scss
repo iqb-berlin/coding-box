@@ -32,6 +32,8 @@
 }
 
 .section {
+  min-width: 0;
+  overflow-x: auto;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 8px;
   padding: 12px 14px;
@@ -559,7 +561,7 @@ mat-tab-group {
 
     th,
     td {
-      padding: 6px 5px;
+      padding: 6px 3px;
     }
   }
 }

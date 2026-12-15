@@ -891,6 +891,7 @@ describe('Zoneless manual preparation workflows', () => {
   }
 
   it('recovers from a delayed bulk preview failure, renders the server distribution and creates only after confirmation', () => {
+    cy.viewport(1440, 900);
     setup();
     let previews = 0;
     let creates = 0;
@@ -916,6 +917,10 @@ describe('Zoneless manual preparation workflows', () => {
     cy.wait('@preview').its('response.statusCode').should('eq', 200);
     cy.get('coding-box-coding-job-bulk-creation-dialog').as('bulk');
     cy.get('@bulk').find('.matrix-header').should('contain.text', 'Coder A').and('contain.text', 'Coder B');
+    cy.get('@bulk').find('.dialog-actions').should($footer => {
+      const dialogWidth = $footer.closest('mat-dialog-container')[0].clientWidth;
+      expect($footer[0].offsetWidth).to.be.closeTo(dialogWidth, 1);
+    });
     cy.get('@bulk').find('.matrix-row').first().find('.data-cell').each(cell => {
       cy.wrap(cell).invoke('text').should('match', /^\s*5\s*$/);
     });

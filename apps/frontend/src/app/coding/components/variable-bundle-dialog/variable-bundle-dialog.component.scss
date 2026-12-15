@@ -170,7 +170,7 @@
 
   .selection-count {
     font-weight: 500;
-    color: #1976d2;
+    color: var(--primary);
   }
 }
 
@@ -179,7 +179,7 @@
 
   .variables-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
     gap: 12px;
 
     .variable-card {
@@ -198,7 +198,7 @@
 
       &.selected {
         border-color: #1976d2;
-        background-color: #e3f2fd;
+        background-color: var(--ws-canvas);
       }
 
       .variable-card-header {

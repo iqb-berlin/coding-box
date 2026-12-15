@@ -32,7 +32,8 @@
         <span>{{ 'ui-text.test-center-groups-step.empty' | translate }}</span>
       </div>
       } @else {
-      <div class="table-container">
+      <div class="table-container" tabindex="0" role="region"
+        [attr.aria-label]="'ui-text.test-center-groups-step.available-groups' | translate">
         <table mat-table [dataSource]="testGroups()" class="testgroups-table">
         <ng-container matColumnDef="select">
           <th mat-header-cell *matHeaderCellDef>

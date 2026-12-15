@@ -9,11 +9,11 @@
         </p>
       </div>
       <div class="fx-row-center-center fx-gap-10">
-        <button mat-raised-button color="accent" (click)="downloadExcel()" [disabled]="isLoading || !validationCacheKey">
+        <button mat-raised-button color="primary" (click)="downloadExcel()" [disabled]="isLoading || !validationCacheKey">
           <mat-icon>download</mat-icon>
           {{ 'coding-validation-results.download-button' | translate }}
         </button>
-        <button mat-button color="primary" (click)="close()">
+        <button mat-button (click)="close()">
           <mat-icon>close</mat-icon>
           {{ 'coding-validation-results.close-button' | translate }}
         </button>
@@ -49,7 +49,7 @@
       }
 
       @if (validationResults.results.length > 0) {
-        <div class="validation-content">
+        <div class="validation-content" tabindex="0" role="region" [attr.aria-label]="'coding-validation-results.title' | translate">
           <table class="results-table">
             <thead>
               <tr>

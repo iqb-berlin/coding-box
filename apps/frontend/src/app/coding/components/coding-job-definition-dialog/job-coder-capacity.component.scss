@@ -8,13 +8,13 @@
   .coders-info-panel {
     display: flex;
     align-items: flex-start;
-    background-color: #e3f2fd;
+    background-color: var(--ws-canvas);
     border-radius: 4px;
     padding: 16px;
     margin-bottom: 20px;
 
     .info-icon {
-      color: #1976d2;
+      color: var(--primary);
       margin-right: 12px;
       font-size: 24px;
     }
@@ -32,7 +32,7 @@
 
   .coders-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
     gap: 16px;
 
     .coder-card {
@@ -83,7 +83,7 @@
         margin-right: 16px;
 
         .avatar-icon {
-          color: #1976d2;
+          color: var(--primary);
           font-size: 30px;
           width: 30px;
           height: 30px;

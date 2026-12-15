@@ -38,46 +38,49 @@ export interface ValidationTableColumn {
           class="loading-progress"
         ></mat-progress-bar>
       }
-      <table mat-table [dataSource]="dataSource">
-        @for (column of columns(); track column.key) {
-          <ng-container [matColumnDef]="column.key">
-            <th mat-header-cell *matHeaderCellDef [style.width]="column.width">
-              {{ column.label }}
-            </th>
-            <td mat-cell *matCellDef="let element">
-              @if (column.type === 'checkbox') {
-                <input
-                  type="checkbox"
-                  [checked]="isSelected(element)"
-                  (change)="toggleSelection(element)"
-                  [disabled]="!canSelect(element) || loading()"
-                />
-              } @else if (column.type === 'link') {
-                <a
-                  class="table-link"
-                  role="button"
-                  tabindex="0"
-                  [attr.aria-disabled]="loading()"
-                  (keydown.enter)="$event.stopPropagation(); !loading() && onLinkClick(element, column.key)"
-                  (keydown.space)="$event.stopPropagation(); $event.preventDefault(); !loading() && onLinkClick(element, column.key)"
-                  [class.disabled-link]="loading()"
-                  (click)="
-                    $event.preventDefault();
-                    !loading() && onLinkClick(element, column.key)
-                  "
-                >
+      <div class="validation-table-scroll" tabindex="0" role="region"
+        [attr.aria-label]="'coding-validation-results.title' | translate">
+        <table mat-table [dataSource]="dataSource">
+          @for (column of columns(); track column.key) {
+            <ng-container [matColumnDef]="column.key">
+              <th mat-header-cell *matHeaderCellDef [style.width]="column.width">
+                {{ column.label }}
+              </th>
+              <td mat-cell *matCellDef="let element">
+                @if (column.type === 'checkbox') {
+                  <input
+                    type="checkbox"
+                    [checked]="isSelected(element)"
+                    (change)="toggleSelection(element)"
+                    [disabled]="!canSelect(element) || loading()"
+                  />
+                } @else if (column.type === 'link') {
+                  <a
+                    class="table-link"
+                    role="button"
+                    tabindex="0"
+                    [attr.aria-disabled]="loading()"
+                    (keydown.enter)="$event.stopPropagation(); !loading() && onLinkClick(element, column.key)"
+                    (keydown.space)="$event.stopPropagation(); $event.preventDefault(); !loading() && onLinkClick(element, column.key)"
+                    [class.disabled-link]="loading()"
+                    (click)="
+                      $event.preventDefault();
+                      !loading() && onLinkClick(element, column.key)
+                    "
+                  >
+                    {{ getValue(element, column.key) }}
+                  </a>
+                } @else {
                   {{ getValue(element, column.key) }}
-                </a>
-              } @else {
-                {{ getValue(element, column.key) }}
-              }
-            </td>
-          </ng-container>
-        }
+                }
+              </td>
+            </ng-container>
+          }
 
-        <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-        <tr mat-row *matRowDef="let _row; columns: displayedColumns"></tr>
-      </table>
+          <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+          <tr mat-row *matRowDef="let _row; columns: displayedColumns"></tr>
+        </table>
+      </div>
 
       <mat-paginator
         #paginator
@@ -97,6 +100,11 @@ export interface ValidationTableColumn {
       .table-container {
         width: 100%;
         position: relative;
+      }
+
+      .validation-table-scroll {
+        overflow-x: auto;
+        overflow-wrap: normal;
       }
 
       .table-loading {

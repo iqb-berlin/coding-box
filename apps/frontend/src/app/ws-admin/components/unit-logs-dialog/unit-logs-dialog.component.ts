@@ -68,6 +68,8 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
     `
       /* Dialog Header */
       .dialog-header {
+        flex-wrap: wrap;
+        gap: 8px;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -78,7 +80,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       h1 {
         margin: 0;
         font-size: 24px;
-        color: #1976d2;
+        color: var(--primary);
       }
 
       .header-info {
@@ -89,8 +91,8 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       }
 
       .log-count {
-        background-color: #e3f2fd;
-        color: #1976d2;
+        background-color: var(--ws-canvas);
+        color: var(--primary);
         padding: 4px 8px;
         border-radius: 16px;
         font-size: 14px;
@@ -118,6 +120,8 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
 
       /* Section Headers */
       .section-header {
+        flex-wrap: wrap;
+        gap: 8px;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -142,11 +146,13 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       }
 
       .search-box {
+        max-width: 100%;
         position: relative;
         width: 200px;
       }
 
       .search-box input {
+        box-sizing: border-box;
         width: 100%;
         padding: 8px 12px;
         border: 1px solid #ddd;
@@ -167,7 +173,9 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
         padding: 0;
       }
 
-      .log-item {
+      .logs-list > mat-list-item.log-item {
+        height: auto;
+        white-space: normal;
         border-bottom: 1px solid #eee;
         transition: background-color 0.2s ease;
       }
@@ -177,11 +185,15 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
       }
 
       .log-content {
-        padding: 12px 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        padding: 8px 0;
         width: 100%;
       }
 
       .log-header {
+        flex-wrap: wrap;
+        gap: 4px;
         display: flex;
         justify-content: space-between;
         align-items: center;
@@ -190,7 +202,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
 
       .log-key {
         font-weight: 600;
-        color: #1976d2;
+        color: var(--primary);
         font-size: 14px;
       }
 

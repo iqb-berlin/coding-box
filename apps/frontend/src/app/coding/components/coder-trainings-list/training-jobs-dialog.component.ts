@@ -42,7 +42,7 @@ interface DialogData {
   ],
   template: `
     <div class="training-jobs-dialog">
-      <h2 mat-dialog-title>{{ 'coding.trainings.jobs.title' | translate }}: {{ data.training.label }}</h2>
+      <h2 mat-dialog-title>{{ 'coding.trainings.jobs.title' | translate }}{{ data.training.label }}</h2>
 
       <mat-dialog-content class="dialog-content">
         <div class="training-info">
@@ -60,45 +60,47 @@ interface DialogData {
         </div>
 
         @if (data.jobs.length > 0) {
-          <table mat-table [dataSource]="data.jobs" class="jobs-table">
-            <ng-container matColumnDef="name">
-              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.name' | translate }}</th>
-              <td mat-cell *matCellDef="let job">
-                <div class="job-name">
-                  <mat-icon class="job-icon">work</mat-icon>
-                  <span>{{ job.name }}</span>
-                </div>
-              </td>
-            </ng-container>
-            <ng-container matColumnDef="coder">
-              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.coder' | translate }}</th>
-              <td mat-cell *matCellDef="let job">
-                <mat-chip-listbox>
-                  <mat-chip>{{ job.coder.username }}</mat-chip>
-                </mat-chip-listbox>
-              </td>
-            </ng-container>
-            <ng-container matColumnDef="status">
-              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.status' | translate }}</th>
-              <td mat-cell *matCellDef="let job">
-                <span [class]="getStatusClass(job.status)">{{getStatusText(job.status)}}</span>
-              </td>
-            </ng-container>
-            <ng-container matColumnDef="unitsCount">
-              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.units' | translate }}</th>
-              <td mat-cell *matCellDef="let job">
-                <mat-chip-listbox>
-                  <mat-chip>{{ job.unitsCount }}</mat-chip>
-                </mat-chip-listbox>
-              </td>
-            </ng-container>
-            <ng-container matColumnDef="created_at">
-              <th mat-header-cell *matHeaderCellDef>{{ 'common.created' | translate }}</th>
-              <td mat-cell *matCellDef="let job">{{ formatDate(job.created_at) }}</td>
-            </ng-container>
-            <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
-          </table>
+          <div class="jobs-scroll" tabindex="0" role="region" [attr.aria-label]="data.training.label">
+            <table mat-table [dataSource]="data.jobs" class="jobs-table">
+              <ng-container matColumnDef="name">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.name' | translate }}</th>
+                <td mat-cell *matCellDef="let job">
+                  <div class="job-name">
+                    <mat-icon class="job-icon">work</mat-icon>
+                    <span>{{ job.name }}</span>
+                  </div>
+                </td>
+              </ng-container>
+              <ng-container matColumnDef="coder">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.coder' | translate }}</th>
+                <td mat-cell *matCellDef="let job">
+                  <mat-chip-listbox>
+                    <mat-chip>{{ job.coder.username }}</mat-chip>
+                  </mat-chip-listbox>
+                </td>
+              </ng-container>
+              <ng-container matColumnDef="status">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.status' | translate }}</th>
+                <td mat-cell *matCellDef="let job">
+                  <span [class]="getStatusClass(job.status)">{{getStatusText(job.status)}}</span>
+                </td>
+              </ng-container>
+              <ng-container matColumnDef="unitsCount">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.units' | translate }}</th>
+                <td mat-cell *matCellDef="let job">
+                  <mat-chip-listbox>
+                    <mat-chip>{{ job.unitsCount }}</mat-chip>
+                  </mat-chip-listbox>
+                </td>
+              </ng-container>
+              <ng-container matColumnDef="created_at">
+                <th mat-header-cell *matHeaderCellDef>{{ 'common.created' | translate }}</th>
+                <td mat-cell *matCellDef="let job">{{ formatDate(job.created_at) }}</td>
+              </ng-container>
+              <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+              <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+            </table>
+          </div>
         }
 
         @if (data.jobs.length === 0) {
@@ -117,7 +119,7 @@ interface DialogData {
   styles: [`
     .training-jobs-dialog {
       .dialog-content {
-        min-width: 600px;
+        min-width: 0;
       }
 
       .training-info {
@@ -140,6 +142,10 @@ interface DialogData {
           color: #777;
           font-size: 12px;
         }
+      }
+
+      .jobs-scroll {
+        overflow-x: auto;
       }
 
       .jobs-table {
