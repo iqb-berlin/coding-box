@@ -1,10 +1,9 @@
 import {
   DestroyRef, Injectable, inject, signal
 } from '@angular/core';
-import {
-  EMPTY, Subject, Subscription, catchError, exhaustMap, timer
-} from 'rxjs';
+import { Subject, Subscription } from 'rxjs';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { isTerminalJobStatus, observedJobStatus, pollCodingJob } from '../../../services/coding-job-state';
 import { AppService } from '../../../../core/services/app.service';
 import { JobStatus, TestPersonCodingService } from '../../../services/test-person-coding.service';
 
@@ -63,16 +62,12 @@ export class CodingFreshnessPollingFacade {
     }
     this.track(jobId, workspaceId, null);
     this.pollingState.set(true);
-    this.polling = timer(2000, 2000).pipe(
-      // Slow status responses must not overlap or be canceled by the next tick.
-      exhaustMap(() => this.backend.getJobStatus(workspaceId, jobId).pipe(catchError(error => {
-        this.reportError(error instanceof Error ? error.message : String(error));
-        return EMPTY;
-      })))
+    this.polling = pollCodingJob<JobStatus>(
+      () => this.backend.getJobStatus(workspaceId, jobId), 2000
     ).subscribe(status => {
       if (!('status' in status)) {
         this.reportError(status.error);
-        if (status.notFound) {
+        if (observedJobStatus(status) === 'not-found') {
           this.backend.invalidateCodingStatusCache(workspaceId);
           this.backend.setFreshnessCodingGuardRunning(workspaceId, jobId, false);
           this.stop();
@@ -81,7 +76,7 @@ export class CodingFreshnessPollingFacade {
       }
       this.hasShownError = false;
       this.progressState.set(status.progress);
-      if (['completed', 'failed', 'cancelled', 'paused'].includes(status.status)) {
+      if (isTerminalJobStatus(status.status)) {
         this.completed.next({ workspaceId, jobId, status });
         if (this.jobId === jobId) this.stop();
       }

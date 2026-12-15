@@ -24,6 +24,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { isTerminalJobStatus } from '../../services/coding-job-state';
 import { codingResponseRow } from './coding-response-row';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
@@ -601,7 +602,7 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
             const dialogStatus = dialogResult?.jobId === result.jobId ?
               dialogResult.jobStatus :
               null;
-            if (this.isTerminalJobStatus(dialogStatus)) {
+            if (isTerminalJobStatus(dialogStatus)) {
               const alreadyRefreshed =
                 this.statusRefresh.consumeFreshnessCompletion(result.jobId);
               const pendingRefreshHandled = this.finishFreshnessCodingJob(result.jobId);
@@ -1183,16 +1184,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         if (data?.initialJobId) {
           return;
         }
-        if (this.isTerminalJobStatus(dialogResult?.jobStatus)) {
+        if (isTerminalJobStatus(dialogResult?.jobStatus)) {
           this.refreshCodingStatusOverviewAfterChange();
         }
       });
 
     return dialogRef;
-  }
-
-  private isTerminalJobStatus(status?: string | null): boolean {
-    return ['completed', 'failed', 'cancelled', 'paused', 'not-found'].includes(status || '');
   }
 
   protected fetchCodingList(): void {

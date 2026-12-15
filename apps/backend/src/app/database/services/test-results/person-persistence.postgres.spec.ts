@@ -4,13 +4,8 @@ import Persons from '../../entities/persons.entity';
 import Workspace from '../../entities/workspace.entity';
 import { Booklet } from '../../entities/booklet.entity';
 import { Unit } from '../../entities/unit.entity';
-import { UnitLastState } from '../../entities/unitLastState.entity';
 import { BookletInfo } from '../../entities/bookletInfo.entity';
 import { ResponseEntity } from '../../entities/response.entity';
-import { ChunkEntity } from '../../entities/chunk.entity';
-import { BookletLog } from '../../entities/bookletLog.entity';
-import { Session } from '../../entities/session.entity';
-import { UnitLog } from '../../entities/unitLog.entity';
 import { Person } from '../shared';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 
@@ -56,18 +51,7 @@ describePostgres('PersonPersistenceService Postgres integration', () => {
     responseRepository = dataSource.getRepository(ResponseEntity);
     bookletInfoRepository = dataSource.getRepository(BookletInfo);
 
-    service = new PersonPersistenceService(
-      personsRepository,
-      bookletRepository,
-      unitRepository,
-      dataSource.getRepository(UnitLastState),
-      bookletInfoRepository,
-      responseRepository,
-      dataSource.getRepository(ChunkEntity),
-      dataSource.getRepository(BookletLog),
-      dataSource.getRepository(Session),
-      dataSource.getRepository(UnitLog)
-    );
+    service = new PersonPersistenceService(dataSource.manager);
   }, 30000);
 
   it('rolls back a failed new unit and imports it successfully on a skip retry', async () => {

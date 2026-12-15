@@ -38,24 +38,16 @@ export function isBookletComplete(booklet: Booklet): boolean {
     return true;
   }
 
-  if (
-    !booklet.units ||
-      !Array.isArray(booklet.units) ||
-      booklet.units.length === 0
-  ) {
-    return false;
-  }
-  const unitIdLogs = booklet.logs.filter(
-    (log: BookletLog) => log.key === 'CURRENT_UNIT_ID'
-  );
-  const unitAliases = booklet.units
-    .map((unit: Unit) => unit.alias)
-    .filter((alias: string | null) => alias !== null) as string[];
+  return hasCompleteUnitProgress(booklet.units, booklet.logs);
+}
 
-  const allUnitsVisited = unitAliases.every((alias: string) => unitIdLogs.some((log: BookletLog) => log.parameter === alias)
-  );
-
-  return allUnitsVisited && unitAliases.length > 0;
+export function hasCompleteUnitProgress(
+  units: ReadonlyArray<Pick<Unit, 'alias'>> | undefined, logs: ReadonlyArray<Pick<BookletLog, 'key' | 'parameter'>>
+): boolean {
+  if (!Array.isArray(units)) return false;
+  const visited = new Set(logs.filter(log => log.key === 'CURRENT_UNIT_ID').map(log => log.parameter?.trim()));
+  const aliases = units.map(unit => unit.alias?.trim() || '').filter(Boolean);
+  return aliases.length > 0 && aliases.every(alias => visited.has(alias));
 }
 
 export function hasGeogebraResponse(unit: Unit): boolean {

@@ -1,6 +1,8 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
+import type { FlatResponseFilterCriteria, FlatResponseFilterOptions } from './workspace-test-results.types';
+import { unitProgressSql } from './unit-progress-sql';
 import { Booklet } from '../../entities/booklet.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { statusNumberToString } from '../../utils/response-status-converter';
@@ -55,42 +57,6 @@ export class TestResultsFilterOptionsService {
     );
   }
 
-  private async queryFlatResponseUnitProgressOptions(
-    bookletIds: number[],
-    maxOptions: number
-  ): Promise<Array<{ v: string }>> {
-    const limit = Math.max(1, Math.floor(maxOptions));
-
-    return this.connection.query(
-      `
-        SELECT DISTINCT progress.v AS v
-        FROM unnest($1::int[]) AS filtered_booklets("bookletId")
-        CROSS JOIN LATERAL (
-          SELECT
-            CASE
-              WHEN COUNT(DISTINCT progress_unit.id) > 0
-                AND COUNT(DISTINCT progress_unit.id) =
-                  COUNT(DISTINCT CASE
-                    WHEN progress_log.id IS NOT NULL THEN progress_unit.id
-                  END)
-              THEN 'complete'
-              ELSE 'incomplete'
-            END AS v
-          FROM unit progress_unit
-          LEFT JOIN bookletlog progress_log
-            ON progress_log.bookletid = filtered_booklets."bookletId"
-            AND progress_log.key = 'CURRENT_UNIT_ID'
-            AND progress_log.parameter = progress_unit.alias
-          WHERE progress_unit.bookletid = filtered_booklets."bookletId"
-            AND progress_unit.alias IS NOT NULL
-        ) progress
-        ORDER BY progress.v ASC
-        LIMIT ${limit}
-      `,
-      [bookletIds]
-    );
-  }
-
   private async buildFilterOptionsQuery(workspaceId: number, filters: FlatResponseFilters) {
     const baseQb = this.responseRepository
       .createQueryBuilder('response')
@@ -107,56 +73,16 @@ export class TestResultsFilterOptionsService {
     excludeAutocoderGeneratedResponses(baseQb);
 
     if (filters.tags) baseQb.innerJoin('unit.tags', 'unitTag');
-    applyFlatResponseFilters(baseQb, filters, 'options');
+    applyFlatResponseFilters(baseQb, filters, exclusions, 'options');
 
     const loadingFilter = await buildLongLoadingFilter(this.connection, workspaceId, filters, 'options');
     if (loadingFilter) baseQb.andWhere(loadingFilter.condition, loadingFilter.parameters);
-    return baseQb;
+    return { baseQb, exclusions };
   }
 
   async findFlatResponseFilterOptions(
-    workspaceId: number,
-    options: {
-      code?: string;
-      group?: string;
-      login?: string;
-      booklet?: string;
-      unit?: string;
-      response?: string;
-      responseStatus?: string;
-      responseValue?: string;
-      tags?: string;
-      geogebra?: string;
-      audioLow?: string;
-      audioLowThreshold?: number | string;
-      shortProcessing?: string;
-      shortProcessingThresholdMs?: number | string;
-      longLoading?: string;
-      longLoadingThresholdMs?: number | string;
-      processingDurations?: string;
-      processingDurationThresholdMs?: number | string;
-      unitProgress?: string;
-      sessionBrowsers?: string;
-      sessionOs?: string;
-      sessionScreens?: string;
-      sessionIds?: string;
-    }
-  ): Promise<{
-    codes: string[];
-    groups: string[];
-    logins: string[];
-    booklets: string[];
-    units: string[];
-    responses: string[];
-    responseStatuses: string[];
-    tags: string[];
-    processingDurations: string[];
-    unitProgresses: string[];
-    sessionBrowsers: string[];
-    sessionOs: string[];
-    sessionScreens: string[];
-    sessionIds: string[];
-  }> {
+    workspaceId: number, options: FlatResponseFilterCriteria
+  ): Promise<FlatResponseFilterOptions> {
     if (!workspaceId || workspaceId <= 0) {
       throw new Error('Invalid workspaceId provided');
     }
@@ -165,7 +91,7 @@ export class TestResultsFilterOptionsService {
 
     const filters = normalizeFlatResponseFilters(options);
 
-    const baseQb = await this.buildFilterOptionsQuery(workspaceId, filters);
+    const { baseQb, exclusions } = await this.buildFilterOptionsQuery(workspaceId, filters);
 
     // Person, booklet, session and log options depend only on which booklets
     // contain a matching response. Resolve that set once before reading those lists.
@@ -213,13 +139,14 @@ export class TestResultsFilterOptionsService {
       distinctValues(sessions, 'session.id', true)
     ]);
 
+    const progress = unitProgressSql(exclusions);
     const [processingDurationRows, unitProgressRows] = await Promise.all([
       this.queryFlatResponseProcessingDurationOptions(
         bookletIds,
         MAX_OPTIONS,
         filters.processingDurationThresholdMs
       ),
-      this.queryFlatResponseUnitProgressOptions(bookletIds, MAX_OPTIONS)
+      distinctValues(booklets.clone().setParameters(progress.params), progress.sql)
     ]);
 
     const mapVals = (rows: Array<{ v: string }>) => (rows || []).map(r => String(r.v || '').trim()).filter(Boolean);

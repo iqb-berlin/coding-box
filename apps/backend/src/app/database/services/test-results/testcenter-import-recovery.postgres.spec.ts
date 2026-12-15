@@ -57,9 +57,7 @@ describePostgres('Testcenter import recovery against PostgreSQL', () => {
 
   const createService = () => {
     const repo = <T extends object>(entity: new () => T) => connection.getRepository(entity);
-    const persistence = new PersonPersistenceService(
-      repo(Persons), repo(Booklet), repo(Unit), repo(UnitLastState), repo(BookletInfo), repo(ResponseEntity), repo(ChunkEntity), repo(BookletLog), repo(Session), repo(UnitLog)
-    );
+    const persistence = new PersonPersistenceService(connection.manager);
     const query = new PersonQueryService(
       repo(Persons), repo(Booklet), repo(Unit), repo(ResponseEntity), repo(BookletLog), createMock<WorkspaceExclusionService>()
     );

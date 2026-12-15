@@ -1,7 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Raw, Repository } from 'typeorm';
-import { parseStringPromise } from 'xml2js';
 import * as cheerio from 'cheerio';
 
 import FileUpload from '../../entities/file_upload.entity';
@@ -21,21 +20,13 @@ import {
   DuplicateResponseDto,
   DuplicateResponsesResultDto
 } from '../../../../../../../api-dto/files/duplicate-response.dto';
-import {
-  EXCLUDED_STATUSES,
-  statusNumberToString
-} from '../../utils/response-status-converter';
+import { buildUnitVariableCatalog, normalizeUnitKey } from './unit-variable-catalog';
+import { isMissingVariableValue, variableTypeIssue } from './variable-value-validation';
+import { statusNumberToString } from '../../utils/response-status-converter';
 import { withWorkspaceTestResultsMutationLock } from '../shared/workspace-test-results-lock.util';
 import { InvalidVariablePage } from './invalid-variable-page';
 
 export type ResponseDeletionAuditContext = Pick<RecordAuditJournalEventInput, 'actorUserId' | 'jobId'>;
-
-interface UnitVariableDefinitions {
-  aliases: Set<string>;
-  ids: Set<string>;
-  noValueAliases: Set<string>;
-  noValueIds: Set<string>;
-}
 
 interface ValidationExclusions {
   globalIgnoredUnits: string[];
@@ -72,102 +63,6 @@ export class WorkspaceResponseValidationService {
     return String(value || '').trim().toUpperCase();
   }
 
-  private static normalizeUnitKey(value: string | null | undefined): string {
-    return WorkspaceResponseValidationService
-      .normalizeExclusionKey(value)
-      .replace(/\.XML$/i, '');
-  }
-
-  private static normalizeVariableKey(value: string | null | undefined): string {
-    return String(value || '').trim();
-  }
-
-  private static createUnitVariableDefinitions(): UnitVariableDefinitions {
-    return {
-      aliases: new Set<string>(),
-      ids: new Set<string>(),
-      noValueAliases: new Set<string>(),
-      noValueIds: new Set<string>()
-    };
-  }
-
-  private static asArray<T>(value: T | T[] | undefined): T[] {
-    if (!value) {
-      return [];
-    }
-    return Array.isArray(value) ? value : [value];
-  }
-
-  private static baseFileName(value: string | null | undefined): string {
-    return String(value || '').trim().replace(/\.[^.]+$/u, '');
-  }
-
-  private static addVariableDefinition(
-    definitions: UnitVariableDefinitions,
-    variable: { $?: Record<string, string | boolean | undefined> } | undefined
-  ): void {
-    const variableAttributes = variable?.$;
-    if (!variableAttributes) {
-      return;
-    }
-
-    const alias = WorkspaceResponseValidationService.normalizeVariableKey(
-      typeof variableAttributes.alias === 'string' ?
-        variableAttributes.alias :
-        undefined
-    );
-    const id = WorkspaceResponseValidationService.normalizeVariableKey(
-      typeof variableAttributes.id === 'string' ?
-        variableAttributes.id :
-        undefined
-    );
-    const type =
-      typeof variableAttributes.type === 'string' ?
-        variableAttributes.type :
-        '';
-    const isNoValue = type === 'no-value';
-
-    if (alias) {
-      definitions.aliases.add(alias);
-      if (isNoValue) {
-        definitions.noValueAliases.add(alias);
-      }
-    }
-    if (id) {
-      definitions.ids.add(id);
-      if (isNoValue) {
-        definitions.noValueIds.add(id);
-      }
-    }
-  }
-
-  private static mergeUnitVariableDefinitions(
-    target: UnitVariableDefinitions,
-    source: UnitVariableDefinitions
-  ): void {
-    source.aliases.forEach(value => target.aliases.add(value));
-    source.ids.forEach(value => target.ids.add(value));
-    source.noValueAliases.forEach(value => target.noValueAliases.add(value));
-    source.noValueIds.forEach(value => target.noValueIds.add(value));
-  }
-
-  private static unitFileKeys(
-    unitFile: FileUpload,
-    metadataId: string | null | undefined
-  ): string[] {
-    return Array.from(
-      new Set(
-        [
-          metadataId,
-          unitFile.file_id,
-          WorkspaceResponseValidationService.baseFileName(unitFile.filename)
-        ]
-          .map(value => WorkspaceResponseValidationService.normalizeUnitKey(value))
-          .filter(Boolean)
-      )
-    );
-  }
-
   private static hasValue(value: string | null | undefined): number {
     return String(value || '').trim() !== '' ? 1 : 0;
   }
@@ -201,7 +96,7 @@ export class WorkspaceResponseValidationService {
     const settings = (workspace?.settings || {}) as WorkspaceSettingsDto;
 
     const globalIgnoredUnits = (settings.ignoredUnits || []).map(
-      item => WorkspaceResponseValidationService.normalizeUnitKey(item)
+      item => normalizeUnitKey(item)
     );
     const ignoredBooklets = (settings.ignoredBooklets || []).map(
       item => WorkspaceResponseValidationService.normalizeExclusionKey(item)
@@ -241,7 +136,7 @@ export class WorkspaceResponseValidationService {
         $('Unit, unit').each((_, element) => {
           const unitIdRaw = $(element).attr('id');
           const unitId =
-            WorkspaceResponseValidationService.normalizeUnitKey(unitIdRaw);
+            normalizeUnitKey(unitIdRaw);
           if (!unitId) {
             return;
           }
@@ -279,7 +174,7 @@ export class WorkspaceResponseValidationService {
 
     const ignoredUnits = new Set(
       (exclusions.globalIgnoredUnits || []).map(
-        WorkspaceResponseValidationService.normalizeUnitKey
+        normalizeUnitKey
       )
     );
     const ignoredBooklets = new Set(
@@ -289,7 +184,7 @@ export class WorkspaceResponseValidationService {
     );
     const testletIgnoredUnits = new Set(
       (exclusions.testletIgnoredUnits || []).map(
-        t => `${WorkspaceResponseValidationService.normalizeExclusionKey(t.bookletId)}|${WorkspaceResponseValidationService.normalizeUnitKey(t.unitId)}`
+        t => `${WorkspaceResponseValidationService.normalizeExclusionKey(t.bookletId)}|${normalizeUnitKey(t.unitId)}`
       )
     );
 
@@ -308,7 +203,7 @@ export class WorkspaceResponseValidationService {
     }
 
     return units.filter(unit => {
-      const unitKey = WorkspaceResponseValidationService.normalizeUnitKey(
+      const unitKey = normalizeUnitKey(
         unit.name
       );
       if (ignoredUnits.has(unitKey)) {
@@ -414,393 +309,74 @@ export class WorkspaceResponseValidationService {
     }
   }
 
-  async validateVariables(
-    workspaceId: number,
-    page: number = 1,
-    limit: number = 10,
-    onProgress?: ValidationProgress
-  ): Promise<{
-    data: InvalidVariableDto[];
-    total: number;
-    page: number;
-    limit: number;
-    summary: VariableValidationSummaryDto;
-  }> {
-    const emptySummary: VariableValidationSummaryDto = {
-      unitFileNotFound: 0,
-      variableNotDefinedInUnit: 0
-    };
-
+  private async scanVariables(
+    workspaceId: number, page: number, limit: number, onProgress: ValidationProgress | undefined,
+    check: 'variables' | 'types'
+  ) {
+    const summary: VariableValidationSummaryDto = { unitFileNotFound: 0, variableNotDefinedInUnit: 0 };
     if (!workspaceId) {
       this.logger.error('Workspace ID is required');
       return {
-        data: [],
-        total: 0,
-        page,
-        limit,
-        summary: emptySummary
+        data: [], total: 0, page, limit, summary
       };
     }
 
-    await onProgress?.(15);
-
-    const unitFiles = await this.filesRepository.find({
+    await onProgress?.(check === 'variables' ? 15 : 10);
+    const files = await this.filesRepository.find({
       where: { workspace_id: workspaceId, file_type: 'Unit' }
     });
-    const unitVariables = new Map<string, UnitVariableDefinitions>();
-    for (const unitFile of unitFiles) {
-      try {
-        const xmlContent = unitFile.data.toString();
-        const parsedXml = await parseStringPromise(xmlContent, {
-          explicitArray: false
-        });
-        if (
-          parsedXml.Unit &&
-          parsedXml.Unit.Metadata &&
-          parsedXml.Unit.Metadata.Id
-        ) {
-          const unitName = parsedXml.Unit.Metadata.Id;
-          const variables =
-            WorkspaceResponseValidationService
-              .createUnitVariableDefinitions();
-          if (
-            parsedXml.Unit.BaseVariables &&
-            parsedXml.Unit.BaseVariables.Variable
-          ) {
-            const baseVariables =
-              WorkspaceResponseValidationService.asArray(
-                parsedXml.Unit.BaseVariables.Variable
-              );
-            for (const variable of baseVariables) {
-              WorkspaceResponseValidationService.addVariableDefinition(
-                variables,
-                variable
-              );
-            }
-          }
-          if (
-            parsedXml.Unit.DerivedVariables &&
-            parsedXml.Unit.DerivedVariables.Variable
-          ) {
-            const derivedVariables =
-              WorkspaceResponseValidationService.asArray(
-                parsedXml.Unit.DerivedVariables.Variable
-              );
-            for (const variable of derivedVariables) {
-              WorkspaceResponseValidationService.addVariableDefinition(
-                variables,
-                variable
-              );
-            }
-          }
-          WorkspaceResponseValidationService
-            .unitFileKeys(unitFile, unitName)
-            .forEach(unitKey => {
-              const existingDefinitions =
-                unitVariables.get(unitKey) ||
-                WorkspaceResponseValidationService
-                  .createUnitVariableDefinitions();
-              WorkspaceResponseValidationService
-                .mergeUnitVariableDefinitions(
-                  existingDefinitions,
-                  variables
-                );
-              unitVariables.set(unitKey, existingDefinitions);
-            });
-        }
-      } catch (e) {
-        /* empty */
-      }
-    }
-
-    await onProgress?.(25);
-
+    const catalog = await buildUnitVariableCatalog(files, name => this.logger.warn(`Cannot parse Unit XML: ${name}`));
+    await onProgress?.(check === 'variables' ? 25 : 30);
     const units = await this.loadValidationUnits(workspaceId, onProgress);
-    const invalidVariables = new InvalidVariablePage(page, limit);
+    const invalid = new InvalidVariablePage(page, limit);
     let hasResponses = false;
-    const summary: VariableValidationSummaryDto = {
-      unitFileNotFound: 0,
-      variableNotDefinedInUnit: 0
-    };
 
     for await (const response of this.readValidationResponses([...units.keys()], onProgress)) {
       hasResponses = true;
       const unit = units.get(response.unitid);
-      if (!unit) {
-        this.logger.warn(`Response ${response.id} has no associated unit`);
+      const variableId = String(response.variableid || '').trim();
+      if (!unit || !variableId) {
+        this.logger.warn(`Response ${response.id} has no associated unit or variable ID`);
         continue;
       }
 
-      const unitName = unit.name;
-      const unitKey = WorkspaceResponseValidationService.normalizeUnitKey(
-        unitName
-      );
-      const variableId =
-        WorkspaceResponseValidationService.normalizeVariableKey(
-          response.variableid
-        );
-
-      if (!variableId) {
-        this.logger.warn(`Response ${response.id} has no variable ID`);
-        continue;
-      }
-
+      const definitions = catalog.get(normalizeUnitKey(unit.name));
       const value = response.value || '';
-
-      if (!unitVariables.has(unitKey)) {
+      const row = {
+        fileName: unit.name, variableId, value, responseId: response.id
+      };
+      if (check === 'types') {
+        const rule = definitions?.get(variableId);
+        if (!rule) continue;
+        const issue = variableTypeIssue(value, response.status, rule);
+        if (issue) invalid.add({ ...row, ...issue });
+      } else if (!definitions) {
         summary.unitFileNotFound += 1;
-        invalidVariables.add({
-          fileName: `${unitName}`,
-          variableId: variableId,
-          value,
-          responseId: response.id,
-          errorReason: 'Unit file not found for response unit',
-          errorCode: 'UNIT_FILE_NOT_FOUND'
-        });
-        continue;
-      }
-
-      const unitVars = unitVariables.get(unitKey);
-
-      const isNoValueVariable =
-        !!unitVars &&
-        (unitVars.noValueAliases.has(variableId) ||
-          unitVars.noValueIds.has(variableId));
-      if (isNoValueVariable) {
-        continue;
-      }
-
-      const isDefinedInUnit =
-        !!unitVars &&
-        (unitVars.aliases.has(variableId) ||
-          (!unitVars.aliases.has(variableId) && unitVars.ids.has(variableId)));
-      if (!isDefinedInUnit) {
+        invalid.add({ ...row, errorReason: 'Unit file not found for response unit', errorCode: 'UNIT_FILE_NOT_FOUND' });
+      } else if (!definitions.has(variableId) && !isMissingVariableValue(value, false)) {
         // Legacy imports may contain stale UI variable placeholders without data.
-        if (this.isMissingVariableValue(value, false)) {
-          continue;
-        }
-
         summary.variableNotDefinedInUnit += 1;
-        invalidVariables.add({
-          fileName: `${unitName}`,
-          variableId: variableId,
-          value,
-          responseId: response.id,
-          errorReason: 'Variable not defined in unit',
-          errorCode: 'VARIABLE_NOT_DEFINED_IN_UNIT'
-        });
+        invalid.add({ ...row, errorReason: 'Variable not defined in unit', errorCode: 'VARIABLE_NOT_DEFINED_IN_UNIT' });
       }
     }
 
     return {
-      data: invalidVariables.data,
-      total: invalidVariables.total,
-      page: hasResponses ? invalidVariables.page : page,
-      limit: hasResponses ? invalidVariables.limit : limit,
+      data: invalid.data,
+      total: invalid.total,
+      page: hasResponses ? invalid.page : page,
+      limit: hasResponses ? invalid.limit : limit,
       summary
     };
   }
 
-  async validateVariableTypes(
-    workspaceId: number,
-    page: number = 1,
-    limit: number = 10,
-    onProgress?: ValidationProgress
-  ): Promise<{
-    data: InvalidVariableDto[];
-    total: number;
-    page: number;
-    limit: number;
-  }> {
-    if (!workspaceId) {
-      this.logger.error('Workspace ID is required');
-      return {
-        data: [], total: 0, page, limit
-      };
-    }
+  async validateVariables(workspaceId: number, page = 1, limit = 10, onProgress?: ValidationProgress) {
+    return this.scanVariables(workspaceId, page, limit, onProgress, 'variables');
+  }
 
-    await onProgress?.(10);
-
-    const unitFiles = await this.filesRepository.find({
-      where: { workspace_id: workspaceId, file_type: 'Unit' }
-    });
-
-    const unitVariableTypes = new Map<
-      string,
-      Map<string, { type: string; multiple?: boolean; nullable?: boolean }>
-    >();
-
-    for (const unitFile of unitFiles) {
-      try {
-        const xmlContent = unitFile.data.toString();
-        const parsedXml = await parseStringPromise(xmlContent, {
-          explicitArray: false
-        });
-        if (
-          parsedXml.Unit &&
-          parsedXml.Unit.Metadata &&
-          parsedXml.Unit.Metadata.Id
-        ) {
-          const unitName = parsedXml.Unit.Metadata.Id;
-          const variableTypes = new Map<
-            string,
-            { type: string; multiple?: boolean; nullable?: boolean }
-          >();
-
-          if (
-            parsedXml.Unit.BaseVariables &&
-            parsedXml.Unit.BaseVariables.Variable
-          ) {
-            const baseVariables = Array.isArray(
-              parsedXml.Unit.BaseVariables.Variable
-            ) ?
-              parsedXml.Unit.BaseVariables.Variable :
-              [parsedXml.Unit.BaseVariables.Variable];
-
-            for (const variable of baseVariables) {
-              if (
-                variable.$.alias &&
-                variable.$.type &&
-                variable.$.type !== 'no-value'
-              ) {
-                const multiple =
-                  variable.$.multiple === 'true' ||
-                  variable.$.multiple === true;
-                const nullable =
-                  !(variable.$.nullable === 'false' ||
-                    variable.$.nullable === false);
-                variableTypes.set(variable.$.alias, {
-                  type: variable.$.type,
-                  multiple: multiple || undefined,
-                  nullable: nullable
-                });
-              }
-            }
-          }
-
-          unitVariableTypes.set(unitName, variableTypes);
-        }
-      } catch (e) {
-        /* empty */
-      }
-    }
-
-    await onProgress?.(30);
-
-    const units = await this.loadValidationUnits(workspaceId, onProgress);
-    const invalidVariables = new InvalidVariablePage(page, limit);
-    let hasResponses = false;
-
-    for await (const response of this.readValidationResponses([...units.keys()], onProgress)) {
-      hasResponses = true;
-      const unit = units.get(response.unitid);
-      if (!unit) {
-        this.logger.warn(`Response ${response.id} has no associated unit`);
-        continue;
-      }
-
-      const unitName = unit.name;
-      const variableId = response.variableid;
-
-      if (!variableId) {
-        this.logger.warn(`Response ${response.id} has no variable ID`);
-        continue;
-      }
-
-      const value = response.value || '';
-
-      if (!unitVariableTypes.has(unitName)) {
-        continue;
-      }
-
-      const variableTypes = unitVariableTypes.get(unitName);
-      if (!variableTypes || !variableTypes.has(variableId)) {
-        continue;
-      }
-
-      const variableInfo = variableTypes.get(variableId);
-      if (!variableInfo) continue;
-      const expectedType = variableInfo.type;
-      const isMultiple = variableInfo.multiple === true;
-      const isNullable = variableInfo.nullable !== false;
-      const isMissingValue = this.isMissingVariableValue(value, isMultiple);
-      const isProcessStatus = EXCLUDED_STATUSES.includes(response.status);
-
-      if (isMissingValue) {
-        if (!isNullable && !isProcessStatus) {
-          invalidVariables.add({
-            fileName: `${unitName}`,
-            variableId: variableId,
-            value: value,
-            responseId: response.id,
-            expectedType: expectedType,
-            errorReason: 'Variable has nullable=false but value is null or empty'
-          });
-        }
-        continue;
-      }
-
-      if (isMultiple) {
-        try {
-          const parsedValue = JSON.parse(value);
-          if (!Array.isArray(parsedValue)) {
-            invalidVariables.add({
-              fileName: `${unitName}`,
-              variableId: variableId,
-              value: value,
-              responseId: response.id,
-              expectedType: `${expectedType} (array)`,
-              errorReason:
-                'Variable has multiple=true but value is not an array'
-            });
-            continue;
-          }
-
-          const invalidElement = parsedValue.find(
-            element => !this.isValidValueForType(String(element), expectedType)
-          );
-          if (invalidElement !== undefined) {
-            invalidVariables.add({
-              fileName: `${unitName}`,
-              variableId: variableId,
-              value: value,
-              responseId: response.id,
-              expectedType: `${expectedType} (array)`,
-              errorReason: `Array element "${invalidElement}" does not match expected type: ${expectedType}`
-            });
-          }
-          continue;
-        } catch (e) {
-          invalidVariables.add({
-            fileName: `${unitName}`,
-            variableId: variableId,
-            value: value,
-            responseId: response.id,
-            expectedType: `${expectedType} (array)`,
-            errorReason:
-              'Variable has multiple=true but value is not a valid JSON array'
-          });
-          continue;
-        }
-      }
-
-      if (!this.isValidValueForType(value, expectedType)) {
-        invalidVariables.add({
-          fileName: `${unitName}`,
-          variableId: variableId,
-          value: value,
-          responseId: response.id,
-          expectedType: expectedType,
-          errorReason: `Value does not match expected type: ${expectedType}`
-        });
-      }
-    }
-
+  async validateVariableTypes(workspaceId: number, page = 1, limit = 10, onProgress?: ValidationProgress) {
+    const result = await this.scanVariables(workspaceId, page, limit, onProgress, 'types');
     return {
-      data: invalidVariables.data,
-      total: invalidVariables.total,
-      page: hasResponses ? invalidVariables.page : page,
-      limit: hasResponses ? invalidVariables.limit : limit
+      data: result.data, total: result.total, page: result.page, limit: result.limit
     };
   }
 
@@ -1209,21 +785,12 @@ export class WorkspaceResponseValidationService {
           return 0;
         }
 
-        const responseIds: number[] = [];
-        for (const duplicateResponse of result.data) {
-          if (duplicateResponse.duplicates.length > 1) {
-            const selectedResponseId = this.selectBestDuplicateResponseId(
-              duplicateResponse.duplicates
-            );
-            if (!selectedResponseId) {
-              continue;
-            }
-            const duplicateIds = duplicateResponse.duplicates
-              .filter(duplicate => duplicate.responseId !== selectedResponseId)
-              .map(duplicate => duplicate.responseId);
-            responseIds.push(...duplicateIds);
-          }
-        }
+        const responseIds = result.data.flatMap(({ duplicates }) => {
+          if (duplicates.length < 2) return [];
+          const keepId = this.selectBestDuplicateResponseId(duplicates);
+          if (!keepId) return [];
+          return duplicates.filter(item => item.responseId !== keepId).map(item => item.responseId);
+        });
 
         if (responseIds.length === 0) {
           this.logger.warn(
@@ -1287,56 +854,5 @@ export class WorkspaceResponseValidationService {
       );
       throw new Error(`Error deleting all invalid responses: ${message}`);
     }
-  }
-
-  private isValidValueForType(value: string, type: string): boolean {
-    if (!value) {
-      return true;
-    }
-
-    switch (type.toLowerCase()) {
-      case 'string':
-        return true;
-
-      case 'no-value':
-        return true;
-
-      case 'integer':
-        return /^-?\d+$/.test(value);
-
-      case 'number':
-        return !Number.isNaN(Number(value)) && Number.isFinite(Number(value));
-
-      case 'boolean': {
-        const lowerValue = value.toLowerCase();
-        return ['true', 'false', '0', '1', 'yes', 'no'].includes(lowerValue);
-      }
-
-      case 'json':
-        try {
-          JSON.parse(value);
-          return true;
-        } catch (e) {
-          return false;
-        }
-
-      default:
-        return true;
-    }
-  }
-
-  private isMissingVariableValue(value: string, isMultiple: boolean): boolean {
-    const trimmedValue = value.trim();
-    if (!trimmedValue) {
-      return true;
-    }
-    if (trimmedValue.toLowerCase() === 'null') {
-      return true;
-    }
-    // Legacy imports can store missing non-multiple responses as JSON empty array.
-    if (!isMultiple && trimmedValue === '[]') {
-      return true;
-    }
-    return false;
   }
 }

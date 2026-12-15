@@ -2,6 +2,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { createMock } from '@golevelup/ts-jest';
 import { EntityManager, Repository } from 'typeorm';
+import { PersonLogWriter } from './person-log-writer';
 import { PersonPersistenceService } from './person-persistence.service';
 import Persons from '../../entities/persons.entity';
 import { Booklet } from '../../entities/booklet.entity';
@@ -17,6 +18,8 @@ import { Person } from '../shared';
 
 describe('PersonPersistenceService', () => {
   let service: PersonPersistenceService;
+  let writer: PersonLogWriter;
+  let manager: EntityManager;
   let personsRepository: Repository<Persons>;
   let bookletRepository: Repository<Booklet>;
   let unitRepository: Repository<Unit>;
@@ -30,6 +33,7 @@ describe('PersonPersistenceService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PersonPersistenceService,
+        { provide: EntityManager, useValue: createMock<EntityManager>() },
         { provide: getRepositoryToken(Persons), useValue: createMock<Repository<Persons>>() },
         { provide: getRepositoryToken(Booklet), useValue: createMock<Repository<Booklet>>() },
         { provide: getRepositoryToken(Unit), useValue: createMock<Repository<Unit>>() },
@@ -54,13 +58,16 @@ describe('PersonPersistenceService', () => {
     chunkRepository = module.get(getRepositoryToken(ChunkEntity));
 
     const repositories = new Map<unknown, unknown>([
+      [Persons, personsRepository], [Booklet, bookletRepository], [BookletInfo, bookletInfoRepository],
       [Unit, unitRepository], [ResponseEntity, responseRepository],
       [UnitLastState, module.get(getRepositoryToken(UnitLastState))], [ChunkEntity, chunkRepository],
       [BookletLog, bookletLogRepository], [Session, bookletSessionRepository],
       [UnitLog, module.get(getRepositoryToken(UnitLog))]
     ]);
-    const manager = { query: jest.fn().mockResolvedValue([]), getRepository: jest.fn(entity => repositories.get(entity)) } as unknown as EntityManager;
-    jest.spyOn(unitRepository.manager, 'transaction').mockImplementation((async callback => callback(manager)) as never);
+    manager = module.get(EntityManager);
+    jest.spyOn(manager, 'getRepository').mockImplementation(entity => repositories.get(entity) as never);
+    jest.spyOn(manager, 'transaction').mockImplementation((async callback => callback(manager)) as never);
+    writer = new PersonLogWriter(manager, 'best-effort');
 
     jest.spyOn(unitRepository, 'create').mockImplementation(entity => entity as Unit);
   });
@@ -89,12 +96,6 @@ describe('PersonPersistenceService', () => {
         id: 10, group: 'g1', login: 'l1', code: 'c1', workspace_id: 1, booklets: []
       } as unknown as Persons
     ]);
-    jest.spyOn(personsRepository, 'findOne').mockResolvedValue(
-      {
-        id: 10, group: 'g1', login: 'l1', code: 'c1', workspace_id: 1
-      } as unknown as Persons
-    );
-
     // Mock booklet info and existing booklet
     jest.spyOn(bookletInfoRepository, 'findOne').mockResolvedValue({ id: 20, name: 'b1' } as unknown as BookletInfo);
     jest.spyOn(bookletRepository, 'findOne').mockResolvedValue({ id: 30, personid: 10, infoid: 20 } as unknown as Booklet);
@@ -106,6 +107,8 @@ describe('PersonPersistenceService', () => {
 
     expect(result.success).toBe(true);
     expect(result.totalLogsSaved).toBe(1);
+    expect(personsRepository.findOne).not.toHaveBeenCalled();
+    expect(bookletRepository.findOne).toHaveBeenCalledWith({ where: { personid: 10, infoid: 20 } });
     expect(bookletLogRepository.save).toHaveBeenCalledWith([
       expect.objectContaining({
         key: 'TEST', parameter: 'VAL', bookletid: 30, ts: 100
@@ -142,9 +145,6 @@ describe('PersonPersistenceService', () => {
     jest.spyOn(personsRepository, 'find').mockResolvedValue([{
       id: 10, group: 'g1', login: 'l1', code: 'c1', workspace_id: 1
     } as unknown as Persons]);
-    jest.spyOn(personsRepository, 'findOne').mockResolvedValue({
-      id: 10, group: 'g1', login: 'l1', code: 'c1', workspace_id: 1
-    } as unknown as Persons);
     jest.spyOn(bookletInfoRepository, 'findOne').mockResolvedValue({ id: 20, name: 'b1' } as unknown as BookletInfo);
     jest.spyOn(bookletRepository, 'findOne').mockResolvedValue({ id: 30, personid: 10, infoid: 20 } as unknown as Booklet);
     jest.spyOn(bookletLogRepository, 'count').mockResolvedValue(0);
@@ -160,7 +160,7 @@ describe('PersonPersistenceService', () => {
     jest.spyOn(bookletSessionRepository, 'delete').mockResolvedValue({} as never);
     jest.spyOn(bookletSessionRepository, 'save').mockResolvedValue([] as never);
 
-    await service.storeBookletSessions(
+    await writer.storeBookletSessions(
       {
         id: 'b1',
         logs: [],
@@ -202,7 +202,7 @@ describe('PersonPersistenceService', () => {
     ]);
     const saveSpy = jest.spyOn(bookletSessionRepository, 'save');
 
-    await service.storeBookletSessions(
+    await writer.storeBookletSessions(
       {
         id: 'b1',
         logs: [],
@@ -239,13 +239,13 @@ describe('PersonPersistenceService', () => {
       name: 'unit-visible-id',
       bookletid: 30
     } as Unit);
-    const saveUnitLogsSpy = jest.spyOn(service, 'saveUnitLogs').mockResolvedValue({
+    const saveUnitLogsSpy = jest.spyOn(writer, 'saveUnitLogs').mockResolvedValue({
       success: true,
       saved: 1,
       skipped: 0
     });
 
-    await service.processUnits(
+    await writer.processUnits(
       {
         id: 'booklet-a',
         logs: [],
@@ -297,13 +297,13 @@ describe('PersonPersistenceService', () => {
         name: 'unit-visible-id',
         bookletid: 30
       } as Unit);
-    const saveUnitLogsSpy = jest.spyOn(service, 'saveUnitLogs').mockResolvedValue({
+    const saveUnitLogsSpy = jest.spyOn(writer, 'saveUnitLogs').mockResolvedValue({
       success: true,
       saved: 1,
       skipped: 0
     });
 
-    await service.processUnits(
+    await writer.processUnits(
       {
         id: 'booklet-a',
         logs: [],
@@ -508,14 +508,16 @@ describe('PersonPersistenceService', () => {
       importedPerson.booklets[0],
       importedPerson,
       'merge',
-      []
+      [],
+      undefined
     );
     expect(processBookletSpy).toHaveBeenCalledTimes(1);
     expect(processBookletSpy).not.toHaveBeenCalledWith(
       existingPersonInSameGroup.booklets[0],
       existingPersonInSameGroup,
       'merge',
-      []
+      [],
+      undefined
     );
     expect(result.addedUnitIds).toEqual([11]);
   });
@@ -610,9 +612,10 @@ describe('PersonPersistenceService', () => {
       }]
     }, { id: 10 } as Persons, 'skip', issues);
 
-    expect(unitRepository.manager.transaction).toHaveBeenCalled();
+    expect(manager.transaction).toHaveBeenCalled();
     expect(result.addedUnitIds).toEqual([]);
     expect(result.savedResponseCount).toBe(0);
+    expect(JSON.stringify(issues)).not.toContain('disk full');
     expect(issues).toEqual([expect.objectContaining({ level: 'error', message: expect.stringContaining('Antworten') })]);
   });
 

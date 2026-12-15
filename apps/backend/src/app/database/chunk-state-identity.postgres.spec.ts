@@ -66,18 +66,7 @@ describePostgres('Chunk and unit last-state identities in PostgreSQL', () => {
     const person = await repo(Persons).save({
       workspace_id: workspace.workspaceId, group: 'g', login: 'l', code: 'c', booklets: []
     });
-    const persistence = new PersonPersistenceService(
-      repo(Persons),
-      repo(Booklet),
-      repo(Unit),
-      repo(UnitLastState),
-      repo(BookletInfo),
-      repo(ResponseEntity),
-      repo(ChunkEntity),
-      repo(BookletLog),
-      repo(Session),
-      repo(UnitLog)
-    );
+    const persistence = new PersonPersistenceService(db.manager);
     const booklet = {
       id: 'MULTIROW',
       units: [{
