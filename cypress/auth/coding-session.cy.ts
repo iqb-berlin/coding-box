@@ -457,7 +457,7 @@ describe('real Keycloak coding session', () => {
     cy.get('coding-box-test-results .action-bar')
       .contains('button', 'Import').click();
     cy.get('coding-box-test-results-import-dialog')
-      .contains('mat-list-item', 'Antworten hochladen').click();
+      .contains('button', 'Antworten hochladen').click();
     cy.fixture('replay-datasets/two-person-multipage/responses.csv', 'utf8')
       .then((csv: string) => {
         cy.get('coding-box-test-results input[accept=".json,.zip,.csv"]')

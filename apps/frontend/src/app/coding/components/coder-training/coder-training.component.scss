@@ -22,20 +22,20 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 24px;
-  background: #ffffff;
-  border-bottom: 2px solid #edf2f7;
+  padding: 10px var(--ws-inset);
+  background: #f5fafa;
+  border-bottom: 1px solid var(--ws-line);
   flex-shrink: 0;
 
   .title {
     margin: 0;
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: #1a202c;
+    font-size: 1.125rem;
+    font-weight: 500;
+    color: var(--ws-ink);
   }
 
   .close-button {
-    color: #a0aec0;
+    color: var(--ws-muted);
   }
 }
 
@@ -44,11 +44,10 @@
   @include training.sections;
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: var(--ws-inset);
   display: flex;
   flex-direction: column;
   gap: 20px;
-
 }
 
 // Global Form Field Fix
@@ -81,14 +80,15 @@ mat-form-field {
   gap: 10px;
   padding: 10px 12px;
   margin-top: -4px;
-  color: #2a4365;
-  background: #ebf8ff;
-  border: 1px solid #bee3f8;
+  color: var(--ws-ink);
+  background: var(--ws-tint);
+  border: 1px solid var(--ws-line);
   border-radius: 6px;
   max-width: 720px;
 
   mat-icon {
-    color: #3182ce;
+    flex-shrink: 0;
+    color: var(--primary);
     font-size: 20px;
     height: 20px;
     width: 20px;
@@ -113,22 +113,22 @@ mat-form-field {
 
 // Summary
 .training-summary {
-  padding: 0 24px;
+  padding: 0 var(--ws-inset);
   margin-top: 8px;
   flex-shrink: 0;
 
   .summary-card {
     padding: 12px 20px;
-    background: #ebf8ff;
+    background: var(--ws-tint);
     border-radius: 8px;
-    border: 1px solid #bee3f8;
-    border-left: 4px solid #3182ce;
+    border: 1px solid var(--ws-line);
+    border-left: 4px solid var(--primary);
 
     h4 {
       margin: 0 0 8px 0;
       font-size: 0.75rem;
       font-weight: 700;
-      color: #2c5282;
+      color: var(--ws-ink);
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
@@ -139,11 +139,11 @@ mat-form-field {
       list-style: none;
       display: flex;
       flex-wrap: wrap;
-      gap: 16px 32px;
+      gap: 6px 20px;
 
       li {
         font-size: 0.85rem;
-        color: #2a4365;
+        color: var(--ws-ink);
 
         strong {
           font-weight: 700;
@@ -157,7 +157,7 @@ mat-form-field {
       align-items: center;
       gap: 6px;
       margin-top: 10px;
-      color: #2a4365;
+      color: var(--ws-ink);
       font-size: 0.8rem;
 
       mat-icon {
@@ -173,14 +173,14 @@ mat-form-field {
       gap: 6px 14px;
       margin-top: 10px;
       padding-top: 10px;
-      border-top: 1px solid #bee3f8;
+      border-top: 1px solid var(--ws-line);
 
       .validation-item {
         display: inline-flex;
         align-items: center;
         gap: 5px;
         font-size: 0.78rem;
-        color: #718096;
+        color: var(--ws-muted);
 
         mat-icon {
           font-size: 16px;
@@ -203,39 +203,44 @@ mat-form-field {
 
 // Footer
 .action-buttons {
-  padding: 12px 24px;
+  padding: 10px var(--ws-inset);
   display: flex;
   justify-content: flex-end;
   gap: 12px;
-  background: #f7fafc;
-  border-top: 1px solid #edf2f7;
+  background: #f8fbfb;
+  border-top: 1px solid var(--ws-line);
   flex-shrink: 0;
 
   .start-training-button {
     height: 40px;
     padding: 0 24px;
-    border-radius: 4px;
     font-weight: 600;
   }
 
   .cancel-button {
     height: 40px;
     padding: 0 20px;
-    border-radius: 4px;
     color: #4a5568;
   }
 }
 
-@media (max-width: 600px) {
+@media (max-width: 54rem), (max-height: 45rem) {
+  // Keep the summary from squeezing the form out of a small viewport.
+  .coder-training-container {
+    overflow-y: auto;
+  }
+
   .training-form {
-    padding: 16px;
-
+    flex: none;
+    overflow: visible;
   }
 
-  .training-summary {
-    padding: 0 16px;
+  .action-buttons {
+    margin-top: 12px;
   }
+}
 
+@media (max-width: 600px) {
   .action-buttons {
     flex-direction: column-reverse;
 

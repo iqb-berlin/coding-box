@@ -1,12 +1,9 @@
 @if (!statisticsLoaded() && !isLoading()) {
 <div class="statistics-placeholder">
-  <div class="statistics-icon-container">
-    <button mat-fab color="primary" (click)="onLoadStatistics()"
-      [matTooltip]="'coding-management.tooltips.load-statistics' | translate" class="statistics-load-button" [attr.aria-label]="'coding-management.tooltips.load-statistics' | translate">
-      <mat-icon>analytics</mat-icon>
-    </button>
-    <p class="statistics-placeholder-text">{{ 'coding-management.descriptions.load-statistics' | translate }}</p>
-  </div>
+  <button type="button" mat-stroked-button color="primary" (click)="onLoadStatistics()" class="statistics-load-button">
+    <mat-icon>analytics</mat-icon>
+    {{ 'coding-management.tooltips.load-statistics' | translate }}
+  </button>
 </div>
 }
 

@@ -8,8 +8,8 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
-  padding: clamp(10px, 2vw, 24px);
+  gap: var(--ws-gap);
+  padding: var(--ws-gap) var(--ws-gutter);
   width: 100%;
   max-width: none;
   height: auto;
@@ -72,6 +72,7 @@
 }
 
 .coding-freshness-copy {
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -155,7 +156,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 20px;
+  gap: var(--ws-gap);
   width: 100%;
   min-width: 0;
 }
@@ -280,70 +281,6 @@
 }
 
 .action-buttons-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  margin-bottom: 10px;
-  container-type: inline-size;
-
-  .coding-actions,
-  .tool-group {
-    display: flex;
-    align-items: stretch;
-    max-width: 100%;
-    box-sizing: border-box;
-  }
-
-  .coding-actions {
-    gap: 8px;
-  }
-
-  .tool-group {
-    background: #f7fafb;
-    border: 1px solid #d5e3e7;
-    border-radius: 8px;
-  }
-
-  .coding-actions > button,
-  .tool-group > button {
-    min-width: 0;
-    height: auto;
-    min-height: 42px;
-    padding: 8px 16px;
-    border-radius: 7px;
-    letter-spacing: normal;
-    line-height: 1.3;
-    white-space: normal;
-
-    mat-icon {
-      flex-shrink: 0;
-      font-size: 20px;
-      width: 20px;
-      height: 20px;
-    }
-  }
-
-  .coding-actions > button {
-    min-height: 44px;
-  }
-
-  .tool-group > button {
-    color: #234955;
-
-    mat-icon {
-      color: #006064;
-    }
-  }
-
-  .tool-group > * + button::before {
-    content: '';
-    position: absolute;
-    inset-inline-start: 0;
-    height: 20px;
-    border-inline-start: 1px solid #cedfe3;
-  }
-
   .coding-list-progress,
   .coding-list-progress span {
     display: flex;
@@ -357,34 +294,12 @@
   }
 
   @container (max-width: 36rem) {
-    .coding-actions,
-    .tool-group {
-      width: 100%;
-    }
-
-    .tool-group {
-      flex-wrap: wrap;
-    }
-
     .coding-list-progress {
       width: 100%;
       justify-content: space-between;
 
       & + button::before {
         display: none;
-      }
-    }
-
-    .coding-actions > button,
-    .tool-group > button {
-      flex: 1 1 0;
-      flex-direction: column;
-      gap: 4px;
-      padding-inline: 4px;
-      overflow-wrap: anywhere;
-
-      mat-icon {
-        margin: 0;
       }
     }
   }

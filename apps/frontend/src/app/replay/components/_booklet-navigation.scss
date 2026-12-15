@@ -1,8 +1,8 @@
 @mixin styles {
   .booklet-navigation {
-    background-color: #f5f9ff;
+    background-color: var(--ws-canvas);
     padding: 12px 20px;
-    border-bottom: 1px solid #e0e0e0;
+    border-bottom: 1px solid var(--ws-line);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
     z-index: 10;
   }
@@ -17,11 +17,12 @@
   }
 
   .nav-button {
-    background-color: #1976d2;
+    background-color: var(--primary);
     color: white;
     border: none;
-    border-radius: 4px;
-    padding: 8px 16px;
+    border-radius: 8px;
+    padding: 8px;
+    justify-content: center;
     font-size: 14px;
     font-weight: 500;
     cursor: pointer;
@@ -30,7 +31,7 @@
     transition: background-color 0.2s ease;
 
     &:hover {
-      background-color: #1565c0;
+      background-color: #07465e;
     }
 
     &:disabled {
@@ -64,7 +65,7 @@
   }
 
   .current-position {
-    color: #1976d2;
+    color: var(--primary);
     font-weight: 700;
   }
 

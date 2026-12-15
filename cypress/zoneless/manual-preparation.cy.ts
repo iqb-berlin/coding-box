@@ -189,7 +189,7 @@ describe('Zoneless manual preparation workflows', () => {
     openManual();
     cy.get('coding-box-manual-coding-preparation-view .aggregation-config').should('be.visible');
     cy.get('coding-box-manual-coding-preparation-view .aggregation-config .subsection-title')
-      .should('have.css', 'color', 'rgb(25, 118, 210)');
+      .should('have.css', 'color', 'rgb(0, 96, 100)');
     cy.contains('.manual-coding-tabs [role="tab"]', 'Planung').click();
     cy.contains('#manual-planning button', 'Aktualisieren').click();
     cy.get('coding-box-coding-job-definitions .info-button').click();

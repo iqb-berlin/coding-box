@@ -45,11 +45,10 @@ import {
   takeUntil
 } from 'rxjs/operators';
 import {
-  MatPaginator,
-  MatPaginatorIntl,
-  PageEvent
+  MatPaginator, MatPaginatorIntl, PageEvent
 } from '@angular/material/paginator';
 import { MetadataResolver } from '@iqb/metadata-resolver';
+import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import { FileValidationProgressFacade, ValidationProgressStep } from './file-validation-progress.facade';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { FilesValidationDialogComponent } from '../files-validation-result/files-validation.component';
@@ -117,6 +116,7 @@ type TrackedUpload = { workspaceId: number };
   styleUrls: ['./test-files.component.scss'],
   providers: [FileValidationProgressFacade, { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [
+    WorkspaceActionsComponent,
     TranslateModule,
     DatePipe,
     HasSelectionValuePipe,

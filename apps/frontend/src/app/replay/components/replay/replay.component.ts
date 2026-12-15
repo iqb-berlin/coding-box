@@ -1,3 +1,4 @@
+import { CdkTrapFocus } from '@angular/cdk/a11y';
 import {
   Component, OnChanges, OnDestroy, OnInit, SimpleChanges, HostListener, inject, input, signal, computed, viewChild, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
@@ -80,9 +81,8 @@ interface PendingReplayNotesCommit {
   providers: [ReplayCodingService, ReplaySessionLoaderService, ReplayAuthSessionService, ReplayRecoveryService, ReplayPayloadFacade, ReplayRouteSessionService, ReplayAnchorHighlightService],
   selector: 'coding-box-replay',
   imports: [
-    MatFormFieldModule,
-    MatInputModule,
-    MatButtonModule,
+    CdkTrapFocus,
+    MatFormFieldModule, MatInputModule, MatButtonModule,
     MatDialogModule,
     MatIconModule,
     MatTooltipModule,

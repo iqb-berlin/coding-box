@@ -1,7 +1,8 @@
 .test-results-search-dialog {
-  min-width: 760px;
+  min-width: 0;
+  width: 100%;
   max-width: 1100px;
-  height: 78vh;
+  height: min(78dvh, 52rem);
   display: flex;
   flex-direction: column;
 }
@@ -11,7 +12,7 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .quick-search-field {
@@ -28,9 +29,9 @@
     height: 38px;
 
     &.active {
-      background-color: rgba(63, 81, 181, 0.1);
-      border-color: #3f51b5;
-      color: #283593;
+      background-color: var(--ws-tint);
+      border-color: var(--primary);
+      color: var(--primary);
     }
   }
 
@@ -52,7 +53,7 @@
 
 .results-container {
   flex: 1;
-  min-height: 0;
+  min-height: min(12rem, 32dvh);
   overflow: auto;
   padding-right: 4px;
 }
@@ -62,7 +63,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 220px;
+  min-height: min(12rem, 32dvh);
   color: rgba(0, 0, 0, 0.62);
   text-align: center;
 
@@ -84,7 +85,7 @@
   margin-bottom: 18px;
   border: 1px solid #e0e0e0;
   border-radius: 6px;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .result-group-header {

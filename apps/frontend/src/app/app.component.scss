@@ -94,7 +94,7 @@
   grid-template-columns: minmax(15rem, 1fr) minmax(0, auto) minmax(15rem, 1fr);
 }
 
-.workspace-header img.standard-logo {
+.app--workspace .app-header img.standard-logo {
   filter: brightness(0) invert(1);
 }
 
@@ -157,4 +157,21 @@
   display: flex;
   justify-content: center;
   align-items: center;
+}
+
+.app--workspace {
+  height: 100dvh;
+
+  .app-header {
+    flex: none;
+  }
+
+  .app-main {
+    background: var(--ws-canvas);
+  }
+
+  .workspace-name {
+    max-block-size: 4.05em;
+    overflow-y: auto;
+  }
 }

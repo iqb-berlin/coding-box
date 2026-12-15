@@ -5,7 +5,7 @@ import { CommonModule } from '@angular/common';
 import { MatDivider } from '@angular/material/divider';
 import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatIconButton, MatFabButton } from '@angular/material/button';
+import { MatIconButton, MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
@@ -35,7 +35,7 @@ import { StatisticsVersion } from '../../../../services/coding-management.servic
     MatTooltipModule,
     MatProgressBarModule,
     MatProgressSpinnerModule,
-    MatFabButton,
+    MatButton,
     TranslateModule
   ]
 })

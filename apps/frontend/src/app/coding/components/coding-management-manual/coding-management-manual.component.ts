@@ -1,3 +1,4 @@
+import { CdkTrapFocus } from '@angular/cdk/a11y';
 import { CommonModule, DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
@@ -104,6 +105,7 @@ import {
     ManualCodingViewState
   ],
   imports: [
+    CdkTrapFocus,
     ManualCodingPreparationViewComponent,
     ManualCodingPlanningViewComponent,
     ManualCodingExecutionViewComponent,

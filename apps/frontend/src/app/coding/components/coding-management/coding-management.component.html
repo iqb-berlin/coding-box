@@ -6,9 +6,9 @@
 @let activeFreshnessJobIdValue = activeFreshnessJobId();
 @let activeFreshnessJobProgressValue = activeFreshnessJobProgress();
 <div class="coding-main-container">
-  <div class="action-buttons-toolbar" role="group" [attr.aria-label]="'ws-admin.coding-overview' | translate">
+  <coding-box-workspace-actions class="action-buttons-toolbar" [attr.aria-label]="'ws-admin.coding-overview' | translate">
     @if (!hideActionButtons() && permissions.canApply) {
-      <div class="coding-actions">
+      <ng-container primaryAction>
         <button type="button" mat-flat-button color="primary" (click)="onAutoCode()">
           <mat-icon>auto_fix_high</mat-icon>
           {{ 'coding-management.buttons.auto-code' | translate }}
@@ -17,9 +17,9 @@
           <mat-icon>keyboard</mat-icon>
           {{ 'coding-management.buttons.manual-code' | translate }}
         </button>
-      </div>
+      </ng-container>
     }
-    <div class="tool-group">
+    <ng-container listAction>
       @if (codingListDownloadProgressValue !== null) {
         <div class="coding-list-progress">
           <span role="status">
@@ -46,8 +46,8 @@
         <mat-icon>list_alt</mat-icon>
         {{ 'ui-text.item-list-dialog.title' | translate }}
       </button>
-    </div>
-    <div class="tool-group">
+    </ng-container>
+    <ng-container detailAction>
       <button type="button" mat-button (click)="fetchVariableAnalysis()">
         <mat-icon>analytics</mat-icon>
         {{ 'coding-management.buttons.item-variable-analysis' | translate }}
@@ -56,8 +56,8 @@
         <mat-icon>list_alt</mat-icon>
         {{ 'coding-management.buttons.coding-variables' | translate }}
       </button>
-    </div>
-  </div>
+    </ng-container>
+  </coding-box-workspace-actions>
 
   <section class="coding-freshness-panel" [class.is-current]="!hasCodingFreshnessAttention">
     <div class="coding-freshness-main">
@@ -227,7 +227,7 @@
       <!-- Data Section -->
       <div class="data-section">
         @if (filterFailed()) {
-          <div role="alert">
+          <div class="workspace-alert" role="alert">
             <p>{{ 'ui-text.coding-management.filter-failed' | translate }}</p>
             <button type="button" mat-stroked-button (click)="fetchResponsesWithFilters()">{{ 'coding-management.actions.retry' | translate }}</button>
           </div>

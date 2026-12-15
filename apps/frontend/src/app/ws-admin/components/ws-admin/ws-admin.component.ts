@@ -1,5 +1,5 @@
 import {
-  Component, DestroyRef, OnInit, inject, signal,
+  afterNextRender, Component, DestroyRef, Injector, OnInit, inject, signal,
   computed, ChangeDetectionStrategy
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -37,6 +37,7 @@ interface WsAdminNavLink {
 })
 export class WsAdminComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
+  private readonly injector = inject(Injector);
   private workspaceAccessSubscription?: Subscription;
   private assignedJobsSubscription?: Subscription;
   private route = inject(ActivatedRoute);
@@ -127,10 +128,16 @@ export class WsAdminComponent implements OnInit {
   }
 
   protected keepActiveTabVisible(tabs: MatTabNav, container: HTMLElement): void {
-    const active = container.querySelector<HTMLElement>('.navigation .active-link');
-    if (active) {
-      tabs.scrollDistance = active.offsetLeft - (container.clientWidth - active.offsetWidth) / 2;
-    }
+    // On the first narrow frame the pagination arrows still occupy no space.
+    tabs.updatePagination();
+    afterNextRender(() => {
+      const active = container.querySelector<HTMLElement>('.navigation .active-link');
+      if (active) {
+        const viewport = container.querySelector<HTMLElement>('.mat-mdc-tab-link-container');
+        tabs.scrollDistance = active.offsetLeft - ((viewport?.clientWidth || container.clientWidth) - active.offsetWidth) / 2;
+        tabs.updatePagination();
+      }
+    }, { injector: this.injector });
   }
 
   private updateNavLinks(): void {

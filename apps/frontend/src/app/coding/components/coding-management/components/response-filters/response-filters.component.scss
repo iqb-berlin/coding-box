@@ -1,12 +1,12 @@
 .filter-controls {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
     gap: 12px;
     padding: clamp(12px, 2vw, 16px);
     background: white;
     border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-    margin-bottom: 24px;
+    border: 1px solid var(--ws-line);
+    box-shadow: var(--ws-shadow);
     min-width: 0;
     box-sizing: border-box;
 }

@@ -91,9 +91,6 @@ describe('WsUsersComponent', () => {
 
     fixture = TestBed.createComponent(WsUsersComponent);
     component = fixture.componentInstance;
-    // Initialize properties that are normally set by inputs or other means if necessary
-    component.selectedRows = [];
-    component.checkedRows = [];
   });
 
   it('should load users on init', async () => {
@@ -164,13 +161,31 @@ describe('WsUsersComponent', () => {
   it('retains the admin flag for the authorized global edit dialog', async () => {
     component.updateUserList();
     await fixture.whenStable();
-    component.selectedRows = [component.userObjectsDatasource().data[1]];
+    component.checkboxToggle(component.userObjectsDatasource().data[1]);
     component.editUser();
 
     expect(mockUserBackendService.getUsersFull).toHaveBeenCalled();
     expect(mockDialog.open).toHaveBeenCalledWith(EditUserComponent, expect.objectContaining({
       data: { username: 'user2', isAdmin: true }
     }));
+  });
+
+  it('enables single-user dialogs only for one checked row', () => {
+    component.updateUserList();
+    fixture.detectChanges();
+    const rows: NodeListOf<HTMLInputElement> = fixture.nativeElement.querySelectorAll('mat-row input[type="checkbox"]');
+    expect(rows).toHaveLength(2);
+    const buttonStates = () => Array.from(
+      fixture.nativeElement.querySelectorAll('.container button') as NodeListOf<HTMLButtonElement>,
+      button => button.disabled
+    );
+    expect(buttonStates()).toEqual([true, true, true]);
+    rows[0].click();
+    fixture.detectChanges();
+    expect(buttonStates()).toEqual([false, false, false]);
+    rows[1].click();
+    fixture.detectChanges();
+    expect(buttonStates()).toEqual([true, false, true]);
   });
 
   describe('Dialogs', () => {
@@ -180,8 +195,6 @@ describe('WsUsersComponent', () => {
     });
 
     it('editUser should open MessageDialog if no selection', () => {
-      component.selectedRows = [];
-      component.checkedRows = [];
       component.editUser();
       expect(mockDialog.open).toHaveBeenCalledWith(MessageDialogComponent, expect.objectContaining({
         data: expect.objectContaining({ type: MessageType.error })
@@ -189,14 +202,12 @@ describe('WsUsersComponent', () => {
     });
 
     it('editUser should open EditUserComponent if user selected', () => {
-      component.selectedRows = [mockUsers[0]];
+      component.checkboxToggle(mockUsers[0]);
       component.editUser();
       expect(mockDialog.open).toHaveBeenCalledWith(EditUserComponent, expect.anything());
     });
 
     it('deleteUsers should open MessageDialog if no selection', () => {
-      component.selectedRows = [];
-      component.checkedRows = [];
       component.deleteUsers();
       expect(mockDialog.open).toHaveBeenCalledWith(MessageDialogComponent, expect.objectContaining({
         data: expect.objectContaining({ type: MessageType.error })
@@ -204,14 +215,12 @@ describe('WsUsersComponent', () => {
     });
 
     it('deleteUsers should open ConfirmDialog if user selected', () => {
-      component.selectedRows = [mockUsers[0]];
+      component.checkboxToggle(mockUsers[0]);
       component.deleteUsers();
       expect(mockDialog.open).toHaveBeenCalledWith(ConfirmDialogComponent, expect.anything());
     });
 
     it('setUserWorkspaceAccessRight should open MessageDialog if no selection', () => {
-      component.selectedRows = [];
-      component.checkedRows = [];
       component.setUserWorkspaceAccessRight();
       expect(mockDialog.open).toHaveBeenCalledWith(MessageDialogComponent, expect.objectContaining({
         data: expect.objectContaining({ type: MessageType.error })
@@ -219,9 +228,11 @@ describe('WsUsersComponent', () => {
     });
 
     it('setUserWorkspaceAccessRight should open WorkspaceAccessRightsDialogComponent if user selected', () => {
-      component.selectedRows = [mockUsers[0]];
+      component.checkboxToggle(mockUsers[0]);
       component.setUserWorkspaceAccessRight();
-      expect(mockDialog.open).toHaveBeenCalledWith(WorkspaceAccessRightsDialogComponent, expect.anything());
+      expect(mockDialog.open).toHaveBeenCalledWith(WorkspaceAccessRightsDialogComponent, expect.objectContaining({
+        data: { selectedUser: [mockUsers[0]] }
+      }));
     });
   });
 });

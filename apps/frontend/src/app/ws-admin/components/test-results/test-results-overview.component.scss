@@ -1,24 +1,24 @@
 .overview-card {
   background-color: white;
   border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  padding: clamp(12px, 2vw, 24px);
-  margin-bottom: 24px;
+  box-shadow: var(--ws-shadow);
+  padding: var(--ws-inset);
+  margin-bottom: 0;
   width: 100%;
   box-sizing: border-box;
   max-width: 100%;
   overflow: hidden;
   min-width: 0;
-  border: 1px solid rgba(0, 0, 0, 0.03);
+  border: 1px solid var(--ws-line);
 
   @media (max-width: 700px) {
     padding: 16px;
   }
 
   .section-title {
-    font-size: 22px;
+    font-size: 1.125rem;
     font-weight: 500;
-    color: #1976d2;
+    color: var(--primary);
     margin: 0 0 10px 0;
     letter-spacing: 0;
   }
@@ -31,7 +31,7 @@
   }
 
   mat-divider {
-    margin-bottom: 20px;
+    margin-bottom: 12px;
     opacity: 0.7;
   }
 }
@@ -40,16 +40,17 @@
   .overview-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr));
-    gap: 14px;
+    gap: 10px;
     margin-bottom: 18px;
 
-    @media (max-width: 420px) {
-      grid-template-columns: 1fr;
+    @media (max-width: 480px) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      overflow-wrap: anywhere;
     }
   }
 
   .overview-metric {
-    background-color: #f5f9ff;
+    background-color: #edf5f5;
     border: 1px solid rgba(25, 118, 210, 0.12);
     border-radius: 8px;
     padding: 12px 14px;
@@ -65,7 +66,7 @@
 
     .value {
       font-size: 20px;
-      color: #1976d2;
+      color: var(--primary);
       font-weight: 700;
       letter-spacing: 0;
     }
@@ -93,7 +94,7 @@
     .sub-title {
       font-size: 14px;
       font-weight: 600;
-      color: #1976d2;
+      color: var(--primary);
       margin: 0 0 10px 0;
     }
 
@@ -146,7 +147,7 @@
       .count {
         font-size: 12px;
         font-weight: 700;
-        color: #1976d2;
+        color: var(--primary);
         background-color: rgba(25, 118, 210, 0.08);
         padding: 2px 8px;
         border-radius: 999px;
@@ -186,7 +187,7 @@
     .dist-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 14px;
+      gap: 10px;
     }
 
     .dist-card {
@@ -200,7 +201,7 @@
     .dist-title {
       font-size: 13px;
       font-weight: 700;
-      color: #1976d2;
+      color: var(--primary);
       margin-bottom: 10px;
     }
 
@@ -236,14 +237,14 @@
 
     .dist-bar-fill {
       height: 100%;
-      background-color: #1976d2;
+      background-color: var(--primary);
       border-radius: 999px;
     }
 
     .dist-value {
       font-size: 12px;
       font-weight: 700;
-      color: #1976d2;
+      color: var(--primary);
       white-space: nowrap;
     }
 
@@ -279,28 +280,28 @@
   justify-content: center;
   background-color: white;
   border-radius: 8px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  box-shadow: var(--ws-shadow);
   padding: 48px 24px;
   margin: 20px auto;
   width: 100%;
   max-width: 600px;
   text-align: center;
   animation: fadeIn 0.3s ease-in-out;
-  border: 1px solid rgba(0, 0, 0, 0.03);
+  border: 1px solid var(--ws-line);
 
   .empty-state-icon {
     font-size: 64px;
     height: 64px;
     width: 64px;
-    color: #1976d2;
+    color: var(--primary);
     opacity: 0.8;
-    margin-bottom: 24px;
+    margin-bottom: 0;
   }
 
   .empty-state-title {
     font-size: 24px;
     font-weight: 500;
-    color: #1976d2;
+    color: var(--primary);
     margin: 0 0 16px 0;
     letter-spacing: 0;
   }
@@ -321,11 +322,10 @@
 
 :host { display: block; min-width: 0; }
 @media (max-width: 768px) {
-  .overview-card { padding: 12px; margin-bottom: 16px; }
+  .overview-card { padding: 12px; }
   .overview-card .overview-status .status-grid { align-items: stretch; }
   .overview-card .overview-status .status-chip { justify-content: space-between; flex: 1 1 130px; }
 }
 @media (max-width: 480px) {
-  .overview-card .overview-grid { grid-template-columns: 1fr; }
   .empty-state-container { padding: 32px 12px; }
 }

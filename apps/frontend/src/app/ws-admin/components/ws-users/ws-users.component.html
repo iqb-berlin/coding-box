@@ -6,20 +6,20 @@
     <div class="fx-row-start-stretch container">
       @if (canManageGlobalUsers) {
       <button mat-button
-              [disabled]="selectedUser.length > 1"
+              [disabled]="tableSelectionCheckboxes.selected.length !== 1"
               [matTooltip]="'admin.edit-user-data' | translate"
               (click)="editUser()" [attr.aria-label]="'admin.edit-user-data' | translate">
         <coding-box-wrapped-icon icon="edit"></coding-box-wrapped-icon>
       </button>
       <button mat-button
-              [disabled]="!selectedUser"
+              [disabled]="tableSelectionCheckboxes.isEmpty()"
               [matTooltip]="'admin.delete-selected-users' | translate"
               (click)="deleteUsers()" [attr.aria-label]="'admin.delete-selected-users' | translate">
         <coding-box-wrapped-icon icon="delete"></coding-box-wrapped-icon>
       </button>
 
       <button mat-button
-              [disabled]="selectedUser.length > 1"
+              [disabled]="tableSelectionCheckboxes.selected.length !== 1"
               [matTooltip]="'admin.set-user-access-rights' | translate"
               (click)="setUserWorkspaceAccessRight()" [attr.aria-label]="'admin.set-user-access-rights' | translate">
         <coding-box-wrapped-icon icon="workspaces"></coding-box-wrapped-icon>
@@ -35,18 +35,18 @@
     </coding-box-search-filter>
   }
 
-  <mat-table [dataSource]="userObjectsDatasource()"
+  <mat-table [attr.aria-label]="'ws-admin.users' | translate" [dataSource]="userObjectsDatasource()"
              matSort
              class="scroll-area">
     <ng-container matColumnDef="selectCheckbox">
       <mat-header-cell *matHeaderCellDef class="fx-flex-row-fix-70">
-        <mat-checkbox [checked]="(tableSelectionCheckboxes | hasSelectionValue : tableSelectionCheckboxes.selected.length) &&  (tableSelectionCheckboxes.selected.length | isAllSelected : userObjectsDatasource().data.length)"
+        <mat-checkbox color="primary" [aria-label]="'manual-coding-export.select-all' | translate" [checked]="(tableSelectionCheckboxes | hasSelectionValue : tableSelectionCheckboxes.selected.length) &&  (tableSelectionCheckboxes.selected.length | isAllSelected : userObjectsDatasource().data.length)"
                       [indeterminate]="(tableSelectionCheckboxes | hasSelectionValue : tableSelectionCheckboxes.selected.length) && !(tableSelectionCheckboxes.selected.length | isAllSelected : userObjectsDatasource().data.length)"
                       (change)="$event ? masterToggle() : null">
         </mat-checkbox>
       </mat-header-cell>
       <mat-cell *matCellDef="let row" class="fx-flex-row-fix-70">
-        <mat-checkbox [checked]="tableSelectionCheckboxes | isSelected: row : tableSelectionCheckboxes.selected.length"
+        <mat-checkbox color="primary" [aria-label]="row.username" [checked]="tableSelectionCheckboxes | isSelected: row : tableSelectionCheckboxes.selected.length"
                       (click)="$event.stopPropagation()"
                       (change)="$event ? checkboxToggle(row) : null">
         </mat-checkbox>

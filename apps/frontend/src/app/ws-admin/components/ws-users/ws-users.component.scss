@@ -1,14 +1,18 @@
+:host {
+  display: block;
+  padding: var(--ws-inset);
+  margin: var(--ws-gap) var(--ws-gutter);
+  background: white;
+  border-radius: var(--ws-radius);
+  border: 1px solid var(--ws-line);
+}
+
 .scroll-area {
-  height: calc(100% - 35px);
-  overflow-y: auto;
-}
-div{
-  min-width:500px;
+  overflow: auto;
 
-}
-
-.object-list {
-  height: calc(100% - 5px);
+  mat-header-row, mat-row {
+    min-width: 32rem;
+  }
 }
 
 .secondary-cell {

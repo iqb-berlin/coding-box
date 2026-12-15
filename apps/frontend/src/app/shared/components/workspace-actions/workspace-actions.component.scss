@@ -1,0 +1,40 @@
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px var(--ws-gap);
+  container-type: inline-size;
+}
+
+.primary-actions,
+.tool-group {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  box-sizing: border-box;
+
+  &:empty {
+    display: none;
+  }
+}
+
+.primary-actions {
+  gap: 8px;
+}
+
+.tool-group {
+  background: white;
+  border: 1px solid var(--ws-line);
+  border-radius: 8px;
+}
+
+@container (max-width: 36rem) {
+  .primary-actions,
+  .tool-group {
+    width: 100%;
+  }
+
+  .tool-group {
+    flex-wrap: wrap;
+  }
+}

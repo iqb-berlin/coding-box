@@ -189,7 +189,7 @@ mat-cell {
 
   &:hover {
     text-decoration: underline;
-    color: #1976d2;
+    color: var(--primary);
   }
 }
 
@@ -206,7 +206,7 @@ mat-cell {
 
   &:hover {
     text-decoration: underline;
-    color: #1976d2;
+    color: var(--primary);
   }
 }
 
@@ -223,7 +223,7 @@ mat-cell {
 
   &:hover {
     text-decoration: underline;
-    color: #1976d2;
+    color: var(--primary);
   }
 }
 
@@ -267,7 +267,7 @@ mat-cell {
 }
 
 .mat-column-actions {
-  flex: 0 0 224px;
+  flex: 0 0 240px;
   justify-content: flex-start;
   overflow-wrap: normal;
 }

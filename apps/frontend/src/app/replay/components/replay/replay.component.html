@@ -87,8 +87,9 @@
 
   @if (codingService.isCodingJobCompleted && !isBookletReplayMode() && !isReviewMode() && !codingService.isCompletedJobReview) {
   <div class="completion-overlay">
-    <div class="completion-dialog">
-      <h2>{{ 'replay.CODING_JOB_COMPLETED' | translate }}</h2>
+    <div class="completion-dialog" role="dialog" aria-modal="true" aria-labelledby="completion-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+      <h2 id="completion-title">{{ 'replay.CODING_JOB_COMPLETED' | translate }}</h2>
       <p>{{ 'replay.ALL_REPLAYS_CODED_MESSAGE' | translate }}</p>
       <div class="completion-buttons">
         <button mat-button (click)="dismissCompletionOverlay()" class="close-button">
@@ -106,8 +107,9 @@
 
   @if (codingService.isCodingJobPaused && !isBookletReplayMode()) {
   <div class="pause-overlay">
-    <div class="pause-dialog">
-      <h2>{{ 'replay.coding-job-paused' | translate }}</h2>
+    <div class="pause-dialog" role="dialog" aria-modal="true" aria-labelledby="pause-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+      <h2 id="pause-title">{{ 'replay.coding-job-paused' | translate }}</h2>
       <button mat-raised-button color="primary" (click)="resumeCodingJob()" [disabled]="codingService.isResumingJob || isCodingInteractionBlockedByReAuthentication()"
         class="resume-button">
         {{ codingService.isResumingJob ? ('replay.resuming-coding-job' | translate) : ('replay.resume-coding' |

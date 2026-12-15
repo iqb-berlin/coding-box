@@ -6,6 +6,7 @@ import { canActivatePersonalCodingJobs } from '../core/guards/personal-coding-jo
 export const codingRoutes: Routes = [
   {
     path: 'coding-manual',
+    data: { workspaceLayout: true },
     title: pageTitle('manual'),
     canActivate: [canActivateAuth],
     loadComponent: () => import('./components/coding-management-manual/coding-management-manual.component').then(m => m.CodingManagementManualComponent)
@@ -17,6 +18,7 @@ export const codingRoutes: Routes = [
   },
   {
     path: 'coding',
+    data: { workspaceLayout: true },
     title: pageTitle('coding'),
     canActivate: [canActivatePersonalCodingJobs],
     loadComponent: () => import('./components/my-coding-jobs/my-coding-jobs.component').then(m => m.MyCodingJobsComponent)

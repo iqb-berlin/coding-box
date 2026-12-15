@@ -1,14 +1,15 @@
 .data-card {
     background: white;
     border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    border: 1px solid var(--ws-line);
+    box-shadow: var(--ws-shadow);
     overflow: hidden;
     min-width: 0;
     box-sizing: border-box;
 }
 
 .card-header {
-    padding: clamp(12px, 2vw, 24px);
+    padding: var(--ws-inset);
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
@@ -125,7 +126,7 @@
 
 .clickable-cell {
     cursor: pointer;
-    color: #1976d2;
+    color: var(--primary);
     text-decoration: underline;
 
     &:hover {
@@ -138,7 +139,7 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 300px;
+    min-height: 140px;
     gap: 16px;
 }
 
@@ -153,16 +154,16 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 300px;
+    min-height: 140px;
     color: rgba(0, 0, 0, 0.6);
 }
 
 .empty-icon {
-    font-size: 64px;
-    width: 64px;
-    height: 64px;
+    font-size: 36px;
+    width: 36px;
+    height: 36px;
     margin-bottom: 16px;
-    opacity: 0.5;
+    color: var(--ws-muted);
 }
 
 .empty-state h3 {

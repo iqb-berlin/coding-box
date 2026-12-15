@@ -13,9 +13,7 @@ import { combineLatest, range, Subject } from 'rxjs';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { MatIcon } from '@angular/material/icon';
 import {
-  MatAnchor,
-  MatButton,
-  MatIconButton
+  MatAnchor, MatButton, MatIconButton
 } from '@angular/material/button';
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { PageEvent } from '@angular/material/paginator';
@@ -24,6 +22,7 @@ import { ActivatedRoute, Router } from '@angular/router';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import { isTerminalJobStatus } from '../../services/coding-job-state';
 import { codingResponseRow } from './coding-response-row';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -103,6 +102,7 @@ import {
   templateUrl: './coding-management.component.html',
   standalone: true,
   imports: [
+    WorkspaceActionsComponent,
     MatSnackBarModule,
     MatIcon,
     MatAnchor,

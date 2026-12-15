@@ -11,6 +11,7 @@ import {
 export const wsAdminRoutes: Routes = [
   {
     path: 'workspace-admin/:ws',
+    data: { workspaceLayout: true },
     title: pageTitle('workspace'),
     canActivate: [canActivateAuth, canActivateAccessLevel(1)],
     loadComponent: () => import('./components/ws-admin/ws-admin.component').then(m => m.WsAdminComponent),

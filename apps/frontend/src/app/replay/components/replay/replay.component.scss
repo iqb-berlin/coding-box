@@ -1,7 +1,7 @@
 @use '../booklet-navigation';
 
 .replay-container {
-  height: 100vh;
+  height: 100dvh;
   background-color: white;
   display: flex;
   flex-direction: column;
@@ -31,9 +31,9 @@
   .code-selector-container {
     width: 350px;
     min-width: 250px;
-    background-color: #f9f9f9;
+    background-color: var(--ws-canvas);
     border-left: none;
-    padding: 16px;
+    padding: var(--ws-gap);
     overflow-x: auto;
     overflow-y: hidden;
     display: flex;
@@ -43,7 +43,7 @@
   .resize-handle {
     width: 5px;
     cursor: col-resize;
-    background-color: #ddd;
+    background-color: var(--ws-line);
     flex-shrink: 0;
     transition: background-color 0.15s ease;
     position: relative;
@@ -51,7 +51,7 @@
 
     &:hover,
     &:active {
-      background-color: #1976d2;
+      background-color: var(--primary);
     }
   }
 
@@ -211,7 +211,7 @@
   top: 0;
   left: 0;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   background-color: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(5px);
   display: flex;
@@ -223,7 +223,11 @@
 .completion-dialog {
   background-color: white;
   border-radius: 12px;
-  padding: 40px;
+  box-sizing: border-box;
+  max-height: 92dvh;
+  overflow: auto;
+  padding: var(--ws-gutter);
+  overflow-wrap: anywhere;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
   text-align: center;
   max-width: 400px;
@@ -231,8 +235,8 @@
 
   h2 {
     margin: 0 0 16px 0;
-    color: #333;
-    font-size: 28px;
+    color: var(--ws-ink);
+    font-size: 1.25rem;
     font-weight: 600;
   }
 
@@ -245,7 +249,8 @@
 
   .completion-buttons {
     display: flex;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 8px;
     justify-content: center;
     align-items: center;
   }
@@ -270,7 +275,7 @@
   top: 0;
   left: 0;
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   background-color: rgba(0, 0, 0, 0.7);
   backdrop-filter: blur(5px);
   display: flex;
@@ -282,7 +287,11 @@
 .pause-dialog {
   background-color: white;
   border-radius: 12px;
-  padding: 40px;
+  box-sizing: border-box;
+  max-height: 92dvh;
+  overflow: auto;
+  padding: var(--ws-gutter);
+  overflow-wrap: anywhere;
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
   text-align: center;
   max-width: 400px;
@@ -290,8 +299,8 @@
 
   h2 {
     margin: 0 0 16px 0;
-    color: #333;
-    font-size: 28px;
+    color: var(--ws-ink);
+    font-size: 1.25rem;
     font-weight: 600;
   }
 

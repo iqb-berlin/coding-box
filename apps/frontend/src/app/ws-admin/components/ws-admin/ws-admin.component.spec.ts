@@ -148,9 +148,12 @@ describe('WsAdminComponent', () => {
       offsetWidth: { value: 120 }
     });
 
+    const viewport = navigation.nativeElement.querySelector('.mat-mdc-tab-link-container');
+    Object.defineProperty(viewport, 'clientWidth', { value: 280 });
     window.dispatchEvent(new Event('resize'));
+    fixture.detectChanges();
 
-    expect(scroll).toHaveBeenCalledWith(320);
+    expect(scroll).toHaveBeenCalledWith(360);
   });
 
   it('should render full navigation without own coding jobs for study managers without canCode', () => {

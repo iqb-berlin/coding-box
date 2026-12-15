@@ -1,0 +1,104 @@
+@use '@angular/material' as mat;
+
+@mixin layout {
+  @include mat.dialog-overrides((
+    container-shape: 12px,
+    headline-padding: 14px var(--ws-inset),
+    content-padding: var(--ws-inset),
+    with-actions-content-padding: var(--ws-inset),
+    actions-padding: 10px var(--ws-inset),
+    subhead-color: var(--ws-ink),
+    subhead-size: 1.125rem,
+    subhead-line-height: 1.4,
+    subhead-tracking: normal,
+    supporting-text-color: var(--ws-ink),
+    supporting-text-size: 0.9375rem,
+    supporting-text-tracking: normal,
+  ));
+  @include mat.menu-overrides((
+    container-shape: var(--ws-radius),
+    item-label-text-color: var(--ws-ink),
+    item-label-text-size: 0.9375rem,
+    item-label-text-tracking: normal,
+    divider-color: var(--ws-line),
+  ));
+
+  .mat-mdc-dialog-title::before {
+    display: none;
+  }
+
+  .mat-mdc-dialog-title,
+  .dialog-header,
+  :is(.dialog-container, .bulk-dialog-container) > .dialog-title {
+    padding: 14px var(--ws-inset);
+    margin: 0;
+    border-bottom: 1px solid var(--ws-line);
+    background-color: #f5fafa;
+  }
+
+  .mat-mdc-dialog-title,
+  .dialog-title {
+    color: var(--ws-ink);
+    font-size: 1.125rem;
+    line-height: 1.4;
+    font-weight: 500;
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .mat-mdc-dialog-container :is(.dialog-container, .bulk-dialog-container) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .mat-mdc-dialog-title + .mat-mdc-dialog-content {
+    padding-top: var(--ws-inset);
+  }
+
+  .mat-mdc-dialog-container .mat-mdc-dialog-content,
+  .dialog-content {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions) {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px var(--ws-inset);
+    border-top: 1px solid var(--ws-line);
+    background-color: #f8fbfb;
+
+    > button {
+      margin: 0;
+    }
+  }
+
+  .mat-mdc-option,
+  .mat-mdc-menu-item {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  @media (max-width: 40rem) {
+    // Desktop dialogs can specify fixed pixel widths via MatDialogConfig.
+    .cdk-overlay-pane.mat-mdc-dialog-panel {
+      max-width: calc(100vw - 16px) !important;
+      min-width: 0 !important;
+      max-height: calc(100dvh - 16px) !important;
+    }
+
+    :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions, .selection-actions) {
+      flex-wrap: wrap;
+
+      > button:not(.mat-mdc-icon-button) {
+        min-height: 40px;
+        height: auto;
+        padding-block: 6px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        line-height: 1.35;
+      }
+    }
+  }
+}
