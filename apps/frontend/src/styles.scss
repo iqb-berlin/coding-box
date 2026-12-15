@@ -17,6 +17,25 @@ $iqb-app-theme: mat.m2-define-light-theme((color: (primary: $iqb-primary,
 @include mat.all-component-themes($iqb-app-theme);
 @include workspace.theme();
 
+// Use a contrast-tested error colour for both Material form-field variants.
+mat-form-field {
+  @include mat.form-field-overrides((
+    error-text-color: var(--ui-error),
+    filled-error-label-text-color: var(--ui-error),
+    filled-error-focus-label-text-color: var(--ui-error),
+    filled-error-hover-label-text-color: var(--ui-error),
+    filled-error-active-indicator-color: var(--ui-error-line),
+    filled-error-focus-active-indicator-color: var(--ui-error-line),
+    filled-error-hover-active-indicator-color: var(--ui-error-line),
+    outlined-error-label-text-color: var(--ui-error),
+    outlined-error-focus-label-text-color: var(--ui-error),
+    outlined-error-hover-label-text-color: var(--ui-error),
+    outlined-error-outline-color: var(--ui-error-line),
+    outlined-error-focus-outline-color: var(--ui-error-line),
+    outlined-error-hover-outline-color: var(--ui-error-line),
+  ));
+}
+
 // Preserve the hint and the input label while showing invalid filter syntax.
 mat-form-field:is(.regex-filter-invalid, .field-invalid) {
   @include mat.form-field-overrides((

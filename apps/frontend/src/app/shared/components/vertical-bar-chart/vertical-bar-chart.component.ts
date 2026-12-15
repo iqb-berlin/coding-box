@@ -68,9 +68,12 @@ export class VerticalBarChartComponent {
       const reducedMotion = this.reducedMotion();
       const width = this.width();
       const height = this.height();
-      const styles = this.document.defaultView?.getComputedStyle(canvas);
-      const color = styles?.color || 'CanvasText';
-      const series = styles?.getPropertyValue('--ui-chart-series').trim();
+      // A lazy tab can create its canvas before the portal attaches it to the document.
+      const windowRef = this.document.defaultView;
+      const theme = windowRef?.getComputedStyle(this.document.documentElement);
+      const styles = canvas.isConnected ? windowRef?.getComputedStyle(canvas) : theme;
+      const color = styles?.color || theme?.getPropertyValue('--ui-ink').trim() || 'CanvasText';
+      const series = theme?.getPropertyValue('--ui-chart-series').trim();
       const colors = series ? series.split(/\s*,\s*/) : [color];
       const configuration: ChartConfiguration<'bar', number[], string> = {
         type: 'bar',
