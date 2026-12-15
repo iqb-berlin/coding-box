@@ -35,6 +35,7 @@
                   <div class="job-progress">
                     <div class="progress-bar-row">
                       <mat-progress-bar
+                        [attr.aria-label]="getExportTypeLabel(job)"
                         [mode]="getProgressMode(job)"
                         [value]="job.progress">
                       </mat-progress-bar>
@@ -84,13 +85,19 @@
                 }
                 <div class="job-actions">
                   @if (job.status === 'waiting' || job.status === 'active' || job.status === 'downloading') {
-                    <button
-                      mat-icon-button
-                      (click)="cancelJob(job)"
-                      matTooltip="{{ 'export-toast.cancel' | translate }}"
-                      [attr.aria-label]="'export-toast.cancel' | translate">
-                      <mat-icon>cancel</mat-icon>
-                    </button>
+                    @if (workspaceLayout()) {
+                      <button mat-stroked-button type="button" class="cancel-export" (click)="cancelJob(job)">
+                        {{ 'export-toast.cancel' | translate }}
+                      </button>
+                    } @else {
+                      <button
+                        mat-icon-button
+                        (click)="cancelJob(job)"
+                        matTooltip="{{ 'export-toast.cancel' | translate }}"
+                        [attr.aria-label]="'export-toast.cancel' | translate">
+                        <mat-icon>cancel</mat-icon>
+                      </button>
+                    }
                   }
                   @if (job.status === 'completed') {
                     <button

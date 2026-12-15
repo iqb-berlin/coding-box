@@ -1,9 +1,9 @@
 @mixin layout {
   coding-box-error-message-display {
     .auth-login-failed {
-      background: #fff3f1;
-      color: #8c2822;
-      border-inline-start: 4px solid #ba342c;
+      background: var(--ws-error-bg);
+      color: var(--ws-error);
+      border-inline-start: 4px solid var(--ws-error-line);
     }
 
     .error-message {
@@ -23,9 +23,9 @@
   }
 
   .workspace-alert {
-    background: #fff3f1;
-    color: #8c2822;
-    border-inline-start: 4px solid #ba342c;
+    background: var(--ws-error-bg);
+    color: var(--ws-error);
+    border-inline-start: 4px solid var(--ws-error-line);
     padding: var(--ws-inset);
     border-radius: 8px;
   }

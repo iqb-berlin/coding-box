@@ -57,6 +57,6 @@
   <div class="app-main">
     <router-outlet></router-outlet>
   </div>
-  <coding-box-export-toast></coding-box-export-toast>
+  <coding-box-export-toast [workspaceLayout]="workspaceLayout()"></coding-box-export-toast>
   <coding-box-error-message-display (authenticationRestored)="handleAuthenticationRestored()"></coding-box-error-message-display>
 </div>
