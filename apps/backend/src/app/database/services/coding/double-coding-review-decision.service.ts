@@ -61,6 +61,12 @@ type AggregationSiblingApplication = {
   protectedPartialResponseIds: number[];
 };
 
+type ReviewTransaction = {
+  entityManager: EntityManager;
+  workspaceId: number;
+  derivedVariables?: Map<string, Set<string>>;
+};
+
 type AggregationReconciliationItem = {
   responseId: number;
   sourceUnitId: number | null;
@@ -317,18 +323,14 @@ export class DoubleCodingReviewDecisionService {
           let failedCount = 0;
           let skippedCount = 0;
           const results: DoubleCodedResolutionResultDto[] = [];
+          const transaction = { entityManager: transactionalEntityManager, workspaceId };
 
           for (const decision of decisions) {
             try {
               const result = await this.runInSavepoint(
                 transactionalEntityManager,
                 'double_coding_resolution',
-                () => this.applyDoubleCodedResolutionInTransaction(
-                  transactionalEntityManager,
-                  workspaceId,
-                  decision,
-                  manager
-                )
+                () => this.applyDoubleCodedResolutionInTransaction(transaction, decision, manager)
               );
               results.push(result);
               if (result.status === 'applied') appliedCount += 1;
@@ -362,20 +364,8 @@ export class DoubleCodingReviewDecisionService {
         results
       } = application;
 
-      if (appliedCount > 0 && typeof this.codingStatisticsService.invalidateCache === 'function') {
-        await this.codingStatisticsService.invalidateCache(workspaceId);
-      }
-      if (appliedCount > 0 && typeof this.codingAnalysisService.invalidateCache === 'function') {
-        await this.codingAnalysisService.invalidateCache(workspaceId);
-      }
-      if (
-        appliedCount > 0 &&
-        typeof this.codingValidationService.invalidateIncompleteVariablesCache === 'function'
-      ) {
-        await this.codingValidationService.invalidateIncompleteVariablesCache(workspaceId);
-      }
       if (appliedCount > 0) {
-        await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
+        await this.invalidateCodingCaches(workspaceId);
       }
 
       const message = `Applied ${appliedCount} resolutions successfully. ${failedCount > 0 ? `${failedCount} failed.` : ''
@@ -439,24 +429,18 @@ export class DoubleCodingReviewDecisionService {
 
     const reconcileDecision = async (
       decision: DoubleCodingReviewDecision,
-      entityManager?: EntityManager
+      transaction?: ReviewTransaction
     ): Promise<void> => {
       try {
-        const item = entityManager ?
+        const item = transaction ?
           await this.runInSavepoint(
-            entityManager,
+            transaction.entityManager,
             'aggregation_reconciliation',
-            () => this.reconcileAppliedAggregationResolutionInTransaction(
-              entityManager,
-              workspaceId,
-              decision,
-              false
-            )
+            () => this.reconcileAppliedAggregationResolutionInTransaction(transaction, decision, false)
           ) :
           await this.responseRepository.manager.transaction(
-            manager => this.reconcileAppliedAggregationResolutionInTransaction(
-              manager,
-              workspaceId,
+            entityManager => this.reconcileAppliedAggregationResolutionInTransaction(
+              { entityManager, workspaceId },
               decision,
               true
             )
@@ -499,8 +483,9 @@ export class DoubleCodingReviewDecisionService {
           entityManager,
           workspaceId
         );
+        const transaction = { entityManager, workspaceId };
         for (const decision of latestDecisionByResponseId.values()) {
-          await reconcileDecision(decision, entityManager);
+          await reconcileDecision(decision, transaction);
         }
       });
     }
@@ -532,11 +517,11 @@ export class DoubleCodingReviewDecisionService {
   }
 
   private async reconcileAppliedAggregationResolutionInTransaction(
-    entityManager: EntityManager,
-    workspaceId: number,
+    transaction: ReviewTransaction,
     decision: DoubleCodingReviewDecision,
     dryRun: boolean
   ): Promise<AggregationReconciliationItem> {
+    const { entityManager, workspaceId } = transaction;
     const responseId = decision.response_id;
     const representative = await entityManager.findOne(ResponseEntity, {
       where: { id: responseId },
@@ -588,8 +573,7 @@ export class DoubleCodingReviewDecisionService {
     }
 
     const application = await this.applyResolutionToAggregationSiblings(
-      entityManager,
-      workspaceId,
+      transaction,
       {
         response: representative,
         sourceUnit: source.sourceUnit,
@@ -728,11 +712,11 @@ export class DoubleCodingReviewDecisionService {
   }
 
   private async applyDoubleCodedResolutionInTransaction(
-    transactionalEntityManager: EntityManager,
-    workspaceId: number,
+    transaction: ReviewTransaction,
     decision: DoubleCodedResolutionDecisionDto,
     manager: { userId: number; name: string }
   ): Promise<DoubleCodedResolutionResultDto> {
+    const { entityManager: transactionalEntityManager, workspaceId } = transaction;
     const resolvedDecision = await this.resolveDoubleCodedResolution(
       transactionalEntityManager,
       workspaceId,
@@ -781,8 +765,7 @@ export class DoubleCodingReviewDecisionService {
     response.value = this.getOriginalResponseValue(response.value);
     await transactionalEntityManager.save(ResponseEntity, response);
     const aggregationApplication = await this.applyResolutionToAggregationSiblings(
-      transactionalEntityManager,
-      workspaceId,
+      transaction,
       resolvedDecision,
       response
     );
@@ -818,8 +801,7 @@ export class DoubleCodingReviewDecisionService {
   }
 
   private async applyResolutionToAggregationSiblings(
-    entityManager: EntityManager,
-    workspaceId: number,
+    transaction: ReviewTransaction,
     resolvedDecision: ResolvedDoubleCodedResolution,
     representative: ResponseEntity,
     options: {
@@ -827,6 +809,7 @@ export class DoubleCodingReviewDecisionService {
       aggregationSettings?: CodingJobAggregationSettings;
     } = {}
   ): Promise<AggregationSiblingApplication> {
+    const { entityManager, workspaceId } = transaction;
     const aggregationSettings = options.aggregationSettings || await this.codingJobService
       .getAggregationSettingsForCodingJob(
         resolvedDecision.sourceUnit.coding_job,
@@ -891,7 +874,8 @@ export class DoubleCodingReviewDecisionService {
       unit: representative.unit || ({ name: unitName } as never)
     });
 
-    const derivedVariableMap = await this.codingJobService
+    // Review decisions never change unit files. Only retain successful reads within this transaction.
+    transaction.derivedVariables ??= await this.codingJobService
       .getDerivedVariableMapForAggregation(workspaceId, entityManager);
     const groups = buildAggregationGroups(
       Array.from(candidateById.values()).map(candidate => ({
@@ -905,7 +889,7 @@ export class DoubleCodingReviewDecisionService {
       })),
       aggregationSettings.responseMatchingFlags,
       aggregationThreshold,
-      derivedVariableMap
+      transaction.derivedVariables
     );
     const aggregationGroup = groups.find(group => group.responses.some(
       candidate => candidate.responseId === representative.id

@@ -430,6 +430,56 @@ describe('DoubleCodingReviewDecisionService', () => {
     });
   });
 
+  it('loads derived variables once per review transaction and retries a failed read after rollback', async () => {
+    codingJobService.getAggregationSettingsForCodingJob.mockResolvedValue({
+      aggregationEnabled: true, aggregationThreshold: 2, responseMatchingFlags: []
+    });
+    const read = codingJobService.getDerivedVariableMapForAggregation;
+    read.mockRejectedValueOnce(new Error('Read failed'));
+    const query = {
+      innerJoin: jest.fn().mockReturnThis(),
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      setLock: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([]),
+      getRawMany: jest.fn().mockResolvedValue([])
+    };
+    const repository = {
+      createQueryBuilder: () => query,
+      find: async () => [],
+      create: (decision: unknown) => decision,
+      save: jest.fn()
+    };
+    const tx = {
+      query: jest.fn(),
+      getRepository: () => repository,
+      save: jest.fn(),
+      findOne: jest.fn()
+    };
+    const localService = createDecisionService({
+      responseRepository: { manager: { transaction: jest.fn(callback => callback(tx)) } }
+    });
+    const apply = (ids: number[]) => {
+      const decisions = ids.map(id => {
+        const response = { id, variableid: 'VAR_1', value: 'answer' };
+        tx.findOne.mockResolvedValueOnce(makeCodingJobUnit({ id, response_id: id, response }))
+          .mockResolvedValueOnce(response);
+        return { responseId: id, sourceUnitId: id, code: 3 };
+      });
+      return localService.applyDoubleCodedResolutions(workspaceId, decisions, manager);
+    };
+
+    await expect(apply([10, 11, 12])).resolves.toMatchObject({ failedCount: 1, appliedCount: 2 });
+    expect(tx.query).toHaveBeenCalledWith('ROLLBACK TO SAVEPOINT double_coding_resolution');
+    expect(read).toHaveBeenCalledWith(workspaceId, tx);
+    expect(read).toHaveBeenCalledTimes(2);
+    await expect(apply([13, 14])).resolves.toMatchObject({ failedCount: 0, appliedCount: 2 });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it('dry-runs and applies reconciliation for historical aggregation siblings', async () => {
     codingJobService.getAggregationSettingsForCodingJob.mockResolvedValue({
       aggregationEnabled: true,
