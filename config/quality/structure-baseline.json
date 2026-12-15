@@ -736,26 +736,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/validation/workspace-response-validation.service.ts": {
-      "file": {
-        "max-lines": 1185
-      },
-      "functions": {
-        "class WorkspaceResponseValidationService#1/method deleteAllInvalidResponsesUnlocked#1": {
-          "max-depth": 5
-        },
-        "class WorkspaceResponseValidationService#1/method validateVariables#1": {
-          "complexity": 32,
-          "max-depth": 5,
-          "max-lines-per-function": 169
-        },
-        "class WorkspaceResponseValidationService#1/method validateVariableTypes#1": {
-          "complexity": 39,
-          "max-depth": 6,
-          "max-lines-per-function": 180
-        }
-      }
-    },
     "apps/backend/src/app/database/services/validation/workspace-test-files-validation.service.ts": {
       "file": {
         "max-lines": 1536
