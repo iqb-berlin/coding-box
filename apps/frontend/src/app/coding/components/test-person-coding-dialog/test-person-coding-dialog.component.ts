@@ -6,7 +6,8 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatButtonModule } from '@angular/material/button';
 import { TranslateModule } from '@ngx-translate/core';
 import { Subject, takeUntil } from 'rxjs';
-import { ObservedJobStatus, TestPersonCodingComponent } from '../test-person-coding/test-person-coding.component';
+import type { ObservedJobStatus } from '../../services/coding-job-state';
+import { TestPersonCodingComponent } from '../test-person-coding/test-person-coding.component';
 
 export interface TestPersonCodingDialogData {
   initialJobId?: string;

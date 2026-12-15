@@ -228,6 +228,7 @@ describe('Test person coding delayed responses without Zone.js', () => {
   it('does not repeat a polling error when the independent job list succeeds', async () => {
     fixture.componentRef.setInput('initialJobId', 'freshness-job');
     fixture.componentInstance.startJobStatusPolling('freshness-job');
+    fixture.componentInstance.loadAllJobs();
     status.next({ error: 'temporary status error' });
     await fixture.whenStable();
     expect(snackBar.open).toHaveBeenCalledTimes(1);
@@ -385,7 +386,7 @@ describe('Test person coding terminal feedback without Zone.js', () => {
       expect(openSnackBar).toHaveBeenCalledTimes(1);
       expect(fixture.componentInstance.getLastObservedJobStatus(jobId)).toBe(response.status);
       expect(fixture.componentInstance.activeJobId()).toBeNull();
-      expect(fixture.componentInstance.jobStatusInterval).toBeNull();
+      expect(status.observed).toBe(false);
 
       if (order === 'list first') answerStatus();
       else answerList();
@@ -401,6 +402,39 @@ describe('Test person coding terminal feedback without Zone.js', () => {
       expect(fixture.nativeElement.querySelector('table')?.textContent).toContain(jobId);
       expect(service.notifyAutoCodingCompleted).toHaveBeenCalledTimes(response.status === 'completed' ? 1 : 0);
     });
+  });
+
+  it('discards a previous terminal observation when resuming before the next status reply', () => {
+    status.next({ status: 'paused', progress: 10 });
+    status = new Subject();
+    fixture.componentInstance.startJobStatusPolling(jobId);
+    expect(fixture.componentInstance.getLastObservedJobStatus(jobId)).toBeNull();
+    expect(fixture.componentInstance.activeJobId()).toBe(jobId);
+  });
+
+  it('does not let a list requested before resuming the same job stop the new run', () => {
+    status.next({ status: 'paused', progress: 10 });
+    status = new Subject();
+    fixture.componentInstance.startJobStatusPolling(jobId);
+    status.next({ status: 'processing', progress: 30 });
+    jobs.next([{ jobId, status: 'paused', progress: 10 }]);
+    jobs.complete();
+    expect(fixture.componentInstance.activeJobId()).toBe(jobId);
+    expect(fixture.componentInstance.getLastObservedJobStatus(jobId)).toBe('processing');
+    status.next({ status: 'completed', progress: 100 });
+    expect(service.notifyAutoCodingCompleted).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a job list from the previous run even after the resumed job has finished', async () => {
+    status.next({ status: 'failed', progress: 10 });
+    status = new Subject();
+    fixture.componentInstance.startJobStatusPolling(jobId);
+    status.next({ status: 'completed', progress: 100 });
+    jobs.next([{ jobId, status: 'failed', progress: 10 }]);
+    jobs.complete();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.status-failed')).toBeNull();
+    expect(fixture.componentInstance.getLastObservedJobStatus(jobId)).toBe('completed');
   });
 
   it('reports completion after resuming a paused job with the same id', async () => {

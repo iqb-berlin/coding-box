@@ -895,7 +895,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1238
+        "max-lines": 1236
       },
       "functions": {}
     },
@@ -935,7 +935,7 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1116
+        "max-lines": 1082
       },
       "functions": {}
     },

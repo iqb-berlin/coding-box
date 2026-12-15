@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule } from '@ngx-translate/core';
-import { EMPTY, of } from 'rxjs';
+import { EMPTY, of, Subject } from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
 import { TestResultService } from '../../../shared/services/test-result/test-result.service';
 import { BackendMessageTranslatorService } from '../../services/backend-message-translator.service';
@@ -93,6 +93,25 @@ describe('TestPersonCodingComponent', () => {
       expect(component.getLastObservedJobStatus('freshness-job-1')).toBe('failed');
       expect(jest.getTimerCount()).toBe(0);
     } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps only one slow status request and cancels it when the dialog stops tracking', () => {
+    jest.useFakeTimers();
+    const pending = new Subject<JobStatus>();
+    mockTestPersonCodingService.getJobStatus!.mockReturnValue(pending);
+    try {
+      component.startJobStatusPolling('job');
+      expect(pending.observed).toBe(true);
+      jest.advanceTimersByTime(6000);
+      expect(mockTestPersonCodingService.getJobStatus).toHaveBeenCalledTimes(1);
+      component.stopJobStatusPolling();
+      expect(pending.observed).toBe(false);
+      jest.advanceTimersByTime(6000);
+      expect(mockTestPersonCodingService.getJobStatus).toHaveBeenCalledTimes(1);
+    } finally {
+      component.stopJobStatusPolling();
       jest.useRealTimers();
     }
   });

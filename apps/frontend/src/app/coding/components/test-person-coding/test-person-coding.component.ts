@@ -25,11 +25,15 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
   BehaviorSubject,
   Observable,
+  Subscription,
   catchError,
   finalize,
   of,
   tap
 } from 'rxjs';
+import {
+  isTerminalJobStatus, ObservedJobStatus, observedJobStatus, pollCodingJob
+} from '../../services/coding-job-state';
 import type { AutocodingSelection } from '../../../../../../../api-dto/request-contracts';
 import {
   CodingStatistics,
@@ -45,8 +49,6 @@ import { TestResultService } from '../../../shared/services/test-result/test-res
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { BackendMessageTranslatorService } from '../../services/backend-message-translator.service';
 import { TestPersonCodingJobResultDialogComponent } from '../test-person-coding-job-result-dialog/test-person-coding-job-result-dialog.component';
-
-export type ObservedJobStatus = JobStatus['status'] | 'not-found';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -121,7 +123,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
   readonly activeJobId = signal<string | null>(null);
   readonly jobStatus = signal<JobStatus | null>(null);
-  jobStatusInterval: number | null = null;
+  private jobPolling = new Subscription();
   lastObservedJobId: string | null = null;
   private observedJobStatuses = new Map<string, ObservedJobStatus>();
   private hasShownJobStatusPollingError = false;
@@ -130,10 +132,6 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
   private latestAppliedJobsRequestId = 0;
   private groupsRequestId = 0;
   private latestAppliedGroupsRequestId = 0;
-  private jobStatusPollingGeneration = 0;
-  private jobStatusRequestId = 0;
-  private latestAppliedJobStatusRequestId = 0;
-
   protected readonly allJobs = signal<JobInfo[]>([]);
   protected readonly jobsLoading = signal(false);
   jobsRefreshInterval: number | null = null;
@@ -163,7 +161,6 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     const initialJobId = this.initialJobId();
     if (initialJobId) {
-      this.activeJobId.set(initialJobId);
       this.setFreshnessCodingGuard(initialJobId, true);
       this.startJobStatusPolling(initialJobId);
     }
@@ -203,6 +200,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
   loadAllJobs(): void {
     const workspaceId = this.workspaceId;
+    const polling = this.jobPolling;
     this.jobsRequestId += 1;
     const requestId = this.jobsRequestId;
     this.jobsLoading.set(true);
@@ -211,8 +209,8 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
       .pipe(
         takeUntilWorkspaceChanged(this.appService, workspaceId),
         tap(jobs => {
-          if (this.workspaceId !== workspaceId ||
-            requestId < this.latestAppliedJobsRequestId) return;
+          if (this.workspaceId !== workspaceId || requestId < this.latestAppliedJobsRequestId) return;
+          if (polling !== this.jobPolling) return;
           this.latestAppliedJobsRequestId = requestId;
           this.allJobs.set(jobs);
           if (this.activeJobId()) {
@@ -291,7 +289,6 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
         takeUntilWorkspaceChanged(this.appService),
         tap(result => {
           if (result && result.jobId) {
-            this.activeJobId.set(result.jobId);
             this.startJobStatusPolling(result.jobId);
             const translatedMessage = result.message ?
               this.backendMessageTranslator.translateMessage(result.message) :
@@ -348,33 +345,22 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
   }
 
   startJobStatusPolling(jobId: string): void {
-    this.jobStatusPollingGeneration += 1;
-    if (this.jobStatusInterval) {
-      clearInterval(this.jobStatusInterval);
-    }
-
+    this.stopJobStatusPolling();
+    // A resumed job can reuse the same ID. Neither its old terminal state nor
+    // an outstanding list from the previous run may end the new polling session.
+    this.observedJobStatuses.delete(jobId);
+    this.lastObservedJobId = jobId;
+    if (this.lastNotifiedCompletedJobId === jobId) this.lastNotifiedCompletedJobId = null;
     this.activeJobId.set(jobId);
-    this.jobStatus.set(null);
-    this.hasShownJobStatusPollingError = false;
-    this.jobStatusInterval = window.setInterval(() => {
-      this.loadJobStatus(jobId);
-    }, 2000);
-    this.loadJobStatus(jobId);
-  }
-
-  private loadJobStatus(jobId: string): void {
     const workspaceId = this.workspaceId;
-    const generation = this.jobStatusPollingGeneration;
-    this.jobStatusRequestId += 1;
-    const requestId = this.jobStatusRequestId;
-    this.testPersonCodingService
-      .getJobStatus(workspaceId, jobId)
+    // Register the owner first. A synchronous first reply can already end the job.
+    const polling = new Subscription();
+    this.jobPolling = polling;
+    polling.add(pollCodingJob<JobStatus>(
+      () => this.testPersonCodingService.getJobStatus(workspaceId, jobId), 2000, 'immediate'
+    )
       .pipe(takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntilDestroyed(this.destroyRef))
       .subscribe(status => {
-        if (this.activeJobId() !== jobId || this.workspaceId !== workspaceId ||
-          generation !== this.jobStatusPollingGeneration ||
-          requestId < this.latestAppliedJobStatusRequestId) return;
-        this.latestAppliedJobStatusRequestId = requestId;
         if (!('status' in status)) {
           if (!this.hasShownJobStatusPollingError) {
             this.hasShownJobStatusPollingError = true;
@@ -387,9 +373,10 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
             );
           }
 
-          if (status.notFound) this.rememberJobStatus(jobId, 'not-found');
+          const observed = observedJobStatus(status);
+          if (observed) this.rememberJobStatus(jobId, observed);
           if (this.isFreshnessCodingJob(jobId)) {
-            if (!status.notFound) return;
+            if (!isTerminalJobStatus(observed)) return;
             this.setFreshnessCodingGuard(jobId, false);
           }
 
@@ -399,7 +386,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
         this.hasShownJobStatusPollingError = false;
         this.applyJobStatus(jobId, status);
-      });
+      }));
   }
 
   private applyJobStatus(jobId: string, status: JobStatus): void {
@@ -407,11 +394,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
     this.rememberJobStatus(jobId, status.status);
     this.updateFreshnessCodingGuardFromStatus(jobId, status);
 
-    if (
-      ['completed', 'failed', 'cancelled', 'paused'].includes(
-        status.status
-      )
-    ) {
+    if (isTerminalJobStatus(status.status)) {
       // Invalidate other pending responses before emitting terminal feedback.
       this.stopJobStatusPolling();
 
@@ -470,11 +453,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
   }
 
   stopJobStatusPolling(): void {
-    this.jobStatusPollingGeneration += 1;
-    if (this.jobStatusInterval) {
-      clearInterval(this.jobStatusInterval);
-      this.jobStatusInterval = null;
-    }
+    this.jobPolling.unsubscribe();
     this.activeJobId.set(null);
     this.jobStatus.set(null);
     this.hasShownJobStatusPollingError = false;
@@ -506,7 +485,7 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
 
     this.setFreshnessCodingGuard(
       jobId,
-      !['completed', 'failed', 'cancelled', 'paused'].includes(status.status)
+      !isTerminalJobStatus(status.status)
     );
   }
 
@@ -605,7 +584,6 @@ export class TestPersonCodingComponent implements OnInit, OnDestroy {
             { duration: 3000 }
           );
           if (result.jobId) {
-            this.activeJobId.set(result.jobId);
             this.startJobStatusPolling(result.jobId);
             const translatedBackgroundMessage = result.message ?
               this.backendMessageTranslator.translateMessage(result.message) :
