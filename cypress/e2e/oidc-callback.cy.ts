@@ -39,35 +39,30 @@ describe('Backend OIDC callback', () => {
     cy.get('.login-button').should('not.exist');
     cy.get('.app--home').should('have.css', 'background-color', 'rgb(18, 52, 86)');
     cy.get('.app-header img[alt="Instanzlogo"]').should('be.visible');
+    cy.get('.app-header img[alt="Instanzlogo"]').should('have.css', 'filter', 'none')
+      .parent().should('have.css', 'background-color', 'rgb(18, 52, 86)');
     cy.viewport(1000, 950);
     cy.get('.workspace-list a').should('have.length', 8);
-    cy.get('input[type="search"]').should('not.exist');
-    cy.get('.workspace-results').then(results => {
-      const list = results[0].querySelector('ul')!;
-      const requiredHeight = 950 - results[0].clientHeight + list.offsetHeight;
-      cy.viewport(1000, requiredHeight - 5);
-      cy.get('input[type="search"]').should('be.visible');
-      cy.get('.workspace-results').scrollTo('bottom');
-      cy.get('.workspace-results').should($results => {
-        expect($results[0].scrollTop).to.be.greaterThan(0);
-      });
-      cy.get('.app-main').should($main => {
-        expect($main[0].scrollHeight).to.equal($main[0].clientHeight);
-      });
-      cy.viewport(1000, requiredHeight + 5);
-      cy.get('input[type="search"]').should('not.exist');
+    cy.get('input[type="search"]').should('be.visible');
+    cy.viewport(390, 460);
+    cy.get('.workspace-results').scrollTo('bottom');
+    cy.get('.workspace-results').should($results => {
+      expect($results[0].scrollTop).to.be.greaterThan(0);
     });
-    cy.viewport(1000, 460);
-    cy.get('input[type="search"]').should('be.visible').focus().type('vera');
+    cy.get('.app-main').should($main => {
+      expect($main[0].scrollHeight).to.equal($main[0].clientHeight);
+    });
+    cy.contains('.workspace-search mat-label', 'Arbeitsbereiche durchsuchen').should('be.visible').click();
+    cy.get('input[type="search"]').should('be.focused').type('vera');
     cy.get('.workspace-list a').should('have.length', 1)
       .and('contain.text', 'VERA Deutsch').and('have.attr', 'href', '#/workspace-admin/13');
     cy.viewport(1000, 950);
     cy.get('input[type="search"]').should('be.focused').and('have.value', 'vera');
     cy.get('input[type="search"]').type('{selectall}ohne treffer');
     cy.contains('[role="status"]', 'Keine passenden Arbeitsbereiche gefunden.').should('be.visible');
-    cy.get('input[type="search"]').clear();
+    cy.get('button[aria-label="Suchbegriff zurücksetzen"]').click();
+    cy.get('input[type="search"]').should('be.focused').and('have.value', '');
     cy.get('.workspace-list a').should('have.length', 8);
-    cy.get('input[type="search"]').should('not.exist');
     cy.window().then(win => {
       expect('Zone' in win).to.equal(false);
       expect(win.localStorage.getItem('auth_token')).to.equal(token);
@@ -113,7 +108,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
       win.localStorage.setItem('refresh_token', 'retained-refresh-token');
     } });
     cy.get('.workspace-list a').should('have.length', 23);
-    cy.get('input[type="search"]').should('not.exist');
+    cy.get('input[type="search"]').should('be.visible');
     cy.get('.app-main, .workspace-results').should('have.length', 2).each($area => {
       expect($area[0].scrollHeight).to.equal($area[0].clientHeight);
     });
@@ -159,6 +154,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.screenshot('F04-auth-data-error', { capture: 'viewport' });
     cy.contains('coding-box-user-workspaces-area button', 'Erneut laden').click();
     cy.get('coding-box-user-workspaces-area').should('contain.text', 'Recovered Workspace');
+    cy.get('.workspace-search').should('not.exist');
     cy.get('coding-box-user-workspaces-area').should('not.contain.text', 'Die Sitzungsdaten konnten noch nicht geladen werden');
     cy.get('coding-box-error-message-display .backend-unavailable').should('not.exist');
     cy.get('mat-snack-bar-container').should('not.exist');
