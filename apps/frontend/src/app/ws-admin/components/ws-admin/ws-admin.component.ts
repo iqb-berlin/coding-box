@@ -1,5 +1,5 @@
 import {
-  afterNextRender, Component, DestroyRef, Injector, OnInit, inject, signal,
+  Component, DestroyRef, OnInit, inject, signal,
   computed, ChangeDetectionStrategy
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -11,6 +11,7 @@ import { MatTabLink, MatTabNav, MatTabNavPanel } from '@angular/material/tabs';
 import {
   catchError, combineLatest, of, Subscription
 } from 'rxjs';
+import { ActiveTabDirective } from '../../../shared/directives/active-tab.directive';
 import { AppService } from '../../../core/services/app.service';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
 import { getEffectiveCanCode } from '../../../shared/utils/workspace-access';
@@ -27,7 +28,9 @@ interface WsAdminNavLink {
   standalone: true,
   templateUrl: './ws-admin.component.html',
   styleUrls: ['./ws-admin.component.scss'],
-  imports: [MatTabNav,
+  imports: [
+    ActiveTabDirective,
+    MatTabNav,
     MatTabLink,
     RouterLinkActive,
     RouterLink,
@@ -37,7 +40,6 @@ interface WsAdminNavLink {
 })
 export class WsAdminComponent implements OnInit {
   private readonly destroyRef = inject(DestroyRef);
-  private readonly injector = inject(Injector);
   private workspaceAccessSubscription?: Subscription;
   private assignedJobsSubscription?: Subscription;
   private route = inject(ActivatedRoute);
@@ -125,19 +127,6 @@ export class WsAdminComponent implements OnInit {
         this.handleDefaultNavigation();
         this.updateAssignedCodingJobsAccess();
       });
-  }
-
-  protected keepActiveTabVisible(tabs: MatTabNav, container: HTMLElement): void {
-    // On the first narrow frame the pagination arrows still occupy no space.
-    tabs.updatePagination();
-    afterNextRender(() => {
-      const active = container.querySelector<HTMLElement>('.navigation .active-link');
-      if (active) {
-        const viewport = container.querySelector<HTMLElement>('.mat-mdc-tab-link-container');
-        tabs.scrollDistance = active.offsetLeft - ((viewport?.clientWidth || container.clientWidth) - active.offsetWidth) / 2;
-        tabs.updatePagination();
-      }
-    }, { injector: this.injector });
   }
 
   private updateNavLinks(): void {

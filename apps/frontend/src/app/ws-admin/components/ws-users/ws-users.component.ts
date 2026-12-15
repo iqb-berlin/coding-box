@@ -50,7 +50,11 @@ import {
   providers: [UserDirectoryFacade],
   selector: 'coding-box-ws-users',
   templateUrl: './ws-users.component.html',
-  styleUrls: ['./ws-users.component.scss'],
+  styleUrls: [
+    '../../../shared/styles/directory.scss',
+    '../../../shared/styles/directory-menu.scss',
+    '../../../shared/styles/directory-selection.scss'
+  ],
   imports: [UserDirectoryStatusComponent, MatTable, MatSort, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCheckbox, MatCellDef, MatCell, MatSortHeader, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, MatButton, MatTooltip, WrappedIconComponent, FormsModule, TranslateModule, HasSelectionValuePipe, IsSelectedPipe, IsAllSelectedPipe, SearchFilterComponent]
 })
 export class WsUsersComponent implements OnInit {

@@ -116,6 +116,11 @@
     white-space: normal;
   }
 
+  // Bound fixed-size dialogs in landscape as well as on narrow screens.
+  .cdk-overlay-pane.mat-mdc-dialog-panel {
+    max-height: calc(100dvh - 16px);
+  }
+
   @media (max-width: 40rem) {
     // Desktop dialogs can specify fixed pixel widths via MatDialogConfig.
     .cdk-overlay-pane.mat-mdc-dialog-panel {

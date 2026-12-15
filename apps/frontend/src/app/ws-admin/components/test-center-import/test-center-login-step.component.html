@@ -5,13 +5,13 @@
     }
     <form class="auth-form" [formGroup]="form()" (ngSubmit)="submitted.emit()">
       <div class="form-fields">
-        <mat-form-field appearance="outline">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
           <mat-label>{{ 'home.user-name' | translate }}</mat-label>
           <input matInput formControlName="name" [readonly]="authenticating()" (keyup.enter)="pw.focus()" />
           <mat-icon matSuffix>person</mat-icon>
         </mat-form-field>
 
-        <mat-form-field appearance="outline">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic">
           <mat-label>{{ 'home.password' | translate }}</mat-label>
           <input
             matInput
@@ -24,7 +24,7 @@
           <mat-icon matSuffix>lock</mat-icon>
         </mat-form-field>
 
-        <mat-form-field appearance="outline">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always">
           <mat-label>{{ 'ui-text.test-center-login-step.select-test-center' | translate }}</mat-label>
           <mat-select
             formControlName="testCenter"
@@ -40,7 +40,7 @@
           <mat-icon matSuffix>cloud</mat-icon>
         </mat-form-field>
 
-        <mat-form-field appearance="outline" subscriptSizing="dynamic">
+        <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always">
           <mat-label>{{ 'ui-text.test-center-login-step.use-instance-url' | translate }}</mat-label>
           <input formControlName="testCenterIndividual" matInput type="text" [readonly]="authenticating()" />
           <mat-icon matSuffix>link</mat-icon>

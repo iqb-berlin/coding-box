@@ -31,7 +31,7 @@ import { WorkspaceBackendService } from '../../../workspace/services/workspace-b
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-workspaces-selection',
   templateUrl: './workspaces-selection.component.html',
-  styleUrls: ['./workspaces-selection.component.scss'],
+  styleUrls: ['../../../shared/styles/directory-selection.scss'],
 
   imports: [SearchFilterComponent, MatTable, MatSort, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCheckbox, MatCellDef, MatCell, MatSortHeader, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, FormsModule, TranslateModule, IsAllSelectedPipe, HasSelectionValuePipe, IsSelectedIdPipe]
 })

@@ -832,7 +832,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     const dialogRef = this.dialog.open(TestCenterImportComponent, {
       width: '1000px',
       maxWidth: '95vw',
-      minHeight: '800px',
+      minHeight: 'min(800px, 85dvh)',
       data: {
         importType: 'testFiles'
       }

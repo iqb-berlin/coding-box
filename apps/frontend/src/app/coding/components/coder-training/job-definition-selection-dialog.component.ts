@@ -30,7 +30,7 @@ import { JobDefinition } from '../../services/coding-job-backend.service';
       </button>
     </div>
     <div class="dialog-config">
-      <mat-form-field appearance="outline" class="sample-count-field">
+      <mat-form-field subscriptSizing="dynamic" appearance="outline" class="sample-count-field">
         <mat-label>{{ 'ui-text.job-definition-selection-dialog.default-sample-count' | translate }}</mat-label>
         <input matInput type="number" [formControl]="defaultSampleCountControl" min="1" max="1000">
         <mat-hint>{{ 'ui-text.job-definition-selection-dialog.sample-count-hint' | translate }}</mat-hint>

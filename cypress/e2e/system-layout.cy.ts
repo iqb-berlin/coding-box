@@ -1,0 +1,111 @@
+describe('Shared appearance of system administration and workspace', () => {
+  beforeEach(() => {
+    cy.viewport(1366, 900);
+    cy.mockKeycloakAuthentication();
+    cy.stubWorkspace({ workspaceId: 5, isAdmin: true, accessLevel: 3 });
+    cy.intercept('GET', '**/api/admin/users/full', { body: [{ id: 7, username: 'testkonto', isAdmin: false }] });
+    cy.intercept('GET', '**/api/admin/users/7/workspaces', { body: [5] });
+    cy.intercept('GET', '**/api/admin/workspace', {
+      body: { data: [{ id: 5, name: 'E2E Workspace' }], total: 1, page: 1, limit: 20 }
+    });
+    cy.intercept('GET', '**/api/admin/testcenter/instances', { body: [] });
+    cy.intercept('GET', '**/api/admin/content-pool/settings', { body: { enabled: false } });
+    cy.intercept('GET', '**/api/admin/database/export/sqlite/available', { body: { available: false } });
+    cy.intercept('GET', '**/api/admin/system-notifications', { body: [] });
+    cy.visit('/');
+    cy.wait('@authData');
+  });
+
+  function navigate(path: string) {
+    cy.window().then(win => { win.location.hash = path; });
+    cy.get('nav .active-link').should('have.attr', 'href').and('include', path);
+    cy.document().then(doc => doc.fonts.ready);
+  }
+
+  it('keeps the selected system tab in the visible part of the navigation after resizing', () => {
+    navigate('/admin/settings');
+    for (const width of [390, 320, 1366]) {
+      cy.viewport(width, 844);
+      cy.get('nav .active-link').should(([active]) => {
+        const tab = active.getBoundingClientRect();
+        const viewport = active.closest('.mat-mdc-tab-link-container')!.getBoundingClientRect();
+        expect(tab.left).to.be.at.least(viewport.left - 1);
+        expect(tab.right).to.be.at.most(viewport.right + 1);
+      });
+    }
+  });
+
+  it('leaves room for the multiline Testcenter URL hint above the action', () => {
+    navigate('/admin/settings');
+    for (const width of [568, 430, 390, 375, 320]) {
+      cy.viewport(width, 844);
+      cy.get('coding-box-testcenter-settings form').should(([form]) => {
+        const hint = form.querySelector('mat-hint')!.getBoundingClientRect();
+        const save = form.querySelector('button[type=submit]')!.getBoundingClientRect();
+        const card = form.closest('mat-card')!;
+        const url = form.querySelector('input[name=baseUrl]')!.closest('mat-form-field')!;
+        const label = url.querySelector('label')!.getBoundingClientRect();
+        expect(card.scrollWidth).to.be.at.most(card.clientWidth + 1);
+        expect(label.right).to.be.at.most(url.getBoundingClientRect().right);
+        expect(hint.height).to.be.greaterThan(0);
+        expect(hint.bottom <= save.top || hint.right <= save.left, 'hint clears save button').to.equal(true);
+      });
+    }
+  });
+
+  it('wraps notification options within the form on small screens', () => {
+    navigate('/admin/notifications');
+    for (const width of [390, 320]) {
+      cy.viewport(width, 844);
+      cy.get('.notifications-admin .options mat-checkbox').should(checkboxes => {
+        expect(checkboxes).to.have.length(2);
+        for (const checkbox of checkboxes.toArray()) {
+          const options = checkbox.parentElement!.getBoundingClientRect();
+          const label = checkbox.querySelector('label')!.getBoundingClientRect();
+          expect(label.right).to.be.at.most(options.right + 1);
+          expect(label.right).to.be.at.most(width);
+        }
+      });
+    }
+  });
+
+  it('gives workspace search the available width and keeps its label readable', () => {
+    navigate('/admin/workspaces');
+    for (const width of [390, 320]) {
+      cy.viewport(width, 844);
+      cy.get('coding-box-workspaces-selection .search-field').should(([field]) => {
+        expect(field.clientWidth).to.be.at.least(width - 48);
+        const label = field.querySelector('label')!;
+        expect(label.scrollWidth).to.be.at.most(label.clientWidth + 1);
+      });
+    }
+  });
+
+  it('uses the same cards across all six settings sections', () => {
+    navigate('/admin/settings');
+    cy.viewport(390, 844);
+    cy.get('coding-box-sys-admin-settings mat-card').should('have.length', 6).each(card => {
+      cy.wrap(card).should('have.css', 'border-top-left-radius', '10px');
+      cy.wrap(card).find('mat-card-title').should('have.css', 'font-size', '18px');
+    });
+  });
+
+  it('styles shared user and access dialogs outside the routed component tree', () => {
+    navigate('/admin/users');
+    cy.viewport(320, 568);
+    cy.contains('mat-row', 'testkonto').find('mat-checkbox').click();
+    for (const index of [0, 2]) {
+      cy.get('coding-box-users-menu button').eq(index).click();
+      cy.get('mat-dialog-container').should(([dialog]) => {
+        const bounds = dialog.getBoundingClientRect();
+        expect(bounds.top).to.be.at.least(0);
+        expect(bounds.bottom).to.be.at.most(568);
+      });
+      cy.get('mat-dialog-container .mat-mdc-dialog-title').should('have.css', 'font-size', '18px');
+      cy.get('mat-dialog-actions button').first().should('have.css', 'border-radius', '7px')
+        .and('have.css', 'min-height', '40px');
+      cy.get('mat-dialog-actions button').last().click();
+      cy.get('mat-dialog-container').should('not.exist');
+    }
+  });
+});

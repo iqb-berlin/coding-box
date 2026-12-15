@@ -30,26 +30,12 @@
         color: var(--primary);
       }
     }
-
-    .back-button {
-      border-radius: 18px;
-      transition: all 0.2s ease;
-
-      &:hover {
-        background-color: rgba(25, 118, 210, 0.08);
-        transform: translateY(-1px);
-      }
-
-      mat-icon {
-        margin-right: 8px;
-      }
-    }
   }
 
-	  .table-container {
+  .table-container {
     background-color: white;
-    border-radius: 12px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+    border-radius: var(--ws-radius);
+    border: 1px solid var(--ws-line);
     overflow: auto;
     border: 1px solid var(--ws-line);
     margin-bottom: 16px;
@@ -225,7 +211,5 @@
   }
 }
 
-@media (max-width: 768px) { .testgroups-section { padding: 0 16px 16px; } }
-@media (max-width: 480px) { .testgroups-section { padding: 0 12px 12px; } }
 @media (max-width: 768px) { .testgroups-table th, .testgroups-table td { padding: 12px; font-size: 13px; } }
 @media (max-width: 480px) { .testgroups-table th, .testgroups-table td { padding: 10px 8px; font-size: 12px; } }

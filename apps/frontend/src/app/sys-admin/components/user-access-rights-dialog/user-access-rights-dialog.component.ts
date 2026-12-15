@@ -5,7 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatButton } from '@angular/material/button';
 import {
-  MatDialogContent, MatDialogActions, MatDialogClose, MAT_DIALOG_DATA
+  MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MAT_DIALOG_DATA
 } from '@angular/material/dialog';
 import { UserFullDto } from '../../../../../../../api-dto/user/user-full-dto';
 import { WorkspaceBackendService } from '../../../workspace/services/workspace-backend.service';
@@ -15,8 +15,8 @@ import { UsersSelectionComponent } from '../users-selection/users-selection.comp
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-user-access-rights-dialog',
   templateUrl: './user-access-rights-dialog.component.html',
-  styleUrls: ['./user-access-rights-dialog.component.scss'],
   imports: [
+    MatDialogTitle,
     MatDialogContent,
     MatDialogActions,
     MatButton,

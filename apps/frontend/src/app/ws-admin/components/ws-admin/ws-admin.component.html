@@ -1,9 +1,8 @@
 <div class="page-body">
   <div class="admin-background">
     @if (navLinks().length) {
-      <div class="flex-container" #container>
-        <nav mat-tab-nav-bar class="navigation" [mat-stretch-tabs]="false" [tabPanel]="tabPanel"
-             #tabs (window:resize)="keepActiveTabVisible(tabs, container)">
+      <div class="flex-container">
+        <nav mat-tab-nav-bar codingBoxActiveTab class="navigation" [mat-stretch-tabs]="false" [tabPanel]="tabPanel">
           @for (link of navLinks(); track link.path) {
             <a mat-tab-link
                [routerLink]="link.path"

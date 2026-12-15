@@ -30,6 +30,10 @@
     border-radius: 8px;
   }
 
+  :is(coding-box-workspaces-selection, coding-box-users-selection, coding-box-ws-users) .search-field {
+    padding: var(--ws-gap) var(--ws-inset) 0;
+  }
+
   coding-box-search-filter .search-field .mat-mdc-form-field-infix {
     overflow: visible;
   }
@@ -45,6 +49,16 @@
       background: var(--ws-tint);
       font-weight: 600;
     }
+  }
+
+  :is(coding-box-admin, coding-box-ws-settings) .mdc-button {
+    height: auto;
+    min-height: 40px;
+    max-width: 100%;
+    padding-block: 8px;
+    line-height: 1.35;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   mat-form-field {

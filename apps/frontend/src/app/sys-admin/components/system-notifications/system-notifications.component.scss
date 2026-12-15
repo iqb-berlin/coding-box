@@ -1,13 +1,23 @@
 .notifications-admin {
   display: grid;
-  gap: 20px;
-  padding: 20px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ws-gap);
+  max-width: 1200px;
+  padding: var(--ws-gap) var(--ws-gutter);
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+mat-card-content {
+  min-width: 0;
+  padding: var(--ws-inset);
+  overflow-wrap: anywhere;
 }
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+  column-gap: var(--ws-gap);
 }
 
 .wide {
@@ -17,19 +27,25 @@
 .options,
 .actions {
   display: flex;
-  gap: 16px;
-  margin: 8px 0 16px;
+  flex-wrap: wrap;
+  gap: 8px var(--ws-gap);
+  margin-block: 8px 16px;
+}
+
+.options mat-checkbox {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .form-error {
-  color: #f44336;
+  color: var(--ws-error);
 }
 
-table {
-  width: 100%;
-}
+.notification-list {
+  overflow-x: auto;
 
-@media (max-width: 700px) {
-  .form-grid { grid-template-columns: 1fr; }
-  .wide { grid-column: auto; }
+  table {
+    width: 100%;
+    min-width: 42rem;
+  }
 }

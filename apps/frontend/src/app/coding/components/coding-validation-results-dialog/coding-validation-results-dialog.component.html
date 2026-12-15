@@ -1,95 +1,14 @@
-<div class="fx-column-start-start fx-gap-10 validation-results-dialog">
-
+<h2 mat-dialog-title>{{ 'coding-validation-results.title' | translate }}</h2>
+<mat-dialog-content class="validation-results-dialog">
   <div class="statistics-card">
-    <div class="fx-row-space-between-center fx-gap-10">
-      <div>
-        <h2 class="section-title">{{ 'coding-validation-results.title' | translate }}</h2>
-        <p class="section-description">
-          {{ 'coding-management-manual.descriptions.validation-summary' | translate: { total: (validationResults.total), missing: (validationResults.missing), currentPage: (validationResults.currentPage), totalPages: (validationResults.totalPages) } }}
-        </p>
-      </div>
-      <div class="fx-row-center-center fx-gap-10">
-        <button mat-raised-button color="primary" (click)="downloadExcel()" [disabled]="isLoading || !validationCacheKey">
-          <mat-icon>download</mat-icon>
-          {{ 'coding-validation-results.download-button' | translate }}
-        </button>
-        <button mat-button (click)="close()">
-          <mat-icon>close</mat-icon>
-          {{ 'coding-validation-results.close-button' | translate }}
-        </button>
-      </div>
-    </div>
+    <p class="section-description">
+      {{ 'coding-management-manual.descriptions.validation-summary' | translate: { total: (validationResults.total), missing: (validationResults.missing), currentPage: (validationResults.currentPage), totalPages: (validationResults.totalPages) } }}
+    </p>
     <hr>
 
-      @if (validationResults.totalPages > 1) {
-        <div class="fx-row-space-between-center fx-gap-10 pagination-controls">
-          <div class="fx-row-center-center fx-gap-10">
-            <button mat-button [disabled]="!hasPreviousPage" (click)="previousPage()">
-              <mat-icon>chevron_left</mat-icon>
-              {{ 'coding-validation-results.previous-page' | translate }}
-            </button>
-            <span class="pagination-info">
-              {{ 'ui-text.coding-validation-results-dialog.page-count' | translate: { currentPage: (currentPage), totalPages: (totalPages) } }}
-            </span>
-            <button mat-button [disabled]="!hasNextPage" (click)="nextPage()">
-              {{ 'coding-validation-results.next-page' | translate }}
-              <mat-icon>chevron_right</mat-icon>
-            </button>
-          </div>
-          <div class="fx-row-center-center fx-gap-10">
-            <label for="pageSize">{{ 'coding-validation-results.page-size' | translate }}:</label>
-            <select #pageSizeSelect id="pageSize" [value]="pageSize" (change)="changePageSize(+pageSizeSelect.value)">
-              <option value="25">25</option>
-              <option value="50">50</option>
-              <option value="100">100</option>
-              <option value="200">200</option>
-            </select>
-          </div>
-        </div>
-      }
-
-      @if (validationResults.results.length > 0) {
-        <div class="validation-content" tabindex="0" role="region" [attr.aria-label]="'coding-validation-results.title' | translate">
-          <table class="results-table">
-            <thead>
-              <tr>
-                <th>{{ 'coding-validation-results.table.headers.unit-key' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.login-name' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.login-group' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.login-code' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.booklet-id' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.variable-id' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.status' | translate }}</th>
-                <th>{{ 'coding-validation-results.table.headers.issues' | translate }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              @for (row of validationRows; track row.key) {
-                @let result = row.result;
-                <tr [class.missing]="result.status === 'MISSING'">
-                  <td>{{result.combination.unit_key}}</td>
-                  <td>{{result.combination.login_name}}</td>
-                  <td>{{result.combination.person_group || ''}}</td>
-                  <td>{{result.combination.login_code}}</td>
-                  <td>{{result.combination.booklet_id}}</td>
-                  <td>{{result.combination.variable_id}}</td>
-                  <td>
-                    <mat-chip [class]="result.status === 'MISSING' ? 'status-missing' : 'status-present'">
-                      <mat-icon>{{ result.status === 'MISSING' ? 'error_outline' : 'check_circle' }}</mat-icon>
-                      {{ 'coding-validation-results.table.status.' + (result.status === 'MISSING' ? 'missing' : 'present') | translate }}
-                    </mat-chip>
-                  </td>
-                  <td>{{result.issues?.join(' | ') || ''}}</td>
-                </tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
-
-      <!-- Bottom pagination controls -->
-      @if (validationResults.totalPages > 1) {
-        <div class="fx-row-center-center fx-gap-10 pagination-controls">
+    @if (validationResults.totalPages > 1) {
+      <div class="fx-row-space-between-center fx-gap-10 pagination-controls">
+        <div class="fx-row-center-center fx-gap-10">
           <button mat-button [disabled]="!hasPreviousPage" (click)="previousPage()">
             <mat-icon>chevron_left</mat-icon>
             {{ 'coding-validation-results.previous-page' | translate }}
@@ -102,7 +21,82 @@
             <mat-icon>chevron_right</mat-icon>
           </button>
         </div>
-      }
-    </div>
+        <div class="fx-row-center-center fx-gap-10">
+          <label for="pageSize">{{ 'coding-validation-results.page-size' | translate }}:</label>
+          <select #pageSizeSelect id="pageSize" [value]="pageSize" (change)="changePageSize(+pageSizeSelect.value)">
+            <option value="25">25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="200">200</option>
+          </select>
+        </div>
+      </div>
+    }
 
+    @if (validationResults.results.length > 0) {
+      <div class="validation-content" tabindex="0" role="region" [attr.aria-label]="'coding-validation-results.title' | translate">
+        <table class="results-table">
+          <thead>
+            <tr>
+              <th>{{ 'coding-validation-results.table.headers.unit-key' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.login-name' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.login-group' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.login-code' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.booklet-id' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.variable-id' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.status' | translate }}</th>
+              <th>{{ 'coding-validation-results.table.headers.issues' | translate }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of validationRows; track row.key) {
+              @let result = row.result;
+              <tr [class.missing]="result.status === 'MISSING'">
+                <td>{{result.combination.unit_key}}</td>
+                <td>{{result.combination.login_name}}</td>
+                <td>{{result.combination.person_group || ''}}</td>
+                <td>{{result.combination.login_code}}</td>
+                <td>{{result.combination.booklet_id}}</td>
+                <td>{{result.combination.variable_id}}</td>
+                <td>
+                  <mat-chip [class]="result.status === 'MISSING' ? 'status-missing' : 'status-present'">
+                    <mat-icon>{{ result.status === 'MISSING' ? 'error_outline' : 'check_circle' }}</mat-icon>
+                    {{ 'coding-validation-results.table.status.' + (result.status === 'MISSING' ? 'missing' : 'present') | translate }}
+                  </mat-chip>
+                </td>
+                <td>{{result.issues?.join(' | ') || ''}}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+
+    <!-- Bottom pagination controls -->
+    @if (validationResults.totalPages > 1) {
+      <div class="fx-row-center-center fx-gap-10 pagination-controls">
+        <button mat-button [disabled]="!hasPreviousPage" (click)="previousPage()">
+          <mat-icon>chevron_left</mat-icon>
+          {{ 'coding-validation-results.previous-page' | translate }}
+        </button>
+        <span class="pagination-info">
+          {{ 'ui-text.coding-validation-results-dialog.page-count' | translate: { currentPage: (currentPage), totalPages: (totalPages) } }}
+        </span>
+        <button mat-button [disabled]="!hasNextPage" (click)="nextPage()">
+          {{ 'coding-validation-results.next-page' | translate }}
+          <mat-icon>chevron_right</mat-icon>
+        </button>
+      </div>
+    }
   </div>
+</mat-dialog-content>
+<mat-dialog-actions align="end">
+  <button mat-raised-button color="primary" (click)="downloadExcel()" [disabled]="isLoading || !validationCacheKey">
+    <mat-icon>download</mat-icon>
+    {{ 'coding-validation-results.download-button' | translate }}
+  </button>
+  <button mat-button (click)="close()">
+    <mat-icon>close</mat-icon>
+    {{ 'coding-validation-results.close-button' | translate }}
+  </button>
+</mat-dialog-actions>

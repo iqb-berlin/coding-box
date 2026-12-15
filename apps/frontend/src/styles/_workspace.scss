@@ -3,10 +3,53 @@
 @use './workspace-surfaces' as surfaces;
 
 // CDK attaches popups to the body, outside the routed component tree.
-// Only the current route opts in. Home, system administration and print stay separate.
+// Administration and workspaces share a layout. Home retains its own landing page,
+// but its account menu and dialogs use the same overlay rules.
 @mixin theme {
+  .app--workspace {
+    .navigation {
+      @include mat.tabs-overrides((
+        container-height: 48px,
+        label-text-size: 0.9375rem,
+        label-text-tracking: normal,
+        inactive-label-text-color: #435d65,
+        active-indicator-height: 3px,
+        divider-color: #d7e4e6,
+        divider-height: 1px,
+      ));
+
+      flex: none;
+      // Material measures the whole nav element to decide when to show pagination.
+      margin-inline: var(--ws-gutter);
+      background: white;
+      max-width: 100%;
+
+      a {
+        min-width: 0;
+        padding-inline: clamp(0.75rem, 1.4vw, 1.25rem);
+
+        // Material ignores overflow below 5px. Let that tolerance fall beyond the last tab.
+        &:last-child {
+          margin-inline-end: 5px;
+        }
+      }
+
+      .active-link {
+        background: var(--ws-tint);
+        font-weight: 600;
+      }
+    }
+
+    .router-panel {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      min-width: 0;
+    }
+  }
+
   .app--workspace,
-  body:has(.app--workspace) > .cdk-overlay-container {
+  body:has(.app--workspace, .app--home) > .cdk-overlay-container {
     --ws-ink: #193b47;
     --ws-muted: #48636d;
     --ws-line: #d3e2e5;
@@ -129,7 +172,7 @@
     @include surfaces.layout;
   }
 
-  body:has(.app--workspace) > .cdk-overlay-container {
+  body:has(.app--workspace, .app--home) > .cdk-overlay-container {
     @include overlays.layout;
   }
 }
