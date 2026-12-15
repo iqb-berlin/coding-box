@@ -90,6 +90,29 @@ describe('Shared appearance of system administration and workspace', () => {
     });
   });
 
+  it('keeps the codebook search and actions inside the dialog on narrow and short screens', () => {
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/job-definitions', { body: [] });
+    cy.intercept('GET', '**/api/admin/workspace/5/coding/missings-profiles', { body: [] });
+    cy.intercept('GET', '**/api/admin/workspace/5/files/units-with-file-ids', {
+      body: [{ id: 1, unitId: 'UNIT', fileName: 'UNIT.vocs', data: JSON.stringify({ variableCodings: [{ id: 'V' }] }) }]
+    });
+    navigate('/workspace-admin/5/coding/management');
+    cy.contains('coding-box-coding-management button', 'Codebook').click();
+    cy.get('ngx-codebook-export mat-row').should('contain.text', 'UNIT');
+    for (const [width, height] of [[320, 568], [568, 320], [780, 844]]) {
+      cy.viewport(width, height);
+      cy.get('ngx-codebook-export mat-dialog-content').should(([content]) => {
+        const dialog = content.closest('mat-dialog-container')!;
+        const actions = dialog.querySelector('mat-dialog-actions')!.getBoundingClientRect();
+        expect(content.scrollWidth).to.be.at.most(content.clientWidth + 1);
+        expect(content.getBoundingClientRect().bottom).to.be.at.most(actions.top + 1);
+        expect(actions.bottom).to.be.at.most(dialog.getBoundingClientRect().bottom + 1);
+      });
+    }
+    cy.contains('ngx-codebook-export button', 'Abbrechen').click();
+    cy.get('ngx-codebook-export').should('not.exist');
+  });
+
   it('styles shared user and access dialogs outside the routed component tree', () => {
     navigate('/admin/users');
     cy.viewport(320, 568);

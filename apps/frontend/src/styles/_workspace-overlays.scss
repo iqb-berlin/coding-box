@@ -116,6 +116,42 @@
     white-space: normal;
   }
 
+  // The shared codebook component wraps the Material title, scrolling content and actions.
+  ngx-codebook-export {
+    height: 100%;
+    min-height: 0;
+
+    > .fx-column-start-stretch {
+      height: 100%;
+    }
+
+    mat-dialog-content {
+      max-height: none;
+    }
+
+    // Stack the columns before the library's minimum widths exceed the 80vw dialog.
+    @media (max-width: 56rem) {
+      .fx-row-space-between-stretch {
+        flex-direction: column;
+
+        > .fx-column-start-stretch,
+        > .settings {
+          min-width: 0;
+          margin-inline-start: 0;
+        }
+      }
+
+      .mat-column-select {
+        flex-basis: 52px;
+      }
+
+      :is(mat-header-cell, mat-cell) {
+        box-sizing: border-box;
+        padding-inline: 6px;
+      }
+    }
+  }
+
   // Bound fixed-size dialogs in landscape as well as on narrow screens.
   .cdk-overlay-pane.mat-mdc-dialog-panel {
     max-height: calc(100dvh - 16px);
