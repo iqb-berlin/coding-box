@@ -1,4 +1,3 @@
-import { NgTemplateOutlet } from '@angular/common';
 import {
   Component, DestroyRef, OnInit, inject, signal,
   computed, ChangeDetectionStrategy
@@ -28,7 +27,7 @@ interface WsAdminNavLink {
   standalone: true,
   templateUrl: './ws-admin.component.html',
   styleUrls: ['./ws-admin.component.scss'],
-  imports: [NgTemplateOutlet, MatTabNav,
+  imports: [MatTabNav,
     MatTabLink,
     RouterLinkActive,
     RouterLink,
@@ -63,7 +62,6 @@ export class WsAdminComponent implements OnInit {
   ];
 
   protected readonly navLinks = signal<WsAdminNavLink[]>([]);
-  protected readonly codingManagerLinks = signal<WsAdminNavLink[]>([...this.baseCodingManagerLinks]);
 
   readonly accessLevel = signal<number>(0);
   readonly canCode = signal(false);
@@ -128,12 +126,15 @@ export class WsAdminComponent implements OnInit {
       });
   }
 
+  protected keepActiveTabVisible(tabs: MatTabNav, container: HTMLElement): void {
+    const active = container.querySelector<HTMLElement>('.navigation .active-link');
+    if (active) {
+      tabs.scrollDistance = active.offsetLeft - (container.clientWidth - active.offsetWidth) / 2;
+    }
+  }
+
   private updateNavLinks(): void {
     const showMyCodingJobs = this.hasCodingJobsAccess();
-    this.codingManagerLinks.set(showMyCodingJobs ?
-      [this.myCodingJobsLink, ...this.baseCodingManagerLinks] :
-      [...this.baseCodingManagerLinks]);
-
     if (this.authData().isAdmin) {
       this.navLinks.set(showMyCodingJobs ?
         [this.myCodingJobsLink, ...this.allNavLinks] :

@@ -1,27 +1,10 @@
 <div class="page-body">
   <div class="admin-background">
-    @if (authData().isAdmin || accessLevel() >= 3 || (accessLevel() < 2 && hasCodingJobsAccess())){
-      <div class="flex-container">
-      <nav mat-tab-nav-bar class="navigation" [tabPanel]="tabPanel">
-      @for (link of navLinks(); track link.path) {
-        <a mat-tab-link
-           [routerLink]="link.path"
-           routerLinkActive="active-link"
-           #rla="routerLinkActive"
-           [active]="rla.isActive">
-          {{ link.label | translate }}
-        </a>
-      }
-    </nav>
-      <ng-container [ngTemplateOutlet]="compactNavigation" [ngTemplateOutletContext]="{ $implicit: navLinks() }" />
-      <mat-tab-nav-panel #tabPanel class="router-panel">
-        <router-outlet></router-outlet>
-      </mat-tab-nav-panel>
-      </div>
-    } @else if (accessLevel() === 2){
-      <div class="flex-container">
-        <nav mat-tab-nav-bar class="navigation" [tabPanel]="tabPanel">
-          @for (link of codingManagerLinks(); track link.path) {
+    @if (navLinks().length) {
+      <div class="flex-container" #container>
+        <nav mat-tab-nav-bar class="navigation" [mat-stretch-tabs]="false" [tabPanel]="tabPanel"
+             #tabs (window:resize)="keepActiveTabVisible(tabs, container)">
+          @for (link of navLinks(); track link.path) {
             <a mat-tab-link
                [routerLink]="link.path"
                routerLinkActive="active-link"
@@ -31,7 +14,6 @@
             </a>
           }
         </nav>
-        <ng-container [ngTemplateOutlet]="compactNavigation" [ngTemplateOutletContext]="{ $implicit: codingManagerLinks() }" />
         <mat-tab-nav-panel #tabPanel class="router-panel">
           <router-outlet></router-outlet>
         </mat-tab-nav-panel>
@@ -43,13 +25,3 @@
     }
   </div>
 </div>
-
-<ng-template #compactNavigation let-links>
-  <nav class="compact-navigation" [attr.aria-label]="'ws-admin.workspace-navigation' | translate">
-    @for (link of links; track link.path) {
-      <a [routerLink]="link.path" routerLinkActive="active-link" ariaCurrentWhenActive="page">
-        {{ link.label | translate }}
-      </a>
-    }
-  </nav>
-</ng-template>

@@ -6,47 +6,53 @@
 @let activeFreshnessJobIdValue = activeFreshnessJobId();
 @let activeFreshnessJobProgressValue = activeFreshnessJobProgress();
 <div class="coding-main-container">
-  <div>
-    <div class="action-buttons-toolbar">
-      @if (!hideActionButtons() && permissions.canApply) {
-      <button type="button" mat-raised-button color="primary" (click)="onAutoCode()">
-        <mat-icon>auto_fix_high</mat-icon>
-        {{ 'coding-management.buttons.auto-code' | translate }}
-      </button>
-      <button type="button" mat-raised-button color="primary" (click)="openManualCoding()">
-        <mat-icon>keyboard</mat-icon>
-        {{ 'coding-management.buttons.manual-code' | translate }}
-      </button>
-
-      }
+  <div class="action-buttons-toolbar" role="group" [attr.aria-label]="'ws-admin.coding-overview' | translate">
+    @if (!hideActionButtons() && permissions.canApply) {
+      <div class="coding-actions">
+        <button type="button" mat-flat-button color="primary" (click)="onAutoCode()">
+          <mat-icon>auto_fix_high</mat-icon>
+          {{ 'coding-management.buttons.auto-code' | translate }}
+        </button>
+        <button type="button" mat-stroked-button color="primary" (click)="openManualCoding()">
+          <mat-icon>keyboard</mat-icon>
+          {{ 'coding-management.buttons.manual-code' | translate }}
+        </button>
+      </div>
+    }
+    <div class="tool-group">
       @if (codingListDownloadProgressValue !== null) {
-      <button mat-raised-button disabled class="progress-button">
-        <mat-spinner diameter="20" class="inline-spinner"></mat-spinner>
-        {{ 'coding-management.descriptions.coding-list-progress' | translate:{progress: codingListDownloadProgressValue} }}
-      </button>
-      <button mat-icon-button color="warn" (click)="cancelCodingListDownload()"
-        [matTooltip]="'coding-management.download-dialog.cancel-tooltip' | translate" [attr.aria-label]="'coding-management.download-dialog.cancel-tooltip' | translate">
-        <mat-icon>cancel</mat-icon>
-      </button>
+        <div class="coding-list-progress">
+          <span role="status">
+            <mat-spinner diameter="18" aria-hidden="true"></mat-spinner>
+            {{ 'coding-management.descriptions.coding-list-progress' | translate:{progress: codingListDownloadProgressValue} }}
+          </span>
+          <button type="button" mat-icon-button color="warn" (click)="cancelCodingListDownload()"
+            [matTooltip]="'coding-management.download-dialog.cancel-tooltip' | translate"
+            [attr.aria-label]="'coding-management.download-dialog.cancel-tooltip' | translate">
+            <mat-icon>cancel</mat-icon>
+          </button>
+        </div>
       } @else {
-      <button type="button" mat-raised-button color="primary" (click)="fetchCodingList()">
-        <mat-icon>list</mat-icon>
-        {{ 'coding-management.buttons.coding-list' | translate }}
-      </button>
+        <button type="button" mat-button (click)="fetchCodingList()">
+          <mat-icon>list</mat-icon>
+          {{ 'coding-management.buttons.coding-list' | translate }}
+        </button>
       }
-      <button type="button" mat-raised-button color="primary" (click)="openExportCodingBook()">
+      <button type="button" mat-button (click)="openExportCodingBook()">
         <mat-icon>book</mat-icon>
         {{ 'coding-management.buttons.codebook' | translate }}
       </button>
-      <button type="button" mat-raised-button color="primary" (click)="openItemListDialog()">
+      <button type="button" mat-button (click)="openItemListDialog()">
         <mat-icon>list_alt</mat-icon>
-        {{ ('ui-text.item-list-dialog.title' | translate) }}
+        {{ 'ui-text.item-list-dialog.title' | translate }}
       </button>
-      <button type="button" mat-raised-button color="primary" (click)="fetchVariableAnalysis()">
+    </div>
+    <div class="tool-group">
+      <button type="button" mat-button (click)="fetchVariableAnalysis()">
         <mat-icon>analytics</mat-icon>
         {{ 'coding-management.buttons.item-variable-analysis' | translate }}
       </button>
-      <button type="button" mat-raised-button color="primary" (click)="fetchUnitVariables()">
+      <button type="button" mat-button (click)="fetchUnitVariables()">
         <mat-icon>list_alt</mat-icon>
         {{ 'coding-management.buttons.coding-variables' | translate }}
       </button>
