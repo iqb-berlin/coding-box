@@ -485,14 +485,14 @@
     },
     "apps/backend/src/app/database/services/coding/double-coding-review-decision.service.ts": {
       "file": {
-        "max-lines": 1210
+        "max-lines": 1209
       },
       "functions": {
         "class DoubleCodingReviewDecisionService#1/method applyResolutionToAggregationSiblings#1": {
           "max-lines-per-function": 126
         },
         "class DoubleCodingReviewDecisionService#1/method reconcileAppliedAggregationResolutions#1": {
-          "max-lines-per-function": 103
+          "max-lines-per-function": 102
         }
       }
     },

@@ -480,6 +480,44 @@ describe('DoubleCodingReviewDecisionService', () => {
     expect(read).toHaveBeenCalledTimes(3);
   });
 
+  it('shares successful metadata reads across preview transactions only within one request', async () => {
+    codingJobService.getAggregationSettingsForCodingJob.mockResolvedValue({
+      aggregationEnabled: true, aggregationThreshold: 2, responseMatchingFlags: [], fromJobSnapshot: true
+    });
+    const read = codingJobService.getDerivedVariableMapForAggregation;
+    const candidates = {
+      leftJoinAndSelect: jest.fn().mockReturnThis(),
+      leftJoin: jest.fn().mockReturnThis(),
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([])
+    };
+    const decisions = [10, 11, 12].map(id => ({ response_id: id, effective_code: 3, score: 1 }));
+    const transaction = jest.fn(callback => callback({
+      getRepository: () => ({ createQueryBuilder: () => candidates }),
+      findOne: async (_entity: unknown, { where }: { where: { id: number } }) => ({
+        id: where.id, variableid: 'VAR_1', value: 'answer', status_v2: 5, code_v2: 3, score_v2: 1
+      }),
+      find: async (_entity: unknown, { where }: { where: { response_id: number }[] }) => [
+        makeCodingJobUnit({ response_id: where[0].response_id })
+      ]
+    }));
+    const localService = createDecisionService({
+      responseRepository: { manager: { transaction } },
+      reviewDecisionRepository: { find: async () => decisions }
+    });
+
+    await expect(localService.reconcileAppliedAggregationResolutions(workspaceId))
+      .resolves.toMatchObject({ failedCount: 0, noOpCount: 3 });
+    expect(transaction).toHaveBeenCalledTimes(3);
+    expect(read).toHaveBeenCalledTimes(1);
+    read.mockRejectedValueOnce(new Error('Read failed'));
+    await expect(localService.reconcileAppliedAggregationResolutions(workspaceId))
+      .resolves.toMatchObject({ failedCount: 1, noOpCount: 2 });
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it('dry-runs and applies reconciliation for historical aggregation siblings', async () => {
     codingJobService.getAggregationSettingsForCodingJob.mockResolvedValue({
       aggregationEnabled: true,

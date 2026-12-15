@@ -64,7 +64,7 @@ type AggregationSiblingApplication = {
 type ReviewTransaction = {
   entityManager: EntityManager;
   workspaceId: number;
-  derivedVariables?: Map<string, Set<string>>;
+  metadata: { derivedVariables?: Map<string, Set<string>> };
 };
 
 type AggregationReconciliationItem = {
@@ -323,7 +323,7 @@ export class DoubleCodingReviewDecisionService {
           let failedCount = 0;
           let skippedCount = 0;
           const results: DoubleCodedResolutionResultDto[] = [];
-          const transaction = { entityManager: transactionalEntityManager, workspaceId };
+          const transaction = { entityManager: transactionalEntityManager, workspaceId, metadata: {} };
 
           for (const decision of decisions) {
             try {
@@ -427,6 +427,8 @@ export class DoubleCodingReviewDecisionService {
       items: []
     };
 
+    // Preview decisions use separate transactions but share one read-only snapshot per request.
+    const metadata: ReviewTransaction['metadata'] = {};
     const reconcileDecision = async (
       decision: DoubleCodingReviewDecision,
       transaction?: ReviewTransaction
@@ -440,9 +442,7 @@ export class DoubleCodingReviewDecisionService {
           ) :
           await this.responseRepository.manager.transaction(
             entityManager => this.reconcileAppliedAggregationResolutionInTransaction(
-              { entityManager, workspaceId },
-              decision,
-              true
+              { entityManager, workspaceId, metadata }, decision, true
             )
           );
         result.items.push(item);
@@ -483,7 +483,7 @@ export class DoubleCodingReviewDecisionService {
           entityManager,
           workspaceId
         );
-        const transaction = { entityManager, workspaceId };
+        const transaction = { entityManager, workspaceId, metadata };
         for (const decision of latestDecisionByResponseId.values()) {
           await reconcileDecision(decision, transaction);
         }
@@ -874,8 +874,8 @@ export class DoubleCodingReviewDecisionService {
       unit: representative.unit || ({ name: unitName } as never)
     });
 
-    // Review decisions never change unit files. Only retain successful reads within this transaction.
-    transaction.derivedVariables ??= await this.codingJobService
+    // Retain only successful reads so the next decision can retry after a rollback.
+    transaction.metadata.derivedVariables ??= await this.codingJobService
       .getDerivedVariableMapForAggregation(workspaceId, entityManager);
     const groups = buildAggregationGroups(
       Array.from(candidateById.values()).map(candidate => ({
@@ -889,7 +889,7 @@ export class DoubleCodingReviewDecisionService {
       })),
       aggregationSettings.responseMatchingFlags,
       aggregationThreshold,
-      transaction.derivedVariables
+      transaction.metadata.derivedVariables
     );
     const aggregationGroup = groups.find(group => group.responses.some(
       candidate => candidate.responseId === representative.id
