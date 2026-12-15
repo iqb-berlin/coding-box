@@ -813,7 +813,7 @@ export class CodingJobMutationService {
     const repo = manager ?
       manager.getRepository(CodingJobUnit) :
       this.codingJobUnitRepository;
-    // Twelve bound values per case keep a batch well within PostgreSQL's parameter limit.
+    // Keep each batch well within PostgreSQL's parameter limit.
     const batchSize = 2000;
     for (let i = 0; i < responses.length; i += batchSize) {
       const units = responses.slice(i, i + batchSize).map(r => ({
@@ -828,7 +828,8 @@ export class CodingJobMutationService {
         person_login: r.personLogin,
         person_code: r.personCode,
         person_group: r.personGroup,
-        variable_bundle_id: r.variableBundleId || null
+        variable_bundle_id: r.variableBundleId || null,
+        aggregated_bundle_response_ids: r.aggregatedBundleResponseIds
       }));
       await repo.insert(units);
     }
@@ -941,11 +942,7 @@ export class CodingJobMutationService {
       createCodingJobDto.variableBundleIds &&
       createCodingJobDto.variableBundleIds.length > 0
     ) {
-      await this.assignVariableBundles(
-        savedCodingJob.id,
-        createCodingJobDto.variableBundleIds,
-        manager
-      );
+      await this.assignVariableBundles(savedCodingJob.id, createCodingJobDto.variableBundleIds, manager);
     } else if (
       createCodingJobDto.variableBundles &&
       createCodingJobDto.variableBundles.length > 0
@@ -1099,7 +1096,8 @@ export class CodingJobMutationService {
         person_login: r.personLogin,
         person_code: r.personCode,
         person_group: r.personGroup,
-        variable_bundle_id: r.variableBundleId || null
+        variable_bundle_id: r.variableBundleId || null,
+        aggregated_bundle_response_ids: r.aggregatedBundleResponseIds
       })
       );
       await unitRepo.save(units);

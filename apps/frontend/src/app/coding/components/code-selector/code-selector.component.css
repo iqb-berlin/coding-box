@@ -416,7 +416,13 @@
   gap: 4px;
 }
 
+.bundle-chip-wrapper {
+  min-width: 0;
+  border-radius: 4px;
+}
+
 .bundle-variable-chip {
+  width: 100%;
   min-width: 0;
   height: 34px;
   padding: 0 8px;
@@ -460,7 +466,27 @@
   color: rgba(0, 0, 0, 0.56);
 }
 
+.bundle-variable-chip.excluded {
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 3px;
+  background: #f3f3f3;
+  color: #555;
+  border-style: dashed;
+}
+
+.bundle-variable-chip.excluded .bundle-variable-name {
+  max-width: 100%;
+}
+
+.bundle-status-label {
+  font-size: 11px;
+  color: #555;
+  white-space: nowrap;
+}
+
 .bundle-variable-chip:disabled {
+  pointer-events: none;
   cursor: default;
   opacity: 1;
 }

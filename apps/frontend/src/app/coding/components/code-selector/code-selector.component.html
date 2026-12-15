@@ -62,23 +62,31 @@
           </div>
         }
         @if (shouldShowBundleVariableChips) {
-          <div class="bundle-variable-chips" role="tablist">
+          <div class="bundle-variable-chips">
             @for (chip of bundleVariableChips; track chip.key) {
-              <button
-                type="button"
-                class="bundle-variable-chip"
-                [class.active]="chip.active"
-                [class.auto-coded]="chip.status === 'auto-coded'"
-                [disabled]="chip.disabled"
-                [matTooltip]="chip.tooltip"
-                (click)="selectBundleVariable(chip.key, chip.disabled)">
-                <span class="bundle-variable-name">{{ chip.variableId }}</span>
-                @if (chip.status === 'auto-coded') {
-                  <mat-icon class="bundle-variable-status-icon">bolt</mat-icon>
-                } @else {
-                  <span class="bundle-variable-count">{{ chip.progress.coded }}/{{ chip.progress.total }}</span>
-                }
-              </button>
+              <span class="bundle-chip-wrapper"
+                [attr.tabindex]="chip.statusLabel ? 0 : null"
+                [attr.aria-label]="chip.statusLabel ? chip.label + ' ' + chip.statusLabel : null"
+                [attr.role]="chip.statusLabel ? 'group' : null"
+                [matTooltip]="chip.tooltip">
+                <button
+                  type="button"
+                  class="bundle-variable-chip"
+                  [class.active]="chip.active"
+                  [class.auto-coded]="chip.status === 'auto-coded'"
+                  [class.excluded]="chip.statusLabel && chip.status !== 'auto-coded'"
+                  [disabled]="chip.disabled"
+                  (click)="selectBundleVariable(chip.key, chip.disabled)">
+                  <span class="bundle-variable-name">{{ chip.variableId }}</span>
+                  @if (chip.status === 'auto-coded') {
+                    <mat-icon class="bundle-variable-status-icon">bolt</mat-icon>
+                  } @else if (chip.statusLabel) {
+                    <span class="bundle-status-label">{{ chip.statusLabel }}</span>
+                  } @else {
+                    <span class="bundle-variable-count">{{ chip.progress.coded }}/{{ chip.progress.total }}</span>
+                  }
+                </button>
+              </span>
             }
           </div>
         }
@@ -104,6 +112,7 @@
                     class="variable-panel-item"
                     [class.active]="item.active"
                     [class.disabled]="item.disabled"
+                    [attr.aria-disabled]="item.disabled"
                     [matTooltip]="item.tooltip"
                     (click)="selectBundleVariable(item.key, item.disabled)"
                     tabindex="0"
@@ -114,11 +123,13 @@
                       <span class="variable-panel-name">{{ item.label }}</span>
                       @if (item.status === 'auto-coded') {
                         <mat-icon class="bundle-variable-status-icon">bolt</mat-icon>
+                      } @else if (item.statusLabel) {
+                        <span class="bundle-status-label">{{ item.statusLabel }}</span>
                       } @else {
                         <span class="variable-panel-count">{{ item.progress.coded }}/{{ item.progress.total }}</span>
                       }
                     </div>
-                    @if (item.status !== 'auto-coded') {
+                    @if (!item.statusLabel) {
                       <div class="variable-panel-bar-track">
                         <div class="variable-panel-bar-fill" [style.width.%]="item.progress.percentage"
                         [class.complete]="item.progress.percentage === 100"></div>

@@ -319,6 +319,7 @@ export interface SlimResponse {
   personCode: string;
   personGroup: string;
   variableBundleId?: number;
+  aggregatedBundleResponseIds?: number[];
 }
 
 export interface DistributableResponses {

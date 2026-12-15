@@ -3750,6 +3750,13 @@
       "session-data-load-failed": "Ihre Anmeldung wurde erkannt, aber die Sitzungsdaten konnten nicht geladen werden. Bitte laden Sie die Seite neu oder melden Sie sich erneut an."
     },
     "code-selector": {
+      "aggregated-label": "aggregiert",
+      "aggregated-tooltip": "Diese Antwort wurde mit gleichen Antworten zusammengefasst und wird in diesem Job nicht einzeln kodiert.",
+      "empty-label": "leer",
+      "empty-tooltip": "Diese Antwort ist leer und in diesem Job nicht zur Kodierung vorgesehen.",
+      "unassigned-label": "nicht im Job",
+      "unassigned-tooltip": "Diese Bündelvariable ist für diesen Fall nicht Teil des Kodierjobs.",
+      "unavailable-label": "fehlt",
       "select-variable": "Variable wählen",
       "clear-selection": "Auswahl entfernen",
       "mir-label": "(mir) {{value1}}",

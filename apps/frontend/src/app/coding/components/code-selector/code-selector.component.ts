@@ -14,6 +14,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { bundleVariableNotice } from '../../../replay/utils/bundle-variable-notice';
 import { IndexedReplayUnit, ReplayUnitIndex, sameBundleCase } from './replay-unit-index';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
@@ -56,6 +57,7 @@ interface BundleVariableNavigationItem {
   active: boolean;
   disabled: boolean;
   tooltip: string;
+  statusLabel?: string;
   progress: { coded: number; total: number; percentage: number };
 }
 
@@ -861,11 +863,8 @@ export class CodeSelectorComponent implements OnChanges {
       const unitName = targetUnit?.alias || targetUnit?.name || variable.unitName;
       const key = `${unitName}::${variable.variableId}`;
       const progress = this.getProgressForKey(key);
-      const disabled =
-        this.isNavigationDisabled() ||
-        !targetUnit ||
-        variable.status === 'auto-coded' ||
-        variable.status === 'not-available';
+      const notice = bundleVariableNotice(variable.status, this.translateService);
+      const disabled = this.isNavigationDisabled() || !targetUnit || !!notice;
 
       return {
         key,
@@ -876,7 +875,10 @@ export class CodeSelectorComponent implements OnChanges {
         status: variable.status,
         active: key === this.activeVariableKey,
         disabled,
-        tooltip: this.getBundleVariableTooltip(variable.status),
+        statusLabel: notice?.label,
+        tooltip: notice?.tooltip ?? (variable.status === 'manual-coded' ?
+          this.translateService.instant('code-selector.bundle-manual-coded-tooltip') :
+          this.translateService.instant('code-selector.bundle-open-tooltip')),
         progress
       };
     });
@@ -929,19 +931,6 @@ export class CodeSelectorComponent implements OnChanges {
     return unitsData?.units.find(unit => (
       unit.variableBundleId === currentUnit.variableBundleId && !!unit.bundleContext
     ))?.bundleContext || null;
-  }
-
-  getBundleVariableTooltip(status: string): string {
-    if (status === 'auto-coded') {
-      return this.translateService.instant('code-selector.bundle-auto-coded-tooltip');
-    }
-    if (status === 'manual-coded') {
-      return this.translateService.instant('code-selector.bundle-manual-coded-tooltip');
-    }
-    if (status === 'not-available') {
-      return this.translateService.instant('code-selector.bundle-not-available-tooltip');
-    }
-    return this.translateService.instant('code-selector.bundle-open-tooltip');
   }
 
   /** Composite key (unitName::variableId) for the unit currently being displayed. */

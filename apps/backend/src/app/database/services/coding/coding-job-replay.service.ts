@@ -9,13 +9,30 @@ import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { VariableBundle } from '../../entities/variable-bundle.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { isExcludedByResolvedExclusions, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { getAggregationVariableKey } from './aggregation-metrics.util';
+import {
+  DERIVE_ERROR_STATUS, MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES
+} from '../../utils/manual-coding-candidate.util';
+import { EXCLUDED_STATUSES, statusStringToNumber } from '../../utils/response-status-converter';
+import { getAggregationVariableKey, isAggregatableValue } from './aggregation-metrics.util';
 import { ReplayCodingProgressEntryDto, ReplayCodingSessionDto, ReplayCodingSessionUnitDto } from '../../../../../../../api-dto/coding/replay-coding-session.dto';
 import { CodingJobQueryService } from './coding-job-query.service';
 import { CodingJobSchemeService } from './coding-job-scheme.service';
 import {
   CodingJobBundleVariableStatus, CodingJobBundleContext, CodingJobBundleTarget, CodingJobNavigationUnit
 } from './coding-job.types';
+
+function hasAutomaticResult(response: ResponseEntity, latest: ReturnType<typeof getLatestCode>): boolean {
+  if (response.is_autocoder_generated) return true;
+  if (latest.code === null) return false;
+
+  // Imported rows can still carry the database defaults code_v1=score_v1=0.
+  // A genuine code 0 on a completed response must remain visible.
+  if (latest.version !== 'v1' || String(latest.code) !== '0' || String(latest.score) !== '0') return true;
+  const status = response.status_v1;
+  return status !== null && !EXCLUDED_STATUSES.includes(status) &&
+    status !== statusStringToNumber('VALUE_CHANGED') && status !== DERIVE_ERROR_STATUS &&
+    !MANUAL_CODING_DEFAULT_CANDIDATE_STATUSES.includes(status);
+}
 
 @Injectable()
 export class CodingJobReplayService {
@@ -199,7 +216,7 @@ export class CodingJobReplayService {
     ];
     if (view === 'session') {
       // Open-only sessions still need all cases for progress, notes and bundle context.
-      columns.push('code', 'score', 'coding_issue_option', 'is_open', 'notes');
+      columns.push('code', 'score', 'coding_issue_option', 'is_open', 'notes', 'aggregated_bundle_response_ids');
     }
 
     return this.codingJobUnitRepository.createQueryBuilder('unit')
@@ -275,6 +292,7 @@ export class CodingJobReplayService {
         person_group: true,
         notes: true,
         variable_bundle_id: true,
+        aggregated_bundle_response_ids: true,
         code: true,
         score: true,
         is_open: true
@@ -578,77 +596,37 @@ export class CodingJobReplayService {
 
   private getCodingJobBundleVariableStatus(
     response: ResponseEntity | undefined,
-    manualUnit: CodingJobUnit | undefined
+    manualUnit: CodingJobUnit | undefined,
+    aggregatedIds?: number[] | null
   ): {
     status: CodingJobBundleVariableStatus;
     code: number | null;
     score: number | null;
     source: 'manual' | 'auto' | 'none';
   } {
-    const latestCode = response ? getLatestCode(response) : null;
-    const hasManualCode =
-      manualUnit?.code !== null &&
-      manualUnit?.code !== undefined;
+    const unassigned = { code: null, score: null, source: 'none' as const };
+    const manual = { code: manualUnit?.code ?? null, score: manualUnit?.score ?? null, source: 'manual' as const };
+    if (manual.code !== null) return { ...manual, status: 'manual-coded' };
 
-    // Keep an actual manual decision authoritative. If the job unit has no
-    // decision, a response result written after job creation (for example by
-    // empty-response coding) must still be shown as automatically coded.
-    if (manualUnit && hasManualCode) {
-      return {
-        status: 'manual-coded',
-        code: manualUnit.code ?? null,
-        score: manualUnit.score ?? null,
-        source: 'manual'
-      };
+    // An actual result (e.g. -98 from answer preparation) takes precedence
+    // over the original selection. -111 marks legacy aggregation, not a result.
+    if (response) {
+      const latest = getLatestCode(response);
+      if (latest.version === 'v2' && Number(latest.code) === -111) {
+        return { ...unassigned, status: 'aggregated' };
+      }
+      if (hasAutomaticResult(response, latest)) {
+        return {
+          status: 'auto-coded', code: latest.code, score: latest.score, source: 'auto'
+        };
+      }
     }
+    if (manualUnit) return { ...manual, status: manualUnit.is_open === false ? 'manual-coded' : 'manual-open' };
+    if (!response) return { ...unassigned, status: 'not-available' };
+    if (aggregatedIds?.includes(response.id)) return { ...unassigned, status: 'aggregated' };
 
-    if (
-      response &&
-      (response.is_autocoder_generated === true || latestCode?.code !== null)
-    ) {
-      return {
-        status: 'auto-coded',
-        code: latestCode?.code ?? null,
-        score: latestCode?.score ?? null,
-        source: 'auto'
-      };
-    }
-
-    if (manualUnit) {
-      return {
-        status: manualUnit.is_open === false ?
-          'manual-coded' :
-          'manual-open',
-        code: manualUnit.code ?? null,
-        score: manualUnit.score ?? null,
-        source: 'manual'
-      };
-    }
-
-    if (!response) {
-      return {
-        status: 'not-available',
-        code: null,
-        score: null,
-        source: 'none'
-      };
-    }
-
-    if (response.status_v1 !== null) {
-      return {
-        status: 'not-coded',
-        code: null,
-        score: null,
-        source: 'none'
-      };
-    }
-
-    return {
-      status: 'not-coded',
-      code: null,
-      score: null,
-      source: 'none'
-    };
+    const displayed = (response.status_v1 ?? response.status) === statusStringToNumber('DISPLAYED');
+    return { ...unassigned, status: displayed && !isAggregatableValue(response.value) ? 'empty' : 'not-coded' };
   }
 
   private async getCodingJobBundleContextsForUnits(
@@ -792,10 +770,7 @@ export class CodingJobReplayService {
             manualUnitByResponseId.get(response.id) :
             undefined;
           const resolvedUnitName = response?.unit?.name || variable.unitName;
-          const status = this.getCodingJobBundleVariableStatus(
-            response,
-            manualUnit
-          );
+          const status = this.getCodingJobBundleVariableStatus(response, manualUnit, unit.aggregated_bundle_response_ids);
 
           return {
             responseId: response?.id ?? null,

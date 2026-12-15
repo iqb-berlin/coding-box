@@ -150,6 +150,36 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
   });
 
+  it('explains skipped bundle variables on hover and keyboard focus without moving to them', () => {
+    const variables = ['manual-open', 'manual-open', 'aggregated', 'empty', 'not-coded'].map((status, index) => ({
+      responseId: index + 41, unitName: 'UNIT', variableId: `VAR${index + 1}`,
+      variableAnchor: `VAR${index + 1}`, variablePage: index === 1 ? '1' : '0', status, code: null, score: null,
+      source: status === 'manual-open' ? 'manual' : 'none'
+    }));
+    cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
+      units: variables.slice(0, 2).map(variable => ({
+        ...variable, unitAlias: 'UNIT', personLogin: 'personA', personCode: 'code', bookletName: 'booklet',
+        variableBundleId: 9, bundleContext: { bundleId: 9, bundleName: 'Bundle', caseKey: 'A', caseOrderingMode: 'alternating', variables }
+      })),
+      progress: {}, notes: {}, job: { status: 'active', allowComments: true }, serverTimings: {}
+    } });
+    cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    frame().should('contain.text', 'Answer A');
+    cy.contains('.bundle-variable-chip', 'aggregiert').should('be.disabled').parent().trigger('mouseenter');
+    cy.get('.mat-mdc-tooltip').should('contain.text', 'zusammengefasst');
+    cy.contains('.bundle-variable-chip', 'aggregiert').parent().trigger('mouseleave').focus();
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.contains('.bundle-variable-chip', 'leer').should('be.disabled').parent().should('have.focus');
+    cy.get('.mat-mdc-tooltip').should('contain.text', 'Antwort ist leer');
+    cy.contains('.bundle-variable-chip', 'nicht im Job').should('be.disabled');
+    cy.get('.bundle-variable-chip.active').should('contain.text', 'VAR1');
+    cy.contains('.bundle-variable-chip', 'VAR2').should('be.enabled').click();
+    cy.get('.bundle-variable-chip.active').should('contain.text', 'VAR2');
+    frame().should('have.attr', 'data-page', '1');
+  });
+
   it('restores unsaved coding notes and the selected case before loading the player', () => {
     cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
       units: units.slice(0, 2).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,

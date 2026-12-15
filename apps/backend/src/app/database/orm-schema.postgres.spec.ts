@@ -5,6 +5,10 @@ import Workspace from './entities/workspace.entity';
 import WorkspaceUser from './entities/workspace_user.entity';
 import { assertCodingResourceCreation, getCodingActor } from './services/shared/coding-ownership.policy';
 import { JobDefinition } from './entities/job-definition.entity';
+import { CodingJobUnit } from './entities/coding-job-unit.entity';
+import { CodingJobVariableBundle } from './entities/coding-job-variable-bundle.entity';
+import { VariableBundle } from './entities/variable-bundle.entity';
+import { CodingJobReplayService } from './services/coding/coding-job-replay.service';
 import { CodingResultsService } from './services/coding/coding-results.service';
 import { EmptyResponseSelectionService } from './services/coding/empty-response-selection.service';
 import { createResponseAnalysisScope, filterResponseAnalysisCandidates } from './services/coding/response-analysis-query';
@@ -22,6 +26,64 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
 
   beforeAll(async () => fixture.open(process.env.KAPPA_QUERY_TEST_DATABASE_URL!), 60000);
   afterAll(async () => fixture.close());
+
+  it('loads bundle exclusions in both replay paths without making them coding tasks', async () => {
+    const { workspaceId, profileId } = await fixture.workspace('Bundle replay');
+    const db = fixture.db;
+    const jobId = await fixture.insert('coding_job', {
+      workspace_id: workspaceId, name: 'Bundle', missings_profile_id: profileId
+    });
+    const variables = ['A', 'B', 'C', 'D'].map(variableId => ({ unitName: 'UNIT', variableId }));
+    const bundleId = await fixture.insert('variable_bundle', {
+      workspace_id: workspaceId, name: 'Bundle', variables: JSON.stringify(variables)
+    });
+    await fixture.insert('coding_job_variable_bundle', { coding_job_id: jobId, variable_bundle_id: bundleId });
+    const responseId = await fixture.response(workspaceId, 'UNIT', 'A', 'person');
+    const { unitid } = await db.getRepository(ResponseEntity).findOneByOrFail({ id: responseId });
+    const aggregated = await fixture.insert('response', {
+      unitid, variableid: 'B', status: 3, status_v1: 8, value: 'same'
+    });
+    await fixture.insert('response', {
+      unitid, variableid: 'C', status: 2, value: ''
+    });
+    await fixture.insert('response', {
+      unitid, variableid: 'D', status: 3, status_v1: 8, value: 'same'
+    });
+    const repo = db.getRepository(CodingJobUnit);
+    const id = await fixture.result(jobId, responseId, 'UNIT', 'A', {
+      workspace_id: workspaceId, person_login: 'person', variable_bundle_id: bundleId, is_open: true, code: null, score: null
+    });
+    await repo.update(id, { aggregated_bundle_response_ids: [aggregated] });
+    expect((await repo.findOneByOrFail({ id })).aggregated_bundle_response_ids).toBeUndefined();
+
+    const replay = new CodingJobReplayService(
+      db.getRepository(CodingJob),
+      db.getRepository(CodingJobVariableBundle),
+      repo,
+      db.getRepository(VariableBundle),
+      db.getRepository(ResponseEntity),
+      {
+        resolveExclusionsForQueries: async () => ({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
+      } as never,
+      {
+        applyCodingIssueReviewOverlays: async (_job: CodingJob, units: CodingJobUnit[]) => units,
+        getCodingJobUnitProgressKey: () => 'A',
+        codingJobUnitRequiresIssueReview: () => false
+      } as never,
+      {
+        getVariablePageMapsForUnits: async () => new Map(),
+        getVariableAnchorMapsForUnits: async () => new Map(),
+        getCodingSchemesForUnits: async () => new Map()
+      } as never
+    );
+    const legacy = await replay.getCodingJobUnits(jobId, true);
+    const session = await replay.getCodingJobReplaySession(jobId, workspaceId, true);
+    for (const units of [legacy, session.units]) {
+      expect(units).toHaveLength(1);
+      expect(units[0].bundleContext?.variables.map(v => v.status))
+        .toEqual(['manual-open', 'aggregated', 'empty', 'not-coded']);
+    }
+  });
 
   it('only codes the empty responses in scope for the analysis and leaves DISPLAYED answers unchanged', async () => {
     const { workspaceId } = await fixture.workspace('Empty answer preparation');

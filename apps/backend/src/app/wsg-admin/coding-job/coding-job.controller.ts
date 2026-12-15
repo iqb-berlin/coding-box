@@ -64,7 +64,7 @@ import { SaveCodingProgressDto } from '../../admin/coding-job/dto/save-coding-pr
 import { SaveCodingNotesDto } from '../../admin/coding-job/dto/save-coding-notes.dto';
 import { TransferCodingCasesDto } from '../../admin/coding-job/dto/transfer-coding-cases.dto';
 import { TransferCodingCasesResultDto } from '../../admin/coding-job/dto/transfer-coding-cases-result.dto';
-import type { ReplayCodingSessionDto } from '../../../../../../api-dto/coding/replay-coding-session.dto';
+import { REPLAY_BUNDLE_VARIABLE_STATUSES, type ReplayCodingSessionDto } from '../../../../../../api-dto/coding/replay-coding-session.dto';
 
 @ApiTags('WSG Admin Coding Jobs')
 @Controller('wsg-admin/workspace/:workspace_id/coding-job')
@@ -1314,13 +1314,7 @@ export class WsgCodingJobController {
                         variablePage: { type: 'string' },
                         status: {
                           type: 'string',
-                          enum: [
-                            'manual-open',
-                            'manual-coded',
-                            'auto-coded',
-                            'not-coded',
-                            'not-available'
-                          ]
+                          enum: [...REPLAY_BUNDLE_VARIABLE_STATUSES]
                         },
                         code: { type: 'number', nullable: true },
                         score: { type: 'number', nullable: true },

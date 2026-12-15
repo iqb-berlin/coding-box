@@ -530,6 +530,7 @@ describe('CodingJobService', () => {
             personLogin: string;
             personCode: string;
             personGroup: string;
+            aggregatedBundleResponseIds?: number[];
           }>,
           manager: {
             getRepository: (entity: unknown) => unknown; find?: jest.Mock;
@@ -547,6 +548,7 @@ describe('CodingJobService', () => {
       [
         {
           id: 123,
+          aggregatedBundleResponseIds: [234],
           variableid: 'VAR',
           unitName: 'unit',
           unitAlias: 'ALIAS',
@@ -583,6 +585,7 @@ describe('CodingJobService', () => {
     expect(codingJobUnitRepository.save).toHaveBeenCalledWith([
       expect.objectContaining({
         response_id: 123,
+        aggregated_bundle_response_ids: [234],
         variable_bundle_id: 9
       })
     ]);
@@ -5503,9 +5506,36 @@ describe('CodingJobService', () => {
     expect(firstBundleVariablesGetter).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    [{ status: 2, status_v1: null, value: '' }, 'empty'],
+    [{
+      status: 2, status_v1: null, value: '', code_v1: '0', score_v1: '0'
+    }, 'empty'],
+    [{ status_v1: 5, code_v1: '0', score_v1: '0' }, 'auto-coded'],
+    [{
+      status_v1: 8, code_v1: 0, score_v1: 0, code_v2: 0
+    }, 'auto-coded'],
+    [{ status_v1: 2, value: '  ' }, 'empty'],
+    [{ status_v1: 2, value: '[]' }, 'empty'],
+    [{ status_v1: 2, value: 'answer' }, 'not-coded'],
+    [{ status_v1: 8, value: null }, 'not-coded'],
+    [{ status_v1: 2, value: '', code_v2: -98 }, 'auto-coded'],
+    [{ code_v2: '-111' }, 'aggregated'],
+    [{ code_v2: -111, code_v3: 1 }, 'auto-coded'],
+    [{ id: 4, value: 'A' }, 'aggregated'],
+    [{ id: 4, value: 'A', code_v2: 3 }, 'auto-coded'],
+    [{ id: 5, value: 'A' }, 'not-coded']
+  ] as const)('reports the reason for an unassigned bundle variable %j', (row, status) => {
+    const replay = fixture.replay as unknown as {
+      getCodingJobBundleVariableStatus: (response: unknown, unit: undefined, ids: number[]) => { status: string };
+    };
+    expect(replay.getCodingJobBundleVariableStatus(row, undefined, [4]).status).toBe(status);
+  });
+
   it('uses all visible bundle units and prepared results for bundle context', async () => {
     const openUnit = {
       response_id: 99,
+      aggregated_bundle_response_ids: [103],
       unit_name: 'UNIT_A',
       unit_alias: 'Unit A',
       variable_id: 'VAR_A',
@@ -5561,6 +5591,19 @@ describe('CodingJobService', () => {
       responseQueryBuilder[method] = jest.fn().mockReturnValue(responseQueryBuilder);
     });
     responseQueryBuilder.getMany = jest.fn().mockResolvedValue([
+      ...['AGG', 'EMPTY', 'OTHER'].map((variableid, index) => ({
+        id: 103 + index,
+        variableid,
+        value: index === 1 ? '' : 'identical',
+        status_v1: index === 1 ? 2 : 8,
+        unit: {
+          name: 'UNIT_A',
+          booklet: {
+            bookletinfo: { name: 'BOOKLET' },
+            person: { login: 'login', code: 'code', group: 'group' }
+          }
+        }
+      })),
       {
         id: 99,
         variableid: 'VAR_A',
@@ -5662,7 +5705,8 @@ describe('CodingJobService', () => {
         variables: [
           { unitName: 'unit_a', variableId: 'VAR_A' },
           { unitName: 'UNIT_B', variableId: 'VAR_B' },
-          { unitName: 'UNIT_C', variableId: 'VAR_C' }
+          { unitName: 'UNIT_C', variableId: 'VAR_C' },
+          ...['AGG', 'EMPTY', 'OTHER'].map(variableId => ({ unitName: 'UNIT_A', variableId }))
         ]
       }
     ]);
@@ -5690,7 +5734,9 @@ describe('CodingJobService', () => {
     expect(codingJobUnitRepository.find).toHaveBeenCalledTimes(2);
     expect(codingJobUnitRepository.find).toHaveBeenNthCalledWith(1, {
       where: { coding_job_id: 10 },
-      select: expect.objectContaining({ response_id: true, variable_bundle_id: true, code: true })
+      select: expect.objectContaining({
+        response_id: true, variable_bundle_id: true, aggregated_bundle_response_ids: true, code: true
+      })
     });
     expect(result[0].bundleContext?.caseKey).toBe('login\u0000code\u0000group\u0000BOOKLET');
     expect(result[0].bundleContext?.variables).toEqual([
@@ -5720,6 +5766,15 @@ describe('CodingJobService', () => {
         score: 0,
         source: 'auto',
         variablePage: '2'
+      }),
+      expect.objectContaining({
+        responseId: 103, status: 'aggregated', code: null, source: 'none'
+      }),
+      expect.objectContaining({
+        responseId: 104, status: 'empty', code: null, source: 'none'
+      }),
+      expect.objectContaining({
+        responseId: 105, status: 'not-coded', code: null, source: 'none'
       })
     ]);
   });

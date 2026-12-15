@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { CaseSelectionMode, ReferenceMode } from '../../entities/coder-training.entity';
+import { bundleCaseKey } from './bundle-aggregation';
 import { CoderTrainingResponse, TrainingBundleConfig, TrainingResponseIdsMap } from './coder-training.types';
 
 @Injectable()
@@ -120,15 +121,6 @@ export class CoderTrainingSamplingService {
     }
   }
 
-  private getTrainingBundleCaseKey(response: CoderTrainingResponse): string {
-    return [
-      response.personLogin,
-      response.personCode,
-      response.personGroup,
-      response.bookletName
-    ].join('\u0000');
-  }
-
   sampleBundleResponses(
     bundle: TrainingBundleConfig,
     responsesByConfig: Map<string, CoderTrainingResponse[]>,
@@ -143,7 +135,7 @@ export class CoderTrainingSamplingService {
       );
       const responses = responsesByConfig.get(configKey) || [];
       responses.forEach(response => {
-        const caseKey = this.getTrainingBundleCaseKey(response);
+        const caseKey = bundleCaseKey(response);
         const caseResponses = responsesByCase.get(caseKey) || [];
         caseResponses.push(response);
         responsesByCase.set(caseKey, caseResponses);

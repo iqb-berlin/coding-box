@@ -6,6 +6,9 @@ import {
   of,
   switchMap
 } from 'rxjs';
+import type {
+  ReplayCodingBundleContextDto, ReplayCodingBundleVariableContextDto, ReplayCodingBundleVariableStatus
+} from '../../../../../../api-dto/coding/replay-coding-session.dto';
 import { FileService } from '../../shared/services/file/file.service';
 
 export interface ReviewCodeSelection {
@@ -13,35 +16,13 @@ export interface ReviewCodeSelection {
   coderNames: string[];
 }
 
-export type BundleVariableStatus =
-  | 'manual-open'
-  | 'manual-coded'
-  | 'auto-coded'
-  | 'not-coded'
-  | 'not-available';
-
-export interface BundleVariableContext {
-  responseId: number | null;
-  unitName: string;
-  variableId: string;
-  variableAnchor: string;
-  variablePage: string;
-  status: BundleVariableStatus;
-  code: number | null;
-  score: number | null;
-  source: 'manual' | 'auto' | 'none';
-}
-
-export interface BundleContext {
-  bundleId: number;
-  bundleName: string;
-  caseKey: string;
-  caseOrderingMode: 'continuous' | 'alternating';
-  variables: BundleVariableContext[];
-}
+export type BundleVariableStatus = ReplayCodingBundleVariableStatus;
+export type BundleVariableContext = ReplayCodingBundleVariableContextDto;
+export type BundleContext = ReplayCodingBundleContextDto;
 
 export interface UnitsReplayUnit {
   id: number;
+  responseId?: number;
   name: string;
   alias: string | null;
   bookletId: number;

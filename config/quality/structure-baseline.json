@@ -273,9 +273,9 @@
       "file": {},
       "functions": {
         "class CoderTrainingSelectionService#1/method generateCoderTrainingPackages#1": {
-          "complexity": 34,
+          "complexity": 33,
           "max-depth": 7,
-          "max-lines-per-function": 216
+          "max-lines-per-function": 203
         },
         "class CoderTrainingSelectionService#1/method generateCoderTrainingPackages#1/anonymous:3402cdd88792f492#1": {
           "complexity": 21
@@ -337,11 +337,11 @@
     },
     "apps/backend/src/app/database/services/coding/coding-job-distribution.service.ts": {
       "file": {
-        "max-lines": 1529
+        "max-lines": 1522
       },
       "functions": {
         "class CodingJobDistributionService#1/method buildDistributionPlan#1": {
-          "max-lines-per-function": 158
+          "max-lines-per-function": 153
         },
         "class CodingJobDistributionService#1/method refreshDistributedCodingJobs#1": {
           "max-lines-per-function": 105
@@ -350,12 +350,9 @@
     },
     "apps/backend/src/app/database/services/coding/coding-job-mutation.service.ts": {
       "file": {
-        "max-lines": 1082
+        "max-lines": 1080
       },
       "functions": {
-        "class CodingJobMutationService#1/method createCodingJobWithUnitSubsetInManager#1": {
-          "max-lines-per-function": 104
-        },
         "class CodingJobMutationService#1/method updateCodingJob#1": {
           "max-lines-per-function": 161
         },
@@ -390,10 +387,7 @@
       "file": {},
       "functions": {
         "class CodingJobReplayService#1/method getCodingJobBundleContextsForUnits#1": {
-          "max-lines-per-function": 164
-        },
-        "class CodingJobReplayService#1/method getCodingJobBundleVariableStatus#1": {
-          "complexity": 23
+          "max-lines-per-function": 161
         }
       }
     },
@@ -875,11 +869,11 @@
     },
     "apps/backend/src/app/wsg-admin/coding-job/coding-job.controller.ts": {
       "file": {
-        "max-lines": 1453
+        "max-lines": 1447
       },
       "functions": {
         "class WsgCodingJobController#1/method getCodingJobReplaySession#1": {
-          "max-lines-per-function": 185
+          "max-lines-per-function": 179
         },
         "class WsgCodingJobController#1/method getCodingJobs#1": {
           "max-lines-per-function": 177
@@ -899,7 +893,7 @@
     },
     "apps/frontend/src/app/coding/components/code-selector/code-selector.component.ts": {
       "file": {
-        "max-lines": 899
+        "max-lines": 889
       },
       "functions": {}
     },

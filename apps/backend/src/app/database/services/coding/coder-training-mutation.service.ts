@@ -24,6 +24,7 @@ import { CaseOrderingMode, JobDefinitionVariable, JobDefinitionVariableBundle } 
 import { assertCodingResourceCreation, assertCodingResourceMutation } from '../shared/coding-ownership.policy';
 import { lockWorkspaceTestResultsMutationInTransaction, withWorkspaceTestResultsMutationTransaction } from '../shared/workspace-test-results-lock.util';
 import { coderTrainingRelations, makeTrainingVariableKey } from './coder-training.util';
+import { BundleAggregationExclusions } from './bundle-aggregation';
 import { CoderTrainingSamplingService } from './coder-training-sampling.service';
 import { CoderTrainingSelectionService } from './coder-training-selection.service';
 import { CoderTrainingResponse, TrainingJob, TrainingPackage } from './coder-training.types';
@@ -343,15 +344,20 @@ export class CoderTrainingMutationService {
     await manager.getRepository(CoderTrainingBundle).save(bundles.map(toTrainingBundle.bind(null, id)), { chunk: 500 });
     await manager.getRepository(CoderTrainingCoder).save(coders.map(toTrainingCoder.bind(null, id)), { chunk: 500 });
 
+    const mapping = await this.getBundleMapping(workspaceId, bundles);
+    const exclusions = new BundleAggregationExclusions();
+    const onAggregated = (response: CoderTrainingResponse) => {
+      const bundle = mapping.get(makeTrainingVariableKey(response.unitName, response.variableId));
+      exclusions.add(bundle?.id, response, response.responseId);
+    };
     const packages = await this.selection.generateCoderTrainingPackages(
       workspaceId, coders, this.selection.mapTrainingVariableSelectionsToConfigs(variables), {
         caseSelectionMode: training.case_selection_mode,
         referenceTrainingIds,
         referenceMode: training.reference_mode ?? undefined,
-        ...(bundles.length ? { assignedVariableBundles: bundles } : {})
+        ...(bundles.length ? { assignedVariableBundles: bundles, onAggregated } : {})
       }
     );
-    const mapping = await this.getBundleMapping(workspaceId, bundles);
     const jobs: TrainingJob[] = [];
     for (const pkg of packages) {
       const job = new CodingJob();
@@ -370,7 +376,7 @@ export class CoderTrainingMutationService {
       job.updated_at = new Date();
 
       const { id: jobId } = await manager.getRepository(CodingJob).save(job);
-      await this.saveJobCases(manager, jobId, training, pkg, mapping);
+      await this.saveJobCases(manager, jobId, training, pkg, mapping, exclusions);
       jobs.push({
         coderId: pkg.coderId, coderName: pkg.coderName, jobId, jobName: job.name
       });
@@ -395,7 +401,7 @@ export class CoderTrainingMutationService {
 
   private async saveJobCases(
     manager: EntityManager, jobId: number, training: CoderTraining, pkg: TrainingPackage,
-    mapping: Map<string, BundleMapping>
+    mapping: Map<string, BundleMapping>, exclusions: BundleAggregationExclusions
   ): Promise<void> {
     const coder = new CodingJobCoder();
     coder.coding_job_id = jobId;
@@ -448,7 +454,9 @@ export class CoderTrainingMutationService {
       codingJobUnit.person_code = response.personCode;
       codingJobUnit.person_group = response.personGroup;
       codingJobUnit.is_open = true;
-      codingJobUnit.variable_bundle_id = mapping.get(makeTrainingVariableKey(response.unitName, response.variableId))?.id ?? null;
+      const bundleId = mapping.get(makeTrainingVariableKey(response.unitName, response.variableId))?.id;
+      codingJobUnit.variable_bundle_id = bundleId ?? null;
+      codingJobUnit.aggregated_bundle_response_ids = exclusions.get(bundleId, response);
       return codingJobUnit;
     });
     await manager.getRepository(CodingJobUnit).save(codingJobUnits);

@@ -1116,7 +1116,7 @@ describe('ReplayComponent', () => {
     jest.useRealTimers();
   });
 
-  it('should only mark auto-coded bundle variables from the current unit', () => {
+  it('marks auto-coded, aggregated and empty variables on the current unit and page only', () => {
     const iframe = document.createElement('iframe');
     const highlightedSection = document.createElement('aspect-section') as HTMLElement;
     jest.spyOn(domUtils, 'highlightAspectSectionWithAnchor')
@@ -1171,6 +1171,18 @@ describe('ReplayComponent', () => {
               source: 'auto'
             },
             {
+              unitName: 'UNIT_1', variableAnchor: 'AGG', variablePage: '0', status: 'aggregated'
+            },
+            {
+              unitName: 'UNIT_1', variableAnchor: 'EMPTY', variablePage: '0', status: 'empty'
+            },
+            {
+              unitName: 'UNIT_1', variableAnchor: 'OTHER_PAGE', variablePage: '1', status: 'empty'
+            },
+            {
+              unitName: 'UNIT_1', variableAnchor: 'VAR1', variablePage: '0', status: 'aggregated'
+            },
+            {
               responseId: 3,
               unitName: 'UNIT_2',
               variableId: 'VAR_OTHER',
@@ -1189,7 +1201,9 @@ describe('ReplayComponent', () => {
     component.onResponseVisible();
 
     expect(bundleMarkerSpy).toHaveBeenCalledWith(iframe, [
-      expect.objectContaining({ anchor: 'VAR_AUTO' })
+      expect.objectContaining({ anchor: 'VAR_AUTO', label: 'auto' }),
+      expect.objectContaining({ anchor: 'AGG', label: 'aggregiert', tooltip: expect.stringContaining('zusammengefasst') }),
+      expect.objectContaining({ anchor: 'EMPTY', label: 'leer', tooltip: expect.stringContaining('Antwort ist leer') })
     ]);
   });
 

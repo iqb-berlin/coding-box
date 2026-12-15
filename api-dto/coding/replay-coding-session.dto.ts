@@ -1,9 +1,8 @@
-export type ReplayCodingBundleVariableStatus =
-  | 'manual-open'
-  | 'manual-coded'
-  | 'auto-coded'
-  | 'not-coded'
-  | 'not-available';
+export const REPLAY_BUNDLE_VARIABLE_STATUSES = [
+  'manual-open', 'manual-coded', 'auto-coded', 'aggregated', 'empty', 'not-coded', 'not-available'
+] as const;
+
+export type ReplayCodingBundleVariableStatus = typeof REPLAY_BUNDLE_VARIABLE_STATUSES[number];
 
 export interface ReplayCodingBundleVariableContextDto {
   responseId: number | null;

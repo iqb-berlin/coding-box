@@ -213,6 +213,7 @@ export class ReplaySessionLoaderService {
       name: `Coding-Job: ${codingJobId}`,
       units: units.map((unit, index) => ({
         id: index,
+        responseId: unit.responseId,
         name: unit.unitName,
         alias: unit.unitAlias,
         bookletId: 0,

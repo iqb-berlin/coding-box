@@ -1094,6 +1094,46 @@ describe('CodingJobService distribution from job definitions', () => {
     expect(createdJobCalls[0].subset.map(response => response.id).sort((a, b) => a - b)).toEqual([1, 3]);
   });
 
+  it('keeps direct job exclusions inside the matching bundle, case and booklet', async () => {
+    const rows = [
+      { ...makeSameCaseResponse(4, 'U2', 'B', 1, 'same'), variableBundleId: 9 },
+      { ...makeSameCaseResponse(1, 'U1', 'A', 1, 'same'), variableBundleId: 9 },
+      { ...makeSameCaseResponse(2, 'U2', 'B', 2, 'same'), variableBundleId: 9 },
+      { ...makeSameCaseResponse(3, 'U1', 'A', 2, 'same'), variableBundleId: 9 },
+      { ...makeSameCaseResponse(5, 'U3', 'C', 1), variableBundleId: 10 },
+      { ...makeSameCaseResponse(6, 'U1', 'A', 1), variableBundleId: 9, bookletName: 'Other' }
+    ];
+    const selected = await fixture.aggregation.filterSlimResponsesForAggregation(5, rows, 2, [ResponseMatchingFlag.IGNORE_CASE]);
+    expect(selected.map(r => [r.id, r.aggregatedBundleResponseIds]).sort())
+      .toEqual([[1, [4]], [2, [3]], [5, undefined], [6, undefined]]);
+  });
+
+  it('records only the excluded response of each distributed bundle case for both coders', async () => {
+    mockResponses([
+      makeSameCaseResponse(1, 'U1', 'A', 1, 'same'),
+      makeSameCaseResponse(2, 'U2', 'B', 2, 'same'),
+      makeSameCaseResponse(3, 'U1', 'A', 2, 'SAME'),
+      makeSameCaseResponse(4, 'U2', 'B', 1, 'SAME')
+    ]);
+    jest.spyOn(fixture.aggregation, 'getResponseMatchingMode').mockResolvedValue([ResponseMatchingFlag.IGNORE_CASE]);
+    jest.spyOn(fixture.aggregation, 'getAggregationThreshold').mockResolvedValue(2);
+    const create = jest.spyOn(fixture.mutation, 'createCodingJobWithUnitSubsetInManager')
+      .mockResolvedValue({ id: 91 } as CodingJob);
+    await service.createDistributedCodingJobs(5, {
+      selectedVariables: [],
+      selectedVariableBundles: [{
+        id: 9, name: 'Bundle', variables: [{ unitName: 'U1', variableId: 'A' }, { unitName: 'U2', variableId: 'B' }]
+      }],
+      selectedCoders: [{ id: 1, name: 'Ada', username: 'ada' }, { id: 2, name: 'Bea', username: 'bea' }],
+      doubleCodingAbsolute: 2,
+      jobDefinitionId: 80
+    });
+    expect(create).toHaveBeenCalledTimes(2);
+    for (const [, , subset] of create.mock.calls) {
+      expect(subset.map(r => [r.id, r.aggregatedBundleResponseIds]).sort()).toEqual([[1, [4]], [2, [3]]]);
+    }
+  });
+
   it('assigns variables from the same bundled case across units to the same coder', async () => {
     const responses = [
       makeSameCaseResponse(1, 'Unit 1', 'Var 1', 1),

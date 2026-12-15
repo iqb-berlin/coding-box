@@ -361,6 +361,23 @@ export class CoderTrainingSelectionService {
     }));
   }
 
+  private aggregateTrainingResponses(
+    responses: CoderTrainingResponse[], flags: string[], threshold: number,
+    derived: Map<string, Set<string>>, onAggregated?: (response: CoderTrainingResponse) => void
+  ): CoderTrainingResponse[] {
+    const groups = buildAggregationGroups(responses, flags, threshold, derived);
+    return groups.flatMap(group => {
+      if (group.responses.length < threshold) return group.responses;
+      const representative = group.responses.reduce((a, b) => (a.responseId < b.responseId ? a : b));
+      if (onAggregated) {
+        for (const response of group.responses) {
+          if (response !== representative) onAggregated(response);
+        }
+      }
+      return [representative];
+    });
+  }
+
   async generateCoderTrainingPackages(
     workspaceId: number,
     selectedCoders: { id: number; name: string }[],
@@ -370,6 +387,7 @@ export class CoderTrainingSelectionService {
       referenceTrainingIds?: number[];
       referenceMode?: ReferenceMode;
       assignedVariableBundles?: JobDefinitionVariableBundle[];
+      onAggregated?: (response: CoderTrainingResponse) => void;
     }
   ): Promise<TrainingPackage[]> {
     const caseSelectionMode = options?.caseSelectionMode ?? 'oldest_first';
@@ -527,23 +545,9 @@ export class CoderTrainingSelectionService {
       // Apply the same aggregation grouping used by availability analysis.
       let responsesForSampling: CoderTrainingResponse[];
       if (aggregationThreshold !== null) {
-        const aggregatedGroups = buildAggregationGroups(
-          transformedResponses,
-          matchingFlags,
-          aggregationThreshold,
-          derivedVariableSets
+        responsesForSampling = this.aggregateTrainingResponses(
+          transformedResponses, matchingFlags, aggregationThreshold, derivedVariableSets, options?.onAggregated
         );
-        responsesForSampling = [];
-        for (const group of aggregatedGroups) {
-          if (group.responses.length >= aggregationThreshold) {
-            const representative = group.responses.reduce((a, b) => (
-              a.responseId < b.responseId ? a : b
-            ));
-            responsesForSampling.push(representative);
-          } else {
-            responsesForSampling.push(...group.responses);
-          }
-        }
         this.logger.log(
           `After aggregation grouping: ${responsesForSampling.length} cases (from ${transformedResponses.length} raw responses) for unit ${unitId}, variable ${variableId}`
         );

@@ -55,6 +55,12 @@ export class CodingJobUnit {
   @Column({ type: 'integer', nullable: true })
   variable_bundle_id: number | null;
 
+  // Selection metadata, only read when constructing the bundle context.
+  @Column({
+    type: 'integer', array: true, nullable: true, select: false
+  })
+  aggregated_bundle_response_ids?: number[] | null;
+
   @Column()
   booklet_name: string;
 

@@ -9,6 +9,7 @@ import {
   buildAggregationGroups, deduplicateManualCodingResponses, getManualCodingDeduplicationKey, ManualCodingDeduplicationResponse
 } from './aggregation-metrics.util';
 import { DERIVED_VARIABLE_READER, type DerivedVariableReader } from '../workspace/derived-variable-reader.token';
+import { BundleAggregationExclusions } from './bundle-aggregation';
 import { SlimResponse, CodingJobAggregationSettings } from './coding-job.types';
 
 @Injectable()
@@ -307,17 +308,19 @@ export class CodingJobAggregationService {
       derivedVariableMap
     );
     const filteredResponses: SlimResponse[] = [];
+    const exclusions = new BundleAggregationExclusions();
 
     for (const group of groups) {
       if (group.responses.length >= aggregationThreshold) {
-        group.responses.sort((a, b) => a.id - b.id);
-        filteredResponses.push(group.responses[0]);
+        const representative = group.responses.reduce((a, b) => (a.id < b.id ? a : b));
+        filteredResponses.push(representative);
+        exclusions.recordGroup(group.responses, representative);
       } else {
         filteredResponses.push(...group.responses);
       }
     }
 
-    return filteredResponses;
+    return exclusions.attach(filteredResponses);
   }
 
   /**

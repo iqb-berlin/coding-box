@@ -1164,6 +1164,58 @@ describe('CodeSelectorComponent', () => {
     expect(fixture.nativeElement.querySelector('.variable-trigger-btn')).toBeNull();
   });
 
+  it.each([4, 9])('explains skipped variables without a progress counter in bundles of size %i', count => {
+    fixture.componentRef.setInput('showProgress', true);
+    fixture.componentRef.setInput('codingService', { isUnitCoded: jest.fn().mockReturnValue(false) } as never);
+    const variables = Array.from({ length: count }, (_, i) => ({
+      responseId: i + 1,
+      unitName: 'UNIT',
+      variableId: `V${i + 1}`,
+      variableAnchor: `V${i + 1}`,
+      variablePage: '0',
+      status: ['manual-open', 'aggregated', 'empty', 'not-coded'][i] ?? 'not-available',
+      source: i === 0 ? 'manual' : 'none',
+      code: null,
+      score: null
+    }));
+    fixture.componentRef.setInput('unitsData', {
+      id: 1,
+      name: 'Job',
+      currentUnitIndex: 0,
+      units: [{
+        id: 1,
+        name: 'UNIT',
+        alias: null,
+        bookletId: 0,
+        variableId: 'V1',
+        variableBundleId: 9,
+        bundleContext: {
+          bundleId: 9, bundleName: 'Bundle', caseKey: 'P', caseOrderingMode: 'alternating', variables
+        }
+      }]
+    });
+    fixture.detectChanges();
+    const items = component.bundleVariableNavigationItems;
+    expect(items[0].tooltip).toBe('Diese Bündelvariable ist offen.');
+    expect(items[1].tooltip).toContain('zusammengefasst');
+    expect(items[2].tooltip).toContain('Antwort ist leer');
+    expect(items[3].tooltip).toContain('nicht Teil des Kodierjobs');
+    const emit = jest.spyOn(component.unitChanged, 'emit');
+    const view = fixture.nativeElement as HTMLElement;
+    view.querySelector<HTMLButtonElement>('.bundle-variable-dropdown-wrapper .variable-trigger-btn')?.click();
+    fixture.detectChanges();
+    const entries = view.querySelectorAll<HTMLElement>('.bundle-variable-chip, .bundle-variable-dropdown-wrapper .variable-panel-item');
+    expect(entries).toHaveLength(count);
+    ['aggregiert', 'leer', 'nicht im Job'].forEach((label, index) => {
+      const entry = entries[index + 1];
+      expect(entry.textContent).toContain(label);
+      expect(entry.matches(':disabled, [aria-disabled="true"]')).toBe(true);
+      expect(entry.querySelector('.bundle-variable-count, .variable-panel-bar-track, .variable-panel-count')).toBeNull();
+      entry.click();
+    });
+    expect(emit).not.toHaveBeenCalled();
+  });
+
   it('resolves bundle variables by response id across unit-name case variants', () => {
     const bundleContext = {
       bundleId: 9,

@@ -24,6 +24,15 @@ describe('ReplayUnitIndex', () => {
     expect(index.byVariable.size).toBe(0);
   });
 
+  it('distinguishes replay positions from the actual bundle response IDs', () => {
+    const index = new ReplayUnitIndex();
+    const units = [unit(0, { responseId: 1 }), unit(1, { responseId: 45 })];
+    index.update(units);
+    expect(index.byResponseId.get(1)?.unit).toBe(units[0]);
+    expect(index.byResponseId.get(45)?.unit).toBe(units[1]);
+    expect(index.byResponseId.has(0)).toBe(false);
+  });
+
   it('uses a case key before person fallback and never merges unidentified cases', () => {
     const context: BundleContext = {
       bundleId: 2, bundleName: 'B', caseKey: 'case-1', caseOrderingMode: 'continuous', variables: []

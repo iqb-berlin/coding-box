@@ -121,6 +121,7 @@ describe('ReplaySessionLoaderService', () => {
         currentUnitIndex: 0,
         units: [{
           id: 0,
+          responseId: 1,
           name: 'unit-1',
           alias: 'Unit 1',
           bookletId: 0,
@@ -157,6 +158,7 @@ describe('ReplaySessionLoaderService', () => {
       expect(result.source).toBe('legacy');
       expect(result.session).toBeNull();
       expect(result.unitsData?.units).toHaveLength(1);
+      expect(result.unitsData?.units[0]).toMatchObject({ id: 0, responseId: 1 });
       expect(result.timings.serverTimings).toBeNull();
     }
   );

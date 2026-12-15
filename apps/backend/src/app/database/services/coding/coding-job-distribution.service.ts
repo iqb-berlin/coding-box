@@ -10,6 +10,7 @@ import { assertCodingResourceCreation, assertCodingResourceMutation } from '../s
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { JobDefinition } from '../../entities/job-definition.entity';
+import { BundleAggregationExclusions, bundleCaseKey } from './bundle-aggregation';
 import { getAggregationVariableKey } from './aggregation-metrics.util';
 import { JobDefinitionRefreshPreviewDto } from '../../../../../../../api-dto/coding/job-refresh.dto';
 import {
@@ -321,7 +322,8 @@ export class CodingJobDistributionService {
     assignedResponseIds: Set<number>,
     matchingFlags: ResponseMatchingFlag[],
     aggregationThreshold: number | null,
-    isDerivedResponse: (response: SlimResponse) => boolean
+    isDerivedResponse: (response: SlimResponse) => boolean,
+    bundleId?: number
   ): DistributableResponses {
     const {
       responses,
@@ -336,6 +338,7 @@ export class CodingJobDistributionService {
     let totalResponses = 0;
 
     if (aggregationThreshold !== null) {
+      const exclusions = new BundleAggregationExclusions();
       const aggregatedGroups = this.aggregation.aggregateResponsesByVariableAndValue(
         responses,
         matchingFlags,
@@ -345,11 +348,12 @@ export class CodingJobDistributionService {
 
       aggregatedGroups.forEach(group => {
         if (group.responses.length >= aggregationThreshold) {
-          const groupAlreadyAssigned = group.responses.some(response => effectiveAssignedResponseIds.has(response.id)
-          );
-          if (!groupAlreadyAssigned) {
-            group.responses.sort((a, b) => a.id - b.id);
-            const representativeResponse = group.responses[0];
+          const groupAlreadyAssigned = group.responses.some(response => effectiveAssignedResponseIds.has(response.id));
+          const representativeResponse = groupAlreadyAssigned ? undefined : group.responses.reduce((a, b) => (a.id < b.id ? a : b));
+          if (bundleId !== undefined) {
+            exclusions.recordGroup(group.responses, representativeResponse, bundleId, effectiveAssignedResponseIds);
+          }
+          if (representativeResponse) {
             filteredResponses.push(representativeResponse);
             caseStatusesByResponseId.set(
               representativeResponse.id,
@@ -376,7 +380,7 @@ export class CodingJobDistributionService {
       });
 
       return {
-        filteredResponses,
+        filteredResponses: exclusions.attach(filteredResponses, bundleId),
         uniqueCases,
         totalResponses,
         caseStatusesByResponseId
@@ -541,13 +545,7 @@ export class CodingJobDistributionService {
     itemType: 'bundle' | 'variable'
   ): string {
     if (itemType === 'bundle') {
-      return [
-        'bundle-case',
-        response.personLogin,
-        response.personCode,
-        response.personGroup,
-        response.bookletName
-      ].join('\u0000');
+      return `bundle-case\u0000${bundleCaseKey(response)}`;
     }
 
     return `response:${response.id}`;
@@ -970,9 +968,7 @@ export class CodingJobDistributionService {
       request.jobDefinitionId,
       manager
     );
-    this.addCompletedResponsesToAssignedSets(allResponses, [
-      assignedResponseIds
-    ]);
+    this.addCompletedResponsesToAssignedSets(allResponses, [assignedResponseIds]);
     const warnings: JobCreationWarning[] = [];
     const warnedVariables = new Set<string>();
 
@@ -1010,19 +1006,16 @@ export class CodingJobDistributionService {
         continue;
       }
 
-      const allItemResponses = allResponses.filter(response => itemVariables.some(variable => this.responses.responseMatchesVariableReference(response, variable)
-      )
-      );
-      const {
-        filteredResponses,
-        totalResponses,
-        caseStatusesByResponseId
-      } = this.getDistributableResponses(
+      const allItemResponses = allResponses.filter(response => itemVariables.some(
+        variable => this.responses.responseMatchesVariableReference(response, variable)
+      ));
+      const { filteredResponses, totalResponses, caseStatusesByResponseId } = this.getDistributableResponses(
         allItemResponses,
         assignedResponseIds,
         matchingFlags,
         aggregationThreshold,
-        response => isDerivedVariable(response.unitName, response.variableid)
+        response => isDerivedVariable(response.unitName, response.variableid),
+        itemObj.type === 'bundle' ? (itemObj.item as BundleItem).id : undefined
       );
       const availableCases = this.buildDistributionCaseGroups(
         itemObj.type,

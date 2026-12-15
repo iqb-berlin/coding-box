@@ -481,6 +481,7 @@ describe('CoderTrainingService', () => {
           caseSelectionMode: 'oldest_first',
           referenceTrainingIds: undefined,
           referenceMode: undefined,
+          onAggregated: expect.any(Function),
           assignedVariableBundles
         }
       );
@@ -2024,6 +2025,34 @@ describe('CoderTrainingService', () => {
         1,
         3
       ]);
+    });
+
+    it.each([2, null])('persists only actual aggregation exclusions per training case (threshold %s)', async threshold => {
+      mockCodingJobService.getAggregationThreshold.mockResolvedValue(threshold);
+      const variables = ['A', 'B'].map(variableId => ({ unitName: 'UNIT', variableId }));
+      mockRepository.find.mockResolvedValue([{
+        id: 5, name: 'Bundle', workspace_id: 1, variables
+      }]);
+      mockRepository.save.mockImplementation(async entity => (entity instanceof CodingJob ? { ...entity, id: 99 } : entity));
+      const row = (id: number, variableid: string, person: string) => makeResponseEntity(id, {
+        unitName: 'UNIT', variableid, value: 'same', personLogin: person, personCode: person
+      });
+      const query = mockResponseRepository([]);
+      query.getMany.mockResolvedValueOnce([row(1, 'A', 'p1'), row(3, 'A', 'p2')])
+        .mockResolvedValueOnce([row(2, 'B', 'p2'), row(4, 'B', 'p1')]);
+      const result = await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder' }],
+        variableConfigs: [],
+        trainingLabel: 'Bundle',
+        caseSelectionMode: 'random',
+        assignedVariableBundles: [{ id: 5, name: 'Bundle', sampleCount: 2 }]
+      });
+      expect(result.success).toBe(true);
+      const saved = mockRepository.save.mock.calls.map(([rows]) => rows)
+        .find(rows => Array.isArray(rows) && rows[0] instanceof CodingJobUnit) as CodingJobUnit[];
+      expect(saved.map(unit => [unit.response_id, unit.aggregated_bundle_response_ids]).sort()).toEqual(
+        threshold ? [[1, [4]], [2, [3]]] : [[1, undefined], [2, undefined], [3, undefined], [4, undefined]]
+      );
     });
 
     it('samples bundle variables by shared case', async () => {

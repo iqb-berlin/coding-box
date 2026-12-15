@@ -28,7 +28,7 @@ export class ReplayUnitIndex {
 
     units.forEach((unit, index) => {
       const entry = { unit, index };
-      this.byResponseId.set(unit.id, entry);
+      this.byResponseId.set(unit.responseId ?? unit.id, entry);
 
       if (unit.variableId) {
         const variableKey = `${unit.alias || unit.name}::${unit.variableId}`;

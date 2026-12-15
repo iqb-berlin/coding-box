@@ -1,5 +1,6 @@
 import { DestroyRef, inject, Injectable } from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
+import { bundleVariableNotice } from '../../utils/bundle-variable-notice';
 import type { UnitsReplayUnit } from '../../services/units-replay.service';
 import {
   highlightAspectSectionWithAnchor,
@@ -61,14 +62,13 @@ export class ReplayAnchorHighlightService {
   private bundleMarkers(unit: UnitsReplayUnit | undefined, anchor: string, page: string | undefined) {
     if (!unit?.bundleContext || !page) return [];
 
-    const label = this.translate.instant('code-selector.bundle-auto-coded-label');
-    const tooltip = this.translate.instant('code-selector.bundle-auto-coded-tooltip');
-    return unit.bundleContext.variables.filter(variable => (
-      variable.status === 'auto-coded' &&
-      variable.unitName === unit.name &&
-      variable.variableAnchor &&
-      variable.variableAnchor !== anchor &&
-      variable.variablePage === page
-    )).map(variable => ({ anchor: variable.variableAnchor, label, tooltip }));
+    return unit.bundleContext.variables.flatMap(variable => {
+      if (variable.unitName !== unit.name || !variable.variableAnchor ||
+          variable.variableAnchor === anchor || variable.variablePage !== page ||
+          variable.status === 'not-available') return [];
+
+      const notice = bundleVariableNotice(variable.status, this.translate);
+      return notice ? [{ anchor: variable.variableAnchor, ...notice }] : [];
+    });
   }
 }
