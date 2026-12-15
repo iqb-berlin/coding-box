@@ -1324,8 +1324,13 @@ test-group;test-user;code;booklet1;unit1;[];""`;
           codingStatisticsCache.set(key, value);
           return true;
         }),
-        delete: jest.fn(async (key: string) => {
-          codingStatisticsCache.delete(key);
+        publishIfMarkerMatches: jest.fn(async (key: string, value: unknown, ttl: number, marker: { key: string; value: string }) => {
+          if (codingStatisticsCache.get(marker.key) !== marker.value) return false;
+          codingStatisticsCache.set(key, value);
+          return true;
+        }),
+        delete: jest.fn(async (...keys: string[]) => {
+          keys.forEach(key => codingStatisticsCache.delete(key));
           return true;
         })
       };
@@ -1345,10 +1350,7 @@ test-group;test-user;code;booklet1;unit1;[];""`;
           })
         } as never,
         {
-          getUnitVariableMap: jest.fn().mockResolvedValue(
-            new Map([['unit1', new Set(['VAR_1'])]])
-          ),
-          getDerivedVariableMap: jest.fn().mockResolvedValue(new Map())
+          getStatisticsVariables: jest.fn().mockResolvedValue({ unitVariables: { unit1: ['VAR_1'] }, derivedVariables: {} })
         } as never
       );
       jest.spyOn(workspaceTestResultsService, 'invalidateCodingStatisticsCache')

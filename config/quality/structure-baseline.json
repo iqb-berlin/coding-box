@@ -449,14 +449,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-statistics.service.ts": {
-      "file": {},
-      "functions": {
-        "class CodingStatisticsService#1/method getCodingStatistics#1": {
-          "max-lines-per-function": 126
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-validation.service.ts": {
       "file": {
         "max-lines": 1516

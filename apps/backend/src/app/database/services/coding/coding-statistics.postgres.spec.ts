@@ -80,8 +80,10 @@ describePostgres('Coding statistics unit scope against PostgreSQL', () => {
       createMock<JobQueueService>(),
       createMock<WorkspaceExclusionService>({ resolveExclusionsForQueries: async () => exclusions }),
       createMock<WorkspaceFileMetadataReader>({
-        getUnitVariableMap: async () => unitVariables,
-        getDerivedVariableMap: async () => new Map([['OTHER', new Set(['B'])]])
+        getStatisticsVariables: async () => ({
+          unitVariables: Object.fromEntries([...unitVariables].map(([unit, aliases]) => [unit, [...aliases]])),
+          derivedVariables: { OTHER: ['B'] }
+        })
       })
     );
   }

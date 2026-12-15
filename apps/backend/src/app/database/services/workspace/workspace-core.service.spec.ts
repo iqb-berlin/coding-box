@@ -170,12 +170,10 @@ describe('WorkspaceCoreService', () => {
     await expect(service.setWorkspaceSettings(1, { b: true } as never)).resolves.toBeUndefined();
     await expect(service.setWorkspaceSettings(99, { b: true } as never)).rejects.toBeInstanceOf(AdminWorkspaceNotFoundException);
     expect(workspaceTestResultsService.invalidateWorkspaceStatsCache).toHaveBeenCalledWith(1);
-    expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v5:1:v1');
-    expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v5:1:v2');
-    expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v5:1:v3');
-    expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v4:1:v1');
-    expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v4:1:v2');
-    expect(cacheService.delete).toHaveBeenCalledWith('coding-statistics:schema-v4:1:v3');
+    for (const version of ['v1', 'v2', 'v3']) {
+      const key = `coding-statistics:schema-v5:1:${version}`;
+      expect(cacheService.delete).toHaveBeenCalledWith(key, `${key}:calculation`, `coding-statistics:schema-v4:1:${version}`);
+    }
     expect(cacheService.incr).toHaveBeenCalledWith('coding_incomplete_variables_version:1');
     expect(cacheService.delete).toHaveBeenCalledWith('coding_incomplete_variables_v9:1');
     expect(cacheService.delete).toHaveBeenCalledWith('coding_incomplete_variables_scope_v2:1');

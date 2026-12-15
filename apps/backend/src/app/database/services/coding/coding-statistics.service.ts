@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ConflictException, NotFoundException, Inject, Injectable, Logger, OnApplicationBootstrap, InternalServerErrorException
 } from '@nestjs/common';
@@ -26,7 +27,8 @@ import { isExportWorkerProcess } from '../../../export-worker/export-worker-role
 import {
   CODING_STATISTICS_CACHE_VERSIONS,
   getCodingStatisticsCacheKey,
-  getLegacyCodingStatisticsCacheKeys,
+  getCodingStatisticsInvalidationKeys,
+  getCodingStatisticsMarkerKey,
   type CodingStatisticsVersion
 } from './coding-statistics-cache-key.util';
 import {
@@ -44,6 +46,8 @@ import {
 
 export type KappaCalculationResult = RawKappaResult;
 export type { FleissKappaResult, KappaVariableSummary };
+
+type StatusCount = { statusValue: string | number; isDerived: boolean | string; count: string };
 
 @Injectable()
 export class CodingStatisticsService implements OnApplicationBootstrap {
@@ -133,21 +137,24 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
       }
     }
 
-    const statistics: CodingStatistics & Required<Pick<CodingStatistics, 'baseResponseCount' | 'derivedResponseCount' | 'derivedStatusCounts'>> = {
-      totalResponses: 0,
-      baseResponseCount: 0,
-      derivedResponseCount: 0,
-      derivedVariableCount: 0,
-      derivedStatusCounts: {},
-      statusCounts: {}
-    };
+    // Claim the cache write before reading metadata. A newer calculation or an
+    // invalidation can supersede this one even when it runs on another replica.
+    const marker = { key: getCodingStatisticsMarkerKey(cacheKey), value: randomUUID() };
+    const mayPublish = await this.cacheService.set(marker.key, marker.value, this.CACHE_TTL_SECONDS);
+    const statistics = await this.calculateStatistics(workspace_id, version);
+    if (mayPublish) {
+      try {
+        await this.cacheService.publishIfMarkerMatches(cacheKey, statistics, this.CACHE_TTL_SECONDS, marker);
+      } catch (error) {
+        this.logger.warn(`Could not cache statistics for workspace ${workspace_id}: ${getErrorMessage(error)}`);
+      }
+    }
+    return statistics;
+  }
 
+  private async calculateStatistics(workspace_id: number, version: CodingStatisticsVersion): Promise<CodingStatistics> {
     try {
-      const [unitVariables, derivedVariables] = await Promise.all([
-        this.getUnitVariables(workspace_id),
-        this.getDerivedVariables(workspace_id)
-      ]);
-
+      const { unitVariables, derivedVariables } = await this.workspaceFilesService.getStatisticsVariables(workspace_id);
       const { globalIgnoredUnits, ignoredBooklets, testletIgnoredUnits } = await this.workspaceExclusionService.resolveExclusionsForQueries(workspace_id);
       const globalIgnoredSet = new Set(globalIgnoredUnits);
 
@@ -157,12 +164,10 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
       ));
       const validVariablePairKeySet = new Set(validVariablePairKeys);
       const derivedVariablePairKeys = this.getDerivedVariablePairKeys(derivedVariables, globalIgnoredSet, validVariablePairKeySet);
-      statistics.derivedVariableCount = derivedVariablePairKeys.length;
 
       if (validVariablePairKeys.length === 0) {
         this.logger.log(`No units with variables found for workspace ${workspace_id}`);
-        await this.cacheService.set(cacheKey, statistics, this.CACHE_TTL_SECONDS);
-        return statistics;
+        return this.aggregateStatistics(derivedVariablePairKeys.length, []);
       }
 
       this.logger.log(
@@ -218,7 +223,7 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         queryParams.push(unitsWithVariables);
       }
 
-      const statusCountResults: { statusValue: string | number; isDerived: boolean | string; count: string }[] = await this.responseRepository.query(`
+      const statusCountResults: StatusCount[] = await this.responseRepository.query(`
         SELECT
           ${statusColumn} as "statusValue",
           ${derivedExpression} as "isDerived",
@@ -236,32 +241,12 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
         GROUP BY ${statusColumn}, ${derivedExpression}
       `, queryParams);
 
-      let totalResponses = 0;
-      statusCountResults.forEach(result => {
-        const count = parseInt(result.count, 10);
-        const validCount = Number.isNaN(count) ? 0 : count;
-        const statusValue = String(result.statusValue);
-        statistics.statusCounts[statusValue] = (statistics.statusCounts[statusValue] || 0) + validCount;
-        if (result.isDerived === true || result.isDerived === 'true') {
-          statistics.derivedResponseCount += validCount;
-          statistics.derivedStatusCounts[statusValue] = (statistics.derivedStatusCounts[statusValue] || 0) + validCount;
-        } else {
-          statistics.baseResponseCount += validCount;
-        }
-        totalResponses += validCount;
-        this.logger.debug(`Coded status ${result.statusValue}: ${validCount} responses`);
-      });
-
-      statistics.totalResponses = totalResponses;
-
+      const statistics = this.aggregateStatistics(derivedVariablePairKeys.length, statusCountResults);
       this.logger.log(
-        `Computed coding statistics for workspace ${workspace_id}: ${totalResponses} total coded responses ` +
+        `Computed coding statistics for workspace ${workspace_id}: ${statistics.totalResponses} total coded responses ` +
         `(${statistics.baseResponseCount} base, ${statistics.derivedResponseCount} derived) ` +
         `from ${unitsWithVariables.length} units, ${Object.keys(statistics.statusCounts).length} different status types`
       );
-
-      await this.cacheService.set(cacheKey, statistics, this.CACHE_TTL_SECONDS);
-      this.logger.log(`Computed and cached statistics for workspace ${workspace_id}`);
 
       return statistics;
     } catch (error) {
@@ -270,22 +255,32 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
     }
   }
 
-  private async getUnitVariables(workspace_id: number): Promise<Record<string, string[]>> {
-    const unitVariableMap = await this.workspaceFilesService.getUnitVariableMap(workspace_id);
-    return this.mapToRecord(unitVariableMap);
-  }
+  private aggregateStatistics(derivedVariableCount: number, rows: StatusCount[]): CodingStatistics {
+    const statistics: CodingStatistics & Required<Pick<CodingStatistics, 'baseResponseCount' | 'derivedResponseCount' | 'derivedStatusCounts'>> = {
+      totalResponses: 0,
+      baseResponseCount: 0,
+      derivedResponseCount: 0,
+      derivedVariableCount,
+      derivedStatusCounts: {},
+      statusCounts: {}
+    };
 
-  private async getDerivedVariables(workspace_id: number): Promise<Record<string, string[]>> {
-    const derivedVariableMap = await this.workspaceFilesService.getDerivedVariableMap(workspace_id);
-    return this.mapToRecord(derivedVariableMap);
-  }
-
-  private mapToRecord(variableMap: Map<string, Set<string>>): Record<string, string[]> {
-    const result: Record<string, string[]> = {};
-    variableMap.forEach((variables, unitName) => {
-      result[unitName] = Array.from(variables);
+    rows.forEach(result => {
+      const count = parseInt(result.count, 10);
+      const validCount = Number.isNaN(count) ? 0 : count;
+      const statusValue = String(result.statusValue);
+      statistics.statusCounts[statusValue] = (statistics.statusCounts[statusValue] || 0) + validCount;
+      if (result.isDerived === true || result.isDerived === 'true') {
+        statistics.derivedResponseCount += validCount;
+        statistics.derivedStatusCounts[statusValue] = (statistics.derivedStatusCounts[statusValue] || 0) + validCount;
+      } else {
+        statistics.baseResponseCount += validCount;
+      }
+      statistics.totalResponses += validCount;
+      this.logger.debug(`Coded status ${result.statusValue}: ${validCount} responses`);
     });
-    return result;
+
+    return statistics;
   }
 
   private toVariablePairKey(unitName: string, variableId: string): string {
@@ -319,24 +314,11 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
   }
 
   async invalidateCache(workspace_id: number, version?: CodingStatisticsVersion): Promise<boolean> {
-    if (version) {
-      const cacheKeys = [
-        getCodingStatisticsCacheKey(workspace_id, version),
-        ...getLegacyCodingStatisticsCacheKeys(workspace_id, version)
-      ];
-      const deletions = await Promise.all(
-        cacheKeys.map(cacheKey => this.cacheService.delete(cacheKey))
-      );
-      this.logger.log(`Invalidated coding statistics cache for workspace ${workspace_id} (version: ${version})`);
-      return deletions.every(deleted => deleted);
-    }
-
-    const deletePromises = CODING_STATISTICS_CACHE_VERSIONS.flatMap(v => [
-      getCodingStatisticsCacheKey(workspace_id, v),
-      ...getLegacyCodingStatisticsCacheKeys(workspace_id, v)
-    ]).map(cacheKey => this.cacheService.delete(cacheKey));
-    const deletions = await Promise.all(deletePromises);
-    this.logger.log(`Invalidated all coding statistics caches for workspace ${workspace_id}`);
+    const versions = version ? [version] : CODING_STATISTICS_CACHE_VERSIONS;
+    const deletions = await Promise.all(versions.map(v => this.cacheService.delete(
+      ...getCodingStatisticsInvalidationKeys(workspace_id, v)
+    )));
+    this.logger.log(`Invalidated coding statistics cache for workspace ${workspace_id} (${versions.join(', ')})`);
     return deletions.every(deleted => deleted);
   }
 
@@ -497,8 +479,6 @@ export class CodingStatisticsService implements OnApplicationBootstrap {
           message: 'Using active coding statistics job'
         };
       }
-
-      await this.cacheService.delete(cacheKey);
 
       this.logger.log(
         `No cached coding statistics for workspace ${workspaceId} (version: ${version}), creating job to recalculate`

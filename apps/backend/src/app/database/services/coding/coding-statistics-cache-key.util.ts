@@ -20,11 +20,18 @@ export function getCodingStatisticsCacheKey(
   return `${CODING_STATISTICS_CACHE_KEY_PREFIX}:${workspaceId}:${version}`;
 }
 
-export function getLegacyCodingStatisticsCacheKeys(
-  workspaceId: number,
-  version: CodingStatisticsVersion
-): string[] {
-  return LEGACY_CODING_STATISTICS_CACHE_KEY_PREFIXES.map(
-    prefix => `${prefix}:${workspaceId}:${version}`
-  );
+export function getCodingStatisticsMarkerKey(cacheKey: string): string {
+  return `${cacheKey}:calculation`;
+}
+
+// Delete the result and revoke permission to publish any in-flight calculation in one Redis command.
+export function getCodingStatisticsInvalidationKeys(
+  workspaceId: number, version: CodingStatisticsVersion
+): [string, ...string[]] {
+  const key = getCodingStatisticsCacheKey(workspaceId, version);
+  return [
+    key,
+    getCodingStatisticsMarkerKey(key),
+    ...LEGACY_CODING_STATISTICS_CACHE_KEY_PREFIXES.map(prefix => `${prefix}:${workspaceId}:${version}`)
+  ];
 }

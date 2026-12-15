@@ -189,6 +189,32 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
   }
   const countFiles = (workspace: number) => db.getRepository(FileUpload).countBy({ workspace_id: workspace });
 
+  it.each([false, true])('discards late statistics after a Unit upload (new count already cached: %s)', async warm => {
+    const { workspace } = await fixture();
+    const repo = db.getRepository(FileUpload);
+    const exclusions = new WorkspaceExclusionService(db.getRepository(Workspace), repo, cache);
+    const statistics = (metadataCache: CacheService) => new CodingStatisticsService(
+      db.getRepository(ResponseEntity), cache, {} as never, exclusions, new WorkspaceFileMetadataService(repo, metadataCache, exclusions)
+    );
+    const delayed = new CacheService(redis);
+    const current = statistics(cache);
+    const key = getCodingStatisticsCacheKey(workspace, 'v1');
+    const set = delayed.set.bind(delayed);
+    // Pause the old reader after Redis accepted its metadata, until the upload commits.
+    jest.spyOn(delayed, 'set').mockImplementationOnce(async (...args) => {
+      const result = await set(...args);
+      const upload = await files.uploadTestFiles(workspace, [input('unit.xml', unitXml(), 'text/xml')], false);
+      expect(upload.uploaded).toBe(1);
+      if (warm) expect((await current.getCodingStatistics(workspace)).totalResponses).toBe(1);
+      return result;
+    });
+
+    await statistics(delayed).getCodingStatistics(workspace);
+    if (warm) expect(await cache.get(key)).toMatchObject({ totalResponses: 1 });
+    else expect(await cache.get(key)).toBeNull();
+    expect((await current.getCodingStatistics(workspace)).totalResponses).toBe(1);
+  });
+
   it('isolates a late publication from another API and does not expose rolled back aliases', async () => {
     const { workspace } = await fixture();
     await files.uploadTestFiles(workspace, [input('unit.xml', unitXml('OLD'), 'text/xml')], false);

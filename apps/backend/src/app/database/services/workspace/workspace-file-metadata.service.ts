@@ -494,6 +494,12 @@ export class WorkspaceFileMetadataService implements OnModuleInit, WorkspaceFile
     return snapshot;
   }
 
+  async getStatisticsVariables(workspaceId: number) {
+    // Both indexes must describe the same file revision, even if an upload commits mid-read.
+    const metadata = await this.readMetadata(workspaceId);
+    return { unitVariables: metadata?.variables ?? {}, derivedVariables: metadata?.derived ?? {} };
+  }
+
   async getUnitVariableMap(workspaceId: number, manager?: EntityManager): Promise<Map<string, Set<string>>> {
     const metadata = await this.readMetadata(workspaceId, manager);
     return this.fromRedisMap(metadata?.variables ?? null);

@@ -346,6 +346,10 @@ export class WorkspaceFilesService {
     return this.fileMetadata.refreshUnitVariableCache(workspaceId);
   }
 
+  getStatisticsVariables(workspaceId: number) {
+    return this.fileMetadata.getStatisticsVariables(workspaceId);
+  }
+
   async getUnitVariableMap(
     workspaceId: number,
     manager?: EntityManager

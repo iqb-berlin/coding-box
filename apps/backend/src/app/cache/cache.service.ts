@@ -185,13 +185,14 @@ export class CacheService {
   }
 
   /**
-   * Delete a value from the cache
+   * Delete a cache entry and related keys atomically.
    * @param key The cache key
+   * @param relatedKeys Additional keys to delete in the same Redis command
    * @returns True if the value was deleted, false otherwise
    */
-  async delete(key: string): Promise<boolean> {
+  async delete(key: string, ...relatedKeys: string[]): Promise<boolean> {
     try {
-      await this.redis.del(key);
+      await this.redis.del(key, ...relatedKeys);
       return true;
     } catch (error) {
       this.logger.error(

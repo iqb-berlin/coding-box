@@ -78,6 +78,8 @@ describe('CacheService', () => {
     await expect(service.set('bad', { value: 3 })).resolves.toBe(false);
 
     await expect(service.delete('key')).resolves.toBe(true);
+    await expect(service.delete('result', 'marker', 'legacy')).resolves.toBe(true);
+    expect(redis.del).toHaveBeenLastCalledWith('result', 'marker', 'legacy');
     redis.del.mockRejectedValueOnce(new Error('redis down'));
     await expect(service.delete('key')).resolves.toBe(false);
 

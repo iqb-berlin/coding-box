@@ -21,8 +21,7 @@ import { EXCLUSION_CACHE_PREFIX } from './workspace-constants';
 import { WorkspaceStatsCacheService } from './workspace-stats-cache.service';
 import {
   CODING_STATISTICS_CACHE_VERSIONS,
-  getCodingStatisticsCacheKey,
-  getLegacyCodingStatisticsCacheKeys
+  getCodingStatisticsInvalidationKeys
 } from '../coding/coding-statistics-cache-key.util';
 import {
   getCodingIncompleteVariablesCacheKeys,
@@ -289,10 +288,9 @@ export class WorkspaceCoreService {
       getCodingIncompleteVariablesCacheVersionKey(workspaceId)
     );
     await Promise.all([
-      ...CODING_STATISTICS_CACHE_VERSIONS.flatMap(version => [
-        getCodingStatisticsCacheKey(workspaceId, version),
-        ...getLegacyCodingStatisticsCacheKeys(workspaceId, version)
-      ]).map(cacheKey => this.cacheService.delete(cacheKey)),
+      ...CODING_STATISTICS_CACHE_VERSIONS.map(version => this.cacheService.delete(
+        ...getCodingStatisticsInvalidationKeys(workspaceId, version)
+      )),
       ...getCodingIncompleteVariablesCacheKeys(workspaceId)
         .map(cacheKey => this.cacheService.delete(cacheKey)),
       this.cacheService.delete(`flat_response_filter_options:version:${workspaceId}`),

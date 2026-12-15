@@ -12,6 +12,10 @@ export interface DerivedVariableMetadataSnapshot {
 
 /** Read-only file metadata required by coding; no upload or mutation operations. */
 export interface WorkspaceFileMetadataReader {
+  getStatisticsVariables(workspaceId: number): Promise<{
+    unitVariables: Record<string, string[]>;
+    derivedVariables: Record<string, string[]>;
+  }>;
   getUnitVariableMap(workspaceId: number, manager?: EntityManager): Promise<Map<string, Set<string>>>;
   getIntendedIncompleteSchemeVariableMap(workspaceId: number): Promise<Map<string, Set<string>>>;
   getDerivedVariableMap(workspaceId: number, manager?: EntityManager): Promise<Map<string, Set<string>>>;

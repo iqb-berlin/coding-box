@@ -14,11 +14,10 @@ describe('Statistics failure contracts', () => {
   let baseUrl: string;
   let log: jest.SpyInstance;
   const repository = { query: jest.fn() };
-  const cache = { get: jest.fn().mockResolvedValue(null), set: jest.fn() };
+  const cache = { get: jest.fn().mockResolvedValue(null), set: jest.fn(), publishIfMarkerMatches: jest.fn() };
   const queue = { getWorkspaceJob: jest.fn() };
   const files = {
-    getUnitVariableMap: jest.fn().mockResolvedValue(new Map([['UNIT', new Set(['V'])]])),
-    getDerivedVariableMap: jest.fn().mockResolvedValue(new Map())
+    getStatisticsVariables: jest.fn().mockResolvedValue({ unitVariables: { UNIT: ['V'] }, derivedVariables: {} })
   };
   const statistics = new CodingStatisticsService(repository as never,
     cache as never,
@@ -57,7 +56,7 @@ describe('Statistics failure contracts', () => {
     const response = await fetch(baseUrl);
     expect(response.status).toBe(500);
     expect(await response.json()).toMatchObject({ message: 'Internal server error' });
-    expect(cache.set).not.toHaveBeenCalled();
+    expect(cache.publishIfMarkerMatches).not.toHaveBeenCalled();
   });
 
   it('still returns valid empty statistics when the query succeeds', async () => {

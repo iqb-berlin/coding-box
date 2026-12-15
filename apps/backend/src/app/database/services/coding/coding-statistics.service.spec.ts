@@ -13,7 +13,6 @@ import { CacheService } from '../../../cache/cache.service';
 import { JobQueueService } from '../../../job-queue/job-queue.service';
 import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
 
 describe('CodingStatisticsService', () => {
   let service: CodingStatisticsService;
@@ -22,7 +21,7 @@ describe('CodingStatisticsService', () => {
   let mockJobQueueService: jest.Mocked<JobQueueService>;
   let mockWorkspaceCoreService: jest.Mocked<WorkspaceCoreService>;
   let mockWorkspaceExclusionService: jest.Mocked<WorkspaceExclusionService>;
-  let mockWorkspaceFilesService: jest.Mocked<WorkspaceFilesService>;
+  let mockWorkspaceFilesService: jest.Mocked<Pick<WorkspaceFileMetadataService, 'getStatisticsVariables'>>;
 
   const mockFileUploadRepository = {
     query: jest.fn().mockResolvedValue([{ revision: '1' }]),
@@ -39,7 +38,8 @@ describe('CodingStatisticsService', () => {
 
     mockCacheService = {
       get: jest.fn(),
-      set: jest.fn(),
+      set: jest.fn().mockResolvedValue(true),
+      publishIfMarkerMatches: jest.fn().mockResolvedValue(true),
       delete: jest.fn(),
       incr: jest.fn().mockResolvedValue(1)
     } as unknown as jest.Mocked<CacheService>;
@@ -67,11 +67,8 @@ describe('CodingStatisticsService', () => {
     } as unknown as jest.Mocked<WorkspaceCoreService>;
 
     mockWorkspaceFilesService = {
-      getUnitVariableMap: jest.fn().mockResolvedValue(new Map([
-        ['Unit1', new Set(['var1'])]
-      ])),
-      getDerivedVariableMap: jest.fn().mockResolvedValue(new Map())
-    } as unknown as jest.Mocked<WorkspaceFilesService>;
+      getStatisticsVariables: jest.fn().mockResolvedValue({ unitVariables: { Unit1: ['var1'] }, derivedVariables: {} })
+    };
 
     mockWorkspaceExclusionService = {
       resolveExclusionsForQueries: jest.fn().mockResolvedValue({
@@ -118,6 +115,11 @@ describe('CodingStatisticsService', () => {
       entries.set(key, value);
       return true;
     });
+    mockCacheService.publishIfMarkerMatches.mockImplementation(async (key, value, ttl, marker) => {
+      if (entries.get(marker.key) !== marker.value) return false;
+      entries.set(key, value);
+      return true;
+    });
     const timeout = message.includes('statement timeout') ? Object.assign(new Error(message), { code: '57014' }) : new Error(message);
     const files = [{
       file_type: 'Unit',
@@ -151,10 +153,9 @@ describe('CodingStatisticsService', () => {
 
   describe('Unit scope for the statistics query', () => {
     it.each(['v1', 'v2', 'v3'] as const)('restricts %s to exact metadata unit names while retaining the pair filter', async version => {
-      mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([
-        ['Mixed.Case.xml', new Set(['one', 'two'])],
-        ['OTHER', new Set(['one'])]
-      ]));
+      mockWorkspaceFilesService.getStatisticsVariables.mockResolvedValue({
+        unitVariables: { 'Mixed.Case.xml': ['one', 'two'], OTHER: ['one'] }, derivedVariables: {}
+      });
       mockWorkspaceExclusionService.resolveExclusionsForQueries.mockResolvedValue({
         globalIgnoredUnits: ['IGNORED'],
         ignoredBooklets: ['BOOKLET'],
@@ -175,7 +176,9 @@ describe('CodingStatisticsService', () => {
       ['UNIT\u001FPART', 'variable'],
       ['UNIT', 'part\u001Fvariable']
     ])('preserves the legacy pair-key semantics for separator-bearing metadata', async (unitName, variableId) => {
-      mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([[unitName, new Set([variableId])]]));
+      mockWorkspaceFilesService.getStatisticsVariables.mockResolvedValue({
+        unitVariables: { [unitName]: [variableId] }, derivedVariables: {}
+      });
       mockResponseRepository.query.mockResolvedValue([]);
 
       await service.getCodingStatistics(1, 'v1', true);
@@ -187,19 +190,6 @@ describe('CodingStatisticsService', () => {
   });
 
   describe('Statistics calculation (v1, v2, v3)', () => {
-    beforeEach(() => {
-      jest
-        .spyOn(
-          service as unknown as {
-            getUnitVariables: (
-              workspaceId: number
-            ) => Promise<Record<string, string[]>>;
-          },
-          'getUnitVariables'
-        )
-        .mockResolvedValue({ Unit1: ['var1'] });
-    });
-
     it('should calculate statistics for v1 version', async () => {
       mockCacheService.get.mockResolvedValue(null);
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
@@ -214,7 +204,7 @@ describe('CodingStatisticsService', () => {
       expect(result.baseResponseCount).toBe(30);
       expect(result.derivedResponseCount).toBe(0);
       expect(result.statusCounts).toEqual({ 5: 10, 8: 20 });
-      expect(mockCacheService.set).toHaveBeenCalled();
+      expect(mockCacheService.publishIfMarkerMatches).toHaveBeenCalled();
     });
 
     it('should calculate statistics for v2 version', async () => {
@@ -228,7 +218,7 @@ describe('CodingStatisticsService', () => {
       const result = await service.getCodingStatistics(1, 'v2');
 
       expect(result.totalResponses).toBe(40);
-      expect(mockCacheService.set).toHaveBeenCalled();
+      expect(mockCacheService.publishIfMarkerMatches).toHaveBeenCalled();
     });
 
     it('should calculate statistics for v3 version', async () => {
@@ -287,19 +277,6 @@ describe('CodingStatisticsService', () => {
   });
 
   describe('Status aggregation', () => {
-    beforeEach(() => {
-      jest
-        .spyOn(
-          service as unknown as {
-            getUnitVariables: (
-              workspaceId: number
-            ) => Promise<Record<string, string[]>>;
-          },
-          'getUnitVariables'
-        )
-        .mockResolvedValue({ Unit1: ['var1'] });
-    });
-
     it('should aggregate status counts correctly', async () => {
       mockCacheService.get.mockResolvedValue(null);
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
@@ -330,22 +307,10 @@ describe('CodingStatisticsService', () => {
 
     it('should include autocoder-generated responses in derived answer counts', async () => {
       mockCacheService.get.mockResolvedValue(null);
-      jest
-        .spyOn(
-          service as unknown as {
-            getUnitVariables: (
-              workspaceId: number
-            ) => Promise<Record<string, string[]>>;
-          },
-          'getUnitVariables'
-        )
-        .mockResolvedValue({ Unit1: ['baseVar', 'derivedVar'] });
-      mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([
-        ['Unit1', new Set(['baseVar', 'derivedVar'])]
-      ]));
-      mockWorkspaceFilesService.getDerivedVariableMap.mockResolvedValue(new Map([
-        ['Unit1', new Set(['derivedVar'])]
-      ]));
+      mockWorkspaceFilesService.getStatisticsVariables.mockResolvedValue({
+        unitVariables: { Unit1: ['baseVar', 'derivedVar'] },
+        derivedVariables: { Unit1: ['derivedVar'] }
+      });
       mockResponseRepository.query.mockResolvedValue([
         { statusValue: 5, isDerived: false, count: '7' },
         { statusValue: 5, isDerived: true, count: '3' },
@@ -396,36 +361,30 @@ describe('CodingStatisticsService', () => {
 
       await service.invalidateCache(1, 'v1');
 
+      expect(mockCacheService.delete).toHaveBeenCalledTimes(1);
       expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v5:1:v1'
-      );
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v4:1:v1'
+        'coding-statistics:schema-v5:1:v1', 'coding-statistics:schema-v5:1:v1:calculation', 'coding-statistics:schema-v4:1:v1'
       );
     });
 
-    it('should invalidate all versions when no version specified', async () => {
+    it('invalidates results and pending writes for every version', async () => {
       mockCacheService.delete.mockResolvedValue(true);
-
       await service.invalidateCache(1);
+      for (const version of ['v1', 'v2', 'v3']) {
+        const key = `coding-statistics:schema-v5:1:${version}`;
+        expect(mockCacheService.delete).toHaveBeenCalledWith(key, `${key}:calculation`, `coding-statistics:schema-v4:1:${version}`);
+      }
+    });
 
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v5:1:v1'
-      );
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v5:1:v2'
-      );
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v5:1:v3'
-      );
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v4:1:v1'
-      );
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v4:1:v2'
-      );
-      expect(mockCacheService.delete).toHaveBeenCalledWith(
-        'coding-statistics:schema-v4:1:v3'
+    it('returns the result when Redis fails during conditional publication', async () => {
+      mockCacheService.publishIfMarkerMatches.mockRejectedValueOnce(new Error('Redis unavailable'));
+      mockResponseRepository.query.mockResolvedValue([{ statusValue: 5, isDerived: false, count: '2' }]);
+      await expect(service.getCodingStatistics(1, 'v2')).resolves.toMatchObject({ totalResponses: 2 });
+      const key = getCodingStatisticsCacheKey(1, 'v2');
+      const [markerKey, token] = mockCacheService.set.mock.calls[0];
+      expect(markerKey).toBe(`${key}:calculation`);
+      expect(mockCacheService.publishIfMarkerMatches).toHaveBeenCalledWith(
+        key, expect.objectContaining({ totalResponses: 2 }), 600, { key: markerKey, value: token }
       );
     });
 
@@ -446,16 +405,6 @@ describe('CodingStatisticsService', () => {
     });
 
     it('should skip cache when skipCache is true', async () => {
-      jest
-        .spyOn(
-          service as unknown as {
-            getUnitVariables: (
-              workspaceId: number
-            ) => Promise<Record<string, string[]>>;
-          },
-          'getUnitVariables'
-        )
-        .mockResolvedValue({ Unit1: ['var1'] });
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
       mockResponseRepository.query.mockResolvedValue([]);
 
@@ -466,19 +415,6 @@ describe('CodingStatisticsService', () => {
   });
 
   describe('Version-specific logic', () => {
-    beforeEach(() => {
-      jest
-        .spyOn(
-          service as unknown as {
-            getUnitVariables: (
-              workspaceId: number
-            ) => Promise<Record<string, string[]>>;
-          },
-          'getUnitVariables'
-        )
-        .mockResolvedValue({ Unit1: ['var1'] });
-    });
-
     it('should use COALESCE for v2 version query', async () => {
       mockCacheService.get.mockResolvedValue(null);
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
@@ -534,17 +470,13 @@ describe('CodingStatisticsService', () => {
         ignoredBooklets: [],
         testletIgnoredUnits: []
       });
-      mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([
-        ['Unit1', new Set(['var1'])]
-      ]));
-      mockWorkspaceFilesService.getDerivedVariableMap.mockResolvedValue(new Map());
 
       const result = await service.getCodingStatistics(1);
 
       // When all units are filtered out, returns empty statistics
       expect(result.totalResponses).toBe(0);
       expect(result.statusCounts).toEqual({});
-      expect(mockCacheService.set).toHaveBeenCalled();
+      expect(mockCacheService.publishIfMarkerMatches).toHaveBeenCalled();
     });
   });
 
@@ -1113,7 +1045,7 @@ describe('CodingStatisticsService', () => {
       mockResponseRepository.query.mockRejectedValue(failure);
 
       await expect(service.getCodingStatistics(1)).rejects.toBe(failure);
-      expect(mockCacheService.set).not.toHaveBeenCalled();
+      expect(mockCacheService.publishIfMarkerMatches).not.toHaveBeenCalled();
     });
 
     it('does not confuse a failed queue read with a missing statistics job', async () => {
@@ -1135,16 +1067,6 @@ describe('CodingStatisticsService', () => {
 
   describe('Refresh statistics', () => {
     it('should refresh statistics by skipping cache', async () => {
-      jest
-        .spyOn(
-          service as unknown as {
-            getUnitVariables: (
-              workspaceId: number
-            ) => Promise<Record<string, string[]>>;
-          },
-          'getUnitVariables'
-        )
-        .mockResolvedValue({ Unit1: ['var1'] });
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
       mockResponseRepository.query.mockResolvedValue([]);
 
