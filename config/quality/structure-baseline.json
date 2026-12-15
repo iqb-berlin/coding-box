@@ -909,7 +909,7 @@
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {
-          "complexity": 31
+          "complexity": 26
         }
       }
     },

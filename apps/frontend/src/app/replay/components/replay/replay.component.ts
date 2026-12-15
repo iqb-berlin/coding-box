@@ -132,6 +132,17 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   readonly isBookletReplayMode = signal<boolean>(false); // for replays without coding features
   readonly isReviewMode = signal<boolean>(false);
   readonly isCodingIssueReviewMode = signal<boolean>(false);
+
+  protected readonly codingDialog = computed<'pause' | 'completion' | null>(() => {
+    if (this.isBookletReplayMode()) return null;
+    // The final save can finish during a pause. Keep completion pending until resume.
+    if (this.codingService.isCodingJobPaused) return 'pause';
+    if (this.codingService.isPausingJob || this.isReviewMode() || this.codingService.isCompletedJobReview) return null;
+    return this.codingService.isCodingJobCompleted ? 'completion' : null;
+  });
+
+  protected readonly codingControlsBlocked = computed(() => this.codingService.isPausingJob || !!this.codingDialog());
+
   readonly currentUnitIndex = signal<number>(0);
   readonly totalUnits = signal<number>(0);
   private readonly replayAuth = inject(ReplayAuthSessionService);
@@ -1229,22 +1240,15 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
-    if (this.codingService.codingJobId) {
-      if (this.codingService.hasSaveError) {
-        await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
-        return;
-      }
+    if (!this.codingService.codingJobId) return;
+    if (!this.codingService.hasSaveError) {
       try {
         await this.codingService.flushPendingRowMutations();
       } catch {
         return;
       }
-      if (this.codingService.hasSaveError) {
-        await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
-        return;
-      }
-      await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
     }
+    await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
   }
 
   protected dismissCompletionOverlay(): void {
@@ -1302,6 +1306,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   onKeyDown(event: Event): void {
+    if (this.codingControlsBlocked()) return;
     const keyboardEvent = event as KeyboardEvent;
     const activeElement = document.activeElement as HTMLElement | null;
     const inputFocused = !!activeElement && ['INPUT', 'TEXTAREA'].includes(activeElement.tagName);
@@ -1311,8 +1316,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const navigationKey = ['Enter', 'ArrowRight'].includes(keyboardEvent.key);
     const authenticationBlocked = this.isCodingInteractionBlockedByReAuthentication();
     const codingMode = this.isCodingMode() && !!units;
-    const hasSelection = !inputFocused && !authenticationBlocked && codingMode && !!units && navigationKey &&
-      !this.codingService.hasSaveError && (keyboardEvent.key !== 'Enter' || !!variableId) &&
+    const hasSelection = codingMode && navigationKey &&
       this.codingService.selectedCodes.has(this.codingService.generateCompositeKey(
         this.testPerson(), currentUnit?.name || this.unitId(), variableId
       ));

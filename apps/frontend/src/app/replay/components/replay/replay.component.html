@@ -54,7 +54,8 @@
         [isPausingJob]="codingService.isPausingJob" [unitsData]="unitsDataValue" [codingService]="codingService"
         [showScore]="codingService.showScore" [allowComments]="codingService.allowComments"
         [suppressGeneralInstructions]="codingService.suppressGeneralInstructions"
-        [isReadOnly]="isCodingReadOnly()" [isNavigationDisabled]="isCodingInteractionBlockedByReAuthentication()"
+        [isReadOnly]="isCodingReadOnly() || codingControlsBlocked()"
+        [isNavigationDisabled]="isCodingInteractionBlockedByReAuthentication() || codingControlsBlocked()"
         [hasSaveError]="codingService.hasSaveError"
         [clearCodingIssueOnRegularSelection]="isCodingIssueReviewMode()"
         [reviewCodeSelections]="reviewCodeSelections()"
@@ -81,11 +82,7 @@
   }
   }
 
-
-
-
-
-  @if (codingService.isCodingJobCompleted && !isBookletReplayMode() && !isReviewMode() && !codingService.isCompletedJobReview) {
+  @if (codingDialog() === 'completion') {
   <div class="completion-overlay">
     <div class="completion-dialog" role="dialog" aria-modal="true" aria-labelledby="completion-title"
       cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
@@ -103,9 +100,7 @@
       </div>
     </div>
   </div>
-  }
-
-  @if (codingService.isCodingJobPaused && !isBookletReplayMode()) {
+  } @else if (codingDialog() === 'pause') {
   <div class="pause-overlay">
     <div class="pause-dialog" role="dialog" aria-modal="true" aria-labelledby="pause-title"
       cdkTrapFocus [cdkTrapFocusAutoCapture]="true">

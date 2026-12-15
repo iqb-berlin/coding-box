@@ -31,13 +31,19 @@
   ));
 
   flex: none;
-  padding-inline: var(--ws-gutter);
+  // Material measures the whole nav element to decide when to show pagination.
+  margin-inline: var(--ws-gutter);
   background: white;
   max-width: 100%;
 
   a {
     min-width: 0;
     padding-inline: clamp(0.75rem, 1.4vw, 1.25rem);
+
+    // Material ignores overflow below 5px. Let that tolerance fall beyond the last tab.
+    &:last-child {
+      margin-inline-end: 5px;
+    }
   }
 
   .active-link {

@@ -3176,6 +3176,36 @@ describe('ReplayComponent', () => {
       ]
     };
 
+    it.each(['pausing', 'paused', 'completed'])('ignores replay shortcuts while the job is %s', state => {
+      component.isCodingMode.set(true);
+      component.testPerson.set('person');
+      component.codingService.currentVariableId = 'V1';
+      component.codingService.codingScheme = digitShortcutCodingScheme;
+      const key = component.codingService.generateCompositeKey('person', 'UNIT', 'V1');
+      component.codingService.selectedCodes.set(key, { id: 2, label: 'coded' });
+      fixture.debugElement.injector.get(ReplayRouteSessionService).unitsData.set({
+        id: 123,
+        name: 'job',
+        currentUnitIndex: 0,
+        units: [1, 2].map(id => ({
+          id, name: 'UNIT', alias: null, bookletId: 0, variableId: `V${id}`
+        }))
+      });
+      component.codingService.isPausingJob = state === 'pausing';
+      component.codingService.isCodingJobPaused = state === 'paused';
+      component.codingService.isCodingJobCompleted = state === 'completed';
+      const navigate = jest.spyOn(component, 'handleUnitChanged').mockResolvedValue();
+      const select = jest.spyOn(component, 'onCodeSelected').mockResolvedValue();
+
+      for (const shortcut of ['Enter', 'ArrowRight', '2']) {
+        const event = new KeyboardEvent('keydown', { key: shortcut, cancelable: true });
+        component.onKeyDown(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(navigate).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+    });
+
     it('should ignore shortcuts when an input is focused', () => {
       const input = document.createElement('input');
       document.body.appendChild(input);

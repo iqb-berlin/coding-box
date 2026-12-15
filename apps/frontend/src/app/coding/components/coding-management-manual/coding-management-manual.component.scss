@@ -36,6 +36,11 @@
   background-color: white;
   border-radius: 0 0 8px 8px;
   box-shadow: var(--ws-shadow);
+
+  // Wrapped tabs and system notices can otherwise cover the entire scroll area.
+  @media (max-height: 40rem) {
+    position: static;
+  }
 }
 
 :host ::ng-deep .manual-coding-tabs {

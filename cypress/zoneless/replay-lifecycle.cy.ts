@@ -150,13 +150,52 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
   });
 
-  it('restores unsaved coding notes and the selected case before loading the player', () => {
+  function stubCodingSession(unitCount: number): void {
     cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
-      units: units.slice(0, 2).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
+      units: units.slice(0, unitCount).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
         variablePage: unit.variablePage, personLogin: 'personA', personCode: 'code', bookletName: 'booklet' })),
       progress: {}, notes: {}, job: { status: 'active', allowComments: true }, serverTimings: {}
     } });
     cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
+  }
+
+  it('keeps focus in the pause dialog when the final save completes until the job resumes', () => {
+    stubCodingSession(1);
+    let release: () => void;
+    let saving = false;
+    const gate = new Cypress.Promise<void>(resolve => { release = resolve; });
+    cy.intercept('POST', '**/coding-job/77/progress', request => {
+      saving = true;
+      return gate.then(() => request.reply({ body: {} }));
+    }).as('save');
+    cy.intercept('POST', '**/coding-job/77/submit', { body: {} }).as('submit');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    cy.wait('@response');
+    frame().should('contain.text', 'Answer A');
+    cy.press('1');
+    cy.wrap(null).should(() => expect(saving).to.equal(true));
+    cy.get('.pause-button').click();
+    cy.get('.pause-dialog .resume-button').should('have.focus');
+    cy.then(() => release());
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('.resume-button').trigger('keydown', { key: '-', code: 'Minus' });
+    cy.get('.code-row[data-code-id="1"]').should('have.class', 'selected');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.get('.resume-button').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.pause-dialog').should('not.exist');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('@save.all').should('have.length', 1);
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('restores unsaved coding notes and the selected case before loading the player', () => {
+    stubCodingSession(2);
     cy.intercept('POST', '**/coding-job/77/notes', { delay: 150, body: {} }).as('recoveredNotes');
     const key = 'personA@code@booklet::booklet::UNIT::VAR2';
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`, {

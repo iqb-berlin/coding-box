@@ -50,9 +50,9 @@ describe('Zoneless manual preparation workflows', () => {
     return { wait, release };
   }
 
-  function setup(isAdmin = true, accessLevel = 3): void {
+  function setup(isAdmin = true, accessLevel = 3, workspaceName?: string): void {
     cy.mockKeycloakAuthentication('e2e-user', isAdmin ? ['admin'] : []);
-    cy.stubWorkspace({ workspaceId: 5, isAdmin, accessLevel });
+    cy.stubWorkspace({ workspaceId: 5, isAdmin, accessLevel, workspaceName });
     cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/reset-version/active', { body: { hasActiveJob: false } });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/readiness?*', { body: null });
@@ -123,6 +123,26 @@ describe('Zoneless manual preparation workflows', () => {
       settleFiniteAncestorAnimations(training[0]);
     });
   }
+
+  it('keeps import reachable below wrapped tabs and a system notice in landscape', () => {
+    cy.viewport(568, 320);
+    setup(true, 3, 'Vergleichsarbeiten Mathematik und Deutsch – Jahrgang 3 – Schuljahr 2025/26');
+    cy.intercept('GET', '**/api/system-notifications/active', { body: [{
+      id: 1, type: 'maintenance', severity: 'critical', title: 'Wartungsfenster',
+      message: 'Auswertung wird aktuell neu berechnet. Die Eingabe von Kodierungen ist weiterhin möglich.',
+      dismissible: false, updatedAt: '2026-12-01T10:00:00Z'
+    }] });
+    openManual();
+    cy.get('.notification-list').should('be.visible');
+    cy.get('.manual-coding-tabs [role="tab"]').should('have.length', 5);
+    cy.contains('.header-actions button', 'Kodierungen importieren')
+      .then(button => button[0].scrollIntoView({ block: 'center' }));
+    cy.contains('.header-actions button', 'Kodierungen importieren').should(([button]) => {
+      const rect = button.getBoundingClientRect();
+      const hit = button.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(button.contains(hit), 'import button receives pointer events').to.equal(true);
+    });
+  });
 
   it('shows the full duplicate count with five occurrence previews', () => {
     setup();

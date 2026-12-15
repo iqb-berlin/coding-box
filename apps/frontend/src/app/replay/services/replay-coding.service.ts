@@ -1034,7 +1034,7 @@ export class ReplayCodingService implements OnDestroy {
 
   async submitCodingJob(workspaceId: number, jobId: number): Promise<void> {
     if (!jobId || !workspaceId) return;
-    if (this.isReviewMode) return;
+    if (this.isReviewMode || this.isPausingJob || this.isCodingJobPaused) return;
 
     if (this.hasSaveError) {
       this.snackBar.open(
