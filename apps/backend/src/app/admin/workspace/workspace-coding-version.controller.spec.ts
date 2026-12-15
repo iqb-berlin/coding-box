@@ -80,6 +80,29 @@ describe('WorkspaceCodingVersionController', () => {
     });
   });
 
+  it('records the original reset once after a lost queue acknowledgement', async () => {
+    const recordEvent = jest.fn();
+    let accepted: { id: string; data: unknown } | null = null;
+    const queue = {
+      assertNoDependencyConflicts: jest.fn(),
+      getResetCodingVersionJob: jest.fn(async () => accepted),
+      addResetCodingVersionJob: jest.fn(async (data, options) => {
+        accepted = { id: options.jobId, data };
+        throw new Error('lost acknowledgement');
+      })
+    };
+    const controller = new WorkspaceCodingVersionController(
+      {} as CodingStatisticsService, { recordEvent } as never, queue as never, previews
+    );
+    const request = { requestId: 'retry', user: { id: '1' } } as never;
+    const submit = () => controller.resetCodingVersion(7, { version: 'v1' }, request);
+    const original = await submit();
+    expect(await submit()).toEqual(original);
+    expect(queue.addResetCodingVersionJob).toHaveBeenCalledTimes(1);
+    expect(recordEvent).toHaveBeenCalledTimes(1);
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ jobId: original.jobId, result: 'started' }));
+  });
+
   it('still returns the queued reset job when audit event recording fails', async () => {
     const loggerSpy = jest
       .spyOn(Logger.prototype, 'error')

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   Controller, Post, Get, Logger, Param, Req, UseGuards
 } from '@nestjs/common';
@@ -152,12 +153,13 @@ export class WorkspaceCodingVersionController {
     const receipt = resultRequestJobId(request.requestId, workspace_id, userId, body);
     const message = `Reset coding version job enqueued for version ${body.version}`;
     if (receipt && await this.jobQueueService.getResetCodingVersionJob(receipt)) return { jobId: receipt, message };
-    await this.jobQueueService.assertNoDependencyConflicts('reset-coding-version', workspace_id);
-
+    const resetRunId = randomUUID();
     let job;
     try {
+      await this.jobQueueService.assertNoDependencyConflicts('reset-coding-version', workspace_id);
       job = await this.jobQueueService.addResetCodingVersionJob({
         workspaceId: workspace_id,
+        resetRunId,
         requestedByUserId: request.user?.id,
         version: body.version,
         unitFilters: body.unitFilters,
@@ -169,6 +171,8 @@ export class WorkspaceCodingVersionController {
       job = accepted;
     }
 
+    // Only the request that created this run records its start, even after a lost acknowledgement.
+    if (receipt && job.data.resetRunId !== resetRunId) return { jobId: receipt, message };
     await this.tryRecordAuditEvent({
       workspaceId: workspace_id,
       actorUserId: userId,

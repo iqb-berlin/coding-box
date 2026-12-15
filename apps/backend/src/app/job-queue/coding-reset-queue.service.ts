@@ -24,9 +24,12 @@ export class CodingResetQueueService {
     data: ResetCodingVersionJobData,
     options?: JobsOptions
   ): Promise<Job<ResetCodingVersionJobData>> {
-    return startWorkspaceResultJob(this.database, data.workspaceId, 'reset-coding-version', this.workspaceJobs, () => (
-      this.resetCodingVersionQueue.add('reset-coding-version', data, withQueueJobId(options, data.workspaceId))
-    ));
+    return startWorkspaceResultJob(this.database, data.workspaceId, 'reset-coding-version', this.workspaceJobs, async () => {
+      // A matching job may have finished since the caller checked its receipt.
+      // On duplicate IDs BullMQ.add returns the submitted data, not the persisted run.
+      const existing = options?.jobId && await this.getResetCodingVersionJob(options.jobId);
+      return existing || this.resetCodingVersionQueue.add('reset-coding-version', data, withQueueJobId(options, data.workspaceId));
+    });
   }
 
   async getResetCodingVersionJob(

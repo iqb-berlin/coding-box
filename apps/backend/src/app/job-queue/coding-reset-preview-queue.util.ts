@@ -15,6 +15,7 @@ export interface ResetCodingPreviewJobData {
 
 export interface ResetCodingVersionJobData {
   workspaceId: number;
+  resetRunId?: string;
   requestedByUserId?: number | string;
   version: 'v1' | 'v2' | 'v3';
   unitFilters?: string[];

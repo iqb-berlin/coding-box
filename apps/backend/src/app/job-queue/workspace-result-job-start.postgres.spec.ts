@@ -117,6 +117,39 @@ integration('Workspace result job starts with two API instances', () => {
     }
   });
 
+  it.each(['waiting', 'completed'])('journals one reset when overlapping requests recover a %s job', async state => {
+    const recordEvent = jest.fn();
+    const controllers = apps.map(app => new WorkspaceCodingVersionController(
+      {} as never, { recordEvent } as never, app.get(JobQueueService), {} as never
+    ));
+    const request = { requestId: randomUUID(), user: { id: '1' } } as never;
+    const submit = (index: number) => controllers[index].resetCodingVersion(17, { version: 'v2' }, request);
+    const queue = apps[0].get<Queue>(getQueueToken('reset-coding-version'));
+    const jobs = apps[0].get(JobQueueService);
+    const add = jobs.addResetCodingVersionJob.bind(jobs);
+    let otherId: string | undefined;
+    // Let the other replica win between the initial receipt lookup and admission.
+    jest.spyOn(jobs, 'addResetCodingVersionJob').mockImplementationOnce(async (...args) => {
+      otherId = (await submit(1)).jobId;
+      if (state === 'completed') {
+        const worker = new Worker(queue.name, null, { prefix, connection: queue.opts.connection, autorun: false });
+        try {
+          const job = await worker.getNextJob('worker', { block: false });
+          await job.moveToCompleted({}, 'worker', false);
+        } finally { await worker.close(true); }
+      }
+      return add(...args);
+    });
+    const { jobId } = await submit(0);
+    expect(jobId).toBe(otherId);
+    expect(await queue.getJobCountByTypes('waiting', 'completed')).toBe(1);
+    expect(recordEvent).toHaveBeenCalledTimes(1);
+    expect(recordEvent).toHaveBeenCalledWith(expect.objectContaining({ jobId, result: 'started' }));
+    await (await queue.getJob(jobId))!.remove();
+    expect((await submit(1)).jobId).toBe(jobId);
+    expect(recordEvent).toHaveBeenCalledTimes(2);
+  });
+
   it('returns one receipt across two API instances while the first file read is delayed', async () => {
     const redis = new Redis(Number(process.env.BULLMQ_TEST_REDIS_PORT), process.env.BULLMQ_TEST_REDIS_HOST || '127.0.0.1', { keyPrefix: prefix });
     const cache = new CacheService(redis);
