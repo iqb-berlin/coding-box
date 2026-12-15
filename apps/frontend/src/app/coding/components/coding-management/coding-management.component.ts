@@ -781,13 +781,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     const reviewBatchSize = Math.min(this.reviewBatchSize, totalReviewRecords);
     const reviewPageCount = Math.ceil(totalReviewRecords / reviewBatchSize);
 
+    // A sort change in the table must not move responses between review pages.
+    const sortBy = this.sortBy() || undefined;
+    const sortDirection = this.sortDirection() || undefined;
     range(0, reviewPageCount).pipe(
       concatMap(batchIndex => this.codingManagementService.searchResponses(
-        reviewFilterParams,
-        batchIndex + 1,
-        reviewBatchSize,
-        this.sortBy() || undefined,
-        this.sortDirection() || undefined
+        reviewFilterParams, batchIndex + 1, reviewBatchSize, sortBy, sortDirection
       )),
       reduce((responses: Success[], response) => responses.concat(response.data.map(codingResponseRow)), [] as Success[]),
       finalize(() => {

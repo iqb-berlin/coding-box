@@ -508,17 +508,49 @@ describe('WorkspaceCodingExportController', () => {
       true
     );
 
-    expect(codingExportService.exportCodingResultsByCoder).toHaveBeenCalledWith(
-      5,
-      true,
-      true,
-      true,
-      false,
-      'token',
-      request,
-      true
-    );
+    expect(codingExportService.exportCodingResultsByCoder).toHaveBeenCalledWith({
+      workspaceId: 5,
+      outputCommentsInsteadOfCodes: true,
+      includeReplayUrl: true,
+      anonymizeCoders: true,
+      usePseudoCoders: false,
+      authToken: 'token',
+      req: request,
+      excludeAutoCoded: true
+    });
     expect(response.send).toHaveBeenCalledWith(Buffer.from('xlsx'));
+  });
+
+  it('maps each direct variable export flag to its named option', async () => {
+    const workbook = Buffer.from('xlsx');
+    const codingExportService = { exportCodingResultsByVariable: jest.fn().mockResolvedValue(workbook) };
+    const controller = createController(
+      {} as CodingListExportService,
+      codingExportService as unknown as CodingExportService,
+      {} as CodingExportOrchestratorService,
+      {} as JobQueueService,
+      {} as CacheService,
+      codingPsychometricExportServiceMock
+    );
+    const res = { setHeader: jest.fn(), send: jest.fn() };
+    const req = {};
+    await controller.exportCodingResultsByVariable(
+      5, res as never, req as never, true, false, true, false, true, 'token', false, true, false
+    );
+    expect(codingExportService.exportCodingResultsByVariable).toHaveBeenCalledWith({
+      workspaceId: 5,
+      req,
+      authToken: 'token',
+      includeModalValue: true,
+      includeDoubleCoded: false,
+      includeComments: true,
+      outputCommentsInsteadOfCodes: false,
+      includeReplayUrl: true,
+      anonymizeCoders: false,
+      usePseudoCoders: true,
+      excludeAutoCoded: false
+    });
+    expect(res.send).toHaveBeenCalledWith(workbook);
   });
 
   it('uses the streaming-capable export service for direct coding-times exports', async () => {
@@ -546,12 +578,9 @@ describe('WorkspaceCodingExportController', () => {
       true
     );
 
-    expect(codingExportService.exportCodingTimesReport).toHaveBeenCalledWith(
-      5,
-      true,
-      false,
-      true
-    );
+    expect(codingExportService.exportCodingTimesReport).toHaveBeenCalledWith({
+      workspaceId: 5, anonymizeCoders: true, usePseudoCoders: false, excludeAutoCoded: true
+    });
     expect(response.send).toHaveBeenCalledWith(Buffer.from('xlsx'));
   });
 
@@ -590,7 +619,14 @@ describe('WorkspaceCodingExportController', () => {
 
     expect(
       codingExportService.estimateCodingResultsByVariableExport
-    ).toHaveBeenCalledWith(5, 'by-variable', true, [1], [2], [3]);
+    ).toHaveBeenCalledWith({
+      workspaceId: 5,
+      exportType: 'by-variable',
+      excludeAutoCoded: true,
+      jobDefinitionIds: [1],
+      coderTrainingIds: [2],
+      coderIds: [3]
+    });
   });
 
   it('does not apply the worksheet limit flag to compact by-variable estimates', async () => {
@@ -624,14 +660,9 @@ describe('WorkspaceCodingExportController', () => {
 
     expect(
       codingExportService.estimateCodingResultsByVariableExport
-    ).toHaveBeenCalledWith(
-      5,
-      'by-variable-compact',
-      false,
-      undefined,
-      undefined,
-      undefined
-    );
+    ).toHaveBeenCalledWith({
+      workspaceId: 5, exportType: 'by-variable-compact', excludeAutoCoded: false
+    });
   });
 
   it('rejects export estimates for unsupported export types', async () => {

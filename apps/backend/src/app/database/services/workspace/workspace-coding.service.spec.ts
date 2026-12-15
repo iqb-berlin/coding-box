@@ -557,12 +557,12 @@ describe('WorkspaceCodingService', () => {
     const workspaceId = 1;
 
     it('should successfully export coding results by variable', async () => {
-      const result = await service.exportCodingResultsByVariable(workspaceId);
+      const result = await service.exportCodingResultsByVariable({ workspaceId });
 
       expect(result).toBeInstanceOf(Buffer);
       expect(
         mockCodingExportService.exportCodingResultsByVariable
-      ).toHaveBeenCalledWith(workspaceId, false, false, false, false);
+      ).toHaveBeenCalledWith({ workspaceId });
     });
 
     it('should handle database errors during export', async () => {
@@ -571,7 +571,7 @@ describe('WorkspaceCodingService', () => {
       );
 
       await expect(
-        service.exportCodingResultsByVariable(workspaceId)
+        service.exportCodingResultsByVariable({ workspaceId })
       ).rejects.toThrow('Could not export coding results by variable');
     });
   });
@@ -1542,13 +1542,9 @@ describe('WorkspaceCodingService', () => {
       );
 
       await expect(
-        service.exportCodingResultsByVariable(
-          workspaceId,
-          true,
-          true,
-          true,
-          true
-        )
+        service.exportCodingResultsByVariable({
+          workspaceId, includeModalValue: true, includeDoubleCoded: false, includeComments: true, outputCommentsInsteadOfCodes: false
+        })
       ).rejects.toThrow('Export failed');
     });
 

@@ -62,9 +62,14 @@ export type BundleItem = {
   variables: VariableReference[];
 };
 
-export type DistributionItem = {
-  type: 'bundle' | 'variable';
-  item: BundleItem | VariableReference;
+export type DistributionItem = (
+  | { type: 'bundle'; item: BundleItem }
+  | { type: 'variable'; item: VariableReference }
+) & {
+  itemKey: string;
+  itemLabel: string;
+  itemVariables: VariableReference[];
+  itemCaseOrderingMode: 'continuous' | 'alternating';
 };
 
 export type DistributionCoderInput = {
@@ -94,31 +99,32 @@ export type DistributionDoubleCodingInfo = {
   doubleCodedCasesPerCoderId: Record<string, number>;
 };
 
-export type DistributionPlanRequest = {
-  creatorUserId?: number | null;
+type DistributionSelection = {
   selectedVariables: VariableReference[];
   selectedVariableBundles?: BundleItem[];
+  caseOrderingMode?: 'continuous' | 'alternating';
+  maxCodingCases?: number | null;
+  distributionSeed?: string | number;
+};
+
+export type DistributionPreviewRequest = DistributionSelection & {
   selectedCoders: DistributionCoderInput[];
   doubleCodingAbsolute?: number;
   doubleCodingPercentage?: number;
-  caseOrderingMode?: 'continuous' | 'alternating';
-  maxCodingCases?: number | null;
+};
+
+export type DistributionPlanRequest = DistributionPreviewRequest & {
+  creatorUserId?: number | null;
   jobDefinitionId?: number;
-  distributionSeed?: string | number;
   showScore?: boolean;
   allowComments?: boolean;
   suppressGeneralInstructions?: boolean;
   missingsProfileId?: number;
 };
 
-export type DistributionVariableUsageRequest = {
-  selectedVariables: VariableReference[];
-  selectedVariableBundles?: BundleItem[];
-  caseOrderingMode?: 'continuous' | 'alternating';
-  maxCodingCases?: number | null;
+export type DistributionVariableUsageRequest = DistributionSelection & {
   jobDefinitionId?: number;
   excludeJobDefinitionId?: number;
-  distributionSeed?: string | number;
 };
 
 export type DistributionVariableUsageBatchRequest =
@@ -150,13 +156,7 @@ export type DistributionVariableUsageContext = {
   assignedResponseIdsByExcludedJobDefinitionId: Map<number, Set<number>>;
 };
 
-export type DistributionPlanItem = {
-  type: 'bundle' | 'variable';
-  item: BundleItem | VariableReference;
-  itemKey: string;
-  itemLabel: string;
-  itemVariables: VariableReference[];
-  itemCaseOrderingMode: 'continuous' | 'alternating';
+export type DistributionPlanItem = DistributionItem & {
   uniqueCases: number;
   totalResponses: number;
   availableCases: DistributionPlanCaseGroup[];
@@ -184,7 +184,7 @@ export type DistributionPlanJob = {
   unitSubset: SlimResponse[];
 };
 
-export type DistributionPlan = {
+export type DistributionSummary = {
   distribution: Record<string, Record<string, number>>;
   distributionByCoderId: Record<string, Record<string, number>>;
   doubleCodingInfo: Record<string, DistributionDoubleCodingInfo>;
@@ -194,11 +194,14 @@ export type DistributionPlan = {
   >;
   matchingFlags: ResponseMatchingFlag[];
   warnings: JobCreationWarning[];
-  jobsToCreate: DistributionPlanJob[];
-  plannedCases: DistributionPlanCase[];
   pairDistribution: Record<string, number>;
   tasksPerCoder: Record<string, number>;
   coderWeights: Record<string, number>;
+};
+
+export type DistributionPlan = DistributionSummary & {
+  jobsToCreate: DistributionPlanJob[];
+  plannedCases: DistributionPlanCase[];
 };
 
 export type JobDefinitionExistingTaskRow = {
@@ -237,22 +240,10 @@ export type CodingJobNavigationUnit = ReplayCodingSessionUnitDto & {
   otherCoders: string[];
 };
 
-export type DistributedCodingJobsResult = {
+export type DistributedCodingJobsResult = DistributionSummary & {
   success: boolean;
   jobsCreated: number;
   message: string;
-  distribution: Record<string, Record<string, number>>;
-  distributionByCoderId: Record<string, Record<string, number>>;
-  doubleCodingInfo: Record<string, DistributionDoubleCodingInfo>;
-  aggregationInfo: Record<
-    string,
-    { uniqueCases: number; totalResponses: number }
-  >;
-  matchingFlags: ResponseMatchingFlag[];
-  warnings: JobCreationWarning[];
-  pairDistribution: Record<string, number>;
-  tasksPerCoder: Record<string, number>;
-  coderWeights: Record<string, number>;
   jobs: DistributionCreatedJob[];
 };
 

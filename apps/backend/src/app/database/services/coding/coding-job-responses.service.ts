@@ -83,23 +83,6 @@ export class CodingJobResponsesService {
     );
   }
 
-  responseMatchesVariableReference(
-    response: SlimResponse,
-    variable: VariableReference
-  ): boolean {
-    if (
-      getAggregationVariableKey(response.unitName, response.variableid) !==
-        getAggregationVariableKey(variable.unitName, variable.variableId)
-    ) {
-      return false;
-    }
-
-    return (
-      response.statusV1 !== DERIVE_ERROR_STATUS ||
-      variable.includeDeriveError === true
-    );
-  }
-
   async getResponsesForCodingJob(
     codingJobId: number,
     manager?: EntityManager

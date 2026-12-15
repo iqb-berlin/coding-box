@@ -5,39 +5,42 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource, EntityManager } from 'typeorm';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
-import { ResponseMatchingFlag } from '../../../../../../../api-dto/coding/response-matching-flag';
+import { summarizeDistribution } from './distribution-plan-result';
 import { assertCodingResourceCreation, assertCodingResourceMutation } from '../shared/coding-ownership.policy';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { JobDefinition } from '../../entities/job-definition.entity';
-import { BundleAggregationExclusions, bundleCaseKey } from './bundle-aggregation';
-import { getAggregationVariableKey } from './aggregation-metrics.util';
 import { JobDefinitionRefreshPreviewDto } from '../../../../../../../api-dto/coding/job-refresh.dto';
 import {
   lockWorkspaceTestResultsMutationInTransaction, tryWithWorkspaceTestResultsMutationTransaction, withWorkspaceTestResultsMutationTransaction
 } from '../shared/workspace-test-results-lock.util';
 import { buildJobDefinitionRefreshPreview } from './job-definition-refresh-preview';
-import { projectDistributionPlan } from './distribution-plan-result';
-import { markDoubleCodingCases, selectCasesWithGlobalCap } from './distribution-case-selection';
 import { CodingJobWorkspaceBusyException } from './coding-job-workspace-busy.exception';
-import { DERIVE_ERROR_STATUS } from '../../utils/manual-coding-candidate.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
-import { CodingJobDistributionPlanner } from './coding-job-distribution-planner';
 import { CodingJobAccessService } from './coding-job-access.service';
 import { CodingJobAggregationService } from './coding-job-aggregation.service';
 import { CodingJobMutationService } from './coding-job-mutation.service';
 import { CodingJobQueryService } from './coding-job-query.service';
 import { CodingJobResponsesService } from './coding-job-responses.service';
 import { DERIVED_VARIABLE_READER, type DerivedVariableReader } from '../workspace/derived-variable-reader.token';
+import { toUppercaseVariableSetMap } from './variable-coverage.util';
+import { countDistributionCasesInResponses } from './distribution-case-groups';
+import { calculateDistributionPlan, calculateDistributionUsage } from './distribution-plan';
 import {
-  isSafeKey, JobCreationWarning, VariableReference, BundleItem, DistributionItem, DistributionCoderInput, NormalizedDistributionCoder, DistributionDoubleCodingInfo, DistributionPlanRequest, DistributionVariableUsageRequest, DistributionVariableUsageBatchRequest, DistributionVariableUsageByStatus, DistributionVariableUsageCaseStatus, DistributionVariableUsageContext, DistributionPlanItem, DistributionPlanCaseGroup, DistributionPlan, JobDefinitionExistingTaskRow, DistributionCreatedJob, DistributedCodingJobsResult, DistributedCodingJobsTransactionHook, RefreshDistributedCodingJobsTransactionHook, JobDefinitionRefreshCodingJobsResult, DEFAULT_DISTRIBUTION_CODER_WEIGHT, MIN_DISTRIBUTION_CODER_CAPACITY_PERCENT, MAX_DISTRIBUTION_CODER_CAPACITY_PERCENT, SlimResponse, DistributableResponses, InternalCreateCodingJobDto
+  deduplicateVariableReferences, distributionItems, prepareDistribution
+} from './distribution-request';
+import {
+  isSafeKey, DistributionPreviewRequest, DistributionSummary,
+  DistributionPlanRequest, DistributionVariableUsageRequest,
+  DistributionVariableUsageBatchRequest, DistributionVariableUsageByStatus, DistributionVariableUsageContext,
+  DistributionPlan, JobDefinitionExistingTaskRow, DistributionCreatedJob, DistributedCodingJobsResult,
+  DistributedCodingJobsTransactionHook, RefreshDistributedCodingJobsTransactionHook,
+  JobDefinitionRefreshCodingJobsResult, SlimResponse, InternalCreateCodingJobDto
 } from './coding-job.types';
 
 @Injectable()
 export class CodingJobDistributionService {
   private readonly logger = new Logger(CodingJobDistributionService.name);
-
-  private readonly distributionPlanner = new CodingJobDistributionPlanner();
 
   constructor(
     @InjectRepository(CodingJob)
@@ -317,94 +320,6 @@ export class CodingJobDistributionService {
     return normalizedJobDefinitionId;
   }
 
-  private getDistributableResponses(
-    allItemResponses: SlimResponse[],
-    assignedResponseIds: Set<number>,
-    matchingFlags: ResponseMatchingFlag[],
-    aggregationThreshold: number | null,
-    isDerivedResponse: (response: SlimResponse) => boolean,
-    bundleId?: number
-  ): DistributableResponses {
-    const {
-      responses,
-      assignedResponseIds: effectiveAssignedResponseIds
-    } = this.aggregation.deduplicateSlimResponsesForManualCoding(
-      allItemResponses,
-      assignedResponseIds
-    );
-    const filteredResponses: SlimResponse[] = [];
-    const caseStatusesByResponseId = new Map<number, DistributionVariableUsageCaseStatus>();
-    let uniqueCases = 0;
-    let totalResponses = 0;
-
-    if (aggregationThreshold !== null) {
-      const exclusions = new BundleAggregationExclusions();
-      const aggregatedGroups = this.aggregation.aggregateResponsesByVariableAndValue(
-        responses,
-        matchingFlags,
-        aggregationThreshold,
-        isDerivedResponse
-      );
-
-      aggregatedGroups.forEach(group => {
-        if (group.responses.length >= aggregationThreshold) {
-          const groupAlreadyAssigned = group.responses.some(response => effectiveAssignedResponseIds.has(response.id));
-          const representativeResponse = groupAlreadyAssigned ? undefined : group.responses.reduce((a, b) => (a.id < b.id ? a : b));
-          if (bundleId !== undefined) {
-            exclusions.recordGroup(group.responses, representativeResponse, bundleId, effectiveAssignedResponseIds);
-          }
-          if (representativeResponse) {
-            filteredResponses.push(representativeResponse);
-            caseStatusesByResponseId.set(
-              representativeResponse.id,
-              this.getAggregatedCaseUsageStatus(group.responses)
-            );
-            uniqueCases += 1;
-            totalResponses += group.responses.length;
-          }
-          return;
-        }
-
-        const unassignedResponses = group.responses.filter(
-          response => !effectiveAssignedResponseIds.has(response.id)
-        );
-        filteredResponses.push(...unassignedResponses);
-        unassignedResponses.forEach(response => {
-          caseStatusesByResponseId.set(
-            response.id,
-            this.getResponseUsageStatus(response)
-          );
-        });
-        uniqueCases += unassignedResponses.length;
-        totalResponses += unassignedResponses.length;
-      });
-
-      return {
-        filteredResponses: exclusions.attach(filteredResponses, bundleId),
-        uniqueCases,
-        totalResponses,
-        caseStatusesByResponseId
-      };
-    }
-
-    const unassignedResponses = responses.filter(
-      response => !effectiveAssignedResponseIds.has(response.id)
-    );
-    unassignedResponses.forEach(response => {
-      caseStatusesByResponseId.set(
-        response.id,
-        this.getResponseUsageStatus(response)
-      );
-    });
-
-    return {
-      filteredResponses: unassignedResponses,
-      uniqueCases: unassignedResponses.length,
-      totalResponses: unassignedResponses.length,
-      caseStatusesByResponseId
-    };
-  }
-
   private addCompletedResponsesToAssignedSets(
     responses: SlimResponse[],
     assignedResponseIdSets: Set<number>[]
@@ -419,504 +334,18 @@ export class CodingJobDistributionService {
       });
   }
 
-  private getAggregatedCaseUsageStatus(
-    responses: SlimResponse[]
-  ): DistributionVariableUsageCaseStatus {
-    return responses.some(response => response.statusV1 !== DERIVE_ERROR_STATUS) ?
-      'regular' :
-      'deriveError';
-  }
-
-  private getResponseUsageStatus(
-    response: SlimResponse
-  ): DistributionVariableUsageCaseStatus {
-    return response.statusV1 === DERIVE_ERROR_STATUS ? 'deriveError' : 'regular';
-  }
-
-  private buildAvailabilityWarning(
-    variable: VariableReference,
-    allVariableResponses: SlimResponse[],
-    assignedResponseIds: Set<number>,
-    matchingFlags: ResponseMatchingFlag[],
-    aggregationThreshold: number | null,
-    isDerivedVariable: boolean
-  ): JobCreationWarning | null {
-    const totalCases = this.getDistributableResponses(
-      allVariableResponses,
-      new Set(),
-      matchingFlags,
-      aggregationThreshold,
-      () => isDerivedVariable
-    ).uniqueCases;
-    const availableCases = this.getDistributableResponses(
-      allVariableResponses,
-      assignedResponseIds,
-      matchingFlags,
-      aggregationThreshold,
-      () => isDerivedVariable
-    ).uniqueCases;
-    const casesInJobs = Math.max(0, totalCases - availableCases);
-
-    if (totalCases === 0 || casesInJobs === 0 || availableCases >= totalCases) {
-      return null;
-    }
-
-    return {
-      unitName: variable.unitName,
-      variableId: variable.variableId,
-      message: `Variable: nur noch ${availableCases} von ${totalCases} Fällen verfügbar`,
-      casesInJobs,
-      availableCases
-    };
-  }
-
-  private getDistributionSeed(
-    workspaceId: number,
-    request: Pick<
-      DistributionPlanRequest,
-    'distributionSeed' | 'jobDefinitionId'
-    >
-  ): string {
-    if (
-      request.distributionSeed !== undefined &&
-      request.distributionSeed !== null &&
-      request.distributionSeed !== ''
-    ) {
-      return String(request.distributionSeed);
-    }
-
-    if (
-      request.jobDefinitionId !== undefined &&
-      request.jobDefinitionId !== null
-    ) {
-      return `job-definition:${request.jobDefinitionId}`;
-    }
-
-    return `workspace:${workspaceId}:distributed-coding`;
-  }
-
-  private compareResponsesByMode(
-    mode: 'continuous' | 'alternating',
-    a: SlimResponse,
-    b: SlimResponse
-  ): number {
-    if (mode === 'alternating') {
-      if (a.personLogin !== b.personLogin) return a.personLogin.localeCompare(b.personLogin);
-      if (a.personCode !== b.personCode) return a.personCode.localeCompare(b.personCode);
-      if (a.personGroup !== b.personGroup) return a.personGroup.localeCompare(b.personGroup);
-      if (a.bookletName !== b.bookletName) return a.bookletName.localeCompare(b.bookletName);
-      if (a.unitName !== b.unitName) return a.unitName.localeCompare(b.unitName);
-      if (a.variableid !== b.variableid) return a.variableid.localeCompare(b.variableid);
-      return a.id - b.id;
-    }
-
-    if (a.variableid !== b.variableid) return a.variableid.localeCompare(b.variableid);
-    if (a.unitName !== b.unitName) return a.unitName.localeCompare(b.unitName);
-    if (a.personLogin !== b.personLogin) return a.personLogin.localeCompare(b.personLogin);
-    if (a.personCode !== b.personCode) return a.personCode.localeCompare(b.personCode);
-    if (a.personGroup !== b.personGroup) return a.personGroup.localeCompare(b.personGroup);
-    if (a.bookletName !== b.bookletName) return a.bookletName.localeCompare(b.bookletName);
-    return a.id - b.id;
-  }
-
-  private getResponseStratumKey(
-    response: SlimResponse,
-    mode: 'continuous' | 'alternating'
-  ): string {
-    if (mode === 'alternating') {
-      return [
-        response.personGroup,
-        response.bookletName,
-        response.unitName,
-        response.variableid
-      ].join('::');
-    }
-
-    return [
-      response.unitName,
-      response.variableid,
-      response.bookletName,
-      response.personGroup
-    ].join('::');
-  }
-
-  private getResponseAllocationCaseKey(
-    response: SlimResponse,
-    itemType: 'bundle' | 'variable'
-  ): string {
-    if (itemType === 'bundle') {
-      return `bundle-case\u0000${bundleCaseKey(response)}`;
-    }
-
-    return `response:${response.id}`;
-  }
-
-  private getCaseGroupStratumKey(
-    caseGroup: DistributionPlanCaseGroup,
-    mode: 'continuous' | 'alternating',
-    itemType: 'bundle' | 'variable'
-  ): string {
-    if (itemType === 'variable') {
-      return this.getResponseStratumKey(
-        caseGroup.representativeResponse,
-        mode
-      );
-    }
-
-    const response = caseGroup.representativeResponse;
-    if (mode === 'alternating') {
-      return [
-        response.personGroup,
-        response.bookletName
-      ].join('::');
-    }
-
-    return [
-      response.bookletName,
-      response.personGroup
-    ].join('::');
-  }
-
-  private sortCaseGroupsForDistribution(
-    caseGroups: DistributionPlanCaseGroup[],
-    mode: 'continuous' | 'alternating',
-    seed: string,
-    itemKey: string,
-    itemType: 'bundle' | 'variable'
-  ): DistributionPlanCaseGroup[] {
-    const groups = new Map<string, DistributionPlanCaseGroup[]>();
-
-    for (const caseGroup of caseGroups) {
-      const key = this.getCaseGroupStratumKey(caseGroup, mode, itemType);
-      const group = groups.get(key) || [];
-      group.push(caseGroup);
-      groups.set(key, group);
-    }
-
-    const groupEntries = Array.from(groups.entries())
-      .map(([key, group]) => ({
-        key,
-        group: group.sort((a, b) => this.compareResponsesByMode(
-          mode,
-          a.representativeResponse,
-          b.representativeResponse
-        ))
-      }))
-      .sort((a, b) => {
-        const hashA = this.distributionPlanner.stableHash(
-          `${seed}:${itemKey}:stratum:${a.key}`
-        );
-        const hashB = this.distributionPlanner.stableHash(
-          `${seed}:${itemKey}:stratum:${b.key}`
-        );
-        return hashA - hashB || a.key.localeCompare(b.key);
-      });
-
-    const result: DistributionPlanCaseGroup[] = [];
-    let remaining = true;
-
-    while (remaining) {
-      remaining = false;
-      for (const entry of groupEntries) {
-        const caseGroup = entry.group.shift();
-        if (caseGroup) {
-          result.push(caseGroup);
-          remaining = true;
-        }
-      }
-    }
-
-    return result;
-  }
-
-  private buildDistributionCaseGroups(
-    itemType: 'bundle' | 'variable',
-    allItemResponses: SlimResponse[],
-    filteredResponses: SlimResponse[],
-    assignedResponseIds: Set<number>,
-    mode: 'continuous' | 'alternating',
-    seed: string,
-    itemKey: string
-  ): DistributionPlanCaseGroup[] {
-    const assignedBundleCaseKeys =
-      itemType === 'bundle' ?
-        new Set(
-          allItemResponses
-            .filter(response => assignedResponseIds.has(response.id))
-            .map(response => this.getResponseAllocationCaseKey(response, itemType))
-        ) :
-        new Set<string>();
-    const casesByKey = new Map<string, SlimResponse[]>();
-
-    filteredResponses.forEach(response => {
-      const caseKey = this.getResponseAllocationCaseKey(response, itemType);
-      if (assignedBundleCaseKeys.has(caseKey)) {
-        return;
-      }
-
-      const responses = casesByKey.get(caseKey) || [];
-      responses.push(response);
-      casesByKey.set(caseKey, responses);
-    });
-
-    const caseGroups = Array.from(casesByKey.entries()).map(
-      ([caseKey, responses]) => {
-        const sortedResponses = [...responses].sort((a, b) => this.compareResponsesByMode(mode, a, b));
-        return {
-          caseKey,
-          responses: sortedResponses,
-          representativeResponse: sortedResponses[0]
-        };
-      }
-    );
-
-    return this.sortCaseGroupsForDistribution(
-      caseGroups,
-      mode,
-      seed,
-      itemKey,
-      itemType
-    );
-  }
-
-  private countDistributionCasesInResponses(
-    item: DistributionPlanItem,
-    responses: SlimResponse[]
-  ): number {
-    return new Set(
-      responses.map(response => this.getResponseAllocationCaseKey(
-        response,
-        item.type
-      ))
-    ).size;
-  }
-
-  private normalizeDistributionCoders(
-    selectedCoders: DistributionCoderInput[],
-    seed: string
-  ): NormalizedDistributionCoder[] {
-    if (!selectedCoders || selectedCoders.length === 0) {
-      throw new BadRequestException('At least one coder must be selected.');
-    }
-
-    const seenCoderIds = new Set<number>();
-    const nameCounts = new Map<string, number>();
-
-    for (const coder of selectedCoders) {
-      const coderId = Number(coder.id);
-      if (!Number.isInteger(coderId) || coderId < 1) {
-        throw new BadRequestException(
-          'Selected coders must have positive integer IDs.'
-        );
-      }
-      if (seenCoderIds.has(coderId)) {
-        throw new BadRequestException(
-          `Duplicate coder ID ${coderId} is not allowed.`
-        );
-      }
-      seenCoderIds.add(coderId);
-      nameCounts.set(coder.name, (nameCounts.get(coder.name) || 0) + 1);
-    }
-
-    return selectedCoders
-      .map(coder => {
-        let weight = DEFAULT_DISTRIBUTION_CODER_WEIGHT;
-
-        if (coder.capacityPercent !== undefined) {
-          const capacityPercent = Number(coder.capacityPercent);
-          if (
-            !Number.isFinite(capacityPercent) ||
-            capacityPercent < MIN_DISTRIBUTION_CODER_CAPACITY_PERCENT ||
-            capacityPercent > MAX_DISTRIBUTION_CODER_CAPACITY_PERCENT
-          ) {
-            throw new BadRequestException(
-              `selectedCoders.capacityPercent must be between ${MIN_DISTRIBUTION_CODER_CAPACITY_PERCENT} and ${MAX_DISTRIBUTION_CODER_CAPACITY_PERCENT}.`
-            );
-          }
-          weight = capacityPercent / 100;
-        } else if (coder.weight !== undefined) {
-          const explicitWeight = Number(coder.weight);
-          if (!Number.isFinite(explicitWeight) || explicitWeight <= 0) {
-            throw new BadRequestException(
-              'selectedCoders.weight must be greater than 0.'
-            );
-          }
-          weight = explicitWeight;
-        }
-
-        const displayKey =
-          (nameCounts.get(coder.name) || 0) > 1 || !isSafeKey(coder.name) ?
-            `${coder.name} (#${coder.id})` :
-            coder.name;
-
-        return {
-          id: Number(coder.id),
-          name: coder.name,
-          username: coder.username,
-          weight,
-          displayKey,
-          tieBreaker: this.distributionPlanner.stableHash(
-            `${seed}:coder:${coder.id}`
-          )
-        };
-      })
-      .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
-  }
-
-  private buildDistributionItems(
-    request: Pick<
-      DistributionPlanRequest,
-    'selectedVariables' | 'selectedVariableBundles'
-    >
-  ): DistributionItem[] {
-    const items: DistributionItem[] = [];
-
-    if (request.selectedVariableBundles) {
-      for (const bundle of request.selectedVariableBundles) {
-        items.push({ type: 'bundle', item: bundle });
-      }
-    }
-
-    for (const variable of request.selectedVariables || []) {
-      items.push({ type: 'variable', item: variable });
-    }
-
-    return items;
-  }
-
-  private getBundleNameCounts(items: DistributionItem[]): Map<string, number> {
-    const bundleNameCounts = new Map<string, number>();
-    items.forEach(itemObj => {
-      if (itemObj.type === 'bundle') {
-        const bundle = itemObj.item as BundleItem;
-        bundleNameCounts.set(
-          bundle.name,
-          (bundleNameCounts.get(bundle.name) || 0) + 1
-        );
-      }
-    });
-
-    return bundleNameCounts;
-  }
-
-  private getBundleDistributionKey(bundle: Pick<BundleItem, 'id'>): string {
-    return `bundle:${bundle.id}`;
-  }
-
-  private getItemDetails(
-    itemObj: DistributionItem,
-    caseOrderingMode: 'continuous' | 'alternating',
-    bundleNameCounts = new Map<string, number>()
-  ): {
-    itemVariables: VariableReference[];
-    itemKey: string;
-    itemLabel: string;
-    itemCaseOrderingMode: 'continuous' | 'alternating';
-  } {
-    if (itemObj.type === 'bundle') {
-      const bundleItem = itemObj.item as BundleItem;
-      return {
-        itemVariables: bundleItem.variables,
-        itemKey: this.getBundleDistributionKey(bundleItem),
-        itemLabel:
-          (bundleNameCounts.get(bundleItem.name) || 0) > 1 ?
-            `${bundleItem.name} (#${bundleItem.id})` :
-            bundleItem.name,
-        itemCaseOrderingMode: bundleItem.caseOrderingMode || caseOrderingMode
-      };
-    }
-
-    const variableItem = itemObj.item as VariableReference;
-    return {
-      itemVariables: [variableItem],
-      itemKey: `${variableItem.unitName}::${variableItem.variableId}`,
-      itemLabel: `${variableItem.unitName}::${variableItem.variableId}`,
-      itemCaseOrderingMode: caseOrderingMode
-    };
-  }
-
-  private getVariableUsageRequestVariables(
-    request: DistributionVariableUsageRequest
-  ): VariableReference[] {
-    const caseOrderingMode = request.caseOrderingMode || 'continuous';
-    const items = this.buildDistributionItems(request);
-    const bundleNameCounts = this.getBundleNameCounts(items);
-
-    return items.flatMap(
-      itemObj => this.getItemDetails(itemObj, caseOrderingMode, bundleNameCounts)
-        .itemVariables
-    );
-  }
-
-  private deduplicateVariableReferences(
-    variables: VariableReference[]
-  ): VariableReference[] {
-    const uniqueVariables = new Map<string, VariableReference>();
-
-    variables.forEach(variable => {
-      const key = getAggregationVariableKey(
-        variable.unitName,
-        variable.variableId
-      );
-      const existing = uniqueVariables.get(key);
-      uniqueVariables.set(key, {
-        ...variable,
-        includeDeriveError:
-          existing?.includeDeriveError === true ||
-          variable.includeDeriveError === true ?
-            true :
-            undefined
-      });
-    });
-
-    return Array.from(uniqueVariables.values());
-  }
-
-  private buildDerivedVariableSets(
-    derivedVariableMap: Map<string, Set<string>>
-  ): Map<string, Set<string>> {
-    const derivedVariableSets = new Map<string, Set<string>>();
-    derivedVariableMap.forEach((vars, unitNameKey) => {
-      derivedVariableSets.set(unitNameKey.toUpperCase(), vars);
-    });
-
-    return derivedVariableSets;
-  }
-
-  private isDerivedVariable(
-    derivedVariableSets: Map<string, Set<string>>,
-    unitName: string,
-    variableId: string
-  ): boolean {
-    return (
-      derivedVariableSets.get(unitName.toUpperCase())?.has(variableId) ?? false
-    );
-  }
-
-  private getResponseVariableKey(response: SlimResponse): string {
-    return `${response.unitName}::${response.variableid}`;
-  }
-
   private async buildDistributionPlan(
     workspaceId: number,
     request: DistributionPlanRequest,
     manager?: EntityManager
   ): Promise<DistributionPlan> {
-    const caseOrderingMode = request.caseOrderingMode || 'continuous';
-    const distributionSeed = this.getDistributionSeed(workspaceId, request);
-    const coders = this.normalizeDistributionCoders(
-      request.selectedCoders,
-      distributionSeed
-    );
+    const prepared = prepareDistribution(workspaceId, request);
+    const { coders, items, variables: allVariables } = prepared;
     await this.access.assertCodersCanCodeInWorkspace(
       coders.map(coder => coder.id),
       workspaceId,
       manager
     );
-    const codersPerDoubleCodedCase = 2;
-
-    const items = this.buildDistributionItems(request);
-    const bundleNameCounts = this.getBundleNameCounts(items);
 
     if (items.length === 0) {
       return {
@@ -945,15 +374,7 @@ export class CodingJobDistributionService {
     const derivedVariableMap =
       await this.derivedVariableReader.getDerivedVariableMap(workspaceId);
     const derivedVariableSets =
-      this.buildDerivedVariableSets(derivedVariableMap);
-    const isDerivedVariable = (unitName: string, variableId: string): boolean => this.isDerivedVariable(derivedVariableSets, unitName, variableId);
-
-    const allVariables = this.deduplicateVariableReferences(
-      items.flatMap(
-        itemObj => this.getItemDetails(itemObj, caseOrderingMode, bundleNameCounts)
-          .itemVariables
-      )
-    );
+      toUppercaseVariableSetMap(derivedVariableMap);
     const allResponses = await this.responses.getSlimResponsesForVariableCoverage(
       workspaceId,
       allVariables,
@@ -968,101 +389,13 @@ export class CodingJobDistributionService {
       request.jobDefinitionId,
       manager
     );
-    this.addCompletedResponsesToAssignedSets(allResponses, [assignedResponseIds]);
-    const warnings: JobCreationWarning[] = [];
-    const warnedVariables = new Set<string>();
+    this.addCompletedResponsesToAssignedSets(allResponses, [
+      assignedResponseIds
+    ]);
 
-    for (const variable of allVariables) {
-      const variableKey = `${variable.unitName}::${variable.variableId}`;
-      if (warnedVariables.has(variableKey)) {
-        continue;
-      }
-
-      warnedVariables.add(variableKey);
-      const variableResponses = allResponses.filter(r => this.responses.responseMatchesVariableReference(r, variable)
-      );
-      const warning = this.buildAvailabilityWarning(
-        variable,
-        variableResponses,
-        assignedResponseIds,
-        matchingFlags,
-        aggregationThreshold,
-        isDerivedVariable(variable.unitName, variable.variableId)
-      );
-
-      if (warning) {
-        warnings.push(warning);
-      }
-    }
-
-    const planItems: DistributionPlanItem[] = [];
-    for (const itemObj of items) {
-      const {
-        itemVariables, itemKey, itemLabel, itemCaseOrderingMode
-      } =
-        this.getItemDetails(itemObj, caseOrderingMode, bundleNameCounts);
-
-      if (!isSafeKey(itemKey)) {
-        continue;
-      }
-
-      const allItemResponses = allResponses.filter(response => itemVariables.some(
-        variable => this.responses.responseMatchesVariableReference(response, variable)
-      ));
-      const { filteredResponses, totalResponses, caseStatusesByResponseId } = this.getDistributableResponses(
-        allItemResponses,
-        assignedResponseIds,
-        matchingFlags,
-        aggregationThreshold,
-        response => isDerivedVariable(response.unitName, response.variableid),
-        itemObj.type === 'bundle' ? (itemObj.item as BundleItem).id : undefined
-      );
-      const availableCases = this.buildDistributionCaseGroups(
-        itemObj.type,
-        allItemResponses,
-        filteredResponses,
-        assignedResponseIds,
-        itemCaseOrderingMode,
-        distributionSeed,
-        itemKey
-      );
-      const planItem: DistributionPlanItem = {
-        type: itemObj.type,
-        item: itemObj.item,
-        itemKey,
-        itemLabel,
-        itemVariables,
-        itemCaseOrderingMode,
-        uniqueCases: availableCases.length,
-        totalResponses,
-        availableCases,
-        caseStatusesByResponseId,
-        selectedCases: []
-      };
-
-      planItems.push(planItem);
-    }
-
-    const selectedCases = selectCasesWithGlobalCap(
-      planItems,
-      request.maxCodingCases ?? undefined
-    );
-    const { markedCases, doubleCodingCountsByItemKey } = markDoubleCodingCases(selectedCases, request);
-    const hasDoubleCoding = markedCases.some(entry => entry.isDoubleCoded);
-
-    if (
-      hasDoubleCoding &&
-      coders.length < codersPerDoubleCodedCase
-    ) {
-      throw new BadRequestException(
-        `Double coding requires at least ${codersPerDoubleCodedCase} selected coders.`
-      );
-    }
-
-    const allocation = this.distributionPlanner.assignCoders(
-      coders, markedCases, doubleCodingCountsByItemKey, distributionSeed
-    );
-    return { ...projectDistributionPlan(planItems, coders, allocation), matchingFlags, warnings };
+    return calculateDistributionPlan(prepared, {
+      matchingFlags, aggregationThreshold, derivedVariableSets, allResponses, assignedResponseIds
+    });
   }
 
   async calculateDistributionVariableUsage(
@@ -1074,7 +407,7 @@ export class CodingJobDistributionService {
       [request]
     );
     return this.getTotalVariableUsageByVariable(
-      this.calculateDistributionVariableUsageByStatusFromContext(
+      calculateDistributionUsage(
         workspaceId,
         request,
         context
@@ -1100,7 +433,7 @@ export class CodingJobDistributionService {
       usageByRequestKey.set(
         request.key,
         this.getTotalVariableUsageByVariable(
-          this.calculateDistributionVariableUsageByStatusFromContext(
+          calculateDistributionUsage(
             workspaceId,
             request,
             context
@@ -1129,7 +462,7 @@ export class CodingJobDistributionService {
     requests.forEach(request => {
       usageByRequestKey.set(
         request.key,
-        this.calculateDistributionVariableUsageByStatusFromContext(
+        calculateDistributionUsage(
           workspaceId,
           request,
           context
@@ -1144,9 +477,8 @@ export class CodingJobDistributionService {
     workspaceId: number,
     requests: DistributionVariableUsageRequest[]
   ): Promise<DistributionVariableUsageContext> {
-    const allVariables = this.deduplicateVariableReferences(
-      requests.flatMap(request => this.getVariableUsageRequestVariables(request)
-      )
+    const allVariables = deduplicateVariableReferences(
+      requests.flatMap(distributionItems).flatMap(item => item.itemVariables)
     );
 
     if (allVariables.length === 0) {
@@ -1211,137 +543,13 @@ export class CodingJobDistributionService {
     return {
       matchingFlags,
       aggregationThreshold,
-      derivedVariableSets: this.buildDerivedVariableSets(derivedVariableMap),
+      derivedVariableSets: toUppercaseVariableSetMap(derivedVariableMap),
       allResponses,
       assignedResponseIds,
       assignedResponseIdsByExcludedJobDefinitionId: new Map(
         assignedResponseIdsByExcludedJobDefinitionIdEntries
       )
     };
-  }
-
-  private calculateDistributionVariableUsageByStatusFromContext(
-    workspaceId: number,
-    request: DistributionVariableUsageRequest,
-    context: DistributionVariableUsageContext
-  ): Map<string, DistributionVariableUsageByStatus> {
-    const caseOrderingMode = request.caseOrderingMode || 'continuous';
-    const distributionSeed = this.getDistributionSeed(workspaceId, request);
-    const items = this.buildDistributionItems(request);
-    const bundleNameCounts = this.getBundleNameCounts(items);
-    const normalizedExcludeJobDefinitionId = Number(request.excludeJobDefinitionId);
-    const assignedResponseIdsByExcludedJobDefinitionId =
-      context.assignedResponseIdsByExcludedJobDefinitionId ||
-      new Map<number, Set<number>>();
-    const assignedResponseIds =
-      Number.isInteger(normalizedExcludeJobDefinitionId) &&
-      normalizedExcludeJobDefinitionId > 0 ?
-        assignedResponseIdsByExcludedJobDefinitionId.get(normalizedExcludeJobDefinitionId) ||
-          context.assignedResponseIds :
-        context.assignedResponseIds;
-
-    if (items.length === 0) {
-      return new Map();
-    }
-
-    const isDerivedVariable = (unitName: string, variableId: string): boolean => this.isDerivedVariable(context.derivedVariableSets, unitName, variableId);
-    const planItems: DistributionPlanItem[] = [];
-
-    for (const itemObj of items) {
-      const {
-        itemVariables, itemKey, itemLabel, itemCaseOrderingMode
-      } =
-        this.getItemDetails(itemObj, caseOrderingMode, bundleNameCounts);
-
-      if (!isSafeKey(itemKey)) {
-        continue;
-      }
-
-      const allItemResponses = context.allResponses.filter(response => itemVariables.some(variable => this.responses.responseMatchesVariableReference(response, variable)
-      )
-      );
-      const {
-        filteredResponses,
-        totalResponses,
-        caseStatusesByResponseId
-      } = this.getDistributableResponses(
-        allItemResponses,
-        assignedResponseIds,
-        context.matchingFlags,
-        context.aggregationThreshold,
-        response => isDerivedVariable(response.unitName, response.variableid)
-      );
-      const availableCases = this.buildDistributionCaseGroups(
-        itemObj.type,
-        allItemResponses,
-        filteredResponses,
-        assignedResponseIds,
-        itemCaseOrderingMode,
-        distributionSeed,
-        itemKey
-      );
-
-      planItems.push({
-        type: itemObj.type,
-        item: itemObj.item,
-        itemKey,
-        itemLabel,
-        itemVariables,
-        itemCaseOrderingMode,
-        uniqueCases: availableCases.length,
-        totalResponses,
-        availableCases,
-        caseStatusesByResponseId,
-        selectedCases: []
-      });
-    }
-
-    const selectedCases = selectCasesWithGlobalCap(
-      planItems,
-      request.maxCodingCases ?? undefined
-    );
-    const usageByVariable = new Map<string, DistributionVariableUsageByStatus>();
-
-    selectedCases.forEach(({ item, caseGroup }) => {
-      caseGroup.responses.forEach(response => {
-        const selectedVariable = item.itemVariables.find(variable => (
-          this.responses.responseMatchesVariableReference(response, variable)
-        ));
-        this.addResponseToVariableUsageByStatus(
-          usageByVariable,
-          response,
-          item.caseStatusesByResponseId.get(response.id) ||
-            this.getResponseUsageStatus(response),
-          selectedVariable
-        );
-      });
-    });
-
-    return usageByVariable;
-  }
-
-  private addResponseToVariableUsageByStatus(
-    usageByVariable: Map<string, DistributionVariableUsageByStatus>,
-    response: SlimResponse,
-    caseStatus: DistributionVariableUsageCaseStatus,
-    selectedVariable?: VariableReference
-  ): void {
-    const variableKey = selectedVariable ?
-      `${selectedVariable.unitName}::${selectedVariable.variableId}` :
-      `${response.unitName}::${response.variableid}`;
-    const usage = usageByVariable.get(variableKey) || {
-      regular: 0,
-      deriveError: 0,
-      total: 0
-    };
-
-    if (caseStatus === 'deriveError') {
-      usage.deriveError += 1;
-    } else {
-      usage.regular += 1;
-    }
-    usage.total += 1;
-    usageByVariable.set(variableKey, usage);
   }
 
   private getTotalVariableUsageByVariable(
@@ -1357,43 +565,10 @@ export class CodingJobDistributionService {
 
   async calculateDistribution(
     workspaceId: number,
-    request: {
-      selectedVariables: VariableReference[];
-      selectedVariableBundles?: BundleItem[];
-      selectedCoders: DistributionCoderInput[];
-      doubleCodingAbsolute?: number;
-      doubleCodingPercentage?: number;
-      caseOrderingMode?: 'continuous' | 'alternating';
-      maxCodingCases?: number | null;
-      distributionSeed?: string | number;
-    }
-  ): Promise<{
-    distribution: Record<string, Record<string, number>>;
-    distributionByCoderId: Record<string, Record<string, number>>;
-    doubleCodingInfo: Record<string, DistributionDoubleCodingInfo>;
-    aggregationInfo: Record<
-      string,
-      { uniqueCases: number; totalResponses: number }
-    >;
-    matchingFlags: ResponseMatchingFlag[];
-    warnings: JobCreationWarning[];
-    pairDistribution: Record<string, number>;
-    tasksPerCoder: Record<string, number>;
-    coderWeights: Record<string, number>;
-  }> {
+    request: DistributionPreviewRequest
+  ): Promise<DistributionSummary> {
     await this.access.assertDeriveErrorManualCodingEnabled(workspaceId, request);
-    const plan = await this.buildDistributionPlan(workspaceId, request);
-    return {
-      distribution: plan.distribution,
-      distributionByCoderId: plan.distributionByCoderId,
-      doubleCodingInfo: plan.doubleCodingInfo,
-      aggregationInfo: plan.aggregationInfo,
-      matchingFlags: plan.matchingFlags,
-      warnings: plan.warnings,
-      pairDistribution: plan.pairDistribution,
-      tasksPerCoder: plan.tasksPerCoder,
-      coderWeights: plan.coderWeights
-    };
+    return summarizeDistribution(await this.buildDistributionPlan(workspaceId, request));
   }
 
   async refreshDistributedCodingJobs(
@@ -1407,11 +582,7 @@ export class CodingJobDistributionService {
       throw new BadRequestException('A valid job definition id is required.');
     }
 
-    let plan: DistributionPlan | null = null;
-    let preview: JobDefinitionRefreshPreviewDto | null = null;
-    const createdJobs: DistributionCreatedJob[] = [];
-
-    await withWorkspaceTestResultsMutationTransaction(this.connection, async manager => {
+    const result = await withWorkspaceTestResultsMutationTransaction(this.connection, async manager => {
       await lockWorkspaceTestResultsMutationInTransaction(manager, workspaceId);
       const definition = await assertCodingResourceMutation(manager, workspaceId, 'definition', jobDefinitionId, actorUserId);
       const ownedRequest = { ...request, creatorUserId: definition.creatorUserId };
@@ -1452,9 +623,7 @@ export class CodingJobDistributionService {
         request,
         manager
       );
-      plan = transactionPlan;
-
-      preview = buildJobDefinitionRefreshPreview(
+      const preview = buildJobDefinitionRefreshPreview(
         jobDefinitionId,
         transactionPlan.plannedCases,
         existingRows,
@@ -1479,38 +648,19 @@ export class CodingJobDistributionService {
         }
       }
 
-      createdJobs.push(
-        ...(await this.createDistributedCodingJobsFromPlanInManager(
-          workspaceId,
-          ownedRequest,
-          transactionPlan,
-          manager,
-          actorUserId
-        ))
+      const createdJobs = await this.createDistributedCodingJobsFromPlanInManager(
+        workspaceId, ownedRequest, transactionPlan, manager, actorUserId
       );
-
-      if (afterRefreshInTransaction) {
-        await afterRefreshInTransaction(manager, {
-          ...this.buildDistributedCodingJobsResult(
-            transactionPlan,
-            createdJobs
-          ),
-          preview
-        });
-      }
+      const refreshed = {
+        ...this.buildDistributedCodingJobsResult(transactionPlan, createdJobs),
+        preview
+      };
+      await afterRefreshInTransaction?.(manager, refreshed);
+      return refreshed;
     });
 
     await this.mutation.invalidateIncompleteVariablesCache(workspaceId);
-    if (!plan || !preview) {
-      throw new BadRequestException(
-        'Job definition refresh could not be planned.'
-      );
-    }
-
-    return {
-      ...this.buildDistributedCodingJobsResult(plan, createdJobs),
-      preview
-    };
+    return result;
   }
 
   private async createDistributedCodingJobsFromPlanInManager(
@@ -1522,49 +672,49 @@ export class CodingJobDistributionService {
   ): Promise<DistributionCreatedJob[]> {
     const createdJobs: DistributionCreatedJob[] = [];
 
-    for (const job of plan.jobsToCreate) {
+    for (const { item, coder, unitSubset } of plan.jobsToCreate) {
       const jobName =
-        job.item.type === 'bundle' ?
-          `Job ${job.item.itemLabel} (${job.coder.name})` :
-          `Job ${(job.item.item as VariableReference).unitName} - ${(job.item.item as VariableReference).variableId} (${job.coder.name})`;
+        item.type === 'bundle' ?
+          `Job ${item.itemLabel} (${coder.name})` :
+          `Job ${item.item.unitName} - ${item.item.variableId} (${coder.name})`;
       const createCodingJobDto: InternalCreateCodingJobDto = {
         creatorUserId: request.creatorUserId ?? null,
         name: jobName,
-        assignedCoders: [job.coder.id],
-        caseOrderingMode: job.item.itemCaseOrderingMode,
+        assignedCoders: [coder.id],
+        caseOrderingMode: item.itemCaseOrderingMode,
         jobDefinitionId: request.jobDefinitionId,
         showScore: request.showScore,
         allowComments: request.allowComments,
         suppressGeneralInstructions: request.suppressGeneralInstructions,
         missings_profile_id: request.missingsProfileId,
-        ...(job.item.type === 'bundle' ?
-          { variableBundleIds: [(job.item.item as BundleItem).id] } :
-          { variables: job.item.itemVariables })
+        ...(item.type === 'bundle' ?
+          { variableBundleIds: [item.item.id] } :
+          { variables: item.itemVariables })
       };
       const codingJob = await this.mutation.createCodingJobWithUnitSubsetInManager(
         workspaceId,
         createCodingJobDto,
-        job.unitSubset,
+        unitSubset,
         manager,
         actorUserId
       );
 
       createdJobs.push({
-        itemKey: job.item.itemKey,
-        coderId: job.coder.id,
-        coderName: job.coder.name,
+        itemKey: item.itemKey,
+        coderId: coder.id,
+        coderName: coder.name,
         variable:
-          job.item.type === 'bundle' ?
-            { unitName: job.item.itemLabel, variableId: '' } :
+          item.type === 'bundle' ?
+            { unitName: item.itemLabel, variableId: '' } :
             {
-              unitName: (job.item.item as VariableReference).unitName,
-              variableId: (job.item.item as VariableReference).variableId
+              unitName: item.item.unitName,
+              variableId: item.item.variableId
             },
         jobId: codingJob.id,
         jobName,
-        caseCount: this.countDistributionCasesInResponses(
-          job.item,
-          job.unitSubset
+        caseCount: countDistributionCasesInResponses(
+          item,
+          unitSubset
         )
       });
     }
@@ -1580,15 +730,7 @@ export class CodingJobDistributionService {
       success: true,
       jobsCreated: createdJobs.length,
       message: `Created ${createdJobs.length} distributed coding jobs`,
-      distribution: plan.distribution,
-      distributionByCoderId: plan.distributionByCoderId,
-      doubleCodingInfo: plan.doubleCodingInfo,
-      aggregationInfo: plan.aggregationInfo,
-      matchingFlags: plan.matchingFlags,
-      warnings: plan.warnings,
-      pairDistribution: plan.pairDistribution,
-      tasksPerCoder: plan.tasksPerCoder,
-      coderWeights: plan.coderWeights,
+      ...summarizeDistribution(plan),
       jobs: createdJobs
     };
   }

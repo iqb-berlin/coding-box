@@ -365,6 +365,39 @@ describe('Zoneless asynchronous coding dialogs', () => {
     cy.get('@dialog').find('.pagination-controls').first().contains('button', 'Nächste').should('be.disabled');
   });
 
+  it('keeps the original GeoGebra review order across requests while the table is resorted', () => {
+    const firstBatch = createResponseGate();
+    const rows = Array.from({ length: 501 }, (_, i) => ({
+      responseId: i + 1, variableId: 'VAR', value: 'Synthetic response', status: 'VALUE_CHANGED',
+      code: i + 1, score: i + 1, unitId: 1, unitName: 'UNIT', bookletId: 1, bookletName: 'BOOKLET',
+      personId: i + 1, personLogin: `login-${i + 1}`
+    }));
+    cy.intercept('GET', '**/responses/geogebra-existence', { body: true });
+    cy.intercept('GET', '**/responses/search?*', async request => {
+      const { limit, page, sortDirection } = request.query;
+      const start = (Number(page) - 1) * Number(limit);
+      const ordered = sortDirection === 'desc' ? [...rows].reverse() : rows;
+      request.alias = Number(limit) === 500 ? `batch${page}` : 'table';
+      if (request.alias === 'batch1') await firstBatch.wait;
+      request.reply({ body: { data: ordered.slice(start, start + Number(limit)), total: rows.length } });
+    });
+    cy.intercept('GET', '**/coding/responses/*/replay-url', { body: { replayUrl: '/review-test.html' } });
+    cy.intercept('GET', '/review-test.html', { body: '<!doctype html><title>Review</title>' });
+
+    openManagement();
+    cy.get('coding-box-response-filters .filter-checkbox input').check();
+    cy.wait('@table');
+    cy.get('coding-box-response-table th.mat-column-score').click();
+    cy.wait('@table').its('request.query.sortDirection').should('equal', 'asc');
+    cy.contains('coding-box-response-table button', 'Review').click().should('be.disabled');
+    cy.get('coding-box-response-table th.mat-column-score').click();
+    cy.wait('@table').its('request.query.sortDirection').should('equal', 'desc');
+    cy.then(() => { firstBatch.release(); });
+    cy.wait('@batch2').its('request.query').should('include', { sortBy: 'score', sortDirection: 'asc' });
+    cy.get('coding-box-review-list-dialog .review-item', { timeout: 10000 }).should('have.length', 501)
+      .last().find('.login').should('contain.text', 'login-501');
+  });
+
   it('loads lazy review iframes after delayed URLs, including an item scrolled into view', { defaultCommandTimeout: 10000 }, () => {
     const firstReplayGate = createResponseGate();
     const secondReplayGate = createResponseGate();
