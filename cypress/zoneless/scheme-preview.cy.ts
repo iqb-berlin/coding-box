@@ -113,7 +113,7 @@ describe('VOCS preview without Zone.js', () => {
   });
 
   function openPreview(): void {
-    cy.contains('mat-row', 'DLB004.vocs').find('button').click();
+    cy.contains('mat-row', 'DLB004.vocs').find('button[aria-label="Dateiinhalt anzeigen"]').click();
     cy.get('coding-box-scheme-editor-dialog mat-spinner').should('be.visible');
     cy.then(() => { releaseSchemerList(); });
   }

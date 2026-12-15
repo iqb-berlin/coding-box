@@ -92,15 +92,16 @@ describe('test-result group deletion over multiple pages', () => {
     cy.wait('@preview').its('request.body').should('deep.equal', { scope: 'groups', groups: ['G1'] });
     cy.get('coding-box-test-results-delete-preview-dialog').contains('.metric', 'Testpersonen').should('contain.text', '65');
     cy.contains('coding-box-test-results-delete-preview-dialog button', 'Abbrechen').click();
+    cy.get('coding-box-test-results-delete-preview-dialog').should('not.exist');
 
-    cy.get('.mat-mdc-paginator-navigation-next').click();
+    cy.get('.mat-mdc-paginator-navigation-next').click({ scrollBehavior: 'center' });
     cy.wait('@persons').its('request.query.page').should('equal', '2');
     cy.get('.persons-table mat-row').first().should('contain.text', 'P51');
     cy.get('.persons-table mat-header-cell input[type=checkbox]').should('not.be.checked');
     cy.get('.persons-table mat-cell input[type=checkbox]:checked').should('have.length', 0);
     cy.get('.search-input').type('G1');
     cy.wait('@persons').its('request.query').should('include', { page: '1', searchText: 'G1' });
-    cy.get('.mat-mdc-paginator-navigation-next').click();
+    cy.get('.mat-mdc-paginator-navigation-next').click({ scrollBehavior: 'center' });
     cy.wait('@persons').its('request.query').should('include', { page: '2', searchText: 'G1' });
     cy.get('.persons-table mat-row').should('have.length', 15);
     cy.get('.search-input').should('have.value', 'G1');
