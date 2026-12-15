@@ -630,6 +630,21 @@ export class CodingJobReplayService {
     return { ...unassigned, status: displayed && !isAggregatableValue(response.value) ? 'empty' : 'not-coded' };
   }
 
+  private selectBundleResponse(
+    candidates: ResponseEntity[] | undefined,
+    unit: CodingJobUnit,
+    manualUnits: Map<number, CodingJobUnit>
+  ): ResponseEntity | undefined {
+    if (!candidates || candidates.length === 1) return candidates?.[0];
+
+    // Subforms can share a variable. Resolve the job's assignment before
+    // falling back to the lowest response ID for otherwise equivalent rows.
+    return candidates.find(row => row.id === unit.response_id) ??
+      candidates.find(row => manualUnits.get(row.id)?.variable_bundle_id === unit.variable_bundle_id) ??
+      candidates.find(row => unit.aggregated_bundle_response_ids?.includes(row.id)) ??
+      candidates[0];
+  }
+
   private async getCodingJobBundleContextsForUnits(
     units: CodingJobUnit[],
     codingJobBundles: CodingJobVariableBundle[],
@@ -717,7 +732,7 @@ export class CodingJobReplayService {
       })
       .getMany();
 
-    const responseByCaseAndVariable = new Map<string, ResponseEntity>();
+    const responsesByCaseAndVariable = new Map<string, ResponseEntity[]>();
     responses.forEach(response => {
       const caseKey = this.getCodingJobBundleResponseCaseKey(response);
       if (!caseKeys.has(caseKey)) {
@@ -728,18 +743,12 @@ export class CodingJobReplayService {
         response.unit?.name || '',
         response.variableid
       )}`;
-      const existing = responseByCaseAndVariable.get(responseKey);
-      const responseIsManual = manualUnitByResponseId.has(response.id);
-      const existingIsManual = existing ?
-        manualUnitByResponseId.has(existing.id) :
-        false;
-      if (
-        !existing ||
-        (responseIsManual && !existingIsManual) ||
-        (responseIsManual === existingIsManual && response.id < existing.id)
-      ) {
-        responseByCaseAndVariable.set(responseKey, response);
-      }
+      const candidates = responsesByCaseAndVariable.get(responseKey);
+      if (candidates) candidates.push(response);
+      else responsesByCaseAndVariable.set(responseKey, [response]);
+    });
+    responsesByCaseAndVariable.forEach(candidates => {
+      if (candidates.length > 1) candidates.sort((a, b) => a.id - b.id);
     });
 
     const bundleContextByResponseId = new Map<number, CodingJobBundleContext>();
@@ -761,15 +770,15 @@ export class CodingJobReplayService {
       const caseKey = this.getCodingJobBundleUnitCaseKey(unit);
       const contextVariables = (variableBundle.variables || [])
         .map(variable => {
-          const response = responseByCaseAndVariable.get(
+          const candidates = responsesByCaseAndVariable.get(
             `${caseKey}\u0000${getAggregationVariableKey(
               variable.unitName,
               variable.variableId
             )}`
           );
-          const manualUnit = response ?
-            manualUnitByResponseId.get(response.id) :
-            undefined;
+          const response = this.selectBundleResponse(candidates, unit, manualUnitByResponseId);
+          const assigned = response && manualUnitByResponseId.get(response.id);
+          const manualUnit = assigned?.variable_bundle_id === bundleId ? assigned : undefined;
           const resolvedUnitName = response?.unit?.name || variable.unitName;
           const status = this.getCodingJobBundleVariableStatus(response, manualUnit, unit.aggregated_bundle_response_ids);
 

@@ -14,7 +14,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { bundleVariableNotice } from '../../../replay/utils/bundle-variable-notice';
+import { bundleVariableNavigationState } from '../../../replay/utils/bundle-variable-notice';
 import { IndexedReplayUnit, ReplayUnitIndex, sameBundleCase } from './replay-unit-index';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
@@ -862,9 +862,7 @@ export class CodeSelectorComponent implements OnChanges {
       const targetUnit = this.getCurrentBundleVariableUnit(context, variable);
       const unitName = targetUnit?.alias || targetUnit?.name || variable.unitName;
       const key = `${unitName}::${variable.variableId}`;
-      const progress = this.getProgressForKey(key);
-      const notice = bundleVariableNotice(variable.status, this.translateService);
-      const disabled = this.isNavigationDisabled() || !targetUnit || !!notice;
+      const state = bundleVariableNavigationState(variable.status, targetUnit, this.codingService(), this.translateService);
 
       return {
         key,
@@ -872,14 +870,10 @@ export class CodeSelectorComponent implements OnChanges {
         variableId: variable.variableId,
         unitName,
         targetUnit,
-        status: variable.status,
+        ...state,
         active: key === this.activeVariableKey,
-        disabled,
-        statusLabel: notice?.label,
-        tooltip: notice?.tooltip ?? (variable.status === 'manual-coded' ?
-          this.translateService.instant('code-selector.bundle-manual-coded-tooltip') :
-          this.translateService.instant('code-selector.bundle-open-tooltip')),
-        progress
+        disabled: this.isNavigationDisabled() || !targetUnit || state.statusLabel !== undefined,
+        progress: this.getProgressForKey(key)
       };
     });
   });

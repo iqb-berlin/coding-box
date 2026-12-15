@@ -1164,7 +1164,7 @@ describe('CodeSelectorComponent', () => {
     expect(fixture.nativeElement.querySelector('.variable-trigger-btn')).toBeNull();
   });
 
-  it.each([4, 9])('explains skipped variables without a progress counter in bundles of size %i', count => {
+  it.each([6, 9])('explains skipped variables without a progress counter in bundles of size %i', count => {
     fixture.componentRef.setInput('showProgress', true);
     fixture.componentRef.setInput('codingService', { isUnitCoded: jest.fn().mockReturnValue(false) } as never);
     const variables = Array.from({ length: count }, (_, i) => ({
@@ -1173,9 +1173,9 @@ describe('CodeSelectorComponent', () => {
       variableId: `V${i + 1}`,
       variableAnchor: `V${i + 1}`,
       variablePage: '0',
-      status: ['manual-open', 'aggregated', 'empty', 'not-coded'][i] ?? 'not-available',
-      source: i === 0 ? 'manual' : 'none',
-      code: null,
+      status: ['manual-open', 'aggregated', 'empty', 'not-coded', 'manual-open', 'manual-coded'][i] ?? 'not-available',
+      source: [0, 4, 5].includes(i) ? 'manual' : 'none',
+      code: i === 5 ? 0 : null,
       score: null
     }));
     fixture.componentRef.setInput('unitsData', {
@@ -1200,16 +1200,20 @@ describe('CodeSelectorComponent', () => {
     expect(items[1].tooltip).toContain('zusammengefasst');
     expect(items[2].tooltip).toContain('Antwort ist leer');
     expect(items[3].tooltip).toContain('nicht Teil des Kodierjobs');
+    expect(items[4].tooltip).toContain('in dieser Ansicht nicht auswählbar');
+    expect(items[5].tooltip).toContain('manuell kodiert');
+    expect(items[5].tooltip).toContain('in dieser Ansicht nicht auswählbar');
     const emit = jest.spyOn(component.unitChanged, 'emit');
     const view = fixture.nativeElement as HTMLElement;
     view.querySelector<HTMLButtonElement>('.bundle-variable-dropdown-wrapper .variable-trigger-btn')?.click();
     fixture.detectChanges();
     const entries = view.querySelectorAll<HTMLElement>('.bundle-variable-chip, .bundle-variable-dropdown-wrapper .variable-panel-item');
     expect(entries).toHaveLength(count);
-    ['aggregiert', 'leer', 'nicht im Job'].forEach((label, index) => {
+    ['aggregiert', 'leer', 'nicht im Job', 'gefiltert', 'gefiltert'].forEach((label, index) => {
       const entry = entries[index + 1];
       expect(entry.textContent).toContain(label);
       expect(entry.matches(':disabled, [aria-disabled="true"]')).toBe(true);
+      expect((entry.closest<HTMLElement>('.bundle-chip-wrapper') ?? entry).tabIndex).toBe(0);
       expect(entry.querySelector('.bundle-variable-count, .variable-panel-bar-track, .variable-panel-count')).toBeNull();
       entry.click();
     });
@@ -1616,6 +1620,48 @@ describe('CodeSelectorComponent', () => {
     expect(component.availableVariables[0].variableId).toBe('V2');
   });
 
+  it('tracks a cleared code for the current person even when another person has a code', () => {
+    const units = [1, 2].map(id => ({
+      id,
+      name: 'UNIT',
+      alias: null,
+      bookletId: 0,
+      variableId: 'V1',
+      variableBundleId: 9,
+      testPerson: `person${id}`,
+      bundleContext: {
+        bundleId: 9,
+        bundleName: 'Bundle',
+        caseKey: `case${id}`,
+        caseOrderingMode: 'continuous',
+        variables: [{
+          responseId: id,
+          unitName: 'UNIT',
+          variableId: 'V1',
+          variableAnchor: 'V1',
+          variablePage: '0',
+          status: 'manual-coded',
+          code: 0,
+          score: 0,
+          source: 'manual'
+        }]
+      }
+    }));
+    const data = {
+      id: 1, name: 'Job', currentUnitIndex: 0, units
+    };
+    fixture.componentRef.setInput('unitsData', data);
+    expect(component.bundleVariableNavigationItems[0].status).toBe('manual-coded');
+    fixture.componentRef.setInput('codingService', { isUnitCoded: (unit: { id: number }) => unit.id === 2 });
+    expect(component.bundleVariableNavigationItems[0]).toMatchObject({
+      status: 'manual-open', progress: { coded: 1, total: 2 }
+    });
+    fixture.componentRef.setInput('unitsData', { ...data, currentUnitIndex: 1 });
+    expect(component.bundleVariableNavigationItems[0]).toMatchObject({
+      status: 'manual-coded', progress: { coded: 1, total: 2 }
+    });
+  });
+
   it('keeps cached bundle navigation current after progress and disabled-state changes', () => {
     const coded = signal(false);
     fixture.componentRef.setInput('codingService', { isUnitCoded: () => coded() });
@@ -1657,7 +1703,15 @@ describe('CodeSelectorComponent', () => {
     translate.use('de');
     expect(component.bundleVariableNavigationItems[0].tooltip).toBe('Offene Variable');
     coded.set(true);
-    expect(component.bundleVariableNavigationItems[0].progress).toEqual({ coded: 1, total: 1, percentage: 100 });
+    expect(component.bundleVariableNavigationItems[0]).toMatchObject({
+      status: 'manual-coded',
+      tooltip: 'Diese Bündelvariable ist manuell kodiert.',
+      progress: { coded: 1, total: 1, percentage: 100 }
+    });
+    coded.set(false);
+    expect(component.bundleVariableNavigationItems[0]).toMatchObject({
+      status: 'manual-open', tooltip: 'Offene Variable', disabled: false
+    });
     fixture.componentRef.setInput('isNavigationDisabled', true);
     expect(component.bundleVariableNavigationItems[0].disabled).toBe(true);
   });

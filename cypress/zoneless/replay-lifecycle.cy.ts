@@ -180,9 +180,17 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.get('.mat-mdc-tooltip').should('contain.text', 'Antwort ist leer');
     cy.contains('.bundle-variable-chip', 'nicht im Job').should('be.disabled');
     cy.get('.bundle-variable-chip.active').should('contain.text', 'VAR1');
+    cy.intercept('POST', '**/coding-job/77/progress', { body: { id: 77, name: 'Bundle', status: 'active' } }).as('saveCode');
+    cy.get('coding-box-code-selector [data-code-id="1"]').click();
+    cy.wait('@saveCode').its('request.body.selectedCode.id').should('equal', 1);
+    cy.contains('.bundle-variable-chip', 'VAR1').should('contain.text', '1/1');
     cy.contains('.bundle-variable-chip', 'VAR2').should('be.enabled').click();
     cy.get('.bundle-variable-chip.active').should('contain.text', 'VAR2');
     frame().should('have.attr', 'data-page', '1');
+    cy.contains('.bundle-variable-chip', 'VAR2').trigger('mouseleave').blur();
+    cy.get('.mat-mdc-tooltip').should('not.exist');
+    cy.contains('.bundle-variable-chip', 'VAR1').trigger('mouseenter');
+    cy.get('.mat-mdc-tooltip').should('be.visible').and('contain.text', 'Diese Bündelvariable ist manuell kodiert.');
   });
 
   it('restores unsaved coding notes and the selected case before loading the player', () => {

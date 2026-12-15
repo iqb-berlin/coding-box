@@ -411,7 +411,7 @@ describe('CodingJobService replay and bundle targets', () => {
     } = createJobFixture();
     const openUnit = {
       response_id: 99,
-      aggregated_bundle_response_ids: [103],
+      aggregated_bundle_response_ids: [98, 103],
       unit_name: 'UNIT_A',
       unit_alias: 'Unit A',
       variable_id: 'VAR_A',
@@ -467,11 +467,15 @@ describe('CodingJobService replay and bundle targets', () => {
       responseQueryBuilder[method] = jest.fn().mockReturnValue(responseQueryBuilder);
     });
     responseQueryBuilder.getMany = jest.fn().mockResolvedValue([
-      ...['AGG', 'EMPTY', 'OTHER'].map((variableid, index) => ({
-        id: 103 + index,
-        variableid,
-        value: index === 1 ? '' : 'identical',
-        status_v1: index === 1 ? 2 : 8,
+      ...[
+        { id: 103, variableid: 'AGG', value: 'identical' },
+        { id: 104, variableid: 'EMPTY', value: '' },
+        { id: 105, variableid: 'OTHER', value: 'identical' },
+        { id: 98, variableid: 'VAR_A', value: 'identical' },
+        { id: 97, variableid: 'AGG', value: '' }
+      ].map(response => ({
+        ...response,
+        status_v1: response.value ? 8 : 2,
         unit: {
           name: 'UNIT_A',
           booklet: {

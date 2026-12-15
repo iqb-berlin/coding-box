@@ -47,8 +47,12 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
       status: 3, status_v1: 8, is_autocoder_generated: generated, code_v1: null, score_v1: null
     });
     const { unitid } = await db.getRepository(ResponseEntity).findOneByOrFail({ id: responseId });
+    // The earlier subform has no answer. Only the second response was aggregated.
+    await fixture.insert('response', {
+      unitid, variableid: 'B', subform: 'form1', status: 2, value: ''
+    });
     const aggregated = await fixture.insert('response', {
-      unitid, variableid: 'B', status: 3, status_v1: 8, value: 'same'
+      unitid, variableid: 'B', subform: 'form2', status: 3, status_v1: 8, value: 'same'
     });
     await fixture.insert('response', {
       unitid, variableid: 'C', status: 2, value: ''
@@ -97,6 +101,9 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
       expect(units).toHaveLength(1);
       expect(units[0].bundleContext?.variables[0]).toMatchObject({
         status: 'manual-open', code: null, source: 'manual'
+      });
+      expect(units[0].bundleContext?.variables[1]).toMatchObject({
+        responseId: aggregated, status: 'aggregated', source: 'none'
       });
       expect(units[0].bundleContext?.variables.map(v => v.status))
         .toEqual(['manual-open', 'aggregated', 'empty', 'not-coded']);

@@ -374,7 +374,7 @@
       "file": {},
       "functions": {
         "class CodingJobReplayService#1/method getCodingJobBundleContextsForUnits#1": {
-          "max-lines-per-function": 161
+          "max-lines-per-function": 155
         }
       }
     },
@@ -790,7 +790,7 @@
     },
     "apps/frontend/src/app/coding/components/code-selector/code-selector.component.ts": {
       "file": {
-        "max-lines": 889
+        "max-lines": 883
       },
       "functions": {}
     },
