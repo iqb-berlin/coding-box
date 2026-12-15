@@ -35,17 +35,17 @@ function addCoderLoad(loads: Map<number, DistributionCoderLoad>, coderId: number
   loads.set(coderId, load);
 }
 
-export class CodingJobDistributionPlanner {
-  stableHash(value: string): number {
-    let hash = 0;
+export function distributionHash(value: string): number {
+  let hash = 0;
 
-    for (let i = 0; i < value.length; i += 1) {
-      hash = (hash * 31 + value.charCodeAt(i)) % 4294967291;
-    }
-
-    return hash;
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 31 + value.charCodeAt(i)) % 4294967291;
   }
 
+  return hash;
+}
+
+export class CodingJobDistributionPlanner {
   assignCoders(
     coders: NormalizedDistributionCoder[],
     markedCases: MarkedDistributionCase[],
@@ -136,7 +136,7 @@ export class CodingJobDistributionPlanner {
           itemTasks: itemLoad.tasks,
           globalRatio: (load.tasks + taskCount) / coder.weight,
           globalTasks: load.tasks,
-          tie: this.stableHash(`${seed}:single:${responseId}:${coder.id}`)
+          tie: distributionHash(`${seed}:single:${responseId}:${coder.id}`)
         };
       })
       .reduce((best, candidate) => {
@@ -228,8 +228,8 @@ export class CodingJobDistributionPlanner {
     const plannedLoadRatio = (coder: T): number => (plannedCoderAssignments.get(coder.id) || 0) / coder.weight;
     const degreeOrder = [...coders].sort(
       (a, b) => plannedLoadRatio(a) - plannedLoadRatio(b) ||
-        this.stableHash(`${seed}:${itemKey}:pair-plan:coder:${a.id}`) -
-          this.stableHash(`${seed}:${itemKey}:pair-plan:coder:${b.id}`) ||
+        distributionHash(`${seed}:${itemKey}:pair-plan:coder:${a.id}`) -
+          distributionHash(`${seed}:${itemKey}:pair-plan:coder:${b.id}`) ||
         a.id - b.id
     );
     const higherDegreeCoderIds = new Set(
@@ -239,7 +239,7 @@ export class CodingJobDistributionPlanner {
       coder,
       degree:
         baseRemainingCoderDegree + (higherDegreeCoderIds.has(coder.id) ? 1 : 0),
-      tieBreaker: this.stableHash(
+      tieBreaker: distributionHash(
         `${seed}:${itemKey}:pair-plan:node:${coder.id}`
       )
     }));
@@ -271,8 +271,8 @@ export class CodingJobDistributionPlanner {
             b.degree - a.degree ||
             (plannedPairCounts.get(pairKeyA) || 0) -
               (plannedPairCounts.get(pairKeyB) || 0) ||
-            this.stableHash(`${seed}:${itemKey}:pair-plan:edge:${pairKeyA}`) -
-              this.stableHash(
+            distributionHash(`${seed}:${itemKey}:pair-plan:edge:${pairKeyA}`) -
+              distributionHash(
                 `${seed}:${itemKey}:pair-plan:edge:${pairKeyB}`
               ) ||
             a.coder.id - b.coder.id
@@ -359,7 +359,7 @@ export class CodingJobDistributionPlanner {
               (sum, value) => sum + value,
               0
             ),
-            tie: this.stableHash(`${seed}:double:${responseId}:${pairKey}`)
+            tie: distributionHash(`${seed}:double:${responseId}:${pairKey}`)
           }
         };
       })

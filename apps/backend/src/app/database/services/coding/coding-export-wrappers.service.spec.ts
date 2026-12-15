@@ -266,10 +266,11 @@ describe('CodingExportService wrappers and replay links', () => {
   });
 
   it.each<[string, (service: CodingExportService, cancel: () => Promise<void>) => Promise<Buffer>]>([
-    ['by coder', (service, cancel) => service.exportCodingResultsByCoder(7, false, false, false, false, '', undefined, false, cancel)],
-    ['by variable', (service, cancel) => service.exportCodingResultsByVariable(7, false, false, false, false, false, false, false, '', undefined, false, cancel)],
+    ['by coder', (service, cancel) => service.exportCodingResultsByCoder({ workspaceId: 7, checkCancellation: cancel })],
+    ['by variable', (service, cancel) => service.exportCodingResultsByVariable({ workspaceId: 7, checkCancellation: cancel })],
+    ['compact by variable', (service, cancel) => service.exportCodingResultsByVariableCompact({ workspaceId: 7, checkCancellation: cancel })],
     ['detailed', (service, cancel) => service.exportCodingResultsDetailed({ workspaceId: 7, checkCancellation: cancel })],
-    ['coding times', (service, cancel) => service.exportCodingTimesReport(7, false, false, false, cancel)]
+    ['coding times', (service, cancel) => service.exportCodingTimesReport({ workspaceId: 7, checkCancellation: cancel })]
   ])('rejects a cancelled %s export before querying its repositories', async (_variant, exportResult) => {
     const { service, repositories, workspaceExclusionService } = createService();
     const error = new Error('Export job job-7 was cancelled');

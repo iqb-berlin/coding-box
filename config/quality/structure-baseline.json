@@ -67,7 +67,7 @@
     },
     "apps/backend/src/app/admin/workspace/workspace-coding-export.controller.ts": {
       "file": {
-        "max-lines": 1751
+        "max-lines": 1733
       },
       "functions": {
         "class WorkspaceCodingExportController#1/method cancelExportJob#1": {
@@ -77,7 +77,7 @@
           "max-lines-per-function": 116
         },
         "class WorkspaceCodingExportController#1/method exportCodingResultsByVariable#1": {
-          "max-lines-per-function": 125
+          "max-lines-per-function": 116
         },
         "class WorkspaceCodingExportController#1/method getCodingResultsByVersion#1": {
           "max-lines-per-function": 110
@@ -332,19 +332,6 @@
       "functions": {
         "class CodingJobDistributionPlanner#1/method planBalancedDoubleCodingPairQuotas#1": {
           "max-lines-per-function": 107
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/coding-job-distribution.service.ts": {
-      "file": {
-        "max-lines": 1529
-      },
-      "functions": {
-        "class CodingJobDistributionService#1/method buildDistributionPlan#1": {
-          "max-lines-per-function": 158
-        },
-        "class CodingJobDistributionService#1/method refreshDistributedCodingJobs#1": {
-          "max-lines-per-function": 105
         }
       }
     },
@@ -768,12 +755,6 @@
       },
       "functions": {}
     },
-    "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
-      "file": {
-        "max-lines": 870
-      },
-      "functions": {}
-    },
     "apps/backend/src/app/database/services/validation/export-validation-results.service.ts": {
       "file": {},
       "functions": {
@@ -962,7 +943,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1240
+        "max-lines": 1238
       },
       "functions": {}
     },

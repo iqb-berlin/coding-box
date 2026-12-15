@@ -11,7 +11,7 @@ import { CodingJobOperationsService } from '../coding/coding-job-operations.serv
 import { CodebookGenerationService } from '../coding/codebook-generation.service';
 import { CodingResponseQueryService } from '../coding/coding-response-query.service';
 import { CodingStatisticsService } from '../coding/coding-statistics.service';
-import type { AggregatedExportOptions } from '../coding/coding-export.types';
+import type { AggregatedExportOptions, VariableExportOptions } from '../coding/coding-export.types';
 import { CodingExportService } from '../coding/coding-export.service';
 import { VariableAnalysisReplayService } from '../test-results/variable-analysis-replay.service';
 import { WorkspaceTestResultsService } from '../test-results/workspace-test-results.service';
@@ -487,20 +487,10 @@ export class WorkspaceCodingService {
     return this.codingExportService.exportCodingResultsAggregated(options);
   }
 
-  async exportCodingResultsByVariable(
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false
-  ): Promise<Buffer> {
-    return this.codingExportService.exportCodingResultsByVariable(
-      workspaceId,
-      includeModalValue,
-      includeDoubleCoded,
-      includeComments,
-      outputCommentsInsteadOfCodes
-    );
+  exportCodingResultsByVariable(options: Pick<VariableExportOptions,
+    'workspaceId' | 'includeModalValue' | 'includeDoubleCoded' | 'includeComments' | 'outputCommentsInsteadOfCodes'
+  >): Promise<Buffer> {
+    return this.codingExportService.exportCodingResultsByVariable(options);
   }
 
   async bulkApplyCodingResults(workspaceId: number): Promise<{

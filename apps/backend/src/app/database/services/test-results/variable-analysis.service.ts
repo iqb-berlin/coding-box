@@ -11,9 +11,10 @@ import { isVariableAnalysisResult, VariableAnalysisResultStore } from '../../../
 import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import type { VariableFrequencyDto } from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
 import {
-  matchesVariableCombo, variableAnalysisRows, variableComboKey, variableCombosForRows
+  matchesVariableCombo, variableAnalysisRows, variableComboKey
 } from '../../../../../../../api-dto/coding/variable-analysis-rows';
-import { compareVariableAnalysisRows, normalizeVariableAnalysisSort, VariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
+import { VariableAnalysisPage } from './variable-analysis-page';
+import { normalizeVariableAnalysisSort, VariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 import { requireJobId, numericJobProgress } from '../../../job-queue/job-queue.util';
 import {
   VariableAnalysisResultDto,
@@ -552,171 +553,23 @@ export class VariableAnalysisService {
     manifest: VariableAnalysisResultCacheManifest,
     paging: NormalizedVariableAnalysisPaging
   ): Promise<VariableAnalysisResultPageDto | null> {
-    const matchingComboByKey = await this.readMatchingCombos(cacheKey, manifest, paging);
-    if (!matchingComboByKey) return null;
-    const maxPage = this.getMaxSortedPage(paging.pageSize);
-    const pageableRowLimit = maxPage * paging.pageSize;
-    const requestedPage = Math.min(paging.page, maxPage);
+    const matches = await this.readMatchingCombos(cacheKey, manifest, paging);
+    if (!matches) return null;
 
-    if (matchingComboByKey.size === 0) {
-      return {
-        variableCombos: [],
-        frequencies: {},
-        total: 0,
-        unfilteredTotal: manifest.total,
-        rows: [],
-        rowTotal: 0,
-        pageableRowTotal: 0,
-        maxPage,
-        page: this.DEFAULT_PAGE,
-        pageSize: paging.pageSize,
-        totalPages: 0
-      };
-    }
-
-    const candidateEndIndex = requestedPage * paging.pageSize;
-    const pageCandidates: VariableAnalysisTableRowDto[] = [];
-    let rowTotal = 0;
-
+    const page = new VariableAnalysisPage(paging, this.MAX_SORTED_PAGE_WINDOW_ROWS);
     const complete = await this.readVisibleFrequencies(
-      cacheKey, manifest, matchingComboByKey, paging.includeSchemaCodes, (combo, visibleRows) => {
-        const tableRows = this.createTableRowsForCombo(combo, visibleRows);
-        rowTotal += tableRows.length;
-        tableRows.forEach(row => this.addPageCandidate(pageCandidates, row, candidateEndIndex, paging));
-      }
+      cacheKey, manifest, matches, paging.includeSchemaCodes, (combo, visible) => page.add(this.createTableRowsForCombo(combo, visible))
     );
-    if (!complete) return null;
-
-    const pageableRowTotal = Math.min(rowTotal, pageableRowLimit);
-    const totalPages = Math.ceil(pageableRowTotal / paging.pageSize);
-    const page = totalPages === 0 ?
-      this.DEFAULT_PAGE :
-      Math.min(requestedPage, totalPages);
-    const startIndex = (page - 1) * paging.pageSize;
-    const pageEndIndex = page * paging.pageSize;
-    const pageRows = pageCandidates
-      .sort((a, b) => compareVariableAnalysisRows(a, b, paging))
-      .slice(startIndex, pageEndIndex);
-    const matchingCombos = Array.from(matchingComboByKey.values());
-
-    return {
-      variableCombos: variableCombosForRows(matchingCombos, pageRows),
-      frequencies: this.getFrequenciesForRows(pageRows),
-      total: matchingComboByKey.size,
-      unfilteredTotal: manifest.total,
-      rows: pageRows,
-      rowTotal,
-      pageableRowTotal,
-      maxPage,
-      page,
-      pageSize: paging.pageSize,
-      totalPages
-    };
-  }
-
-  private getMaxSortedPage(pageSize: number): number {
-    return Math.max(
-      this.DEFAULT_PAGE,
-      Math.floor(this.MAX_SORTED_PAGE_WINDOW_ROWS / pageSize)
-    );
-  }
-
-  private addPageCandidate(
-    pageCandidates: VariableAnalysisTableRowDto[],
-    row: VariableAnalysisTableRowDto,
-    limit: number,
-    paging: NormalizedVariableAnalysisPaging
-  ): void {
-    if (limit <= 0) {
-      return;
-    }
-
-    if (pageCandidates.length < limit) {
-      pageCandidates.push(row);
-      this.siftUpWorstRow(pageCandidates, pageCandidates.length - 1, paging);
-      return;
-    }
-
-    if (compareVariableAnalysisRows(row, pageCandidates[0], paging) < 0) {
-      pageCandidates[0] = row;
-      this.siftDownWorstRow(pageCandidates, 0, paging);
-    }
-  }
-
-  private siftUpWorstRow(
-    rows: VariableAnalysisTableRowDto[],
-    index: number,
-    paging: NormalizedVariableAnalysisPaging
-  ): void {
-    let currentIndex = index;
-
-    while (currentIndex > 0) {
-      const parentIndex = Math.floor((currentIndex - 1) / 2);
-      if (!this.isWorseRow(rows[currentIndex], rows[parentIndex], paging)) {
-        return;
-      }
-
-      [rows[parentIndex], rows[currentIndex]] = [
-        rows[currentIndex],
-        rows[parentIndex]
-      ];
-      currentIndex = parentIndex;
-    }
-  }
-
-  private siftDownWorstRow(
-    rows: VariableAnalysisTableRowDto[],
-    index: number,
-    paging: NormalizedVariableAnalysisPaging
-  ): void {
-    let currentIndex = index;
-
-    while (currentIndex < rows.length) {
-      const leftIndex = currentIndex * 2 + 1;
-      const rightIndex = leftIndex + 1;
-      let worstIndex = currentIndex;
-
-      if (
-        leftIndex < rows.length &&
-        this.isWorseRow(rows[leftIndex], rows[worstIndex], paging)
-      ) {
-        worstIndex = leftIndex;
-      }
-
-      if (
-        rightIndex < rows.length &&
-        this.isWorseRow(rows[rightIndex], rows[worstIndex], paging)
-      ) {
-        worstIndex = rightIndex;
-      }
-
-      if (worstIndex === currentIndex) {
-        return;
-      }
-
-      [rows[currentIndex], rows[worstIndex]] = [
-        rows[worstIndex],
-        rows[currentIndex]
-      ];
-      currentIndex = worstIndex;
-    }
-  }
-
-  private isWorseRow(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto,
-    paging: NormalizedVariableAnalysisPaging
-  ): boolean {
-    return compareVariableAnalysisRows(a, b, paging) > 0;
+    return complete ? page.finish(Array.from(matches.values()), manifest.total) : null;
   }
 
   private getResultPage(
     result: VariableAnalysisResultDto,
     paging: NormalizedVariableAnalysisPaging
   ): VariableAnalysisResultPageDto {
-    const rows: VariableAnalysisTableRowDto[] = [];
+    const page = new VariableAnalysisPage(paging);
+    const matches: VariableCombo[] = [];
     let unfilteredRowTotal = 0;
-    let total = 0;
     for (const combo of result.variableCombos) {
       const visible = this.getVisibleFrequencyRows(
         result.frequencies[variableComboKey(combo)] ?? [],
@@ -725,27 +578,11 @@ export class VariableAnalysisService {
       // A variable with no visible frequencies still contributes a placeholder.
       unfilteredRowTotal += Math.max(1, visible.length);
       if (matchesVariableCombo(combo, paging)) {
-        total += 1;
-        this.createTableRowsForCombo(combo, visible).forEach(row => rows.push(row));
+        matches.push(combo);
+        page.add(this.createTableRowsForCombo(combo, visible));
       }
     }
-
-    rows.sort((a, b) => compareVariableAnalysisRows(a, b, paging));
-    const startIndex = (paging.page - 1) * paging.pageSize;
-    const pageRows = rows.slice(startIndex, startIndex + paging.pageSize);
-    return {
-      variableCombos: variableCombosForRows(result.variableCombos, pageRows),
-      frequencies: this.getFrequenciesForRows(pageRows),
-      total,
-      unfilteredTotal: result.total,
-      rows: pageRows,
-      rowTotal: rows.length,
-      pageableRowTotal: rows.length,
-      unfilteredRowTotal,
-      page: paging.page,
-      pageSize: paging.pageSize,
-      totalPages: Math.ceil(rows.length / paging.pageSize)
-    };
+    return page.finish(matches, result.total, unfilteredRowTotal);
   }
 
   private getVisibleFrequenciesForCombos(
@@ -771,44 +608,6 @@ export class VariableAnalysisService {
     rows: VariableFrequencyDto[]
   ): VariableAnalysisTableRowDto[] {
     return variableAnalysisRows(combo, rows, this.formatStatusSummary(combo.statusCounts ?? []));
-  }
-
-  private getFrequenciesForRows(
-    rows: VariableAnalysisTableRowDto[]
-  ): Record<string, VariableFrequencyDto[]> {
-    const frequencies: Record<string, VariableFrequencyDto[]> = {};
-
-    rows.forEach(row => {
-      const comboKey = variableComboKey(row);
-      // Explicitly copy only frequency fields. A new optional field must also be handled here.
-      const frequency = {
-        unitId: row.unitId,
-        unitName: row.unitName,
-        variableId: row.variableId,
-        value: row.value,
-        position: row.position,
-        isEmptyValue: row.isEmptyValue,
-        label: row.label,
-        score: row.score,
-        code: row.code,
-        schemaOrder: row.schemaOrder,
-        isFromSchema: row.isFromSchema,
-        schemaMatch: row.schemaMatch,
-        isSchemaOnly: row.isSchemaOnly,
-        isSchemaSupplemental: row.isSchemaSupplemental,
-        count: row.count,
-        validOccurrenceCount: row.validOccurrenceCount,
-        percentage: row.percentage,
-        percentageTotal: row.percentageTotal,
-        percentageValid: row.percentageValid,
-        pointBiserial: row.pointBiserial,
-        codePbc: row.codePbc,
-        categoryPbc: row.categoryPbc
-      } satisfies Record<keyof VariableFrequencyDto, unknown>;
-      (frequencies[comboKey] ??= []).push(frequency);
-    });
-
-    return frequencies;
   }
 
   private getFilteredResultForExport(

@@ -1927,6 +1927,34 @@ describe('CodingManagementComponent', () => {
       );
     });
 
+    it.each([false, true])('keeps one sort order across review pages (reverse during load: %s)', reverse => {
+      (mockDialog.open as jest.Mock).mockClear();
+      component.filterParams.set({ ...component.filterParams(), geogebra: true });
+      component.data = [{ id: 1 } as Success];
+      component.totalRecords.set(501);
+      component.sortBy.set('score');
+      component.sortDirection.set('asc');
+
+      const firstPage = new Subject<{ data: { responseId: number; score: number; value: string }[]; total: number }>();
+      const all = Array.from({ length: 501 }, (_, i) => ({ responseId: i + 1, score: i + 1, value: 'UEsD' }));
+      mockCodingManagementService.searchResponses = jest.fn().mockImplementation(
+        (_params, page: number, limit: number, _sortBy, direction) => {
+          if (limit === 500 && page === 1) return firstPage.asObservable();
+          const ordered = direction === 'desc' ? [...all].reverse() : all;
+          return of({ data: ordered.slice((page - 1) * limit, page * limit), total: all.length });
+        }
+      );
+
+      component.onReviewClick();
+      if (reverse) component.onSortChange({ active: 'score', direction: 'desc' });
+      firstPage.next({ data: all.slice(0, 500), total: all.length });
+      firstPage.complete();
+
+      const options = (mockDialog.open as jest.Mock).mock.calls[0][1];
+      const ids = options.data.responses.map((row: Success) => row.id);
+      expect(ids).toEqual(all.map(row => row.responseId));
+    });
+
     it('should load review responses in batches for large filtered result sets', () => {
       (mockDialog.open as jest.Mock).mockClear();
       component.filterParams.set({

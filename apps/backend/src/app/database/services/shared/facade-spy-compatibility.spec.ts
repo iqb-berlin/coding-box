@@ -10,7 +10,9 @@ describe('export estimates through the real facade', () => {
       { unitName: 'UNIT', variableId: 'A' },
       { unitName: 'UNIT', variableId: 'B' }
     ]);
-    const result = await service.estimateCodingResultsByVariableExport(7, format, true, [5, 5], [], [3]);
+    const result = await service.estimateCodingResultsByVariableExport({
+      workspaceId: 7, exportType: format, excludeAutoCoded: true, jobDefinitionIds: [5, 5], coderTrainingIds: [], coderIds: [3]
+    });
     expect(combinations).toHaveBeenCalledWith(7, true, [5], [], [3]);
     expect(result).toMatchObject({ exportType: format, unitVariableCount: 2 });
     if (format === 'by-variable-compact') expect(result.worksheetLimit).toBeNull();

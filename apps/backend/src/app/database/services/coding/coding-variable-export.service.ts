@@ -8,7 +8,9 @@ import { generateUniqueWorksheetName } from '../../../utils/excel-utils';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
 import { applyResolvedExclusionsToQuery, WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
-import { VariableExportOptions, ByVariableExportEstimate, TrainingDiscussionExportResult } from './coding-export.types';
+import {
+  VariableExportOptions, VariableExportEstimateOptions, ByVariableExportEstimate, TrainingDiscussionExportResult
+} from './coding-export.types';
 import { createStreamingWorkbookTarget, getStreamingWorkbookBuffer, getByVariableWorksheetLimit } from './coding-export.util';
 import { CodingExportQueryService } from './coding-export-query.service';
 import { CodingExportFormattingService } from './coding-export-formatting.service';
@@ -49,14 +51,9 @@ export class CodingVariableExportService {
     private readonly replay: CodingExportReplayService
   ) {}
 
-  async estimateCodingResultsByVariableExport(
-    workspaceId: number,
-    exportType: 'by-variable' | 'by-variable-compact' = 'by-variable',
-    excludeAutoCoded = false,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    coderIds?: number[]
-  ): Promise<ByVariableExportEstimate> {
+  async estimateCodingResultsByVariableExport({
+    workspaceId, exportType = 'by-variable', excludeAutoCoded = false, jobDefinitionIds, coderTrainingIds, coderIds
+  }: VariableExportEstimateOptions): Promise<ByVariableExportEstimate> {
     const {
       jobDefinitionIds: normalizedJobDefinitionIds,
       coderTrainingIds: normalizedCoderTrainingIds,
