@@ -621,7 +621,8 @@ export class CodingJobReplayService {
         };
       }
     }
-    if (manualUnit) return { ...manual, status: manualUnit.is_open === false ? 'manual-coded' : 'manual-open' };
+    // New regular tasks start with is_open = false even before the first coding decision.
+    if (manualUnit) return { ...manual, status: 'manual-open' };
     if (!response) return { ...unassigned, status: 'not-available' };
     if (aggregatedIds?.includes(response.id)) return { ...unassigned, status: 'aggregated' };
 

@@ -27,7 +27,11 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
   beforeAll(async () => fixture.open(process.env.KAPPA_QUERY_TEST_DATABASE_URL!), 60000);
   afterAll(async () => fixture.close());
 
-  it('loads bundle exclusions in both replay paths without making them coding tasks', async () => {
+  it.each([
+    { onlyOpen: true, generated: false },
+    { onlyOpen: false, generated: false },
+    { onlyOpen: false, generated: true }
+  ])('keeps uncoded tasks open and preserves exclusions in both replay paths (%j)', async ({ onlyOpen, generated }) => {
     const { workspaceId, profileId } = await fixture.workspace('Bundle replay');
     const db = fixture.db;
     const jobId = await fixture.insert('coding_job', {
@@ -39,6 +43,9 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
     });
     await fixture.insert('coding_job_variable_bundle', { coding_job_id: jobId, variable_bundle_id: bundleId });
     const responseId = await fixture.response(workspaceId, 'UNIT', 'A', 'person');
+    await db.getRepository(ResponseEntity).update(responseId, {
+      status: 3, status_v1: 8, is_autocoder_generated: generated, code_v1: null, score_v1: null
+    });
     const { unitid } = await db.getRepository(ResponseEntity).findOneByOrFail({ id: responseId });
     const aggregated = await fixture.insert('response', {
       unitid, variableid: 'B', status: 3, status_v1: 8, value: 'same'
@@ -51,10 +58,18 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
     });
     const repo = db.getRepository(CodingJobUnit);
     const id = await fixture.result(jobId, responseId, 'UNIT', 'A', {
-      workspace_id: workspaceId, person_login: 'person', variable_bundle_id: bundleId, is_open: true, code: null, score: null
+      workspace_id: workspaceId,
+      person_login: 'person',
+      variable_bundle_id: bundleId,
+      code: null,
+      score: null,
+      // Regular jobs leave is_open at its database default until a coder flags the task.
+      ...(onlyOpen ? { is_open: true } : {})
     });
     await repo.update(id, { aggregated_bundle_response_ids: [aggregated] });
-    expect((await repo.findOneByOrFail({ id })).aggregated_bundle_response_ids).toBeUndefined();
+    const stored = await repo.findOneByOrFail({ id });
+    expect(stored.is_open).toBe(onlyOpen);
+    expect(stored.aggregated_bundle_response_ids).toBeUndefined();
 
     const replay = new CodingJobReplayService(
       db.getRepository(CodingJob),
@@ -76,10 +91,13 @@ describePostgres('ORM contract against the complete migrated PostgreSQL schema',
         getCodingSchemesForUnits: async () => new Map()
       } as never
     );
-    const legacy = await replay.getCodingJobUnits(jobId, true);
-    const session = await replay.getCodingJobReplaySession(jobId, workspaceId, true);
+    const legacy = await replay.getCodingJobUnits(jobId, onlyOpen);
+    const session = await replay.getCodingJobReplaySession(jobId, workspaceId, onlyOpen);
     for (const units of [legacy, session.units]) {
       expect(units).toHaveLength(1);
+      expect(units[0].bundleContext?.variables[0]).toMatchObject({
+        status: 'manual-open', code: null, source: 'manual'
+      });
       expect(units[0].bundleContext?.variables.map(v => v.status))
         .toEqual(['manual-open', 'aggregated', 'empty', 'not-coded']);
     }

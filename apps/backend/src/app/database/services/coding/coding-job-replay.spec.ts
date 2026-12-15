@@ -254,7 +254,7 @@ describe('CodingJobService replay and bundle targets', () => {
     });
   });
 
-  it('keeps a manual bundle decision authoritative over a response result', () => {
+  it.each([0, 7])('keeps manual bundle code %i authoritative over a response result', code => {
     const { fixture } = createJobFixture();
     const resolveStatus = (
       fixture.replay as unknown as {
@@ -280,12 +280,12 @@ describe('CodingJobService replay and bundle targets', () => {
     } as ResponseEntity;
 
     expect(resolveStatus(response, {
-      code: 7,
+      code,
       score: 2,
       is_open: false
     } as CodingJobUnit)).toEqual({
       status: 'manual-coded',
-      code: 7,
+      code,
       score: 2,
       source: 'manual'
     });
