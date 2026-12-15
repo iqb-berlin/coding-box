@@ -371,6 +371,10 @@ describe('CodingJobService replay and bundle targets', () => {
     }, 'empty'],
     [{ status_v1: 5, code_v1: '0', score_v1: '0' }, 'auto-coded'],
     [{
+      is_autocoder_generated: true, status_v1: 5, code_v1: 0, score_v1: 0
+    }, 'auto-coded'],
+    [{ is_autocoder_generated: true, status_v1: 8, code_v1: null }, 'not-coded'],
+    [{
       status_v1: 8, code_v1: 0, score_v1: 0, code_v2: 0
     }, 'auto-coded'],
     [{ status_v1: 2, value: '  ' }, 'empty'],
@@ -391,7 +395,17 @@ describe('CodingJobService replay and bundle targets', () => {
     expect(replay.getCodingJobBundleVariableStatus(row, undefined, [4]).status).toBe(status);
   });
 
-  it('uses all visible bundle units and prepared results for bundle context', async () => {
+  it.each([
+    {
+      is_autocoder_generated: false, status_v1: null, code_v1: null, score_v1: null
+    },
+    {
+      is_autocoder_generated: true, status_v1: 8, code_v1: null, score_v1: null
+    },
+    {
+      is_autocoder_generated: true, status_v1: 12, code_v1: 0, score_v1: 0
+    }
+  ])('keeps the assigned variable open alongside prepared bundle results for %j', async openResponse => {
     const {
       service, codingJobRepository, codingJobVariableBundleRepository, codingJobUnitRepository, variableBundleRepository, responseRepository, codingFileCacheService
     } = createJobFixture();
@@ -469,10 +483,7 @@ describe('CodingJobService replay and bundle targets', () => {
       {
         id: 99,
         variableid: 'VAR_A',
-        is_autocoder_generated: false,
-        status_v1: null,
-        code_v1: null,
-        score_v1: null,
+        ...openResponse,
         code_v2: null,
         score_v2: null,
         code_v3: null,
@@ -607,6 +618,8 @@ describe('CodingJobService replay and bundle targets', () => {
         unitName: 'UNIT_A',
         variableId: 'VAR_A',
         status: 'manual-open',
+        code: null,
+        score: null,
         source: 'manual'
       }),
       expect.objectContaining({

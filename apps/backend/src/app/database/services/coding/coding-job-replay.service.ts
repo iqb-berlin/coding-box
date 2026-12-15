@@ -22,7 +22,7 @@ import {
 } from './coding-job.types';
 
 function hasAutomaticResult(response: ResponseEntity, latest: ReturnType<typeof getLatestCode>): boolean {
-  if (response.is_autocoder_generated) return true;
+  // The autocoder can create a derived response that still needs manual coding.
   if (latest.code === null) return false;
 
   // Imported rows can still carry the database defaults code_v1=score_v1=0.
