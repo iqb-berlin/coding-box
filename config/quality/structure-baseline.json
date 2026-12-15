@@ -119,20 +119,14 @@
     },
     "apps/backend/src/app/admin/workspace/workspace-coding-statistics.controller.ts": {
       "file": {
-        "max-lines": 1691
+        "max-lines": 1441
       },
       "functions": {
         "class WorkspaceCodingStatisticsController#1/method getAppliedResultsOverview#1": {
           "max-lines-per-function": 119
         },
-        "class WorkspaceCodingStatisticsController#1/method getCaseCoverageOverview#1": {
-          "max-lines-per-function": 106
-        },
         "class WorkspaceCodingStatisticsController#1/method getCohensKappaStatistics#1": {
           "max-lines-per-function": 145
-        },
-        "class WorkspaceCodingStatisticsController#1/method getVariableCoverageOverview#1": {
-          "max-lines-per-function": 178
         },
         "class WorkspaceCodingStatisticsController#1/method getWorkspaceCohensKappaSummary#1": {
           "max-lines-per-function": 154
@@ -441,13 +435,9 @@
     },
     "apps/backend/src/app/database/services/coding/coding-progress.service.ts": {
       "file": {
-        "max-lines": 1532
+        "max-lines": 1204
       },
-      "functions": {
-        "class CodingProgressService#1/method getVariableCoverageOverview#1": {
-          "max-lines-per-function": 293
-        }
-      }
+      "functions": {}
     },
     "apps/backend/src/app/database/services/coding/coding-readiness.service.ts": {
       "file": {
@@ -774,21 +764,9 @@
     },
     "apps/backend/src/app/database/services/test-results/testcenter.service.ts": {
       "file": {
-        "max-lines": 1363
+        "max-lines": 1096
       },
-      "functions": {
-        "class TestcenterService#1/method executeWorkspaceImport#1": {
-          "complexity": 33,
-          "max-lines-per-function": 186
-        },
-        "class TestcenterService#1/method importFiles#1": {
-          "complexity": 40,
-          "max-lines-per-function": 256
-        },
-        "class TestcenterService#1/method importResponses#1": {
-          "max-lines-per-function": 101
-        }
-      }
+      "functions": {}
     },
     "apps/backend/src/app/database/services/test-results/variable-analysis.service.ts": {
       "file": {
@@ -933,7 +911,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-job-definition-dialog/coding-job-definition-dialog.component.ts": {
       "file": {
-        "max-lines": 1288
+        "max-lines": 1214
       },
       "functions": {}
     },
@@ -990,7 +968,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-results-comparison/coding-results-comparison.component.ts": {
       "file": {
-        "max-lines": 1401
+        "max-lines": 1301
       },
       "functions": {}
     },
@@ -1024,7 +1002,7 @@
     },
     "apps/frontend/src/app/coding/services/test-person-coding.service.ts": {
       "file": {
-        "max-lines": 1247
+        "max-lines": 1116
       },
       "functions": {}
     },

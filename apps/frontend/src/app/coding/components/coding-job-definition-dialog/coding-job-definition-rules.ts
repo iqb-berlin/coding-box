@@ -1,6 +1,7 @@
 import {
   CodingJob, CodingJobBundle, JobDefinitionCoderConfig, Variable
 } from '../../models/coding-job.model';
+import type { BulkCreationData } from '../coding-job-bulk-creation-dialog/coding-job-bulk-creation-dialog.component';
 import { CodingJobFormValue } from './coding-job-definition-form';
 import { JobDefinition } from './coding-job-definition.models';
 
@@ -9,6 +10,35 @@ export class CodingJobDefinitionRules {
   private readonly defaultCoderCapacityPercent = 100;
   private readonly minCoderCapacityPercent = 10;
   private readonly maxCoderCapacityPercent = 300;
+
+  selectionError(selection: {
+    hasCoders: boolean;
+    hasVariablesOrBundles: boolean;
+    requiresDeriveErrorSelection: boolean;
+  }): 'coder-required' | 'variable-or-bundle-required' | 'derive-error-required' | null {
+    if (!selection.hasCoders) return 'coder-required';
+    if (!selection.hasVariablesOrBundles) return 'variable-or-bundle-required';
+    if (selection.requiresDeriveErrorSelection) return 'derive-error-required';
+    return null;
+  }
+
+  buildBulkCreationData(
+    value: CodingJobFormValue,
+    selections: Pick<BulkCreationData, 'selectedVariables' | 'selectedVariableBundles' | 'selectedCoders' | 'distributionSeed'>
+  ): BulkCreationData {
+    return {
+      ...selections,
+      doubleCodingAbsolute: value.doubleCodingAbsolute,
+      doubleCodingPercentage: value.doubleCodingPercentage,
+      caseOrderingMode: value.caseOrderingMode,
+      maxCodingCases: value.maxCodingCases,
+      displayOptions: {
+        showScore: value.showScore ?? true,
+        allowComments: value.allowComments ?? true,
+        suppressGeneralInstructions: value.suppressGeneralInstructions ?? false
+      }
+    };
+  }
 
   buildDefinitionPayload(
     value: CodingJobFormValue,

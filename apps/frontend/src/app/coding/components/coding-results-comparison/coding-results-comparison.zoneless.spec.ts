@@ -167,9 +167,8 @@ describe('Coding comparison without Zone', () => {
     c.displayedColumns = ['index', 'discussion'];
     c.totalItems = 1;
     c.totalComparisons = 1;
-    c.availableCoders = [{ jobId: 1, coderName: 'A' }, { jobId: 2, coderName: 'B' }];
+    c.coderSelection.withinOptions = [{ jobId: 1, coderName: 'A' }, { jobId: 2, coderName: 'B' }];
     c.codersFormControl.setValue([1, 2]);
-    c.selectedCoderIds.setSelection(1, 2);
     c.withinTrainingData = [{
       responseId: 1,
       unitName: 'U1',

@@ -31,3 +31,40 @@ describe('CodingJobDefinitionRules bundle comparison', () => {
     )).toBe(false);
   });
 });
+
+describe('Coding job selection validation', () => {
+  const rules = new CodingJobDefinitionRules();
+
+  it('takes all distribution settings and explicit display choices from the same form value', () => {
+    const data = rules.buildBulkCreationData({
+      durationSeconds: 30,
+      doubleCodingAbsolute: 0,
+      doubleCodingPercentage: 25,
+      maxCodingCases: 20,
+      caseOrderingMode: 'alternating',
+      showScore: false,
+      allowComments: false,
+      suppressGeneralInstructions: true
+    }, {
+      selectedCoders: [], selectedVariables: [], selectedVariableBundles: [], distributionSeed: 'seed'
+    });
+    expect(data).toMatchObject({
+      distributionSeed: 'seed',
+      doubleCodingAbsolute: 0,
+      doubleCodingPercentage: 25,
+      caseOrderingMode: 'alternating',
+      maxCodingCases: 20,
+      displayOptions: { showScore: false, allowComments: false, suppressGeneralInstructions: true }
+    });
+  });
+
+  it.each([
+    [false, false, true, 'coder-required'],
+    [true, false, true, 'variable-or-bundle-required'],
+    [true, true, true, 'derive-error-required'],
+    [true, true, false, null]
+  ] as const)('reports the first issue for coders=%s, assignments=%s, pending opt-in=%s',
+    (hasCoders, hasVariablesOrBundles, requiresDeriveErrorSelection, expected) => {
+      expect(rules.selectionError({ hasCoders, hasVariablesOrBundles, requiresDeriveErrorSelection })).toBe(expected);
+    });
+});

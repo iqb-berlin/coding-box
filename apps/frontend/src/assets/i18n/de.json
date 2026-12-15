@@ -5547,6 +5547,9 @@
       "system-check": "Systemcheck"
     },
     "manual-coding-planning": {
+      "status-coverage-unavailable": "Abdeckung konnte nicht geladen werden",
+      "description-coverage-unavailable": "Die Angaben zu Variablen oder Fällen fehlen. Aktualisieren Sie die Daten im Reiter „Planung“.",
+      "hint-retry": "Laden Sie die Planung erneut, um die Verteilung auf Kodierjobs zu prüfen.",
       "status-not-checked": "Kodierstand nicht geprüft",
       "status-loading": "Status wird aktualisiert",
       "status-conflicts": "Konflikte prüfen",

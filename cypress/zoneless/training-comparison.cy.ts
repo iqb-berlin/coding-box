@@ -330,7 +330,12 @@ describe('Zoneless training comparison', () => {
       } });
     }).as('comparison');
     cy.intercept('GET', '**/api/admin/workspace/5/coding/compare-training-results?*', {
-      delay: 300, body: { ...comparison, data: [], total: 0, availableCoders: [] }
+      delay: 300, body: {
+        ...comparison, data: [], total: 0,
+        availableCoders: trainings.map(item => ({
+          trainingId: item.id, trainingLabel: item.label, coderId: 11, coderName: 'Coder 1'
+        }))
+      }
     }).as('betweenComparison');
 
     openTrainingList();
@@ -360,6 +365,13 @@ describe('Zoneless training comparison', () => {
     cy.get('@dialog').find('.training-checkbox input:checked').should('have.length', 1);
     cy.get('@dialog').contains('.training-checkbox', 'Synthetic training').find('input').check();
     cy.wait('@betweenComparison').its('request.query.trainingIds').should('equal', '8,7');
+
+    cy.get('@dialog').find('.coder-selection mat-select').click();
+    cy.contains('mat-option', 'Synthetic training').click();
+    cy.wait('@betweenComparison').its('request.query.coderKeys').should('equal', '8_11');
+    cy.contains('mat-option', 'Synthetic training').should('have.attr', 'aria-selected', 'false');
+    cy.contains('mat-option', 'Second training').should('have.attr', 'aria-selected', 'true');
+    cy.get('body').type('{esc}');
 
     cy.get('@dialog').find('input[placeholder="Schulungen filtern..."]').type('missing');
     cy.get('@dialog').find('.training-checkbox').should('not.exist');

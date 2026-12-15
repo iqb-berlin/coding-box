@@ -24,6 +24,20 @@ of the returned DTO objects.
   workspace-setting writes are an exception: the application owns their queue;
   only feedback to the former view is cancelled.
 
+## Manual planning and training comparisons
+
+The coverage endpoints return shared DTOs. A failed request prevents the
+planning facade from caching a partial snapshot. Explicit cache invalidation
+still clears the previous snapshot. The statistics facade tracks failed case
+and variable requests separately. The planning view hides its summary until
+both requests recover. A successful response with zero cases is valid.
+
+`TrainingComparisonCoders` owns the selection controls for both comparison
+modes. A `null` selection asks for the default on first load. An empty array
+means the user deselected everyone. Page changes keep this distinction for
+both the HTTP query and the visible columns. Changing the training source
+resets the selection.
+
 ## Workspace settings writes
 
 `WorkspaceSettingsSaveFacade` is local to the settings page. The root-provided

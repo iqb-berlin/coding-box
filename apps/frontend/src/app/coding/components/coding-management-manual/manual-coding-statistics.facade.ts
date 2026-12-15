@@ -1,5 +1,5 @@
 import {
-  DestroyRef, Injectable, inject, signal
+  DestroyRef, Injectable, computed, inject, signal
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
@@ -66,6 +66,10 @@ export class ManualCodingStatisticsFacade {
 
   private readonly codingProgressOverviewState = signal<CodingProgressOverview | null>(null);
   readonly codingProgressOverview = this.codingProgressOverviewState.asReadonly();
+
+  private readonly variableCoverageFailed = signal(false);
+  private readonly caseCoverageFailed = signal(false);
+  readonly coverageUnavailable = computed(() => this.variableCoverageFailed() || this.caseCoverageFailed());
 
   private readonly variableCoverageOverviewState = signal<ManualCodingPlanningSnapshot['variableCoverageOverview']>(null);
   readonly variableCoverageOverview = this.variableCoverageOverviewState.asReadonly();
@@ -169,8 +173,14 @@ export class ManualCodingStatisticsFacade {
 
   restorePlanningSnapshot(snapshot: Partial<ManualCodingPlanningSnapshot>): void {
     if (snapshot.codingProgressOverview !== undefined) this.codingProgressOverviewState.set(snapshot.codingProgressOverview);
-    if (snapshot.variableCoverageOverview !== undefined) this.variableCoverageOverviewState.set(snapshot.variableCoverageOverview);
-    if (snapshot.caseCoverageOverview !== undefined) this.caseCoverageOverviewState.set(snapshot.caseCoverageOverview);
+    if (snapshot.variableCoverageOverview !== undefined) {
+      this.variableCoverageOverviewState.set(snapshot.variableCoverageOverview);
+      this.variableCoverageFailed.set(false);
+    }
+    if (snapshot.caseCoverageOverview !== undefined) {
+      this.caseCoverageOverviewState.set(snapshot.caseCoverageOverview);
+      this.caseCoverageFailed.set(false);
+    }
     if (snapshot.codingIncompleteVariables !== undefined) this.codingIncompleteVariablesState.set([...snapshot.codingIncompleteVariables]);
     if (snapshot.manualCodingScopeSummary !== undefined) this.manualCodingScopeSummaryState.set(snapshot.manualCodingScopeSummary);
     if (snapshot.appliedResultsOverview !== undefined) this.appliedResultsOverviewState.set(snapshot.appliedResultsOverview);
@@ -191,7 +201,11 @@ export class ManualCodingStatisticsFacade {
   }
 
   constructor() {
-    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(() => this.cancelFreshness(true));
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed()).subscribe(() => {
+      this.cancelFreshness(true);
+      this.variableCoverageFailed.set(false);
+      this.caseCoverageFailed.set(false);
+    });
     this.destroyRef.onDestroy(() => {
       this.requests.forEach(request => request.unsubscribe());
       this.settledSubject.complete();
@@ -249,11 +263,35 @@ export class ManualCodingStatisticsFacade {
   }
 
   loadVariableCoverageOverview(): void {
-    this.load('variables', id => this.testPersonCodingService.getVariableCoverageOverview(id), value => this.isLoadingVariableCoverageState.set(value), value => this.variableCoverageOverviewState.set(value), () => this.variableCoverageOverviewState.set(null));
+    this.load(
+      'variables',
+      id => this.testPersonCodingService.getVariableCoverageOverview(id),
+      loading => this.isLoadingVariableCoverageState.set(loading),
+      value => {
+        this.variableCoverageOverviewState.set(value);
+        this.variableCoverageFailed.set(false);
+      },
+      () => {
+        this.variableCoverageOverviewState.set(null);
+        this.variableCoverageFailed.set(true);
+      }
+    );
   }
 
   loadCaseCoverageOverview(): void {
-    this.load('cases', id => this.testPersonCodingService.getCaseCoverageOverview(id), value => this.isLoadingCaseCoverageState.set(value), value => this.caseCoverageOverviewState.set(value), () => this.caseCoverageOverviewState.set(null));
+    this.load(
+      'cases',
+      id => this.testPersonCodingService.getCaseCoverageOverview(id),
+      loading => this.isLoadingCaseCoverageState.set(loading),
+      value => {
+        this.caseCoverageOverviewState.set(value);
+        this.caseCoverageFailed.set(false);
+      },
+      () => {
+        this.caseCoverageOverviewState.set(null);
+        this.caseCoverageFailed.set(true);
+      }
+    );
   }
 
   loadWorkspaceKappaSummary(): void {
