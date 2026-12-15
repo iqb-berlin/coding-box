@@ -1,8 +1,14 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  ConflictException, Injectable, Logger, Optional, ServiceUnavailableException
+} from '@nestjs/common';
 import { HttpService } from '@nestjs/axios';
 import { DataSource } from 'typeorm';
 import * as https from 'https';
-import { catchError, firstValueFrom } from 'rxjs';
+import { ConfigService } from '@nestjs/config';
+import { resolveTestcenterBaseUrl } from './testcenter-target';
+import { authenticateTestcenter } from './testcenter-authentication';
+import { TestcenterInstancesService } from '../../../testcenter/testcenter-instances.service';
+import { getErrorMessage } from '../../../utils/error.util';
 import { Person, Response, Log } from '../shared';
 
 import { TestGroupsInfoDto } from '../../../../../../../api-dto/files/test-groups-info.dto';
@@ -11,53 +17,65 @@ import { WorkspaceFilesService } from '../workspace/workspace-files.service';
 import { TestResultsUploadIssueDto } from '../../../../../../../api-dto/files/test-results-upload-result.dto';
 import {
   ImportOptionsDto as ImportOptions,
-  ImportResultDto as Result,
+  type ImportResultDto as Result,
   TestResultsOverwriteMode
 } from '../../../../../../../api-dto/files/import-options.dto';
 
+import type { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import {
-  TestFilesUploadResultDto,
-  TestFilesUploadUploadedDto,
-  TestFilesUploadFailedDto
-} from '../../../../../../../api-dto/files/test-files-upload-result.dto';
+  planTestcenterFiles, ServerFilesResponse, TestcenterFile, TestcenterFileGroup, TestcenterFileResults
+} from './testcenter-file-import';
 import {
   ImportWorkspaceFilesProgressDto,
-  ImportWorkspaceOptionKey
+  ImportWorkspaceOptionKey,
+  TestcenterImportPhase
 } from '../../../../../../../api-dto/files/import-workspace-progress.dto';
 import { TestGroupsLoadProgressDto } from '../../../../../../../api-dto/files/test-groups-load-progress.dto';
 import { CacheService } from '../../../cache/cache.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import { CodingAnalysisService } from '../coding/coding-analysis.service';
-import { TestResultsMutationSummary } from './person-persistence.service';
-import { withWorkspaceTestResultsMutationLock } from '../shared/workspace-test-results-lock.util';
+import {
+  createMutationSummary, hasResponseChanges, invalidateResponseCaches, mergeMutationSummary,
+  TestResultsMutationSummary, updateResponseFreshness
+} from './response-import-mutations';
+import { TestResultsImportAuditContext } from './person-persistence.service';
+import { JournalService } from '../shared/journal.service';
+import { withWorkspaceTestcenterImportLock, WorkspaceTestcenterImportBusyError } from '../shared/workspace-test-results-lock.util';
+import { TestcenterImportRun } from '../../entities/testcenter-import-run.entity';
 
-export { Result };
+export type { Result };
 
 const agent = new https.Agent({
-  rejectUnauthorized: false
+  rejectUnauthorized: true
 });
+const TESTCENTER_REQUEST_TIMEOUT_MS = 120000;
 
-type ServerFilesResponse = {
-  Booklet: [];
-  Resource: File[];
-  Unit: File[];
-  Testtakers: [];
-};
+interface GroupReportRows {
+  response: Response;
+  log: Log;
+}
 
-type File = {
-  name: string;
-  size: number;
-  modificationTime: number;
-  type: string;
-  id: string;
-  report: [];
-  info: {
-    label: string;
-    description: string;
-  };
-  data: string;
-};
+interface WorkspaceImport {
+  workspaceId: string;
+  tcWorkspace: string;
+  server: string;
+  url: string;
+  authToken: string;
+  importOptions: ImportOptions;
+  testGroups: string[];
+  overwriteExistingLogs: boolean;
+  overwriteFileIds?: string[];
+  importRunId?: string;
+  responseOverwriteMode: TestResultsOverwriteMode;
+  audit: TestResultsImportAuditContext;
+}
+
+function appendIssues(result: Result, issues?: TestResultsUploadIssueDto[]): void {
+  if (!issues?.length) return;
+  result.issues ??= [];
+  result.issues.push(...issues);
+}
 
 @Injectable()
 export class TestcenterService {
@@ -73,7 +91,9 @@ export class TestcenterService {
     @Optional()
     private readonly codingFreshnessService?: CodingFreshnessService,
     @Optional()
-    private readonly codingAnalysisService?: CodingAnalysisService
+    private readonly codingAnalysisService?: CodingAnalysisService,
+    @Optional() private readonly configService?: ConfigService,
+    @Optional() private readonly instances?: TestcenterInstancesService
   ) {}
 
   persons: Person[] = [];
@@ -84,38 +104,10 @@ export class TestcenterService {
     server: string;
     url: string;
   }): Promise<Record<string, unknown>> {
-    const endpoint =
-      credentials.url && !credentials.server ?
-        `${credentials.url}/api/session/admin` :
-        `http://iqb-testcenter${credentials.server}.de/api/session/admin`;
-
-    try {
-      const { data } = await firstValueFrom(
-        this.httpService
-          .put(
-            endpoint,
-            {
-              name: credentials.username,
-              password: credentials.password
-            },
-            {
-              httpsAgent: agent
-            }
-          )
-          .pipe(
-            catchError(error => {
-              throw new Error(
-                `Authentication failed: ${error?.message || error}`
-              );
-            })
-          )
-      );
-      return data;
-    } catch (error) {
-      throw new Error(
-        `Authentication error: ${error.message || 'Unknown error'}`
-      );
-    }
+    const baseUrl = await this.testcenterBaseUrl(credentials.server, credentials.server ? '' : credentials.url);
+    return authenticateTestcenter(this.httpService, baseUrl, credentials, {
+      httpsAgent: agent, timeout: TESTCENTER_REQUEST_TIMEOUT_MS
+    }, async () => { await this.testcenterBaseUrl(credentials.server, credentials.server ? '' : credentials.url); });
   }
 
   async getTestgroups(
@@ -141,11 +133,11 @@ export class TestcenterService {
       });
 
       const response = await this.httpService.axiosRef.get<TestGroupsInfoDto[]>(
-        url ?
-          `${url}/api/workspace/${tc_workspace}/results` :
-          `https://iqb-testcenter${server}.de/api/workspace/${tc_workspace}/results`,
+        `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tc_workspace}/results`,
         {
           httpsAgent: agent,
+          timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
+          maxRedirects: 0,
           headers: headersRequest
         }
       );
@@ -203,7 +195,7 @@ export class TestcenterService {
 
       return annotatedGroups;
     } catch (error) {
-      this.logger.error(`Error fetching test groups: ${error.message}`);
+      this.logger.error(`Error fetching test groups: ${getErrorMessage(error)}`);
       await this.updateTestGroupsLoadProgress(workspace_id, importRunId, {
         status: 'failed',
         error: error instanceof Error ? error.message : 'Unknown error',
@@ -211,7 +203,7 @@ export class TestcenterService {
       });
       throw new Error(
         `Failed to retrieve test groups from Testcenter: ${
-          error?.message || 'Unknown error'
+          getErrorMessage(error) || 'Unknown error'
         }`
       );
     }
@@ -336,193 +328,136 @@ export class TestcenterService {
     return annotatedGroups;
   }
 
-  private createChunks<T>(array: T[], size: number): T[][] {
-    return Array.from({ length: Math.ceil(array.length / size) }, (_, i) => array.slice(i * size, i * size + size)
-    );
-  }
-
   private createHeaders(authToken: string): { Authtoken: string } {
     return { Authtoken: authToken };
   }
 
-  private async importResponses(
-    workspace_id: string,
-    tc_workspace: string,
-    server: string,
-    url: string,
-    authToken: string,
-    testGroups: string,
-    responseOverwriteMode: TestResultsOverwriteMode = 'skip'
-  ): Promise<Promise<{ issues: TestResultsUploadIssueDto[] }>[]> {
-    this.logger.log('Import response data from TC');
-    const headersRequest = this.createHeaders(authToken);
-    const chunks = this.createChunks(testGroups.split(','), 1);
-
-    return [
-      Promise.resolve().then(async () => {
-        const issues: TestResultsUploadIssueDto[] = [];
-        try {
-          const PERSON_BATCH_SIZE = 50;
-
-          for (const chunk of chunks) {
-            const endpoint = url ?
-              `${url}/api/workspace/${tc_workspace}/report/response?dataIds=${chunk.join(
-                ','
-              )}` :
-              `https://iqb-testcenter${server}.de/api/workspace/${tc_workspace}/report/response?dataIds=${chunk.join(
-                ','
-              )}`;
-
-            let rawResponses: Response[] = [];
-            try {
-              const response = await this.httpService.axiosRef.get<Response[]>(endpoint, {
-                httpsAgent: agent,
-                headers: headersRequest
-              });
-              rawResponses = response.data || [];
-            } catch (error) {
-              this.logger.error(
-                `Error fetching response chunk from "${endpoint}": ${
-                  error?.message || error
-                }`
-              );
-              throw error;
-            }
-
-            if (!rawResponses.length) continue;
-
-            this.persons = await this.personService.createPersonList(
-              rawResponses,
-              Number(workspace_id)
-            );
-
-            const responsesByPerson = new Map<string, Response[]>();
-            rawResponses.forEach(row => {
-              const key = `${row.groupname || ''}@@${row.loginname || ''}@@${row.code || ''}`;
-              const rows = responsesByPerson.get(key) || [];
-              rows.push(row);
-              responsesByPerson.set(key, rows);
-            });
-
-            let personList: Person[] = [];
-            const personBatches: Person[][] = [];
-            for (const person of this.persons) {
-              const personKey = `${person.group || ''}@@${person.login || ''}@@${person.code || ''}`;
-              const personRows = responsesByPerson.get(personKey) || [];
-              if (!personRows.length) continue;
-
-              const personWithBooklets =
-                await this.personService.assignBookletsToPerson(
-                  person,
-                  personRows,
-                  issues
-                );
-              const personWithUnits = await this.personService.assignUnitsToBookletAndPerson(
-                personWithBooklets,
-                personRows,
-                issues
-              );
-              personList.push(personWithUnits);
-
-              if (personList.length >= PERSON_BATCH_SIZE) {
-                personBatches.push(personList);
-                personList = [];
-              }
-            }
-
-            if (personList.length > 0) {
-              personBatches.push(personList);
-            }
-
-            if (personBatches.length === 0) continue;
-
-            let responseImportMutatedData = false;
-            await withWorkspaceTestResultsMutationLock(this.connection, Number(workspace_id), async () => {
-              const mutationSummary = this.createMutationSummary();
-              for (const personBatch of personBatches) {
-                const batchSummary = await this.personService.processPersonBooklets(
-                  personBatch,
-                  Number(workspace_id),
-                  responseOverwriteMode,
-                  'person',
-                  issues
-                );
-                this.mergeMutationSummary(mutationSummary, batchSummary);
-              }
-
-              responseImportMutatedData =
-                this.responseImportMutatedTestResults(mutationSummary);
-              await this.updateCodingFreshnessAfterResponseImport(
-                Number(workspace_id),
-                mutationSummary,
-                issues
-              );
-            });
-
-            if (responseImportMutatedData) {
-              await this.invalidateCodingCachesAfterResponsesImport(
-                Number(workspace_id),
-                issues
-              );
-            }
-          }
-
-          return { issues };
-        } catch (error) {
-          this.logger.error('Error processing consolidated response data:');
-          throw error;
-        }
-      })
-    ];
+  private async fetchGroupReport<K extends keyof GroupReportRows>(
+    context: WorkspaceImport, group: string, type: K
+  ): Promise<GroupReportRows[K][]> {
+    const {
+      workspaceId, tcWorkspace, server, url, authToken, importRunId
+    } = context;
+    await this.updateResultImportPhase(workspaceId, importRunId, type === 'response' ? 'fetching-responses' : 'fetching-logs');
+    const base = await this.testcenterBaseUrl(server, url);
+    const endpoint = `${base}/api/workspace/${tcWorkspace}/report/${type}?dataIds=${encodeURIComponent(group)}`;
+    try {
+      const { data } = await this.httpService.axiosRef.get<unknown>(endpoint, {
+        httpsAgent: agent,
+        timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
+        maxRedirects: 0,
+        headers: this.createHeaders(authToken)
+      });
+      if (!Array.isArray(data)) {
+        throw new Error(type === 'response' ?
+          'Das Testcenter hat keine gültige Antwortliste geliefert.' :
+          'Das Testcenter hat keine gültige Logliste geliefert.');
+      }
+      return data;
+    } catch (error) {
+      this.logger.error(`Error fetching ${type} chunk: ${getErrorMessage(error)}`);
+      throw error;
+    }
   }
 
-  private async importLogs(
-    workspace_id: string,
-    tc_workspace: string,
-    server: string,
-    url: string,
-    authToken: string,
-    testGroups: string,
-    overwriteExistingLogs: boolean = true
-  ): Promise<{ issues: TestResultsUploadIssueDto[] }> {
+  private async prepareResponseBatches(
+    workspaceId: number, rawResponses: Response[], issues: TestResultsUploadIssueDto[]
+  ): Promise<Person[][]> {
+    const PERSON_BATCH_SIZE = 50;
+    const persons = await this.personService.createPersonList(
+      rawResponses,
+      workspaceId
+    );
+
+    const responsesByPerson = new Map<string, Response[]>();
+    rawResponses.forEach(row => {
+      const key = `${row.groupname || ''}@@${row.loginname || ''}@@${row.code || ''}`;
+      const rows = responsesByPerson.get(key) || [];
+      rows.push(row);
+      responsesByPerson.set(key, rows);
+    });
+
+    let personList: Person[] = [];
+    const personBatches: Person[][] = [];
+    for (const person of persons) {
+      const personKey = `${person.group || ''}@@${person.login || ''}@@${person.code || ''}`;
+      const personRows = responsesByPerson.get(personKey) || [];
+      if (!personRows.length) continue;
+
+      const personWithBooklets =
+        await this.personService.assignBookletsToPerson(
+          person,
+          personRows,
+          issues
+        );
+      const personWithUnits = await this.personService.assignUnitsToBookletAndPerson(
+        personWithBooklets,
+        personRows,
+        issues
+      );
+      personList.push(personWithUnits);
+
+      if (personList.length >= PERSON_BATCH_SIZE) {
+        personBatches.push(personList);
+        personList = [];
+      }
+    }
+
+    if (personList.length > 0) {
+      personBatches.push(personList);
+    }
+
+    return personBatches;
+  }
+
+  private async importResponses(context: WorkspaceImport): Promise<TestResultsUploadIssueDto[]> {
+    const {
+      workspaceId, testGroups, importRunId, responseOverwriteMode, audit
+    } = context;
+    this.logger.log('Import response data from TC');
+    const issues: TestResultsUploadIssueDto[] = [];
+    for (const group of testGroups) {
+      const rows = await this.fetchGroupReport(context, group, 'response');
+      if (!rows.length) continue;
+      const personBatches = await this.prepareResponseBatches(audit.workspaceId, rows, issues);
+      if (!personBatches.length) continue;
+
+      await this.updateResultImportPhase(workspaceId, importRunId, 'saving-responses');
+      const mutationSummary = createMutationSummary();
+      try {
+        for (const personBatch of personBatches) {
+          const batchSummary = await this.personService.processPersonBooklets(
+            personBatch, audit.workspaceId, responseOverwriteMode, 'person', issues, audit
+          );
+          mergeMutationSummary(mutationSummary, batchSummary);
+        }
+      } finally {
+        await this.finalizeResponseImport(audit.workspaceId, mutationSummary, issues);
+      }
+    }
+    return issues;
+  }
+
+  private async importLogs(context: WorkspaceImport): Promise<TestResultsUploadIssueDto[]> {
+    const {
+      workspaceId, tcWorkspace, testGroups, importRunId, overwriteExistingLogs, audit
+    } = context;
     this.logger.log('Import logs data from TC');
-    const headersRequest = this.createHeaders(authToken);
-    const logsChunks = this.createChunks(testGroups.split(','), 1);
     const allLogData: Log[] = [];
     const importIssues: TestResultsUploadIssueDto[] = [];
-
-    for (const chunk of logsChunks) {
-      const logsUrl = url ?
-        `${url}/api/workspace/${tc_workspace}/report/log?dataIds=${chunk.join(
-          ','
-        )}` :
-        `https://iqb-testcenter${server}.de/api/workspace/${tc_workspace}/report/log?dataIds=${chunk.join(
-          ','
-        )}`;
-
-      try {
-        const { data: logData } = await this.httpService.axiosRef.get<Log[]>(
-          logsUrl,
-          {
-            httpsAgent: agent,
-            headers: headersRequest
-          }
-        );
-        allLogData.push(...logData);
-      } catch (error) {
-        this.logger.error(`Error fetching log chunk: ${error.message}`);
-        throw error;
-      }
+    for (const group of testGroups) {
+      const rows = await this.fetchGroupReport(context, group, 'log');
+      allLogData.push(...rows);
     }
 
     try {
       const { bookletLogs, unitLogs } = this.separateLogsByType(allLogData);
-      const filename = `Testcenter:${tc_workspace}:${testGroups}`;
+      const filename = `Testcenter:${tcWorkspace}:${testGroups}`;
 
       const persons = await Promise.all(
         (await this.personService.createPersonList(
           allLogData,
-          Number(workspace_id)
+          audit.workspaceId
         )).map(async p => {
           const personWithBooklets = this.personService.assignBookletLogsToPerson(p, bookletLogs, importIssues, filename);
           const personUnitLogs = this.personService.filterLogRowsForPerson(unitLogs, p);
@@ -533,26 +468,31 @@ export class TestcenterService {
         })
       );
 
+      await this.updateResultImportPhase(workspaceId, importRunId, 'saving-logs');
       const result = await this.personService.processPersonLogs(
         persons,
         unitLogs,
         bookletLogs,
-        overwriteExistingLogs
+        overwriteExistingLogs,
+        audit
       );
 
       if (result.issues) {
         importIssues.push(...result.issues);
       }
+      if (result.success === false) {
+        importIssues.push({ level: 'error', category: 'other', message: 'Die Logs wurden nicht vollständig gespeichert. Bereits gespeicherte Antworten bleiben erhalten.' });
+      }
 
       this.logger.log(`Logs import result: ${JSON.stringify(result)}`);
     } catch (error) {
       this.logger.error(
-        `Error processing consolidated log data: ${error.message}`
+        `Error processing consolidated log data: ${getErrorMessage(error)}`
       );
       throw error;
     }
 
-    return { issues: importIssues };
+    return importIssues;
   }
 
   private separateLogsByType(logData: Log[]): {
@@ -576,12 +516,12 @@ export class TestcenterService {
 
   private createInitialProgress(
     importRunId: string,
-    optionBuckets: Record<ImportWorkspaceOptionKey, File[]>
+    groups: TestcenterFileGroup[] = []
   ): ImportWorkspaceFilesProgressDto {
-    const options = (Object.keys(optionBuckets) as ImportWorkspaceOptionKey[]).map(
-      optionKey => ({
+    const options = groups.map(
+      ({ optionKey, files }) => ({
         optionKey,
-        planned: optionBuckets[optionKey].length,
+        planned: files.length,
         processed: 0,
         uploaded: 0,
         failed: 0,
@@ -606,22 +546,47 @@ export class TestcenterService {
     importRunId?: string
   ): Promise<ImportWorkspaceFilesProgressDto | null> {
     if (!importRunId) return null;
-    return this.cacheService.get<ImportWorkspaceFilesProgressDto>(
+    const run = await this.connection.getRepository(TestcenterImportRun).findOneBy({
+      workspace_id: Number(workspaceId), import_run_id: importRunId
+    });
+    if (run?.progress.result && run.progress.status !== 'running') return run.progress;
+    const cached = await this.cacheService.get<ImportWorkspaceFilesProgressDto>(
       this.importProgressKey(workspaceId, importRunId)
     );
+    if (cached?.result && cached.status !== 'running') return cached;
+    return run?.progress || cached;
   }
 
-  private async saveProgress(
+  private async saveResultImportProgress(workspaceId: string, importRunId: string, progress: ImportWorkspaceFilesProgressDto): Promise<void> {
+    progress.updatedAt = Date.now();
+    const updated = await this.connection.getRepository(TestcenterImportRun).update({
+      workspace_id: Number(workspaceId), import_run_id: importRunId
+    }, { progress });
+    if (updated.affected !== 1) throw new Error('Der gespeicherte Importlauf wurde nicht gefunden.');
+  }
+
+  private async cacheResultImportProgress(workspaceId: string, importRunId: string, progress: ImportWorkspaceFilesProgressDto): Promise<void> {
+    const cached = await this.cacheService.set(this.importProgressKey(workspaceId, importRunId), progress, 3600);
+    if (!cached) this.logger.warn(`Testcenter import ${importRunId}: progress cache unavailable; using durable run status`);
+  }
+
+  private async publishFileProgress(
     workspaceId: string,
-    importRunId: string,
     progress: ImportWorkspaceFilesProgressDto
   ): Promise<void> {
-    progress.updatedAt = Date.now();
-    await this.cacheService.set(
-      this.importProgressKey(workspaceId, importRunId),
-      progress,
-      3600
-    );
+    const key = this.importProgressKey(workspaceId, progress.importRunId);
+    const snapshot = { ...progress, updatedAt: Date.now() };
+    // Later snapshots include missed updates. Only the final one needs a retry.
+    const attempts = progress.status === 'running' ? 1 : 2;
+    let reason = 'cache unavailable';
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      try {
+        if (await this.cacheService.set(key, snapshot, 3600)) return;
+      } catch (error) {
+        reason = getErrorMessage(error);
+      }
+    }
+    this.logger.warn(`Could not publish Testcenter file progress ${progress.importRunId}: ${reason}`);
   }
 
   async getImportWorkspaceFilesProgress(
@@ -629,28 +594,15 @@ export class TestcenterService {
     importRunId: string
   ): Promise<ImportWorkspaceFilesProgressDto> {
     const progress = await this.loadProgress(workspaceId, importRunId);
-    if (progress) return progress;
-
-    return {
-      importRunId,
-      status: 'unknown',
-      totalPlanned: 0,
-      totalProcessed: 0,
-      totalUploaded: 0,
-      totalFailed: 0,
-      options: [],
-      updatedAt: Date.now()
-    };
+    return progress ?? { ...this.createInitialProgress(importRunId), status: 'unknown' };
   }
 
   private async setCurrentFileProgress(
     workspaceId: string,
-    importRunId: string | undefined,
+    progress: ImportWorkspaceFilesProgressDto | undefined,
     optionKey: ImportWorkspaceOptionKey,
     fileName: string
   ): Promise<void> {
-    if (!importRunId) return;
-    const progress = await this.loadProgress(workspaceId, importRunId);
     if (!progress) return;
 
     progress.currentOption = optionKey;
@@ -663,18 +615,16 @@ export class TestcenterService {
         status: 'active'
       };
     });
-    await this.saveProgress(workspaceId, importRunId, progress);
+    await this.publishFileProgress(workspaceId, progress);
   }
 
   private async applyFileResultProgress(
     workspaceId: string,
-    importRunId: string | undefined,
+    progress: ImportWorkspaceFilesProgressDto | undefined,
     optionKey: ImportWorkspaceOptionKey,
     uploadedDelta: number,
     failedDelta: number
   ): Promise<void> {
-    if (!importRunId) return;
-    const progress = await this.loadProgress(workspaceId, importRunId);
     if (!progress) return;
 
     progress.totalProcessed += 1;
@@ -698,268 +648,55 @@ export class TestcenterService {
 
     progress.currentFile = undefined;
     progress.currentOption = undefined;
-    await this.saveProgress(workspaceId, importRunId, progress);
+    await this.publishFileProgress(workspaceId, progress);
   }
 
-  private async importFiles(
-    workspace_id: string,
-    tc_workspace: string,
-    server: string,
-    url: string,
-    authToken: string,
-    importOptions: ImportOptions,
-    overwriteFileIds?: string[],
-    importRunId?: string
-  ): Promise<{
-      success: boolean;
-      testFiles: number;
-      filesPlayer: number;
-      filesUnits: number;
-      filesDefinitions: number;
-      filesCodings: number;
-      filesBooklets: number;
-      filesTestTakers: number;
-      filesMetadata: number;
-      uploadResult: TestFilesUploadResultDto;
-    }> {
-    const headersRequest = this.createHeaders(authToken);
-    const filesEndpoint = url ?
-      `${url}/api/workspace/${tc_workspace}/files` :
-      `http://iqb-testcenter${server}.de/api/workspace/${tc_workspace}/files`;
-
+  private async importFiles(context: WorkspaceImport) {
+    const {
+      workspaceId, tcWorkspace, server, url, authToken, importOptions, overwriteFileIds, importRunId
+    } = context;
+    // This serial file loop owns the counts. Progress polling must never gate a file write.
+    let progress: ImportWorkspaceFilesProgressDto | undefined;
+    const filesEndpoint = `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tcWorkspace}/files`;
     try {
-      const { data: files } =
-        await this.httpService.axiosRef.get<ServerFilesResponse>(
-          filesEndpoint,
-          {
-            httpsAgent: agent,
-            headers: headersRequest
-          }
-        );
-
-      const {
-        units, definitions, player, codings, testTakers, booklets, metadata
-      } =
-        importOptions;
-
-      const playerArr: File[] =
-        player === 'true' ?
-          files.Resource.filter(f => f.name.includes('.html')) :
-          [];
-      const unitsArr: File[] = units === 'true' ? files.Unit : [];
-      const definitionsArr: File[] =
-        definitions === 'true' ?
-          files.Resource.filter(f => f.name.includes('.voud')) :
-          [];
-      const codingsArr: File[] =
-        codings === 'true' ?
-          files.Resource.filter(f => f.name.includes('.vocs')) :
-          [];
-      const bookletsArr: File[] =
-        booklets === 'true' ? (files.Booklet as unknown as File[]) : [];
-      const testTakersArr: File[] =
-        testTakers === 'true' ? (files.Testtakers as unknown as File[]) : [];
-      const metadataArr: File[] =
-        metadata === 'true' ?
-          files.Resource.filter(f => f.name.includes('.vomd')) :
-          [];
-
-      const overwriteIdSet = new Set((overwriteFileIds || []).filter(Boolean));
-      const onlyOverwriteSelected = overwriteIdSet.size > 0;
-
-      const optionBuckets: Record<ImportWorkspaceOptionKey, File[]> = {
-        definitions: definitionsArr,
-        units: unitsArr,
-        player: playerArr,
-        codings: codingsArr,
-        booklets: bookletsArr,
-        testTakers: testTakersArr,
-        metadata: metadataArr
-      };
-
-      const filteredOptionBuckets = (Object.keys(
-        optionBuckets
-      ) as ImportWorkspaceOptionKey[]).reduce(
-        (acc, optionKey) => {
-          const source = optionBuckets[optionKey];
-          acc[optionKey] = onlyOverwriteSelected ?
-            source.filter(f => overwriteIdSet.has(f.id)) :
-            source;
-          return acc;
-        },
-        {
-          definitions: [] as File[],
-          units: [] as File[],
-          player: [] as File[],
-          codings: [] as File[],
-          booklets: [] as File[],
-          testTakers: [] as File[],
-          metadata: [] as File[]
-        } as Record<ImportWorkspaceOptionKey, File[]>
-      );
-
+      const { data } = await this.httpService.axiosRef.get<ServerFilesResponse>(filesEndpoint, {
+        httpsAgent: agent,
+        timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
+        maxRedirects: 0,
+        headers: this.createHeaders(authToken)
+      });
+      const { groups, counts } = planTestcenterFiles(data, importOptions, overwriteFileIds);
       if (importRunId) {
-        await this.saveProgress(
-          workspace_id,
-          importRunId,
-          this.createInitialProgress(importRunId, filteredOptionBuckets)
-        );
+        progress = this.createInitialProgress(importRunId, groups);
+        await this.publishFileProgress(workspaceId, progress);
       }
 
-      const filesWithOption: Array<{
-        optionKey: ImportWorkspaceOptionKey;
-        file: File;
-      }> = (Object.keys(filteredOptionBuckets) as ImportWorkspaceOptionKey[])
-        .flatMap(
-          optionKey => filteredOptionBuckets[optionKey].map(file => ({
-            optionKey,
-            file
-          }))
-        );
-
-      const uploadedFiles: TestFilesUploadUploadedDto[] = [];
-      const failedFiles: TestFilesUploadFailedDto[] = [];
-      const conflicts: NonNullable<TestFilesUploadResultDto['conflicts']> = [];
-      const issues: TestResultsUploadIssueDto[] = [];
-
-      for (const { optionKey, file } of filesWithOption) {
-        await this.setCurrentFileProgress(
-          workspace_id,
-          importRunId,
-          optionKey,
-          file.name
-        );
-        try {
-          const fetched = await this.getFile(
-            file,
-            server,
-            tc_workspace,
-            authToken,
-            url
-          );
-
-          const dbEntries = this.createDatabaseEntries([fetched], workspace_id);
-          const perFileResult = await (
-            this.workspaceFilesService as unknown as {
-              testCenterImport: (
-                entries: Record<string, unknown>[],
-                overwriteFileIds?: string[]
-              ) => Promise<TestFilesUploadResultDto>;
-            }
-          ).testCenterImport(dbEntries, overwriteFileIds);
-
-          const uploadedCount =
-            Number(
-              perFileResult.uploaded ||
-                (perFileResult.uploadedFiles || []).length
-            ) || 0;
-          const failedCount =
-            Number(
-              perFileResult.failed || (perFileResult.failedFiles || []).length
-            ) || 0;
-
-          if ((perFileResult.uploadedFiles || []).length > 0) {
-            uploadedFiles.push(...(perFileResult.uploadedFiles || []));
-          } else if (uploadedCount > 0) {
-            uploadedFiles.push({
-              fileId: fetched.id,
-              filename: fetched.name,
-              fileType: fetched.type
-            });
-          }
-
-          if ((perFileResult.failedFiles || []).length > 0) {
-            failedFiles.push(...(perFileResult.failedFiles || []));
-          }
-          if ((perFileResult.conflicts || []).length > 0) {
-            conflicts.push(...(perFileResult.conflicts || []));
-          }
-          if ((perFileResult.issues || []).length > 0) {
-            issues.push(...(perFileResult.issues || []));
-          }
-
-          await this.applyFileResultProgress(
-            workspace_id,
-            importRunId,
-            optionKey,
-            uploadedCount,
-            failedCount
-          );
-        } catch (e) {
-          failedFiles.push({
-            filename: file.name,
-            reason: e instanceof Error ? e.message : 'Failed to fetch file'
-          });
-          await this.applyFileResultProgress(
-            workspace_id,
-            importRunId,
-            optionKey,
-            0,
-            1
-          );
+      const results = new TestcenterFileResults();
+      for (const { optionKey, files } of groups) {
+        for (const file of files) {
+          await this.setCurrentFileProgress(workspaceId, progress, optionKey, file.name);
+          const outcome = await this.importSingleFile(file, context);
+          const { uploaded, failed } = results.add(file, outcome);
+          await this.applyFileResultProgress(workspaceId, progress, optionKey, uploaded, failed);
         }
       }
-      const uploadResult: TestFilesUploadResultDto = {
-        total: filesWithOption.length,
-        uploaded: uploadedFiles.length,
-        failed: failedFiles.length,
-        uploadedFiles,
-        failedFiles,
-        conflicts,
-        issues: issues.length > 0 ? issues : undefined
-      };
-
-      if (importRunId) {
-        const progress = await this.loadProgress(workspace_id, importRunId);
-        if (progress) {
-          progress.status = 'completed';
-          progress.currentFile = undefined;
-          progress.currentOption = undefined;
-          progress.options = progress.options.map(option => ({
-            ...option,
-            currentFile: undefined,
-            status: option.processed >= option.planned ? 'completed' : option.status
-          }));
-          await this.saveProgress(workspace_id, importRunId, progress);
-        }
-      }
-
+      await this.finishFileProgress(workspaceId, progress);
+      const uploadResult = results.summary();
       return {
-        success: uploadResult.uploaded > 0,
-        testFiles: uploadResult.uploaded,
-        filesPlayer: playerArr.length,
-        filesUnits: unitsArr.length,
-        filesDefinitions: definitionsArr.length,
-        filesCodings: codingsArr.length,
-        filesBooklets: bookletsArr.length,
-        filesTestTakers: testTakersArr.length,
-        filesMetadata: metadataArr.length,
-        uploadResult
+        ...counts, success: uploadResult.uploaded > 0, testFiles: uploadResult.uploaded, uploadResult
       };
     } catch (error) {
-      this.logger.error('Error fetching files:');
+      const reason = error instanceof Error ? error.message : 'Unknown error';
+      this.logger.error('Error fetching Testcenter files');
+      if (!progress && importRunId) progress = this.createInitialProgress(importRunId);
+      await this.finishFileProgress(workspaceId, progress, reason);
       const uploadResult: TestFilesUploadResultDto = {
         total: 0,
         uploaded: 0,
         failed: 0,
         uploadedFiles: [],
-        failedFiles: [
-          {
-            filename: 'Testcenter import',
-            reason: error instanceof Error ? error.message : 'Unknown error'
-          }
-        ]
+        failedFiles: [{ filename: 'Testcenter import', reason }]
       };
-      if (importRunId) {
-        const progress = await this.loadProgress(workspace_id, importRunId);
-        if (progress) {
-          progress.status = 'failed';
-          progress.error = error instanceof Error ? error.message : 'Unknown error';
-          progress.currentFile = undefined;
-          progress.currentOption = undefined;
-          await this.saveProgress(workspace_id, importRunId, progress);
-        }
-      }
       return {
         success: false,
         testFiles: 0,
@@ -975,24 +712,51 @@ export class TestcenterService {
     }
   }
 
-  private createDatabaseEntries(
-    fetchedFiles: Array<{
-      data: File;
-      name: string;
-      type: string;
-      size: number;
-      id: string;
-    }>,
-    workspace_id: string
-  ): Record<string, unknown>[] {
-    return fetchedFiles.map(res => ({
-      filename: res.name,
-      file_id: res.id,
-      file_type: res.type,
-      file_size: res.size,
-      workspace_id: workspace_id,
-      data: res.data
-    }));
+  private async importSingleFile(
+    file: TestcenterFile,
+    context: WorkspaceImport
+  ): Promise<TestFilesUploadResultDto> {
+    try {
+      const {
+        server, tcWorkspace, authToken, url, workspaceId, overwriteFileIds
+      } = context;
+      const fetched = await this.getFile(file, server, tcWorkspace, authToken, url);
+      return await this.workspaceFilesService.testCenterImport([{
+        filename: fetched.name,
+        file_id: fetched.id,
+        file_type: fetched.type,
+        file_size: fetched.size,
+        workspace_id: workspaceId,
+        data: fetched.data
+      }], overwriteFileIds);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Failed to fetch file';
+      return {
+        total: 1, uploaded: 0, failed: 1, failedFiles: [{ filename: file.name, reason }]
+      };
+    }
+  }
+
+  private async finishFileProgress(
+    workspaceId: string,
+    progress: ImportWorkspaceFilesProgressDto | undefined,
+    error?: string
+  ): Promise<void> {
+    if (!progress) return;
+    progress.currentFile = undefined;
+    progress.currentOption = undefined;
+    if (error !== undefined) {
+      progress.status = 'failed';
+      progress.error = error;
+    } else {
+      progress.status = 'completed';
+      progress.options = progress.options.map(option => ({
+        ...option,
+        currentFile: undefined,
+        status: option.processed >= option.planned ? 'completed' : option.status
+      }));
+    }
+    await this.publishFileProgress(workspaceId, progress);
   }
 
   async importWorkspaceFiles(
@@ -1002,13 +766,155 @@ export class TestcenterService {
     url: string,
     authToken: string,
     importOptions: ImportOptions,
-    testGroups: string,
+    groups: string | string[],
     overwriteExistingLogs: boolean = true,
     overwriteFileIds?: string[],
     importRunId?: string,
-    responseOverwriteMode: TestResultsOverwriteMode = 'skip'
+    responseOverwriteMode: TestResultsOverwriteMode = 'skip',
+    actorUserId?: number
   ): Promise<Result> {
+    const testGroups = typeof groups === 'string' ? groups.split(',') : groups;
+    const audit: TestResultsImportAuditContext = {
+      workspaceId: Number(workspace_id),
+      actorUserId,
+      actorType: actorUserId ? 'user' : 'system',
+      correlationId: importRunId,
+      source: 'testcenter'
+    };
+    const context: WorkspaceImport = {
+      workspaceId: workspace_id,
+      tcWorkspace: tc_workspace,
+      server,
+      url,
+      authToken,
+      importOptions,
+      testGroups,
+      overwriteExistingLogs,
+      overwriteFileIds,
+      importRunId,
+      responseOverwriteMode,
+      audit
+    };
+    if (importOptions.responses !== 'true' && importOptions.logs !== 'true') {
+      return this.executeWorkspaceImport(context);
+    }
+    const cached = await this.loadProgress(workspace_id, importRunId);
+    if (cached?.result && cached.status !== 'running') return cached.result;
+
+    return withWorkspaceTestcenterImportLock(this.connection, Number(workspace_id), async () => {
+      // Check again after acquiring the cross-process lock to avoid replaying a finished run.
+      const previous = await this.loadProgress(workspace_id, importRunId);
+      if (previous?.result && previous.status !== 'running') return previous.result;
+      if (previous?.status === 'running') {
+        throw new ConflictException({
+          message: 'Für diese Lauf-ID liegt noch kein bestätigter Abschluss vor. Prüfen Sie den Status; starten Sie den Import nicht erneut.'
+        });
+      }
+      let progress: ImportWorkspaceFilesProgressDto | undefined;
+      if (importRunId) {
+        const now = Date.now();
+        progress = {
+          importRunId,
+          status: 'running',
+          totalPlanned: 1,
+          totalProcessed: 0,
+          totalUploaded: 0,
+          totalFailed: 0,
+          options: [],
+          startedAt: now,
+          updatedAt: now,
+          phaseStartedAt: now,
+          currentGroup: testGroups.join(',')
+        };
+        try {
+          await this.connection.getRepository(TestcenterImportRun).insert({
+            workspace_id: Number(workspace_id), import_run_id: importRunId, progress
+          });
+        } catch (error) {
+          this.logger.error(`Could not register Testcenter import ${importRunId}: ${getErrorMessage(error)}`);
+          throw new ServiceUnavailableException({
+            importNotStarted: true,
+            message: 'Der Importstatus kann nicht gespeichert werden. Es wurden keine Testdaten importiert.'
+          });
+        }
+        await this.cacheResultImportProgress(workspace_id, importRunId, progress);
+      }
+      const result = await this.executeWorkspaceImport(context);
+      if (importRunId && progress) await this.finishResultImport(workspace_id, importRunId, result, progress);
+      return result;
+    }).catch(error => {
+      if (error instanceof WorkspaceTestcenterImportBusyError) {
+        throw new ConflictException({ importNotStarted: true, message: error.message });
+      }
+      throw error;
+    });
+  }
+
+  private async updateResultImportPhase(workspaceId: string, importRunId: string | undefined, phase: TestcenterImportPhase): Promise<void> {
+    if (!importRunId) return;
+    try {
+      const progress = await this.loadProgress(workspaceId, importRunId);
+      if (!progress) return;
+      progress.phase = phase;
+      progress.phaseStartedAt = Date.now();
+      await this.saveResultImportProgress(workspaceId, importRunId, progress);
+      await this.cacheResultImportProgress(workspaceId, importRunId, progress);
+      this.logger.log(`Testcenter import ${importRunId}, workspace ${workspaceId}: ${phase}`);
+    } catch (error) {
+      this.logger.warn(`Could not update Testcenter import ${importRunId} phase: ${getErrorMessage(error)}`);
+    }
+  }
+
+  private async recordImportSummary(audit: TestResultsImportAuditContext, result: Result): Promise<void> {
+    try {
+      await this.connection.transaction(manager => JournalService.recordEventInTransaction(manager, {
+        workspaceId: audit.workspaceId,
+        actorUserId: audit.actorUserId,
+        actorType: audit.actorType,
+        correlationId: audit.correlationId,
+        eventType: 'TEST_RESULTS_IMPORTED',
+        entityType: 'workspace',
+        entityId: audit.workspaceId,
+        result: result.success ? 'success' : 'failure',
+        summary: 'Testcenter import finished',
+        details: { source: audit.source, phase: 'summary', issueCount: result.issues?.length || 0 }
+      }));
+    } catch (error) {
+      this.logger.warn(`Could not record Testcenter import summary: ${getErrorMessage(error)}`);
+      appendIssues(result, [{ level: 'warning', category: 'other', message: 'Import summary could not be recorded in the audit journal.' }]);
+    }
+  }
+
+  private async completeResultStep(
+    result: Result, step: 'responses' | 'logs', issues: TestResultsUploadIssueDto[], workspaceId: number
+  ): Promise<void> {
+    appendIssues(result, issues);
+    if (issues.some(issue => issue.level === 'error')) {
+      throw new Error(step === 'responses' ?
+        'Antworten wurden nicht vollständig importiert. Die betroffene Gruppe kann bereits Teildaten enthalten.' :
+        'Logs wurden nicht vollständig importiert. Bereits gespeicherte Antworten bleiben erhalten.');
+    }
+    result.completedSteps?.push(step);
+    try {
+      if (step === 'responses') {
+        const stats = await this.personService.getImportStatistics(workspaceId);
+        result.persons = stats.persons || 0;
+        result.booklets = stats.booklets || 0;
+        result.units = stats.units || 0;
+      } else {
+        Object.assign(result, await this.personService.getLogCoverageStats(workspaceId));
+      }
+    } catch (error) {
+      this.logger.warn(`Could not get ${step} import statistics: ${getErrorMessage(error)}`);
+    }
+  }
+
+  private async executeWorkspaceImport(context: WorkspaceImport): Promise<Result> {
+    const {
+      workspaceId, tcWorkspace, importOptions, testGroups, importRunId, audit
+    } = context;
     const { responses, logs } = importOptions;
+    const importsResults = responses === 'true' || logs === 'true';
     const result: Result = {
       success: false,
       testFiles: 0,
@@ -1017,127 +923,94 @@ export class TestcenterService {
       booklets: 0,
       units: 0,
       persons: 0,
-      importedGroups: testGroups.split(',').map(g => g.trim())
-    };
-
-    const appendIssues = (issues?: TestResultsUploadIssueDto[]): void => {
-      if (!issues || issues.length === 0) {
-        return;
-      }
-      if (!result.issues) result.issues = [];
-      result.issues.push(...issues);
+      importedGroups: [],
+      completedSteps: []
     };
 
     try {
       if (responses === 'true') {
-        const responsePromises = await this.importResponses(
-          workspace_id,
-          tc_workspace,
-          server,
-          url,
-          authToken,
-          testGroups,
-          responseOverwriteMode
-        );
-        result.responses = responsePromises.length;
-        const responseResults = await Promise.all(responsePromises);
-        responseResults.forEach(res => {
-          if (res && typeof res === 'object' && 'issues' in res && Array.isArray(res.issues)) {
-            appendIssues(res.issues);
-          }
-        });
-
-        try {
-          const stats = await this.personService.getImportStatistics(
-            Number(workspace_id)
-          );
-          result.persons = stats.persons || 0;
-          result.booklets = stats.booklets || 0;
-          result.units = stats.units || 0;
-        } catch (statsError) {
-          this.logger.warn(`Could not get import statistics: ${statsError.message}`);
-        }
+        // This field counts requested reports, even if a later batch fails.
+        result.responses = 1;
+        const issues = await this.importResponses(context);
+        await this.completeResultStep(result, 'responses', issues, audit.workspaceId);
       }
-
       if (logs === 'true') {
-        const { issues: logsIssues } = await this.importLogs(
-          workspace_id,
-          tc_workspace,
-          server,
-          url,
-          authToken,
-          testGroups,
-          overwriteExistingLogs
-        );
-        result.logs = 1; // Mark that log import was triggered
-        appendIssues(logsIssues);
-
-        // Calculate log coverage statistics
-        try {
-          const logStats = await this.personService.getLogCoverageStats(Number(workspace_id));
-          result.bookletsWithLogs = logStats.bookletsWithLogs;
-          result.totalBooklets = logStats.totalBooklets;
-          result.unitsWithLogs = logStats.unitsWithLogs;
-          result.totalUnits = logStats.totalUnits;
-          result.bookletDetails = logStats.bookletDetails;
-          result.unitDetails = logStats.unitDetails;
-        } catch (statsError) {
-          this.logger.warn(`Could not get log coverage statistics: ${statsError.message}`);
-        }
+        const issues = await this.importLogs(context);
+        result.logs = 1;
+        await this.completeResultStep(result, 'logs', issues, audit.workspaceId);
       }
 
       const shouldImportFiles = this.shouldImportFiles(importOptions);
       if (shouldImportFiles) {
-        const filesResult = await this.importFiles(
-          workspace_id,
-          tc_workspace,
-          server,
-          url,
-          authToken,
-          importOptions,
-          overwriteFileIds,
-          importRunId
-        );
-        result.testFiles = filesResult.testFiles;
-        result.success = filesResult.success;
-        result.filesPlayer = filesResult.filesPlayer;
-        result.filesUnits = filesResult.filesUnits;
-        result.filesDefinitions = filesResult.filesDefinitions;
-        result.filesCodings = filesResult.filesCodings;
-        result.filesBooklets = filesResult.filesBooklets;
-        result.filesTestTakers = filesResult.filesTestTakers;
-        result.filesMetadata = filesResult.filesMetadata;
-        result.testFilesUploadResult = filesResult.uploadResult;
-        appendIssues(filesResult.uploadResult.issues);
+        const { uploadResult, ...counts } = await this.importFiles(context);
+        Object.assign(result, counts, { testFilesUploadResult: uploadResult });
+        appendIssues(result, uploadResult.issues);
       }
 
       if (responses === 'true') {
-        await this.attachCodingFreshnessSummary(Number(workspace_id), result);
+        await this.updateResultImportPhase(workspaceId, importRunId, 'finalizing');
+        await this.attachCodingFreshnessSummary(audit.workspaceId, result);
       }
-      if (responses === 'true' || logs === 'true') {
-        await this.invalidateWorkspaceOverviewCache(workspace_id, result);
+      if (importsResults) {
+        await this.invalidateWorkspaceOverviewCache(workspaceId, result);
       }
-      result.success = true;
+      result.success = !result.issues?.some(issue => issue.level === 'error') &&
+        (!shouldImportFiles || result.success);
+      if (result.success) result.importedGroups = testGroups.map(g => g.trim()).filter(Boolean);
       return result;
     } catch (error) {
       this.logger.error(
-        `Error during importWorkspaceFiles for workspace ${workspace_id}, tc_workspace ${tc_workspace}: ${
-          error?.message || error
+        `Error during importWorkspaceFiles for workspace ${workspaceId}, tcWorkspace ${tcWorkspace}: ${
+          getErrorMessage(error) || error
         }`
       );
-      if (importRunId) {
-        const progress = await this.loadProgress(workspace_id, importRunId);
-        if (progress) {
-          progress.status = 'failed';
-          progress.error = error?.message || 'Unknown error';
-          progress.currentFile = undefined;
-          progress.currentOption = undefined;
-          await this.saveProgress(workspace_id, importRunId, progress);
-        }
-      }
+      appendIssues(result, [{ level: 'error', category: 'other', message: getErrorMessage(error) || 'Testcenter-Import fehlgeschlagen.' }]);
       result.success = false;
+      if (importsResults) {
+        await this.invalidateWorkspaceOverviewCache(workspaceId, result);
+      } else if (importRunId) {
+        await this.finishFileProgress(workspaceId, this.createInitialProgress(importRunId), getErrorMessage(error));
+      }
       return result;
+    } finally {
+      if (importsResults) await this.recordImportSummary(audit, result);
     }
+  }
+
+  private async finishResultImport(workspaceId: string, importRunId: string, result: Result, initialProgress: ImportWorkspaceFilesProgressDto): Promise<void> {
+    let progress = initialProgress;
+    try {
+      progress = await this.loadProgress(workspaceId, importRunId) || initialProgress;
+    } catch (error) {
+      this.logger.warn(`Could not read Testcenter import ${importRunId} before finalizing: ${getErrorMessage(error)}`);
+    }
+    progress.status = result.success ? 'completed' : 'failed';
+    progress.totalProcessed = 1;
+    progress.totalUploaded = result.success ? 1 : 0;
+    progress.totalFailed = result.success ? 0 : 1;
+    progress.error = result.issues?.find(issue => issue.level === 'error')?.message;
+    // Keep reconnect results compact; coverage details describe the whole workspace.
+    progress.result = { ...result, bookletDetails: undefined, unitDetails: undefined };
+    let persisted = false;
+    for (let attempt = 0; attempt < 3 && !persisted; attempt += 1) {
+      try {
+        await this.saveResultImportProgress(workspaceId, importRunId, progress);
+        persisted = true;
+      } catch (error) {
+        this.logger.error(`Could not store Testcenter import ${importRunId} outcome (attempt ${attempt + 1}): ${getErrorMessage(error)}`);
+        if (attempt < 2) await new Promise(resolve => { setTimeout(resolve, 100); });
+      }
+    }
+    if (!persisted) {
+      result.issues = [...(result.issues || []), {
+        level: 'warning',
+        category: 'other',
+        message: 'Das Importergebnis konnte nicht dauerhaft gespeichert werden. Bereits importierte Daten bleiben erhalten. Starten Sie diesen Lauf nicht erneut; prüfen Sie den Status oder wenden Sie sich mit der Lauf-ID an die Administration.'
+      }];
+      progress.result = { ...result, bookletDetails: undefined, unitDetails: undefined };
+    }
+    await this.cacheResultImportProgress(workspaceId, importRunId, progress);
+    this.logger.log(`Testcenter import ${importRunId}: ${progress.status}, outcome persisted: ${persisted}, elapsed ${Date.now() - (progress.startedAt || Date.now())} ms`);
   }
 
   private async invalidateWorkspaceOverviewCache(
@@ -1166,11 +1039,7 @@ export class TestcenterService {
     issues: TestResultsUploadIssueDto[]
   ): Promise<void> {
     try {
-      await Promise.all([
-        this.codingAnalysisService?.invalidateCache(workspaceId),
-        this.workspaceTestResultsService.invalidateCodingStatisticsCache(workspaceId),
-        this.workspaceTestResultsService.invalidateCodingAvailabilityCache(workspaceId)
-      ]);
+      await invalidateResponseCaches(workspaceId, this.workspaceTestResultsService, this.codingAnalysisService);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Could not invalidate coding caches after Testcenter response import: ${detail}`);
@@ -1181,52 +1050,6 @@ export class TestcenterService {
           'Der Testcenter-Import wurde verarbeitet, aber Kodierstatistiken, Antwort-Analyse oder verfügbare Fälle konnten nicht zuverlässig aktualisiert werden. Die Werte können sich nach Aktualisierung noch ändern.'
       });
     }
-  }
-
-  private responseImportMutatedTestResults(
-    mutationSummary: Partial<TestResultsMutationSummary>
-  ): boolean {
-    return (mutationSummary.addedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.changedUnitIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseIds?.length || 0) > 0 ||
-      (mutationSummary.addedResponseCount || 0) > 0 ||
-      (mutationSummary.changedResponseCount || 0) > 0 ||
-      (mutationSummary.savedResponseCount || 0) > 0 ||
-      (mutationSummary.deletedResponseCount || 0) > 0;
-  }
-
-  private createMutationSummary(): TestResultsMutationSummary {
-    return {
-      addedUnitIds: [],
-      changedUnitIds: [],
-      addedResponseIds: [],
-      addedResponseCount: 0,
-      changedResponseCount: 0,
-      savedResponseCount: 0,
-      deletedResponseCount: 0,
-      skippedExistingResponseCount: 0
-    };
-  }
-
-  private mergeMutationSummary(
-    target: TestResultsMutationSummary,
-    source?: Partial<TestResultsMutationSummary> | null
-  ): void {
-    if (!source) {
-      return;
-    }
-    target.addedUnitIds.push(...(source.addedUnitIds || []));
-    target.changedUnitIds.push(...(source.changedUnitIds || []));
-    target.addedResponseIds?.push(...(source.addedResponseIds || []));
-    target.addedResponseCount += source.addedResponseCount || 0;
-    target.changedResponseCount += source.changedResponseCount || 0;
-    target.savedResponseCount =
-      (target.savedResponseCount || 0) + (source.savedResponseCount || 0);
-    target.deletedResponseCount =
-      (target.deletedResponseCount || 0) + (source.deletedResponseCount || 0);
-    target.skippedExistingResponseCount =
-      (target.skippedExistingResponseCount || 0) +
-      (source.skippedExistingResponseCount || 0);
   }
 
   private async updateCodingFreshnessAfterResponseImport(
@@ -1246,22 +1069,9 @@ export class TestcenterService {
     }
 
     try {
-      await this.codingFreshnessService.markUnitsPendingAfterImport(
-        workspaceId,
-        addedUnitIds,
-        mutationSummary.addedResponseCount
-      );
-      if (addedResponseIds.length > 0) {
-        await this.codingFreshnessService.markResponsesPendingAfterImport(
-          workspaceId,
-          addedResponseIds
-        );
-      }
-      await this.codingFreshnessService.markUnitsStaleAfterResultChange(
-        workspaceId,
-        changedUnitIds,
-        'RESULT_UPDATED'
-      );
+      await updateResponseFreshness(workspaceId, {
+        ...mutationSummary, addedUnitIds, changedUnitIds, addedResponseIds
+      }, this.codingFreshnessService);
     } catch (error) {
       const detail = error instanceof Error ? error.message : 'Unknown error';
       this.logger.warn(`Could not update coding freshness after Testcenter import: ${detail}`);
@@ -1324,24 +1134,26 @@ export class TestcenterService {
   }
 
   async getFile(
-    file: File,
+    file: TestcenterFile,
     server: string,
     tcWorkspace: string,
     authToken: string,
     url?: string
   ): Promise<{
-      data: File;
-      name: string;
-      type: string;
-      size: number;
-      id: string;
-    }> {
+    data: TestcenterFile;
+    name: string;
+    type: string;
+    size: number;
+    id: string;
+  }> {
     const headersRequest = this.createHeaders(authToken);
-    const requestUrl = this.buildFileRequestUrl(file, server, tcWorkspace, url);
+    const requestUrl = await this.buildFileRequestUrl(file, server, tcWorkspace, url);
 
     try {
-      const response = await this.httpService.axiosRef.get<File>(requestUrl, {
+      const response = await this.httpService.axiosRef.get<TestcenterFile>(requestUrl, {
         httpsAgent: agent,
+        timeout: TESTCENTER_REQUEST_TIMEOUT_MS,
+        maxRedirects: 0,
         headers: headersRequest
       });
 
@@ -1358,14 +1170,26 @@ export class TestcenterService {
     }
   }
 
-  private buildFileRequestUrl(
-    file: File,
+  private async finalizeResponseImport(workspaceId: number, summary: TestResultsMutationSummary, issues: TestResultsUploadIssueDto[]): Promise<void> {
+    const mutated = hasResponseChanges(summary);
+    try {
+      await this.updateCodingFreshnessAfterResponseImport(workspaceId, summary, issues);
+    } finally {
+      if (mutated) await this.invalidateCodingCachesAfterResponsesImport(workspaceId, issues);
+    }
+  }
+
+  private async testcenterBaseUrl(server: string, url?: string): Promise<string> {
+    return this.instances ? this.instances.resolve(server, url) :
+      resolveTestcenterBaseUrl(server, url, this.configService?.get<string>('TESTCENTER_ALLOWED_URLS'));
+  }
+
+  private async buildFileRequestUrl(
+    file: TestcenterFile,
     server: string,
     tcWorkspace: string,
     url?: string
-  ): string {
-    return url ?
-      `${url}/api/workspace/${tcWorkspace}/file/${file.type}/${file.name}` :
-      `http://iqb-testcenter${server}.de/api/workspace/${tcWorkspace}/file/${file.type}/${file.name}`;
+  ): Promise<string> {
+    return `${await this.testcenterBaseUrl(server, url)}/api/workspace/${tcWorkspace}/file/${file.type}/${file.name}`;
   }
 }

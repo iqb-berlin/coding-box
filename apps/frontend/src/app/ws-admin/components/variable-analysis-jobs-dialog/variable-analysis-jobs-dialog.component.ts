@@ -1,4 +1,9 @@
-import { Component, Inject, OnInit } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  Component, OnInit, ChangeDetectionStrategy, signal, DestroyRef, inject
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Subject, takeUntil } from 'rxjs';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { CommonModule } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
@@ -13,6 +18,7 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { VariableAnalysisJobDto } from '../../../models/variable-analysis-job.dto';
 import { VariableAnalysisService, JobCancelResult } from '../../../shared/services/response/variable-analysis.service';
 
@@ -22,11 +28,12 @@ export interface VariableAnalysisJobsDialogData {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-variable-analysis-jobs-dialog',
   templateUrl: './variable-analysis-jobs-dialog.component.html',
   styleUrls: ['./variable-analysis-jobs-dialog.component.scss'],
   standalone: true,
-  imports: [
+  imports: [TranslateModule,
     CommonModule,
     FormsModule,
     MatButtonModule,
@@ -42,67 +49,76 @@ export interface VariableAnalysisJobsDialogData {
   ]
 })
 export class VariableAnalysisJobsDialogComponent implements OnInit {
-  displayedColumns: string[] = ['id', 'status', 'createdAt', 'unitId', 'variableId', 'actions'];
-  isLoading = false;
+  private readonly uiTranslate = injectUiTranslator();
 
-  constructor(
-    public dialogRef: MatDialogRef<VariableAnalysisJobsDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: VariableAnalysisJobsDialogData,
-    private variableAnalysisService: VariableAnalysisService,
-    private snackBar: MatSnackBar
-  ) { }
+  dialogRef = inject<MatDialogRef<VariableAnalysisJobsDialogComponent>>(MatDialogRef);
+  data = inject<VariableAnalysisJobsDialogData>(MAT_DIALOG_DATA);
+  private variableAnalysisService = inject(VariableAnalysisService);
+  private snackBar = inject(MatSnackBar);
+
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly refreshCancel$ = new Subject<void>();
+  displayedColumns: string[] = ['id', 'status', 'createdAt', 'unitId', 'variableId', 'actions'];
+  readonly isLoading = signal(false);
+  readonly jobs = signal<VariableAnalysisJobDto[]>([]);
+
+  constructor() {
+    this.jobs.set([...this.data.jobs]);
+  }
 
   ngOnInit(): void {
     this.refreshJobs();
   }
 
   refreshJobs(): void {
-    this.isLoading = true;
+    this.refreshCancel$.next();
+    this.isLoading.set(true);
     this.variableAnalysisService.getAllJobs(this.data.workspaceId)
+      .pipe(takeUntil(this.refreshCancel$), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (jobs: VariableAnalysisJobDto[]) => {
-          this.data.jobs = jobs.filter(job => job.type === 'variable-analysis');
-          this.isLoading = false;
+          this.jobs.set(jobs.filter(job => job.type === 'variable-analysis'));
+          this.isLoading.set(false);
         },
         error: () => {
           this.snackBar.open(
-            'Fehler beim Laden der Analyse-Aufträge',
-            'Fehler',
+            this.uiTranslate('variable-analysis.error-loading-jobs'),
+            this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
             { duration: 3000 }
           );
-          this.isLoading = false;
+          this.isLoading.set(false);
         }
       });
   }
 
   cancelJob(jobId: number | string): void {
-    this.isLoading = true;
-    this.variableAnalysisService.cancelJob(this.data.workspaceId, jobId)
+    this.isLoading.set(true);
+    this.variableAnalysisService.cancelJob(this.data.workspaceId, jobId).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: (result: JobCancelResult) => {
           if (result.success) {
             this.snackBar.open(
-              result.message || 'Analyse-Auftrag erfolgreich abgebrochen',
+              result.message || this.uiTranslate('variable-analysis.job-cancelled'),
               'OK',
               { duration: 3000 }
             );
             this.refreshJobs();
           } else {
             this.snackBar.open(
-              result.message || 'Fehler beim Abbrechen des Analyse-Auftrags',
-              'Fehler',
+              result.message || this.uiTranslate('variable-analysis.error-cancelling-job'),
+              this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
               { duration: 3000 }
             );
-            this.isLoading = false;
+            this.isLoading.set(false);
           }
         },
         error: () => {
           this.snackBar.open(
-            'Fehler beim Abbrechen des Analyse-Auftrags',
-            'Fehler',
+            this.uiTranslate('variable-analysis.error-cancelling-job'),
+            this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
             { duration: 3000 }
           );
-          this.isLoading = false;
+          this.isLoading.set(false);
         }
       });
   }

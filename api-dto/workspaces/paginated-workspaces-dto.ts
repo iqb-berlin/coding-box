@@ -3,14 +3,14 @@ import { WorkspaceInListDto } from './workspace-in-list-dto';
 
 export class PaginatedWorkspacesDto {
   @ApiProperty({ type: () => [WorkspaceInListDto] })
-    data!: WorkspaceInListDto[];
+  data!: WorkspaceInListDto[];
 
   @ApiProperty({ example: 3 })
-    total!: number;
+  total!: number;
 
   @ApiProperty({ example: 1 })
-    page!: number;
+  page!: number;
 
   @ApiProperty({ example: 20 })
-    limit!: number;
+  limit!: number;
 }

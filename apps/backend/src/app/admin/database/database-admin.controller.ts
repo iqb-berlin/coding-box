@@ -11,8 +11,8 @@ import {
   Res,
   UseGuards
 } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bull';
-import { Job, Queue } from 'bull';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Job, Queue } from 'bullmq';
 import {
   ApiBearerAuth,
   ApiOkResponse,
@@ -22,12 +22,15 @@ import {
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import * as fs from 'fs';
+import { withQueueJobId } from '../../job-queue/job-queue.util';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AdminGuard } from '../admin.guard';
 import {
   DatabaseExportJobData,
   DatabaseExportJobResult
 } from './database-export.processor';
+
+import { readDatabaseExportProgress, type DatabaseExportPhase } from './database-export-progress';
 
 interface RequestWithUser extends Request {
   user: {
@@ -36,6 +39,7 @@ interface RequestWithUser extends Request {
 }
 
 interface DatabaseExportJobStatusResponse {
+  phase?: DatabaseExportPhase;
   status: string;
   progress: number;
   result?: PublicDatabaseExportJobResult;
@@ -69,6 +73,7 @@ export class DatabaseAdminController {
     const runningJobs = await this.databaseExportQueue.getJobs([
       'active',
       'waiting',
+      'prioritized',
       'delayed'
     ]);
 
@@ -80,9 +85,9 @@ export class DatabaseAdminController {
       );
     }
 
-    const job = await this.databaseExportQueue.add({
+    const job = await this.databaseExportQueue.add('database-export', {
       requestedByUserId: Number(req.user.id)
-    });
+    }, withQueueJobId());
 
     return {
       jobId: String(job.id),
@@ -115,12 +120,10 @@ export class DatabaseAdminController {
 
     const state = await job.getState();
     const status = this.mapJobState(state, job);
-    const progressValue = await job.progress();
-    const progress = this.toNumericProgress(progressValue, status);
 
     return {
       status,
-      progress,
+      ...readDatabaseExportProgress(job.progress, status),
       ...(status === 'completed' && job.returnvalue ?
         { result: this.toPublicJobResult(job.returnvalue as DatabaseExportJobResult) } :
         {}),
@@ -144,8 +147,8 @@ export class DatabaseAdminController {
   @UseGuards(JwtAuthGuard, AdminGuard)
   async downloadDatabaseExport(
     @Param('jobId') jobId: string,
-      @Req() req: RequestWithUser,
-      @Res() res: Response
+    @Req() req: RequestWithUser,
+    @Res() res: Response
   ): Promise<void> {
     const job = await this.databaseExportQueue.getJob(jobId);
     if (!job) {
@@ -218,18 +221,6 @@ export class DatabaseAdminController {
       default:
         return 'failed';
     }
-  }
-
-  private toNumericProgress(progress: unknown, status: string): number {
-    if (typeof progress === 'number') {
-      return Math.max(0, Math.min(100, Math.round(progress)));
-    }
-
-    if (status === 'completed') {
-      return 100;
-    }
-
-    return 0;
   }
 
   private toPublicJobResult(

@@ -52,10 +52,6 @@ describe('ResponseService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('deleteMultipleResponses', () => {
     it('should batch delete and invalidate cache on success', () => {
       const responseIds = [1, 2];
@@ -77,6 +73,18 @@ describe('ResponseService', () => {
   });
 
   describe('searchResponses', () => {
+    it('propagates search failures instead of returning an empty page', () => {
+      const next = jest.fn();
+      const error = jest.fn();
+      service.searchResponses(mockWorkspaceId, { codedStatus: '5' }).subscribe({ next, error });
+
+      httpMock.expectOne(request => request.url.endsWith('/responses/search'))
+        .flush({ message: 'Search timed out' }, { status: 400, statusText: 'Bad Request' });
+
+      expect(next).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }));
+    });
+
     it('should build query params correctly', () => {
       const searchParams = {
         version: 'v1' as const,
@@ -125,6 +133,19 @@ describe('ResponseService', () => {
         request.params.get('limit') === '50'
       );
       req.flush(mockResponse);
+    });
+  });
+  describe('deleteTestPersons', () => {
+    it.each([200, 400, 403, 500, 0])('invalidates caches only after successful deletion (HTTP %s)', status => {
+      const received: boolean[] = [];
+      service.deleteTestPersons(mockWorkspaceId, [7, 8]).subscribe(result => received.push(result));
+      const request = httpMock.expectOne(req => req.url === `${mockServerUrl}admin/workspace/${mockWorkspaceId}/test-results`);
+      expect(request.request.params.get('testPersons')).toBe('7,8');
+      if (status === 0) request.error(new ProgressEvent('error'));
+      else request.flush(null, { status, statusText: status === 200 ? 'OK' : 'Failed' });
+      expect(received).toEqual([status === 200]);
+      expect(testResultServiceMock.invalidateCache).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+      expect(validationTaskStateServiceMock.invalidateWorkspace).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
     });
   });
 });

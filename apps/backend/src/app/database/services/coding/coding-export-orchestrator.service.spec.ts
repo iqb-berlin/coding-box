@@ -281,50 +281,13 @@ describe('CodingExportOrchestratorService', () => {
     );
   });
 
-  it('routes unscoped detailed exports to the cancellable export service', async () => {
-    const { service, codingExportService } = createService();
-    const buffer = Buffer.from('csv');
-    const checkCancellation = jest.fn();
-    const req = {} as never;
-    codingExportService.exportCodingResultsDetailed.mockResolvedValue(buffer);
-
-    await expect(service.exportDetailed({
-      workspaceId: 5,
-      outputCommentsInsteadOfCodes: true,
-      includeReplayUrl: true,
-      anonymizeCoders: true,
-      usePseudoCoders: false,
-      authToken: 'token',
-      req,
-      excludeAutoCoded: true,
-      checkCancellation
-    })).resolves.toBe(buffer);
-
-    expect(codingExportService.exportCodingResultsDetailed).toHaveBeenCalledWith(
-      5,
-      true,
-      true,
-      true,
-      false,
-      'token',
-      req,
-      true,
-      checkCancellation,
-      undefined,
-      undefined,
-      undefined,
-      '',
-      false
-    );
-  });
-
-  it('keeps scoped detailed exports on the monolithic path to preserve job filters', async () => {
-    const { service, codingExportService } = createService();
-    const buffer = Buffer.from('csv');
-    const checkCancellation = jest.fn();
-    codingExportService.exportCodingResultsDetailed.mockResolvedValue(buffer);
-
-    await expect(service.exportDetailed({
+  it.each([
+    { workspaceId: 5 },
+    {
+      workspaceId: 5, req: {} as never, includeReplayUrl: true, authToken: 'token'
+    },
+    { workspaceId: 5, includeReplayUrl: true, serverUrl: 'http://app.example' },
+    {
       workspaceId: 5,
       outputCommentsInsteadOfCodes: true,
       includeReplayUrl: true,
@@ -333,95 +296,19 @@ describe('CodingExportOrchestratorService', () => {
       usePseudoCoders: false,
       authToken: 'token',
       excludeAutoCoded: true,
-      checkCancellation,
       jobDefinitionIds: [1],
       coderTrainingIds: [2],
       coderIds: [3],
       serverUrl: 'http://app.example'
-    })).resolves.toBe(buffer);
-
-    expect(codingExportService.exportCodingResultsDetailed).toHaveBeenCalledWith(
-      5,
-      true,
-      true,
-      true,
-      false,
-      'token',
-      undefined,
-      true,
-      checkCancellation,
-      [1],
-      [2],
-      [3],
-      'http://app.example',
-      true
-    );
-  });
-
-  it('keeps background detailed replay URL exports on the monolithic path', async () => {
+    }
+  ])('preserves the same detailed options for direct and background exports %#', async input => {
     const { service, codingExportService } = createService();
-    const buffer = Buffer.from('csv');
-    codingExportService.exportCodingResultsDetailed.mockResolvedValue(buffer);
-
-    await expect(service.exportDetailed({
-      workspaceId: 5,
-      includeReplayUrl: true,
-      serverUrl: 'http://app.example'
-    })).resolves.toBe(buffer);
-
-    expect(codingExportService.exportCodingResultsDetailed).toHaveBeenCalledWith(
-      5,
-      false,
-      true,
-      false,
-      false,
-      '',
-      undefined,
-      false,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      'http://app.example',
-      false
-    );
-  });
-
-  it('routes detailed file exports to the monolithic file export path', async () => {
-    const { service, codingExportService } = createService();
-    const checkCancellation = jest.fn();
-
-    await expect(service.exportDetailedToFile('/tmp/detailed.csv', {
-      workspaceId: 5,
-      outputCommentsInsteadOfCodes: true,
-      includeReplayUrl: true,
-      anonymizeCoders: true,
-      usePseudoCoders: false,
-      authToken: 'token',
-      excludeAutoCoded: true,
-      checkCancellation,
-      jobDefinitionIds: [1],
-      coderTrainingIds: [2],
-      coderIds: [3],
-      serverUrl: 'http://app.example'
-    })).resolves.toBeUndefined();
-
-    expect(codingExportService.exportCodingResultsDetailedToFile).toHaveBeenCalledWith(
-      '/tmp/detailed.csv',
-      5,
-      true,
-      true,
-      true,
-      false,
-      'token',
-      undefined,
-      true,
-      checkCancellation,
-      [1],
-      [2],
-      [3],
-      'http://app.example',
-      false
-    );
+    const options = Object.freeze({ ...input, checkCancellation: jest.fn() });
+    const csv = Buffer.from('csv');
+    codingExportService.exportCodingResultsDetailed.mockResolvedValue(csv);
+    await expect(service.exportDetailed(options)).resolves.toBe(csv);
+    expect(codingExportService.exportCodingResultsDetailed).toHaveBeenCalledWith(options);
+    await service.exportDetailedToFile('/tmp/detailed.csv', options);
+    expect(codingExportService.exportCodingResultsDetailedToFile).toHaveBeenCalledWith('/tmp/detailed.csv', options);
   });
 });

@@ -1,6 +1,5 @@
 import {
   BadRequestException,
-  Body,
   Controller,
   Delete,
   Get,
@@ -14,42 +13,67 @@ import {
   UseGuards,
   UseInterceptors,
   UploadedFiles,
-  Put
+  Put,
+  ParseIntPipe, Req,
+  ParseBoolPipe, DefaultValuePipe, Res, Next
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
 import {
   ApiBearerAuth,
   ApiConsumes,
   ApiConflictResponse,
+  ApiExtraModels,
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiTags,
-  ApiBadRequestResponse
+  ApiBadRequestResponse,
+  ApiQuery,
+  getSchemaPath
 } from '@nestjs/swagger';
-import { Repository } from 'typeorm';
 import { FilesInterceptor } from '@nestjs/platform-express';
-import { FilesDto } from '../../../../../../api-dto/files/files.dto';
+import type { NextFunction, Request, Response } from 'express';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import { ValidatedBody } from '../../http/validated-body.decorator';
+import { FilesInListDto } from '../../../../../../api-dto/files/files-in-list.dto';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { FileDownloadDto } from '../../../../../../api-dto/files/file-download.dto';
+import { workspaceFilePagination } from '../../database/services/workspace/workspace-file-query.service';
 import { WorkspaceFilesService, WorkspaceCoreService } from '../../database/services/workspace';
 import { TestFilesUploadResultDto } from '../../../../../../api-dto/files/test-files-upload-result.dto';
-import { WorkspaceSettingsDto } from '../../../../../../api-dto/workspaces/workspace-settings-dto';
 import { PersonService } from '../../database/services/test-results';
 import { CodingStatisticsService, CodingValidationService } from '../../database/services/coding';
-import { Setting } from '../../database/entities/setting.entity';
-import {
-  getWorkspaceRegexSearchEnabled,
-  toRegexSearchException
-} from '../../utils/regex-search.util';
+import { toRegexSearchException } from '../../utils/regex-search.util';
+import { WorkspaceSettingsService } from '../../workspace/workspace-settings.service';
+
+import { WorkspaceZipDownload } from './workspace-zip-download';
+import { workspaceDownloadPath } from './workspace-download-ticket';
+
+const MAX_FILE_TYPES = 100;
+const MAX_ZIP_SIZE = 500 * 1024 * 1024;
+
+function readZipFileTypes(fileTypes?: string[]): string[] {
+  if (!fileTypes) return [];
+  if (!Array.isArray(fileTypes)) {
+    throw new BadRequestException('File types must be an array of strings.');
+  }
+  if (fileTypes.length > MAX_FILE_TYPES) {
+    throw new BadRequestException(`Maximum ${MAX_FILE_TYPES} file types allowed.`);
+  }
+  const requestedTypes = fileTypes.filter(type => typeof type === 'string' && type.trim().length > 0);
+  if (!requestedTypes.length && fileTypes.length > 0) {
+    throw new BadRequestException('All file types must be non-empty strings.');
+  }
+  return requestedTypes;
+}
 
 @ApiTags('Admin Workspace Files')
 @Controller('admin/workspace')
 export class WorkspaceFilesController {
   private readonly logger = new Logger(WorkspaceFilesController.name);
+  private readonly zipDownload = new WorkspaceZipDownload();
 
   constructor(
     private readonly workspaceFilesService: WorkspaceFilesService,
@@ -57,11 +81,18 @@ export class WorkspaceFilesController {
     private readonly personService: PersonService,
     private readonly codingStatisticsService: CodingStatisticsService,
     private readonly codingValidationService: CodingValidationService,
-    @InjectRepository(Setting)
-    private readonly settingRepository: Repository<Setting>
+    private readonly workspaceSettings: WorkspaceSettingsService
   ) { }
 
   @Get(':workspace_id/files')
+  @ApiExtraModels(FilesInListDto)
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', default: 1 } })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Page size, clamped to 1–10000.',
+    schema: { type: 'integer', default: 20 }
+  })
   @ApiTags('admin workspace')
   @ApiBearerAuth()
   @ApiOperation({
@@ -82,7 +113,7 @@ export class WorkspaceFilesController {
       properties: {
         data: {
           type: 'array',
-          items: { $ref: '#/components/schemas/FilesDto' }
+          items: { $ref: getSchemaPath(FilesInListDto) }
         },
         total: { type: 'number' },
         page: { type: 'number' },
@@ -101,31 +132,31 @@ export class WorkspaceFilesController {
   @RequireAccessLevel(3)
   async findFiles(
     @Param('workspace_id') workspace_id: number,
-                           @Query('page') page: number = 1,
-                           @Query('limit') limit: number = 20,
-                           @Query('fileType') fileType?: string,
-                           @Query('fileSize') fileSize?: string,
-                           @Query('searchText') searchText?: string,
-                           @Query('regexSearch') regexSearch?: string
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number = 1,
+    @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number = 20,
+    @Query('fileType') fileType?: string,
+    @Query('fileSize') fileSize?: string,
+    @Query('searchText') searchText?: string,
+    @Query('regexSearch', new ParseBoolPipe({ optional: true })) regexSearch?: boolean
   ): Promise<{
-        data: FilesDto[];
-        total: number;
-        page: number;
-        limit: number;
-        fileTypes: string[];
-      }> {
+    data: FilesInListDto[];
+    total: number;
+    page: number;
+    limit: number;
+    fileTypes: string[];
+  }> {
     if (!workspace_id || workspace_id <= 0) {
       throw new BadRequestException(
         'Invalid workspace ID. Please provide a valid ID.'
       );
     }
     try {
-      const effectiveRegexSearch = regexSearch === 'true' &&
-        await getWorkspaceRegexSearchEnabled(this.settingRepository, workspace_id);
+      const effectiveRegexSearch = regexSearch === true &&
+        await this.workspaceSettings.isRegexSearchEnabled(workspace_id);
+      const pagination = workspaceFilePagination(page, limit);
       const [files, total, fileTypes] =
         await this.workspaceFilesService.findFiles(workspace_id, {
-          page,
-          limit,
+          ...pagination,
           fileType,
           fileSize,
           searchText,
@@ -134,8 +165,7 @@ export class WorkspaceFilesController {
       return {
         data: files,
         total,
-        page,
-        limit,
+        ...pagination,
         fileTypes
       };
     } catch (error) {
@@ -144,9 +174,7 @@ export class WorkspaceFilesController {
         throw regexError;
       }
 
-      throw new BadRequestException(
-        `An error occurred while fetching files for workspace ${workspace_id}: ${error.message} `
-      );
+      throw error;
     }
   }
 
@@ -155,7 +183,7 @@ export class WorkspaceFilesController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
   @RequireAccessLevel(3)
   async deleteTestFiles(
-  @Query() query: { fileIds: string },
+    @Query() query: { fileIds: string },
     @Param('workspace_id') workspace_id: number
   ) {
     const fileIds = query.fileIds.split(/[,;]/).map(id => id.trim()).filter(id => id.length > 0);
@@ -185,7 +213,7 @@ export class WorkspaceFilesController {
   })
   async excludePersons(
     @Param('workspace_id') workspaceId: number,
-      @Body() body: { logins: string[] }
+    @ValidatedBody('WorkspaceFilesController_excludePersons') body: RequestBody<'WorkspaceFilesController_excludePersons'>
   ): Promise<boolean> {
     if (!workspaceId) {
       throw new BadRequestException('Workspace ID is required.');
@@ -233,7 +261,7 @@ export class WorkspaceFilesController {
   @ApiOkResponse({ description: 'Persons marked as considered', type: Boolean })
   async considerPersons(
     @Param('workspace_id') workspaceId: number,
-      @Body() body: { logins: string[] }
+    @ValidatedBody('WorkspaceFilesController_considerPersons') body: RequestBody<'WorkspaceFilesController_considerPersons'>
   ): Promise<boolean> {
     if (!workspaceId) {
       throw new BadRequestException('Workspace ID is required.');
@@ -270,7 +298,7 @@ export class WorkspaceFilesController {
   @ApiBearerAuth()
   @ApiOperation({
     summary: 'Upload test files',
-    description: 'Uploads test files to a workspace'
+    description: 'Uploads test files and reports server-side processing in the workspace process overview'
   })
   @ApiParam({
     name: 'workspace_id',
@@ -286,47 +314,50 @@ export class WorkspaceFilesController {
   @ApiBadRequestResponse({
     description: 'Invalid workspace ID or no files uploaded'
   })
+  @ApiConflictResponse({
+    description: 'An Autocoder or another file mutation is already running in this workspace'
+  })
   @ApiTags('workspace')
   async addTestFiles(
-    @Param('workspace_id') workspaceId: number,
-      @Query('overwriteExisting') overwriteExisting: string | undefined,
-      @Query('overwriteFileIds') overwriteFileIds: string | undefined,
-      @UploadedFiles() files: Express.Multer.File[]
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Query('overwriteExisting', new ParseBoolPipe({ optional: true })) overwriteExisting: boolean | undefined,
+    @Query('overwriteFileIds') overwriteFileIds: string | undefined,
+    @UploadedFiles() files: Express.Multer.File[]
   ): Promise<TestFilesUploadResultDto> {
     if (!workspaceId) {
       throw new BadRequestException('Workspace ID is required.');
     }
 
-    if (!files || files.length === 0) {
+    if (!Array.isArray(files) || files.length === 0) {
       throw new BadRequestException('At least one file must be uploaded.');
     }
 
-    try {
-      const overwrite = (overwriteExisting || '').toLowerCase() === 'true';
-      const overwriteIds = (overwriteFileIds || '')
-        .split(/[,;]/)
-        .map(s => s.trim())
-        .filter(Boolean);
-      return await this.workspaceFilesService.uploadTestFiles(
-        workspaceId,
-        files,
-        overwrite,
-        overwriteIds.length > 0 ? overwriteIds : undefined
-      );
-    } catch (error) {
-      this.logger.error('Error uploading test files:');
-      return {
-        total: Array.isArray(files) ? files.length : 0,
-        uploaded: 0,
-        failed: Array.isArray(files) ? files.length : 0,
-        failedFiles: Array.isArray(files) ?
-          files.map(f => ({
-            filename: f.originalname,
-            reason: 'Upload failed'
-          })) :
-          []
-      };
-    }
+    const overwrite = overwriteExisting === true;
+    const overwriteIds = (overwriteFileIds || '')
+      .split(/[,;]/)
+      .map(s => s.trim())
+      .filter(Boolean);
+    return this.workspaceFilesService.uploadTestFiles(
+      workspaceId,
+      files,
+      overwrite,
+      overwriteIds.length > 0 ? overwriteIds : undefined,
+      { trackProgress: true }
+    );
+  }
+
+  @Get(':workspace_id/files/:fileId/metadata')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(2)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Read a workspace metadata resource' })
+  @ApiOkResponse({ type: FileDownloadDto })
+  @ApiNotFoundResponse({ description: 'Metadata resource not found in this workspace' })
+  async readMetadataFile(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('fileId', ParseIntPipe) fileId: number
+  ): Promise<FileDownloadDto> {
+    return this.workspaceFilesService.readMetadataFile(workspaceId, fileId);
   }
 
   @Get(':workspace_id/files/:fileId/download')
@@ -356,7 +387,7 @@ export class WorkspaceFilesController {
   @ApiTags('workspace')
   async downloadFile(
     @Param('workspace_id') workspaceId: number,
-      @Param('fileId') fileId: number
+    @Param('fileId') fileId: number
   ): Promise<FileDownloadDto> {
     if (!workspaceId) {
       this.logger.error('Workspace ID is required.');
@@ -369,9 +400,7 @@ export class WorkspaceFilesController {
       );
     } catch (error) {
       this.logger.error(`'Error downloading test file:' ${error} `);
-      throw new InternalServerErrorException(
-        'Unable to download the file. Please try again later.'
-      );
+      throw error;
     }
   }
 
@@ -391,76 +420,40 @@ export class WorkspaceFilesController {
     description: 'ID of the workspace'
   })
   @ApiOkResponse({
-    description: 'ZIP file created successfully',
+    description: 'ZIP file or segment with X-Archive-Range and X-Archive-Id headers',
     schema: {
       type: 'string',
       format: 'binary'
     }
   })
+  @ApiQuery({ name: 'segmented', required: false, type: Boolean })
+  @ApiQuery({ name: 'prepare', required: false, type: Boolean })
   @ApiBadRequestResponse({
     description: 'Invalid workspace ID or request body'
   })
   async downloadWorkspaceFilesAsZip(
-    @Param('workspace_id') workspaceId: string,
-      @Body() body?: { fileTypes?: string[] }
-  ): Promise<StreamableFile> {
-    const startTime = Date.now();
-    const MAX_ZIP_SIZE = 500 * 1024 * 1024; // 500MB limit
-    const MAX_FILE_TYPES = 100;
-
-    // Validate and parse workspace ID
-    const parsedWorkspaceId = parseInt(workspaceId, 10);
-    if (
-      !workspaceId ||
-      Number.isNaN(parsedWorkspaceId) ||
-      parsedWorkspaceId <= 0
-    ) {
-      this.logger.warn(`Invalid workspace ID provided: ${workspaceId} `);
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+    @Query('segmented', new DefaultValuePipe(false), ParseBoolPipe) segmented: boolean,
+    @Query('prepare', new DefaultValuePipe(false), ParseBoolPipe) prepare: boolean,
+    @ValidatedBody('WorkspaceFilesController_downloadWorkspaceFilesAsZip', true) body?: RequestBody<'WorkspaceFilesController_downloadWorkspaceFilesAsZip'>
+  ): Promise<StreamableFile | { id: string }> {
+    if (workspaceId <= 0) {
       throw new BadRequestException('Workspace ID must be a positive integer.');
     }
-    const workspaceIdNum = parsedWorkspaceId;
-
-    // Validate and sanitize file types
-    let requestedTypes: string[] = [];
-    if (body?.fileTypes) {
-      if (!Array.isArray(body.fileTypes)) {
-        this.logger.warn(`Invalid fileTypes format for workspace ${workspaceId}`);
-        throw new BadRequestException('fileTypes must be an array of strings.');
-      }
-
-      if (body.fileTypes.length > MAX_FILE_TYPES) {
-        this.logger.warn(
-          `Too many file types requested for workspace ${workspaceId}: ${body.fileTypes.length} `
-        );
-        throw new BadRequestException(
-          `Maximum ${MAX_FILE_TYPES} file types allowed.`
-        );
-      }
-
-      // Validate each file type is a non-empty string
-      requestedTypes = body.fileTypes.filter(
-        (type): type is string => typeof type === 'string' && type.trim().length > 0
-      );
-
-      if (requestedTypes.length === 0 && body.fileTypes.length > 0) {
-        this.logger.warn(
-          `Invalid file types provided for workspace ${workspaceIdNum}`
-        );
-        throw new BadRequestException(
-          'All file types must be non-empty strings.'
-        );
-      }
-    }
+    const startTime = Date.now();
+    const requestedTypes = readZipFileTypes(body?.fileTypes);
 
     let zipBuffer: Buffer;
     try {
       this.logger.log(
-        `Starting ZIP download for workspace ${workspaceIdNum} with ${requestedTypes.length} file types`
+        `Starting ZIP download for workspace ${workspaceId} with ${requestedTypes.length} file types`
       );
 
       zipBuffer =
         await this.workspaceFilesService.downloadWorkspaceFilesAsZip(
-          workspaceIdNum,
+          workspaceId,
           requestedTypes.length > 0 ? requestedTypes : undefined
         );
     } catch (error) {
@@ -469,46 +462,18 @@ export class WorkspaceFilesController {
         error instanceof Error ? error.message : String(error);
       const errorStack = error instanceof Error ? error.stack : undefined;
       this.logger.error(
-        ` Error creating ZIP file for workspace ${workspaceIdNum} after ${duration} ms: ${errorMessage}${errorStack ? `\n${errorStack}` : ''
+        ` Error creating ZIP file for workspace ${workspaceId} after ${duration} ms: ${errorMessage}${errorStack ? `\n${errorStack}` : ''
         } `
       );
 
       // Re-throw generic exceptions if needed, though they aren't caught locally anymore.
-      if (
-        error instanceof BadRequestException ||
-        error instanceof InternalServerErrorException
-      ) {
-        throw error;
-      }
-
-      // Handle specific error types
-      if (error instanceof Error) {
-        if (error.message.includes('ENOENT')) {
-          throw new InternalServerErrorException(
-            'One or more files could not be found.'
-          );
-        }
-        if (error.message.includes('EACCES')) {
-          throw new InternalServerErrorException(
-            'Permission denied accessing files.'
-          );
-        }
-        if (error.message.includes('ENOMEM')) {
-          throw new InternalServerErrorException(
-            'Insufficient memory to create ZIP file.'
-          );
-        }
-      }
-
-      throw new InternalServerErrorException(
-        'Unable to create ZIP file. Please try again later.'
-      );
+      throw error;
     }
 
     // Validate ZIP buffer outside try/catch
     if (!zipBuffer || zipBuffer.length === 0) {
       this.logger.error(
-        `Empty ZIP buffer generated for workspace ${workspaceIdNum}`
+        `Empty ZIP buffer generated for workspace ${workspaceId}`
       );
       throw new InternalServerErrorException(
         'No files available to download.'
@@ -517,22 +482,52 @@ export class WorkspaceFilesController {
 
     if (zipBuffer.length > MAX_ZIP_SIZE) {
       this.logger.error(
-        `ZIP file exceeds maximum size for workspace ${workspaceIdNum}: ${zipBuffer.length} bytes`
+        `ZIP file exceeds maximum size for workspace ${workspaceId}: ${zipBuffer.length} bytes`
       );
       throw new InternalServerErrorException(
         'ZIP file is too large. Please select fewer file types.'
       );
     }
 
-    const duration = Date.now() - startTime;
     this.logger.log(
-      `ZIP download completed for workspace ${workspaceIdNum} in ${duration} ms(${zipBuffer.length} bytes)`
+      `ZIP download completed for workspace ${workspaceId} in ${Date.now() - startTime} ms(${zipBuffer.length} bytes)`
     );
 
-    return new StreamableFile(zipBuffer, {
-      type: 'application/zip',
-      disposition: `attachment; filename = "workspace-${workspaceIdNum}-files.zip"`
-    });
+    if (prepare) {
+      return this.zipDownload.prepare(workspaceId, zipBuffer, workspaceDownloadPath(request), response);
+    }
+    return this.zipDownload.start(workspaceId, zipBuffer, segmented, response);
+  }
+
+  @Get(':workspace_id/files/download-zip/:archiveId/download')
+  @ApiOperation({ summary: 'Download a prepared workspace ZIP using its download cookie' })
+  downloadPreparedWorkspaceZip(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('archiveId') archiveId: string,
+    @Req() request: Request,
+    @Res() response: Response,
+    @Next() next: NextFunction
+  ): void {
+    this.zipDownload.download(workspaceId, archiveId, workspaceDownloadPath(request), request.get('cookie'), response, next);
+  }
+
+  @Get(':workspace_id/files/download-zip/:archiveId')
+  @ApiTags('admin workspace')
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  @ApiOperation({ summary: 'Download the next segment of a workspace ZIP' })
+  @ApiQuery({ name: 'offset', required: true, type: Number })
+  @ApiOkResponse({
+    description: 'ZIP segment with X-Archive-Range and X-Archive-Id headers',
+    schema: { type: 'string', format: 'binary' }
+  })
+  downloadWorkspaceZipSegment(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('archiveId') archiveId: string,
+    @Query('offset', ParseIntPipe) offset: number,
+    @Res({ passthrough: true }) response: Response
+  ): StreamableFile {
+    return this.zipDownload.segment(workspaceId, archiveId, offset, response);
   }
 
   @Get(':workspace_id/files/ignored-units')
@@ -554,12 +549,13 @@ export class WorkspaceFilesController {
   })
   async updateIgnoredUnits(
     @Param('workspace_id') workspaceId: number,
-      @Body() body: { ignoredUnits: string[] }
+    @ValidatedBody('WorkspaceFilesController_updateIgnoredUnits') body: RequestBody<'WorkspaceFilesController_updateIgnoredUnits'>,
+    @Req() request?: { user: { id: number } }
   ): Promise<void> {
     if (!body || !Array.isArray(body.ignoredUnits)) {
       throw new BadRequestException('ignoredUnits must be an array of strings');
     }
-    return this.workspaceCoreService.setIgnoredUnits(workspaceId, body.ignoredUnits);
+    return this.workspaceCoreService.setIgnoredUnits(workspaceId, body.ignoredUnits, request?.user.id);
   }
 
   @Get(':workspace_id/settings')
@@ -581,11 +577,12 @@ export class WorkspaceFilesController {
   })
   async updateWorkspaceSettings(
     @Param('workspace_id') workspaceId: number,
-      @Body() body: WorkspaceSettingsDto
+    @ValidatedBody('WorkspaceSettingsDto') body: RequestBody<'WorkspaceSettingsDto'>,
+    @Req() request?: { user: { id: number } }
   ): Promise<void> {
     if (!body) {
       throw new BadRequestException('Request body is required');
     }
-    return this.workspaceCoreService.setWorkspaceSettings(workspaceId, body);
+    return this.workspaceCoreService.setWorkspaceSettings(workspaceId, body, request?.user.id);
   }
 }

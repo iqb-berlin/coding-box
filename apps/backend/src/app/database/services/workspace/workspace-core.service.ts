@@ -1,26 +1,24 @@
 import {
-  BadRequestException,
-  ConflictException,
-  forwardRef,
-  Inject,
-  Injectable,
-  Logger
+  BadRequestException, ConflictException, Inject, Injectable, Logger
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Connection, In, Repository } from 'typeorm';
+import { DataSource, In, Repository } from 'typeorm';
+import { withWorkspaceDeletionLocks } from '../shared/workspace-lifecycle-lock.util';
+import { WorkspaceDeletionService } from './workspace-deletion.service';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
+import { ItemMatrixDiagnosticsArchive } from '../coding/item-matrix-diagnostics-archive';
+import { JournalService } from '../shared/journal.service';
+import type { RequestBody } from '../../../../../../../api-dto/request-contracts';
 import Workspace from '../../entities/workspace.entity';
 import WorkspaceUser from '../../entities/workspace_user.entity';
 import { WorkspaceInListDto } from '../../../../../../../api-dto/workspaces/workspace-in-list-dto';
 import { WorkspaceFullDto } from '../../../../../../../api-dto/workspaces/workspace-full-dto';
-import { CreateWorkspaceDto } from '../../../../../../../api-dto/workspaces/create-workspace-dto';
 import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/workspace-settings-dto';
 import { AdminWorkspaceNotFoundException } from '../../../exceptions/admin-workspace-not-found.exception';
-import FileUpload from '../../entities/file_upload.entity';
-import Persons from '../../entities/persons.entity';
 import { CacheService } from '../../../cache/cache.service';
 import { EXCLUSION_CACHE_PREFIX } from './workspace-constants';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceTestResultsService } from '../test-results/workspace-test-results.service';
+
+import { WorkspaceStatsCacheService } from './workspace-stats-cache.service';
 import {
   CODING_STATISTICS_CACHE_VERSIONS,
   getCodingStatisticsCacheKey,
@@ -44,10 +42,11 @@ export class WorkspaceCoreService {
   constructor(
     @InjectRepository(Workspace)
     private workspaceRepository: Repository<Workspace>,
-    private connection: Connection,
+    private connection: DataSource,
     private readonly cacheService: CacheService,
-    @Inject(forwardRef(() => WorkspaceTestResultsService))
-    private readonly workspaceTestResultsService: WorkspaceTestResultsService
+    @Inject(WorkspaceStatsCacheService)
+    private readonly workspaceStatsCacheService: WorkspaceStatsCacheService,
+    private readonly workspaceDeletionService: WorkspaceDeletionService
   ) { }
 
   async findAll(options?: { page: number; limit: number }): Promise<[WorkspaceInListDto[], number]> {
@@ -59,7 +58,7 @@ export class WorkspaceCoreService {
       const validPage = Math.max(1, page);
       const validLimit = Math.min(Math.max(1, limit), MAX_LIMIT);
       const [workspaces, total] = await this.workspaceRepository.findAndCount({
-        select: ['id', 'name'],
+        select: { id: true, name: true },
         skip: (validPage - 1) * validLimit,
         take: validLimit
       });
@@ -69,7 +68,7 @@ export class WorkspaceCoreService {
     }
 
     const workspaces = await this.workspaceRepository.find({
-      select: ['id', 'name']
+      select: { id: true, name: true }
     });
     this.logger.log(`Found ${workspaces.length} workspaces.`);
     return [workspaces.map(({ id, name }) => ({ id, name })), workspaces.length];
@@ -82,23 +81,23 @@ export class WorkspaceCoreService {
       select: { id: true, name: true, settings: true }
     });
     if (workspace) {
-      return <WorkspaceFullDto>{
+      return {
         id: workspace.id,
         name: workspace.name,
-        settings: workspace.settings
+        settings: workspace.settings ?? {}
       };
     }
     throw new AdminWorkspaceNotFoundException(id, 'GET');
   }
 
-  async create(workspace: CreateWorkspaceDto, creatorUserId: number): Promise<number> {
+  async create(workspace: RequestBody<'CreateWorkspaceDto'>, creatorUserId: number): Promise<number> {
     this.logger.log(`Creating workspace with name: ${workspace.name}`);
     const normalizedCreatorUserId = Number(creatorUserId);
     if (!Number.isInteger(normalizedCreatorUserId) || normalizedCreatorUserId < 1) {
       throw new BadRequestException('Creator user ID must be a positive integer.');
     }
 
-    const newWorkspace = this.workspaceRepository.create({ ...workspace });
+    const newWorkspace = this.workspaceRepository.create({ name: workspace.name, settings: workspace.settings });
     try {
       const savedWorkspace = await this.connection.transaction(async manager => {
         const createdWorkspace = await manager.save(Workspace, newWorkspace);
@@ -115,38 +114,44 @@ export class WorkspaceCoreService {
     } catch (error) {
       this.logger.error(
         `Failed to create workspace with name: ${workspace.name}`,
-        error.stack
+        getErrorStack(error)
       );
       throw new Error('Workspace creation failed');
     }
   }
 
-  async patch(workspaceData: WorkspaceFullDto): Promise<void> {
+  async patch(workspaceData: WorkspaceFullDto, actorUserId?: number): Promise<void> {
     this.logger.log(`Updating workspace with id: ${workspaceData.id}`);
     if (workspaceData.id) {
-      if (workspaceData.settings) {
+      const settings = workspaceData.settings;
+      if (settings) {
         await this.mutateAutocoderInputSettings(
           workspaceData.id,
           workspaceGroupToUpdate => {
             if (workspaceData.name) {
               workspaceGroupToUpdate.name = workspaceData.name;
             }
-            workspaceGroupToUpdate.settings = workspaceData.settings;
-          }
+            workspaceGroupToUpdate.settings = settings;
+          },
+          Object.keys(workspaceData),
+          actorUserId
         );
       } else {
-        const workspaceGroupToUpdate = await this.workspaceRepository.findOne({
-          where: { id: workspaceData.id }
+        await this.connection.transaction(async manager => {
+          const workspaceGroupToUpdate = await manager.findOne(Workspace, {
+            where: { id: workspaceData.id }
+          });
+          if (!workspaceGroupToUpdate) {
+            throw new AdminWorkspaceNotFoundException(workspaceData.id, 'PATCH');
+          }
+          if (workspaceData.name) workspaceGroupToUpdate.name = workspaceData.name;
+          await manager.save(Workspace, workspaceGroupToUpdate);
+          await this.recordSettingsEvent(manager, workspaceData.id, Object.keys(workspaceData), actorUserId);
         });
-        if (!workspaceGroupToUpdate) {
-          throw new AdminWorkspaceNotFoundException(workspaceData.id, 'PATCH');
-        }
-        if (workspaceData.name) workspaceGroupToUpdate.name = workspaceData.name;
-        await this.workspaceRepository.save(workspaceGroupToUpdate);
       }
       await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceData.id}`);
-      if (workspaceData.settings) {
-        await this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceData.id);
+      if (settings) {
+        await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceData.id);
         await this.invalidateCachesAffectedByExclusions(workspaceData.id);
       }
     }
@@ -162,16 +167,11 @@ export class WorkspaceCoreService {
     const lockAttempt = await tryWithWorkspaceAutocoderInputMutationLocks(
       this.connection,
       ids,
-      async queryRunner => {
+      async queryRunner => withWorkspaceDeletionLocks(queryRunner, ids, async () => {
+        const resources = await this.workspaceDeletionService.prepare(ids);
         await queryRunner.startTransaction();
 
         try {
-          await queryRunner.manager.delete(FileUpload, { workspace_id: In(ids) });
-          this.logger.log(`Deleted file uploads for workspaces with IDs: ${ids.join(', ')}`);
-
-          await queryRunner.manager.delete(Persons, { workspace_id: In(ids) });
-          this.logger.log(`Deleted persons for workspaces with IDs: ${ids.join(', ')}`);
-
           const result = await queryRunner.manager.delete(Workspace, { id: In(ids) });
           this.logger.log(`Deleted workspaces with IDs: ${ids.join(', ')}`);
 
@@ -184,10 +184,13 @@ export class WorkspaceCoreService {
           }
         } catch (error) {
           await queryRunner.rollbackTransaction();
-          this.logger.error(`Failed to delete workspaces with IDs: ${ids.join(', ')}. Error: ${error.message}`, error.stack);
+          this.logger.error(`Failed to delete workspaces with IDs: ${ids.join(', ')}. Error: ${getErrorMessage(error)}`, getErrorStack(error));
           throw error;
         }
-      }
+        await this.workspaceDeletionService.cleanup(resources);
+        const diagnosticsArchive = new ItemMatrixDiagnosticsArchive();
+        for (const id of ids) await diagnosticsArchive.removeWorkspace(id);
+      })
     );
     if (!lockAttempt.acquired) {
       throw new ConflictException(
@@ -204,15 +207,15 @@ export class WorkspaceCoreService {
     return Array.isArray(settings.ignoredUnits) ? settings.ignoredUnits : [];
   }
 
-  async setIgnoredUnits(workspaceId: number, ignoredUnits: string[]): Promise<void> {
+  async setIgnoredUnits(workspaceId: number, ignoredUnits: string[], actorUserId?: number): Promise<void> {
     await this.mutateAutocoderInputSettings(workspaceId, workspace => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const settings = { ...(workspace.settings || {}) } as any;
       settings.ignoredUnits = ignoredUnits;
       workspace.settings = settings;
-    });
+    }, ['ignoredUnits'], actorUserId);
     await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceId}`);
-    await this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceId);
+    await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId);
     await this.invalidateCachesAffectedByExclusions(workspaceId);
   }
 
@@ -221,32 +224,42 @@ export class WorkspaceCoreService {
     return workspace.settings || {};
   }
 
-  async setWorkspaceSettings(workspaceId: number, newSettings: Partial<WorkspaceSettingsDto>): Promise<void> {
+  async setWorkspaceSettings(workspaceId: number, newSettings: Partial<WorkspaceSettingsDto>, actorUserId?: number): Promise<void> {
     await this.mutateAutocoderInputSettings(workspaceId, workspace => {
       workspace.settings = { ...(workspace.settings || {}), ...newSettings };
-    });
+    }, Object.keys(newSettings), actorUserId);
     await this.cacheService.delete(`${EXCLUSION_CACHE_PREFIX}${workspaceId}`);
-    await this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceId);
+    await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId);
     await this.invalidateCachesAffectedByExclusions(workspaceId);
   }
 
   private async mutateAutocoderInputSettings(
     workspaceId: number,
-    mutate: (workspace: Workspace) => void
+    mutate: (workspace: Workspace) => void,
+    changedKeys: string[],
+    actorUserId?: number
   ): Promise<void> {
     const lockAttempt = await tryWithWorkspaceFilesMutationLock(
       this.connection,
       workspaceId,
       async queryRunner => {
-        const workspace = await queryRunner.manager.findOne(Workspace, {
-          where: { id: workspaceId }
-        });
-        if (!workspace) {
-          throw new AdminWorkspaceNotFoundException(workspaceId, 'PATCH');
-        }
+        await queryRunner.startTransaction();
+        try {
+          const workspace = await queryRunner.manager.findOne(Workspace, {
+            where: { id: workspaceId }
+          });
+          if (!workspace) {
+            throw new AdminWorkspaceNotFoundException(workspaceId, 'PATCH');
+          }
 
-        mutate(workspace);
-        await queryRunner.manager.save(Workspace, workspace);
+          mutate(workspace);
+          await queryRunner.manager.save(Workspace, workspace);
+          await this.recordSettingsEvent(queryRunner.manager, workspaceId, changedKeys, actorUserId);
+          await queryRunner.commitTransaction();
+        } catch (error) {
+          await queryRunner.rollbackTransaction();
+          throw error;
+        }
       }
     );
     if (!lockAttempt.acquired) {
@@ -254,6 +267,21 @@ export class WorkspaceCoreService {
         'Workspace settings cannot be changed while an Autocoder or file mutation is running.'
       );
     }
+  }
+
+  private recordSettingsEvent(manager: import('typeorm').EntityManager, workspaceId: number,
+                              changedKeys: string[], actorUserId?: number) {
+    return JournalService.recordEventInTransaction(manager, {
+      workspaceId,
+      actorUserId,
+      actorType: actorUserId ? 'user' : 'system',
+      eventType: 'WORKSPACE_SETTINGS_CHANGED',
+      entityType: 'workspace',
+      entityId: workspaceId,
+      result: 'success',
+      summary: 'Workspace settings changed',
+      details: { changedKeys }
+    });
   }
 
   private async invalidateCachesAffectedByExclusions(workspaceId: number): Promise<void> {

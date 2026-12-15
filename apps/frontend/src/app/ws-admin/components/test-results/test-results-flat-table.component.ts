@@ -1,16 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import {
-  Component,
-  EventEmitter,
-  Input,
-  OnChanges,
-  OnDestroy,
-  OnInit,
-  Output,
-  SimpleChanges,
-  inject
+  Component, DestroyRef, OnChanges, OnInit, SimpleChanges, inject, signal, computed, input, output, ChangeDetectionStrategy
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { MatTableModule } from '@angular/material/table';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -22,173 +15,26 @@ import { MatDividerModule } from '@angular/material/divider';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { MatDialog } from '@angular/material/dialog';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatSelectModule } from '@angular/material/select';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import {
-  Observable,
-  Subject,
-  Subscription,
-  debounceTime,
-  of,
-  shareReplay,
-  tap
-} from 'rxjs';
-import { FileService } from '../../../shared/services/file/file.service';
-import { UnitNoteService } from '../../../shared/services/unit/unit-note.service';
-import { CodingStatisticsService } from '../../../coding/services/coding-statistics.service';
-import { ResponseService } from '../../../shared/services/response/response.service';
+import { Subject, switchMap, timer } from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
-import {
-  FlatResponseFilterOptionsResponse,
-  FlatResponseFrequencyItem,
-  BookletLogsForUnitResponse,
-  FlatResponseFrequencyRequestCombo,
-  FlatResponseFrequenciesResponse,
-  LogAnomalySummary,
-  TestResultService
-} from '../../../shared/services/test-result/test-result.service';
-import {
-  ConfirmDialogComponent,
-  ConfirmDialogData
-} from '../../../shared/dialogs/confirm-dialog.component';
-import { BookletInfoDialogComponent } from '../booklet-info-dialog/booklet-info-dialog.component';
-import { UnitInfoDialogComponent } from '../unit-info-dialog/unit-info-dialog.component';
-import { LogDialogComponent } from '../booklet-log-dialog/log-dialog.component';
-import { UnitLogsDialogComponent } from '../unit-logs-dialog/unit-logs-dialog.component';
-import { NoteDialogComponent } from '../note-dialog/note-dialog.component';
-import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
-import {
-  TestResultsFlatTableSettingsDialogComponent,
-  TestResultsFlatTableSettingsDialogResult
-} from './test-results-flat-table-settings-dialog.component';
+import { TestResultService, LogAnomalySummary } from '../../../shared/services/test-result/test-result.service';
 import { hasInvalidPostgresRegexFilter } from '../../../shared/utils/regex-filter.util';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
+import {
+  FlatResponseRow, FlatResponseFilters, FlatTableMediaFilter, RegexFlatResponseFilterField,
+  REGEX_FLAT_RESPONSE_FILTER_FIELDS, SPECIFIC_LOG_MEDIA_FILTERS
+} from './test-results-flat-table.models';
+import { TestResultsFlatTableDataFacade } from './test-results-flat-table-data.facade';
+import { TestResultsFlatTableSettingsFacade } from './test-results-flat-table-settings.facade';
+import { TestResultsFlatTableActionsFacade } from './test-results-flat-table-actions.facade';
 
-interface FlatResponseRow {
-  bookletId: number;
-  responseId: number;
-  unitId: number;
-  personId: number;
-  code: string;
-  group: string;
-  login: string;
-  booklet: string;
-  unit: string;
-  response: string;
-  responseStatus: string;
-  responseValue: string;
-  tags: string[];
-  logAnomalies?: LogAnomalySummary[];
-}
-
-export interface FlatResponseFilters {
-  code: string;
-  group: string;
-  login: string;
-  booklet: string;
-  unit: string;
-  response: string;
-  responseStatus: string;
-  responseValue: string;
-  tags: string;
-  geogebra: boolean;
-  audioLow: boolean;
-  nonEmptyResponse: boolean;
-  sessionFilter: boolean;
-  shortProcessing: boolean;
-  longLoading: boolean;
-  logAnomalies: string;
-}
-
-interface BookletLog {
-  id: number;
-  bookletid: number;
-  ts: string;
-  parameter: string;
-  key: string;
-}
-
-interface BookletSession {
-  id: number;
-  browser: string;
-  os: string;
-  screen: string;
-  ts: string;
-}
-
-interface UnitLog {
-  id: number;
-  unitid: number;
-  ts: string;
-  key: string;
-  parameter: string;
-}
-
-interface UnitFromPersonTestResults {
-  id: number;
-  bookletid: number;
-  name: string;
-  alias: string | null;
-  logs?: UnitLog[];
-}
-
-interface BookletFromPersonTestResults {
-  id: number;
-  name: string;
-  logs: BookletLog[];
-  sessions?: BookletSession[];
-  units: UnitFromPersonTestResults[];
-}
-
-type FlatTableMediaFilter =
-  | 'geogebra'
-  | 'audioLow'
-  | 'nonEmptyResponse'
-  | 'sessionFilter'
-  | 'shortProcessing'
-  | 'longLoading'
-  | 'processingDuration'
-  | 'unitProgressComplete'
-  | 'logAny'
-  | 'logCritical'
-  | 'logTechnical'
-  | 'logIncomplete'
-  | 'logConnectionLost'
-  | 'logTimer'
-  | 'logFocus'
-  | 'logDebug'
-  | 'logReloads';
-
-type RegexFlatResponseFilterField =
-  | 'code'
-  | 'group'
-  | 'login'
-  | 'booklet'
-  | 'unit'
-  | 'response';
-
-const REGEX_FLAT_RESPONSE_FILTER_FIELDS: RegexFlatResponseFilterField[] = [
-  'code',
-  'group',
-  'login',
-  'booklet',
-  'unit',
-  'response'
-];
-
-const SPECIFIC_LOG_MEDIA_FILTERS: FlatTableMediaFilter[] = [
-  'logCritical',
-  'logTechnical',
-  'logIncomplete',
-  'logConnectionLost',
-  'logTimer',
-  'logFocus',
-  'logDebug',
-  'logReloads'
-];
+export { FlatResponseFilters } from './test-results-flat-table.models';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-test-results-flat-table',
   standalone: true,
   imports: [
@@ -207,62 +53,40 @@ const SPECIFIC_LOG_MEDIA_FILTERS: FlatTableMediaFilter[] = [
     MatSelectModule,
     TranslateModule
   ],
+  providers: [TestResultsFlatTableDataFacade, TestResultsFlatTableSettingsFacade, TestResultsFlatTableActionsFacade],
   templateUrl: './test-results-flat-table.component.html',
   styleUrls: ['./test-results-flat-table.component.scss']
 })
-export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestroy {
-  private fileService = inject(FileService);
-  private unitNoteService = inject(UnitNoteService);
-  private statisticsService = inject(CodingStatisticsService);
-  private responseService = inject(ResponseService);
+export class TestResultsFlatTableComponent implements OnInit, OnChanges {
+  private readonly destroyRef = inject(DestroyRef);
+
   private appService = inject(AppService);
+
   private testResultService = inject(TestResultService);
+
   private snackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+
   private translateService = inject(TranslateService);
+  private readonly data = inject(TestResultsFlatTableDataFacade);
+  private readonly settings = inject(TestResultsFlatTableSettingsFacade);
+  private readonly actions = inject(TestResultsFlatTableActionsFacade);
 
-  private readonly AUDIO_LOW_THRESHOLD_STORAGE_KEY =
-    'coding-box-test-results-audio-low-threshold';
-
-  private readonly SHORT_PROCESSING_THRESHOLD_STORAGE_KEY =
-    'coding-box-test-results-short-processing-threshold-ms';
-
-  private readonly LONG_LOADING_THRESHOLD_STORAGE_KEY =
-    'coding-box-test-results-long-loading-threshold-ms';
-
-  private readonly FOCUS_LOST_THRESHOLD_STORAGE_KEY =
-    'coding-box-test-results-focus-lost-threshold-ms';
-
-  private readonly SESSION_SPAN_THRESHOLD_STORAGE_KEY =
-    'coding-box-test-results-session-span-threshold-ms';
-
-  private readonly REPEATED_START_THRESHOLD_STORAGE_KEY =
-    'coding-box-test-results-repeated-start-threshold';
-
-  private readonly PROCESSING_DURATION_MIN_STORAGE_KEY =
-    'coding-box-test-results-processing-duration-min';
-
-  private readonly PROCESSING_DURATION_MAX_STORAGE_KEY =
-    'coding-box-test-results-processing-duration-max';
-
-  private readonly SESSION_BROWSERS_ALLOWLIST_STORAGE_KEY =
-    'coding-box-test-results-session-browsers-allowlist';
-
-  private readonly SESSION_OS_ALLOWLIST_STORAGE_KEY =
-    'coding-box-test-results-session-os-allowlist';
-
-  private readonly SESSION_SCREENS_ALLOWLIST_STORAGE_KEY =
-    'coding-box-test-results-session-screens-allowlist';
-
-  private unitIdsWithNotes = new Set<number>();
-
-  private personTestResultsCache = new Map<
-  number,
-  Observable<BookletFromPersonTestResults[]>
-  >();
-
-  private personTestResultsCacheOrder: number[] = [];
-  private readonly PERSON_TEST_RESULTS_CACHE_MAX = 5;
+  readonly flatData = this.data.rows;
+  readonly flatFilterOptions = this.data.options;
+  readonly isLoadingFrequencies = this.data.loadingFrequencies;
+  protected readonly flatTotalRecords = this.data.total;
+  protected readonly isLoadingFlat = this.data.loading;
+  readonly audioLowThreshold = computed(() => this.settings.value().audioLowThreshold);
+  readonly shortProcessingThresholdMs = computed(() => this.settings.value().shortProcessingThresholdMs);
+  readonly longLoadingThresholdMs = computed(() => this.settings.value().longLoadingThresholdMs);
+  readonly focusLostThresholdMs = computed(() => this.settings.value().focusLostThresholdMs);
+  readonly sessionSpanThresholdMs = computed(() => this.settings.value().sessionSpanThresholdMs);
+  readonly repeatedStartThreshold = computed(() => this.settings.value().repeatedStartThreshold);
+  readonly processingDurationMin = computed(() => this.settings.value().processingDurationMin);
+  readonly processingDurationMax = computed(() => this.settings.value().processingDurationMax);
+  readonly sessionBrowsersAllowlist = computed(() => this.settings.value().sessionBrowsersAllowlist);
+  readonly sessionOsAllowlist = computed(() => this.settings.value().sessionOsAllowlist);
+  readonly sessionScreensAllowlist = computed(() => this.settings.value().sessionScreensAllowlist);
 
   private readonly baseFlatDisplayedColumns: string[] = [
     'code',
@@ -278,225 +102,74 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     'actions'
   ];
 
-  flatDisplayedColumns: string[] = [...this.baseFlatDisplayedColumns];
-  showLogAnomaliesInTable = false;
+  readonly flatDisplayedColumns = signal<string[]>([...this.baseFlatDisplayedColumns]);
+
+  readonly showLogAnomaliesInTable = signal(false);
+
   private logAnomalyTableSettingLoaded = false;
+
   private tableInitialized = false;
-  private flatResponsesRequestSequence = 0;
 
-  isLoadingFrequencies: boolean = false;
-  private frequenciesByComboKey = new Map<
-  string,
-  { total: number; values: FlatResponseFrequencyItem[] }
-  >();
+  protected readonly flatPageSize = signal<number>(100);
 
-  flatData: FlatResponseRow[] = [];
-  flatTotalRecords: number = 0;
-  flatPageSize: number = 100;
-  flatPageIndex: number = 0;
-  isLoadingFlat: boolean = false;
+  protected readonly flatPageIndex = signal<number>(0);
 
-  flatFilters: FlatResponseFilters = this.createDefaultFlatFilters();
+  readonly flatFilters = signal<FlatResponseFilters>(this.createDefaultFlatFilters());
 
-  mediaFilters: FlatTableMediaFilter[] = [];
+  readonly mediaFilters = signal<FlatTableMediaFilter[]>([]);
 
-  processingDurationEnabled: boolean = false;
+  readonly processingDurationEnabled = signal<boolean>(false);
 
-  processingDurationsFilters: string[] = [];
-  unitProgressFilters: string[] = [];
+  readonly unitProgressFilters = signal<string[]>([]);
 
-  audioLowThreshold: number = 0.9;
-
-  shortProcessingThresholdMs: number = 60000;
-
-  longLoadingThresholdMs: number = 5000;
-
-  focusLostThresholdMs: number = 300000;
-
-  sessionSpanThresholdMs: number = 24 * 60 * 60 * 1000;
-
-  repeatedStartThreshold: number = 2;
-
-  processingDurationMin: string = '00:00';
-  processingDurationMax: string = '99:59';
-
-  sessionBrowsersAllowlist: string = '';
-  sessionOsAllowlist: string = '';
-  sessionScreensAllowlist: string = '';
-
-  flatFilterOptions: FlatResponseFilterOptionsResponse = {
-    codes: [],
-    groups: [],
-    logins: [],
-    booklets: [],
-    units: [],
-    responses: [],
-    responseStatuses: [],
-    tags: [],
-    processingDurations: [],
-    unitProgresses: [],
-    sessionBrowsers: [],
-    sessionOs: [],
-    sessionScreens: [],
-    sessionIds: []
-  };
-
-  private flatSearchSubject = new Subject<void>();
-  private flatSearchSubscription: Subscription;
-  private flatResponsesSubscription?: Subscription;
-  private workspaceCacheInvalidatedSubscription: Subscription;
-  private readonly FLAT_FILTER_DEBOUNCE_TIME = 400;
   private readonly backendInvalidRegexFields =
     new Set<RegexFlatResponseFilterField>();
 
-  private refreshFilterOptionsTimeoutIds: number[] = [];
-
   private suppressNextFlatFilterChange = false;
 
-  @Input() initialFilters: Partial<FlatResponseFilters> | null = null;
-  @Input() showWorkspaceLogAnomalies = false;
-  @Input() forceShowLogAnomalies = false;
-  @Input() enableRegexSearch = false;
-  @Output() responseDeleted = new EventEmitter<void>();
+  readonly initialFilters = input<Partial<FlatResponseFilters> | null>(null);
+
+  readonly showWorkspaceLogAnomalies = input(false);
+
+  readonly forceShowLogAnomalies = input(false);
+
+  readonly enableRegexSearch = input(false);
+
+  readonly responseDeleted = output<void>();
+  private readonly flatSearchSubject = new Subject<void>();
 
   constructor() {
-    try {
-      const raw = localStorage.getItem(this.AUDIO_LOW_THRESHOLD_STORAGE_KEY);
-      const parsed = raw != null ? Number(raw) : NaN;
-      if (Number.isFinite(parsed)) {
-        this.audioLowThreshold = parsed;
+    this.flatSearchSubject.pipe(
+      switchMap(() => timer(400).pipe(takeUntilWorkspaceChanged(this.appService))),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => {
+      if (!this.hasInvalidRegexFilters()) this.fetchFlatResponses(0, this.flatPageSize());
+    });
+    this.data.errors$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(error => this.showFlatResponseLoadError(error));
+    this.settings.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.onFlatFilterChanged());
+    this.actions.deleted$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.data.invalidateCaches();
+      this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
+      this.responseDeleted.emit();
+    });
+    this.testResultService.workspaceCacheInvalidated$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(workspaceId => {
+      if (!workspaceId || workspaceId !== this.appService.selectedWorkspaceId) return;
+      this.data.invalidateCaches();
+      this.data.loadOptions(true);
+      this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
+    });
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.backendInvalidRegexFields.clear();
+      this.flatFilters.set(this.createDefaultFlatFilters());
+      this.processingDurationEnabled.set(false);
+      this.unitProgressFilters.set([]);
+      this.syncMediaFiltersFromFlatFilters();
+      this.flatPageIndex.set(0);
+      if (this.tableInitialized) {
+        this.fetchFlatResponseFilterOptions();
+        this.fetchFlatResponses(0, this.flatPageSize());
       }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(
-        this.SHORT_PROCESSING_THRESHOLD_STORAGE_KEY
-      );
-      const parsed = raw != null ? Number(raw) : NaN;
-      if (Number.isFinite(parsed)) {
-        this.shortProcessingThresholdMs = parsed;
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(this.LONG_LOADING_THRESHOLD_STORAGE_KEY);
-      const parsed = raw != null ? Number(raw) : NaN;
-      if (Number.isFinite(parsed)) {
-        this.longLoadingThresholdMs = parsed;
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(this.FOCUS_LOST_THRESHOLD_STORAGE_KEY);
-      const parsed = raw != null ? Number(raw) : NaN;
-      if (Number.isFinite(parsed)) {
-        this.focusLostThresholdMs = parsed;
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(this.SESSION_SPAN_THRESHOLD_STORAGE_KEY);
-      const parsed = raw != null ? Number(raw) : NaN;
-      if (Number.isFinite(parsed)) {
-        this.sessionSpanThresholdMs = parsed;
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(this.REPEATED_START_THRESHOLD_STORAGE_KEY);
-      const parsed = raw != null ? Number(raw) : NaN;
-      if (Number.isFinite(parsed)) {
-        this.repeatedStartThreshold = Math.max(2, Math.round(parsed));
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const rawMin = localStorage.getItem(
-        this.PROCESSING_DURATION_MIN_STORAGE_KEY
-      );
-      if (rawMin != null && String(rawMin).trim()) {
-        this.processingDurationMin = String(rawMin);
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const rawMax = localStorage.getItem(
-        this.PROCESSING_DURATION_MAX_STORAGE_KEY
-      );
-      if (rawMax != null && String(rawMax).trim()) {
-        this.processingDurationMax = String(rawMax);
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(
-        this.SESSION_BROWSERS_ALLOWLIST_STORAGE_KEY
-      );
-      if (raw != null) {
-        this.sessionBrowsersAllowlist = String(raw);
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(this.SESSION_OS_ALLOWLIST_STORAGE_KEY);
-      if (raw != null) {
-        this.sessionOsAllowlist = String(raw);
-      }
-    } catch {
-      // ignore
-    }
-
-    try {
-      const raw = localStorage.getItem(
-        this.SESSION_SCREENS_ALLOWLIST_STORAGE_KEY
-      );
-      if (raw != null) {
-        this.sessionScreensAllowlist = String(raw);
-      }
-    } catch {
-      // ignore
-    }
-
-    this.flatSearchSubscription = this.flatSearchSubject
-      .pipe(debounceTime(this.FLAT_FILTER_DEBOUNCE_TIME))
-      .subscribe(() => {
-        if (!this.hasInvalidRegexFilters()) {
-          this.fetchFlatResponses(0, this.flatPageSize);
-        }
-      });
-
-    this.workspaceCacheInvalidatedSubscription =
-      this.testResultService.workspaceCacheInvalidated$.subscribe(
-        workspaceId => {
-          if (!this.appService.selectedWorkspaceId) {
-            return;
-          }
-          if (workspaceId !== this.appService.selectedWorkspaceId) {
-            return;
-          }
-          this.refreshFlatResponseFilterOptionsWithRetry();
-          this.fetchFlatResponses(this.flatPageIndex, this.flatPageSize);
-        }
-      );
-
+    });
     this.syncMediaFiltersFromFlatFilters();
   }
 
@@ -505,7 +178,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     this.fetchFlatResponseFilterOptions();
     this.logAnomalyTableSettingLoaded = true;
     this.updateLogAnomalyTableVisibility();
-    this.fetchFlatResponses(this.flatPageIndex, this.flatPageSize);
+    this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
     this.syncMediaFiltersFromFlatFilters();
   }
 
@@ -518,20 +191,19 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
 
     if (changes.enableRegexSearch) {
       this.backendInvalidRegexFields.clear();
-      this.flatPageIndex = 0;
+      this.flatPageIndex.set(0);
       shouldFetch = true;
     }
 
     if (changes.initialFilters) {
       this.backendInvalidRegexFields.clear();
-      this.flatFilters = {
+      this.flatFilters.set({
         ...this.createDefaultFlatFilters(),
-        ...(this.initialFilters || {})
-      };
-      this.processingDurationEnabled = false;
-      this.processingDurationsFilters = [];
-      this.unitProgressFilters = [];
-      this.flatPageIndex = 0;
+        ...(this.initialFilters() || {})
+      });
+      this.processingDurationEnabled.set(false);
+      this.unitProgressFilters.set([]);
+      this.flatPageIndex.set(0);
       this.syncMediaFiltersFromFlatFilters();
       shouldFetch = true;
     }
@@ -540,7 +212,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
       this.tableInitialized &&
       this.logAnomalyTableSettingLoaded &&
       !this.hasInvalidRegexFilters()) {
-      this.fetchFlatResponses(this.flatPageIndex, this.flatPageSize);
+      this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
     }
   }
 
@@ -567,32 +239,32 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
 
   private syncMediaFiltersFromFlatFilters(): void {
     const next: FlatTableMediaFilter[] = [];
-    if (this.flatFilters.geogebra) {
+    if (this.flatFilters().geogebra) {
       next.push('geogebra');
     }
-    if (this.flatFilters.audioLow) {
+    if (this.flatFilters().audioLow) {
       next.push('audioLow');
     }
-    if (this.flatFilters.nonEmptyResponse) {
+    if (this.flatFilters().nonEmptyResponse) {
       next.push('nonEmptyResponse');
     }
-    if (this.flatFilters.sessionFilter) {
+    if (this.flatFilters().sessionFilter) {
       next.push('sessionFilter');
     }
-    if (this.flatFilters.shortProcessing) {
+    if (this.flatFilters().shortProcessing) {
       next.push('shortProcessing');
     }
-    if (this.flatFilters.longLoading) {
+    if (this.flatFilters().longLoading) {
       next.push('longLoading');
     }
-    if (this.processingDurationEnabled) {
+    if (this.processingDurationEnabled()) {
       next.push('processingDuration');
     }
-    if (this.unitProgressFilters.includes('Vollständig')) {
+    if (this.unitProgressFilters().includes('Vollständig')) {
       next.push('unitProgressComplete');
     }
     const selectedAnomalyGroups = new Set(
-      String(this.flatFilters.logAnomalies || '')
+      String(this.flatFilters().logAnomalies || '')
         .split(',')
         .map(v => v.trim())
         .filter(Boolean)
@@ -627,35 +299,31 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     if (selectedAnomalyGroups.has('reloads')) {
       next.push('logReloads');
     }
-    this.mediaFilters = next;
+    this.mediaFilters.set(next);
   }
 
   onMediaFiltersChanged(): void {
-    const selected = new Set(this.mediaFilters || []);
+    const selected = new Set(this.mediaFilters() || []);
     if (selected.has('logAny')) {
       SPECIFIC_LOG_MEDIA_FILTERS.forEach(filter => selected.delete(filter));
-      this.mediaFilters = (this.mediaFilters || []).filter(filter => (
-        selected.has(filter)
-      ));
+      this.mediaFilters.set((this.mediaFilters() || []).filter(filter => (selected.has(filter))));
     }
 
-    this.flatFilters.geogebra = selected.has('geogebra');
-    this.flatFilters.audioLow = selected.has('audioLow');
-    this.flatFilters.nonEmptyResponse = selected.has('nonEmptyResponse');
-    this.flatFilters.sessionFilter = selected.has('sessionFilter');
-    this.flatFilters.shortProcessing = selected.has('shortProcessing');
-    this.flatFilters.longLoading = selected.has('longLoading');
+    this.flatFilters.update(value => ({ ...value, geogebra: selected.has('geogebra') }));
+    this.flatFilters.update(value => ({ ...value, audioLow: selected.has('audioLow') }));
+    this.flatFilters.update(value => ({ ...value, nonEmptyResponse: selected.has('nonEmptyResponse') }));
+    this.flatFilters.update(value => ({ ...value, sessionFilter: selected.has('sessionFilter') }));
+    this.flatFilters.update(value => ({ ...value, shortProcessing: selected.has('shortProcessing') }));
+    this.flatFilters.update(value => ({ ...value, longLoading: selected.has('longLoading') }));
 
-    this.processingDurationEnabled = selected.has('processingDuration');
+    this.processingDurationEnabled.set(selected.has('processingDuration'));
 
     if (selected.has('unitProgressComplete')) {
-      if (!this.unitProgressFilters.includes('Vollständig')) {
-        this.unitProgressFilters = ['Vollständig'];
+      if (!this.unitProgressFilters().includes('Vollständig')) {
+        this.unitProgressFilters.set(['Vollständig']);
       }
     } else {
-      this.unitProgressFilters = this.unitProgressFilters.filter(
-        f => f !== 'Vollständig'
-      );
+      this.unitProgressFilters.set(this.unitProgressFilters().filter(f => f !== 'Vollständig'));
     }
 
     const anomalyGroups: string[] = [];
@@ -687,7 +355,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
         anomalyGroups.push('reloads');
       }
     }
-    this.flatFilters.logAnomalies = anomalyGroups.join(',');
+    this.flatFilters.update(value => ({ ...value, logAnomalies: anomalyGroups.join(',') }));
 
     this.onFlatFilterChanged();
   }
@@ -700,124 +368,10 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
       .join(',');
   }
 
-  private loadFrequenciesForCurrentPage(): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    const combosToFetchMap = new Map<
-    string,
-    FlatResponseFrequencyRequestCombo
-    >();
-    (this.flatData || []).forEach(r => {
-      const variableId = String(r.response || '').trim();
-      const unitKey = String(r.unit || '').trim();
-      const value = String(r.responseValue ?? '');
-      if (!unitKey || !variableId) {
-        return;
-      }
-
-      const key = `${encodeURIComponent(unitKey)}:${encodeURIComponent(
-        variableId
-      )}`;
-      const cached = this.frequenciesByComboKey.get(key);
-      const alreadyHave =
-        !!cached &&
-        Array.isArray(cached.values) &&
-        cached.values.some(v => String(v.value ?? '') === value);
-      if (alreadyHave) {
-        return;
-      }
-
-      const existingReq = combosToFetchMap.get(key);
-      if (existingReq) {
-        if (!existingReq.values.includes(value)) {
-          existingReq.values.push(value);
-        }
-      } else {
-        combosToFetchMap.set(key, { unitKey, variableId, values: [value] });
-      }
-    });
-
-    const combosToFetch = Array.from(combosToFetchMap.values());
-    if (combosToFetch.length === 0) {
-      return;
-    }
-
-    this.isLoadingFrequencies = true;
-    const batchSize = 25;
-    const batches: FlatResponseFrequencyRequestCombo[][] = [];
-    for (let i = 0; i < combosToFetch.length; i += batchSize) {
-      batches.push(combosToFetch.slice(i, i + batchSize));
-    }
-
-    let completedBatches = 0;
-    batches.forEach(batch => {
-      this.testResultService
-        .getFlatResponseFrequencies(this.appService.selectedWorkspaceId, batch)
-        .subscribe({
-          next: (resp: FlatResponseFrequenciesResponse) => {
-            Object.entries(resp || {}).forEach(([key, incoming]) => {
-              const existing = this.frequenciesByComboKey.get(key);
-              if (!existing) {
-                this.frequenciesByComboKey.set(key, incoming);
-                return;
-              }
-
-              const mergedValues = new Map<string, FlatResponseFrequencyItem>();
-              (existing.values || []).forEach(v => mergedValues.set(String(v.value ?? ''), v)
-              );
-              (incoming.values || []).forEach(v => mergedValues.set(String(v.value ?? ''), v)
-              );
-
-              this.frequenciesByComboKey.set(key, {
-                total: incoming.total ?? existing.total,
-                values: Array.from(mergedValues.values())
-              });
-            });
-            completedBatches += 1;
-            if (completedBatches === batches.length) {
-              this.isLoadingFrequencies = false;
-            }
-          },
-          error: () => {
-            completedBatches += 1;
-            if (completedBatches === batches.length) {
-              this.isLoadingFrequencies = false;
-            }
-          }
-        });
-    });
-  }
-
-  getFrequencySummary(row: FlatResponseRow): string {
-    const comboKey = `${encodeURIComponent(
-      String(row.unit || '').trim()
-    )}:${encodeURIComponent(String(row.response || '').trim())}`;
-    const entry = this.frequenciesByComboKey.get(comboKey);
-    if (!entry || !Array.isArray(entry.values)) {
-      return '';
-    }
-
-    const fmtP = (p: number) => {
-      const clamped = Math.max(0, Math.min(1, Number(p || 0)));
-      const s = clamped.toFixed(3);
-      return s.startsWith('0') ? s.slice(1) : s;
-    };
-
-    const value = String(row.responseValue ?? '');
-    const match = entry.values.find(v => String(v.value ?? '') === value);
-    if (!match) {
-      return '';
-    }
-
-    return `p=${fmtP(match.p)} (n=${match.count || 0})`;
-  }
-
-  onFlatFilterOptionSelected(): void {
+  protected onFlatFilterOptionSelected(): void {
     this.suppressNextFlatFilterChange = true;
-    this.flatPageIndex = 0;
-    this.fetchFlatResponses(0, this.flatPageSize);
+    this.flatPageIndex.set(0);
+    this.fetchFlatResponses(0, this.flatPageSize());
   }
 
   private filterOptions(
@@ -825,7 +379,7 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     value: string,
     disableForRegex = false
   ): string[] {
-    if (disableForRegex && this.enableRegexSearch) {
+    if (disableForRegex && this.enableRegexSearch()) {
       return [];
     }
     const v = (value || '').trim().toLowerCase();
@@ -837,72 +391,73 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
 
   filteredCodes(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.codes,
-      this.flatFilters.code,
+      this.flatFilterOptions().codes,
+      this.flatFilters().code,
       true
     );
   }
 
-  filteredGroups(): string[] {
+  protected filteredGroups(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.groups,
-      this.flatFilters.group,
+      this.flatFilterOptions().groups,
+      this.flatFilters().group,
       true
     );
   }
 
-  filteredLogins(): string[] {
+  protected filteredLogins(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.logins,
-      this.flatFilters.login,
+      this.flatFilterOptions().logins,
+      this.flatFilters().login,
       true
     );
   }
 
-  filteredBooklets(): string[] {
+  protected filteredBooklets(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.booklets,
-      this.flatFilters.booklet,
+      this.flatFilterOptions().booklets,
+      this.flatFilters().booklet,
       true
     );
   }
 
-  filteredUnits(): string[] {
+  protected filteredUnits(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.units,
-      this.flatFilters.unit,
+      this.flatFilterOptions().units,
+      this.flatFilters().unit,
       true
     );
   }
 
-  filteredResponses(): string[] {
+  protected filteredResponses(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.responses,
-      this.flatFilters.response,
+      this.flatFilterOptions().responses,
+      this.flatFilters().response,
       true
     );
   }
 
-  filteredResponseStatuses(): string[] {
+  protected filteredResponseStatuses(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.responseStatuses,
-      this.flatFilters.responseStatus
+      this.flatFilterOptions().responseStatuses,
+      this.flatFilters().responseStatus
     );
   }
 
-  filteredTags(): string[] {
+  protected filteredTags(): string[] {
     return this.filterOptions(
-      this.flatFilterOptions.tags,
-      this.flatFilters.tags
+      this.flatFilterOptions().tags,
+      this.flatFilters().tags
     );
   }
 
   isRegexFilterInvalid(field: RegexFlatResponseFilterField): boolean {
-    return this.enableRegexSearch && (
+    const enableRegexSearch = this.enableRegexSearch();
+    return enableRegexSearch && (
       this.backendInvalidRegexFields.has(field) ||
       hasInvalidPostgresRegexFilter(
-        this.flatFilters[field],
-        this.enableRegexSearch
+        this.flatFilters()[field],
+        enableRegexSearch
       )
     );
   }
@@ -913,554 +468,39 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     );
   }
 
-  openBookletInfoFromFlatRow(row: FlatResponseRow): void {
-    if (!this.appService.selectedWorkspaceId || !row.booklet) {
-      return;
-    }
-
-    const normalizedBookletId = String(row.booklet).toUpperCase();
-
-    const loadingSnackBar = this.snackBar.open(
-      'Lade Testheft-Informationen...',
-      '',
-      { duration: 3000 }
-    );
-
-    this.fileService
-      .getBookletInfo(this.appService.selectedWorkspaceId, normalizedBookletId)
-      .subscribe({
-        next: bookletInfo => {
-          loadingSnackBar.dismiss();
-
-          this.dialog.open(BookletInfoDialogComponent, {
-            width: 'min(96vw, 1400px)',
-            maxWidth: '96vw',
-            height: '92vh',
-            maxHeight: '92vh',
-            data: {
-              bookletInfo,
-              bookletId: normalizedBookletId
-            }
-          });
-        },
-        error: () => {
-          loadingSnackBar.dismiss();
-          this.snackBar.open(
-            'Fehler beim Laden der Testheft-Informationen',
-            'Fehler',
-            { duration: 3000 }
-          );
-        }
-      });
-  }
-
-  openUnitInfoFromFlatRow(row: FlatResponseRow): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    this.getPersonTestResults(row.personId).subscribe({
-      next: booklets => {
-        const booklet = (booklets || []).find(b => b.name === row.booklet);
-        if (!booklet) {
-          this.snackBar.open('Testheft nicht gefunden', 'Info', {
-            duration: 3000
-          });
-          return;
-        }
-
-        const unit = (booklet.units || []).find(u => u.id === row.unitId);
-        const unitFileIdRaw = unit?.name || '';
-        const unitFileId = String(unitFileIdRaw).trim().toUpperCase();
-        if (!unitFileId) {
-          this.snackBar.open('Aufgabe nicht gefunden', 'Info', {
-            duration: 3000
-          });
-          return;
-        }
-
-        const loadingSnackBar = this.snackBar.open(
-          'Lade Aufgaben-Informationen...',
-          '',
-          { duration: 3000 }
-        );
-
-        this.fileService
-          .getUnitInfo(this.appService.selectedWorkspaceId, unitFileId)
-          .subscribe({
-            next: unitInfo => {
-              loadingSnackBar.dismiss();
-
-              this.dialog.open(UnitInfoDialogComponent, {
-                width: 'min(96vw, 1400px)',
-                maxWidth: '96vw',
-                height: '92vh',
-                maxHeight: '92vh',
-                data: {
-                  unitInfo,
-                  unitId: unitFileId
-                }
-              });
-            },
-            error: () => {
-              loadingSnackBar.dismiss();
-              this.snackBar.open(
-                'Fehler beim Laden der Aufgaben-Informationen',
-                'Fehler',
-                { duration: 3000 }
-              );
-            }
-          });
-      },
-      error: () => {
-        this.snackBar.open(
-          'Fehler beim Laden der Aufgaben-Informationen',
-          'Fehler',
-          { duration: 3000 }
-        );
-      }
-    });
-  }
-
-  openBookletLogsFromFlatRow(row: FlatResponseRow): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    this.testResultService
-      .getBookletLogsForUnit(this.appService.selectedWorkspaceId, row.unitId)
-      .subscribe({
-        next: (result: BookletLogsForUnitResponse | null) => {
-          if (!result || !result.logs || result.logs.length === 0) {
-            this.snackBar.open(
-              'Keine Logs für dieses Testheft vorhanden',
-              'Info',
-              { duration: 3000 }
-            );
-            return;
-          }
-
-          this.dialog.open(LogDialogComponent, {
-            width: '700px',
-            data: {
-              logs: result.logs,
-              sessions: result.sessions,
-              units: (result.units || []).map((u: BookletLogsForUnitResponse['units'][number]) => ({
-                ...u,
-                results: []
-              }))
-            }
-          });
-        },
-        error: () => {
-          this.snackBar.open('Fehler beim Laden der Testheft-Logs', 'Fehler', {
-            duration: 3000
-          });
-        }
-      });
-  }
-
-  openNotesFromFlatRow(row: FlatResponseRow): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    const loadingSnackBar = this.snackBar.open('Lade Notizen...', '', {
-      duration: 3000
-    });
-
-    this.unitNoteService
-      .getUnitNotes(this.appService.selectedWorkspaceId, row.unitId)
-      .subscribe({
-        next: notes => {
-          loadingSnackBar.dismiss();
-
-          this.dialog.open(NoteDialogComponent, {
-            width: '600px',
-            data: {
-              unitId: row.unitId,
-              notes: (notes || []) as UnitNoteDto[],
-              title: `Notizen für Aufgabe: ${row.unit || row.unitId}`
-            }
-          });
-        },
-        error: () => {
-          loadingSnackBar.dismiss();
-          this.snackBar.open('Fehler beim Laden der Notizen', 'Fehler', {
-            duration: 3000
-          });
-        }
-      });
-  }
-
-  openUnitLogsFromFlatRow(row: FlatResponseRow): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    this.testResultService
-      .getUnitLogs(this.appService.selectedWorkspaceId, row.unitId)
-      .subscribe({
-        next: logs => {
-          if (!logs || logs.length === 0) {
-            this.snackBar.open(
-              'Keine Logs für diese Aufgabe vorhanden',
-              'Info',
-              { duration: 3000 }
-            );
-            return;
-          }
-
-          this.dialog.open(UnitLogsDialogComponent, {
-            width: '700px',
-            data: {
-              logs,
-              title: `Logs für Aufgabe: ${row.unit || row.unitId}`
-            }
-          });
-        },
-        error: () => {
-          this.snackBar.open('Fehler beim Laden der Aufgaben-Logs', 'Fehler', {
-            duration: 3000
-          });
-        }
-      });
-  }
-
-  ngOnDestroy(): void {
-    this.flatSearchSubscription.unsubscribe();
-    this.flatResponsesSubscription?.unsubscribe();
-    this.workspaceCacheInvalidatedSubscription.unsubscribe();
-    this.refreshFilterOptionsTimeoutIds.forEach(id => window.clearTimeout(id)
-    );
-    this.refreshFilterOptionsTimeoutIds = [];
-  }
-
-  private refreshFlatResponseFilterOptionsWithRetry(): void {
-    this.fetchFlatResponseFilterOptions();
-
-    this.refreshFilterOptionsTimeoutIds.forEach(id => window.clearTimeout(id)
-    );
-    this.refreshFilterOptionsTimeoutIds = [
-      window.setTimeout(() => this.fetchFlatResponseFilterOptions(), 1000),
-      window.setTimeout(() => this.fetchFlatResponseFilterOptions(), 3000)
-    ];
-  }
-
-  private getPersonTestResults(
-    personId: number
-  ): Observable<BookletFromPersonTestResults[]> {
-    if (!this.appService.selectedWorkspaceId) {
-      return of([]);
-    }
-
-    if (this.personTestResultsCache.has(personId)) {
-      return this.personTestResultsCache.get(personId)!;
-    }
-
-    const req$ = (
-      this.testResultService.getPersonTestResults(
-        this.appService.selectedWorkspaceId,
-        personId
-      ) as unknown as Observable<BookletFromPersonTestResults[]>
-    ).pipe(
-      tap({
-        error: () => {
-          this.personTestResultsCache.delete(personId);
-        }
-      }),
-      shareReplay(1)
-    );
-
-    this.personTestResultsCache.set(personId, req$);
-    this.personTestResultsCacheOrder = this.personTestResultsCacheOrder.filter(
-      id => id !== personId
-    );
-    this.personTestResultsCacheOrder.push(personId);
-    if (
-      this.personTestResultsCacheOrder.length >
-      this.PERSON_TEST_RESULTS_CACHE_MAX
-    ) {
-      const evictId = this.personTestResultsCacheOrder.shift();
-      if (evictId !== undefined) {
-        this.personTestResultsCache.delete(evictId);
-      }
-    }
-    return req$;
-  }
-
   onFlatFilterChanged(): void {
     if (this.suppressNextFlatFilterChange) {
       this.suppressNextFlatFilterChange = false;
       return;
     }
     this.backendInvalidRegexFields.clear();
-    this.flatResponsesRequestSequence += 1;
-    this.flatResponsesSubscription?.unsubscribe();
-    this.flatResponsesSubscription = undefined;
-    this.isLoadingFlat = false;
-    this.flatPageIndex = 0;
+    this.data.cancelPage();
+    this.flatPageIndex.set(0);
     this.flatSearchSubject.next();
   }
 
-  clearFlatFilters(): void {
+  protected clearFlatFilters(): void {
     this.backendInvalidRegexFields.clear();
-    this.flatFilters = this.createDefaultFlatFilters();
+    this.flatFilters.set(this.createDefaultFlatFilters());
     this.syncMediaFiltersFromFlatFilters();
 
-    this.processingDurationEnabled = false;
-    this.processingDurationsFilters = [];
-    this.unitProgressFilters = [];
+    this.processingDurationEnabled.set(false);
+    this.unitProgressFilters.set([]);
 
-    this.flatPageIndex = 0;
-    this.fetchFlatResponses(0, this.flatPageSize);
+    this.flatPageIndex.set(0);
+    this.fetchFlatResponses(0, this.flatPageSize());
     this.fetchFlatResponseFilterOptions();
   }
 
-  onAudioLowThresholdChanged(): void {
-    try {
-      localStorage.setItem(
-        this.AUDIO_LOW_THRESHOLD_STORAGE_KEY,
-        String(this.audioLowThreshold)
-      );
-    } catch {
-      // ignore
-    }
-    this.onFlatFilterChanged();
-  }
-
-  onShortProcessingThresholdChanged(): void {
-    try {
-      localStorage.setItem(
-        this.SHORT_PROCESSING_THRESHOLD_STORAGE_KEY,
-        String(this.shortProcessingThresholdMs)
-      );
-    } catch {
-      // ignore
-    }
-    this.onFlatFilterChanged();
-  }
-
-  onLongLoadingThresholdChanged(): void {
-    try {
-      localStorage.setItem(
-        this.LONG_LOADING_THRESHOLD_STORAGE_KEY,
-        String(this.longLoadingThresholdMs)
-      );
-    } catch {
-      // ignore
-    }
-    this.onFlatFilterChanged();
-  }
-
-  onFocusLostThresholdChanged(): void {
-    try {
-      localStorage.setItem(
-        this.FOCUS_LOST_THRESHOLD_STORAGE_KEY,
-        String(this.focusLostThresholdMs)
-      );
-    } catch {
-      // ignore
-    }
-    this.onFlatFilterChanged();
-  }
-
-  onSessionSpanThresholdChanged(): void {
-    try {
-      localStorage.setItem(
-        this.SESSION_SPAN_THRESHOLD_STORAGE_KEY,
-        String(this.sessionSpanThresholdMs)
-      );
-    } catch {
-      // ignore
-    }
-    this.onFlatFilterChanged();
-  }
-
-  onRepeatedStartThresholdChanged(): void {
-    try {
-      localStorage.setItem(
-        this.REPEATED_START_THRESHOLD_STORAGE_KEY,
-        String(this.repeatedStartThreshold)
-      );
-    } catch {
-      // ignore
-    }
-    this.onFlatFilterChanged();
-  }
-
-  openFlatSettings(): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    this.testResultService
-      .getFlatResponseFilterOptions(this.appService.selectedWorkspaceId, {})
-      .subscribe(opts => {
-        const currentBrowsers = this.sessionBrowsersAllowlist
-          .split(',')
-          .map(v => v.trim())
-          .filter(Boolean);
-        const currentOs = this.sessionOsAllowlist
-          .split(',')
-          .map(v => v.trim())
-          .filter(Boolean);
-        const currentScreens = this.sessionScreensAllowlist
-          .split(',')
-          .map(v => v.trim())
-          .filter(Boolean);
-
-        const ref = this.dialog.open<
-        TestResultsFlatTableSettingsDialogComponent,
-        {
-          audioLowThreshold: number;
-          shortProcessingThresholdMs: number;
-          longLoadingThresholdMs: number;
-          focusLostThresholdMs: number;
-          sessionSpanThresholdMs: number;
-          repeatedStartThreshold: number;
-          processingDurationMin: string;
-          processingDurationMax: string;
-          sessionBrowsersAllowlist: string[];
-          sessionOsAllowlist: string[];
-          sessionScreensAllowlist: string[];
-          availableSessionBrowsers: string[];
-          availableSessionOs: string[];
-          availableSessionScreens: string[];
-        },
-        TestResultsFlatTableSettingsDialogResult | undefined
-        >(TestResultsFlatTableSettingsDialogComponent, {
-          width: '720px',
-          maxWidth: '95vw',
-          height: '560px',
-          maxHeight: '90vh',
-          data: {
-            audioLowThreshold: this.audioLowThreshold,
-            shortProcessingThresholdMs: this.shortProcessingThresholdMs,
-            longLoadingThresholdMs: this.longLoadingThresholdMs,
-            focusLostThresholdMs: this.focusLostThresholdMs,
-            sessionSpanThresholdMs: this.sessionSpanThresholdMs,
-            repeatedStartThreshold: this.repeatedStartThreshold,
-            processingDurationMin: this.processingDurationMin,
-            processingDurationMax: this.processingDurationMax,
-            sessionBrowsersAllowlist:
-              currentBrowsers.length > 0 ? currentBrowsers : [],
-            sessionOsAllowlist: currentOs.length > 0 ? currentOs : [],
-            sessionScreensAllowlist:
-              currentScreens.length > 0 ? currentScreens : [],
-            availableSessionBrowsers: opts.sessionBrowsers || [],
-            availableSessionOs: opts.sessionOs || [],
-            availableSessionScreens: opts.sessionScreens || []
-          }
-        });
-
-        ref.afterClosed().subscribe(result => {
-          if (!result) {
-            return;
-          }
-          this.audioLowThreshold = result.audioLowThreshold;
-
-          this.shortProcessingThresholdMs = result.shortProcessingThresholdMs;
-          this.longLoadingThresholdMs = result.longLoadingThresholdMs;
-          this.focusLostThresholdMs = result.focusLostThresholdMs;
-          this.sessionSpanThresholdMs = result.sessionSpanThresholdMs;
-          this.repeatedStartThreshold = result.repeatedStartThreshold;
-
-          this.processingDurationMin = String(
-            result.processingDurationMin ?? ''
-          );
-          this.processingDurationMax = String(
-            result.processingDurationMax ?? ''
-          );
-          this.sessionBrowsersAllowlist = Array.isArray(
-            result.sessionBrowsersAllowlist
-          ) ?
-            result.sessionBrowsersAllowlist.join(',') :
-            '';
-          this.sessionOsAllowlist = Array.isArray(result.sessionOsAllowlist) ?
-            result.sessionOsAllowlist.join(',') :
-            '';
-          this.sessionScreensAllowlist = Array.isArray(
-            result.sessionScreensAllowlist
-          ) ?
-            result.sessionScreensAllowlist.join(',') :
-            '';
-
-          try {
-            localStorage.setItem(
-              this.AUDIO_LOW_THRESHOLD_STORAGE_KEY,
-              String(this.audioLowThreshold)
-            );
-            localStorage.setItem(
-              this.SHORT_PROCESSING_THRESHOLD_STORAGE_KEY,
-              String(this.shortProcessingThresholdMs)
-            );
-            localStorage.setItem(
-              this.LONG_LOADING_THRESHOLD_STORAGE_KEY,
-              String(this.longLoadingThresholdMs)
-            );
-            localStorage.setItem(
-              this.FOCUS_LOST_THRESHOLD_STORAGE_KEY,
-              String(this.focusLostThresholdMs)
-            );
-            localStorage.setItem(
-              this.SESSION_SPAN_THRESHOLD_STORAGE_KEY,
-              String(this.sessionSpanThresholdMs)
-            );
-            localStorage.setItem(
-              this.REPEATED_START_THRESHOLD_STORAGE_KEY,
-              String(this.repeatedStartThreshold)
-            );
-            localStorage.setItem(
-              this.PROCESSING_DURATION_MIN_STORAGE_KEY,
-              String(this.processingDurationMin)
-            );
-            localStorage.setItem(
-              this.PROCESSING_DURATION_MAX_STORAGE_KEY,
-              String(this.processingDurationMax)
-            );
-            localStorage.setItem(
-              this.SESSION_BROWSERS_ALLOWLIST_STORAGE_KEY,
-              String(this.sessionBrowsersAllowlist)
-            );
-            localStorage.setItem(
-              this.SESSION_OS_ALLOWLIST_STORAGE_KEY,
-              String(this.sessionOsAllowlist)
-            );
-            localStorage.setItem(
-              this.SESSION_SCREENS_ALLOWLIST_STORAGE_KEY,
-              String(this.sessionScreensAllowlist)
-            );
-          } catch {
-            // ignore
-          }
-
-          this.onFlatFilterChanged();
-        });
-      });
-  }
-
-  private fetchFlatResponseFilterOptions(): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    this.testResultService
-      .getFlatResponseFilterOptions(this.appService.selectedWorkspaceId, {})
-      .subscribe(opts => {
-        this.flatFilterOptions = opts;
-      });
-  }
-
   private updateLogAnomalyTableVisibility(): boolean {
-    return this.setShowLogAnomaliesInTable(this.showWorkspaceLogAnomalies);
+    return this.setShowLogAnomaliesInTable(this.showWorkspaceLogAnomalies());
   }
 
   private setShowLogAnomaliesInTable(enabled: boolean): boolean {
-    const changed = this.showLogAnomaliesInTable !== enabled;
-    this.showLogAnomaliesInTable = enabled;
+    const changed = this.showLogAnomaliesInTable() !== enabled;
+    this.showLogAnomaliesInTable.set(enabled);
     if (enabled) {
-      this.flatDisplayedColumns = [
+      this.flatDisplayedColumns.set([
         'code',
         'group',
         'login',
@@ -1473,122 +513,82 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
         'frequencies',
         'tags',
         'actions'
-      ];
+      ]);
       return changed;
     }
-    this.flatDisplayedColumns = [...this.baseFlatDisplayedColumns];
+    this.flatDisplayedColumns.set([...this.baseFlatDisplayedColumns]);
     return changed;
   }
 
   onFlatPaginatorChange(event: PageEvent): void {
-    this.flatPageSize = event.pageSize;
-    this.flatPageIndex = event.pageIndex;
-    this.fetchFlatResponses(this.flatPageIndex, this.flatPageSize);
+    this.flatPageSize.set(event.pageSize);
+    this.flatPageIndex.set(event.pageIndex);
+    this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
+  }
+
+  protected readonly flatLoadFailed = this.data.loadFailed;
+
+  protected retryFlatLoad(): void {
+    this.data.loadOptions();
+    this.fetchFlatResponses(this.flatPageIndex(), this.flatPageSize());
   }
 
   private fetchFlatResponses(page: number, limit: number): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-    if (!this.logAnomalyTableSettingLoaded) {
-      return;
-    }
+    if (!this.appService.selectedWorkspaceId || !this.logAnomalyTableSettingLoaded) return;
     if (this.hasInvalidRegexFilters()) {
-      this.isLoadingFlat = false;
+      this.data.cancelPage();
       return;
     }
     const validPage = Math.max(0, page);
-    this.flatResponsesRequestSequence += 1;
-    const requestSequence = this.flatResponsesRequestSequence;
-    this.isLoadingFlat = true;
-
-    const sessionFilterActive = this.flatFilters.sessionFilter;
-    this.flatResponsesSubscription?.unsubscribe();
-    this.flatResponsesSubscription = this.testResultService
-      .getFlatResponses(this.appService.selectedWorkspaceId, {
-        page: validPage + 1,
-        limit,
-        code: this.flatFilters.code,
-        group: this.flatFilters.group,
-        login: this.flatFilters.login,
-        booklet: this.flatFilters.booklet,
-        unit: this.flatFilters.unit,
-        response: this.flatFilters.response,
-        responseStatus: this.flatFilters.responseStatus,
-        responseValue: this.flatFilters.responseValue,
-        tags: this.flatFilters.tags,
-        regexSearch: this.enableRegexSearch,
-        geogebra: this.flatFilters.geogebra ? 'true' : '',
-        audioLow: this.flatFilters.audioLow ? 'true' : '',
-        hasValue: this.flatFilters.nonEmptyResponse ? 'true' : '',
-        audioLowThreshold: this.flatFilters.audioLow ?
-          String(this.audioLowThreshold) :
-          '',
-        shortProcessing: this.flatFilters.shortProcessing ? 'true' : '',
-        shortProcessingThresholdMs: this.flatFilters.shortProcessing ?
-          String(this.shortProcessingThresholdMs) :
-          '',
-        longLoading: this.flatFilters.longLoading ? 'true' : '',
-        longLoadingThresholdMs: String(this.longLoadingThresholdMs),
-        focusLostThresholdMs: String(this.focusLostThresholdMs),
-        sessionSpanThresholdMs: String(this.sessionSpanThresholdMs),
-        repeatedStartThreshold: String(this.repeatedStartThreshold),
-        processingDurations: '',
-        processingDurationMin: this.processingDurationEnabled ?
-          String(this.processingDurationMin) :
-          '',
-        processingDurationMax: this.processingDurationEnabled ?
-          String(this.processingDurationMax) :
-          '',
-        unitProgress: (this.unitProgressFilters || []).join(','),
-        sessionBrowsers: sessionFilterActive ?
-          this.parseCsv(this.sessionBrowsersAllowlist) :
-          '',
-        sessionOs: sessionFilterActive ?
-          this.parseCsv(this.sessionOsAllowlist) :
-          '',
-        sessionScreens: sessionFilterActive ?
-          this.parseCsv(this.sessionScreensAllowlist) :
-          '',
-        logAnomalies: this.flatFilters.logAnomalies,
-        includeLogAnomalies: this.showLogAnomaliesInTable ? 'true' : ''
-      }, {
-        suppressGlobalHttpError: true
-      })
-      .subscribe({
-        next: resp => {
-          if (requestSequence !== this.flatResponsesRequestSequence) {
-            return;
-          }
-          this.isLoadingFlat = false;
-          this.flatTotalRecords = resp.total;
-          this.flatData = (resp.data || []).map(r => ({
-            bookletId: r.bookletId,
-            responseId: r.responseId,
-            unitId: r.unitId,
-            personId: r.personId,
-            code: r.code,
-            group: r.group,
-            login: r.login,
-            booklet: r.booklet,
-            unit: r.unit,
-            response: r.response,
-            responseStatus: r.responseStatus,
-            responseValue: r.responseValue,
-            tags: Array.isArray(r.tags) ? r.tags : [],
-            logAnomalies: Array.isArray(r.logAnomalies) ? r.logAnomalies : []
-          }));
-
-          this.loadFrequenciesForCurrentPage();
-          this.loadNotesPresenceForCurrentPage();
-        },
-        error: (error: HttpErrorResponse) => {
-          if (requestSequence === this.flatResponsesRequestSequence) {
-            this.isLoadingFlat = false;
-            this.showFlatResponseLoadError(error);
-          }
-        }
-      });
+    const sessionFilterActive = this.flatFilters().sessionFilter;
+    this.data.loadPage({
+      page: validPage + 1,
+      limit,
+      code: this.flatFilters().code,
+      group: this.flatFilters().group,
+      login: this.flatFilters().login,
+      booklet: this.flatFilters().booklet,
+      unit: this.flatFilters().unit,
+      response: this.flatFilters().response,
+      responseStatus: this.flatFilters().responseStatus,
+      responseValue: this.flatFilters().responseValue,
+      tags: this.flatFilters().tags,
+      regexSearch: this.enableRegexSearch(),
+      geogebra: this.flatFilters().geogebra ? 'true' : '',
+      audioLow: this.flatFilters().audioLow ? 'true' : '',
+      hasValue: this.flatFilters().nonEmptyResponse ? 'true' : '',
+      audioLowThreshold: this.flatFilters().audioLow ?
+        String(this.audioLowThreshold()) :
+        '',
+      shortProcessing: this.flatFilters().shortProcessing ? 'true' : '',
+      shortProcessingThresholdMs: this.flatFilters().shortProcessing ?
+        String(this.shortProcessingThresholdMs()) :
+        '',
+      longLoading: this.flatFilters().longLoading ? 'true' : '',
+      longLoadingThresholdMs: String(this.longLoadingThresholdMs()),
+      focusLostThresholdMs: String(this.focusLostThresholdMs()),
+      sessionSpanThresholdMs: String(this.sessionSpanThresholdMs()),
+      repeatedStartThreshold: String(this.repeatedStartThreshold()),
+      processingDurations: '',
+      processingDurationMin: this.processingDurationEnabled() ?
+        String(this.processingDurationMin()) :
+        '',
+      processingDurationMax: this.processingDurationEnabled() ?
+        String(this.processingDurationMax()) :
+        '',
+      unitProgress: (this.unitProgressFilters() || []).join(','),
+      sessionBrowsers: sessionFilterActive ?
+        this.parseCsv(this.sessionBrowsersAllowlist()) :
+        '',
+      sessionOs: sessionFilterActive ?
+        this.parseCsv(this.sessionOsAllowlist()) :
+        '',
+      sessionScreens: sessionFilterActive ?
+        this.parseCsv(this.sessionScreensAllowlist()) :
+        '',
+      logAnomalies: this.flatFilters().logAnomalies,
+      includeLogAnomalies: this.showLogAnomaliesInTable() ? 'true' : ''
+    });
   }
 
   private showFlatResponseLoadError(error: HttpErrorResponse): void {
@@ -1613,10 +613,10 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
         this.backendInvalidRegexFields.add(errorField);
       }
     } else if (error.status === 400 && /timed out/i.test(backendMessage)) {
-      messageKey = this.flatFilters.responseValue.trim() ?
+      messageKey = this.flatFilters().responseValue.trim() ?
         'search-filter.response-value-timeout' :
         'search-filter.regex-timeout';
-    } else if (error.status === 400 && this.enableRegexSearch) {
+    } else if (error.status === 400 && this.enableRegexSearch()) {
       messageKey = 'search-filter.invalid-postgres-regex';
     }
 
@@ -1635,15 +635,11 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     );
   }
 
-  hasNotesForRow(row: FlatResponseRow): boolean {
-    return this.unitIdsWithNotes.has(row.unitId);
-  }
-
-  hasLogAnomaliesForRow(row: FlatResponseRow): boolean {
+  protected hasLogAnomaliesForRow(row: FlatResponseRow): boolean {
     return (row.logAnomalies || []).length > 0;
   }
 
-  getLogAnomalySeverity(row: FlatResponseRow): LogAnomalySummary['severity'] | '' {
+  protected getLogAnomalySeverity(row: FlatResponseRow): LogAnomalySummary['severity'] | '' {
     const anomalies = row.logAnomalies || [];
     if (anomalies.some(anomaly => anomaly.severity === 'critical')) {
       return 'critical';
@@ -1657,23 +653,23 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
     return '';
   }
 
-  getLogAnomalySeverityLabel(row: FlatResponseRow): string {
+  protected getLogAnomalySeverityLabel(row: FlatResponseRow): string {
     switch (this.getLogAnomalySeverity(row)) {
       case 'critical':
-        return 'kritisch';
+        return this.translateService.instant('test-results-table.severity-critical');
       case 'warning':
-        return 'Warnung';
+        return this.translateService.instant('test-results-table.severity-warning');
       case 'info':
-        return 'Info';
+        return this.translateService.instant('common.info');
       default:
-        return 'unauffällig';
+        return this.translateService.instant('test-results-table.severity-none');
     }
   }
 
-  getLogAnomalyTooltip(row: FlatResponseRow): string {
+  protected getLogAnomalyTooltip(row: FlatResponseRow): string {
     const anomalies = row.logAnomalies || [];
     if (anomalies.length === 0) {
-      return 'Keine Log-Auffälligkeiten für dieses Testheft erkannt.';
+      return this.translateService.instant('test-results-table.no-anomalies');
     }
     return anomalies
       .map(anomaly => {
@@ -1683,124 +679,37 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges, OnDestr
       .join('\n');
   }
 
-  private loadNotesPresenceForCurrentPage(): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    const unitIds = Array.from(
-      new Set((this.flatData || []).map(r => r.unitId).filter(id => !!id))
-    );
-    if (unitIds.length === 0) {
-      this.unitIdsWithNotes = new Set<number>();
-      return;
-    }
-
-    this.unitNoteService
-      .getNotesForMultipleUnits(this.appService.selectedWorkspaceId, unitIds)
-      .subscribe({
-        next: notesByUnitId => {
-          const nextSet = new Set<number>();
-          Object.entries(notesByUnitId || {}).forEach(([unitId, notes]) => {
-            if (Array.isArray(notes) && notes.length > 0) {
-              nextSet.add(Number(unitId));
-            }
-          });
-          this.unitIdsWithNotes = nextSet;
-        },
-        error: () => {
-          this.unitIdsWithNotes = new Set<number>();
-        }
-      });
-  }
-
-  replayFromFlatRow(row: FlatResponseRow): void {
-    if (!this.appService.selectedWorkspaceId) {
-      return;
-    }
-
-    const loadingSnackBar = this.snackBar.open('Lade Replay...', '', {
-      duration: 3000
-    });
-
-    this.statisticsService
-      .getReplayUrl(this.appService.selectedWorkspaceId, row.responseId)
-      .subscribe({
-        next: result => {
-          loadingSnackBar.dismiss();
-          if (result && result.replayUrl) {
-            window.open(result.replayUrl, '_blank');
-          } else {
-            this.snackBar.open(
-              'Replay-URL konnte nicht erzeugt werden',
-              'Fehler',
-              { duration: 3000 }
-            );
-          }
-        },
-        error: () => {
-          loadingSnackBar.dismiss();
-          this.snackBar.open(
-            'Fehler beim Laden der Replay-URL',
-            'Fehler',
-            { duration: 3000 }
-          );
-        }
-      });
-  }
-
-  deleteFromFlatRow(row: FlatResponseRow): void {
-    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
-      width: '400px',
-      data: <ConfirmDialogData>{
-        title: 'Antwort löschen',
-        content: `Möchten Sie die Antwort "${row.response}" wirklich löschen? Diese Aktion kann nicht rückgängig gemacht werden.`,
-        confirmButtonLabel: 'Löschen',
-        showCancel: true
-      }
-    });
-
-    dialogRef.afterClosed().subscribe(confirmed => {
-      if (confirmed) {
-        this.responseService
-          .deleteResponse(this.appService.selectedWorkspaceId, row.responseId)
-          .subscribe({
-            next: result => {
-              if (result.success) {
-                this.snackBar.open(
-                  `Antwort "${row.response}" wurde erfolgreich gelöscht.`,
-                  'Erfolg',
-                  { duration: 3000 }
-                );
-                this.fetchFlatResponses(this.flatPageIndex, this.flatPageSize);
-                this.responseDeleted.emit();
-              } else {
-                this.snackBar.open(
-                  `Fehler beim Löschen der Antwort: ${result.report.warnings.join(
-                    ', '
-                  )}`,
-                  'Fehler',
-                  { duration: 3000 }
-                );
-              }
-            },
-            error: () => {
-              this.snackBar.open(
-                'Fehler beim Löschen der Antwort. Bitte versuchen Sie es später erneut.',
-                'Fehler',
-                { duration: 3000 }
-              );
-            }
-          });
-      }
-    });
-  }
-
-  trackByTag(index: number, item: string): string {
+  protected trackByTag(index: number, item: string): string {
     return `${item}@@${index}`;
   }
 
-  trackByRow(index: number, item: FlatResponseRow): number {
+  protected trackByRow(index: number, item: FlatResponseRow): number {
     return item.responseId;
   }
+
+  protected setFlatFiltersField<K extends keyof FlatResponseFilters>(key: K, value: FlatResponseFilters[K]): void {
+    this.flatFilters.update(current => (current ? { ...current, [key]: value } : current));
+  }
+
+  private fetchFlatResponseFilterOptions(): void { this.data.loadOptions(); }
+
+  protected openFlatSettings(): void { this.settings.open(); }
+
+  getFrequencySummary(row: FlatResponseRow): string { return this.data.frequencySummary(row); }
+
+  protected hasNotesForRow(row: FlatResponseRow): boolean { return this.data.noteIds().has(row.unitId); }
+
+  openBookletInfoFromFlatRow(row: FlatResponseRow): void { this.actions.openBookletInfoFromFlatRow(row); }
+
+  openUnitInfoFromFlatRow(row: FlatResponseRow): void { this.actions.openUnitInfoFromFlatRow(row); }
+
+  protected openBookletLogsFromFlatRow(row: FlatResponseRow): void { this.actions.openBookletLogsFromFlatRow(row); }
+
+  protected openNotesFromFlatRow(row: FlatResponseRow): void { this.actions.openNotesFromFlatRow(row); }
+
+  protected openUnitLogsFromFlatRow(row: FlatResponseRow): void { this.actions.openUnitLogsFromFlatRow(row); }
+
+  protected replayFromFlatRow(row: FlatResponseRow): void { this.actions.replayFromFlatRow(row); }
+
+  protected deleteFromFlatRow(row: FlatResponseRow): void { this.actions.deleteFromFlatRow(row); }
 }

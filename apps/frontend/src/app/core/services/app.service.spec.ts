@@ -1,15 +1,17 @@
-import { TestBed, fakeAsync, tick } from '@angular/core/testing';
+import { computed } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { of } from 'rxjs';
-import { KeycloakTokenParsed } from 'keycloak-js';
-import { AppService } from './app.service';
+import { DecodedToken } from './auth.models';
+import { AppService, AuthDataRefreshOutcome } from './app.service';
 import { LogoService } from './logo.service';
 import { SERVER_URL } from '../../injection-tokens';
 import { AuthDataDto } from '../../../../../../api-dto/auth-data-dto';
+import { CreateUserDto } from '../../../../../../api-dto/user/create-user-dto';
 import {
   AppHttpError,
-  BACKEND_CONNECTIVITY_ERROR_MESSAGE
+  BACKEND_CONNECTIVITY_ERROR_MESSAGE_KEY
 } from '../interceptors/app-http-error.class';
 import { SUPPRESS_GLOBAL_HTTP_ERROR } from '../interceptors/http-error-context';
 import { SessionRecoveryService } from './session-recovery.service';
@@ -56,8 +58,28 @@ describe('AppService', () => {
     sessionStorage.clear();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
+  it('tracks shared authentication and grouped errors in derived signal state', () => {
+    const userId = computed(() => service.authData.userId);
+    const status = computed(() => service.authBootstrapStatus);
+    const errorCount = computed(() => service.errorMessages[0]?.requestCount || 0);
+    expect(userId()).toBe(0);
+    expect(status()).toBe('checking');
+    expect(errorCount()).toBe(0);
+
+    service.updateAuthData({ ...AppService.defaultAuthData, userId: 7 });
+    service.setAuthBootstrapStatus('ready');
+    expect(userId()).toBe(7);
+    expect(status()).toBe('ready');
+    const error = {
+      status: 400, message: 'Bad Request', method: 'GET', urlWithParams: '/api/items'
+    } as AppHttpError;
+    service.addErrorMessage(error);
+    const previousErrors = service.errorMessages;
+    expect(errorCount()).toBe(1);
+    service.addErrorMessage({ ...error, requestId: 'second' } as AppHttpError);
+    expect(errorCount()).toBe(2);
+    expect(previousErrors[0].requestCount).toBe(1);
+    expect(previousErrors[0].affectedRequests).toHaveLength(1);
   });
 
   describe('selectedWorkspaceId', () => {
@@ -148,43 +170,54 @@ describe('AppService', () => {
       reqAuth.flush(mockAuthData);
     });
 
-    it('should retry auth data after transient backend errors', fakeAsync(() => {
-      const mockAuthData = { userId: 1, userName: 'user' } as unknown as AuthDataDto;
-      let loginResult: boolean | undefined;
+    it('should retry auth data after transient backend errors', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const mockAuthData = { userId: 1, userName: 'user' } as unknown as AuthDataDto;
+        let loginResult: boolean | undefined;
 
-      service.loadAuthenticatedUser('id1').subscribe(result => {
-        loginResult = result;
-      });
+        service.loadAuthenticatedUser('id1').subscribe(result => {
+          loginResult = result;
+        });
 
-      const firstAuthRequest = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
-      firstAuthRequest.flush('Service unavailable', { status: 503, statusText: 'Service Unavailable' });
+        const firstAuthRequest = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
+        firstAuthRequest.flush('Service unavailable', { status: 503, statusText: 'Service Unavailable' });
 
-      tick(500);
+        await jest.advanceTimersByTimeAsync(500);
 
-      const reqAuth = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
-      expect(reqAuth.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
-      reqAuth.flush(mockAuthData);
+        const reqAuth = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
+        expect(reqAuth.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
+        reqAuth.flush(mockAuthData);
 
-      expect(loginResult).toBe(true);
-      expect(service.authBootstrapStatus).toBe('ready');
-    }));
+        expect(loginResult).toBe(true);
+        expect(service.authBootstrapStatus).toBe('ready');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
-    it('should not retry auth data after authorization errors', fakeAsync(() => {
-      let loginResult: boolean | undefined;
+    it('should not retry auth data after authorization errors', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        let loginResult: boolean | undefined;
 
-      service.loadAuthenticatedUser('id1').subscribe(result => {
-        loginResult = result;
-      });
+        service.loadAuthenticatedUser('id1').subscribe(result => {
+          loginResult = result;
+        });
 
-      const reqAuth = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
-      reqAuth.flush('Unauthorized', { status: 401, statusText: 'Unauthorized' });
+        const reqAuth = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
+        reqAuth.flush('Unauthorized', { status: 401, statusText: 'Unauthorized' });
 
-      tick(2000);
+        await jest.advanceTimersByTimeAsync(2000);
 
-      httpMock.expectNone(`${mockServerUrl}auth-data?identity=id1`);
-      expect(loginResult).toBe(false);
-      expect(service.authBootstrapStatus).toBe('auth-data-failed');
-    }));
+        httpMock.expectNone(`${mockServerUrl}auth-data?identity=id1`);
+        expect(loginResult).toBe(false);
+        expect(service.authBootstrapStatus).toBe('auth-data-failed');
+        expect(service.authDataFailureStatus).toBe(401);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
     it('should return false on auth data failure', () => {
       service.loadAuthenticatedUser('id1').subscribe(result => {
@@ -198,8 +231,48 @@ describe('AppService', () => {
   });
 
   describe('refreshAuthData', () => {
+    it('captures coding drafts on provider failure and restores them only after a successful backend retry', () => {
+      service.loggedUser = { sub: 'owner' } as DecodedToken;
+      sessionRecoveryService.setOwnerId('owner');
+      sessionRecoveryService.registerProvider({ key: 'pending-jwks', capture: () => ({ note: 'pending note' }) });
+      let restored: unknown;
+      const subscription = sessionRecoveryService.restore$.subscribe(() => {
+        restored = sessionRecoveryService.consumeDraft('pending-jwks');
+      });
+      service.recordAuthProviderFailure('provider-unavailable', 'provider-request');
+      expect(sessionRecoveryService.peekDraft('pending-jwks')).toEqual({ note: 'pending note' });
+      expect(service.authProviderFailure).toEqual({ code: 'provider-unavailable', requestId: 'provider-request' });
+      expect(restored).toBeUndefined();
+      service.retryAuthDataLoad().subscribe();
+      httpMock.expectOne(`${mockServerUrl}auth-data?identity=owner`).flush(AppService.defaultAuthData);
+      expect(restored).toEqual({ note: 'pending note' });
+      expect(service.authProviderFailure).toBeNull();
+      expect(sessionRecoveryService.peekDraft('pending-jwks')).toBeNull();
+      subscription.unsubscribe();
+    });
+
+    it('reports configuration failures without automatic retries and clears them after a later successful bootstrap', () => {
+      service.loadAuthenticatedUser('id1').subscribe();
+      const request = httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`);
+      request.flush({ code: 'configuration-error' }, { status: 503, statusText: 'Service Unavailable' });
+      expect(service.authDataFailureCode).toBe('configuration-error');
+      expect(service.authBootstrapStatus).toBe('auth-data-failed');
+      httpMock.expectNone(`${mockServerUrl}auth-data?identity=id1`);
+      service.loadAuthenticatedUser('id1').subscribe();
+      httpMock.expectOne(`${mockServerUrl}auth-data?identity=id1`).flush(AppService.defaultAuthData);
+      expect(service.authDataFailureCode).toBeNull();
+    });
+
+    it('accepts only public login error classes and safe request IDs', () => {
+      service.markLoginFailed('configuration-error', 'request-123');
+      expect(service.loginFailure).toEqual({ code: 'configuration-error', requestId: 'request-123' });
+      service.markLoginFailed('private-provider-detail', 'private\nrequest');
+      expect(service.loginFailure).toEqual({ code: 'session-invalid', requestId: '' });
+      service.clearLoginFailure();
+      expect(service.loginFailure).toBeNull();
+    });
     it('should suppress global HTTP errors while manually retrying auth data', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
       const mockAuthData = { userId: 1 } as unknown as AuthDataDto;
 
       service.retryAuthDataLoad().subscribe(result => {
@@ -215,46 +288,178 @@ describe('AppService', () => {
     });
 
     it('should refresh data if user is logged in', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
       service.setAuthBootstrapStatus('ready');
       const mockAuthData = { userId: 1 } as unknown as AuthDataDto;
+      let refreshResult: AuthDataRefreshOutcome | undefined;
 
-      service.refreshAuthData();
+      service.refreshAuthData().subscribe(result => {
+        refreshResult = result;
+      });
 
       const req = httpMock.expectOne(`${mockServerUrl}auth-data?identity=user1`);
       expect(req.request.method).toBe('GET');
       expect(req.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
       req.flush(mockAuthData);
+
+      expect(refreshResult).toBe('updated');
+      expect(service.authData).toEqual(mockAuthData);
     });
 
-    it('should mark auth data as failed without a global HTTP error when refresh cannot find the user', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+    it('should preserve ready auth state when a background refresh fails', () => {
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
       service.setAuthBootstrapStatus('ready');
 
-      service.refreshAuthData();
+      let refreshResult: AuthDataRefreshOutcome | undefined;
+      service.refreshAuthData().subscribe(result => {
+        refreshResult = result;
+      });
 
       const req = httpMock.expectOne(`${mockServerUrl}auth-data?identity=user1`);
       expect(req.request.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)).toBe(true);
       req.flush('Not found', { status: 404, statusText: 'Not Found' });
 
-      expect(service.authBootstrapStatus).toBe('auth-data-failed');
+      expect(refreshResult).toBe('failed');
+      expect(service.authBootstrapStatus).toBe('ready');
     });
 
     it('should not refresh data while backend login is still running', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
       service.setAuthBootstrapStatus('backend-login-running');
 
-      service.refreshAuthData();
+      let refreshResult: AuthDataRefreshOutcome | undefined;
+      service.refreshAuthData().subscribe(result => {
+        refreshResult = result;
+      });
 
       httpMock.expectNone(`${mockServerUrl}auth-data?identity=user1`);
+      expect(refreshResult).toBe('invalidated');
+    });
+
+    it('invalidates refreshes when no OIDC identity is available', () => {
+      service.setAuthBootstrapStatus('ready');
+
+      service.refreshAuthData().subscribe(result => {
+        expect(result).toBe('invalidated');
+      });
+
+      httpMock.expectNone(`${mockServerUrl}auth-data?identity=user1`);
+    });
+
+    it('should not overwrite newer auth data and should report effective refresh success', () => {
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
+      service.setAuthBootstrapStatus('ready');
+      let firstResult: AuthDataRefreshOutcome | undefined;
+      let secondResult: AuthDataRefreshOutcome | undefined;
+
+      service.refreshAuthData().subscribe(result => {
+        firstResult = result;
+      });
+      service.refreshAuthData().subscribe(result => {
+        secondResult = result;
+      });
+
+      const requests = httpMock.match(`${mockServerUrl}auth-data?identity=user1`);
+      expect(requests).toHaveLength(2);
+      requests[1].flush({ userId: 1, userName: 'Current' } as AuthDataDto);
+      requests[0].flush({ userId: 1, userName: 'Stale' } as AuthDataDto);
+
+      expect(secondResult).toBe('updated');
+      expect(firstResult).toBe('superseded');
+      expect(service.authData.userName).toBe('Current');
+    });
+
+    it('should apply an older successful refresh if a newer refresh fails', () => {
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
+      service.setAuthBootstrapStatus('ready');
+      let firstResult: AuthDataRefreshOutcome | undefined;
+      let secondResult: AuthDataRefreshOutcome | undefined;
+
+      service.refreshAuthData().subscribe(result => {
+        firstResult = result;
+      });
+      service.refreshAuthData().subscribe(result => {
+        secondResult = result;
+      });
+
+      const requests = httpMock.match(`${mockServerUrl}auth-data?identity=user1`);
+      expect(requests).toHaveLength(2);
+      requests[1].flush('Not found', { status: 404, statusText: 'Not Found' });
+      requests[0].flush({ userId: 1, userName: 'Current' } as AuthDataDto);
+
+      expect(secondResult).toBe('failed');
+      expect(firstResult).toBe('updated');
+      expect(service.authData.userName).toBe('Current');
+    });
+
+    it('should finish the newest refresh after its subscriber unsubscribes', () => {
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
+      service.setAuthBootstrapStatus('ready');
+      let firstResult: AuthDataRefreshOutcome | undefined;
+
+      service.refreshAuthData().subscribe(result => {
+        firstResult = result;
+      });
+      const secondSubscription = service.refreshAuthData().subscribe();
+
+      const requests = httpMock.match(`${mockServerUrl}auth-data?identity=user1`);
+      expect(requests).toHaveLength(2);
+      secondSubscription.unsubscribe();
+      expect(requests[1].cancelled).toBe(false);
+      requests[0].flush({ userId: 1, userName: 'Stale' } as AuthDataDto);
+      requests[1].flush({ userId: 1, userName: 'Current' } as AuthDataDto);
+
+      expect(firstResult).toBe('updated');
+      expect(service.authData.userName).toBe('Current');
+    });
+
+    it('should not restore auth data from a refresh after auth state was cleared', () => {
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
+      service.setAuthBootstrapStatus('ready');
+      let refreshResult: AuthDataRefreshOutcome | undefined;
+
+      service.refreshAuthData().subscribe(result => {
+        refreshResult = result;
+      });
+      const request = httpMock.expectOne(`${mockServerUrl}auth-data?identity=user1`);
+
+      service.clearAuthState();
+      request.flush({ userId: 1, userName: 'Former user' } as AuthDataDto);
+
+      expect(refreshResult).toBe('invalidated');
+      expect(service.authData).toEqual(AppService.defaultAuthData);
+    });
+
+    it('should not overwrite a newly authenticated user with an earlier refresh response', () => {
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
+      service.setAuthBootstrapStatus('ready');
+      let refreshResult: AuthDataRefreshOutcome | undefined;
+      let loginResult: boolean | undefined;
+
+      service.refreshAuthData().subscribe(result => {
+        refreshResult = result;
+      });
+      const oldRefreshRequest = httpMock.expectOne(`${mockServerUrl}auth-data?identity=user1`);
+
+      service.loggedUser = { sub: 'user2' } as DecodedToken;
+      service.loadAuthenticatedUser('user2').subscribe(result => {
+        loginResult = result;
+      });
+      const newLoginRequest = httpMock.expectOne(`${mockServerUrl}auth-data?identity=user2`);
+      newLoginRequest.flush({ userId: 2, userName: 'Current user' } as AuthDataDto);
+      oldRefreshRequest.flush({ userId: 1, userName: 'Former user' } as AuthDataDto);
+
+      expect(loginResult).toBe(true);
+      expect(refreshResult).toBe('invalidated');
+      expect(service.authData.userName).toBe('Current user');
     });
   });
 
   describe('auth state cleanup', () => {
     it('should clear stored auth state', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
-      service.isLoggedInKeycloak = true;
-      service.keycloakIdentity = 'user1';
+      service.user = { username: 'user', isAdmin: false } as CreateUserDto;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
+      service.isLoggedIn = true;
       service.needsReAuthentication = true;
       service.sessionExpiryWarning = true;
       service.reAuthenticationReturnUrl = '/coding';
@@ -262,10 +467,12 @@ describe('AppService', () => {
 
       service.clearAuthState();
 
+      expect(localStorage.removeItem).toHaveBeenCalledWith('auth_token');
       expect(localStorage.removeItem).toHaveBeenCalledWith('id_token');
+      expect(localStorage.removeItem).toHaveBeenCalledWith('refresh_token');
       expect(service.loggedUser).toBeUndefined();
-      expect(service.keycloakIdentity).toBeUndefined();
-      expect(service.isLoggedInKeycloak).toBe(false);
+      expect(service.user).toBeUndefined();
+      expect(service.isLoggedIn).toBe(false);
       expect(service.authData).toEqual(AppService.defaultAuthData);
       expect(service.needsReAuthentication).toBe(false);
       expect(service.sessionExpiryWarning).toBe(false);
@@ -284,7 +491,9 @@ describe('AppService', () => {
     it('should clear auth state and mark reauthentication as required', () => {
       service.requireReAuthentication('/coding');
 
+      expect(localStorage.removeItem).toHaveBeenCalledWith('auth_token');
       expect(localStorage.removeItem).toHaveBeenCalledWith('id_token');
+      expect(localStorage.removeItem).toHaveBeenCalledWith('refresh_token');
       expect(service.needsReAuthentication).toBe(true);
       expect(service.sessionExpiryWarning).toBe(false);
       expect(service.reAuthenticationReturnUrl).toBe('/coding');
@@ -299,7 +508,7 @@ describe('AppService', () => {
     });
 
     it('should capture registered recovery drafts before requiring reauthentication', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
       const unregister = sessionRecoveryService.registerProvider({
         key: 'active-form',
         capture: () => ({ field: 'value' })
@@ -313,7 +522,7 @@ describe('AppService', () => {
     });
 
     it('should keep recovery drafts saved during reauthentication scoped to the current user', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
 
       service.requireReAuthentication('/coding');
       sessionRecoveryService.saveDraft('late-active-form', { field: 'late-value' });
@@ -326,7 +535,7 @@ describe('AppService', () => {
     });
 
     it('should keep recovery drafts scoped when reauthentication is requested repeatedly', () => {
-      service.loggedUser = { sub: 'user1' } as KeycloakTokenParsed;
+      service.loggedUser = { sub: 'user1' } as DecodedToken;
       let fieldValue = 'first-value';
       const unregister = sessionRecoveryService.registerProvider({
         key: 'active-form',
@@ -457,7 +666,7 @@ describe('AppService', () => {
       } as AppHttpError);
 
       expect(service.errorMessages).toHaveLength(1);
-      expect(service.errorMessages[0].message).toBe(BACKEND_CONNECTIVITY_ERROR_MESSAGE);
+      expect(service.errorMessages[0].message).toBe(BACKEND_CONNECTIVITY_ERROR_MESSAGE_KEY);
       expect(service.errorMessages[0].requestCount).toBe(3);
       expect(service.errorMessages[0].affectedRequests).toHaveLength(3);
     });

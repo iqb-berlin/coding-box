@@ -1,16 +1,20 @@
+import { GermanTranslationsTestingModule } from '../../apps/frontend/src/testing/german-translations';
+import { BehaviorSubject, of } from 'rxjs';
 import { provideHttpClient } from '@angular/common/http';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { TranslateService } from '@ngx-translate/core';
 
 import { SERVER_URL } from '../../apps/frontend/src/app/injection-tokens';
 import { AppService } from '../../apps/frontend/src/app/core/services/app.service';
 import { BackendService } from '../../apps/frontend/src/app/core/services/backend.service';
 import { TestResultService } from '../../apps/frontend/src/app/shared/services/test-result/test-result.service';
 import { TestResultsFlatTableComponent } from '../../apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table.component';
+import translations from '../../apps/frontend/src/assets/i18n/de.json';
 
 class AppServiceMock {
   selectedWorkspaceId = 9;
+  readonly selectedWorkspaceId$ = new BehaviorSubject(9);
 }
 
 describe('TestResultsFlatTableComponent', () => {
@@ -59,9 +63,9 @@ describe('TestResultsFlatTableComponent', () => {
     ).as('flatResponses');
 
     cy.mount(TestResultsFlatTableComponent, {
+      imports: [GermanTranslationsTestingModule],
       providers: [
         provideHttpClient(),
-        provideNoopAnimations(),
         TestResultService,
         { provide: SERVER_URL, useValue: '/api/' },
         { provide: AppService, useClass: AppServiceMock },
@@ -75,20 +79,26 @@ describe('TestResultsFlatTableComponent', () => {
         {
           provide: MatDialog,
           useValue: {
-            open: () => ({ afterClosed: () => ({ subscribe: () => {} }) })
+            open: () => ({ afterClosed: () => of(undefined), close: () => {} })
           }
         }
       ]
+    }).then(({ fixture }) => {
+      const translate = fixture.debugElement.injector.get(TranslateService);
+      translate.setTranslation('de', translations);
+      translate.use('de');
+      fixture.autoDetectChanges();
     });
 
     cy.wait('@flatResponses', { timeout: 20000 });
     cy.contains('P001');
     cy.contains('VAR_1');
 
+    cy.contains('mat-label', 'Antwortstatus').click();
     cy.contains('mat-label', 'Antwortstatus')
       .parents('mat-form-field')
       .find('input')
-      .type('VALUE_CHANGED', { force: true });
+      .type('VALUE_CHANGED');
     cy.wait('@flatResponses', { timeout: 20000 });
   });
 });

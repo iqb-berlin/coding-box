@@ -1,4 +1,4 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
@@ -6,6 +6,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatTableModule } from '@angular/material/table';
 import { MatIconModule } from '@angular/material/icon';
 import { MatChipsModule } from '@angular/material/chips';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { CaseSelectionMode, CoderTraining } from '../../models/coder-training.model';
 
 interface CodingJob {
@@ -27,6 +28,7 @@ interface DialogData {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-training-jobs-dialog',
   standalone: true,
   imports: [
@@ -47,72 +49,71 @@ interface DialogData {
           <p><strong>{{ 'coding.trainings.table.created' | translate }}:</strong> {{ formatDate(data.training.created_at) }}</p>
           <p><strong>{{ 'coding.trainings.table.jobs' | translate }}:</strong> {{ data.jobs.length }}</p>
           <p>
-            <strong>Fallauswahl:</strong>
+            <strong>{{ 'ui-text.coder-training.case-selection' | translate }}</strong>
             {{ getCaseSelectionModeLabel(data.training.case_selection_mode) }}
             <span class="info-subline">{{ getCaseSelectionModeDescription(data.training.case_selection_mode) }}</span>
           </p>
           <p>
-            <strong>Reihenfolge:</strong>
+            <strong>{{ 'ui-text.coder-training.case-ordering' | translate }}</strong>
             {{ getCaseOrderingModeLabel(data.training.case_ordering_mode) }}
           </p>
         </div>
 
-        <table mat-table [dataSource]="data.jobs" class="jobs-table" *ngIf="data.jobs.length > 0">
-          <ng-container matColumnDef="name">
-            <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.name' | translate }}</th>
-            <td mat-cell *matCellDef="let job">
-              <div class="job-name">
-                <mat-icon class="job-icon">work</mat-icon>
-                <span>{{ job.name }}</span>
-              </div>
-            </td>
-          </ng-container>
+        @if (data.jobs.length > 0) {
+          <table mat-table [dataSource]="data.jobs" class="jobs-table">
+            <ng-container matColumnDef="name">
+              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.name' | translate }}</th>
+              <td mat-cell *matCellDef="let job">
+                <div class="job-name">
+                  <mat-icon class="job-icon">work</mat-icon>
+                  <span>{{ job.name }}</span>
+                </div>
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="coder">
+              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.coder' | translate }}</th>
+              <td mat-cell *matCellDef="let job">
+                <mat-chip-listbox>
+                  <mat-chip>{{ job.coder.username }}</mat-chip>
+                </mat-chip-listbox>
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="status">
+              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.status' | translate }}</th>
+              <td mat-cell *matCellDef="let job">
+                <span [class]="getStatusClass(job.status)">{{getStatusText(job.status)}}</span>
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="unitsCount">
+              <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.units' | translate }}</th>
+              <td mat-cell *matCellDef="let job">
+                <mat-chip-listbox>
+                  <mat-chip>{{ job.unitsCount }}</mat-chip>
+                </mat-chip-listbox>
+              </td>
+            </ng-container>
+            <ng-container matColumnDef="created_at">
+              <th mat-header-cell *matHeaderCellDef>{{ 'common.created' | translate }}</th>
+              <td mat-cell *matCellDef="let job">{{ formatDate(job.created_at) }}</td>
+            </ng-container>
+            <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+            <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
+          </table>
+        }
 
-          <ng-container matColumnDef="coder">
-            <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.coder' | translate }}</th>
-            <td mat-cell *matCellDef="let job">
-              <mat-chip-listbox>
-                <mat-chip>{{ job.coder.username }}</mat-chip>
-              </mat-chip-listbox>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="status">
-            <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.status' | translate }}</th>
-            <td mat-cell *matCellDef="let job">
-              <span [ngClass]="getStatusClass(job.status)">{{getStatusText(job.status)}}</span>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="unitsCount">
-            <th mat-header-cell *matHeaderCellDef>{{ 'coding.jobs.table.units' | translate }}</th>
-            <td mat-cell *matCellDef="let job">
-              <mat-chip-listbox>
-                <mat-chip>{{ job.unitsCount }}</mat-chip>
-              </mat-chip-listbox>
-            </td>
-          </ng-container>
-
-          <ng-container matColumnDef="created_at">
-            <th mat-header-cell *matHeaderCellDef>{{ 'common.created' | translate }}</th>
-            <td mat-cell *matCellDef="let job">{{ formatDate(job.created_at) }}</td>
-          </ng-container>
-
-          <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-          <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
-        </table>
-
-        <div class="no-jobs" *ngIf="data.jobs.length === 0">
-          <mat-icon>info</mat-icon>
-          <p>{{ 'coding.trainings.jobs.empty' | translate }}</p>
-        </div>
+        @if (data.jobs.length === 0) {
+          <div class="no-jobs">
+            <mat-icon>info</mat-icon>
+            <p>{{ 'coding.trainings.jobs.empty' | translate }}</p>
+          </div>
+        }
       </mat-dialog-content>
 
       <mat-dialog-actions align="end">
         <button mat-button (click)="close()">{{ 'common.close' | translate }}</button>
       </mat-dialog-actions>
     </div>
-  `,
+    `,
   styles: [`
     .training-jobs-dialog {
       .dialog-content {
@@ -202,21 +203,23 @@ interface DialogData {
   `]
 })
 export class TrainingJobsDialogComponent {
+  private readonly uiTranslate = injectUiTranslator();
+
   private dialogRef = inject(MatDialogRef<TrainingJobsDialogComponent>);
-  data: DialogData = inject(MAT_DIALOG_DATA);
+  protected data: DialogData = inject(MAT_DIALOG_DATA);
 
-  displayedColumns: string[] = ['name', 'coder', 'status', 'unitsCount', 'created_at'];
+  protected displayedColumns: string[] = ['name', 'coder', 'status', 'unitsCount', 'created_at'];
 
-  close(): void {
+  protected close(): void {
     this.dialogRef.close();
   }
 
-  formatDate(date: Date): string {
+  protected formatDate(date: Date): string {
     const d = new Date(date);
     return `${d.toLocaleDateString()} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
   }
 
-  getStatusClass(status: string): string {
+  protected getStatusClass(status: string): string {
     switch (status) {
       case 'active':
         return 'status-active';
@@ -231,14 +234,14 @@ export class TrainingJobsDialogComponent {
     }
   }
 
-  getStatusText(status: string): string {
+  protected getStatusText(status: string): string {
     switch (status) {
       case 'active':
         return 'Aktiv';
       case 'completed':
-        return 'Abgeschlossen';
+        return this.uiTranslate('status-completed');
       case 'pending':
-        return 'Ausstehend';
+        return this.uiTranslate('status-pending');
       case 'paused':
         return 'Pausiert';
       default:
@@ -246,41 +249,41 @@ export class TrainingJobsDialogComponent {
     }
   }
 
-  getCaseSelectionModeLabel(mode?: CaseSelectionMode | null): string {
+  protected getCaseSelectionModeLabel(mode?: CaseSelectionMode | null): string {
     switch (mode || 'oldest_first') {
       case 'oldest_first':
-        return 'Älteste Fälle zuerst';
+        return this.uiTranslate('ui-text.coder-training.oldest-first');
       case 'newest_first':
-        return 'Neueste Fälle zuerst';
+        return this.uiTranslate('ui-text.coder-training.newest-first');
       case 'random':
-        return 'Zufällige Fälle';
+        return this.uiTranslate('ui-text.coder-training.random-cases');
       case 'random_per_testgroup':
-        return 'Zufällig je Testgruppe';
+        return this.uiTranslate('ui-text.coder-training.random-per-group');
       case 'random_testgroups':
-        return 'Zufällige Testgruppen';
+        return this.uiTranslate('ui-text.coder-training.random-groups');
       default:
-        return 'Älteste Fälle zuerst';
+        return this.uiTranslate('ui-text.coder-training.oldest-first');
     }
   }
 
-  getCaseSelectionModeDescription(mode?: CaseSelectionMode | null): string {
+  protected getCaseSelectionModeDescription(mode?: CaseSelectionMode | null): string {
     switch (mode || 'oldest_first') {
       case 'oldest_first':
-        return 'Nimmt pro Variable die ältesten verfügbaren Fälle.';
+        return this.uiTranslate('ui-text.training-jobs-dialog.oldest-first-description');
       case 'newest_first':
-        return 'Nimmt pro Variable die neuesten verfügbaren Fälle.';
+        return this.uiTranslate('ui-text.training-jobs-dialog.newest-first-description');
       case 'random':
-        return 'Zieht zufällig aus allen verfügbaren Fällen.';
+        return this.uiTranslate('ui-text.training-jobs-dialog.random-cases-description');
       case 'random_per_testgroup':
-        return 'Verteilt die Auswahl möglichst gleichmäßig über Testgruppen.';
+        return this.uiTranslate('ui-text.training-jobs-dialog.random-per-group-description');
       case 'random_testgroups':
-        return 'Wählt zufällige Testgruppen und zieht Fälle innerhalb dieser Gruppen.';
+        return this.uiTranslate('ui-text.training-jobs-dialog.random-groups-description');
       default:
-        return 'Nimmt pro Variable die ältesten verfügbaren Fälle.';
+        return this.uiTranslate('ui-text.training-jobs-dialog.oldest-first-description');
     }
   }
 
-  getCaseOrderingModeLabel(mode?: 'continuous' | 'alternating' | null): string {
+  protected getCaseOrderingModeLabel(mode?: 'continuous' | 'alternating' | null): string {
     return mode === 'alternating' ? 'Abwechselnd' : 'Fortlaufend';
   }
 }

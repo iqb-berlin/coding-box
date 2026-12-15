@@ -1,3 +1,5 @@
+@let authTokenValue = authToken();
+@let databaseExportErrorValue = databaseExportError();
 <div class="wrapper">
   <mat-card class="token-settings-card">
     <mat-card-header>
@@ -15,10 +17,10 @@
             [(ngModel)]="duration"
             type="number"
             [min]="minTokenDurationDays"
-            [max]="maxTokenDurationDays"
+            [max]="maxTokenDurationDays()"
             step="1"
-            placeholder="Laufzeit in Tagen"/>
-          <mat-hint>{{ 'ws-settings.enter-validity-days' | translate:{ max: maxTokenDurationDays } }}</mat-hint>
+            [placeholder]="'ws-settings.validity-days' | translate"/>
+          <mat-hint>{{ 'ws-settings.enter-validity-days' | translate:{ max: maxTokenDurationDays() } }}</mat-hint>
         </mat-form-field>
 
         <div class="token-actions">
@@ -27,12 +29,12 @@
           </button>
         </div>
 
-        @if (authToken) {
+        @if (authTokenValue) {
           <div class="token-result">
             <h4>{{ 'ws-settings.generated-token' | translate }}</h4>
             <mat-form-field class="full-width token-field">
               <mat-label>{{ 'ws-settings.authorization-token' | translate }}</mat-label>
-              <textarea matInput cdkTextareaAutosize [value]="authToken" readonly placeholder="Autorisierungs Token">{{authToken}}</textarea>
+              <textarea matInput cdkTextareaAutosize [value]="authTokenValue" readonly [placeholder]="'ws-settings.authorization-token' | translate">{{authTokenValue}}</textarea>
               <mat-hint>{{ 'ws-settings.token-api-hint' | translate }}</mat-hint>
             </mat-form-field>
             <div class="token-copy-action">
@@ -59,30 +61,31 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="replayUrlExportMode === 'auth'"
+              [checked]="replayUrlExportMode() === 'auth'"
               (change)="toggleReplayUrlExportMode($event)">
-              {{replayUrlExportMode === 'auth' ? ('ws-settings.replay-url-export-mode-auth' | translate) : ('ws-settings.replay-url-export-mode-workspace' | translate)}}
+              {{replayUrlExportMode() === 'auth' ? ('ws-settings.replay-url-export-mode-auth' | translate) : ('ws-settings.replay-url-export-mode-workspace' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
       </div>
-      @if (replayUrlExportMode === 'auth') {
+      @if (replayUrlExportMode() === 'auth') {
         <div class="setting-item replay-url-export-token-duration">
           <div class="setting-info">
             <h4>{{ 'ws-settings.replay-url-export-token-duration-heading' | translate }}</h4>
-            <p>{{ 'ws-settings.replay-url-export-token-duration-description' | translate:{ max: maxTokenDurationDays } }}</p>
+            <p>{{ 'ws-settings.replay-url-export-token-duration-description' | translate:{ max: maxTokenDurationDays() } }}</p>
           </div>
           <div class="setting-control replay-url-export-token-duration-control">
             <mat-form-field>
               <mat-label>{{ 'ws-settings.validity-days' | translate }}</mat-label>
               <input
                 matInput
-                [(ngModel)]="replayUrlExportTokenDurationDays"
+                [ngModel]="replayUrlExportTokenDurationDays()"
+                (ngModelChange)="settingsSave.edit(replayUrlExportTokenDurationDays, $event)"
                 type="number"
                 [min]="minTokenDurationDays"
-                [max]="maxTokenDurationDays"
+                [max]="maxTokenDurationDays()"
                 step="1"/>
-              <mat-hint>{{ 'ws-settings.enter-validity-days' | translate:{ max: maxTokenDurationDays } }}</mat-hint>
+              <mat-hint>{{ 'ws-settings.enter-validity-days' | translate:{ max: maxTokenDurationDays() } }}</mat-hint>
             </mat-form-field>
             <button
               mat-raised-button
@@ -113,7 +116,8 @@
               <mat-label>{{ 'ws-settings.validity-minutes' | translate }}</mat-label>
               <input
                 matInput
-                [(ngModel)]="authSessionIdleTimeoutMinutes"
+                [ngModel]="authSessionIdleTimeoutMinutes()"
+                (ngModelChange)="settingsSave.edit(authSessionIdleTimeoutMinutes, $event)"
                 type="number"
                 [min]="minAuthSessionIdleTimeoutMinutes"
                 [max]="maxAuthSessionIdleTimeoutMinutes"
@@ -155,10 +159,10 @@
     </mat-card-header>
     <mat-card-content>
       <div class="processes-container">
-        <p>Zentrale Prozess-Übersicht für Queue-Hintergrundaufgaben.</p>
+        <p>{{ 'ws-settings.process-overview-description' | translate }}</p>
         <div class="processes-actions">
           <button mat-raised-button color="primary" (click)="openProcessOverview()">
-            <mat-icon>list</mat-icon> Prozesse anzeigen
+            <mat-icon>list</mat-icon> {{ 'ws-settings.show-processes' | translate }}
           </button>
         </div>
       </div>
@@ -194,9 +198,9 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="evaluationMode"
+              [checked]="evaluationMode()"
               (change)="toggleEvaluationMode($event)">
-              {{evaluationMode ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
+              {{evaluationMode() ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
@@ -207,10 +211,10 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="autoFetchCodingStatistics"
-              [disabled]="evaluationMode"
+              [checked]="autoFetchCodingStatistics()"
+              [disabled]="isAutomaticRefreshDisabled()"
               (change)="toggleAutoFetchCodingStatistics($event)">
-              {{autoFetchCodingStatistics ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
+              {{autoFetchCodingStatistics() ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
@@ -221,10 +225,10 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="autoRefreshManualCodingJobs"
-              [disabled]="evaluationMode"
+              [checked]="autoRefreshManualCodingJobs()"
+              [disabled]="isAutomaticRefreshDisabled()"
               (change)="toggleAutoRefreshManualCodingJobs($event)">
-              {{autoRefreshManualCodingJobs ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
+              {{autoRefreshManualCodingJobs() ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
@@ -235,9 +239,9 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="includeDeriveErrorInManualCoding"
+              [checked]="includeDeriveErrorInManualCoding()"
               (change)="toggleIncludeDeriveErrorInManualCoding($event)">
-              {{includeDeriveErrorInManualCoding ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
+              {{includeDeriveErrorInManualCoding() ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
@@ -248,9 +252,9 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="enableRegexSearch"
+              [checked]="enableRegexSearch()"
               (change)="toggleEnableRegexSearch($event)">
-              {{enableRegexSearch ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
+              {{enableRegexSearch() ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
@@ -271,9 +275,9 @@
           </div>
           <div class="setting-control">
             <mat-slide-toggle
-              [checked]="showTestResultsLogAnomalies"
+              [checked]="showTestResultsLogAnomalies()"
               (change)="toggleShowTestResultsLogAnomalies($event)">
-              {{showTestResultsLogAnomalies ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
+              {{showTestResultsLogAnomalies() ? ('ws-settings.enabled' | translate) : ('ws-settings.disabled' | translate)}}
             </mat-slide-toggle>
           </div>
         </div>
@@ -289,7 +293,7 @@
           mat-icon-button
           class="help-button"
           (click)="openAccessRightsMatrix()"
-          [matTooltip]="'access-matrix.title' | translate">
+          [matTooltip]="'access-matrix.title' | translate" [attr.aria-label]="'access-matrix.title' | translate">
           <mat-icon>help_outline</mat-icon>
         </button>
       </mat-card-title>
@@ -319,28 +323,35 @@
           <button
             mat-raised-button
             color="primary"
-            [disabled]="isExporting"
+            [disabled]="!databaseExport.canStart()"
             (click)="exportWorkspaceDatabase()">
-            <mat-icon>{{isExporting ? 'hourglass_empty' : 'download'}}</mat-icon>
-            @if (isExporting) {
+            <mat-icon>{{isExporting() ? 'hourglass_empty' : 'download'}}</mat-icon>
+            @if (isExporting()) {
               {{ 'ws-settings.exporting' | translate }}
             } @else {
-              {{ 'ws-settings.export-database' | translate }}
+              {{ (databaseExport.availableFile() ? 'ws-settings.create-new-database' : 'ws-settings.export-database') | translate }}
             }
           </button>
+          @if (databaseExport.availableFile()) {
+            <button mat-stroked-button (click)="databaseExport.downloadWorkspaceFile()">
+              <mat-icon>download</mat-icon>{{ 'ws-settings.download-ready-database' | translate }}
+            </button>
+          }
         </div>
-        @if (isExporting) {
+        @if (databaseExport.availableFile()) {
+          <p>{{ 'ws-settings.database-retention' | translate }}</p>
+        }
+        @if (isExporting()) {
           <div class="export-progress">
-            <mat-progress-bar mode="determinate" [value]="databaseExportProgress"></mat-progress-bar>
+            <mat-progress-bar mode="determinate" [value]="databaseExportProgress()"></mat-progress-bar>
             <p class="progress-text">
-              {{ 'ws-settings.export-status' | translate }}:
-              {{ getDatabaseExportStatusLabel() }} - {{ databaseExportProgress }}%
+              {{ 'database-export.progress' | translate:{status: getDatabaseExportStatusLabel(), progress: databaseExportProgress()} }}
             </p>
-            <p class="progress-text">{{ 'ws-settings.export-may-take-minutes' | translate }}</p>
+            <p class="progress-text">{{ databaseExport.getHintKey('workspace') | translate }}</p>
           </div>
         }
-        @if (databaseExportError) {
-          <p class="export-error">{{ databaseExportError }}</p>
+        @if (databaseExportErrorValue) {
+          <p class="export-error">{{ databaseExportErrorValue }}</p>
         }
       </div>
     </mat-card-content>

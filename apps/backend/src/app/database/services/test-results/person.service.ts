@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import {
   Chunk,
   Log,
@@ -16,6 +17,7 @@ import {
 import { PersonQueryService } from './person-query.service';
 import {
   PersonPersistenceService,
+  TestResultsImportAuditContext,
   TestResultsMutationSummary
 } from './person-persistence.service';
 
@@ -112,7 +114,7 @@ export class PersonService {
           });
         }
       } catch (error) {
-        this.logger.error(`Error processing row at index ${index}: ${error.message}`);
+        this.logger.error(`Error processing row at index ${index}: ${getErrorMessage(error)}`);
       }
     });
 
@@ -158,7 +160,7 @@ export class PersonService {
           }
         }
       } catch (error) {
-        const msg = `Error processing a row [Group: ${row.groupname}, Login: ${row.loginname}, Code: ${row.code}]: ${error.message}`;
+        const msg = `Error processing a row [Group: ${row.groupname}, Login: ${row.loginname}, Code: ${row.code}]: ${getErrorMessage(error)}`;
         logger.error(msg);
         issues.push({ level: 'error', message: msg, category: 'other' });
       }
@@ -256,7 +258,7 @@ export class PersonService {
         this.logger.error(
           `Error processing log row at index ${index} for person: ${person.login}. Data: ${JSON.stringify(
             row
-          )}. Error: ${error.message}`
+          )}. Error: ${getErrorMessage(error)}`
         );
       }
     });
@@ -292,23 +294,42 @@ export class PersonService {
 
   private normalizeQuotedLogPart(value: string): string {
     const trimmed = value.trim();
-    const unwrapped = trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"') ?
-      trimmed.substring(1, trimmed.length - 1) :
-      trimmed;
-
-    return unwrapped
-      .replace(/""/g, '"')
-      .replace(/\\"/g, '"')
-      .replace(/\\\\/g, '\\');
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+      try {
+        const decoded: unknown = JSON.parse(trimmed);
+        if (typeof decoded === 'string') return decoded;
+      } catch {
+        // Some legacy imports retain a CSV field's outer quotes.
+        if (/^"(?:[^"]|"")*"$/.test(trimmed)) {
+          return trimmed.substring(1, trimmed.length - 1).replace(/""/g, '"');
+        }
+        if (/^"[[{]/.test(trimmed) && /[\]}]"$/.test(trimmed)) {
+          // Legacy LOADCOMPLETE payloads may contain unquoted object keys.
+          return trimmed.substring(1, trimmed.length - 1);
+        }
+      }
+    }
+    // JSON objects and arrays already contain meaningful quotes and escapes.
+    return trimmed;
   }
 
   private parseLogEntry(logentry: string): { key: string; value: string } | null {
     const normalizedLogEntry = this.normalizeQuotedLogPart(logentry || '');
     if (!normalizedLogEntry) return null;
 
-    const separatorIndex = normalizedLogEntry.indexOf(':') !== -1 ?
-      normalizedLogEntry.indexOf(':') :
-      normalizedLogEntry.indexOf('=');
+    let separatorIndex = -1;
+    let quoted = false;
+    for (let i = 0; i < normalizedLogEntry.length; i++) {
+      const char = normalizedLogEntry[i];
+      if (quoted && char === '\\') {
+        i += 1;
+      } else if (char === '"') {
+        quoted = !quoted;
+      } else if (!quoted && (char === ':' || char === '=')) {
+        separatorIndex = i;
+        break;
+      }
+    }
     if (separatorIndex === -1) {
       const key = this.normalizeQuotedLogPart(normalizedLogEntry);
       if (!key) return null;
@@ -385,7 +406,7 @@ export class PersonService {
         loadTime: Number(parsedResult.loadTime) || 0
       };
     } catch (error) {
-      this.logger.error(`Failed to parse LOADCOMPLETE log entry: ${logEntry} - ${error.message}`);
+      this.logger.error(`Failed to parse LOADCOMPLETE log entry: ${logEntry} - ${getErrorMessage(error)}`);
       return null;
     }
   }
@@ -414,8 +435,8 @@ export class PersonService {
           b)
         );
       } catch (error) {
-        const msg = `Error processing row for person ${person.login}: ${error.message}`;
-        this.logger.error(msg, error.stack);
+        const msg = `Error processing row for person ${person.login}: ${getErrorMessage(error)}`;
+        this.logger.error(msg, getErrorStack(error));
         issues.push({ level: 'error', message: msg, category: 'other' });
       }
     }
@@ -434,7 +455,7 @@ export class PersonService {
     try {
       return JSON.parse(responses);
     } catch (error) {
-      this.logger.error(`Error parsing responses: ${error.message}`);
+      this.logger.error(`Error parsing responses: ${getErrorMessage(error)}`);
       return [];
     }
   }
@@ -446,7 +467,7 @@ export class PersonService {
           const chunkContent: TcMergeResponse[] = JSON.parse(chunk.content);
           return { id: chunk.subForm || chunk.id || '', responses: chunkContent };
         } catch (error) {
-          this.logger.error(`Error parsing chunk content for chunk ID ${chunk.id}: ${error.message}`);
+          this.logger.error(`Error parsing chunk content for chunk ID ${chunk.id}: ${getErrorMessage(error)}`);
           return { id: chunk.subForm || chunk.id || '', responses: [] };
         }
       });
@@ -494,7 +515,7 @@ export class PersonService {
         value: String(value)
       }));
     } catch (error) {
-      const msg = `Error parsing last state: ${error.message} for person: ${row.groupname}-${row.loginname}-${row.code}, unit: ${row.unitname}, booklet: ${row.bookletname}`;
+      const msg = `Error parsing last state: ${getErrorMessage(error)} for person: ${row.groupname}-${row.loginname}-${row.code}, unit: ${row.unitname}, booklet: ${row.bookletname}`;
       this.logger.error(msg);
       issues.push({
         level: 'warning',
@@ -529,7 +550,7 @@ export class PersonService {
             ));
           }
         } catch (error) {
-          this.logger.error(`Error parsing variables for chunk ID ${chunk.id}: ${error.message}`);
+          this.logger.error(`Error parsing variables for chunk ID ${chunk.id}: ${getErrorMessage(error)}`);
         }
 
         // Keep backward compatibility: if there is only one chunk, keep the old
@@ -566,9 +587,10 @@ export class PersonService {
     workspace_id: number,
     overwriteMode: 'skip' | 'merge' | 'replace' = 'skip',
     scope: 'person' | 'workspace' = 'person',
-    issues: TestResultsUploadIssueDto[] = []
+    issues: TestResultsUploadIssueDto[] = [],
+    audit?: TestResultsImportAuditContext
   ): Promise<TestResultsMutationSummary> {
-    return this.personPersistenceService.processPersonBooklets(personList, workspace_id, overwriteMode, scope, issues);
+    return this.personPersistenceService.processPersonBooklets(personList, workspace_id, overwriteMode, scope, issues, audit);
   }
 
   assignUnitLogsToBooklet(booklet: TcMergeBooklet, rows: Log[], issues?: TestResultsUploadIssueDto[], filename?: string): TcMergeBooklet {
@@ -631,7 +653,7 @@ export class PersonService {
           unitMap.set(row.unitname, newUnit);
         }
       } catch (error) {
-        this.logger.error(`Error processing row at index ${index}: ${error.message}`, row);
+        this.logger.error(`Error processing row at index ${index}: ${getErrorMessage(error)}`, row);
       }
     });
 
@@ -643,14 +665,15 @@ export class PersonService {
     persons: Person[],
     unitLogs: Log[],
     bookletLogs: Log[],
-    overwriteExistingLogs: boolean = true
+    overwriteExistingLogs: boolean = true,
+    audit?: TestResultsImportAuditContext
   ): Promise<{
-      success: boolean;
-      totalBooklets: number;
-      totalLogsSaved: number;
-      totalLogsSkipped: number;
-      issues?: TestResultsUploadIssueDto[];
-    }> {
-    return this.personPersistenceService.processPersonLogs(persons, unitLogs, bookletLogs, overwriteExistingLogs);
+    success: boolean;
+    totalBooklets: number;
+    totalLogsSaved: number;
+    totalLogsSkipped: number;
+    issues?: TestResultsUploadIssueDto[];
+  }> {
+    return this.personPersistenceService.processPersonLogs(persons, unitLogs, bookletLogs, overwriteExistingLogs, audit);
   }
 }

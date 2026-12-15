@@ -3,11 +3,11 @@ import { FeaturePermissionDto } from './feature-permission-dto';
 
 export class FeatureCategoryDto {
   @ApiProperty()
-    categoryKey!: string;
+  categoryKey!: string;
 
   @ApiProperty()
-    translationKey!: string;
+  translationKey!: string;
 
   @ApiProperty()
-    features!: FeaturePermissionDto[];
+  features!: FeaturePermissionDto[];
 }

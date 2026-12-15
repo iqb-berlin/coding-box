@@ -1,12 +1,16 @@
-import { Component, inject, OnInit } from '@angular/core';
+import {
+  Component, inject, AfterViewInit, ChangeDetectionStrategy, viewChild
+} from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogModule } from '@angular/material/dialog';
 import { MatTableModule, MatTableDataSource } from '@angular/material/table';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatSortModule } from '@angular/material/sort';
+import { MatPaginator, MatPaginatorIntl, MatPaginatorModule } from '@angular/material/paginator';
+import { MatSort, MatSortModule } from '@angular/material/sort';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { CommonModule, NgIf } from '@angular/common';
+
+import { GermanPaginatorIntl } from '../../../shared/services/german-paginator-intl.service';
 import { UnitsReplay, UnitsReplayUnit } from '../../services/units-replay.service';
 import { ReplayCodingService } from '../../services/replay-coding.service';
 
@@ -27,35 +31,44 @@ export interface NavigateCodingCasesDialogData {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-navigate-coding-cases-dialog',
   templateUrl: './navigate-coding-cases-dialog.component.html',
   styleUrls: ['./navigate-coding-cases-dialog.component.scss'],
   imports: [
     MatDialogModule,
     MatTableModule,
+    MatPaginatorModule,
     MatButtonModule,
     MatIconModule,
     MatSortModule,
     MatTooltipModule,
-    TranslateModule,
-    CommonModule,
-    NgIf
+    TranslateModule
   ],
+  providers: [{ provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   standalone: true
 })
-export class NavigateCodingCasesDialogComponent implements OnInit {
+export class NavigateCodingCasesDialogComponent implements AfterViewInit {
   dialogRef = inject<MatDialogRef<NavigateCodingCasesDialogComponent>>(MatDialogRef);
   data = inject<NavigateCodingCasesDialogData>(MAT_DIALOG_DATA);
   private translateService = inject(TranslateService);
 
-  displayedColumns: string[] = ['position', 'caseNumberVariable', 'testPerson', 'givenCode', 'codingIssue', 'comments'];
-  dataSource = new MatTableDataSource<NavigationUnit>([]);
+  protected displayedColumns: string[] = ['position', 'caseNumberVariable', 'testPerson', 'givenCode', 'codingIssue', 'comments'];
+  protected dataSource = new MatTableDataSource<NavigationUnit>([]);
 
-  ngOnInit(): void {
-    this.loadNavigationUnits();
+  protected readonly pageSize = 50;
+  private readonly paginator = viewChild(MatPaginator);
+  private readonly sort = viewChild.required(MatSort);
+  protected readonly navigationUnits = this.loadNavigationUnits();
+
+  ngAfterViewInit(): void {
+    // Attach before publishing rows so the table never renders an unpaged first frame.
+    this.dataSource.paginator = this.paginator() ?? null;
+    this.dataSource.sort = this.sort();
+    this.dataSource.data = this.navigationUnits;
   }
 
-  private loadNavigationUnits(): void {
+  private loadNavigationUnits(): NavigationUnit[] {
     const navigationUnits: NavigationUnit[] = [];
 
     for (let i = 0; i < this.data.unitsData.units.length; i++) {
@@ -82,7 +95,7 @@ export class NavigateCodingCasesDialogComponent implements OnInit {
       }
     }
 
-    this.dataSource.data = navigationUnits;
+    return navigationUnits;
   }
 
   private getGivenCode(unit: UnitsReplayUnit): string {
@@ -144,11 +157,11 @@ export class NavigateCodingCasesDialogComponent implements OnInit {
     return '';
   }
 
-  onRowClicked(selectedUnit: NavigationUnit): void {
+  protected onRowClicked(selectedUnit: NavigationUnit): void {
     this.dialogRef.close(selectedUnit.unit);
   }
 
-  closeDialog(): void {
+  protected closeDialog(): void {
     this.dialogRef.close();
   }
 }

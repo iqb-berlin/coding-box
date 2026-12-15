@@ -12,9 +12,10 @@ import {
   MatTableDataSource
 } from '@angular/material/table';
 import {
-  ViewChild, Component, OnInit, inject,
-  output
+  Component, DestroyRef, OnInit, inject, output, signal, viewChild, effect, untracked, ChangeDetectionStrategy
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { finalize, timer } from 'rxjs';
 import { MatSort, MatSortHeader } from '@angular/material/sort';
 import { FormsModule } from '@angular/forms';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
@@ -23,6 +24,9 @@ import { MatButton } from '@angular/material/button';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { SelectionModel } from '@angular/cdk/collections';
 import { MatDialog } from '@angular/material/dialog';
+import { UserDirectoryStatusComponent } from '../../../shared/components/user-directory-status/user-directory-status.component';
+import { UserDirectoryFacade } from '../../../shared/services/user/user-directory.facade';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { WorkspaceInListDto } from '../../../../../../../api-dto/workspaces/workspace-in-list-dto';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
 import { WorkspaceBackendService } from '../../../workspace/services/workspace-backend.service';
@@ -34,19 +38,34 @@ import { IsSelectedPipe } from '../../../shared/pipes/isSelected.pipe';
 import { IsAllSelectedPipe } from '../../../shared/pipes/isAllSelected.pipe';
 import { SearchFilterComponent } from '../../../shared/search-filter/search-filter.component';
 import { MessageDialogComponent, MessageDialogData, MessageType } from '../../../shared/dialogs/message-dialog.component';
-import { EditUserComponent } from '../../../sys-admin/components/edit-user/edit-user.component';
+import { EditUserComponent, EditUserData } from '../../../sys-admin/components/edit-user/edit-user.component';
+import { EditUserForm } from '../../../sys-admin/models/user-form.model';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../../../shared/dialogs/confirm-dialog.component';
 import {
   WorkspaceAccessRightsDialogComponent
 } from '../../../sys-admin/components/workspace-access-rights-dialog/workspace-access-rights-dialog.component';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  providers: [UserDirectoryFacade],
   selector: 'coding-box-ws-users',
   templateUrl: './ws-users.component.html',
   styleUrls: ['./ws-users.component.scss'],
-  imports: [MatTable, MatSort, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCheckbox, MatCellDef, MatCell, MatSortHeader, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, MatButton, MatTooltip, WrappedIconComponent, FormsModule, TranslateModule, HasSelectionValuePipe, IsSelectedPipe, IsAllSelectedPipe, SearchFilterComponent]
+  imports: [UserDirectoryStatusComponent, MatTable, MatSort, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCheckbox, MatCellDef, MatCell, MatSortHeader, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, MatButton, MatTooltip, WrappedIconComponent, FormsModule, TranslateModule, HasSelectionValuePipe, IsSelectedPipe, IsAllSelectedPipe, SearchFilterComponent]
 })
 export class WsUsersComponent implements OnInit {
+  private destroyRef = inject(DestroyRef);
+  private readonly directory = inject(UserDirectoryFacade);
+  protected readonly usersStatus = this.directory.status;
+  private readonly synchronizeUsers = effect(() => {
+    const users = this.directory.users();
+    untracked(() => {
+      this.setObjectsDatasource(users);
+      this.tableSelectionCheckboxes.clear();
+      this.tableSelectionRow.clear();
+    });
+  });
+
   private userBackendService = inject(UserBackendService);
   private workspaceBackendService = inject(WorkspaceBackendService);
   private appService = inject(AppService);
@@ -57,56 +76,61 @@ export class WsUsersComponent implements OnInit {
   private translateService = inject(TranslateService);
 
   selectedUsers: number[] = [];
-  userObjectsDatasource = new MatTableDataSource<UserFullDto>();
-  displayedUserColumns = ['selectCheckbox', 'name', 'displayName'];
+  readonly userObjectsDatasource = signal(new MatTableDataSource<UserFullDto>());
+  protected displayedUserColumns = ['selectCheckbox', 'name', 'displayName'];
   tableSelectionRow = new SelectionModel<UserFullDto>(false, []);
   tableSelectionCheckboxes = new SelectionModel<UserFullDto>(true, []);
   userWorkspaces: WorkspaceInListDto[] = [];
   filteredUserWorkspaces: WorkspaceInListDto[] = [];
-  selectedUser: number[] = [];
+  protected selectedUser: number[] = [];
   selectedRows!: UserFullDto[];
   checkedRows!: UserFullDto[];
-  @ViewChild(MatSort) sort = new MatSort();
+  readonly sort = viewChild(MatSort);
+  private readonly synchronizeSort = effect(() => {
+    this.userObjectsDatasource().sort = this.sort() ?? null;
+  });
+
   readonly userSelectionChanged = output<UserFullDto[]>();
 
   ngOnInit(): void {
-    setTimeout(() => {
+    timer(0).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.createWorkspaceList();
       this.updateUserList();
     });
   }
 
   private setObjectsDatasource(users: UserFullDto[]): void {
-    this.userObjectsDatasource = new MatTableDataSource(users);
-    this.userObjectsDatasource
+    const datasource = new MatTableDataSource(users);
+    datasource
       .filterPredicate = (userList: UserFullDto, filter) => [
-        'name', 'firstName', 'lastName'
+        'username', 'firstName', 'lastName'
       ].some(column => (userList[column as keyof UserFullDto] as string || '')
         .toLowerCase()
         .includes(filter));
-    this.userObjectsDatasource.sort = this.sort;
+    datasource.sort = this.sort() ?? null;
+    this.userObjectsDatasource.set(datasource);
+  }
+
+  get canManageGlobalUsers(): boolean {
+    return this.appService.authData.isAdmin;
   }
 
   updateUserList(): void {
-    this.appService.dataLoading = true;
-    this.userBackendService.getUsersFull().subscribe(
-      (users: UserFullDto[]) => {
-        if (users.length > 0) {
-          this.setObjectsDatasource(users);
-          this.tableSelectionCheckboxes.clear();
-          this.tableSelectionRow.clear();
-          this.appService.dataLoading = false;
-        } else {
-          this.tableSelectionCheckboxes.clear();
-          this.tableSelectionRow.clear();
-          this.appService.dataLoading = false;
-        }
-      }
-    );
+    const workspaceId = this.appService.selectedWorkspaceId;
+    const global = this.canManageGlobalUsers;
+    this.directory.load(() => {
+      this.appService.dataLoading = true;
+      return (global ?
+        this.userBackendService.getUsersFull() :
+        this.userBackendService.getUsersForWorkspaceSelection(workspaceId)).pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
+        finalize(() => { this.appService.dataLoading = false; })
+      );
+    });
   }
 
   createWorkspaceList(): void {
-    this.workspaceBackendService.getAllWorkspacesList().subscribe(workspaces => {
+    this.workspaceBackendService.getAllWorkspacesList().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(workspaces => {
       if (workspaces.data.length > 0) { this.userWorkspaces = workspaces.data; }
     });
   }
@@ -118,8 +142,8 @@ export class WsUsersComponent implements OnInit {
   }
 
   updateUserWorkspacesList(userId: number): void {
-    if (this.tableSelectionCheckboxes.selected.length === 1) {
-      this.userBackendService.getWorkspacesByUserList(userId).subscribe(workspaces => {
+    if (this.canManageGlobalUsers && this.tableSelectionCheckboxes.selected.length === 1) {
+      this.userBackendService.getWorkspacesByUserList(userId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(workspaces => {
         this.filteredUserWorkspaces = this.userWorkspaces.filter(workspace => workspaces.includes(workspace.id));
       });
     }
@@ -127,14 +151,14 @@ export class WsUsersComponent implements OnInit {
 
   private isAllSelected(): boolean {
     const numSelected = this.tableSelectionCheckboxes.selected.length;
-    const numRows = this.userObjectsDatasource ? this.userObjectsDatasource.data.length : 0;
+    const numRows = this.userObjectsDatasource().data.length;
     return numSelected === numRows;
   }
 
-  masterToggle(): void {
-    this.isAllSelected() || !this.userObjectsDatasource ?
+  protected masterToggle(): void {
+    this.isAllSelected() ?
       this.tableSelectionCheckboxes.clear() :
-      this.userObjectsDatasource.data.forEach(row => this.tableSelectionCheckboxes.select(row));
+      this.userObjectsDatasource().data.forEach(row => this.tableSelectionCheckboxes.select(row));
     this.userSelectionChanged.emit(this.tableSelectionCheckboxes.selected);
   }
 
@@ -153,19 +177,11 @@ export class WsUsersComponent implements OnInit {
         }
       });
     } else {
-      const dialogRef = this.editUserDialog.open(EditUserComponent, {
+      this.editUserDialog.open<EditUserComponent, EditUserData, EditUserForm | false>(EditUserComponent, {
         width: '600px',
         data: {
-          name: selectedRows[0].username,
+          username: selectedRows[0].username,
           isAdmin: selectedRows[0].isAdmin
-        }
-      });
-
-      dialogRef.afterClosed().subscribe(result => {
-        if (typeof result !== 'undefined') {
-          if (result !== false) {
-            // this.userEdited.emit({ selection: selectedRows, user: result as UntypedFormGroup });
-          }
         }
       });
     }
@@ -199,7 +215,7 @@ export class WsUsersComponent implements OnInit {
         }
       });
 
-      dialogRef.afterClosed().subscribe((result: boolean) => {
+      dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: boolean) => {
         if (result) {
           // this.usersDeleted.emit(selectedRows);
         }

@@ -2,11 +2,11 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class FileDownloadDto {
   @ApiProperty()
-    filename!: string;
+  filename!: string;
 
   @ApiProperty()
-    base64Data!: string;
+  base64Data!: string;
 
   @ApiProperty()
-    mimeType!: string;
+  mimeType!: string;
 }

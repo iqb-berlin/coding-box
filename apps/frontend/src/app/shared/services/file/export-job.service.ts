@@ -1,5 +1,7 @@
-import { Injectable, OnDestroy } from '@angular/core';
+import { Injectable, OnDestroy, inject } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { TranslateService } from '@ngx-translate/core';
 import {
   BehaviorSubject,
   defer,
@@ -13,7 +15,7 @@ import {
   throwError
 } from 'rxjs';
 import {
-  finalize, map, switchMap, takeUntil, tap
+  finalize, map, shareReplay, switchMap, take, takeUntil, tap
 } from 'rxjs/operators';
 import {
   CodingExportEstimate,
@@ -27,7 +29,8 @@ import {
   DEFAULT_EXTERNAL_REPLAY_TOKEN_DURATION_DAYS,
   EXTERNAL_REPLAY_WORKSPACE_TOKEN_SCOPES
 } from '../../../core/services/auth-session.config';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../workspace/workspace-settings.service';
+import { downloadInBrowser } from '../../utils/browser-download';
 import type { PsychometricDomainCandidatesDto } from '../../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import {
   BackgroundExportRequest,
@@ -37,6 +40,7 @@ import {
   ExportJobStatusDto,
   ITEM_MATRIX_UNRESOLVED_CELLS_ERROR_CODE,
   ItemDatasetOptionsDto,
+  ItemMatrixDiagnosticsArchiveEntryDto,
   ItemMatrixExportDiagnosticsDto
 } from '../../../../../../../api-dto/coding/export-request.dto';
 
@@ -102,24 +106,24 @@ export function isReplayAuthTokenError(
   providedIn: 'root'
 })
 export class ExportJobService implements OnDestroy {
+  private codingJobBackendService = inject(CodingJobBackendService);
+  private appService = inject(AppService);
+  private workspaceSettingsService = inject(WorkspaceSettingsService);
+  private snackBar = inject(MatSnackBar);
+  private translateService = inject(TranslateService);
+
   private jobsSubject = new BehaviorSubject<ExportJob[]>([]);
   private pollingSubscriptions = new Map<string, Subscription>();
   private downloadSubscriptions = new Map<string, Subscription>();
   private incompleteDownloadCancellations = new Map<string, Subject<void>>();
   private itemMatrixExpirationTimers = new Map<
-  string,
-  ReturnType<typeof setTimeout>
+    string,
+    ReturnType<typeof setTimeout>
   >();
 
   private stopPolling$ = new Subject<void>();
 
   readonly jobs$ = this.jobsSubject.asObservable();
-
-  constructor(
-    private codingJobBackendService: CodingJobBackendService,
-    private appService: AppService,
-    private workspaceSettingsService: WorkspaceSettingsService
-  ) {}
 
   get activeJobs(): ExportJob[] {
     return this.jobsSubject.value.filter(
@@ -168,7 +172,20 @@ export class ExportJobService implements OnDestroy {
       tap(job => {
         this.addJob(job);
         this.startPollingForJob(workspaceId, job.jobId);
-      })
+      }),
+      take(1),
+      tap({
+        error: error => this.snackBar.open(
+          this.translateService.instant(isReplayAuthTokenError(error) ?
+            'coding-management-manual.errors.replay-auth-token-failed' :
+            'ws-admin.export.errors.start-failed'),
+          this.translateService.instant('close'),
+          { duration: 5000, panelClass: ['error-snackbar'] }
+        )
+      }),
+      takeUntil(this.stopPolling$),
+      // The submitted operation registers its job even after its starting view closes.
+      shareReplay({ bufferSize: 1, refCount: false })
     );
   }
 
@@ -429,32 +446,41 @@ export class ExportJobService implements OnDestroy {
     }
 
     this.updateJob(jobId, { status: 'downloading', progress: 0 });
-    const subscription = this.codingJobBackendService
-      .downloadExportFile(workspaceId, jobId)
-      .subscribe({
-        next: (blob: Blob) => {
-          const url = window.URL.createObjectURL(blob);
-          const a = document.createElement('a');
-          a.href = url;
-          const ext = this.getDownloadExtension(exportType, fileName);
-          const date = new Date().toISOString().slice(0, 10);
-          a.download = `export-${downloadFilePrefix || exportType}-${date}.${ext}`;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          window.URL.revokeObjectURL(url);
-          this.downloadSubscriptions.delete(jobId);
-          this.updateJob(jobId, { status: 'completed', progress: 100 });
-        },
-        error: () => {
-          this.downloadSubscriptions.delete(jobId);
-          this.updateJob(jobId, { status: 'completed', progress: 100 });
-        }
-      });
+    const ext = this.getDownloadExtension(exportType, fileName);
+    const transfer: Observable<string | Blob> = window.isSecureContext && exportType === 'results-by-version' && ext === 'csv' ?
+      this.codingJobBackendService.prepareResultsCsvDownload(workspaceId, jobId) :
+      this.codingJobBackendService.downloadExportFile(workspaceId, jobId);
+    const subscription = transfer.subscribe({
+      next: file => {
+        const date = new Date().toISOString().slice(0, 10);
+        downloadInBrowser(file, `export-${downloadFilePrefix || exportType}-${date}.${ext}`);
+      },
+      error: () => {
+        this.snackBar.open(this.translateService.instant('export-toast.download-failed'), 'OK', {
+          duration: 5000
+        });
+      }
+    });
+    subscription.add(() => {
+      this.downloadSubscriptions.delete(jobId);
+      this.updateJob(jobId, { status: 'completed', progress: 100 });
+    });
     this.downloadSubscriptions.set(jobId, subscription);
     if (subscription.closed) {
       this.downloadSubscriptions.delete(jobId);
     }
+  }
+
+  listArchivedItemMatrixDiagnostics(workspaceId: number): Observable<ItemMatrixDiagnosticsArchiveEntryDto[]> {
+    return this.codingJobBackendService.listArchivedItemMatrixDiagnostics(workspaceId);
+  }
+
+  getArchivedItemMatrixDiagnostics(workspaceId: number, archiveId: string): Observable<ItemMatrixExportDiagnosticsDto> {
+    return this.codingJobBackendService.getArchivedItemMatrixDiagnostics(workspaceId, archiveId);
+  }
+
+  downloadArchivedItemMatrixDiagnostics(workspaceId: number, archiveId: string): Observable<Blob> {
+    return this.codingJobBackendService.downloadArchivedItemMatrixDiagnostics(workspaceId, archiveId);
   }
 
   getItemMatrixDiagnostics(

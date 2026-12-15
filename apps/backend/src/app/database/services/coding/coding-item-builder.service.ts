@@ -1,10 +1,12 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import { getErrorMessage } from '../../../utils/error.util';
 import { ResponseEntity } from '../../entities/response.entity';
 import {
   statusNumberToString,
   statusStringToNumber
 } from '../../utils/response-status-converter';
-import { mapCodeForExport } from '../../../utils/coding-utils';
+import { exportedVersions, resolveVersionedExportValues } from './versioned-results-missing-resolver';
+import type { ResolvedMissingsProfile } from './missings-profiles.service';
 import { generateReplayUrl } from '../../../utils/replay-url.util';
 import { CodingFileCacheService } from './coding-file-cache.service';
 import {
@@ -30,7 +32,7 @@ export interface CodingItem {
 
 export type CodingVariableAnchorMaps = Map<string, Map<string, string>>;
 
-export interface CodingItemVersionRow {
+export interface CodingListResponseRow {
   id: number;
   unitKey: string;
   unitAlias: string | null;
@@ -39,8 +41,11 @@ export interface CodingItemVersionRow {
   personGroup: string | null;
   bookletName: string | null;
   variableId: string;
-  value: string | null;
   statusV1: number | null;
+}
+
+export interface CodingItemVersionRow extends CodingListResponseRow {
+  value: string | null;
   codeV1: number | null;
   scoreV1: number | null;
   statusV2: number | null;
@@ -51,15 +56,17 @@ export interface CodingItemVersionRow {
   scoreV3: number | null;
 }
 
-export interface CodingItemVersionExportValue {
-  code: number | '';
-  score: number | 'NA' | '';
-}
-
-export interface CodingItemVersionExportValues {
-  v1: CodingItemVersionExportValue;
-  v2?: CodingItemVersionExportValue;
-  v3?: CodingItemVersionExportValue;
+export interface VersionedItemOptions {
+  workspaceId: number;
+  version: keyof typeof exportedVersions;
+  exportProfile: ResolvedMissingsProfile;
+  authToken?: string;
+  serverUrl?: string;
+  includeReplayUrls?: boolean;
+  includeResponseValues?: boolean;
+  includeGeoGebraResponseValues?: boolean;
+  variableAnchorMaps?: CodingVariableAnchorMaps;
+  snapshotPage?: string;
 }
 
 /**
@@ -113,31 +120,41 @@ export class CodingItemBuilderService {
     workspaceId: number,
     variableAnchorMaps?: CodingVariableAnchorMaps
   ): Promise<CodingItem | null> {
+    const unit = response.unit;
+    const booklet = unit?.booklet;
+    if (!unit || !booklet) return null;
+    return this.buildCodingItemFromRow({
+      id: response.id,
+      unitKey: unit.name,
+      unitAlias: unit.alias,
+      personLogin: booklet.person?.login ?? null,
+      personCode: booklet.person?.code ?? null,
+      personGroup: booklet.person?.group ?? null,
+      bookletName: booklet.bookletinfo?.name ?? null,
+      variableId: response.variableid,
+      statusV1: response.status_v1
+    }, authToken, serverUrl, workspaceId, variableAnchorMaps);
+  }
+
+  async buildCodingItemFromRow(
+    row: CodingListResponseRow,
+    authToken: string,
+    serverUrl: string,
+    workspaceId: number,
+    variableAnchorMaps?: CodingVariableAnchorMaps,
+    snapshotPage?: string
+  ): Promise<CodingItem | null> {
     try {
-      const unit = response.unit;
-      if (!unit) return null;
+      const unitKey = row.unitKey || '';
+      const variableId = row.variableId || '';
 
-      const booklet = unit.booklet;
-      if (!booklet) return null;
+      const variablePage = snapshotPage ?? await this.loadVariablePage(unitKey, variableId, workspaceId);
 
-      const person = booklet.person;
-      const bookletInfo = booklet.bookletinfo;
-
-      const unitKey = unit.name || '';
-      const variableId = response.variableid || '';
-
-      // Load variable page mapping
-      const variablePageMap = await this.fileCacheService.loadVoudData(
-        unitKey,
-        workspaceId
-      );
-      const variablePage = variablePageMap.get(variableId) || '0';
-
-      const loginName = person?.login || '';
-      const loginCode = person?.code || '';
-      const loginGroup = person?.group || '';
-      const bookletId = bookletInfo?.name || '';
-      const unitAlias = unit.alias || '';
+      const loginName = row.personLogin || '';
+      const loginCode = row.personCode || '';
+      const loginGroup = row.personGroup || '';
+      const bookletId = row.bookletName || '';
+      const unitAlias = row.unitAlias || '';
       const variableAnchor = await this.resolveVariableAnchor(
         workspaceId,
         unitKey,
@@ -168,130 +185,12 @@ export class CodingItemBuilderService {
         variable_id: variableId,
         variable_page: variablePage,
         variable_anchor: variableAnchor,
-        status_v1: this.formatStatus(response.status_v1),
+        status_v1: this.formatStatus(row.statusV1),
         url
       };
     } catch (error) {
       this.logger.error(
-        `Error building coding item for response ${response.id}: ${error.message}`
-      );
-      return null;
-    }
-  }
-
-  /**
-   * Build a CodingItem with version-specific data (v1, v2, v3).
-   * Used for coding results exports.
-   */
-  async buildCodingItemWithVersions(
-    response: ResponseEntity,
-    targetVersion: 'v1' | 'v2' | 'v3',
-    authToken: string,
-    serverUrl: string,
-    workspaceId: number,
-    includeReplayUrls: boolean = false,
-    includeResponseValues: boolean = true,
-    includeGeoGebraResponseValues: boolean = false,
-    variableAnchorMaps?: CodingVariableAnchorMaps
-  ): Promise<CodingItem | null> {
-    try {
-      const unit = response.unit;
-      if (!unit) return null;
-
-      const booklet = unit.booklet;
-      if (!booklet) return null;
-
-      const person = booklet.person;
-      const bookletInfo = booklet.bookletinfo;
-
-      const unitKey = unit.name || '';
-      const variableId = response.variableid || '';
-
-      // Load variable page mapping
-      const variablePageMap = await this.fileCacheService.loadVoudData(
-        unitKey,
-        workspaceId
-      );
-      const variablePage = variablePageMap.get(variableId) || '0';
-
-      const loginName = person?.login || '';
-      const loginCode = person?.code || '';
-      const loginGroup = person?.group || '';
-      const bookletId = bookletInfo?.name || '';
-      const unitAlias = unit.alias || '';
-      const variableAnchor = await this.resolveVariableAnchor(
-        workspaceId,
-        unitKey,
-        variableId,
-        variableAnchorMaps
-      );
-
-      const url = generateReplayUrl({
-        serverUrl,
-        loginName,
-        loginCode,
-        loginGroup,
-        bookletId,
-        unitId: unitKey,
-        variablePage,
-        variableAnchor,
-        authToken,
-        workspaceId: authToken ? undefined : workspaceId
-      });
-
-      const baseItem: CodingItem & Record<string, unknown> = {
-        unit_key: unitKey,
-        unit_alias: unitAlias,
-        person_login: loginName,
-        person_code: loginCode,
-        person_group: loginGroup,
-        booklet_name: bookletId,
-        variable_id: variableId,
-        variable_page: variablePage,
-        variable_anchor: variableAnchor
-      };
-
-      if (includeResponseValues) {
-        baseItem.value = this.formatResponseValue(
-          response.value,
-          includeGeoGebraResponseValues
-        );
-      }
-
-      // Add version-specific data (include all lower versions) and convert status numbers to strings
-      if (targetVersion === 'v1') {
-        baseItem.status_v1 = this.formatStatus(response.status_v1);
-        baseItem.code_v1 = mapCodeForExport(response.code_v1) ?? '';
-        baseItem.score_v1 = response.score_v1 ?? '';
-      } else if (targetVersion === 'v2') {
-        baseItem.status_v1 = this.formatStatus(response.status_v1);
-        baseItem.code_v1 = mapCodeForExport(response.code_v1) ?? '';
-        baseItem.score_v1 = response.score_v1 ?? '';
-        baseItem.status_v2 = this.formatStatus(response.status_v2);
-        baseItem.code_v2 = mapCodeForExport(response.code_v2) ?? '';
-        baseItem.score_v2 = response.score_v2 ?? '';
-      } else {
-        // v3
-        baseItem.status_v1 = this.formatStatus(response.status_v1);
-        baseItem.code_v1 = mapCodeForExport(response.code_v1) ?? '';
-        baseItem.score_v1 = response.score_v1 ?? '';
-        baseItem.status_v2 = this.formatStatus(response.status_v2);
-        baseItem.code_v2 = mapCodeForExport(response.code_v2) ?? '';
-        baseItem.score_v2 = response.score_v2 ?? '';
-        baseItem.status_v3 = this.formatStatus(response.status_v3);
-        baseItem.code_v3 = mapCodeForExport(response.code_v3) ?? '';
-        baseItem.score_v3 = response.score_v3 ?? '';
-      }
-
-      // Append replay URL as the last field if requested
-      if (includeReplayUrls) {
-        baseItem.url = url;
-      }
-
-      return baseItem;
-    } catch (error) {
-      this.logger.error(
-        `Error building coding item with versions for response ${response.id}: ${error.message}`
+        `Error building coding item for response ${row.id}: ${getErrorMessage(error)}`
       );
       return null;
     }
@@ -299,16 +198,15 @@ export class CodingItemBuilderService {
 
   async buildCodingItemWithVersionRow(
     row: CodingItemVersionRow,
-    targetVersion: 'v1' | 'v2' | 'v3',
-    authToken: string,
-    serverUrl: string,
-    workspaceId: number,
-    includeReplayUrls: boolean = false,
-    includeResponseValues: boolean = true,
-    includeGeoGebraResponseValues: boolean = false,
-    variableAnchorMaps?: CodingVariableAnchorMaps,
-    resolvedValues?: CodingItemVersionExportValues
+    options: VersionedItemOptions
   ): Promise<CodingItem | null> {
+    const {
+      workspaceId, version, exportProfile, authToken = '', serverUrl = '',
+      includeResponseValues = true, includeGeoGebraResponseValues = false,
+      includeReplayUrls, variableAnchorMaps, snapshotPage
+    } = options;
+    // A missing profile entry must fail the export, not silently drop a row.
+    const values = resolveVersionedExportValues(row, version, exportProfile);
     try {
       const unitKey = row.unitKey || '';
       const variableId = row.variableId || '';
@@ -317,11 +215,7 @@ export class CodingItemBuilderService {
         return null;
       }
 
-      const variablePageMap = await this.fileCacheService.loadVoudData(
-        unitKey,
-        workspaceId
-      );
-      const variablePage = variablePageMap.get(variableId) || '0';
+      const variablePage = snapshotPage ?? await this.loadVariablePage(unitKey, variableId, workspaceId);
       const variableAnchor = await this.resolveVariableAnchor(
         workspaceId,
         unitKey,
@@ -333,18 +227,6 @@ export class CodingItemBuilderService {
       const loginCode = row.personCode || '';
       const loginGroup = row.personGroup || '';
       const bookletId = row.bookletName || '';
-      const url = generateReplayUrl({
-        serverUrl,
-        loginName,
-        loginCode,
-        loginGroup,
-        bookletId,
-        unitId: unitKey,
-        variablePage,
-        variableAnchor,
-        authToken,
-        workspaceId: authToken ? undefined : workspaceId
-      });
 
       const baseItem: CodingItem & Record<string, unknown> = {
         unit_key: unitKey,
@@ -365,37 +247,32 @@ export class CodingItemBuilderService {
         );
       }
 
-      if (targetVersion === 'v1') {
-        baseItem.status_v1 = this.formatStatus(row.statusV1);
-        baseItem.code_v1 = resolvedValues?.v1.code ?? mapCodeForExport(row.codeV1) ?? '';
-        baseItem.score_v1 = resolvedValues?.v1.score ?? row.scoreV1 ?? '';
-      } else if (targetVersion === 'v2') {
-        baseItem.status_v1 = this.formatStatus(row.statusV1);
-        baseItem.code_v1 = resolvedValues?.v1.code ?? mapCodeForExport(row.codeV1) ?? '';
-        baseItem.score_v1 = resolvedValues?.v1.score ?? row.scoreV1 ?? '';
-        baseItem.status_v2 = this.formatStatus(row.statusV2);
-        baseItem.code_v2 = resolvedValues?.v2?.code ?? mapCodeForExport(row.codeV2) ?? '';
-        baseItem.score_v2 = resolvedValues?.v2?.score ?? row.scoreV2 ?? '';
-      } else {
-        baseItem.status_v1 = this.formatStatus(row.statusV1);
-        baseItem.code_v1 = resolvedValues?.v1.code ?? mapCodeForExport(row.codeV1) ?? '';
-        baseItem.score_v1 = resolvedValues?.v1.score ?? row.scoreV1 ?? '';
-        baseItem.status_v2 = this.formatStatus(row.statusV2);
-        baseItem.code_v2 = resolvedValues?.v2?.code ?? mapCodeForExport(row.codeV2) ?? '';
-        baseItem.score_v2 = resolvedValues?.v2?.score ?? row.scoreV2 ?? '';
-        baseItem.status_v3 = this.formatStatus(row.statusV3);
-        baseItem.code_v3 = resolvedValues?.v3?.code ?? mapCodeForExport(row.codeV3) ?? '';
-        baseItem.score_v3 = resolvedValues?.v3?.score ?? row.scoreV3 ?? '';
+      for (const value of values) {
+        const { key } = value;
+        baseItem[`status_${key}`] = this.formatStatus(value.status);
+        baseItem[`code_${key}`] = value.code;
+        baseItem[`score_${key}`] = value.score;
       }
 
       if (includeReplayUrls) {
-        baseItem.url = url;
+        baseItem.url = generateReplayUrl({
+          serverUrl,
+          loginName,
+          loginCode,
+          loginGroup,
+          bookletId,
+          unitId: unitKey,
+          variablePage,
+          variableAnchor,
+          authToken,
+          workspaceId: authToken ? undefined : workspaceId
+        });
       }
 
       return baseItem;
     } catch (error) {
       this.logger.error(
-        `Error building coding item with versions for response ${row.id}: ${error.message}`
+        `Error building coding item with versions for response ${row.id}: ${getErrorMessage(error)}`
       );
       return null;
     }
@@ -421,34 +298,14 @@ export class CodingItemBuilderService {
     ];
     const headers = includeResponseValues ? [...baseHeaders, 'value'] : baseHeaders;
 
-    // Add version-specific columns for comparison
-    if (version === 'v1') {
-      return [...headers, 'status_v1', 'code_v1', 'score_v1'];
-    }
-    if (version === 'v2') {
-      return [
-        ...headers,
-        'status_v1',
-        'code_v1',
-        'score_v1',
-        'status_v2',
-        'code_v2',
-        'score_v2'
-      ];
-    }
-    // v3
-    return [
-      ...headers,
-      'status_v1',
-      'code_v1',
-      'score_v1',
-      'status_v2',
-      'code_v2',
-      'score_v2',
-      'status_v3',
-      'code_v3',
-      'score_v3'
-    ];
+    return headers.concat(exportedVersions[version].flatMap(key => [
+      `status_${key}`, `code_${key}`, `score_${key}`
+    ]));
+  }
+
+  private async loadVariablePage(unitName: string, variableId: string, workspaceId: number): Promise<string> {
+    const pages = await this.fileCacheService.loadVoudData(unitName, workspaceId);
+    return pages.get(variableId) || '0';
   }
 
   private async resolveVariableAnchor(
@@ -458,7 +315,8 @@ export class CodingItemBuilderService {
     variableAnchorMaps?: CodingVariableAnchorMaps
   ): Promise<string> {
     if (variableAnchorMaps) {
-      return variableAnchorMaps.get(unitName)?.get(variableId) || variableId;
+      const anchors = variableAnchorMaps.get(unitName) ?? variableAnchorMaps.get(unitName.trim());
+      return anchors?.get(variableId) || variableId;
     }
 
     return this.replayAnchorService ?

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { VariableAnalysisReplayService } from './variable-analysis-replay.service';
 import FileUpload from '../../entities/file_upload.entity';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -88,7 +89,7 @@ const createQueryBuilder = (
   };
 
   const chainMethods: Array<keyof Pick<
-  MockQueryBuilder,
+    MockQueryBuilder,
   'select' | 'addSelect' | 'leftJoin' | 'groupBy' | 'addGroupBy' | 'orderBy' | 'addOrderBy'
   >> = ['select', 'addSelect', 'leftJoin', 'groupBy', 'addGroupBy', 'orderBy', 'addOrderBy'];
 
@@ -145,11 +146,7 @@ const filterRows = (
   let filteredRows = [...responseRows];
   const unitIdFilter = getLikeFilter(qb.params.unitId);
   const variableIdFilter = getLikeFilter(qb.params.variableId);
-  const variableIdRegexFilter = [
-    qb.params.variableIdRegex,
-    qb.params.aggregationVariableIdRegex,
-    qb.params.totalCountVariableIdRegex
-  ].find((value): value is string => typeof value === 'string');
+  const variableIdRegexFilter = qb.params.variableIdRegex;
   const ignoredCodingStatuses = Object.entries(qb.params)
     .find(([key, value]) => (
       key.endsWith('IgnoredStatuses') &&
@@ -184,7 +181,7 @@ const filterRows = (
     filteredRows = filteredRows.filter(row => row.variableId.includes(variableIdFilter));
   }
 
-  if (variableIdRegexFilter) {
+  if (typeof variableIdRegexFilter === 'string') {
     const variableIdRegex = new RegExp(variableIdRegexFilter);
     filteredRows = filteredRows.filter(row => variableIdRegex.test(row.variableId));
   }
@@ -300,7 +297,7 @@ const getSampleInfoRows = (rows: ResponseFixtureRow[]) => {
 describe('VariableAnalysisReplayService', () => {
   let service: VariableAnalysisReplayService;
   let fileUploadRepository: { find: jest.Mock };
-  let responseRepository: { createQueryBuilder: jest.Mock; manager: { connection: { createQueryRunner: jest.Mock } } };
+  let responseRepository: { createQueryBuilder: jest.Mock; manager: { dataSource: { createQueryRunner: jest.Mock } } };
   let workspaceFilesService: { getUnitVariableMap: jest.Mock };
   let codingListService: { getVariablePageMap: jest.Mock };
   let workspaceExclusionService: { resolveExclusionsForQueries: jest.Mock };
@@ -401,7 +398,7 @@ describe('VariableAnalysisReplayService', () => {
         )
       )),
       manager: {
-        connection: {
+        dataSource: {
           createQueryRunner: jest.fn().mockReturnValue({
             connect: jest.fn().mockResolvedValue(undefined),
             startTransaction: jest.fn().mockResolvedValue(undefined),
@@ -439,6 +436,38 @@ describe('VariableAnalysisReplayService', () => {
       codingListService as unknown as CodingListService,
       workspaceExclusionService as unknown as WorkspaceExclusionService
     );
+  });
+
+  it.each([
+    {
+      page: 1, regex: false, returned: 1, total: 4
+    },
+    {
+      page: 5, regex: true, returned: 0, total: 4
+    },
+    {
+      page: 1, regex: false, returned: 0, total: 0
+    }
+  ])('logs one summary for analysis page $page of $total results without replay data', async ({
+    page, regex, returned, total
+  }) => {
+    if (!total) workspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map());
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    try {
+      await service.getVariableAnalysis(7, 'token', 'http://server', page, 1, undefined, undefined, undefined, regex);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith({
+        message: 'Variable analysis completed',
+        workspaceId: 7,
+        page,
+        limit: 1,
+        returned,
+        total,
+        durationMs: expect.any(Number)
+      });
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it('counts and paginates only variables from the workspace unit-variable map', async () => {
@@ -579,6 +608,40 @@ describe('VariableAnalysisReplayService', () => {
       derivation: 'DERIVED',
       description: 'Sichtbare Variable 02'
     });
+  });
+
+  it.each([false, true])('shares exclusions and search across counts, rows and totals (regex %s)', async regex => {
+    workspaceExclusionService.resolveExclusionsForQueries.mockResolvedValue({
+      globalIgnoredUnits: ['other.xml'], ignoredBooklets: ['skip'], testletIgnoredUnits: []
+    });
+    const result = await service.getVariableAnalysis(7, 'token', undefined, 1, 1, 'MDB', regex ? '^01$' : '01', undefined, regex);
+    expect(result.total).toBe(3);
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0]).toMatchObject({ variableId: '01', totalCount: 3 });
+    const queries = responseRepository.createQueryBuilder.mock.results.map(call => call.value as MockQueryBuilder);
+    expect(queries).toHaveLength(4);
+    for (const query of queries) {
+      expect(query.params).toMatchObject({
+        workspace_id: 7,
+        analysisConsider: true,
+        workspaceExclusionIgnoredUnits: ['OTHER'],
+        workspaceExclusionIgnoredBooklets: ['SKIP'],
+        analysisIgnoredStatuses: expect.any(Array)
+      });
+    }
+    for (const query of queries.slice(0, 3)) {
+      expect(query.params).toMatchObject({
+        unitId: '%MDB%', ...(regex ? { variableIdRegex: '^01$' } : { variableId: '%01%' })
+      });
+    }
+    expect(queries[2].params.pairKeys).toEqual(['MDB002\u001F01']);
+    expect(queries[3].params.pairKeys).toEqual(queries[2].params.pairKeys);
+    expect(queries[3].params.unitId).toBeUndefined();
+    expect(queries[3].params.variableIdRegex).toBeUndefined();
+    if (regex) {
+      const runner = responseRepository.manager.dataSource.createQueryRunner.mock.results[0].value;
+      for (const call of responseRepository.createQueryBuilder.mock.calls) expect(call[1]).toBe(runner);
+    }
   });
 
   it('uses a regex variable filter when requested', async () => {

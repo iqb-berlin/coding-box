@@ -29,10 +29,12 @@ type ReadinessFixture = {
     unitid: number | string;
     variableid: string;
     response_count: number | string;
+    is_autocoder_generated?: boolean;
   }>;
   unitFiles: FileUpload[];
   codingSchemeFiles?: FileUpload[];
   unitVariableMap: Map<string, Set<string>>;
+  derivedVariablesBySource?: Map<string, Set<string>>;
 };
 
 type ReadinessQueryMocks = {
@@ -152,7 +154,8 @@ const createService = (
       .mockResolvedValueOnce(fixture.codingSchemeFiles || [])
   };
   const workspaceFilesService = {
-    getUnitVariableMap: jest.fn().mockResolvedValue(fixture.unitVariableMap)
+    getUnitVariableMap: jest.fn().mockResolvedValue(fixture.unitVariableMap),
+    getDerivedVariablesBySourceMap: jest.fn().mockResolvedValue(fixture.derivedVariablesBySource || new Map())
   };
   const workspaceExclusionService = {
     resolveExclusionsForQueries: jest.fn().mockResolvedValue({
@@ -193,6 +196,25 @@ const createService = (
 };
 
 describe('CodingReadinessService', () => {
+  it('allows required no-value sources and imported derived aliases but not unrelated helpers', async () => {
+    const units = [createUnit(1, 'UNIT_OK')];
+    const service = createService({
+      units,
+      rawResponsesTotal: 3,
+      candidateRows: [],
+      unitFiles: [createFile('UNIT_OK', '<Unit><codingSchemeRef>SCHEME_OK</codingSchemeRef></Unit>')],
+      codingSchemeFiles: [createFile('SCHEME_OK', createCodingScheme('03a'))],
+      unitVariableMap: new Map([['UNIT_OK', new Set(['03a', '_03'])]]),
+      derivedVariablesBySource: new Map([
+        ['UNIT_OK\u001f_03_reached', new Set(['_03'])],
+        ['UNIT_OK\u001f03a', new Set(['_03'])]
+      ])
+    });
+    const rows = [createResponse(1, 1, '_03_reached', null),
+      createResponse(2, 1, '_03'), createResponse(3, 1, 'image_1')];
+    expect((await service.filterResponsesCodeable(1, rows, units)).map(row => row.id)).toEqual([1, 2]);
+  });
+
   it('uses array parameters for large scoped unit filters', async () => {
     const queryMocks: Partial<ReadinessQueryMocks> = {};
     const service = createService({
@@ -578,6 +600,37 @@ describe('CodingReadinessService', () => {
     expect(readiness.invalidVariableSamples).toEqual([]);
   });
 
+  it('counts valid generated derived helper-like aliases for run 2 readiness', async () => {
+    const service = createService({
+      units: [createUnit(1, 'UNIT_OK')],
+      rawResponsesTotal: 1,
+      candidateRows: [{
+        unitid: 1,
+        variableid: '_01',
+        response_count: 1,
+        is_autocoder_generated: true
+      }],
+      unitFiles: [
+        createFile('UNIT_OK', '<Unit><codingSchemeRef>SCHEME_OK</codingSchemeRef></Unit>')
+      ],
+      codingSchemeFiles: [
+        createFile('SCHEME_OK', createCodingScheme('_01'))
+      ],
+      unitVariableMap: new Map([
+        ['UNIT_OK', new Set(['_01'])]
+      ])
+    });
+
+    const readiness = await service.getReadiness(1, {
+      autoCoderRun: 2,
+      forceRefresh: true
+    });
+
+    expect(readiness.readiness).toBe('READY');
+    expect(readiness.codeableResponses).toBe(1);
+    expect(readiness.validResponses).toBe(1);
+  });
+
   it('filters out valid-variable responses without usable coding scheme', async () => {
     const units = [
       createUnit(1, 'UNIT_OK'),
@@ -645,6 +698,37 @@ describe('CodingReadinessService', () => {
     );
 
     expect(filteredResponses.map(response => response.id)).toEqual([1, 5, 6]);
+  });
+
+  it('keeps valid generated derived responses whose alias looks like a helper variable', async () => {
+    const units = [createUnit(1, 'UNIT_OK')];
+    const service = createService({
+      units,
+      rawResponsesTotal: 0,
+      candidateRows: [],
+      unitFiles: [
+        createFile('UNIT_OK', '<Unit><codingSchemeRef>SCHEME_OK</codingSchemeRef></Unit>')
+      ],
+      codingSchemeFiles: [
+        createFile('SCHEME_OK', createCodingScheme('_01'))
+      ],
+      unitVariableMap: new Map([
+        ['UNIT_OK', new Set(['_01'])]
+      ])
+    });
+    const importedHelper = createResponse(1, 1, '_01');
+    const generatedDerived = {
+      ...createResponse(2, 1, '_01'),
+      is_autocoder_generated: true
+    } as ResponseEntity;
+
+    const filteredResponses = await service.filterResponsesCodeable(
+      1,
+      [importedHelper, generatedDerived],
+      units
+    );
+
+    expect(filteredResponses.map(response => response.id)).toEqual([2]);
   });
 
   it('blocks coding scheme files that the autocoder cannot parse', async () => {

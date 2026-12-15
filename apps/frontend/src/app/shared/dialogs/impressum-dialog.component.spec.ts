@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
-import { provideNoopAnimations } from '@angular/platform-browser/animations';
+import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
 import { ImpressumDialogComponent } from './impressum-dialog.component';
 import { SystemSettingsService } from '../../core/services/system-settings.service';
 
@@ -19,10 +19,9 @@ describe('ImpressumDialogComponent', () => {
     consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
     await TestBed.configureTestingModule({
-      imports: [ImpressumDialogComponent],
+      imports: [GermanTranslationsTestingModule, ImpressumDialogComponent],
       providers: [
-        { provide: SystemSettingsService, useValue: systemSettingsService },
-        provideNoopAnimations()
+        { provide: SystemSettingsService, useValue: systemSettingsService }
       ]
     }).compileComponents();
   });
@@ -46,6 +45,8 @@ describe('ImpressumDialogComponent', () => {
     fixture = TestBed.createComponent(ImpressumDialogComponent);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('https://www.iqb.hu-berlin.de/de/datenschutz/');
+    expect(fixture.nativeElement.textContent).toContain('Die Angaben dieser Instanz konnten nicht geladen werden');
+    expect(fixture.nativeElement.querySelector('a[href="https://www.iqb.hu-berlin.de/de/impressum/"]')).toBeTruthy();
+    expect(fixture.nativeElement.querySelector('a[href="https://www.iqb.hu-berlin.de/de/datenschutz/"]')).toBeTruthy();
   });
 });

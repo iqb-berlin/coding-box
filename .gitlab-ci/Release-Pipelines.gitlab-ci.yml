@@ -132,13 +132,7 @@ check-release-version:
     - if: "$CI_COMMIT_TAG =~ $PRERELEASE_RULES_REGEX"
     - if: "$CI_COMMIT_TAG =~ $RELEASE_RULES_REGEX"
   script:
-    - RELEASE_VERSION="${CI_COMMIT_TAG%%-*}"
-    - PACKAGE_VERSION="$(node -p "require('./package.json').version")"
-    - LOCK_VERSION="$(node -p "require('./package-lock.json').version")"
-    - LOCK_ROOT_VERSION="$(node -p "require('./package-lock.json').packages[''].version")"
-    - test "${RELEASE_VERSION}" = "${PACKAGE_VERSION}"
-    - test "${RELEASE_VERSION}" = "${LOCK_VERSION}"
-    - test "${RELEASE_VERSION}" = "${LOCK_ROOT_VERSION}"
+    - node scripts/ci/check-release-version.mjs "${CI_COMMIT_TAG}"
 
 build-main-pr-base-image:
   stage: build
@@ -159,7 +153,7 @@ build-main-pr-base-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -171,7 +165,7 @@ build-main-pr-base-image:
         .
     - docker push --quiet --all-tags ${BASE_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-pr-backend-test-image:
@@ -196,7 +190,7 @@ build-main-pr-backend-test-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -213,7 +207,7 @@ build-main-pr-backend-test-image:
         .
     - docker push --quiet ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-pr-frontend-test-image:
@@ -238,7 +232,7 @@ build-main-pr-frontend-test-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -257,7 +251,7 @@ build-main-pr-frontend-test-image:
         .
     - docker push --quiet ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-pr-db-image:
@@ -279,7 +273,7 @@ build-main-pr-db-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -292,9 +286,16 @@ build-main-pr-db-image:
           --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
           --tag ${DB_IMAGE_NAME}:main
         .
+    - docker build
+          --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY}
+          --build-arg POSTGRES_IMAGE=${POSTGRES17_BASE_IMAGE}
+          --file database/Postgres.Dockerfile
+          --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
+          --tag ${DB_IMAGE_NAME}:main-pg17
+        .
     - docker push --quiet --all-tags ${DB_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-pr-liquibase-image:
@@ -316,7 +317,7 @@ build-main-pr-liquibase-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${REGISTRY_PASSWORD}" | docker login -u ${REGISTRY_USER} --password-stdin ${REGISTRY}
   script:
     - docker build
@@ -331,15 +332,39 @@ build-main-pr-liquibase-image:
         .
     - docker push --quiet --all-tags ${LIQUIBASE_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${REGISTRY}
 
 build-main-pr-backend-image:
-  stage: build
+  stage: build-images
   interruptible: true
   rules:
     - !reference [ .main_pr_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
+    - job: test-main-pr-backend
+      artifacts: false
+    - job: test-main-pr-frontend
+      artifacts: false
+    - job: lint-main-pr-backend
+      artifacts: false
+    - job: lint-main-pr-frontend
+      artifacts: false
     - build-main-pr-base-image
     - build-main-pr-backend-test-image
   image: ${DOCKER_IMAGE}
@@ -358,7 +383,7 @@ build-main-pr-backend-image:
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
   script:
     - docker build
           --progress plain
@@ -375,15 +400,39 @@ build-main-pr-backend-image:
         .
     - docker push --quiet --all-tags ${BACKEND_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-pr-frontend-image:
-  stage: build
+  stage: build-images
   interruptible: true
   rules:
     - !reference [ .main_pr_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
+    - job: test-main-pr-backend
+      artifacts: false
+    - job: test-main-pr-frontend
+      artifacts: false
+    - job: lint-main-pr-backend
+      artifacts: false
+    - job: lint-main-pr-frontend
+      artifacts: false
     - build-main-pr-base-image
     - build-main-pr-frontend-test-image
   image: ${DOCKER_IMAGE}
@@ -402,7 +451,7 @@ build-main-pr-frontend-image:
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
   script:
     - docker build
           --progress plain
@@ -419,7 +468,7 @@ build-main-pr-frontend-image:
         .
     - docker push --quiet --all-tags ${FRONTEND_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 test-main-pr-db:
@@ -524,7 +573,7 @@ test-main-pr-db:
 test-main-pr-backend:
   stage: test-units
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   rules:
     - !reference [ .main_pr_rules, rules ]
   needs:
@@ -546,14 +595,33 @@ test-main-pr-backend:
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
     - docker pull --quiet ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test
   script:
-    - docker run ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test test backend
+    - docker run --rm ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test run backend:typecheck
+    - docker run --rm ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test run backend:verify-runtime-package
+    - docker network create backend-unit-${CI_JOB_ID}
+    - docker run --detach --name backend-unit-redis-${CI_JOB_ID} --network backend-unit-${CI_JOB_ID} --network-alias bullmq-redis ${DOCKER_HUB_PROXY}redis:7.4-alpine --save '' --appendonly no
+    - docker run --name backend-unit-${CI_JOB_ID} --network backend-unit-${CI_JOB_ID} --env BULLMQ_TEST_REDIS_HOST=bullmq-redis --env BULLMQ_TEST_REDIS_PORT=6379 ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test test backend --configuration=ci --maxWorkers=2 --passWithNoTests=false
+  coverage: '/Statements\s*:\s*(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    paths:
+      - coverage/apps/backend/
+    reports:
+      junit: coverage/apps/backend/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/apps/backend/cobertura-coverage.xml
   after_script:
+    - mkdir -p coverage/apps
+    - docker cp backend-unit-${CI_JOB_ID}:/usr/src/coding-box-base/coverage/apps/backend coverage/apps/backend
+    - docker rm backend-unit-${CI_JOB_ID}
+    - docker rm --force backend-unit-redis-${CI_JOB_ID}
+    - docker network rm backend-unit-${CI_JOB_ID}
     - docker logout ${CI_REGISTRY}
 
 test-main-pr-frontend:
   stage: test-units
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   rules:
     - !reference [ .main_pr_rules, rules ]
   needs:
@@ -575,14 +643,29 @@ test-main-pr-frontend:
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
     - docker pull --quiet ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test
   script:
-    - docker run ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test test frontend
+    - docker run --rm ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test run frontend:test-quality-gates
+    - docker run --name frontend-unit-${CI_JOB_ID} ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}_test test frontend --configuration=ci --maxWorkers=2
+  coverage: '/Statements\s*:\s*(\d+(?:\.\d+)?)%/'
+  artifacts:
+    when: always
+    expire_in: 7 days
+    paths:
+      - coverage/apps/frontend/
+    reports:
+      junit: coverage/apps/frontend/junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage/apps/frontend/cobertura-coverage.xml
   after_script:
+    - mkdir -p coverage/apps
+    - docker cp frontend-unit-${CI_JOB_ID}:/usr/src/coding-box-base/coverage/apps/frontend coverage/apps/frontend
+    - docker rm frontend-unit-${CI_JOB_ID}
     - docker logout ${CI_REGISTRY}
 
 lint-main-pr-backend:
   stage: lint
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   rules:
     - !reference [ .main_pr_rules, rules ]
   needs:
@@ -611,7 +694,7 @@ lint-main-pr-backend:
 lint-main-pr-frontend:
   stage: lint
   interruptible: true
-  allow_failure: true
+  allow_failure: false
   rules:
     - !reference [ .main_pr_rules, rules ]
   needs:
@@ -711,7 +794,7 @@ build-main-commit-db-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -723,9 +806,16 @@ build-main-commit-db-image:
           --file database/Postgres.Dockerfile
           --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
         .
+    - docker build
+          --build-arg REGISTRY_PATH=${DOCKER_HUB_PROXY}
+          --build-arg POSTGRES_IMAGE=${POSTGRES17_BASE_IMAGE}
+          --file database/Postgres.Dockerfile
+          --tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
+        .
     - docker push --quiet ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
+    - docker push --quiet ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-commit-liquibase-image:
@@ -746,7 +836,7 @@ build-main-commit-liquibase-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -760,7 +850,7 @@ build-main-commit-liquibase-image:
         .
     - docker push --quiet ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${REGISTRY}
 
 build-main-commit-base-image:
@@ -781,7 +871,7 @@ build-main-commit-base-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -795,7 +885,7 @@ build-main-commit-base-image:
         .
     - docker push --quiet --all-tags ${BASE_IMAGE_NAME}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-commit-backend-image:
@@ -803,6 +893,22 @@ build-main-commit-backend-image:
   rules:
     - !reference [ .production_image_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
     - build-main-commit-base-image
   image: ${DOCKER_IMAGE}
   services:
@@ -819,7 +925,7 @@ build-main-commit-backend-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -836,7 +942,7 @@ build-main-commit-backend-image:
         .
     - docker push ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 build-main-commit-frontend-image:
@@ -844,6 +950,22 @@ build-main-commit-frontend-image:
   rules:
     - !reference [ .production_image_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
     - build-main-commit-base-image
   image: ${DOCKER_IMAGE}
   services:
@@ -860,7 +982,7 @@ build-main-commit-frontend-image:
     - until docker info &> /dev/null; do println "Wait until docker daemon is started ...\n" && sleep 1; done
     - ip a | grep mtu
     - docker network inspect bridge | grep mtu
-    - docker login -u ${CI_DEPENDENCY_PROXY_USER} -p ${CI_DEPENDENCY_PROXY_PASSWORD} ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker login -u "${CI_DEPENDENCY_PROXY_USER}" -p "${CI_DEPENDENCY_PROXY_PASSWORD}" "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
   script:
     - docker build
@@ -877,7 +999,7 @@ build-main-commit-frontend-image:
         .
     - docker push ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}
   after_script:
-    - docker logout ${CI_DEPENDENCY_PROXY_SERVER}
+    - if [ -n "${DOCKER_HUB_PROXY}" ]; then docker logout "${CI_DEPENDENCY_PROXY_SERVER}"; fi
     - docker logout ${CI_REGISTRY}
 
 scan-main-commit-db-image:
@@ -937,6 +1059,11 @@ scan-main-commit-db-image:
     when: always
     reports:
       container_scanning: gl-container-scanning-report.json
+
+scan-main-commit-db-image-postgres17:
+  extends: scan-main-commit-db-image
+  variables:
+    FULL_IMAGE_NAME: "${CI_REGISTRY_IMAGE}/iqbberlin/coding-box-db:${CI_COMMIT_SHA}-pg17"
 
 scan-main-commit-liquibase-image:
   stage: scan-images
@@ -1174,7 +1301,27 @@ build-release:
   rules:
     - !reference [ .release_rules, rules ]
   needs:
+    - job: test-backend-integration
+      artifacts: false
+    - job: test-backend-integration-postgres17
+      artifacts: false
+    - job: test-backend
+      artifacts: false
+    - job: test-frontend
+      artifacts: false
+    - job: lint-app
+      artifacts: false
+    - job: test-replay-live
+      artifacts: false
+    - job: test-auth-live
+      artifacts: false
+    - job: test-workflows-live
+      artifacts: false
+    - job: test-e2e-report
+      artifacts: false
     - job: scan-main-commit-db-image
+      artifacts: false
+    - job: scan-main-commit-db-image-postgres17
       artifacts: false
     - job: scan-main-commit-liquibase-image
       artifacts: false
@@ -1202,12 +1349,15 @@ build-release:
     - echo "${CI_REGISTRY_PASSWORD}" | docker login -u ${CI_REGISTRY_USER} --password-stdin ${CI_REGISTRY}
     - echo "${DOCKERHUB_PASSWORD}" | docker login -u ${DOCKERHUB_USER} --password-stdin
     - docker pull -q ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}
+    - docker pull -q ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17
     - docker pull -q ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA}
     - docker pull -q ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA}
     - docker pull -q ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA}
   script:
     - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-db:${CI_COMMIT_TAG}
+    - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17 iqbberlin/coding-box-db:${CI_COMMIT_TAG}-pg17
     - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-db:latest
+    - docker tag ${DB_IMAGE_NAME}:${CI_COMMIT_SHA}-pg17 iqbberlin/coding-box-db:latest-pg17
     - docker tag ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-liquibase:${CI_COMMIT_TAG}
     - docker tag ${LIQUIBASE_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-liquibase:latest
     - docker tag ${BACKEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-backend:${CI_COMMIT_TAG}
@@ -1215,10 +1365,12 @@ build-release:
     - docker tag ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-frontend:${CI_COMMIT_TAG}
     - docker tag ${FRONTEND_IMAGE_NAME}:${CI_COMMIT_SHA} iqbberlin/coding-box-frontend:latest
     - docker push --quiet iqbberlin/coding-box-db:${CI_COMMIT_TAG}
+    - docker push --quiet iqbberlin/coding-box-db:${CI_COMMIT_TAG}-pg17
     - docker push --quiet iqbberlin/coding-box-liquibase:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-backend:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-frontend:${CI_COMMIT_TAG}
     - docker push --quiet iqbberlin/coding-box-db:latest
+    - docker push --quiet iqbberlin/coding-box-db:latest-pg17
     - docker push --quiet iqbberlin/coding-box-liquibase:latest
     - docker push --quiet iqbberlin/coding-box-backend:latest
     - docker push --quiet iqbberlin/coding-box-frontend:latest

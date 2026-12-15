@@ -349,9 +349,9 @@ run_complementary_migration_scripts() {
           declare proceed
 
           printf "  '%s' executed with errors.\n\n" "${migration_script}"
-          read -p "  Do you want to proceed? [Y/n] " -er -n 1 proceed
+          read -p "  Do you want to proceed despite the failed migration? [y/N] " -er -n 1 proceed
 
-          if [[ ${proceed} =~ ^[nN]$ ]]; then
+          if [[ ! ${proceed} =~ ^[yY]$ ]]; then
             printf "\n  The update has failed!\n\n"
             printf "  Up to this point, only migration scripts have been executed.\n"
             printf "  If you want to examine the failed script, you can view it under "
@@ -438,6 +438,7 @@ prepare_installation_dir() {
   mkdir -p "${APP_DIR}/backup/release"
   mkdir -p "${APP_DIR}/backup/temp"
   mkdir -p "${APP_DIR}/config/frontend"
+  mkdir -p "${APP_DIR}/config/keycloak"
   mkdir -p "${APP_DIR}/scripts/make"
   mkdir -p "${APP_DIR}/scripts/migration"
 }
@@ -555,7 +556,9 @@ check_environment_file_modifications() {
 check_config_files_modifications() {
   printf "8. Configuration template files modification check\n"
 
-  get_modified_file config/frontend/default.conf.http-template config/frontend/default.conf.http-template "conf-file"
+  get_modified_file "config/frontend/default.conf.http-template" "config/frontend/default.conf.http-template" "conf-file"
+  get_modified_file "config/keycloak/${APP_NAME}-realm.json" "config/keycloak/realm/${APP_NAME}-realm.json" "conf-file"
+  get_modified_file "config/keycloak/${APP_NAME}-realm.config.template" "config/keycloak/realm/${APP_NAME}-realm.config.template" "conf-file"
 
   printf "Configuration template files modification check done.\n\n"
 }

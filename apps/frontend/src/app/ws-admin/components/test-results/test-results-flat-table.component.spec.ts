@@ -1,23 +1,27 @@
-import { SimpleChange } from '@angular/core';
+import { provideZonelessChangeDetection, SimpleChange } from '@angular/core';
+import { delay } from 'rxjs/operators';
 import {
-  ComponentFixture, fakeAsync, TestBed, tick
+  ComponentFixture, TestBed
 } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { TranslateModule } from '@ngx-translate/core';
+import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { Subject, of, throwError } from 'rxjs';
+import de from '../../../../assets/i18n/de.json';
 import { FileService } from '../../../shared/services/file/file.service';
 import { UnitNoteService } from '../../../shared/services/unit/unit-note.service';
 import { CodingStatisticsService } from '../../../coding/services/coding-statistics.service';
 import { ResponseService } from '../../../shared/services/response/response.service';
 import { AppService } from '../../../core/services/app.service';
 import {
+  FlatResponseFilterOptionsResponse,
+  FlatResponseFrequenciesResponse,
   FlatTestResultResponsesResponse,
   TestResultService
 } from '../../../shared/services/test-result/test-result.service';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
+import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
 
 describe('TestResultsFlatTableComponent', () => {
   let fixture: ComponentFixture<TestResultsFlatTableComponent>;
@@ -25,6 +29,7 @@ describe('TestResultsFlatTableComponent', () => {
   let snackBar: { open: jest.Mock };
   let testResultService: {
     getFlatResponses: jest.Mock;
+    getPersonTestResults: jest.Mock;
     getFlatResponseFilterOptions: jest.Mock;
     getFlatResponseFrequencies: jest.Mock;
     workspaceCacheInvalidated$: Subject<number>;
@@ -51,6 +56,7 @@ describe('TestResultsFlatTableComponent', () => {
       open: jest.fn().mockReturnValue({ dismiss: jest.fn() })
     };
     testResultService = {
+      getPersonTestResults: jest.fn().mockReturnValue(of([{ name: 'BOOKLET', units: [{ id: 10, name: 'UNIT' }] }])),
       getFlatResponses: jest.fn().mockReturnValue(of({
         data: [],
         total: 0,
@@ -65,11 +71,11 @@ describe('TestResultsFlatTableComponent', () => {
     await TestBed.configureTestingModule({
       imports: [
         TestResultsFlatTableComponent,
-        NoopAnimationsModule,
         TranslateModule.forRoot()
       ],
       providers: [
-        { provide: FileService, useValue: {} },
+        provideZonelessChangeDetection(),
+        { provide: FileService, useValue: { getBookletInfo: jest.fn().mockReturnValue(of({})), getUnitInfo: jest.fn().mockReturnValue(of({})) } },
         {
           provide: UnitNoteService,
           useValue: {
@@ -89,6 +95,7 @@ describe('TestResultsFlatTableComponent', () => {
           provide: AppService,
           useValue: {
             selectedWorkspaceId: 1,
+            selectedWorkspaceId$: new Subject<number>(),
             createOwnToken: jest.fn().mockReturnValue(of('token'))
           }
         },
@@ -101,6 +108,10 @@ describe('TestResultsFlatTableComponent', () => {
       ]
     }).compileComponents();
 
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('de', de, true);
+    translate.use('de');
+
     fixture = TestBed.createComponent(TestResultsFlatTableComponent);
     component = fixture.componentInstance;
   });
@@ -109,21 +120,175 @@ describe('TestResultsFlatTableComponent', () => {
     fixture.destroy();
   });
 
-  it('should display response-value frequencies as proportions', () => {
-    const frequencyState = component as unknown as {
-      frequenciesByComboKey: Map<string, {
-        total: number;
-        values: Array<{ value: string; count: number; p: number }>;
-      }>;
-    };
-    frequencyState.frequenciesByComboKey.set('Unit%20A:variable-1', {
-      total: 10,
-      values: [{
-        value: 'answer-a',
-        count: 2,
-        p: 0.2
+  it('uses translated table labels, empty state and action descriptions', async () => {
+    const translate = TestBed.inject(TranslateService);
+    translate.setTranslation('probe', {
+      'test-results-table': {
+        title: 'Responses', empty: 'No matches', 'reset-filters': 'Reset filters'
+      }
+    });
+    translate.use('probe');
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('h2').textContent).toBe('Responses');
+    expect(fixture.nativeElement.textContent).toContain('No matches');
+    expect(fixture.nativeElement.querySelector('button[aria-label="Reset filters"]')).not.toBeNull();
+  });
+
+  it.each(['success', 'error'])('keeps current-page note markers after a late previous-page %s', outcome => {
+    const oldNotes = new Subject<Record<number, UnitNoteDto[]>>();
+    const currentNotes = new Subject<Record<number, UnitNoteDto[]>>();
+    const notesService = jest.spyOn(TestBed.inject(UnitNoteService), 'getNotesForMultipleUnits')
+      .mockReturnValueOnce(oldNotes)
+      .mockReturnValueOnce(currentNotes);
+    const page = (unitId: number) => ({
+      data: [{
+        bookletId: unitId,
+        responseId: unitId,
+        unitId,
+        personId: unitId,
+        code: 'person',
+        group: '',
+        login: '',
+        booklet: '',
+        unit: '',
+        response: '',
+        responseStatus: '',
+        responseValue: '',
+        tags: [],
+        logAnomalies: []
+      }],
+      total: 2,
+      page: unitId,
+      limit: 1
+    });
+    testResultService.getFlatResponses
+      .mockReturnValueOnce(of(page(1)))
+      .mockReturnValueOnce(of(page(2)));
+    component.ngOnInit();
+    component.onFlatPaginatorChange({
+      length: 2, pageIndex: 1, pageSize: 1, previousPageIndex: 0
+    });
+    expect(notesService.mock.calls.map(call => call[1])).toEqual([[1], [2]]);
+
+    currentNotes.next({
+      2: [{
+        id: 2, unitId: 2, note: 'Current page', createdAt: new Date(), updatedAt: new Date()
       }]
     });
+    const view = component as unknown as { hasNotesForRow(row: { unitId: number }): boolean };
+    expect(view.hasNotesForRow({ unitId: 2 })).toBe(true);
+
+    if (outcome === 'success') oldNotes.next({});
+    else oldNotes.error(new Error('Previous page failed'));
+
+    expect(component.flatData()[0].unitId).toBe(2);
+    expect(view.hasNotesForRow({ unitId: 2 })).toBe(true);
+    expect(oldNotes.observed).toBe(false);
+  });
+
+  it.each(['filter', 'empty-page', 'workspace', 'destroy'])('cancels pending note markers on %s', change => {
+    const notes = new Subject<Record<number, UnitNoteDto[]>>();
+    jest.spyOn(TestBed.inject(UnitNoteService), 'getNotesForMultipleUnits').mockReturnValue(notes);
+    testResultService.getFlatResponses.mockReturnValueOnce(of({
+      data: [{ unitId: 1 }], total: 1, page: 1, limit: 100
+    }));
+    component.ngOnInit();
+    expect(notes.observed).toBe(true);
+
+    if (change === 'filter') component.onFlatFilterChanged();
+    if (change === 'empty-page') {
+      component.onFlatPaginatorChange({
+        length: 1, pageIndex: 1, pageSize: 100, previousPageIndex: 0
+      });
+    }
+    if (change === 'workspace') {
+      const app = TestBed.inject(AppService);
+      app.selectedWorkspaceId = 2;
+      (app.selectedWorkspaceId$ as Subject<number>).next(2);
+    }
+    if (change === 'destroy') fixture.destroy();
+
+    expect(notes.observed).toBe(false);
+  });
+
+  it.each(['notes', 'frequencies'])('renders delayed %s without another user action', async kind => {
+    const notes = new Subject<Record<number, UnitNoteDto[]>>();
+    const frequencies = new Subject<FlatResponseFrequenciesResponse>();
+    jest.spyOn(TestBed.inject(UnitNoteService), 'getNotesForMultipleUnits').mockReturnValue(notes);
+    testResultService.getFlatResponseFrequencies.mockReturnValue(frequencies);
+    const response: FlatTestResultResponsesResponse = {
+      data: [{
+        responseId: 1,
+        unitId: 1,
+        personId: 1,
+        code: 'person',
+        group: 'g',
+        login: 'login',
+        booklet: 'BOOKLET',
+        unit: 'UNIT',
+        response: 'V1',
+        responseStatus: 'VALUE_CHANGED',
+        responseValue: 'answer',
+        tags: [],
+        logAnomalies: []
+      }],
+      total: 1,
+      page: 1,
+      limit: 100
+    };
+    testResultService.getFlatResponses.mockReturnValue(of(response));
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    // Settle initial ngModel notifications before delivering the independent requests.
+    await new Promise<void>(resolve => { setTimeout(resolve, 80); });
+    await fixture.whenStable();
+    const frequencyCell = fixture.nativeElement.querySelector('td.mat-column-frequencies') as HTMLElement;
+    const hasNoteIndicator = () => Array.from(
+      fixture.nativeElement.querySelectorAll('td.mat-column-actions mat-icon') as NodeListOf<HTMLElement>
+    ).some(icon => icon.textContent?.trim() === 'circle');
+    expect(frequencyCell.textContent?.trim()).toBe('');
+    expect(hasNoteIndicator()).toBe(false);
+
+    if (kind === 'notes') {
+      notes.next({
+        1: [{
+          id: 1, unitId: 1, note: 'note', createdAt: new Date(), updatedAt: new Date()
+        }]
+      });
+    } else {
+      frequencies.next({ 'UNIT:V1': { total: 10, values: [{ value: 'answer', count: 2, p: 0.2 }] } });
+    }
+    await fixture.whenStable();
+
+    if (kind === 'notes') {
+      expect(hasNoteIndicator()).toBe(true);
+      notes.error(new Error('Request failed'));
+      await fixture.whenStable();
+      expect(hasNoteIndicator()).toBe(false);
+    } else {
+      expect(frequencyCell.textContent?.trim()).toBe('p=.200 (n=2)');
+    }
+    notes.complete();
+    frequencies.complete();
+  });
+
+  it('should display response-value frequencies as proportions', () => {
+    testResultService.getFlatResponseFrequencies.mockReturnValue(of({
+      'Unit%20A:variable-1': {
+        total: 10,
+        values: [{
+          value: 'answer-a',
+          count: 2,
+          p: 0.2
+        }]
+      }
+    }));
+    testResultService.getFlatResponses.mockReturnValue(of({
+      data: [{ unit: 'Unit A', response: 'variable-1', responseValue: 'answer-a' }],
+      total: 1
+    }));
+    component.ngOnInit();
 
     const summary = component.getFrequencySummary({
       unit: 'Unit A',
@@ -135,14 +300,14 @@ describe('TestResultsFlatTableComponent', () => {
   });
 
   it('should not include row log anomalies when the dashboard force is disabled by workspace setting', () => {
-    component.forceShowLogAnomalies = true;
+    fixture.componentRef.setInput('forceShowLogAnomalies', true);
     component.ngOnChanges({
       forceShowLogAnomalies: new SimpleChange(false, true, true)
     });
 
     component.ngOnInit();
 
-    expect(component.flatDisplayedColumns).not.toContain('logStatus');
+    expect(component.flatDisplayedColumns()).not.toContain('logStatus');
     expect(testResultService.getFlatResponses).toHaveBeenCalledWith(
       1,
       expect.objectContaining({ includeLogAnomalies: '' }),
@@ -151,11 +316,11 @@ describe('TestResultsFlatTableComponent', () => {
   });
 
   it('should include row log anomalies when the workspace setting enables the column', () => {
-    component.showWorkspaceLogAnomalies = true;
+    fixture.componentRef.setInput('showWorkspaceLogAnomalies', true);
 
     component.ngOnInit();
 
-    expect(component.flatDisplayedColumns).toContain('logStatus');
+    expect(component.flatDisplayedColumns()).toContain('logStatus');
     expect(testResultService.getFlatResponses).toHaveBeenCalledWith(
       1,
       expect.objectContaining({ includeLogAnomalies: 'true' }),
@@ -164,49 +329,49 @@ describe('TestResultsFlatTableComponent', () => {
   });
 
   it('should expose the dashboard all-anomalies filter in the media filter UI', () => {
-    component.initialFilters = { logAnomalies: 'any' };
+    fixture.componentRef.setInput('initialFilters', { logAnomalies: 'any' });
 
     component.ngOnChanges({
-      initialFilters: new SimpleChange(null, component.initialFilters, true)
+      initialFilters: new SimpleChange(null, component.initialFilters(), true)
     });
 
-    expect(component.flatFilters.logAnomalies).toBe('any');
-    expect(component.mediaFilters).toContain('logAny');
+    expect(component.flatFilters().logAnomalies).toBe('any');
+    expect(component.mediaFilters()).toContain('logAny');
   });
 
   it('should keep the all-anomalies media filter exclusive', () => {
-    component.mediaFilters = [
+    component.mediaFilters.set([
       'geogebra',
       'logAny',
       'logCritical',
       'logTimer'
-    ];
+    ]);
 
     component.onMediaFiltersChanged();
 
-    expect(component.mediaFilters).toEqual(['geogebra', 'logAny']);
-    expect(component.flatFilters.geogebra).toBe(true);
-    expect(component.flatFilters.logAnomalies).toBe('any');
+    expect(component.mediaFilters()).toEqual(['geogebra', 'logAny']);
+    expect(component.flatFilters().geogebra).toBe(true);
+    expect(component.flatFilters().logAnomalies).toBe('any');
   });
 
   it('should replace external table filters instead of keeping stale log filters', () => {
-    component.initialFilters = { logAnomalies: 'any' };
+    fixture.componentRef.setInput('initialFilters', { logAnomalies: 'any' });
     component.ngOnChanges({
-      initialFilters: new SimpleChange(null, component.initialFilters, true)
+      initialFilters: new SimpleChange(null, component.initialFilters(), true)
     });
 
-    component.initialFilters = { code: 'person-a' };
+    fixture.componentRef.setInput('initialFilters', { code: 'person-a' });
     component.ngOnChanges({
-      initialFilters: new SimpleChange({ logAnomalies: 'any' }, component.initialFilters, false)
+      initialFilters: new SimpleChange({ logAnomalies: 'any' }, component.initialFilters(), false)
     });
 
-    expect(component.flatFilters.code).toBe('person-a');
-    expect(component.flatFilters.logAnomalies).toBe('');
-    expect(component.mediaFilters).not.toContain('logAny');
+    expect(component.flatFilters().code).toBe('person-a');
+    expect(component.flatFilters().logAnomalies).toBe('');
+    expect(component.mediaFilters()).not.toContain('logAny');
   });
 
   it('should send the regex flag when the workspace setting is enabled', () => {
-    component.enableRegexSearch = true;
+    fixture.componentRef.setInput('enableRegexSearch', true);
 
     component.ngOnInit();
 
@@ -218,7 +383,7 @@ describe('TestResultsFlatTableComponent', () => {
   });
 
   it('should pass quoted exact filters unchanged in normal mode', () => {
-    component.flatFilters.response = '"01"';
+    component.flatFilters.update(value => ({ ...value, response: '"01"' }));
 
     component.ngOnInit();
 
@@ -232,27 +397,27 @@ describe('TestResultsFlatTableComponent', () => {
     );
   });
 
-  it('should not request data while a regex filter exceeds the limit', fakeAsync(() => {
-    component.enableRegexSearch = true;
+  it('should not request data while a regex filter exceeds the limit', async () => {
+    fixture.componentRef.setInput('enableRegexSearch', true);
     component.ngOnInit();
     testResultService.getFlatResponses.mockClear();
-    component.flatFilters.response = 'a'.repeat(257);
+    component.flatFilters.update(value => ({ ...value, response: 'a'.repeat(257) }));
 
     component.onFlatFilterChanged();
-    tick(401);
+    await new Promise<void>(resolve => { setTimeout(resolve, 401); });
 
     expect(component.isRegexFilterInvalid('response')).toBe(true);
     expect(testResultService.getFlatResponses).not.toHaveBeenCalled();
-  }));
+  });
 
-  it('should send PostgreSQL ARE syntax unsupported by JavaScript', fakeAsync(() => {
-    component.enableRegexSearch = true;
+  it('should send PostgreSQL ARE syntax unsupported by JavaScript', async () => {
+    fixture.componentRef.setInput('enableRegexSearch', true);
     component.ngOnInit();
     testResultService.getFlatResponses.mockClear();
-    component.flatFilters.response = '(?i)^var$';
+    component.flatFilters.update(value => ({ ...value, response: '(?i)^var$' }));
 
     component.onFlatFilterChanged();
-    tick(401);
+    await new Promise<void>(resolve => { setTimeout(resolve, 401); });
 
     expect(component.isRegexFilterInvalid('response')).toBe(false);
     expect(testResultService.getFlatResponses).toHaveBeenCalledWith(
@@ -260,18 +425,19 @@ describe('TestResultsFlatTableComponent', () => {
       expect.objectContaining({ response: '(?i)^var$' }),
       expect.objectContaining({ suppressGlobalHttpError: true })
     );
-  }));
+  });
 
   it('should disable autocomplete suggestions in regex mode', () => {
-    component.enableRegexSearch = true;
-    component.flatFilterOptions.codes = ['P-01'];
-    component.flatFilters.code = '^P-';
+    fixture.componentRef.setInput('enableRegexSearch', true);
+    testResultService.getFlatResponseFilterOptions.mockReturnValue(of({ ...emptyFilterOptions, codes: ['P-01'] }));
+    component.ngOnInit();
+    component.flatFilters.update(value => ({ ...value, code: '^P-' }));
 
     expect(component.filteredCodes()).toEqual([]);
   });
 
   it('should show a specific message when a regex query times out', () => {
-    component.enableRegexSearch = true;
+    fixture.componentRef.setInput('enableRegexSearch', true);
     testResultService.getFlatResponses.mockReturnValue(throwError(() => (
       new HttpErrorResponse({
         status: 400,
@@ -285,14 +451,14 @@ describe('TestResultsFlatTableComponent', () => {
     component.ngOnInit();
 
     expect(snackBar.open).toHaveBeenCalledWith(
-      'search-filter.regex-timeout',
-      'close',
+      de['search-filter']['regex-timeout'],
+      de.close,
       expect.objectContaining({ duration: 5000 })
     );
   });
 
   it('should show a specific message when a response value search times out', () => {
-    component.flatFilters.responseValue = 'needle';
+    component.flatFilters.update(value => ({ ...value, responseValue: 'needle' }));
     testResultService.getFlatResponses.mockReturnValue(throwError(() => (
       new HttpErrorResponse({
         status: 400,
@@ -307,15 +473,15 @@ describe('TestResultsFlatTableComponent', () => {
     component.ngOnInit();
 
     expect(snackBar.open).toHaveBeenCalledWith(
-      'search-filter.response-value-timeout',
-      'close',
+      de['search-filter']['response-value-timeout'],
+      de.close,
       expect.objectContaining({ duration: 5000 })
     );
   });
 
   it('should use the structured invalid regex error code', () => {
-    component.enableRegexSearch = true;
-    component.flatFilters.response = '[';
+    fixture.componentRef.setInput('enableRegexSearch', true);
+    component.flatFilters.update(value => ({ ...value, response: '[' }));
     testResultService.getFlatResponses.mockReturnValue(throwError(() => (
       new HttpErrorResponse({
         status: 400,
@@ -330,28 +496,30 @@ describe('TestResultsFlatTableComponent', () => {
     component.ngOnInit();
 
     expect(snackBar.open).toHaveBeenCalledWith(
-      'search-filter.invalid-postgres-regex',
-      'close',
+      de['search-filter']['invalid-postgres-regex'],
+      de.close,
       expect.objectContaining({ duration: 5000 })
     );
     expect(component.isRegexFilterInvalid('response')).toBe(true);
   });
 
-  it('should ignore an invalid-regex error for an edited filter', fakeAsync(() => {
+  it('should ignore an invalid-regex error for an edited filter', async () => {
     const staleResponse = new Subject<FlatTestResultResponsesResponse>();
-    component.enableRegexSearch = true;
-    component.flatFilters.response = '[';
+    let resolveReload: () => void;
+    const reloadStarted = new Promise<void>(resolve => { resolveReload = resolve; });
+    fixture.componentRef.setInput('enableRegexSearch', true);
+    component.flatFilters.update(value => ({ ...value, response: '[' }));
     testResultService.getFlatResponses
       .mockReturnValueOnce(staleResponse.asObservable())
-      .mockReturnValueOnce(of({
-        data: [],
-        total: 0,
-        page: 1,
-        limit: 100
-      }));
-    component.ngOnInit();
+      .mockImplementationOnce(() => {
+        resolveReload();
+        return of({
+          data: [], total: 0, page: 1, limit: 100
+        });
+      });
+    fixture.detectChanges();
 
-    component.flatFilters.response = '[a]';
+    component.flatFilters.update(value => ({ ...value, response: '[a]' }));
     component.onFlatFilterChanged();
     staleResponse.error(new HttpErrorResponse({
       status: 400,
@@ -361,7 +529,8 @@ describe('TestResultsFlatTableComponent', () => {
         message: 'Invalid regular expression for response'
       }
     }));
-    tick(401);
+    await reloadStarted;
+    await fixture.whenStable();
 
     expect(component.isRegexFilterInvalid('response')).toBe(false);
     expect(testResultService.getFlatResponses).toHaveBeenCalledTimes(2);
@@ -370,12 +539,12 @@ describe('TestResultsFlatTableComponent', () => {
       expect.objectContaining({ response: '[a]' }),
       expect.objectContaining({ suppressGlobalHttpError: true })
     );
-  }));
+  });
 
   it('should ignore stale flat-response requests', () => {
     const firstResponse = new Subject<FlatTestResultResponsesResponse>();
     const secondResponse = new Subject<FlatTestResultResponsesResponse>();
-    component.showWorkspaceLogAnomalies = true;
+    fixture.componentRef.setInput('showWorkspaceLogAnomalies', true);
     testResultService.getFlatResponses
       .mockReturnValueOnce(firstResponse.asObservable())
       .mockReturnValueOnce(secondResponse.asObservable());
@@ -437,7 +606,110 @@ describe('TestResultsFlatTableComponent', () => {
       limit: 100
     });
 
-    expect(component.flatData[0].code).toBe('new');
-    expect(component.flatData[0].logAnomalies).toHaveLength(1);
+    expect(component.flatData()[0].code).toBe('new');
+    expect(component.flatData()[0].logAnomalies).toHaveLength(1);
+  });
+  it('renders a delayed server response without another user action', async () => {
+    const backend = TestBed.inject(TestResultService);
+    const response = backend.getFlatResponses(1, {}).pipe(delay(30));
+    jest.spyOn(backend, 'getFlatResponses').mockReturnValue(response);
+    fixture.destroy();
+    fixture = TestBed.createComponent(TestResultsFlatTableComponent);
+    component = fixture.componentInstance;
+    fixture.autoDetectChanges();
+    await new Promise<void>(resolve => { setTimeout(resolve, 80); });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('mat-spinner')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('Keine Ergebnisse gefunden');
+  });
+  it.each(['booklet', 'unit-person', 'unit-info'].flatMap(stage => ['destroy', 'workspace'].flatMap(end => ['success', 'error'].map(outcome => ({ stage, end, outcome })))))('ignores delayed $stage $outcome after $end', async ({ stage, end, outcome }) => {
+    const response = new Subject<unknown>();
+    const files = TestBed.inject(FileService) as unknown as { getBookletInfo: jest.Mock; getUnitInfo: jest.Mock };
+    if (stage === 'booklet') files.getBookletInfo.mockReturnValue(response);
+    else if (stage === 'unit-person') testResultService.getPersonTestResults.mockReturnValue(response);
+    else files.getUnitInfo.mockReturnValue(response);
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    const row = {
+      bookletId: 1,
+      responseId: 1,
+      unitId: 10,
+      personId: 20,
+      code: '',
+      group: '',
+      login: '',
+      booklet: 'BOOKLET',
+      unit: 'UNIT',
+      response: 'v',
+      responseStatus: '',
+      responseValue: '',
+      tags: []
+    };
+    if (stage === 'booklet') component.openBookletInfoFromFlatRow(row);
+    else component.openUnitInfoFromFlatRow(row);
+    const loading = snackBar.open.mock.results.at(-1)?.value;
+    if (end === 'destroy') fixture.destroy();
+    else TestBed.inject(AppService).selectedWorkspaceId = 2;
+    if (outcome === 'error') response.error(new Error('Synthetic error'));
+    else {
+      response.next(stage === 'unit-person' ? [{ name: 'BOOKLET', units: [{ id: 10, name: 'UNIT' }] }] : {});
+      response.complete();
+    }
+    expect(snackBar.open).toHaveBeenCalledTimes(stage === 'unit-person' ? 0 : 1);
+    if (stage !== 'unit-person') expect(loading.dismiss).toHaveBeenCalled();
+    expect(TestBed.inject(MatDialog).open).not.toHaveBeenCalled();
+    if (stage === 'unit-person') expect(files.getUnitInfo).not.toHaveBeenCalled();
+  });
+  it('keeps the most recent filter options when an older refresh arrives late', () => {
+    const oldOptions = new Subject<FlatResponseFilterOptionsResponse>();
+    const newOptions = new Subject<FlatResponseFilterOptionsResponse>();
+    testResultService.getFlatResponseFilterOptions
+      .mockReturnValueOnce(oldOptions)
+      .mockReturnValueOnce(newOptions);
+    component.ngOnInit();
+    (component as unknown as { fetchFlatResponseFilterOptions(): void }).fetchFlatResponseFilterOptions();
+    expect(oldOptions.observed).toBe(false);
+    newOptions.next({ ...emptyFilterOptions, codes: ['NEW'] });
+    expect(component.flatFilterOptions().codes).toEqual(['NEW']);
+    oldOptions.next({ ...emptyFilterOptions, codes: ['OLD'] });
+    expect(component.flatFilterOptions().codes).toEqual(['NEW']);
+  });
+
+  it.each(['workspace', 'return-to-workspace', 'destroy'])('discards settings options after %s', end => {
+    const options = new Subject<FlatResponseFilterOptionsResponse>();
+    testResultService.getFlatResponseFilterOptions.mockReturnValueOnce(options);
+    const dialog = TestBed.inject(MatDialog);
+    jest.mocked(dialog.open).mockReturnValue({ afterClosed: () => of(undefined), close: jest.fn() } as never);
+    (component as unknown as { openFlatSettings(): void }).openFlatSettings();
+    const app = TestBed.inject(AppService);
+    if (end === 'destroy') fixture.destroy();
+    else {
+      app.selectedWorkspaceId = 2;
+      (app.selectedWorkspaceId$ as Subject<number>).next(2);
+      if (end === 'return-to-workspace') {
+        app.selectedWorkspaceId = 1;
+        (app.selectedWorkspaceId$ as Subject<number>).next(1);
+      }
+    }
+    expect(options.observed).toBe(false);
+    options.next({ ...emptyFilterOptions, sessionBrowsers: ['WORKSPACE-1'] });
+    expect(dialog.open).not.toHaveBeenCalled();
+  });
+
+  it.each(['workspace', 'destroy'])('closes its settings dialog and ignores its result after %s', end => {
+    const closed = new Subject<{ audioLowThreshold: number }>();
+    const close = jest.fn();
+    jest.mocked(TestBed.inject(MatDialog).open).mockReturnValue({ afterClosed: () => closed, close } as never);
+    (component as unknown as { openFlatSettings(): void }).openFlatSettings();
+    if (end === 'destroy') fixture.destroy();
+    else {
+      const app = TestBed.inject(AppService);
+      app.selectedWorkspaceId = 2;
+      (app.selectedWorkspaceId$ as Subject<number>).next(2);
+    }
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(closed.observed).toBe(false);
+    closed.next({ audioLowThreshold: 0.1 });
+    expect(component.audioLowThreshold()).toBe(0.9);
   });
 });

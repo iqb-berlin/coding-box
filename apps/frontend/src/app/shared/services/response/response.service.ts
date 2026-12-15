@@ -28,7 +28,7 @@ export class ResponseService {
   private validationTaskStateService = inject(ValidationTaskStateService);
 
   get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
   getResponses(workspaceId: number, testPerson: string, unitId: string, authToken?: string): Observable<ResponseDto[]> {
@@ -51,8 +51,8 @@ export class ResponseService {
         `${this.serverUrl}admin/workspace/${workspace_id}/test-results`,
         { headers: this.authHeader, params })
       .pipe(
-        catchError(() => of(false)),
         map(() => true),
+        catchError(() => of(false)),
         tap(success => {
           // Invalidate cache if deletion was successful
           if (success) {
@@ -159,27 +159,27 @@ export class ResponseService {
     page?: number,
     limit?: number
   ): Observable<{
-      data: {
-        responseId: number;
-        variableId: string;
-        value: string;
-        status: string;
-        code?: number;
-        score?: number;
-        codedStatus?: string;
-        unitId: number;
-        unitName: string;
-        unitAlias: string | null;
-        bookletId: number;
-        bookletName: string;
-        personId: number;
-        personLogin: string;
-        personCode: string;
-        personGroup: string;
-        variablePage?: string;
-      }[];
-      total: number;
-    }> {
+    data: {
+      responseId: number;
+      variableId: string;
+      value: string;
+      status: string;
+      code?: number;
+      score?: number;
+      codedStatus?: string;
+      unitId: number;
+      unitName: string;
+      unitAlias: string | null;
+      bookletId: number;
+      bookletName: string;
+      personId: number;
+      personLogin: string;
+      personCode: string;
+      personGroup: string;
+      variablePage?: string;
+    }[];
+    total: number;
+  }> {
     let params = new HttpParams();
 
     if (searchParams.value) {
@@ -285,8 +285,6 @@ export class ResponseService {
     }>(
       `${this.serverUrl}admin/workspace/${workspaceId}/responses/search`,
       { headers: this.authHeader, params }
-    ).pipe(
-      catchError(() => of({ data: [], total: 0 }))
     );
   }
 

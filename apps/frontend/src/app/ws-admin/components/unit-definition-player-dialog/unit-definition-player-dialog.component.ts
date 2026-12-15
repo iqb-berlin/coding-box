@@ -1,5 +1,9 @@
-import { Component, Inject, OnInit } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  Component, OnInit, signal, ChangeDetectionStrategy, DestroyRef, inject
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
 import { MatDialogModule, MatDialogRef, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -8,17 +12,18 @@ import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { forkJoin, of } from 'rxjs';
 import { catchError } from 'rxjs/operators';
 import * as xml2js from 'xml2js';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { FileService } from '../../../shared/services/file/file.service';
 import { FilesDto } from '../../../../../../../api-dto/files/files.dto';
 import { UnitPlayerComponent } from '../../../replay/components/unit-player/unit-player.component';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-unit-definition-player-dialog',
   templateUrl: './unit-definition-player-dialog.component.html',
   styleUrls: ['./unit-definition-player-dialog.component.scss'],
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -28,28 +33,34 @@ import { UnitPlayerComponent } from '../../../replay/components/unit-player/unit
   ]
 })
 export class UnitDefinitionPlayerDialogComponent implements OnInit {
-  isLoading = true;
-  errorMessage: string | null = null;
+  private readonly uiTranslate = injectUiTranslator();
 
-  unitDef: string | undefined;
-  unitPlayer: string | undefined;
+  dialogRef = inject<MatDialogRef<UnitDefinitionPlayerDialogComponent>>(MatDialogRef);
+  protected data = inject<{
+    workspaceId: number;
+    unitId: string;
+  }>(MAT_DIALOG_DATA);
 
-  constructor(
-    public dialogRef: MatDialogRef<UnitDefinitionPlayerDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: { workspaceId: number; unitId: string },
-    private fileService: FileService
-  ) { }
+  private fileService = inject(FileService);
+
+  private readonly destroyRef = inject(DestroyRef);
+
+  protected readonly isLoading = signal(true);
+  protected readonly errorMessage = signal<string | null>(null);
+
+  protected readonly unitDef = signal<string | undefined>(undefined);
+  protected readonly unitPlayer = signal<string | undefined>(undefined);
 
   ngOnInit(): void {
     if (this.data.workspaceId && this.data.unitId) {
       this.loadUnitData();
     } else {
-      this.errorMessage = 'Ungültige Parameter für die Aufgabendefinition.';
-      this.isLoading = false;
+      this.errorMessage.set(this.uiTranslate('ui-text.unit-definition-player-dialog.invalid-parameters'));
+      this.isLoading.set(false);
     }
   }
 
-  close(): void {
+  protected close(): void {
     this.dialogRef.close();
   }
 
@@ -57,11 +68,11 @@ export class UnitDefinitionPlayerDialogComponent implements OnInit {
     const workspaceId = this.data.workspaceId;
     const unitId = this.data.unitId.toUpperCase();
 
-    this.fileService.getUnit(workspaceId, unitId).subscribe({
+    this.fileService.getUnit(workspaceId, unitId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (unitFiles: FilesDto[]) => {
         if (!unitFiles || unitFiles.length === 0) {
-          this.errorMessage = `Aufgabe ${unitId} wurde nicht gefunden.`;
-          this.isLoading = false;
+          this.errorMessage.set(this.uiTranslate('ui-text.unit-definition-player-dialog.unit-not-found', { unitId: unitId }));
+          this.isLoading.set(false);
           return;
         }
 
@@ -81,8 +92,8 @@ export class UnitDefinitionPlayerDialogComponent implements OnInit {
         }
 
         if (!playerRef) {
-          this.errorMessage = 'Kein Player in der Aufgabendefinition gefunden.';
-          this.isLoading = false;
+          this.errorMessage.set(this.uiTranslate('ui-text.unit-definition-player-dialog.player-missing'));
+          this.isLoading.set(false);
           return;
         }
 
@@ -93,12 +104,12 @@ export class UnitDefinitionPlayerDialogComponent implements OnInit {
           player: this.fileService.getPlayer(workspaceId, normalizedPlayerId)
         }).pipe(
           catchError(() => {
-            this.errorMessage = 'Fehler beim Laden der Aufgabendefinition.';
-            this.isLoading = false;
+            this.errorMessage.set(this.uiTranslate('ui-text.unit-definition-player-dialog.definition-load-failed'));
+            this.isLoading.set(false);
             return of({ def: [] as FilesDto[], player: [] as FilesDto[] });
           })
-        ).subscribe((result: { def: FilesDto[]; player: FilesDto[] }) => {
-          if (this.errorMessage) {
+        ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe((result: { def: FilesDto[]; player: FilesDto[] }) => {
+          if (this.errorMessage()) {
             return;
           }
 
@@ -106,19 +117,19 @@ export class UnitDefinitionPlayerDialogComponent implements OnInit {
           const playerFile = result.player[0];
 
           if (!defFile || !playerFile) {
-            this.errorMessage = 'Aufgabendefinition oder Player konnten nicht geladen werden.';
-            this.isLoading = false;
+            this.errorMessage.set(this.uiTranslate('ui-text.unit-definition-player-dialog.definition-or-player-load-failed'));
+            this.isLoading.set(false);
             return;
           }
 
-          this.unitDef = defFile.data;
-          this.unitPlayer = playerFile.data;
-          this.isLoading = false;
+          this.unitDef.set(defFile.data);
+          this.unitPlayer.set(playerFile.data);
+          this.isLoading.set(false);
         });
       },
       error: () => {
-        this.errorMessage = 'Fehler beim Laden der Aufgabendaten.';
-        this.isLoading = false;
+        this.errorMessage.set(this.uiTranslate('ui-text.unit-definition-player-dialog.unit-data-load-failed'));
+        this.isLoading.set(false);
       }
     });
   }

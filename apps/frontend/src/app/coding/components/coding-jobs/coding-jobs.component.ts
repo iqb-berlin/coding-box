@@ -1,22 +1,19 @@
 import {
-  Component,
-  OnInit,
-  OnDestroy,
-  inject,
-  Output,
-  EventEmitter,
-  Input
+  Component, OnInit, OnDestroy, inject, signal, input, output, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
   debounceTime,
   distinctUntilChanged,
-  firstValueFrom,
   filter,
+  finalize,
+  Observable,
   Subject,
   Subscription,
+  take,
   takeUntil
 } from 'rxjs';
 import { MatSortModule, Sort } from '@angular/material/sort';
@@ -45,7 +42,7 @@ import {
   MatTableDataSource
 } from '@angular/material/table';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatAnchor, MatIconButton, MatButton } from '@angular/material/button';
@@ -54,10 +51,14 @@ import { MatDividerModule } from '@angular/material/divider';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { SelectionModel } from '@angular/cdk/collections';
+import { CodingJobMutationsFacade } from './coding-job-mutations.facade';
+import { codingJobVariableSummary, codingJobIssueSummary } from './coding-job-summary';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
 import { AppService } from '../../../core/services/app.service';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
 import {
-  ApplyCodingResultsResponse,
   CodingJobBackendService
 } from '../../services/coding-job-backend.service';
 import { CodingTrainingBackendService } from '../../services/coding-training-backend.service';
@@ -84,33 +85,10 @@ import {
   TransferCodingCasesDialogResult
 } from './transfer-coding-cases-dialog/transfer-coding-cases-dialog.component';
 import {
-  ApplyCodingResultsDialogComponent,
-  ApplyCodingResultsDialogResult
-} from './apply-coding-results-dialog.component';
-import {
   appendReplayUrlParams,
   normalizeReplayUrlToCurrentOrigin
 } from '../../utils/replay-url.util';
 import { hasManagementWorkspaceAccess } from '../../../shared/utils/workspace-access';
-
-interface BulkApplyResultItem {
-  jobId: number;
-  jobName: string;
-  hasIssues: boolean;
-  skipped: boolean;
-  skippedReason?:
-  | 'training-job'
-  | 'not-completed'
-  | 'freshness-stale';
-  result?: {
-    success: boolean;
-    updatedResponsesCount: number;
-    skippedReviewCount: number;
-    skippedAlreadyCodedCount: number;
-    overwrittenExistingCount: number;
-    message: string;
-  };
-}
 
 type JobPrimaryAction =
   | 'start'
@@ -121,10 +99,12 @@ type JobPrimaryAction =
 type CodingJobScope = 'all' | 'training' | 'productive';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-coding-jobs',
   templateUrl: './coding-jobs.component.html',
   styleUrls: ['./coding-jobs.component.scss'],
   standalone: true,
+  providers: [CodingJobMutationsFacade],
   imports: [
     CommonModule,
     FormsModule,
@@ -159,6 +139,12 @@ type CodingJobScope = 'all' | 'training' | 'productive';
   ]
 })
 export class CodingJobsComponent implements OnInit, OnDestroy {
+  private readonly uiTranslate = injectUiTranslator();
+
+  readonly permissions = inject(CodingPermissionsService);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly mutations = inject(CodingJobMutationsFacade);
+
   appService = inject(AppService);
   codingJobBackendService = inject(CodingJobBackendService);
   codingTrainingBackendService = inject(CodingTrainingBackendService);
@@ -169,21 +155,21 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   private coderService = inject(CoderService);
   private testPersonCodingService = inject(TestPersonCodingService);
 
-  canApplyResults = false;
-  canReviewCodingJobs = false;
-  canManageCodingJobs = false;
+  readonly canApplyResults = signal(false);
+  readonly canReviewCodingJobs = signal(false);
+  readonly canManageCodingJobs = signal(false);
 
   private coderNamesByJobId = new Map<number, string>();
-  allCoders: Coder[] = [];
+  readonly allCoders = signal<Coder[]>([]);
 
   private jobDetailsCache = new Map<
-  number,
-  { variables?: Variable[]; variableBundles?: VariableBundle[] }
+    number,
+    { variables?: Variable[]; variableBundles?: VariableBundle[] }
   >();
 
   private preloadedVariables: Variable[] | null = null;
 
-  displayedColumns: string[] = [
+  protected displayedColumns: string[] = [
     'select',
     'actions',
     'name',
@@ -200,44 +186,45 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
   dataSource = new MatTableDataSource<CodingJob>([]);
   selection = new SelectionModel<CodingJob>(true, []);
-  isLoading = false;
-  hasLoadedJobs = false;
+  readonly isLoading = signal(false);
+  readonly hasLoadedJobs = signal(false);
 
-  coderTrainings: CoderTraining[] = [];
-  selectedTrainingId: number | string | null = null;
-  selectedStatus: string | null = null;
-  selectedCoderId: number | null = null;
-  selectedJobName: string | null = null;
-  originalData: CodingJob[] = [];
-  jobsTotal = 0;
-  pageSize = 50;
-  pageIndex = 0;
-  sortBy: 'name' | 'description' | 'status' | 'createdAt' | 'updatedAt' =
-    'createdAt';
+  protected readonly coderTrainings = signal<CoderTraining[]>([]);
+  protected readonly selectedTrainingId = signal<number | string | null>(null);
+  readonly selectedStatus = signal<string | null>(null);
+  readonly selectedCoderId = signal<number | null>(null);
+  readonly selectedJobName = signal<string | null>(null);
+  readonly originalData = signal<CodingJob[]>([]);
+  readonly jobsTotal = signal(0);
+  protected readonly pageSize = signal(50);
+  protected readonly pageIndex = signal(0);
+  protected readonly sortBy = signal<'name' | 'description' | 'status' | 'createdAt' | 'updatedAt'>('createdAt');
 
-  sortDirection: 'asc' | 'desc' = 'desc';
+  protected readonly sortDirection = signal<'asc' | 'desc'>('desc');
 
   private loadJobsSubscription?: Subscription;
   private jobNameFilterSubscription?: Subscription;
   private permissionsSubscription?: Subscription;
   private coderTrainingsSubscription?: Subscription;
+  private codersSubscription?: Subscription;
+  private workspaceGeneration = 0;
   private readonly destroy$ = new Subject<void>();
-  private readonly jobNameFilterChanges = new Subject<string>();
+  private readonly jobNameFilterChanges = new Subject<{ value: string; generation: number }>();
   private readonly windowFocusReloadThrottleMs = 10000;
   private lastWindowFocusReloadAt = 0;
 
-  @Output() jobsChanged = new EventEmitter<void>();
-  @Input() jobScope: CodingJobScope = 'all';
-  @Input() showTrainingFilter = true;
-  @Input() showComparisonActions = true;
-  @Input() showTransferAction = true;
-  @Input() showApplyActions = true;
-  @Input() showBulkDeleteAction = true;
-  @Input() showRefreshAction = true;
-  @Input() autoReloadOnFocus = false;
+  readonly jobsChanged = output<void>();
+  readonly jobScope = input<CodingJobScope>('all');
+  readonly showTrainingFilter = input(true);
+  readonly showComparisonActions = input(true);
+  readonly showTransferAction = input(true);
+  readonly showApplyActions = input(true);
+  readonly showBulkDeleteAction = input(true);
+  readonly showRefreshAction = input(true);
+  readonly autoReloadOnFocus = input(false);
 
   private handleWindowFocus = () => {
-    if (!this.autoReloadOnFocus || this.isLoading) {
+    if (!this.autoReloadOnFocus() || this.isLoading()) {
       return;
     }
     const now = Date.now();
@@ -249,17 +236,26 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   };
 
   ngOnInit(): void {
-    this.coderService.getCoders()
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(coders => {
-        this.allCoders = coders;
-        this.updateCoderNamesMap(this.dataSource.data);
-      });
+    this.mutations.changed$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(change => {
+      if (change.clearSelection) this.selection.clear();
+      if (change.deletedCount !== undefined) this.reloadCurrentOrPreviousPageAfterDelete(change.deletedCount);
+      else this.loadCodingJobs();
+      if (change.deletedCount === undefined || change.deletedCount > 0) this.jobsChanged.emit();
+    });
+    let workspaceId = this.appService.selectedWorkspaceId;
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(id => {
+      if (id === workspaceId) return;
+      workspaceId = id;
+      this.workspaceGeneration += 1;
+      this.resetWorkspaceState();
+      this.loadWorkspaceData();
+    });
 
     this.jobNameFilterSubscription = this.jobNameFilterChanges
       .pipe(
         debounceTime(300),
-        distinctUntilChanged(),
+        filter(change => change.generation === this.workspaceGeneration),
+        distinctUntilChanged((previous, current) => previous.value === current.value && previous.generation === current.generation),
         takeUntil(this.destroy$)
       )
       .subscribe(() => {
@@ -267,10 +263,59 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
         this.reloadFirstPage();
       });
 
-    this.updateCodingJobPermissions();
-    this.loadCoderTrainings();
-    this.loadCodingJobs();
+    this.loadWorkspaceData();
     window.addEventListener('focus', this.handleWindowFocus);
+  }
+
+  private resetWorkspaceState(): void {
+    this.selection.clear();
+    this.dataSource.data = [];
+    this.originalData.set([]);
+    this.jobsTotal.set(0);
+    this.hasLoadedJobs.set(false);
+    this.pageIndex.set(0);
+    this.selectedTrainingId.set(null);
+    this.selectedStatus.set(null);
+    this.selectedCoderId.set(null);
+    this.selectedJobName.set(null);
+    this.coderTrainings.set([]);
+    this.allCoders.set([]);
+    this.canApplyResults.set(false);
+    this.canReviewCodingJobs.set(false);
+    this.canManageCodingJobs.set(false);
+    this.jobDetailsCache.clear();
+    this.coderNamesByJobId.clear();
+    this.preloadedVariables = null;
+    this.lastWindowFocusReloadAt = 0;
+  }
+
+  private loadWorkspaceData(): void {
+    const workspaceId = this.appService.selectedWorkspaceId;
+    if (workspaceId) this.permissions.load(workspaceId);
+    this.codersSubscription?.unsubscribe();
+    this.codersSubscription = this.coderService.getCoders()
+      .pipe(takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntilDestroyed(this.destroyRef))
+      .subscribe(coders => {
+        this.allCoders.set(coders);
+        this.updateCoderNamesMap(this.dataSource.data);
+      });
+    this.loadCodingJobs();
+  }
+
+  private observeWorkspaceDialog<T, R>(dialogRef: MatDialogRef<T, R>): Observable<R | undefined> {
+    const workspaceId = this.appService.selectedWorkspaceId;
+    const unregisterClose = this.destroyRef.onDestroy(() => dialogRef.close());
+    this.appService.selectedWorkspaceId$.pipe(
+      filter(id => id !== workspaceId),
+      take(1),
+      takeUntil(dialogRef.afterClosed()),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => dialogRef.close());
+    return dialogRef.afterClosed().pipe(
+      takeUntilWorkspaceChanged(this.appService, workspaceId),
+      takeUntilDestroyed(this.destroyRef),
+      finalize(unregisterClose)
+    );
   }
 
   private updateCodingJobPermissions(): void {
@@ -278,14 +323,14 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     const userId = this.appService.authData.userId;
     if (this.appService.authData.isAdmin || !workspaceId || userId <= 0) {
       this.permissionsSubscription?.unsubscribe();
-      this.canApplyResults = this.appService.authData.isAdmin;
-      this.canReviewCodingJobs = this.appService.authData.isAdmin;
-      this.canManageCodingJobs = this.appService.authData.isAdmin;
+      this.canApplyResults.set(this.appService.authData.isAdmin);
+      this.canReviewCodingJobs.set(this.appService.authData.isAdmin);
+      this.canManageCodingJobs.set(this.appService.authData.isAdmin);
       return;
     }
     this.permissionsSubscription?.unsubscribe();
     this.permissionsSubscription = this.userBackendService.getUsers(workspaceId)
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
       .subscribe(users => {
         if (workspaceId !== this.appService.selectedWorkspaceId ||
           userId !== this.appService.authData.userId) {
@@ -293,11 +338,11 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
         }
         const currentUser = users.find(u => u.id === userId);
         const accessLevel = currentUser?.accessLevel ?? 0;
-        this.canManageCodingJobs = accessLevel >= 2;
-        this.canApplyResults = accessLevel >= 3;
-        this.canReviewCodingJobs = currentUser ?
+        this.canManageCodingJobs.set(accessLevel >= 2);
+        this.canApplyResults.set(accessLevel >= 3);
+        this.canReviewCodingJobs.set(currentUser ?
           hasManagementWorkspaceAccess(currentUser) :
-          false;
+          false);
       });
   }
 
@@ -309,72 +354,73 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     this.jobNameFilterSubscription?.unsubscribe();
     this.permissionsSubscription?.unsubscribe();
     this.coderTrainingsSubscription?.unsubscribe();
+    this.codersSubscription?.unsubscribe();
     this.jobNameFilterChanges.complete();
   }
 
   loadCodingJobs(): void {
-    this.isLoading = true;
+    this.loadJobsSubscription?.unsubscribe();
+    this.isLoading.set(true);
     this.updateCodingJobPermissions();
     this.loadCoderTrainings();
 
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.isLoading = false;
-      this.hasLoadedJobs = true;
+      this.isLoading.set(false);
+      this.hasLoadedJobs.set(true);
       return;
     }
 
-    this.loadJobsSubscription?.unsubscribe();
     this.loadJobsSubscription = this.codingJobBackendService
       .getCodingJobs(
         workspaceId,
-        this.pageIndex + 1,
-        this.pageSize,
+        this.pageIndex() + 1,
+        this.pageSize(),
         this.getListOptions()
       )
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
       .subscribe({
         next: response => {
           const processedData = this.normalizeCodingJobs(response.data);
-          this.originalData = [...processedData];
+          this.originalData.set([...processedData]);
           this.dataSource.data = processedData;
-          this.jobsTotal = response.total ?? processedData.length;
+          this.jobsTotal.set(response.total ?? processedData.length);
           this.updateCoderNamesMap(processedData);
 
           this.jobDetailsCache.clear();
-          this.hasLoadedJobs = true;
-          this.isLoading = false;
+          this.hasLoadedJobs.set(true);
+          this.isLoading.set(false);
         },
         error: () => {
-          this.snackBar.open('Fehler beim Laden der Kodierjobs', 'Schließen', {
+          this.snackBar.open(this.uiTranslate('coding.my-coding-jobs.error-loading-jobs'), this.uiTranslate('deferred-view.close'), {
             duration: 3000
           });
-          this.hasLoadedJobs = true;
-          this.isLoading = false;
+          this.hasLoadedJobs.set(true);
+          this.isLoading.set(false);
         }
       });
   }
 
   private getListOptions() {
     return {
-      scope: this.jobScope,
-      status: this.selectedStatus || undefined,
-      coderId: this.selectedCoderId || undefined,
+      scope: this.jobScope(),
+      status: this.selectedStatus() || undefined,
+      coderId: this.selectedCoderId() || undefined,
       jobName: this.normalizeJobNameFilter(),
-      trainingId: this.showTrainingFilter ?
-        ((this.selectedTrainingId ?? undefined) as
+      trainingId: this.showTrainingFilter() ?
+        ((this.selectedTrainingId() ?? undefined) as
             | number
             | 'none'
             | undefined) :
         undefined,
       includeIssueSummary: true,
-      sortBy: this.sortBy,
-      sortDirection: this.sortDirection
+      sortBy: this.sortBy(),
+      sortDirection: this.sortDirection()
     };
   }
 
   private normalizeJobNameFilter(): string | undefined {
-    const normalized = this.selectedJobName?.trim();
+    const normalized = this.selectedJobName()?.trim();
     return normalized || undefined;
   }
 
@@ -395,41 +441,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     }));
   }
 
-  getCodingIssueTooltip(job: CodingJob): string {
-    const summary = job.issueSummary;
-    if (!summary || summary.total === 0) {
-      if (summary?.open) {
-        const key =
-          summary.open === 1 ?
-            'coding.jobs.issue-tooltip.open-no-review-issues-singular' :
-            'coding.jobs.issue-tooltip.open-no-review-issues-plural';
-        return this.translateService.instant(key, { count: summary.open });
-      }
-      return this.translateService.instant(
-        'coding.jobs.issue-tooltip.no-review-issues'
-      );
-    }
-
-    const parts: string[] = [];
-    if (summary.codeAssignmentUncertain > 0) {
-      parts.push(
-        this.translateService.instant(
-          'coding.jobs.issue-tooltip.code-assignment-uncertain',
-          { count: summary.codeAssignmentUncertain }
-        )
-      );
-    }
-    if (summary.newCodeNeeded > 0) {
-      parts.push(
-        this.translateService.instant(
-          'coding.jobs.issue-tooltip.new-code-needed',
-          { count: summary.newCodeNeeded }
-        )
-      );
-    }
-
-    return parts.join(', ');
-  }
+  getCodingIssueTooltip(job: CodingJob): string { return codingJobIssueSummary(job, this.translateService.instant.bind(this.translateService)); }
 
   applyFilter(): void {
     this.reloadFirstPage();
@@ -446,30 +458,30 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   onJobNameFilterChange(): void {
-    this.jobNameFilterChanges.next(this.selectedJobName ?? '');
+    this.jobNameFilterChanges.next({ value: this.selectedJobName() ?? '', generation: this.workspaceGeneration });
   }
 
-  onSortChange(sort: Sort): void {
+  protected onSortChange(sort: Sort): void {
     if (!this.isSupportedServerSort(sort.active) || !sort.direction) {
-      this.sortBy = 'createdAt';
-      this.sortDirection = 'desc';
+      this.sortBy.set('createdAt');
+      this.sortDirection.set('desc');
     } else {
-      this.sortBy = sort.active;
-      this.sortDirection = sort.direction;
+      this.sortBy.set(sort.active);
+      this.sortDirection.set(sort.direction);
     }
     this.selection.clear();
     this.reloadFirstPage();
   }
 
-  onPageChange(event: PageEvent): void {
-    this.pageIndex = event.pageIndex;
-    this.pageSize = event.pageSize;
+  protected onPageChange(event: PageEvent): void {
+    this.pageIndex.set(event.pageIndex);
+    this.pageSize.set(event.pageSize);
     this.selection.clear();
     this.loadCodingJobs();
   }
 
   private reloadFirstPage(): void {
-    this.pageIndex = 0;
+    this.pageIndex.set(0);
     this.loadCodingJobs();
   }
 
@@ -486,10 +498,10 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   private reloadCurrentOrPreviousPageAfterDelete(deletedCount: number): void {
-    const remainingTotal = Math.max(0, this.jobsTotal - deletedCount);
+    const remainingTotal = Math.max(0, this.jobsTotal() - deletedCount);
     const maxPageIndex =
-      remainingTotal > 0 ? Math.ceil(remainingTotal / this.pageSize) - 1 : 0;
-    this.pageIndex = Math.min(this.pageIndex, maxPageIndex);
+      remainingTotal > 0 ? Math.ceil(remainingTotal / this.pageSize()) - 1 : 0;
+    this.pageIndex.set(Math.min(this.pageIndex(), maxPageIndex));
     this.loadCodingJobs();
   }
 
@@ -508,7 +520,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     ) {
       return this.formatAssignedVariables(cachedDetails.variables);
     }
-    return 'Keine Variablen';
+    return this.uiTranslate('coding.my-coding-jobs.no-variables');
   }
 
   getVariableBundles(job: CodingJob): string {
@@ -516,7 +528,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       const count = job.assignedVariableBundles.length;
       const maxToShow = 2;
       const bundleNames = job.assignedVariableBundles.map(
-        b => b.name || 'unbekannt'
+        b => b.name || this.uiTranslate('ws-admin.unknown')
       );
 
       if (bundleNames.length <= maxToShow) {
@@ -527,18 +539,18 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       return `${count} (${preview}, +${count - maxToShow} weitere)`;
     }
 
-    return 'Keine Variablen-Bündel';
+    return this.uiTranslate('coding.my-coding-jobs.no-variable-bundles');
   }
 
   private formatAssignedVariables(assignedVariables: Variable[]): string {
     if (!assignedVariables || assignedVariables.length === 0) {
-      return 'Keine Variablen';
+      return this.uiTranslate('coding.my-coding-jobs.no-variables');
     }
 
     const maxToShow = 3;
     const variableNames = assignedVariables.map(v => {
-      const unitName = v.unitName || 'unbekannt';
-      const variableId = v.variableId || 'unbekannt';
+      const unitName = v.unitName || this.uiTranslate('ws-admin.unknown');
+      const variableId = v.variableId || this.uiTranslate('ws-admin.unknown');
       return `${unitName}_${variableId}`;
     });
 
@@ -549,52 +561,18 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     return `${variableNames.slice(0, maxToShow).join(', ')} +${variableNames.length - maxToShow} weitere`;
   }
 
-  getFullVariables(job: CodingJob): string {
-    if (job.assignedVariables && job.assignedVariables.length > 0) {
-      const variableNames = job.assignedVariables.map(v => {
-        const unitName = v.unitName || 'unbekannt';
-        const variableId = v.variableId || 'unbekannt';
-        return `${unitName}_${variableId}`;
-      });
-      return `Variablen (${job.assignedVariables.length}): ${variableNames.join(', ')}`;
-    }
-    if (job.variables && job.variables.length > 0) {
-      return job.variables
-        .map(v => {
-          const unitName = v.unitName || 'unbekannt';
-          const variableId = v.variableId || 'unbekannt';
-          return `${unitName}_${variableId}`;
-        })
-        .join(', ');
-    }
-    const cachedDetails = this.jobDetailsCache.get(job.id);
-    if (
-      cachedDetails &&
-      cachedDetails.variables &&
-      cachedDetails.variables.length > 0
-    ) {
-      return cachedDetails.variables
-        .map(v => {
-          const unitName = v.unitName || 'unbekannt';
-          const variableId = v.variableId || 'unbekannt';
-          return `${unitName}_${variableId}`;
-        })
-        .join(', ');
-    }
+  protected getFullVariables(job: CodingJob): string { return codingJobVariableSummary(job, this.jobDetailsCache.get(job.id), this.uiTranslate); }
 
-    return 'Keine Variablen zugewiesen';
-  }
-
-  getFullVariableBundles(job: CodingJob): string {
+  protected getFullVariableBundles(job: CodingJob): string {
     if (job.assignedVariableBundles && job.assignedVariableBundles.length > 0) {
       const bundleNames = job.assignedVariableBundles.map(
-        b => b.name || 'unbekannt'
+        b => b.name || this.uiTranslate('ws-admin.unknown')
       );
-      return `Variablen-Bündel (${job.assignedVariableBundles.length}): ${bundleNames.join(', ')}`;
+      return this.uiTranslate('ui-text.coding-jobs.bundle-summary', { length: job.assignedVariableBundles.length, value2: bundleNames.join(', ') });
     }
 
     if (job.variableBundles && job.variableBundles.length > 0) {
-      return job.variableBundles.map(b => b.name || 'unbekannt').join(', ');
+      return job.variableBundles.map(b => b.name || this.uiTranslate('ws-admin.unknown')).join(', ');
     }
 
     const cachedDetails = this.jobDetailsCache.get(job.id);
@@ -604,17 +582,18 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       cachedDetails.variableBundles.length > 0
     ) {
       return cachedDetails.variableBundles
-        .map(b => b.name || 'unbekannt')
+        .map(b => b.name || this.uiTranslate('ws-admin.unknown'))
         .join(', ');
     }
 
-    return 'Keine Variablen-Bündel zugewiesen';
+    return this.uiTranslate('ui-text.coding-jobs.no-bundles');
   }
 
   createCodingJob(): void {
+    if (!this.permissions.canCreate) return;
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('error.noWorkspaceSelected'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
@@ -626,7 +605,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     }
 
     this.codingJobBackendService
-      .getCodingIncompleteVariables(workspaceId)
+      .getCodingIncompleteVariables(workspaceId).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: variables => {
           this.preloadedVariables = variables;
@@ -634,8 +613,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
         },
         error: () => {
           this.snackBar.open(
-            'Fehler beim Laden der kodierpflichtigen Variablen',
-            'Schließen',
+            this.uiTranslate('ui-text.coding-jobs.variables-load-failed'),
+            this.uiTranslate('deferred-view.close'),
             { duration: 3000 }
           );
           this.openCreateCodingJobDialog([]);
@@ -653,7 +632,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       } as CodingJobDefinitionDialogData
     });
 
-    dialogRef.afterClosed().subscribe(result => {
+    this.observeWorkspaceDialog(dialogRef).subscribe(result => {
       if (result) {
         const newId = this.getNextId();
         const now = new Date();
@@ -669,8 +648,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
         const currentData = this.dataSource.data;
         this.dataSource.data = [...currentData, newCodingJob];
         this.snackBar.open(
-          `Kodierjob "${newCodingJob.name}" wurde erstellt`,
-          'Schließen',
+          this.uiTranslate('ui-text.coding-jobs.created', { name: newCodingJob.name }),
+          this.uiTranslate('deferred-view.close'),
           { duration: 3000 }
         );
         this.loadCodingJobs();
@@ -684,72 +663,12 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   deleteCodingJob(job: CodingJob): void {
-    if (!this.canManageCodingJobs) {
-      this.snackBar.open(
-        'Keine Berechtigung zum Verwalten von Kodierjobs.',
-        'Schließen',
-        { duration: 4000 }
-      );
-      return;
-    }
-
-    const confirmMessage = `Möchten Sie den Kodierjob "${job.name}" wirklich löschen?`;
-
-    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
-      width: '400px',
-      data: {
-        title: 'Löschen bestätigen',
-        message: confirmMessage,
-        confirmButtonText: 'Löschen',
-        cancelButtonText: 'Abbrechen'
-      }
-    });
-
-    dialogRef.afterClosed().subscribe(result => {
-      if (result) {
-        const workspaceId = this.appService.selectedWorkspaceId;
-        if (!workspaceId) {
-          this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
-            duration: 3000
-          });
-          return;
-        }
-
-        this.codingJobBackendService
-          .deleteCodingJob(workspaceId, job.id)
-          .subscribe({
-            next: response => {
-              if (response.success) {
-                this.snackBar.open(
-                  `Kodierjob "${job.name}" wurde erfolgreich gelöscht`,
-                  'Schließen',
-                  { duration: 3000 }
-                );
-                this.reloadCurrentOrPreviousPageAfterDelete(1);
-                this.jobsChanged.emit();
-              } else {
-                this.snackBar.open(
-                  `Fehler beim Löschen von Kodierjob "${job.name}"`,
-                  'Schließen',
-                  { duration: 3000 }
-                );
-              }
-            },
-            error: () => {
-              this.snackBar.open(
-                `Fehler beim Löschen von Kodierjob "${job.name}"`,
-                'Schließen',
-                { duration: 3000 }
-              );
-            }
-          });
-      }
-    });
+    this.mutations.deleteCodingJob(job, this.canManageCodingJobs());
   }
 
   getProgress(job: CodingJob): string {
     if (!job) {
-      return 'Keine Daten';
+      return this.uiTranslate('ui-text.coding-jobs.no-data');
     }
 
     const totalUnits = job.totalUnits ?? 0;
@@ -758,18 +677,20 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     const progress = job.progress ?? 0;
 
     if (totalUnits === 0) {
-      return 'Keine Aufgaben';
+      return this.uiTranslate('coding.my-coding-jobs.no-tasks');
     }
 
     if (openUnits > 0) {
-      return `${progress}% (${codedUnits}/${totalUnits}, ${openUnits} offen)`;
+      return this.uiTranslate('ui-text.coding-jobs.progress-with-open-cases', {
+        progress: progress, codedUnits: codedUnits, totalUnits: totalUnits, openUnits: openUnits
+      });
     }
 
     return `${progress}% (${codedUnits}/${totalUnits})`;
   }
 
   getPrimaryJobAction(job: CodingJob): JobPrimaryAction {
-    if (this.showApplyActions && this.canApplyCodingResults(job)) {
+    if (this.showApplyActions() && this.canApplyCodingResults(job)) {
       return 'apply';
     }
 
@@ -797,7 +718,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     return 'start';
   }
 
-  canStartCodingJob(job: CodingJob): boolean {
+  protected canStartCodingJob(job: CodingJob): boolean {
     const userId = this.appService.authData.userId;
     return (
       userId > 0 &&
@@ -807,25 +728,25 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   canReviewCodingJob(job: CodingJob): boolean {
-    return !!job?.id && this.canReviewCodingJobs;
+    return !!job?.id && this.canReviewCodingJobs();
   }
 
-  getStartCodingJobLabel(): string {
-    return 'Kodierjob starten';
+  protected getStartCodingJobLabel(): string {
+    return this.uiTranslate('coding.my-coding-jobs.start-coding');
   }
 
-  getStartCodingJobIcon(): string {
+  protected getStartCodingJobIcon(): string {
     return 'play_arrow';
   }
 
   getReviewCodingJobLabel(): string {
-    return 'Review öffnen';
+    return this.uiTranslate('coding.my-coding-jobs.open-review');
   }
 
   canApplyCodingResults(job: CodingJob): boolean {
     return (
-      this.showApplyActions &&
-      this.canApplyResults &&
+      this.showApplyActions() &&
+      this.canApplyResults() &&
       ['completed', 'review'].includes(job.status) &&
       this.isCodingJobFreshnessApplyable(job) &&
       !job.training?.id &&
@@ -838,8 +759,10 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   canRestartCodingJob(job: CodingJob): boolean {
+    if (!this.permissions.canEdit(job)) return false;
     return (
-      this.canManageCodingJobs &&
+      this.canManageCodingJobs() &&
+      !['review', 'results_applied'].includes(job.status) &&
       (job.totalUnits || 0) > 0 &&
       (job.openUnits || 0) > 0 &&
       this.canStartCodingJob(job) &&
@@ -848,7 +771,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     );
   }
 
-  getJobActionAriaLabel(action: string, job: CodingJob): string {
+  protected getJobActionAriaLabel(action: string, job: CodingJob): string {
     const jobName = this.getDisplayName(job);
     switch (action) {
       case 'start':
@@ -856,15 +779,15 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       case 'review':
         return `${this.getReviewCodingJobLabel()}: ${jobName}`;
       case 'results':
-        return `Ergebnisse anzeigen: ${jobName}`;
+        return this.uiTranslate('ui-text.coding-jobs.show-results-aria', { jobName: jobName });
       case 'restart':
-        return `Offene Fälle ansehen: ${jobName}`;
+        return this.uiTranslate('ui-text.coding-jobs.view-open-cases-aria', { jobName: jobName });
       case 'apply':
-        return `Ergebnisse anwenden: ${jobName}`;
+        return this.uiTranslate('ui-text.coding-jobs.apply-results-aria', { jobName: jobName });
       case 'notAssigned':
-        return `Kodierjob nicht zugewiesen: ${jobName}`;
+        return this.uiTranslate('ui-text.coding-jobs.not-assigned-aria', { jobName: jobName });
       case 'delete':
-        return `Kodierjob löschen: ${jobName}`;
+        return this.uiTranslate('ui-text.coding-jobs.delete-job-aria', { jobName: jobName });
       case 'more':
         return `Weitere Aktionen: ${jobName}`;
       default:
@@ -877,7 +800,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('error.noWorkspaceSelected'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
@@ -885,26 +808,26 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
     if (!this.canStartCodingJob(selectedJob)) {
       this.snackBar.open(
-        'Dieser Kodierjob ist Ihnen nicht als Kodierer zugewiesen.',
-        'Schließen',
+        this.uiTranslate('ui-text.coding-jobs.not-assigned'),
+        this.uiTranslate('deferred-view.close'),
         { duration: 4000 }
       );
       return;
     }
 
     const loadingSnack = this.snackBar.open(
-      `Starte Kodierjob "${selectedJob.name}"...`,
+      this.uiTranslate('coding.my-coding-jobs.starting-job', { name: selectedJob.name }),
       '',
       { duration: 3000 }
     );
 
     this.codingJobBackendService
-      .startCodingJob(workspaceId, selectedJob.id)
+      .startCodingJob(workspaceId, selectedJob.id).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: startResult => {
           loadingSnack.dismiss();
           if (!startResult || startResult.total === 0) {
-            this.snackBar.open('Keine passenden Antworten gefunden', 'Info', {
+            this.snackBar.open(this.uiTranslate('coding.my-coding-jobs.no-matching-responses'), 'Info', {
               duration: 3000
             });
             return;
@@ -912,8 +835,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
           if (!startResult.firstReplayUrl) {
             this.snackBar.open(
-              'Fehler beim Generieren der Replay-URL',
-              'Fehler',
+              this.uiTranslate('ui-text.coding-jobs.replay-url-failed'),
+              this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
               { duration: 3000 }
             );
             return;
@@ -930,8 +853,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
           window.open(replayUrl, '_blank');
           this.snackBar.open(
-            `Kodierjob "${selectedJob.name}" gestartet`,
-            'Schließen',
+            this.uiTranslate('ui-text.coding-jobs.started', { name: selectedJob.name }),
+            this.uiTranslate('deferred-view.close'),
             { duration: 3000 }
           );
         },
@@ -939,9 +862,9 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
           loadingSnack.dismiss();
           const message =
             error?.status === 403 ?
-              'Dieser Kodierjob ist Ihnen nicht als Kodierer zugewiesen.' :
-              'Fehler beim Starten des Kodierjobs';
-          this.snackBar.open(message, 'Fehler', { duration: 3000 });
+              this.uiTranslate('ui-text.coding-jobs.not-assigned') :
+              this.uiTranslate('coding.my-coding-jobs.error-starting-job');
+          this.snackBar.open(message, this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
         }
       });
   }
@@ -951,25 +874,25 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('error.noWorkspaceSelected'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
     }
 
     const loadingSnack = this.snackBar.open(
-      `Öffne Review für Kodierjob "${selectedJob.name}"...`,
+      this.uiTranslate('ui-text.coding-jobs.opening-review', { name: selectedJob.name }),
       '',
       { duration: 3000 }
     );
 
     this.codingJobBackendService
-      .prepareCodingJobReview(workspaceId, selectedJob.id)
+      .prepareCodingJobReview(workspaceId, selectedJob.id).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: reviewResult => {
           loadingSnack.dismiss();
           if (!reviewResult || reviewResult.total === 0) {
-            this.snackBar.open('Keine passenden Antworten gefunden', 'Info', {
+            this.snackBar.open(this.uiTranslate('coding.my-coding-jobs.no-matching-responses'), 'Info', {
               duration: 3000
             });
             return;
@@ -977,8 +900,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
           if (!reviewResult.firstReplayUrl) {
             this.snackBar.open(
-              'Fehler beim Generieren der Replay-URL',
-              'Fehler',
+              this.uiTranslate('ui-text.coding-jobs.replay-url-failed'),
+              this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
               { duration: 3000 }
             );
             return;
@@ -995,8 +918,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
           window.open(replayUrl, '_blank');
           this.snackBar.open(
-            `Review für Kodierjob "${selectedJob.name}" geöffnet`,
-            'Schließen',
+            this.uiTranslate('ui-text.coding-jobs.review-opened', { name: selectedJob.name }),
+            this.uiTranslate('deferred-view.close'),
             { duration: 3000 }
           );
         },
@@ -1004,9 +927,9 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
           loadingSnack.dismiss();
           const message =
             error?.status === 403 ?
-              'Sie haben keinen Zugriff auf diesen Kodierjob.' :
-              'Fehler beim Öffnen des Reviews';
-          this.snackBar.open(message, 'Fehler', { duration: 3000 });
+              this.uiTranslate('ui-text.coding-jobs.access-denied') :
+              this.uiTranslate('ui-text.coding-jobs.review-open-failed');
+          this.snackBar.open(message, this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
         }
       });
   }
@@ -1037,17 +960,17 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       case 'active':
         return 'Aktiv';
       case 'completed':
-        return 'Abgeschlossen';
+        return this.uiTranslate('status-completed');
       case 'results_applied':
-        return 'Ergebnisse angewendet';
+        return this.uiTranslate('coding.my-coding-jobs.filter-results-applied');
       case 'pending':
-        return 'Ausstehend';
+        return this.uiTranslate('status-pending');
       case 'paused':
         return 'Pausiert';
       case 'open':
-        return 'Offen';
+        return this.uiTranslate('coding.my-coding-jobs.filter-open');
       case 'review':
-        return 'Zur Überprüfung';
+        return this.uiTranslate('coding.my-coding-jobs.filter-review');
       default:
         return status;
     }
@@ -1067,27 +990,27 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     }
 
     if (!job.assignedCoders || job.assignedCoders.length === 0) {
-      return 'Keine';
+      return this.uiTranslate('coding.trainings.compare.none');
     }
 
-    return `${job.assignedCoders.length} Kodierer`;
+    return this.uiTranslate('ui-text.coding-jobs.coder-count', { length: job.assignedCoders.length });
   }
 
-  getFullCoderNames(job: CodingJob): string {
+  protected getFullCoderNames(job: CodingJob): string {
     if (this.coderNamesByJobId.has(job.id)) {
       const full = this.coderNamesByJobId.get(job.id)!;
-      return full === 'Keine' ? 'Keine Kodierer zugewiesen' : full;
+      return full === 'Keine' ? this.uiTranslate('ui-text.coding-jobs.no-coders') : full;
     }
 
     if (!job.assignedCoders || job.assignedCoders.length === 0) {
-      return 'Keine Kodierer zugewiesen';
+      return this.uiTranslate('ui-text.coding-jobs.no-coders');
     }
 
     // Fallback
-    return `${job.assignedCoders.length} Kodierer`;
+    return this.uiTranslate('ui-text.coding-jobs.coder-count', { length: job.assignedCoders.length });
   }
 
-  getDisplayName(job: CodingJob): string {
+  protected getDisplayName(job: CodingJob): string {
     if (job.training_id) {
       const prefix = this.translateService.instant(
         'coding.trainings.job-name-prefix'
@@ -1102,11 +1025,11 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       return;
     }
 
-    const byId = new Map<number, Coder>(this.allCoders.map(c => [c.id, c]));
+    const byId = new Map<number, Coder>(this.allCoders().map(c => [c.id, c]));
     jobs.forEach(job => {
       const ids = job.assignedCoders || [];
       if (ids.length === 0) {
-        this.coderNamesByJobId.set(job.id, 'Keine');
+        this.coderNamesByJobId.set(job.id, this.uiTranslate('coding.trainings.compare.none'));
         return;
       }
       const names = ids
@@ -1115,7 +1038,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
         .map(c => c.displayName || c.name || `Coder ${c.id}`);
 
       if (names.length === 0) {
-        this.coderNamesByJobId.set(job.id, `${ids.length} Kodierer`);
+        this.coderNamesByJobId.set(job.id, this.uiTranslate('ui-text.coding-jobs.coder-count', { length: ids.length }));
       } else {
         this.coderNamesByJobId.set(job.id, names.join(', '));
       }
@@ -1131,24 +1054,24 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
     this.coderTrainingsSubscription?.unsubscribe();
     this.coderTrainingsSubscription = this.codingTrainingBackendService.getCoderTrainings(workspaceId)
-      .pipe(takeUntil(this.destroy$))
+      .pipe(takeUntilWorkspaceChanged(this.appService), takeUntil(this.destroy$))
       .subscribe({
         next: trainings => {
           if (workspaceId !== this.appService.selectedWorkspaceId) {
             return;
           }
-          this.coderTrainings = trainings;
+          this.coderTrainings.set(trainings);
         },
         error: () => {
           if (workspaceId !== this.appService.selectedWorkspaceId) {
             return;
           }
-          this.coderTrainings = [];
+          this.coderTrainings.set([]);
         }
       });
   }
 
-  onTrainingFilterChange(): void {
+  protected onTrainingFilterChange(): void {
     this.selection.clear();
     this.reloadFirstPage();
   }
@@ -1156,44 +1079,48 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   restartCodingJob(job: CodingJob): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('error.noWorkspaceSelected'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
     }
 
-    const confirmMessage = `Möchten Sie den Kodierjob "${job.name}" wirklich neu starten? Alle Einheiten werden für eine Aktualisierung geöffnet und die Kodierungsvorschau wird geöffnet.`;
+    if (!this.canRestartCodingJob(job)) {
+      return;
+    }
+
+    const confirmMessage = this.uiTranslate('ui-text.coding-jobs.restart-confirmation', { name: job.name });
 
     const dialogRef = this.dialog.open(ConfirmDialogComponent, {
       width: '500px',
       data: {
-        title: 'Neustart bestätigen',
+        title: this.uiTranslate('ui-text.coding-jobs.restart-title'),
         message: confirmMessage,
-        confirmButtonText: 'Neustart',
-        cancelButtonText: 'Abbrechen'
+        confirmButtonText: this.uiTranslate('ui-text.coding-jobs.restart'),
+        cancelButtonText: this.uiTranslate('cancel')
       }
     });
 
-    dialogRef.afterClosed().subscribe(result => {
-      if (result) {
+    this.observeWorkspaceDialog(dialogRef).subscribe(result => {
+      if (result && this.canRestartCodingJob(job)) {
         this.codingJobBackendService
-          .restartCodingJobWithOpenUnits(workspaceId, job.id)
+          .restartCodingJobWithOpenUnits(workspaceId, job.id).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: restartedJob => {
               const loadingSnack = this.snackBar.open(
-                `Neustart von Kodierjob "${restartedJob.name}" mit offenen Einheiten...`,
+                this.uiTranslate('ui-text.coding-jobs.restarting-open-job', { name: restartedJob.name }),
                 '',
                 { duration: 3000 }
               );
 
               this.codingJobBackendService
-                .startCodingJob(workspaceId, restartedJob.id)
+                .startCodingJob(workspaceId, restartedJob.id).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
                 .subscribe({
                   next: restartResult => {
                     loadingSnack.dismiss();
                     if (!restartResult || restartResult.total === 0) {
                       this.snackBar.open(
-                        'Keine offenen Einheiten gefunden',
+                        this.uiTranslate('ui-text.coding-jobs.no-open-cases'),
                         'Info',
                         { duration: 3000 }
                       );
@@ -1202,8 +1129,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
                     if (!restartResult.firstReplayUrl) {
                       this.snackBar.open(
-                        'Fehler beim Generieren der Replay-URL',
-                        'Fehler',
+                        this.uiTranslate('ui-text.coding-jobs.replay-url-failed'),
+                        this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
                         { duration: 3000 }
                       );
                       return;
@@ -1221,16 +1148,16 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
                     window.open(replayUrl, '_blank');
                     this.snackBar.open(
-                      `${restartResult.total} offene Einheiten für Replay vorbereitet`,
-                      'Schließen',
+                      this.uiTranslate('ui-text.coding-jobs.open-cases-prepared', { total: restartResult.total }),
+                      this.uiTranslate('deferred-view.close'),
                       { duration: 3000 }
                     );
                   },
                   error: () => {
                     loadingSnack.dismiss();
                     this.snackBar.open(
-                      `Fehler beim Starten des neu gestarteten Kodierjobs "${restartedJob.name}"`,
-                      'Fehler',
+                      this.uiTranslate('ui-text.coding-jobs.restarted-job-start-failed', { name: restartedJob.name }),
+                      this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
                       { duration: 3000 }
                     );
                   }
@@ -1238,8 +1165,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
             },
             error: () => {
               this.snackBar.open(
-                `Fehler beim Neustart des Kodierjobs "${job.name}"`,
-                'Schließen',
+                this.uiTranslate('ui-text.coding-jobs.restart-failed', { name: job.name }),
+                this.uiTranslate('deferred-view.close'),
                 { duration: 3000 }
               );
             }
@@ -1251,7 +1178,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   viewCodingResults(job: CodingJob): void {
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('error.noWorkspaceSelected'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
@@ -1266,21 +1193,22 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       data: {
         codingJob: job,
         workspaceId: workspaceId,
-        canApplyResults: this.canApplyResults
+        canApplyResults: this.canApplyResults(),
+        canEdit: this.permissions.canEdit(job)
       }
     });
 
-    dialogRef.backdropClick().subscribe(() => {
+    dialogRef.backdropClick().pipe(takeUntil(dialogRef.afterClosed()), takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       dialogRef.componentInstance.closeDialog();
     });
 
     dialogRef.keydownEvents()
-      .pipe(filter(event => event.key === 'Escape'))
+      .pipe(filter(event => event.key === 'Escape'), takeUntil(dialogRef.afterClosed())).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
       .subscribe(() => {
         dialogRef.componentInstance.closeDialog();
       });
 
-    dialogRef.afterClosed().subscribe(result => {
+    this.observeWorkspaceDialog(dialogRef).subscribe(result => {
       if (result?.resultsApplied) {
         this.notifyCodingResultsApplied(workspaceId);
         this.loadCodingJobs();
@@ -1289,35 +1217,35 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     });
   }
 
-  isAllSelected(): boolean {
+  protected isAllSelected(): boolean {
     const numSelected = this.selection.selected.length;
     const numRows = this.dataSource.data.length;
     return numSelected === numRows;
   }
 
-  masterToggle(): void {
+  protected masterToggle(): void {
     this.isAllSelected() ?
       this.selection.clear() :
       this.dataSource.data.forEach(row => this.selection.select(row));
   }
 
-  checkboxLabel(row?: CodingJob): string {
+  protected checkboxLabel(row?: CodingJob): string {
     if (!row) {
       return `${this.isAllSelected() ? 'deselect' : 'select'} all`;
     }
     return `${this.selection.isSelected(row) ? 'deselect' : 'select'} row ${row.id + 1}`;
   }
 
-  openDoubleCodedReviewDialog(): void {
+  protected openDoubleCodedReviewDialog(): void {
     const dialogRef = this.dialog.open(DoubleCodedReviewComponent, {
       width: '98vw',
       maxWidth: '100vw',
       height: '95vh',
       maxHeight: '100vh',
-      data: { canApplyResults: this.canApplyResults }
+      data: { canApplyResults: this.canApplyResults() }
     });
 
-    dialogRef.afterClosed().subscribe(result => {
+    this.observeWorkspaceDialog(dialogRef).subscribe(result => {
       if (result?.resultsApplied) {
         this.jobsChanged.emit();
       }
@@ -1325,17 +1253,17 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   openTransferCodingCasesDialog(): void {
-    if (!this.canManageCodingJobs) {
+    if (!this.canManageCodingJobs()) {
       this.snackBar.open(
-        'Keine Berechtigung zum Verwalten von Kodierjobs.',
-        'Schließen',
+        this.uiTranslate('ui-text.coding-jobs.manage-permission-required'),
+        this.uiTranslate('deferred-view.close'),
         { duration: 4000 }
       );
       return;
     }
 
-    if (!this.allCoders?.length) {
-      this.snackBar.open('Keine Kodierer verfügbar', 'Schließen', {
+    if (!this.allCoders()?.length) {
+      this.snackBar.open(this.uiTranslate('coding-job-definition-dialog.empty-states.no-coders'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
@@ -1343,7 +1271,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
 
     const workspaceId = this.appService.selectedWorkspaceId;
     if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
+      this.snackBar.open(this.uiTranslate('error.noWorkspaceSelected'), this.uiTranslate('deferred-view.close'), {
         duration: 3000
       });
       return;
@@ -1352,11 +1280,10 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
     const dialogRef = this.dialog.open(TransferCodingCasesDialogComponent, {
       width: '560px',
       maxWidth: '95vw',
-      data: { coders: this.allCoders }
+      data: { coders: this.allCoders() }
     });
 
-    dialogRef
-      .afterClosed()
+    this.observeWorkspaceDialog(dialogRef)
       .subscribe((result?: TransferCodingCasesDialogResult) => {
         if (!result) {
           return;
@@ -1367,12 +1294,12 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
             workspaceId,
             result.sourceCoderId,
             result.targetCoderId
-          )
+          ).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: transferResult => {
               this.snackBar.open(
-                `Übertragung erfolgreich: ${transferResult.transferredCases} Fälle in ${transferResult.affectedJobs} Job(s) angepasst`,
-                'Schließen',
+                this.uiTranslate('ui-text.coding-jobs.transfer-success', { transferredCases: transferResult.transferredCases, affectedJobs: transferResult.affectedJobs }),
+                this.uiTranslate('deferred-view.close'),
                 { duration: 4000 }
               );
               this.loadCodingJobs();
@@ -1381,8 +1308,8 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
             error: error => {
               const apiMessage = error?.error?.message;
               this.snackBar.open(
-                apiMessage || 'Fehler beim Übertragen der Kodierfälle',
-                'Schließen',
+                apiMessage || this.uiTranslate('ui-text.coding-jobs.transfer-failed'),
+                this.uiTranslate('deferred-view.close'),
                 { duration: 5000 }
               );
             }
@@ -1390,220 +1317,32 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       });
   }
 
-  openCohensKappaStatisticsDialog(): void {
-    this.dialog.open(CohensKappaStatisticsComponent, {
+  protected openCohensKappaStatisticsDialog(): void {
+    const dialogRef = this.dialog.open(CohensKappaStatisticsComponent, {
       width: '90vw',
       maxWidth: '1400px',
       height: '95vh',
       data: {}
     });
+    this.observeWorkspaceDialog(dialogRef).subscribe();
+  }
+
+  canDeleteSelectedJobs(): boolean {
+    return this.selection.selected.length > 0 && this.selection.selected.every(job => this.permissions.canEdit(job));
   }
 
   bulkDeleteCodingJobs(): void {
-    if (!this.canManageCodingJobs) {
-      this.snackBar.open(
-        'Keine Berechtigung zum Verwalten von Kodierjobs.',
-        'Schließen',
-        { duration: 4000 }
-      );
-      return;
-    }
-
-    const selectedJobs = this.selection.selected;
-    if (selectedJobs.length === 0) {
-      this.snackBar.open('Keine Kodierjobs ausgewählt', 'Schließen', {
-        duration: 3000
-      });
-      return;
-    }
-
-    const jobNamesHTML = selectedJobs
-      .map(job => `"${job.name}"`)
-      .join('<br>');
-    const confirmMessage = `Möchten Sie wirklich ${selectedJobs.length} Kodierjob(s) löschen?<br><br>${jobNamesHTML}`;
-
-    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
-      width: '500px',
-      data: {
-        title: 'Massenlöschung bestätigen',
-        message: confirmMessage,
-        confirmButtonText: 'Alle löschen',
-        cancelButtonText: 'Abbrechen'
-      }
-    });
-
-    dialogRef.afterClosed().subscribe(result => {
-      if (result) {
-        this.performBulkDelete(selectedJobs);
-      }
-    });
-  }
-
-  private async performBulkDelete(jobs: CodingJob[]): Promise<void> {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
-        duration: 3000
-      });
-      return;
-    }
-
-    const loadingSnack = this.snackBar.open(
-      `Lösche ${jobs.length} Kodierjob(s)...`,
-      '',
-      { duration: 3000 }
-    );
-
-    let successCount = 0;
-    let failureCount = 0;
-    const failedJobs: string[] = [];
-
-    for (const job of jobs) {
-      try {
-        const response = await firstValueFrom(
-          this.codingJobBackendService.deleteCodingJob(workspaceId, job.id)
-        );
-        if (response?.success) {
-          successCount += 1;
-        } else {
-          failureCount += 1;
-          failedJobs.push(job.name);
-        }
-      } catch (error) {
-        failureCount += 1;
-        failedJobs.push(job.name);
-      }
-    }
-
-    loadingSnack.dismiss();
-
-    this.selection.clear();
-
-    if (failureCount === 0) {
-      this.snackBar.open(
-        `${successCount} Kodierjob(s) erfolgreich gelöscht`,
-        'Schließen',
-        { duration: 3000 }
-      );
-    } else if (successCount === 0) {
-      this.snackBar.open(
-        `Fehler beim Löschen aller ${failureCount} Kodierjob(s)`,
-        'Schließen',
-        { duration: 5000 }
-      );
-    } else {
-      this.snackBar.open(
-        `${successCount} Kodierjob(s) erfolgreich gelöscht, ${failureCount} fehlgeschlagen: ${failedJobs.join(', ')}`,
-        'Schließen',
-        { duration: 5000 }
-      );
-    }
-
-    this.reloadCurrentOrPreviousPageAfterDelete(successCount);
-    if (successCount > 0) {
-      this.jobsChanged.emit();
-    }
+    if (!this.canDeleteSelectedJobs()) return;
+    this.mutations.bulkDeleteCodingJobs([...this.selection.selected], this.canManageCodingJobs());
   }
 
   applyCodingResults(job: CodingJob): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
-        duration: 3000
-      });
-      return;
-    }
-
-    const dialogRef = this.dialog.open(ApplyCodingResultsDialogComponent, {
-      width: '600px',
-      data: {
-        jobName: job.name,
-        totalResults: job.totalUnits,
-        codedResults: job.codedUnits,
-        hasReviewIssues: job.hasIssues
-      }
-    });
-
-    dialogRef
-      .afterClosed()
-      .subscribe((dialogResult?: ApplyCodingResultsDialogResult | false) => {
-        if (!dialogResult) {
-          return;
-        }
-
-        const loadingSnack = this.snackBar.open(
-          `Wende Ergebnisse für Kodierjob "${job.name}" an...`,
-          '',
-          { duration: 3000 }
-        );
-
-        this.codingJobBackendService
-          .applyCodingResults(workspaceId, job.id, {
-            overwriteExisting: dialogResult.overwriteExisting
-          })
-          .subscribe({
-            next: result => {
-              loadingSnack.dismiss();
-              if (result.success) {
-                this.snackBar.open(
-                  this.formatApplyCodingResultsMessage(result),
-                  'Schließen',
-                  { duration: 6000 }
-                );
-                this.loadCodingJobs(); // Refresh the list to show updated status
-                this.notifyCodingResultsApplied(workspaceId);
-                this.jobsChanged.emit();
-              } else {
-                this.snackBar.open(
-                  `Fehler beim Anwenden der Ergebnisse: ${this.translateService.instant(result.messageKey, result.messageParams || {})}`,
-                  'Schließen',
-                  { duration: 5000 }
-                );
-              }
-            },
-            error: error => {
-              loadingSnack.dismiss();
-              this.snackBar.open(
-                `Fehler beim Anwenden der Ergebnisse: ${error.message || 'Unbekannter Fehler'}`,
-                'Schließen',
-                { duration: 5000 }
-              );
-            }
-          });
-      });
+    this.mutations.applyCodingResults(job);
   }
 
-  private formatApplyCodingResultsMessage(
-    result: ApplyCodingResultsResponse
-  ): string {
-    const parts = [
-      `Ergebnisse erfolgreich angewendet: ${result.updatedResponsesCount} Antworten aktualisiert`
-    ];
-
-    if (result.skippedAlreadyCodedCount > 0) {
-      parts.push(
-        `Bereits vorhandene Kodierungen nicht überschrieben: ${result.skippedAlreadyCodedCount} Antworten`
-      );
-    }
-
-    if (result.overwrittenExistingCount > 0) {
-      parts.push(
-        `Vorhandene Kodierungen überschrieben: ${result.overwrittenExistingCount} Antworten`
-      );
-    }
-
-    if (result.skippedReviewCount > 0) {
-      parts.push(
-        `Übersprungen (manuelle Prüfung benötigt): ${result.skippedReviewCount} Antworten`
-      );
-    }
-
-    return parts.join('\n');
-  }
-
-  getAggregationSettingsText(job: CodingJob): string {
+  protected getAggregationSettingsText(job: CodingJob): string {
     if (!job.aggregationSettingsVersion) {
-      return 'Aggregation: ältere Jobs nutzen aktuelle Workspace-Einstellungen';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.legacy-aggregation-hint');
     }
 
     if (
@@ -1611,7 +1350,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       job.aggregationThreshold === null ||
       job.aggregationThreshold === undefined
     ) {
-      return 'Aggregation beim Erstellen: aus';
+      return this.uiTranslate('ui-text.coding-job-result-dialog.aggregation-disabled');
     }
 
     const flags = job.responseMatchingFlags || [];
@@ -1620,7 +1359,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
         flags
           .map(flag => this.getResponseMatchingFlagLabel(flag))
           .join(', ') :
-        'exakte Übereinstimmung';
+        this.uiTranslate('ui-text.coding-job-result-dialog.exact-match');
 
     return `Aggregation beim Erstellen: Schwellenwert ${job.aggregationThreshold}, ${matchingText}`;
   }
@@ -1628,11 +1367,11 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   private getResponseMatchingFlagLabel(flag: string): string {
     switch (flag) {
       case 'IGNORE_CASE':
-        return 'Groß-/Kleinschreibung ignoriert';
+        return this.uiTranslate('ui-text.coding-job-result-dialog.ignore-case');
       case 'IGNORE_WHITESPACE':
-        return 'Leerzeichen ignoriert';
+        return this.uiTranslate('ui-text.coding-job-result-dialog.ignore-whitespace');
       case 'NO_AGGREGATION':
-        return 'nicht aggregiert';
+        return this.uiTranslate('ui-text.coding-job-result-dialog.not-aggregated');
       default:
         return flag;
     }
@@ -1646,99 +1385,6 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   bulkApplyCodingResults(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
-        duration: 3000
-      });
-      return;
-    }
-
-    const confirmMessage = [
-      'Möchten Sie die Ergebnisse für alle geeigneten Kodierjobs anwenden?',
-      'Bei Jobs mit offenen Kodierungshinweisen werden gültige Antworten angewendet;',
-      'offene Hinweise bleiben zur manuellen Prüfung bestehen.'
-    ].join(' ');
-
-    const dialogRef = this.dialog.open(ConfirmDialogComponent, {
-      width: '500px',
-      data: {
-        title: 'Massenanwendung bestätigen',
-        message: confirmMessage,
-        confirmButtonText: 'Anwenden',
-        cancelButtonText: 'Abbrechen'
-      }
-    });
-
-    dialogRef.afterClosed().subscribe(result => {
-      if (result) {
-        this.performBulkApply();
-      }
-    });
-  }
-
-  private performBulkApply(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      this.snackBar.open('Kein Workspace ausgewählt', 'Schließen', {
-        duration: 3000
-      });
-      return;
-    }
-
-    const loadingSnack = this.snackBar.open(
-      'Wende Ergebnisse für alle geeigneten Kodierjobs an...',
-      '',
-      { duration: 3000 }
-    );
-
-    this.codingJobBackendService.bulkApplyCodingResults(workspaceId).subscribe({
-      next: result => {
-        loadingSnack.dismiss();
-        if (result.success) {
-          const skippedCount = result.results.filter(
-            (r: BulkApplyResultItem) => r.skipped
-          ).length;
-          const failedCount = result.results.filter(
-            (r: BulkApplyResultItem) => r.result && !r.result.success
-          ).length;
-          const processedCount = result.jobsProcessed;
-          const alreadyCodedInfo =
-            result.totalSkippedAlreadyCoded > 0 ?
-              `, ${result.totalSkippedAlreadyCoded} vorhandene Kodierungen beibehalten` :
-              '';
-          const failedInfo =
-            failedCount > 0 ?
-              `, ${failedCount} Jobs mit Konflikten/Fehlern nicht angewendet` :
-              '';
-          const reviewInfo =
-            result.totalSkippedReview > 0 ?
-              `, ${result.totalSkippedReview} Ergebnisse zur manuellen Prüfung offen` :
-              '';
-          this.snackBar.open(
-            `Massenanwendung abgeschlossen: ${processedCount} Jobs verarbeitet, ${result.totalUpdatedResponses} Antworten aktualisiert${alreadyCodedInfo}${reviewInfo}${skippedCount > 0 ? `, ${skippedCount} Jobs übersprungen` : ''}${failedInfo}`,
-            'Schließen',
-            { duration: 5000 }
-          );
-          this.loadCodingJobs(); // Refresh the list
-          this.notifyCodingResultsApplied(workspaceId);
-          this.jobsChanged.emit();
-        } else {
-          this.snackBar.open(
-            `Fehler bei der Massenanwendung: ${result.message}`,
-            'Schließen',
-            { duration: 5000 }
-          );
-        }
-      },
-      error: error => {
-        loadingSnack.dismiss();
-        this.snackBar.open(
-          `Fehler bei der Massenanwendung: ${error.message || 'Unbekannter Fehler'}`,
-          'Schließen',
-          { duration: 5000 }
-        );
-      }
-    });
+    this.mutations.bulkApplyCodingResults();
   }
 }

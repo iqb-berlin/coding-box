@@ -7,10 +7,10 @@ import {
   map,
   Observable,
   of,
-  reduce
+  reduce,
+  throwError
 } from 'rxjs';
-import { WorkspaceFullDto } from '../../../../../../api-dto/workspaces/workspace-full-dto';
-import { CreateWorkspaceDto } from '../../../../../../api-dto/workspaces/create-workspace-dto';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
 import { PaginatedWorkspacesDto } from '../../../../../../api-dto/workspaces/paginated-workspaces-dto';
 import { PaginatedWorkspaceUserDto } from '../../../../../../api-dto/workspaces/paginated-workspace-user-dto';
 import { SERVER_URL } from '../../injection-tokens';
@@ -29,9 +29,7 @@ export class WorkspaceBackendService {
   private http = inject(HttpClient);
 
   getAllWorkspacesList(): Observable<PaginatedWorkspacesDto> {
-    return this.http
-      .get<PaginatedWorkspacesDto>(`${this.serverUrl}admin/workspace`,
-      {})
+    return this.getAllWorkspacesListOrFail()
       .pipe(
         catchError(() => {
           const defaultResponse: PaginatedWorkspacesDto = {
@@ -43,6 +41,43 @@ export class WorkspaceBackendService {
           return of(defaultResponse);
         })
       );
+  }
+
+  getAllWorkspacesListOrFail(): Observable<PaginatedWorkspacesDto> {
+    return this.http.get<PaginatedWorkspacesDto>(`${this.serverUrl}admin/workspace`, {}).pipe(
+      expand(response => {
+        const page = Number(response.page);
+        const limit = Number(response.limit);
+        if (response.total === 0) return EMPTY;
+        if (!Number.isInteger(page) || page < 1 || !Number.isInteger(limit) || limit < 1 ||
+          response.data.length === 0) {
+          return throwError(() => new Error('Incomplete workspace list'));
+        }
+        if (page * limit >= response.total) return EMPTY;
+        return this.http.get<PaginatedWorkspacesDto>(`${this.serverUrl}admin/workspace`, {
+          params: new HttpParams().set('page', page + 1).set('limit', limit)
+        }).pipe(map(nextPage => {
+          if (Number(nextPage.page) !== page + 1 || Number(nextPage.limit) !== limit || nextPage.total !== response.total) {
+            throw new Error('Workspace pagination changed while loading');
+          }
+          return nextPage;
+        }));
+      }),
+      reduce((all, response) => ({
+        data: [...all.data, ...response.data],
+        total: response.total,
+        page: 1,
+        limit: all.data.length + response.data.length
+      }), {
+        data: [], total: 0, page: 1, limit: 0
+      } as PaginatedWorkspacesDto),
+      map(result => {
+        if (result.data.length !== result.total || new Set(result.data.map(workspace => workspace.id)).size !== result.total) {
+          throw new Error('Incomplete workspace list');
+        }
+        return result;
+      })
+    );
   }
 
   getWorkspaceUsers(
@@ -74,7 +109,7 @@ export class WorkspaceBackendService {
 
     return this.http
       .get<PaginatedWorkspaceUserDto>(`${this.serverUrl}admin/workspace/${workspaceId}/users`,
-      { params });
+        { params });
   }
 
   getAllWorkspaceUsers(workspaceId: number): Observable<WorkspaceUserDto[]> {
@@ -95,7 +130,7 @@ export class WorkspaceBackendService {
   getWorkspaceCoders(workspaceId: number): Observable<{ data: CoderDto[], total: number }> {
     return this.http
       .get<{ data: CoderDto[], total: number }>(`${this.serverUrl}admin/workspace/${workspaceId}/coders`,
-      {})
+        {})
       .pipe(
         catchError(() => of({
           data: [],
@@ -104,11 +139,11 @@ export class WorkspaceBackendService {
       );
   }
 
-  addWorkspace(workspaceData: CreateWorkspaceDto): Observable<boolean> {
+  addWorkspace(workspaceData: RequestBody<'CreateWorkspaceDto'>): Observable<number | null> {
     return this.http
-      .post<boolean>(`${this.serverUrl}admin/workspace`, workspaceData, {})
+      .post<number>(`${this.serverUrl}admin/workspace`, workspaceData, {})
       .pipe(
-        catchError(() => of(false))
+        catchError(() => of(null))
       );
   }
 
@@ -119,17 +154,17 @@ export class WorkspaceBackendService {
         params
       })
       .pipe(
-        catchError(() => of(false)),
-        map(() => true)
+        map(() => true),
+        catchError(() => of(false))
       );
   }
 
-  changeWorkspace(workspaceData: WorkspaceFullDto): Observable<boolean> {
+  changeWorkspace(workspaceData: RequestBody<'WorkspaceFullDto'>): Observable<boolean> {
     return this.http
       .patch<boolean>(`${this.serverUrl}admin/workspace`, workspaceData, {})
       .pipe(
-        catchError(() => of(false)),
-        map(() => true)
+        map(() => true),
+        catchError(() => of(false))
       );
   }
 
@@ -137,6 +172,7 @@ export class WorkspaceBackendService {
     return this.http.post<boolean>(
       `${this.serverUrl}admin/workspace/${workspaceId}/users/`,
       userIds,
-      {});
+      {})
+      .pipe(catchError(() => of(false)));
   }
 }

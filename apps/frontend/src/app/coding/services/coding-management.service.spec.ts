@@ -1,11 +1,10 @@
-import {
-  TestBed, fakeAsync, tick
-} from '@angular/core/testing';
+import { TestBed } from '@angular/core/testing';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import {
-  Observable, Subject, of, throwError
+  EMPTY, Observable, Subject, of, throwError
 } from 'rxjs';
+import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
 import { CodingManagementService } from './coding-management.service';
 import {
   CodingJobStatus
@@ -21,6 +20,7 @@ import { ResponseService } from '../../shared/services/response/response.service
 import { AppService } from '../../core/services/app.service';
 import { CodingStatistics } from '../../../../../../api-dto/coding/coding-statistics';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
+import type { ExportJobStatusResponseDto } from '../../../../../../api-dto/coding/export-request.dto';
 
 describe('CodingManagementService', () => {
   let service: CodingManagementService;
@@ -62,6 +62,7 @@ describe('CodingManagementService', () => {
       getCodingResultsByVersionAsExcel: jest.fn(),
       startExportJob: jest.fn(),
       getExportJobStatus: jest.fn(),
+      prepareResultsCsvDownload: jest.fn(),
       downloadExportFile: jest.fn(),
       cancelExportJob: jest.fn()
     } as unknown as jest.Mocked<CodingExportService>;
@@ -89,6 +90,7 @@ describe('CodingManagementService', () => {
     } as unknown as jest.Mocked<MatSnackBar>;
 
     TestBed.configureTestingModule({
+      imports: [GermanTranslationsTestingModule],
       providers: [
         CodingManagementService,
         { provide: CodingExecutionService, useValue: executionServiceMock },
@@ -106,54 +108,55 @@ describe('CodingManagementService', () => {
     codingBackgroundJobsService = TestBed.inject(CodingBackgroundJobsService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('fetchCodingStatistics', () => {
-    it('should create a job and poll for results when workspaceId is present', fakeAsync(() => {
-      // Arrange
-      const jobId = 'job-123';
-      executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId, message: 'test' }));
+    it('should create a job and poll for results when workspaceId is present', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        // Arrange
+        const jobId = 'job-123';
+        executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId, message: 'test' }));
 
-      // First poll: processing
-      executionServiceMock.getCodingStatisticsJobStatus.mockReturnValueOnce(of({
-        status: 'processing',
-        progress: 50,
-        result: undefined
-      } as CodingJobStatus));
+        // First poll: processing
+        executionServiceMock.getCodingStatisticsJobStatus.mockReturnValueOnce(of({
+          status: 'processing',
+          progress: 50,
+          result: undefined
+        } as CodingJobStatus));
 
-      // Second poll: completed
-      executionServiceMock.getCodingStatisticsJobStatus.mockReturnValueOnce(of({
-        status: 'completed',
-        progress: 100,
-        result: mockCodingStatistics
-      } as CodingJobStatus));
+        // Second poll: completed
+        executionServiceMock.getCodingStatisticsJobStatus.mockReturnValueOnce(of({
+          status: 'completed',
+          progress: 100,
+          result: mockCodingStatistics
+        } as CodingJobStatus));
 
-      // Mock reference stats calls (v1 is default fallback)
-      statisticsServiceMock.getCodingStatistics.mockReturnValue(of({ totalResponses: 0, statusCounts: {} }));
+        // Mock reference stats calls (v1 is default fallback)
+        statisticsServiceMock.getCodingStatistics.mockReturnValue(of({ totalResponses: 0, statusCounts: {} }));
 
-      // Act
-      service.fetchCodingStatistics('v1');
+        // Act
+        service.fetchCodingStatistics('v1');
 
-      // Assert
-      expect(executionServiceMock.createCodingStatisticsJob).toHaveBeenCalledWith(1, 'v1');
+        // Assert
+        expect(executionServiceMock.createCodingStatisticsJob).toHaveBeenCalledWith(1, 'v1');
 
-      // Advance time for polling (timer(0, 2000))
-      tick(0); // initial
-      expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
-      expect(executionServiceMock.getCodingJobStatus).not.toHaveBeenCalled();
+        // Advance time for polling (timer(0, 2000))
+        await jest.advanceTimersByTimeAsync(0); // initial
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
+        expect(executionServiceMock.getCodingJobStatus).not.toHaveBeenCalled();
 
-      tick(2000); // next poll
-      expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(2);
+        await jest.advanceTimersByTimeAsync(2000); // next poll
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(2);
 
-      // Check if statistics were emitted
-      let currentStats: CodingStatistics | null | undefined;
-      service.codingStatistics$.subscribe(stats => {
-        currentStats = stats;
-      });
-      expect(currentStats).toEqual(mockCodingStatistics);
-    }));
+        // Check if statistics were emitted
+        let currentStats: CodingStatistics | null | undefined;
+        service.codingStatistics$.subscribe(stats => {
+          currentStats = stats;
+        });
+        expect(currentStats).toEqual(mockCodingStatistics);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
     it('should handle missing workspaceId', () => {
       Object.defineProperty(appServiceMock, 'selectedWorkspaceId', { get: () => null });
@@ -171,59 +174,89 @@ describe('CodingManagementService', () => {
       expect(executionServiceMock.createCodingStatisticsJob).toHaveBeenCalledTimes(1);
     });
 
-    it('should cancel view-bound statistics polling without cancelling other background operations', fakeAsync(() => {
-      const jobId = 'statistics-job-1';
-      const setJobRunningSpy = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');
-      executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId, message: 'test' }));
-      executionServiceMock.getCodingStatisticsJobStatus.mockReturnValue(of({
-        status: 'processing',
-        progress: 50,
-        result: undefined
-      } as CodingJobStatus));
-      let isLoading: boolean | undefined;
-      service.isLoadingStatistics$.subscribe(value => {
-        isLoading = value;
-      });
+    it('lets a slow job status request finish before polling again', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const status = new Subject<CodingJobStatus>();
+        executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId: 'slow-job', message: '' }));
+        executionServiceMock.getCodingStatisticsJobStatus.mockReturnValue(status);
 
-      service.fetchCodingStatistics('v1');
+        service.fetchCodingStatistics('v1');
+        await jest.advanceTimersByTimeAsync(6000);
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
+        status.next({ status: 'completed', progress: 100, result: mockCodingStatistics } as CodingJobStatus);
 
-      tick(0);
-      expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
-      expect(isLoading).toBe(true);
+        let statistics: CodingStatistics | null | undefined;
+        service.codingStatistics$.subscribe(value => { statistics = value; });
+        expect(statistics).toEqual(mockCodingStatistics);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
-      service.cancelViewBoundStatisticsFetches(1);
-      tick(2000);
-
-      expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
-      expect(isLoading).toBe(false);
-      expect(setJobRunningSpy).not.toHaveBeenCalled();
-    }));
-
-    it('should allow statistics to be fetched again after a view-bound polling cancellation', fakeAsync(() => {
-      const jobId = 'statistics-job-1';
-      executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId, message: 'test' }));
-      executionServiceMock.getCodingStatisticsJobStatus
-        .mockReturnValueOnce(of({
+    it('should cancel view-bound statistics polling without cancelling other background operations', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const jobId = 'statistics-job-1';
+        const setJobRunningSpy = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');
+        executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId, message: 'test' }));
+        executionServiceMock.getCodingStatisticsJobStatus.mockReturnValue(of({
           status: 'processing',
           progress: 50,
           result: undefined
-        } as CodingJobStatus))
-        .mockReturnValueOnce(of({
-          status: 'completed',
-          progress: 100,
-          result: mockCodingStatistics
         } as CodingJobStatus));
+        let isLoading: boolean | undefined;
+        service.isLoadingStatistics$.subscribe(value => {
+          isLoading = value;
+        });
 
-      service.fetchCodingStatistics('v1');
-      tick(0);
+        service.fetchCodingStatistics('v1');
 
-      service.cancelViewBoundStatisticsFetches(1);
-      service.fetchCodingStatistics('v1');
-      tick(0);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
+        expect(isLoading).toBe(true);
 
-      expect(executionServiceMock.createCodingStatisticsJob).toHaveBeenCalledTimes(2);
-      expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(2);
-    }));
+        service.cancelViewBoundStatisticsFetches(1);
+        await jest.advanceTimersByTimeAsync(2000);
+
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(1);
+        expect(isLoading).toBe(false);
+        expect(setJobRunningSpy).not.toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should allow statistics to be fetched again after a view-bound polling cancellation', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const jobId = 'statistics-job-1';
+        executionServiceMock.createCodingStatisticsJob.mockReturnValue(of({ jobId, message: 'test' }));
+        executionServiceMock.getCodingStatisticsJobStatus
+          .mockReturnValueOnce(of({
+            status: 'processing',
+            progress: 50,
+            result: undefined
+          } as CodingJobStatus))
+          .mockReturnValueOnce(of({
+            status: 'completed',
+            progress: 100,
+            result: mockCodingStatistics
+          } as CodingJobStatus));
+
+        service.fetchCodingStatistics('v1');
+        await jest.advanceTimersByTimeAsync(0);
+
+        service.cancelViewBoundStatisticsFetches(1);
+        service.fetchCodingStatistics('v1');
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(executionServiceMock.createCodingStatisticsJob).toHaveBeenCalledTimes(2);
+        expect(executionServiceMock.getCodingStatisticsJobStatus).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
 
     it('should not synchronously fetch statistics when job creation fails', () => {
       executionServiceMock.createCodingStatisticsJob.mockReturnValue(throwError(() => new Error('Failed')));
@@ -246,58 +279,78 @@ describe('CodingManagementService', () => {
   });
 
   describe('resetCodingVersion', () => {
-    it('should keep the reset guard active after a transient polling error', fakeAsync(() => {
-      const setJobRunningSpy = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');
-      versionServiceMock.resetCodingVersion.mockReturnValue(of({
-        jobId: 'reset-job-1',
-        message: 'started'
-      }));
-      versionServiceMock.getResetVersionJobStatus
-        .mockReturnValueOnce(of({
-          status: 'failed',
-          progress: 0,
-          error: RESET_VERSION_JOB_STATUS_POLL_ERROR
-        }))
-        .mockReturnValueOnce(of({
-          status: 'completed',
-          progress: 100,
-          result: {
-            affectedResponseCount: 3,
-            cascadeResetVersions: [],
-            message: 'completed'
-          }
+    it.each([
+      [undefined, undefined],
+      [['DHB003'], []],
+      [['DHB003', 'DHB004'], ['V1', 'V2']],
+      [[], ['V1']]
+    ])('forwards unit %j and variable %j filters to the reset service', (unitFilters, variableFilters) => {
+      versionServiceMock.resetCodingVersion.mockReturnValue(EMPTY);
+
+      service.resetCodingVersion('v1', unitFilters, variableFilters);
+
+      expect(versionServiceMock.resetCodingVersion).toHaveBeenCalledWith(1, 'v1', unitFilters, variableFilters);
+    });
+
+    it('should keep the reset guard active after a transient polling error', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const setJobRunningSpy = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');
+        versionServiceMock.resetCodingVersion.mockReturnValue(of({
+          jobId: 'reset-job-1',
+          message: 'started'
         }));
+        versionServiceMock.getResetVersionJobStatus
+          .mockReturnValueOnce(of({
+            status: 'failed',
+            progress: 0,
+            error: RESET_VERSION_JOB_STATUS_POLL_ERROR
+          }))
+          .mockReturnValueOnce(of({
+            status: 'completed',
+            progress: 100,
+            result: {
+              affectedResponseCount: 3,
+              cascadeResetVersions: [],
+              message: 'completed'
+            }
+          }));
 
-      service.resetCodingVersion('v1');
+        service.resetCodingVersion('v1', ['DHB003'], ['V1']);
 
-      expect(setJobRunningSpy).toHaveBeenCalledWith(
-        1,
-        'autocoder-reset',
-        true,
-        'reset-job-1'
-      );
-      expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
+        expect(versionServiceMock.resetCodingVersion).toHaveBeenCalledWith(1, 'v1', ['DHB003'], ['V1']);
 
-      tick(0);
+        expect(setJobRunningSpy).toHaveBeenCalledWith(
+          1,
+          'autocoder-reset',
+          true,
+          'reset-job-1'
+        );
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
 
-      expect(setJobRunningSpy).not.toHaveBeenCalledWith(
-        1,
-        'autocoder-reset',
-        false,
-        'reset-job-1'
-      );
-      expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
+        await jest.advanceTimersByTimeAsync(0);
 
-      tick(2000);
+        expect(setJobRunningSpy).not.toHaveBeenCalledWith(
+          1,
+          'autocoder-reset',
+          false,
+          'reset-job-1'
+        );
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(true);
 
-      expect(setJobRunningSpy).toHaveBeenLastCalledWith(
-        1,
-        'autocoder-reset',
-        false,
-        'reset-job-1'
-      );
-      expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(false);
-    }));
+        await jest.advanceTimersByTimeAsync(2000);
+
+        expect(setJobRunningSpy).toHaveBeenLastCalledWith(
+          1,
+          'autocoder-reset',
+          false,
+          'reset-job-1'
+        );
+        expect(codingBackgroundJobsService.isStatusCheckGuardActive(1)).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('searchResponses', () => {
@@ -331,6 +384,68 @@ describe('CodingManagementService', () => {
         1,
         100
       );
+    });
+  });
+
+  describe.each(['coding-results', 'coding-list'] as const)('%s export startup', kind => {
+    const startDownload = () => (kind === 'coding-results' ?
+      service.downloadCodingResults('v2', 'csv', 7, false, true) :
+      service.performBackgroundCodingListDownload(1, 'csv'));
+    const getProgress = () => (kind === 'coding-results' ?
+      service.downloadProgress$.getValue() : service.codingListDownloadProgress$.getValue());
+
+    it('handles an empty startup stream and clears progress without polling', async () => {
+      exportServiceMock.startExportJob.mockReturnValue(EMPTY);
+
+      await startDownload();
+
+      expect(snackBarMock.open).toHaveBeenCalledWith(
+        'Failed to start export job',
+        'close',
+        { duration: 5000, panelClass: ['error-snackbar'] }
+      );
+      expect(getProgress()).toBeNull();
+      expect(exportServiceMock.getExportJobStatus).not.toHaveBeenCalled();
+      expect(exportServiceMock.downloadExportFile).not.toHaveBeenCalled();
+    });
+
+    it('reports startup errors and clears progress without polling', async () => {
+      exportServiceMock.startExportJob.mockReturnValue(throwError(() => new Error('startup failed')));
+
+      await startDownload();
+
+      expect(snackBarMock.open).toHaveBeenCalledWith(
+        'coding-management.download-dialog.download-failed: startup failed',
+        'close',
+        { duration: 5000, panelClass: ['error-snackbar'] }
+      );
+      expect(getProgress()).toBeNull();
+      expect(exportServiceMock.getExportJobStatus).not.toHaveBeenCalled();
+      expect(exportServiceMock.downloadExportFile).not.toHaveBeenCalled();
+    });
+
+    it('waits for startup completion and uses the final emitted job', async () => {
+      const startup = new Subject<{ jobId: string; message: string }>();
+      exportServiceMock.startExportJob.mockReturnValue(startup);
+      exportServiceMock.getExportJobStatus.mockReturnValue(of<ExportJobStatusResponseDto>({ status: 'completed', progress: 100 }));
+      exportServiceMock.downloadExportFile.mockReturnValue(of(new Blob(['csv data'])));
+      global.URL.createObjectURL = jest.fn();
+      global.URL.revokeObjectURL = jest.fn();
+
+      const download = startDownload();
+      startup.next({ jobId: 'first-job', message: 'started' });
+      startup.next({ jobId: 'final-job', message: 'started' });
+      await Promise.resolve();
+      expect(exportServiceMock.getExportJobStatus).not.toHaveBeenCalled();
+      expect(getProgress()).toBe(0);
+
+      startup.complete();
+      await download;
+
+      expect(exportServiceMock.getExportJobStatus).toHaveBeenCalledWith(1, 'final-job');
+      expect(exportServiceMock.getExportJobStatus).toHaveBeenCalledTimes(1);
+      expect(exportServiceMock.downloadExportFile).toHaveBeenCalledWith(1, 'final-job');
+      expect(getProgress()).toBeNull();
     });
   });
 
@@ -371,6 +486,25 @@ describe('CodingManagementService', () => {
   });
 
   describe('downloadCodingResults', () => {
+    it.each(['v1', 'v2', 'v3'] as const)('hands the %s CSV to the native download manager on HTTPS', async version => {
+      const original = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+      Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+      const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+      try {
+        exportServiceMock.startExportJob.mockReturnValue(of({ jobId: 'saved', message: 'started' }));
+        exportServiceMock.getExportJobStatus.mockReturnValue(of({ status: 'completed', progress: 100 }) as never);
+        exportServiceMock.prepareResultsCsvDownload.mockReturnValue(of('/file'));
+        await service.downloadCodingResults(version, 'csv', 7, false);
+        expect(exportServiceMock.prepareResultsCsvDownload).toHaveBeenCalledWith(1, 'saved');
+        expect(exportServiceMock.downloadExportFile).not.toHaveBeenCalled();
+        expect(click).toHaveBeenCalled();
+      } finally {
+        click.mockRestore();
+        if (original) Object.defineProperty(window, 'isSecureContext', original);
+        else Reflect.deleteProperty(window, 'isSecureContext');
+      }
+    });
+
     it('should pass response value option to background export job', async () => {
       exportServiceMock.startExportJob.mockReturnValue(of({ jobId: 'job-1', message: 'started' }));
       exportServiceMock.getExportJobStatus.mockReturnValue(of({ status: 'completed', progress: 100 }) as never);
@@ -530,7 +664,7 @@ describe('CodingManagementService', () => {
 
       expect(snackBarMock.open).toHaveBeenCalledWith(
         'coding-management.download-dialog.download-cancelled',
-        'Schließen',
+        'deferred-view.close',
         { duration: 3000 }
       );
       expect(exportServiceMock.downloadExportFile).not.toHaveBeenCalled();

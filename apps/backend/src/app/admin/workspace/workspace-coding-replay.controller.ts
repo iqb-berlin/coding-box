@@ -6,8 +6,10 @@ import {
   Logger,
   NotFoundException,
   Param,
+  Query,
   Res,
   Req,
+  ServiceUnavailableException,
   UseGuards
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -15,11 +17,14 @@ import {
   ApiNotFoundResponse,
   ApiOkResponse,
   ApiParam,
+  ApiQuery,
+  ApiServiceUnavailableResponse,
   ApiTags
 } from '@nestjs/swagger';
 import { Request, Response } from 'express';
 import { parseStringPromise } from 'xml2js';
-import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { setReplayAssetCacheHeaders } from './replay-cache-headers';
+import { JwtOrWorkspaceTokenAuthGuard } from '../../auth/jwt-or-workspace-token-auth.guard';
 import {
   AllowWorkspaceTokenScopes,
   WORKSPACE_TOKEN_SCOPE_REPLAY_READ
@@ -38,6 +43,7 @@ import {
 import FileUpload from '../../database/entities/file_upload.entity';
 import { FilesDto } from '../../../../../../api-dto/files/files.dto';
 import { ReplayErrorDto } from '../../../../../../api-dto/coding/replay-error.dto';
+import { isPostgresConnectionTimeout } from '../../database/postgres-connection-timeout';
 
 interface ReplayUnitResponsePayload {
   responses: {
@@ -52,6 +58,8 @@ interface ReplayAssetsPayload {
   vocs: FilesDto[];
 }
 
+type ReplayMaterialPayload = Omit<ReplayAssetsPayload, 'player'> & { playerName: string };
+
 interface ReplayResponsePayload {
   response: ReplayUnitResponsePayload;
   serverTimings: Record<string, number>;
@@ -63,7 +71,6 @@ type ReplayPayload = ReplayAssetsPayload & ReplayResponsePayload;
 @Controller('admin/workspace')
 export class WorkspaceCodingReplayController {
   private readonly logger = new Logger(WorkspaceCodingReplayController.name);
-  private readonly replayPayloadBrowserCacheSeconds: number;
 
   constructor(
     private codingReplayService: CodingReplayService,
@@ -71,17 +78,11 @@ export class WorkspaceCodingReplayController {
     private workspaceFilesService: WorkspaceFilesService,
     private workspaceTestResultsService: WorkspaceTestResultsService,
     private configService: ConfigService
-  ) {
-    const configuredTtl = Number(
-      this.configService.get('REPLAY_PAYLOAD_BROWSER_CACHE_SECONDS')
-    );
-    this.replayPayloadBrowserCacheSeconds = Number.isFinite(configuredTtl) ?
-      Math.max(0, Math.floor(configuredTtl)) :
-      300;
-  }
+  ) {}
 
   @Get(':workspace_id/coding/responses/:responseId/replay-url')
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @AllowWorkspaceTokenScopes(WORKSPACE_TOKEN_SCOPE_REPLAY_READ)
+  @UseGuards(JwtOrWorkspaceTokenAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({
@@ -100,8 +101,8 @@ export class WorkspaceCodingReplayController {
   })
   async getReplayUrl(
     @WorkspaceId() workspace_id: number,
-      @Param('responseId') responseId: number,
-      @Req() req: Request
+    @Param('responseId') responseId: number,
+    @Req() req: Request
   ): Promise<{ replayUrl: string }> {
     // Use x-forwarded-proto header if present (set by reverse proxy) to ensure
     // HTTPS URLs are generated when the app is behind a proxy, preventing mixed content errors
@@ -117,7 +118,7 @@ export class WorkspaceCodingReplayController {
 
   @Get(':workspace_id/replay-payload/:testPerson/:unitId')
   @AllowWorkspaceTokenScopes(WORKSPACE_TOKEN_SCOPE_REPLAY_READ)
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtOrWorkspaceTokenAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({
@@ -137,11 +138,12 @@ export class WorkspaceCodingReplayController {
     description: 'A required replay resource was not found.',
     type: ReplayErrorDto
   })
+  @ApiServiceUnavailableResponse({ description: 'The optional PostgreSQL connection deadline was exceeded.' })
   async getReplayPayload(
     @WorkspaceId() workspaceId: number,
-      @Param('testPerson') testPerson: string,
-      @Param('unitId') unitId: string,
-      @Res({ passthrough: true }) res: Response
+    @Param('testPerson') testPerson: string,
+    @Param('unitId') unitId: string,
+    @Res({ passthrough: true }) res: Response
   ): Promise<ReplayPayload> {
     const startedAt = performance.now();
     const timings: Record<string, number> = {};
@@ -182,7 +184,7 @@ export class WorkspaceCodingReplayController {
 
   @Get(':workspace_id/replay-assets/:unitId')
   @AllowWorkspaceTokenScopes(WORKSPACE_TOKEN_SCOPE_REPLAY_READ)
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtOrWorkspaceTokenAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({
@@ -190,6 +192,7 @@ export class WorkspaceCodingReplayController {
     type: String,
     description: 'Unit alias/ID'
   })
+  @ApiQuery({ name: 'replayPart', required: false, enum: ['assets', 'material'] })
   @ApiOkResponse({
     description: 'Replay unit assets retrieved successfully.'
   })
@@ -197,22 +200,26 @@ export class WorkspaceCodingReplayController {
     description: 'A required replay asset was not found.',
     type: ReplayErrorDto
   })
+  @ApiServiceUnavailableResponse({ description: 'The optional PostgreSQL connection deadline was exceeded.' })
   async getReplayAssets(
     @WorkspaceId() workspaceId: number,
-      @Param('unitId') unitId: string,
-      @Res({ passthrough: true }) res: Response
-  ): Promise<ReplayAssetsPayload> {
+    @Param('unitId') unitId: string,
+    @Res({ passthrough: true }) res: Response,
+    @Query('replayPart') replayPart?: string
+  ): Promise<ReplayAssetsPayload | ReplayMaterialPayload> {
     const startedAt = performance.now();
     const timings: Record<string, number> = {};
 
     try {
-      const assets = await this.getReplayAssetsData(workspaceId, unitId, timings);
+      const assets = replayPart === 'material' ?
+        await this.getReplayMaterial(workspaceId, unitId, timings) :
+        await this.getReplayAssetsData(workspaceId, unitId, timings);
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
       const serverTimings = this.withTotalTiming(timings, totalMs);
       this.logger.debug(
         `Replay asset timings ws=${workspaceId} unit=${unitId.toUpperCase()}: ${JSON.stringify(serverTimings)}`
       );
-      this.setReplayCacheHeaders(res);
+      setReplayAssetCacheHeaders(res, this.configService);
       return assets;
     } catch (error) {
       const totalMs = Number((performance.now() - startedAt).toFixed(2));
@@ -229,7 +236,7 @@ export class WorkspaceCodingReplayController {
 
   @Get(':workspace_id/replay-response/:testPerson/:unitId')
   @AllowWorkspaceTokenScopes(WORKSPACE_TOKEN_SCOPE_REPLAY_READ)
-  @UseGuards(JwtAuthGuard, WorkspaceGuard)
+  @UseGuards(JwtOrWorkspaceTokenAuthGuard, WorkspaceGuard)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({
@@ -249,11 +256,12 @@ export class WorkspaceCodingReplayController {
     description: 'A required replay response resource was not found.',
     type: ReplayErrorDto
   })
+  @ApiServiceUnavailableResponse({ description: 'The optional PostgreSQL connection deadline was exceeded.' })
   async getReplayResponse(
     @WorkspaceId() workspaceId: number,
-      @Param('testPerson') testPerson: string,
-      @Param('unitId') unitId: string,
-      @Res({ passthrough: true }) res: Response
+    @Param('testPerson') testPerson: string,
+    @Param('unitId') unitId: string,
+    @Res({ passthrough: true }) res: Response
   ): Promise<ReplayResponsePayload> {
     const startedAt = performance.now();
     const timings: Record<string, number> = {};
@@ -293,6 +301,29 @@ export class WorkspaceCodingReplayController {
     unitId: string,
     timings: Record<string, number>
   ): Promise<ReplayAssetsPayload> {
+    const { unitDef, vocs, playerName } = await this.getReplayMaterial(workspaceId, unitId, timings);
+    const player = await this.timed(
+      timings,
+      'findPlayerMs',
+      () => this.workspacePlayerService.findPlayer(workspaceId, playerName)
+    );
+
+    if (!player?.length) {
+      throw new ReplayResourceNotFoundError('REPLAY_PLAYER_NOT_FOUND');
+    }
+
+    return {
+      unitDef,
+      player,
+      vocs
+    };
+  }
+
+  private async getReplayMaterial(
+    workspaceId: number,
+    unitId: string,
+    timings: Record<string, number>
+  ): Promise<ReplayMaterialPayload> {
     const normalizedUnitId = unitId.toUpperCase();
     const [unitDef, unit, vocs] = await Promise.all([
       this.timed(timings, 'findUnitDefMs', () => this.workspacePlayerService.findUnitDef(
@@ -322,21 +353,7 @@ export class WorkspaceCodingReplayController {
       () => this.extractNormalizedPlayerIdFromUnit(unit[0])
     );
 
-    const player = await this.timed(
-      timings,
-      'findPlayerMs',
-      () => this.workspacePlayerService.findPlayer(workspaceId, playerName)
-    );
-
-    if (!player?.length) {
-      throw new ReplayResourceNotFoundError('REPLAY_PLAYER_NOT_FOUND');
-    }
-
-    return {
-      unitDef,
-      player,
-      vocs
-    };
+    return { unitDef, vocs, playerName };
   }
 
   private async getReplayResponseData(
@@ -392,18 +409,6 @@ export class WorkspaceCodingReplayController {
     );
   }
 
-  private setReplayCacheHeaders(res: Response): void {
-    if (this.replayPayloadBrowserCacheSeconds > 0) {
-      res.setHeader(
-        'Cache-Control',
-        `private, max-age=${this.replayPayloadBrowserCacheSeconds}`
-      );
-    } else {
-      res.setHeader('Cache-Control', 'no-store');
-    }
-    res.setHeader('Vary', 'Authorization');
-  }
-
   private setReplayNoStoreHeaders(res: Response): void {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Vary', 'Authorization');
@@ -430,6 +435,10 @@ export class WorkspaceCodingReplayController {
 
     if (error instanceof HttpException) {
       throw error;
+    }
+
+    if (isPostgresConnectionTimeout(error)) {
+      throw new ServiceUnavailableException('Database temporarily unavailable', { cause: error });
     }
 
     const errorMessage = error instanceof Error ? error.message : String(error);

@@ -7,14 +7,14 @@ import { BookletRestrictionDto } from './booklet-restriction.dto';
  */
 export class BookletTestletDto {
   @ApiProperty({ description: 'Testlet ID', example: 'TESTLET123' })
-    id!: string;
+  id!: string;
 
   @ApiProperty({ description: 'Testlet label', example: 'Math Section' })
-    label?: string;
+  label?: string;
 
   @ApiProperty({ description: 'List of units in the testlet', type: [BookletUnitDto] })
-    units!: BookletUnitDto[];
+  units!: BookletUnitDto[];
 
   @ApiProperty({ description: 'List of restrictions for the testlet', type: [BookletRestrictionDto] })
-    restrictions?: BookletRestrictionDto[];
+  restrictions?: BookletRestrictionDto[];
 }

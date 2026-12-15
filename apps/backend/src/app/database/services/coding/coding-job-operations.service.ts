@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { getErrorMessage } from '../../../utils/error.util';
 import { CodingJob } from '../../entities/coding-job.entity';
 import {
   ApplyCodingResultsOptions,
@@ -46,7 +47,7 @@ export class CodingJobOperationsService {
     return result;
   }
 
-  async bulkApplyCodingResults(workspaceId: number): Promise<{
+  async bulkApplyCodingResults(workspaceId: number, actorUserId?: number): Promise<{
     success: boolean;
     jobsProcessed: number;
     totalUpdatedResponses: number;
@@ -70,13 +71,13 @@ export class CodingJobOperationsService {
       };
     }>;
   }> {
-    this.logger.log(
-      `Starting bulk apply coding results for workspace ${workspaceId}`
-    );
+    this.logger.log(`Starting bulk apply coding results for workspace ${workspaceId}`);
 
     const codingJobs = await this.codingJobRepository.find({
       where: { workspace_id: workspaceId },
-      select: ['id', 'name', 'status', 'training_id', 'freshness_status', 'job_type']
+      select: {
+        id: true, name: true, status: true, training_id: true, freshness_status: true, job_type: true
+      }
     }).then(jobs => jobs.filter(
       job => !isCodingIssueReviewJobType(job.job_type)
     ));
@@ -138,7 +139,7 @@ export class CodingJobOperationsService {
       }
 
       try {
-        const applyResult = await this.applyCodingResults(workspaceId, job.id);
+        const applyResult = await this.applyCodingResults(workspaceId, job.id, { actorUserId });
         results.push({
           jobId: job.id,
           jobName: job.name,
@@ -163,7 +164,7 @@ export class CodingJobOperationsService {
         }
       } catch (error) {
         this.logger.error(
-          `Error applying results for job ${job.id}: ${error.message}`
+          `Error applying results for job ${job.id}: ${getErrorMessage(error)}`
         );
         results.push({
           jobId: job.id,
@@ -176,7 +177,7 @@ export class CodingJobOperationsService {
             skippedReviewCount: 0,
             skippedAlreadyCodedCount: 0,
             overwrittenExistingCount: 0,
-            message: `Error: ${error.message}`
+            message: `Error: ${getErrorMessage(error)}`
           }
         });
       }
@@ -227,13 +228,14 @@ export class CodingJobOperationsService {
       showScore?: boolean;
       allowComments?: boolean;
       suppressGeneralInstructions?: boolean;
-    }
+    },
+    actorUserId?: number
   ): Promise<{
-      success: boolean;
-      jobsCreated: number;
-      message: string;
-      distribution: Record<string, Record<string, number>>;
-      doubleCodingInfo: Record<
+    success: boolean;
+    jobsCreated: number;
+    message: string;
+    distribution: Record<string, Record<string, number>>;
+    doubleCodingInfo: Record<
       string,
       {
         totalCases: number;
@@ -241,19 +243,21 @@ export class CodingJobOperationsService {
         singleCodedCasesAssigned: number;
         doubleCodedCasesPerCoder: Record<string, number>;
       }
-      >;
-      jobs: {
-        coderId: number;
-        coderName: string;
-        variable: { unitName: string; variableId: string };
-        jobId: number;
-        jobName: string;
-        caseCount: number;
-      }[];
-    }> {
+    >;
+    jobs: {
+      coderId: number;
+      coderName: string;
+      variable: { unitName: string; variableId: string };
+      jobId: number;
+      jobName: string;
+      caseCount: number;
+    }[];
+  }> {
     return this.codingJobService.createDistributedCodingJobs(
       workspaceId,
-      request
+      request,
+      undefined,
+      actorUserId
     );
   }
 }

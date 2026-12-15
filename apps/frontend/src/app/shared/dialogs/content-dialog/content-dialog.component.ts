@@ -1,8 +1,9 @@
-import { Component, Inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
 import {
   MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle, MatDialogContent, MatDialogActions
 } from '@angular/material/dialog';
-import { CommonModule } from '@angular/common';
+
 import { MatButton } from '@angular/material/button';
 import { MatDivider } from '@angular/material/divider';
 import { XmlViewerComponent } from '../../components/xml-viewer/xml-viewer.component';
@@ -16,10 +17,10 @@ export interface DialogData {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-content-dialog',
   standalone: true,
-  imports: [
-    CommonModule,
+  imports: [TranslateModule,
     MatDialogTitle,
     MatDialogContent,
     MatDialogActions,
@@ -42,9 +43,9 @@ export interface DialogData {
     </mat-dialog-content>
     <mat-divider></mat-divider>
     <mat-dialog-actions align="end">
-      <button mat-button (click)="close()">Schließen</button>
+      <button mat-button (click)="close()">{{ 'deferred-view.close' | translate }}</button>
       @if (data.showDeleteButton) {
-        <button mat-button color="warn" (click)="close(true)">Aus Datenbank löschen</button>
+        <button mat-button color="warn" (click)="close(true)">{{ 'ui-text.content-dialog.delete-from-database' | translate }}</button>
       }
     </mat-dialog-actions>
   `,
@@ -116,12 +117,14 @@ export interface DialogData {
   `]
 })
 export class ContentDialogComponent {
+  dialogRef = inject<MatDialogRef<ContentDialogComponent>>(MatDialogRef);
+  protected data = inject<DialogData>(MAT_DIALOG_DATA);
+
   readonly displayContent: string;
 
-  constructor(
-    public dialogRef: MatDialogRef<ContentDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: DialogData
-  ) {
+  constructor() {
+    const data = this.data;
+
     this.displayContent = data.isJson ? this.formatJson(data.content) : data.content;
   }
 

@@ -1,3 +1,6 @@
+<coding-box-user-directory-status [status]="usersStatus()"
+  [empty]="userObjectsDatasource.data.length === 0"
+  (retry)="updateUserList()" />
 <div class="users-selection">
   @if (userObjectsDatasource.data.length) {
     <coding-box-search-filter
@@ -37,12 +40,12 @@
 
     <ng-container matColumnDef="displayName">
       <mat-header-cell *matHeaderCellDef
-                       mat-sort-header="lastName">
+                       mat-sort-header="displayName">
         {{'user.full-name' | translate}}
       </mat-header-cell>
       <mat-cell *matCellDef="let row"
                 class="secondary-cell">
-        {{row.lastName ? row.lastName : row.name}}{{row.firstName ? (', ' + row.firstName) : ''}}
+        {{row.displayName}}
       </mat-cell>
     </ng-container>
 

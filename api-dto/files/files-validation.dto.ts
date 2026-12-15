@@ -7,14 +7,14 @@ type DataValidation = {
 
 export class FilesValidationDto {
   @ApiProperty()
-    booklets!: DataValidation;
+  booklets!: DataValidation;
 
   @ApiProperty()
-    units!: DataValidation;
+  units!: DataValidation;
 
   @ApiProperty()
-    schemes!: DataValidation;
+  schemes!: DataValidation;
 
   @ApiProperty()
-    definitions!: DataValidation;
+  definitions!: DataValidation;
 }

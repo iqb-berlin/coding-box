@@ -1,4 +1,4 @@
-import { Injectable, Injector, inject } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import {
   HttpClient,
   HttpErrorResponse,
@@ -8,31 +8,27 @@ import {
   EMPTY,
   Observable,
   Subject,
+  Subscription,
   catchError,
-  finalize,
-  map,
   of,
-  shareReplay,
-  switchMap,
-  tap,
   throwError
 } from 'rxjs';
-import Keycloak from 'keycloak-js';
+import {
+  isTerminalJobStatus, JobStatusError, observedJobStatus, pollCodingJob
+} from './coding-job-state';
+import type { CodingJobStatus } from '../../models/coding-interfaces';
+import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../api-dto/coding/coding-coverage.dto';
+import { readCodingPreview } from './coding-import-stream';
+import type { AutocodingSelection } from '../../../../../../api-dto/request-contracts';
+import { injectUiTranslator } from '../../shared/utils/ui-translator';
 import { SERVER_URL } from '../../injection-tokens';
 import { suppressGlobalHttpErrorContext } from '../../core/interceptors/http-error-context';
-import {
-  AppService,
-  WorkspaceTokenPolicy
-} from '../../core/services/app.service';
-import {
-  DEFAULT_EXTERNAL_REPLAY_TOKEN_DURATION_DAYS,
-  EXTERNAL_REPLAY_WORKSPACE_TOKEN_SCOPES
-} from '../../core/services/auth-session.config';
+import { AuthService } from '../../core/services/auth.service';
 import { ExpectedCombinationDto } from '../../../../../../api-dto/coding/expected-combination.dto';
 import { ValidateCodingCompletenessResponseDto } from '../../../../../../api-dto/coding/validate-coding-completeness-response.dto';
 import { ValidateCodingCompletenessRequestDto } from '../../../../../../api-dto/coding/validate-coding-completeness-request.dto';
 import { ExternalCodingImportResultDto } from '../../../../../../api-dto/coding/external-coding-import-result.dto';
-import { ResponseAnalysisDto } from '../../../../../../api-dto/coding/response-analysis.dto';
+import { ResponseAnalysisDto, RESPONSE_ANALYSIS_OCCURRENCE_PREVIEW_SIZE } from '../../../../../../api-dto/coding/response-analysis.dto';
 import {
   CodingFreshnessJobResultDto,
   CodingFreshnessScopeDto,
@@ -42,12 +38,22 @@ import {
   StartCodingFreshnessJobDto
 } from '../../../../../../api-dto/coding/coding-freshness.dto';
 import { AutocodingReadinessDto } from '../../../../../../api-dto/coding/autocoding-readiness.dto';
-import {
-  ResponseMatchingFlag,
-  WorkspaceSettingsService
-} from '../../ws-admin/services/workspace-settings.service';
+import { ResponseMatchingFlag } from '../../shared/services/workspace/workspace-settings.service';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
 import type { ManualCodingPlanningSnapshot } from './manual-coding-planning-snapshot.model';
+import { CodingStatusCache } from './coding-status-cache';
+import type { AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-workspace-status';
+
+import { CodingReliabilityService } from './coding-reliability.service';
+import {
+  CohensKappaStatisticsResponse, CohensKappaScope, CohensKappaCalculationLevel, WorkspaceCohensKappaSummary
+} from './coding-reliability.models';
+
+export type { AppliedResultsOverview, CodingStatusOverviewSnapshot } from './coding-workspace-status';
+
+export type {
+  CohensKappaCoderPair, CohensKappaVariableSummary, CohensKappaStatisticsResponse, CohensKappaCalculationLevel, CohensKappaScope
+} from './coding-reliability.models';
 
 interface ExternalCodingImportWithPreviewDto {
   file: string;
@@ -70,54 +76,6 @@ export interface CodingStatistics {
 export interface CodingStatisticsWithJob extends CodingStatistics {
   jobId?: string;
   message?: string;
-}
-
-export interface CohensKappaCoderPair {
-  coder1Id: number;
-  coder1Name: string;
-  coder2Id: number;
-  coder2Name: string;
-  kappa: number | null;
-  agreement: number;
-  totalItems: number;
-  validPairs: number;
-  interpretation: string;
-}
-
-export interface CohensKappaVariableSummary {
-  unitName: string;
-  variableId: string;
-  meanKappa: number | null;
-  meanAgreement: number | null;
-  caseCount: number;
-  doubleCodedCount: number;
-  doubleCodedRate: number | null;
-  validPairCount: number;
-  coderPairCount: number;
-  coderPairs: CohensKappaCoderPair[];
-}
-
-export interface CohensKappaStatisticsResponse {
-  variables: CohensKappaVariableSummary[];
-  workspaceSummary: {
-    totalCodedResponses: number;
-    totalDoubleCodedResponses: number;
-    totalCoderPairs: number;
-    averageKappa: number | null;
-    meanAgreement: number | null;
-    variablesIncluded: number;
-    codersIncluded: number;
-    weightingMethod: 'weighted' | 'unweighted';
-    calculationLevel?: CohensKappaCalculationLevel;
-  };
-}
-
-export type CohensKappaCalculationLevel = 'code' | 'score';
-
-export interface CohensKappaScope {
-  jobDefinitionIds?: number[];
-  coderTrainingIds?: number[];
-  coderIds?: number[];
 }
 
 export interface AggregationSettingsResponse {
@@ -149,8 +107,7 @@ export interface PaginatedCodingList {
 }
 
 export interface JobStatus {
-  status:
-  'pending' | 'processing' | 'completed' | 'failed' | 'cancelled' | 'paused';
+  status: CodingJobStatus['status'];
   progress: number;
   result?: CodingStatistics;
   error?: string;
@@ -188,25 +145,7 @@ export interface WorkspaceGroupCodingStats {
   responsesToCode: number;
 }
 
-export interface CaseCoverageOverview {
-  totalCasesToCode: number;
-  effectiveTotalCasesToCode: number;
-  casesInJobs: number;
-  effectiveCasesInJobs: number;
-  doubleCodedCases: number;
-  singleCodedCases: number;
-  unassignedCases: number;
-  effectiveUnassignedCases: number;
-  coveragePercentage: number;
-  rawCoveragePercentage: number;
-  aggregationActive: boolean;
-  aggregationThreshold: number | null;
-  aggregatedDuplicateCases: number;
-  statusTotalCasesToCode?: number;
-  responseAnalysisRawCases?: number;
-  coveredSourceVariableCount?: number;
-  coveredSourceResponseCount?: number;
-}
+export type { CaseCoverageOverview } from './manual-coding-planning-snapshot.model';
 
 export interface CodingProgressOverview {
   totalCasesToCode: number;
@@ -224,140 +163,54 @@ export interface CodingProgressOverview {
   coveredSourceResponseCount?: number;
 }
 
-export interface AppliedResultsOverview {
-  totalIncompleteResponses: number;
-  appliedResponses: number;
-  remainingResponses: number;
-  completionPercentage: number;
-  rawTotalIncompleteResponses: number;
-  rawAppliedResponses: number;
-  rawCompletionPercentage: number;
-  aggregationActive: boolean;
-  aggregationThreshold: number | null;
-  aggregatedDuplicateCases: number;
-  statusTotalIncompleteResponses?: number;
-  responseAnalysisRawCases?: number;
-  coveredSourceVariableCount?: number;
-  coveredSourceResponseCount?: number;
-  deriveErrorTotalResponses?: number;
-  deriveErrorAppliedResponses?: number;
-  deriveErrorRemainingResponses?: number;
-  deriveErrorRawTotalResponses?: number;
-  deriveErrorRawAppliedResponses?: number;
-}
-
-export interface CodingStatusOverviewSnapshot {
-  codingFreshness: CodingFreshnessSummaryDto;
-  autocodingReadiness: AutocodingReadinessDto;
-  appliedResultsOverview: AppliedResultsOverview;
-}
-
 @Injectable({
   providedIn: 'root'
 })
 export class TestPersonCodingService {
+  private readonly uiTranslate = injectUiTranslator();
+
   readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
-  private injector = inject(Injector);
-  private keycloak = inject(Keycloak, { optional: true });
-  private workspaceSettingsService = inject(WorkspaceSettingsService);
+  private authService = inject(AuthService);
+  private readonly reliability = inject(CodingReliabilityService);
   private codingBackgroundJobsService = inject(CodingBackgroundJobsService);
   private autoCodingCompletedSubject = new Subject<AutoCodingCompletedEvent>();
   private testResultsChangedSubject = new Subject<TestResultsChangedEvent>();
   private pendingStatisticsVersions = new Map<
-  number,
-  CodingStatisticsVersion
+    number,
+    CodingStatisticsVersion
   >();
 
-  private codingFreshnessCache = new Map<number, CodingFreshnessSummaryDto>();
-  private codingFreshnessRequests = new Map<
-  number,
-  Observable<CodingFreshnessSummaryDto>
-  >();
-
-  private autocodingReadinessCache = new Map<string, AutocodingReadinessDto>();
-  private autocodingReadinessRequests = new Map<
-  string,
-  Observable<AutocodingReadinessDto>
-  >();
-
-  private autocodingReadinessCacheOnlyRequests = new Map<
-  string,
-  Observable<AutocodingReadinessDto | null>
-  >();
-
-  private codingFreshnessScopeCache = new Map<
-  string,
-  CodingFreshnessScopeDto
-  >();
-
-  private codingFreshnessScopeRequests = new Map<
-  string,
-  Observable<CodingFreshnessScopeDto>
-  >();
-
-  private appliedResultsOverviewCache = new Map<
-  number,
-  AppliedResultsOverview | null
-  >();
-
-  private appliedResultsOverviewRequests = new Map<
-  number,
-  Observable<AppliedResultsOverview | null>
-  >();
-
-  private manualCodingPlanningSnapshots = new Map<
-  number,
-  ManualCodingPlanningSnapshot
-  >();
+  private readonly statusCache = new CodingStatusCache();
 
   private responseAnalysisGuardPollTimers = new Map<
-  number,
-  ReturnType<typeof setTimeout>
+    number,
+    ReturnType<typeof setTimeout>
   >();
 
   private responseAnalysisGuardThresholds = new Map<
-  number,
+    number,
   number | undefined
   >();
 
-  private freshnessCodingGuardPollTimers = new Map<
-  string,
-  ReturnType<typeof setTimeout>
-  >();
+  private readonly freshnessPolls = new Map<string, Subscription>();
 
   private readonly responseAnalysisGuardPollIntervalMs = 5000;
   private readonly freshnessCodingGuardPollIntervalMs = 5000;
   private readonly responseAnalysisGuardJobId = 'manual-response-analysis';
-  private codingStatusCacheGeneration = 0;
   autoCodingCompleted$ = this.autoCodingCompletedSubject.asObservable();
   testResultsChanged$ = this.testResultsChangedSubject.asObservable();
 
   get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
-  private async getValidKeycloakToken(): Promise<string | undefined> {
-    if (!this.keycloak?.authenticated) {
-      return undefined;
-    }
-
-    await this.keycloak.updateToken(30);
-    return this.keycloak.token;
+  private async getValidAuthToken(): Promise<string | undefined> {
+    return this.authService.getValidToken();
   }
 
   private hasJobId(jobId: string | null | undefined): jobId is string {
     return typeof jobId === 'string' && jobId.trim().length > 0;
-  }
-
-  private deleteCacheKeysForWorkspace<T>(
-    cache: Map<string, T>,
-    workspaceId: number
-  ): void {
-    const workspacePrefix = `${workspaceId}:`;
-    Array.from(cache.keys())
-      .filter(key => key.startsWith(workspacePrefix))
-      .forEach(key => cache.delete(key));
   }
 
   notifyAutoCodingCompleted(jobId?: string): void {
@@ -385,56 +238,17 @@ export class TestPersonCodingService {
   }
 
   invalidateCodingStatusCache(workspaceId?: number): void {
-    this.codingStatusCacheGeneration += 1;
-    if (!workspaceId) {
-      this.codingFreshnessCache.clear();
-      this.codingFreshnessRequests.clear();
-      this.autocodingReadinessCache.clear();
-      this.autocodingReadinessRequests.clear();
-      this.autocodingReadinessCacheOnlyRequests.clear();
-      this.codingFreshnessScopeCache.clear();
-      this.codingFreshnessScopeRequests.clear();
-      this.appliedResultsOverviewCache.clear();
-      this.appliedResultsOverviewRequests.clear();
-      this.manualCodingPlanningSnapshots.clear();
-      return;
-    }
-
-    this.codingFreshnessCache.delete(workspaceId);
-    this.codingFreshnessRequests.delete(workspaceId);
-    this.appliedResultsOverviewCache.delete(workspaceId);
-    this.appliedResultsOverviewRequests.delete(workspaceId);
-    this.manualCodingPlanningSnapshots.delete(workspaceId);
-    this.deleteCacheKeysForWorkspace(
-      this.autocodingReadinessCache,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.autocodingReadinessRequests,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.autocodingReadinessCacheOnlyRequests,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.codingFreshnessScopeCache,
-      workspaceId
-    );
-    this.deleteCacheKeysForWorkspace(
-      this.codingFreshnessScopeRequests,
-      workspaceId
-    );
+    this.statusCache.invalidate(workspaceId);
   }
 
   getManualCodingPlanningSnapshot(
     workspaceId: number
   ): ManualCodingPlanningSnapshot | null {
-    return this.manualCodingPlanningSnapshots.get(workspaceId) ?? null;
+    return this.statusCache.workspace(workspaceId).snapshot;
   }
 
   beginManualCodingPlanningSnapshot(): number {
-    return this.codingStatusCacheGeneration;
+    return this.statusCache.beginSnapshot();
   }
 
   saveManualCodingPlanningSnapshot(
@@ -442,41 +256,14 @@ export class TestPersonCodingService {
     snapshot: ManualCodingPlanningSnapshot,
     cacheGeneration: number
   ): void {
-    if (cacheGeneration === this.codingStatusCacheGeneration) {
-      this.manualCodingPlanningSnapshots.set(workspaceId, snapshot);
-    }
+    this.statusCache.saveSnapshot(workspaceId, snapshot, cacheGeneration);
   }
 
   getCachedCodingStatusOverview(
     workspaceId: number,
     autoCoderRun: 1 | 2 = 1
   ): CodingStatusOverviewSnapshot | null {
-    const codingFreshness = this.codingFreshnessCache.get(workspaceId);
-    const autocodingReadiness = this.autocodingReadinessCache.get(
-      `${workspaceId}:${autoCoderRun}`
-    );
-    const appliedResultsOverview =
-      this.appliedResultsOverviewCache.get(workspaceId);
-
-    if (!codingFreshness || !autocodingReadiness || !appliedResultsOverview) {
-      return null;
-    }
-
-    return {
-      codingFreshness,
-      autocodingReadiness,
-      appliedResultsOverview
-    };
-  }
-
-  private createCodingFreshnessFallback(
-    workspaceId: number
-  ): CodingFreshnessSummaryDto {
-    return {
-      workspaceId,
-      currentRevision: 0,
-      items: []
-    };
+    return this.statusCache.workspace(workspaceId).overview(autoCoderRun);
   }
 
   private createAutocodingReadinessFallback(
@@ -535,18 +322,15 @@ export class TestPersonCodingService {
 
   codeTestPersons(
     workspaceId: number,
-    testPersonIds: string,
+    selection: AutocodingSelection,
     autoCoderRun: 1 | 2
   ): Observable<CodingStatisticsWithJob> {
-    const params = new HttpParams()
-      .set('testPersons', testPersonIds)
-      .set('autoCoderRun', autoCoderRun.toString());
-
     return this.http
-      .get<CodingStatisticsWithJob>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding`,
-      { headers: this.authHeader, params }
-    )
+      .post<CodingStatisticsWithJob>(
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding`,
+        { selection, autoCoderRun },
+        { headers: this.authHeader }
+      )
       .pipe(
         catchError(error => of({
           totalResponses: 0,
@@ -572,9 +356,9 @@ export class TestPersonCodingService {
 
     return this.http
       .get<unknown>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/manual`,
-      { headers: this.authHeader, params }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/manual`,
+        { headers: this.authHeader, params }
+      )
       .pipe(catchError(() => of([])));
   }
 
@@ -596,9 +380,9 @@ export class TestPersonCodingService {
 
     return this.http
       .get<PaginatedCodingList>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/coding-list`,
-      { headers: this.authHeader, params }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/coding-list`,
+        { headers: this.authHeader, params }
+      )
       .pipe(
         catchError(() => of({
           data: [],
@@ -613,9 +397,9 @@ export class TestPersonCodingService {
   getCodingStatistics(workspaceId: number): Observable<CodingStatistics> {
     return this.http
       .get<CodingStatistics>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/statistics`,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/statistics`,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of({ totalResponses: 0, statusCounts: {} })));
   }
 
@@ -643,21 +427,26 @@ export class TestPersonCodingService {
     return 'Failed to start test persons coding';
   }
 
+  private jobActionFailure(error: HttpErrorResponse, fallback: string) {
+    const message = error.status >= 400 && error.status < 500 ? this.extractBackendErrorMessage(error) : fallback;
+    return of({ success: false, message });
+  }
+
   getJobStatus(
     workspaceId: number,
     jobId: string
-  ): Observable<JobStatus | { error: string }> {
+  ): Observable<JobStatus | JobStatusError> {
     if (!this.hasJobId(jobId)) {
-      return of({ error: 'Fehlende Job-ID für Statusabfrage' });
+      return of({ error: this.uiTranslate('ui-text.coding-execution.status-job-id-missing') });
     }
 
     return this.http
-      .get<JobStatus | { error: string }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}`,
-      { headers: this.authHeader }
-    )
+      .get<JobStatus>(
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}`,
+        { headers: this.authHeader, context: suppressGlobalHttpErrorContext() }
+      )
       .pipe(
-        catchError(() => of({ error: `Failed to get status for job ${jobId}` }))
+        catchError((error: HttpErrorResponse) => of({ error: `Failed to get status for job ${jobId}`, notFound: error.status === 404 }))
       );
   }
 
@@ -666,18 +455,13 @@ export class TestPersonCodingService {
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
     if (!this.hasJobId(jobId)) {
-      return of({ success: false, message: 'Fehlende Job-ID für Abbruch' });
+      return of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.cancel-job-id-missing') });
     }
 
-    return this.http
-      .get<{ success: boolean; message: string }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/cancel`,
-      { headers: this.authHeader }
-    )
-      .pipe(
-        catchError(() => of({ success: false, message: `Failed to cancel job ${jobId}` })
-        )
-      );
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/cancel`;
+    return this.http.post<{ success: boolean; message: string }>(url, {}, { headers: this.authHeader }).pipe(
+      catchError(error => this.jobActionFailure(error, this.uiTranslate('ui-text.test-person-coding.cancel-job-failed', { jobId })))
+    );
   }
 
   deleteJob(
@@ -685,18 +469,13 @@ export class TestPersonCodingService {
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
     if (!this.hasJobId(jobId)) {
-      return of({ success: false, message: 'Fehlende Job-ID für Löschung' });
+      return of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.delete-job-id-missing') });
     }
 
-    return this.http
-      .get<{ success: boolean; message: string }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/delete`,
-      { headers: this.authHeader }
-    )
-      .pipe(
-        catchError(() => of({ success: false, message: `Failed to delete job ${jobId}` })
-        )
-      );
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}`;
+    return this.http.delete<{ success: boolean; message: string }>(url, { headers: this.authHeader }).pipe(
+      catchError(error => this.jobActionFailure(error, this.uiTranslate('ui-text.test-person-coding.delete-job-failed', { jobId })))
+    );
   }
 
   exportCodingListAsCsv(workspaceId: number): Observable<Blob> {
@@ -736,9 +515,9 @@ export class TestPersonCodingService {
   getAllJobs(workspaceId: number): Observable<JobInfo[]> {
     return this.http
       .get<JobInfo[]>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/jobs`,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/jobs`,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of([])));
   }
 
@@ -747,57 +526,38 @@ export class TestPersonCodingService {
   ): Observable<WorkspaceGroupCodingStats[]> {
     return this.http
       .get<WorkspaceGroupCodingStats[]>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/groups/stats`,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/groups/stats`,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of([])));
   }
 
   getCodingFreshness(
-    workspaceId: number
+    workspaceId: number,
+    { reportErrors = false } = {}
   ): Observable<CodingFreshnessSummaryDto> {
-    const cached = this.codingFreshnessCache.get(workspaceId);
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(cached || this.createCodingFreshnessFallback(workspaceId));
+    const result$ = this.loadCodingFreshness(workspaceId);
+    return reportErrors ? result$ : result$.pipe(
+      catchError(() => of({ workspaceId, currentRevision: 0, items: [] }))
+    );
+  }
+
+  private loadCodingFreshness(workspaceId: number): Observable<CodingFreshnessSummaryDto> {
+    const entry = this.statusCache.workspace(workspaceId).freshness;
+    if (entry.value) return of(entry.value);
+
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return throwError(() => new Error('Coding freshness is unavailable while background processing is active'));
     }
 
-    if (cached) {
-      return of(cached);
-    }
-
-    const pendingRequest = this.codingFreshnessRequests.get(workspaceId);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
+    return entry.load(() => this.http
       .get<CodingFreshnessSummaryDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness`,
-      {
-        headers: this.authHeader,
-        context: suppressGlobalHttpErrorContext()
-      }
-    )
-      .pipe(
-        tap(summary => {
-          if (this.codingStatusCacheGeneration === requestGeneration) {
-            this.codingFreshnessCache.set(workspaceId, summary);
-          }
-        }),
-        catchError(() => of(this.createCodingFreshnessFallback(workspaceId))),
-        finalize(() => {
-          if (this.codingFreshnessRequests.get(workspaceId) === request$) {
-            this.codingFreshnessRequests.delete(workspaceId);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
-      );
-
-    this.codingFreshnessRequests.set(workspaceId, request$);
-    return request$;
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness`,
+        {
+          headers: this.authHeader,
+          context: suppressGlobalHttpErrorContext()
+        }
+      ));
   }
 
   getAutocodingReadiness(
@@ -805,126 +565,43 @@ export class TestPersonCodingService {
     autoCoderRun: 1 | 2 = 1,
     forceRefresh = false
   ): Observable<AutocodingReadinessDto> {
-    const cacheKey = `${workspaceId}:${autoCoderRun}`;
-    const cached = this.autocodingReadinessCache.get(cacheKey);
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(
-        cached ||
-          this.createAutocodingReadinessFallback(workspaceId, autoCoderRun)
+    const entry = this.statusCache.workspace(workspaceId).readiness[autoCoderRun];
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(entry.value ?? this.createAutocodingReadinessFallback(workspaceId, autoCoderRun));
+    }
+    return entry.load(() => {
+      let params = new HttpParams().set('autoCoderRun', autoCoderRun.toString());
+      if (forceRefresh) params = params.set('forceRefresh', 'true');
+      return this.http.get<AutocodingReadinessDto>(
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/readiness`,
+        {
+          headers: this.authHeader,
+          params,
+          context: suppressGlobalHttpErrorContext()
+        }
       );
-    }
-
-    if (!forceRefresh) {
-      if (cached) {
-        return of(cached);
-      }
-
-      const pendingRequest = this.autocodingReadinessRequests.get(cacheKey);
-      if (pendingRequest) {
-        return pendingRequest;
-      }
-    }
-
-    let params = new HttpParams().set('autoCoderRun', autoCoderRun.toString());
-    if (forceRefresh) {
-      params = params.set('forceRefresh', 'true');
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<AutocodingReadinessDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/readiness`,
-      {
-        headers: this.authHeader,
-        params,
-        context: suppressGlobalHttpErrorContext()
-      }
-    )
-      .pipe(
-        tap(readiness => {
-          if (
-            this.codingStatusCacheGeneration === requestGeneration &&
-            this.autocodingReadinessRequests.get(cacheKey) === request$
-          ) {
-            this.autocodingReadinessCache.set(cacheKey, readiness);
-          }
-        }),
-        catchError(error => throwError(() => error)),
-        finalize(() => {
-          if (this.autocodingReadinessRequests.get(cacheKey) === request$) {
-            this.autocodingReadinessRequests.delete(cacheKey);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
-      );
-
-    this.autocodingReadinessRequests.set(cacheKey, request$);
-    return request$;
+    }, forceRefresh);
   }
 
   getCachedAutocodingReadiness(
     workspaceId: number,
     autoCoderRun: 1 | 2 = 1
   ): Observable<AutocodingReadinessDto | null> {
-    const cacheKey = `${workspaceId}:${autoCoderRun}`;
-    const cached = this.autocodingReadinessCache.get(cacheKey);
-    if (cached) {
-      return of(cached);
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(this.statusCache.workspace(workspaceId).readiness[autoCoderRun].value ?? null);
     }
 
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(null);
-    }
-
-    const pendingRequest =
-      this.autocodingReadinessCacheOnlyRequests.get(cacheKey);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const params = new HttpParams()
-      .set('autoCoderRun', autoCoderRun.toString())
-      .set('cacheOnly', 'true');
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<AutocodingReadinessDto | null>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/readiness`,
-      {
-        headers: this.authHeader,
-        params,
-        context: suppressGlobalHttpErrorContext()
-      }
-    )
-      .pipe(
-        map(readiness => (this.codingStatusCacheGeneration === requestGeneration ?
-          readiness :
-          null)
-        ),
-        tap(readiness => {
-          if (
-            readiness &&
-            this.autocodingReadinessCacheOnlyRequests.get(cacheKey) === request$
-          ) {
-            this.autocodingReadinessCache.set(cacheKey, readiness);
-          }
-        }),
-        catchError(() => of(null)),
-        finalize(() => {
-          if (
-            this.autocodingReadinessCacheOnlyRequests.get(cacheKey) === request$
-          ) {
-            this.autocodingReadinessCacheOnlyRequests.delete(cacheKey);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
+    return this.statusCache.cachedReadiness(workspaceId, autoCoderRun, () => {
+      const params = new HttpParams().set('autoCoderRun', autoCoderRun.toString()).set('cacheOnly', 'true');
+      return this.http.get<AutocodingReadinessDto | null>(
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/readiness`,
+        {
+          headers: this.authHeader,
+          params,
+          context: suppressGlobalHttpErrorContext()
+        }
       );
-
-    this.autocodingReadinessCacheOnlyRequests.set(cacheKey, request$);
-    return request$;
+    }).pipe(catchError(() => of(null)));
   }
 
   getCodingFreshnessScope(
@@ -932,72 +609,25 @@ export class TestPersonCodingService {
     version?: 'v1' | 'v2' | 'v3',
     states?: ('PENDING' | 'STALE' | 'MANUAL_REVIEW_REQUIRED')[]
   ): Observable<CodingFreshnessScopeDto> {
-    const cacheKey = [
-      workspaceId,
-      version || 'all',
-      states?.join(',') || 'all'
-    ].join(':');
-    const cached = this.codingFreshnessScopeCache.get(cacheKey);
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return of(
-        cached ||
-          this.createCodingFreshnessScopeFallback(workspaceId, version, states)
+    const entry = this.statusCache.workspace(workspaceId).scope(version, states);
+    const fallback = () => this.createCodingFreshnessScopeFallback(workspaceId, version, states);
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(entry.value ?? fallback());
+    }
+
+    return entry.load(() => {
+      let params = new HttpParams();
+      if (version) params = params.set('version', version);
+      if (states?.length) params = params.set('state', states.join(','));
+      return this.http.get<CodingFreshnessScopeDto>(
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness/scope`,
+        {
+          headers: this.authHeader,
+          params,
+          context: suppressGlobalHttpErrorContext()
+        }
       );
-    }
-
-    if (cached) {
-      return of(cached);
-    }
-
-    const pendingRequest = this.codingFreshnessScopeRequests.get(cacheKey);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    let params = new HttpParams();
-    if (version) {
-      params = params.set('version', version);
-    }
-    if (states && states.length > 0) {
-      params = params.set('state', states.join(','));
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<CodingFreshnessScopeDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness/scope`,
-      {
-        headers: this.authHeader,
-        params,
-        context: suppressGlobalHttpErrorContext()
-      }
-    )
-      .pipe(
-        tap(scope => {
-          if (this.codingStatusCacheGeneration === requestGeneration) {
-            this.codingFreshnessScopeCache.set(cacheKey, scope);
-          }
-        }),
-        catchError(() => of(
-          this.createCodingFreshnessScopeFallback(
-            workspaceId,
-            version,
-            states
-          )
-        )
-        ),
-        finalize(() => {
-          if (this.codingFreshnessScopeRequests.get(cacheKey) === request$) {
-            this.codingFreshnessScopeRequests.delete(cacheKey);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
-      );
-
-    this.codingFreshnessScopeRequests.set(cacheKey, request$);
-    return request$;
+    }).pipe(catchError(() => of(fallback())));
   }
 
   startFreshnessCoding(
@@ -1006,15 +636,15 @@ export class TestPersonCodingService {
   ): Observable<CodingFreshnessJobResultDto> {
     return this.http
       .post<CodingFreshnessJobResultDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness/code`,
-      request,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/freshness/code`,
+        request,
+        { headers: this.authHeader }
+      )
       .pipe(
         catchError(() => of({
           totalResponses: 0,
           statusCounts: {},
-          message: 'Failed to start coding freshness job',
+          message: this.uiTranslate('ui-text.test-person-coding.start-freshness-job-failed'),
           unitCount: 0,
           personCount: 0,
           groupNames: []
@@ -1028,18 +658,13 @@ export class TestPersonCodingService {
     jobId: string
   ): Observable<{ success: boolean; message: string; jobId?: string }> {
     if (!this.hasJobId(jobId)) {
-      return of({ success: false, message: 'Fehlende Job-ID für Neustart' });
+      return of({ success: false, message: this.uiTranslate('ui-text.test-person-coding.restart-job-id-missing') });
     }
 
-    return this.http
-      .get<{ success: boolean; message: string; jobId?: string }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/restart`,
-      { headers: this.authHeader }
-    )
-      .pipe(
-        catchError(() => of({ success: false, message: `Failed to restart job ${jobId}` })
-        )
-      );
+    const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/job/${jobId}/restart`;
+    return this.http.post<{ success: boolean; message: string; jobId?: string }>(url, {}, { headers: this.authHeader }).pipe(
+      catchError(error => this.jobActionFailure(error, this.uiTranslate('ui-text.test-person-coding.restart-job-failed', { jobId })))
+    );
   }
 
   validateCodingCompleteness(
@@ -1056,10 +681,10 @@ export class TestPersonCodingService {
 
     return this.http
       .post<ValidateCodingCompletenessResponseDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/validate-completeness`,
-      request,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/validate-completeness`,
+        request,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(error => throwError(() => error)));
   }
 
@@ -1091,15 +716,15 @@ export class TestPersonCodingService {
     workspaceId: number,
     data: ExternalCodingImportWithPreviewDto,
     onProgress: (progress: number, message: string) => void,
-    onComplete: (result: ExternalCodingImportResultDto) => void,
-    onError: (error: string) => void
-  ): Promise<void> {
+    signal: AbortSignal
+  ): Promise<ExternalCodingImportResultDto | undefined> {
     try {
-      const token = await this.getValidKeycloakToken();
+      const token = await this.getValidAuthToken();
+      if (signal.aborted) return undefined;
       const response = await fetch(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/external-coding-import/stream`,
-        {
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/external-coding-import/stream`, {
           method: 'POST',
+          signal,
           headers: {
             'Content-Type': 'application/json',
             ...(token ? { Authorization: `Bearer ${token}` } : {})
@@ -1107,62 +732,16 @@ export class TestPersonCodingService {
           body: JSON.stringify(data)
         }
       );
-
-      if (!response.ok) {
-        onError(`HTTP ${response.status}: ${response.statusText}`);
-        return;
+      if (signal.aborted) return undefined;
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      if (response.body) {
+        const result = await readCodingPreview(response.body, onProgress, signal);
+        if (result || signal.aborted) return result;
       }
-
-      if (!response.body) {
-        onError('No response body available for streaming');
-        return;
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      try {
-        let done = false;
-        while (!done) {
-          const result = await reader.read();
-          done = result.done;
-          const value = result.value;
-
-          if (done) break;
-
-          buffer += decoder.decode(value, { stream: true });
-
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || ''; // Keep incomplete line in buffer
-
-          for (const line of lines) {
-            if (line.startsWith('data: ')) {
-              try {
-                const progressData = JSON.parse(line.substring(6));
-
-                if (progressData.error) {
-                  onError(progressData.message);
-                  return;
-                }
-                if (progressData.result) {
-                  onComplete(progressData.result);
-                  return;
-                }
-                onProgress(progressData.progress, progressData.message);
-              } catch (parseError) {
-                // Skip invalid SSE data lines silently
-              }
-            }
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-    } catch (error: unknown) {
-      const errorMessage =
-        error instanceof Error ? error.message : 'Unknown error occurred';
-      onError(`Failed to start import: ${errorMessage}`);
+      throw new Error(this.uiTranslate('ui-text.manual-coding-import.incomplete'));
+    } catch (error) {
+      if (signal.aborted) return undefined;
+      throw error;
     }
   }
 
@@ -1195,17 +774,17 @@ export class TestPersonCodingService {
     workspaceId: number,
     jobId: string
   ): Observable<{
-      status: string;
-      progress: number;
-      result?: {
-        message: string;
-        processedRows: number;
-        updatedRows: number;
-        errorCount: number;
-        affectedRowCount: number;
-      };
-      error?: string;
-    }> {
+    status: string;
+    progress: number;
+    result?: {
+      message: string;
+      processedRows: number;
+      updatedRows: number;
+      errorCount: number;
+      affectedRowCount: number;
+    };
+    error?: string;
+  }> {
     return this.http.get<{
       status: string;
       progress: number;
@@ -1238,57 +817,23 @@ export class TestPersonCodingService {
   ): Observable<CodingProgressOverview | null> {
     return this.http
       .get<CodingProgressOverview>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/progress-overview`,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/progress-overview`,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of(null)));
   }
 
   getAppliedResultsOverview(
     workspaceId: number
   ): Observable<AppliedResultsOverview | null> {
-    if (
-      this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)
-    ) {
-      return this.appliedResultsOverviewCache.has(workspaceId) ?
-        of(this.appliedResultsOverviewCache.get(workspaceId) ?? null) :
-        of(null);
+    const entry = this.statusCache.workspace(workspaceId).applied;
+    if (this.codingBackgroundJobsService.isStatusCheckGuardActive(workspaceId)) {
+      return of(entry.value ?? null);
     }
-
-    if (this.appliedResultsOverviewCache.has(workspaceId)) {
-      return of(this.appliedResultsOverviewCache.get(workspaceId) ?? null);
-    }
-
-    const pendingRequest = this.appliedResultsOverviewRequests.get(workspaceId);
-    if (pendingRequest) {
-      return pendingRequest;
-    }
-
-    const requestGeneration = this.codingStatusCacheGeneration;
-    const request$ = this.http
-      .get<AppliedResultsOverview>(
+    return entry.load(() => this.http.get<AppliedResultsOverview>(
       `${this.serverUrl}admin/workspace/${workspaceId}/coding/applied-results-overview`,
       { headers: this.authHeader }
-    )
-      .pipe(
-        tap(overview => {
-          if (this.codingStatusCacheGeneration === requestGeneration) {
-            this.appliedResultsOverviewCache.set(workspaceId, overview);
-          }
-        }),
-        catchError(() => of(null)),
-        finalize(() => {
-          if (
-            this.appliedResultsOverviewRequests.get(workspaceId) === request$
-          ) {
-            this.appliedResultsOverviewRequests.delete(workspaceId);
-          }
-        }),
-        shareReplay({ bufferSize: 1, refCount: true })
-      );
-
-    this.appliedResultsOverviewRequests.set(workspaceId, request$);
-    return request$;
+    )).pipe(catchError(() => of(null)));
   }
 
   generateCoderTrainingPackages(
@@ -1316,7 +861,7 @@ export class TestPersonCodingService {
         variable: string;
       }[];
     }[]
-    > {
+  > {
     const request = {
       selectedCoders,
       variableConfigs
@@ -1324,156 +869,43 @@ export class TestPersonCodingService {
 
     return this.http
       .post<
-    {
-      coderId: number;
-      coderName: string;
-      responses: {
-        responseId: number;
-        unitAlias: string;
-        variableId: string;
-        unitName: string;
-        value: string;
-        personLogin: string;
-        personCode: string;
-        personGroup: string;
-        bookletName: string;
-        variable: string;
-      }[];
-    }[]
+      {
+        coderId: number;
+        coderName: string;
+        responses: {
+          responseId: number;
+          unitAlias: string;
+          variableId: string;
+          unitName: string;
+          value: string;
+          personLogin: string;
+          personCode: string;
+          personGroup: string;
+          bookletName: string;
+          variable: string;
+        }[];
+      }[]
     >(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/coder-training-packages`,
-      request,
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/coder-training-packages`,
+        request,
+        { headers: this.authHeader }
+      )
       .pipe(catchError(() => of([])));
   }
 
-  getVariableCoverageOverview(workspaceId: number): Observable<{
-    totalVariables: number;
-    coveredVariables: number;
-    coveredByDraft: number;
-    coveredByPendingReview: number;
-    coveredByApproved: number;
-    conflictedVariables: number;
-    missingVariables: number;
-    partiallyAbgedeckteVariablen?: number;
-    fullyAbgedeckteVariablen?: number;
-    coveragePercentage: number;
-    variableCaseCounts: {
-      unitName: string;
-      variableId: string;
-      caseCount: number;
-    }[];
-    coverageByStatus: {
-      draft: string[];
-      pending_review: string[];
-      approved: string[];
-      conflicted: Array<{
-        variableKey: string;
-        conflictingDefinitions: Array<{
-          id: number;
-          name?: string;
-          status: string;
-        }>;
-      }>;
-    };
-    statusTotalVariables?: number;
-    coveredSourceVariableCount?: number;
-    coveredSourceResponseCount?: number;
-  }> {
-    return this.http
-      .get<{
-      totalVariables: number;
-      coveredVariables: number;
-      coveredByDraft: number;
-      coveredByPendingReview: number;
-      coveredByApproved: number;
-      conflictedVariables: number;
-      missingVariables: number;
-      partiallyAbgedeckteVariablen?: number;
-      fullyAbgedeckteVariablen?: number;
-      coveragePercentage: number;
-      variableCaseCounts: {
-        unitName: string;
-        variableId: string;
-        caseCount: number;
-      }[];
-      coverageByStatus: {
-        draft: string[];
-        pending_review: string[];
-        approved: string[];
-        conflicted: Array<{
-          variableKey: string;
-          conflictingDefinitions: Array<{
-            id: number;
-            name?: string;
-            status: string;
-          }>;
-        }>;
-      };
-      statusTotalVariables?: number;
-      coveredSourceVariableCount?: number;
-      coveredSourceResponseCount?: number;
-    }>(
+  // A failed read must reach the planning facade. Only a successful response can represent zero cases.
+  getVariableCoverageOverview(workspaceId: number): Observable<VariableCoverageOverviewDto> {
+    return this.http.get<VariableCoverageOverviewDto>(
       `${this.serverUrl}admin/workspace/${workspaceId}/coding/variable-coverage-overview`,
       { headers: this.authHeader }
-    )
-      .pipe(
-        catchError(() => of({
-          totalVariables: 0,
-          coveredVariables: 0,
-          coveredByDraft: 0,
-          coveredByPendingReview: 0,
-          coveredByApproved: 0,
-          conflictedVariables: 0,
-          missingVariables: 0,
-          partiallyAbgedeckteVariablen: 0,
-          fullyAbgedeckteVariablen: 0,
-          coveragePercentage: 0,
-          variableCaseCounts: [],
-          coverageByStatus: {
-            draft: [],
-            pending_review: [],
-            approved: [],
-            conflicted: []
-          },
-          statusTotalVariables: 0,
-          coveredSourceVariableCount: 0,
-          coveredSourceResponseCount: 0
-        })
-        )
-      );
+    );
   }
 
-  getCaseCoverageOverview(
-    workspaceId: number
-  ): Observable<CaseCoverageOverview> {
-    return this.http
-      .get<CaseCoverageOverview>(
+  getCaseCoverageOverview(workspaceId: number): Observable<CaseCoverageOverviewDto> {
+    return this.http.get<CaseCoverageOverviewDto>(
       `${this.serverUrl}admin/workspace/${workspaceId}/coding/case-coverage-overview`,
       { headers: this.authHeader }
-    )
-      .pipe(
-        catchError(() => of({
-          totalCasesToCode: 0,
-          effectiveTotalCasesToCode: 0,
-          casesInJobs: 0,
-          effectiveCasesInJobs: 0,
-          doubleCodedCases: 0,
-          singleCodedCases: 0,
-          unassignedCases: 0,
-          effectiveUnassignedCases: 0,
-          coveragePercentage: 0,
-          rawCoveragePercentage: 0,
-          aggregationActive: false,
-          aggregationThreshold: null,
-          aggregatedDuplicateCases: 0,
-          statusTotalCasesToCode: 0,
-          coveredSourceVariableCount: 0,
-          coveredSourceResponseCount: 0
-        })
-        )
-      );
+    );
   }
 
   setResponseAnalysisGuardRunning(
@@ -1560,7 +992,9 @@ export class TestPersonCodingService {
     }
 
     if (!isRunning) {
-      this.clearFreshnessCodingGuardPolling(workspaceId, jobId);
+      const key = `${workspaceId}:${jobId}`;
+      this.freshnessPolls.get(key)?.unsubscribe();
+      this.freshnessPolls.delete(key);
     }
 
     this.codingBackgroundJobsService.setJobRunning(
@@ -1579,68 +1013,17 @@ export class TestPersonCodingService {
       return;
     }
 
+    const key = `${workspaceId}:${jobId}`;
+    if (this.freshnessPolls.has(key)) return;
     this.setFreshnessCodingGuardRunning(workspaceId, jobId, true);
-    this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
-  }
-
-  private scheduleFreshnessCodingGuardPoll(
-    workspaceId: number,
-    jobId: string
-  ): void {
-    const pollKey = this.createFreshnessCodingGuardPollKey(workspaceId, jobId);
-    if (this.freshnessCodingGuardPollTimers.has(pollKey)) {
-      return;
-    }
-
-    const timeoutId = setTimeout(() => {
-      this.freshnessCodingGuardPollTimers.delete(pollKey);
-      this.pollFreshnessCodingGuard(workspaceId, jobId);
-    }, this.freshnessCodingGuardPollIntervalMs);
-    this.freshnessCodingGuardPollTimers.set(pollKey, timeoutId);
-  }
-
-  private pollFreshnessCodingGuard(workspaceId: number, jobId: string): void {
-    this.getJobStatus(workspaceId, jobId)
-      .pipe(
-        catchError(() => of({ error: `Failed to get status for job ${jobId}` }))
-      )
-      .subscribe(status => {
-        if (!('status' in status)) {
-          this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
-          return;
-        }
-
-        if (!this.isTerminalCodingJobStatus(status.status)) {
-          this.scheduleFreshnessCodingGuardPoll(workspaceId, jobId);
-          return;
-        }
-
-        this.invalidateCodingStatusCache(workspaceId);
-        this.setFreshnessCodingGuardRunning(workspaceId, jobId, false);
-      });
-  }
-
-  private clearFreshnessCodingGuardPolling(
-    workspaceId: number,
-    jobId: string
-  ): void {
-    const pollKey = this.createFreshnessCodingGuardPollKey(workspaceId, jobId);
-    const timeoutId = this.freshnessCodingGuardPollTimers.get(pollKey);
-    if (timeoutId) {
-      clearTimeout(timeoutId);
-      this.freshnessCodingGuardPollTimers.delete(pollKey);
-    }
-  }
-
-  private createFreshnessCodingGuardPollKey(
-    workspaceId: number,
-    jobId: string
-  ): string {
-    return `${workspaceId}:${jobId}`;
-  }
-
-  private isTerminalCodingJobStatus(status: JobStatus['status']): boolean {
-    return ['completed', 'failed', 'cancelled', 'paused'].includes(status);
+    const polling = pollCodingJob<JobStatus>(
+      () => this.getJobStatus(workspaceId, jobId), this.freshnessCodingGuardPollIntervalMs
+    ).subscribe(reply => {
+      if (!isTerminalJobStatus(observedJobStatus(reply))) return;
+      this.invalidateCodingStatusCache(workspaceId);
+      this.setFreshnessCodingGuardRunning(workspaceId, jobId, false);
+    });
+    this.freshnessPolls.set(key, polling);
   }
 
   getResponseAnalysis(
@@ -1651,7 +1034,7 @@ export class TestPersonCodingService {
     duplicatePage?: number,
     duplicateLimit?: number
   ): Observable<ResponseAnalysisDto> {
-    let params = new HttpParams();
+    let params = new HttpParams().set('occurrencesLimit', RESPONSE_ANALYSIS_OCCURRENCE_PREVIEW_SIZE);
     if (threshold) {
       params = params.set('threshold', threshold.toString());
     }
@@ -1702,15 +1085,15 @@ export class TestPersonCodingService {
       updatedCount: number;
       message: string;
     }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/apply-empty-responses`,
-      {},
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/apply-empty-responses`,
+        {},
+        { headers: this.authHeader }
+      )
       .pipe(
         catchError(() => of({
           success: false,
           updatedCount: 0,
-          message: 'Fehler beim Anwenden der Kodierung'
+          message: this.uiTranslate('ui-text.test-person-coding.apply-coding-failed')
         })
         )
       );
@@ -1721,12 +1104,12 @@ export class TestPersonCodingService {
     threshold: number,
     aggregateMode: boolean
   ): Observable<{
-      success: boolean;
-      aggregatedGroups: number;
-      aggregatedResponses: number;
-      uniqueCodingCases: number;
-      message: string;
-    }> {
+    success: boolean;
+    aggregatedGroups: number;
+    aggregatedResponses: number;
+    uniqueCodingCases: number;
+    message: string;
+  }> {
     return this.http
       .post<{
       success: boolean;
@@ -1735,17 +1118,17 @@ export class TestPersonCodingService {
       uniqueCodingCases: number;
       message: string;
     }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/apply-duplicate-aggregation`,
-      { threshold, aggregateMode },
-      { headers: this.authHeader }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/coding/apply-duplicate-aggregation`,
+        { threshold, aggregateMode },
+        { headers: this.authHeader }
+      )
       .pipe(
         catchError(() => of({
           success: false,
           aggregatedGroups: 0,
           aggregatedResponses: 0,
           uniqueCodingCases: 0,
-          message: 'Fehler beim Anwenden der Aggregation'
+          message: this.uiTranslate('ui-text.test-person-coding.apply-aggregation-failed')
         })
         )
       );
@@ -1760,42 +1143,7 @@ export class TestPersonCodingService {
     scope?: CohensKappaScope,
     calculationLevel: CohensKappaCalculationLevel = 'code'
   ): Observable<CohensKappaStatisticsResponse> {
-    let params = new HttpParams();
-
-    params = params.set('weightedMean', weightedMean.toString());
-    params = params.set('excludeTrainings', excludeTrainings.toString());
-    params = params.set('level', calculationLevel);
-
-    if (unitName) {
-      params = params.set('unitName', unitName);
-    }
-    if (variableId) {
-      params = params.set('variableId', variableId);
-    }
-    params = this.appendCohensKappaScopeParams(params, scope);
-
-    return this.http
-      .get<CohensKappaStatisticsResponse>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/cohens-kappa`,
-      { headers: this.authHeader, params }
-    )
-      .pipe(
-        catchError(() => of({
-          variables: [],
-          workspaceSummary: {
-            totalCodedResponses: 0,
-            totalDoubleCodedResponses: 0,
-            totalCoderPairs: 0,
-            averageKappa: null,
-            meanAgreement: null,
-            variablesIncluded: 0,
-            codersIncluded: 0,
-            weightingMethod: 'weighted' as 'weighted' | 'unweighted',
-            calculationLevel
-          }
-        })
-        )
-      );
+    return this.reliability.getCohensKappaStatistics(workspaceId, weightedMean, excludeTrainings, unitName, variableId, scope, calculationLevel);
   }
 
   exportCohensKappaSummaryAsCsv(
@@ -1807,24 +1155,7 @@ export class TestPersonCodingService {
     scope?: CohensKappaScope,
     calculationLevel: CohensKappaCalculationLevel = 'code'
   ): Observable<Blob> {
-    const params = this.buildCohensKappaExportParams(
-      weightedMean,
-      excludeTrainings,
-      unitName,
-      variableId,
-      scope,
-      calculationLevel
-    );
-
-    return this.http.get(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/cohens-kappa/export/summary/csv`,
-      {
-        headers: this.authHeader,
-        params,
-        responseType: 'blob',
-        context: suppressGlobalHttpErrorContext()
-      }
-    );
+    return this.reliability.exportCohensKappaSummaryAsCsv(workspaceId, weightedMean, excludeTrainings, unitName, variableId, scope, calculationLevel);
   }
 
   exportCohensKappaStatisticsAsXlsx(
@@ -1836,27 +1167,7 @@ export class TestPersonCodingService {
     scope?: CohensKappaScope,
     calculationLevel: CohensKappaCalculationLevel = 'code'
   ): Observable<Blob> {
-    const params = this.buildCohensKappaExportParams(
-      weightedMean,
-      excludeTrainings,
-      unitName,
-      variableId,
-      scope,
-      calculationLevel
-    );
-
-    return this.getReplayExportAuthToken(workspaceId).pipe(
-      switchMap(authToken => this.http.get(
-        `${this.serverUrl}admin/workspace/${workspaceId}/coding/cohens-kappa/export/xlsx`,
-        {
-          headers: this.authHeader,
-          params: params.set('authToken', authToken),
-          responseType: 'blob',
-          context: suppressGlobalHttpErrorContext()
-        }
-      )
-      )
-    );
+    return this.reliability.exportCohensKappaStatisticsAsXlsx(workspaceId, weightedMean, excludeTrainings, unitName, variableId, scope, calculationLevel);
   }
 
   exportCohensKappaStatisticsAsCsv(
@@ -1868,113 +1179,7 @@ export class TestPersonCodingService {
     scope?: CohensKappaScope,
     calculationLevel: CohensKappaCalculationLevel = 'code'
   ): Observable<Blob> {
-    const params = this.buildCohensKappaExportParams(
-      weightedMean,
-      excludeTrainings,
-      unitName,
-      variableId,
-      scope,
-      calculationLevel
-    );
-
-    return this.http.get(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/cohens-kappa/export/csv`,
-      {
-        headers: this.authHeader,
-        params,
-        responseType: 'blob',
-        context: suppressGlobalHttpErrorContext()
-      }
-    );
-  }
-
-  private buildCohensKappaExportParams(
-    weightedMean: boolean,
-    excludeTrainings: boolean,
-    unitName?: string,
-    variableId?: string,
-    scope?: CohensKappaScope,
-    calculationLevel: CohensKappaCalculationLevel = 'code'
-  ): HttpParams {
-    let params = new HttpParams()
-      .set('weightedMean', weightedMean.toString())
-      .set('excludeTrainings', excludeTrainings.toString())
-      .set('level', calculationLevel);
-
-    if (unitName) {
-      params = params.set('unitName', unitName);
-    }
-    if (variableId) {
-      params = params.set('variableId', variableId);
-    }
-
-    return this.appendCohensKappaScopeParams(params, scope);
-  }
-
-  private appendCohensKappaScopeParams(
-    params: HttpParams,
-    scope?: CohensKappaScope
-  ): HttpParams {
-    let scopedParams = params;
-
-    if (scope?.jobDefinitionIds?.length) {
-      scopedParams = scopedParams.set(
-        'jobDefinitionIds',
-        scope.jobDefinitionIds.join(',')
-      );
-    }
-    if (scope?.coderTrainingIds?.length) {
-      scopedParams = scopedParams.set(
-        'coderTrainingIds',
-        scope.coderTrainingIds.join(',')
-      );
-    }
-    if (scope?.coderIds?.length) {
-      scopedParams = scopedParams.set('coderIds', scope.coderIds.join(','));
-    }
-
-    return scopedParams;
-  }
-
-  private getReplayExportAuthToken(workspaceId: number): Observable<string> {
-    return this.workspaceSettingsService
-      .getReplayUrlExportMode(workspaceId)
-      .pipe(
-        switchMap(mode => (mode === 'auth' ? this.createExternalReplayToken(workspaceId) : of(''))
-        )
-      );
-  }
-
-  private createExternalReplayToken(workspaceId: number): Observable<string> {
-    const appService = this.injector.get(AppService);
-    return appService.getWorkspaceTokenPolicy().pipe(
-      map(policy => this.getExternalReplayTokenMaxDurationDays(policy)),
-      switchMap(maxDurationDays => this.workspaceSettingsService.getReplayUrlExportTokenDurationDays(
-        workspaceId,
-        maxDurationDays
-      )
-      ),
-      switchMap(durationDays => appService.createOwnToken(
-        workspaceId,
-        durationDays,
-        EXTERNAL_REPLAY_WORKSPACE_TOKEN_SCOPES
-      )
-      )
-    );
-  }
-
-  private getExternalReplayTokenMaxDurationDays(
-    policy: WorkspaceTokenPolicy
-  ): number {
-    const maxDurations = EXTERNAL_REPLAY_WORKSPACE_TOKEN_SCOPES.map(
-      scope => policy.scopes[scope]?.maxDurationDays
-    ).filter(
-      (duration): duration is number => Number.isInteger(duration) && duration >= 1
-    );
-
-    return maxDurations.length ?
-      Math.min(...maxDurations) :
-      DEFAULT_EXTERNAL_REPLAY_TOKEN_DURATION_DAYS;
+    return this.reliability.exportCohensKappaStatisticsAsCsv(workspaceId, weightedMean, excludeTrainings, unitName, variableId, scope, calculationLevel);
   }
 
   getWorkspaceCohensKappaSummary(
@@ -1982,71 +1187,7 @@ export class TestPersonCodingService {
     weightedMean: boolean = true,
     excludeTrainings: boolean = true,
     scope?: CohensKappaScope
-  ): Observable<{
-      coderPairs: Array<{
-        coder1Id: number;
-        coder1Name: string;
-        coder2Id: number;
-        coder2Name: string;
-        kappa: number | null;
-        agreement: number;
-        totalSharedResponses: number;
-        validPairs: number;
-        interpretation: string;
-      }>;
-      workspaceSummary: {
-        totalDoubleCodedResponses: number;
-        totalCoderPairs: number;
-        averageKappa: number | null;
-        variablesIncluded: number;
-        codersIncluded: number;
-        weightingMethod: 'weighted' | 'unweighted';
-      };
-    }> {
-    const params = this.appendCohensKappaScopeParams(
-      new HttpParams()
-        .set('weightedMean', weightedMean.toString())
-        .set('excludeTrainings', excludeTrainings.toString()),
-      scope
-    );
-    return this.http
-      .get<{
-      coderPairs: Array<{
-        coder1Id: number;
-        coder1Name: string;
-        coder2Id: number;
-        coder2Name: string;
-        kappa: number | null;
-        agreement: number;
-        totalSharedResponses: number;
-        validPairs: number;
-        interpretation: string;
-      }>;
-      workspaceSummary: {
-        totalDoubleCodedResponses: number;
-        totalCoderPairs: number;
-        averageKappa: number | null;
-        variablesIncluded: number;
-        codersIncluded: number;
-        weightingMethod: 'weighted' | 'unweighted';
-      };
-    }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/cohens-kappa/workspace-summary`,
-      { headers: this.authHeader, params }
-    )
-      .pipe(
-        catchError(() => of({
-          coderPairs: [],
-          workspaceSummary: {
-            totalDoubleCodedResponses: 0,
-            totalCoderPairs: 0,
-            averageKappa: null,
-            variablesIncluded: 0,
-            codersIncluded: 0,
-            weightingMethod: 'weighted' as 'weighted' | 'unweighted'
-          }
-        })
-        )
-      );
+  ): Observable<WorkspaceCohensKappaSummary> {
+    return this.reliability.getWorkspaceCohensKappaSummary(workspaceId, weightedMean, excludeTrainings, scope);
   }
 }

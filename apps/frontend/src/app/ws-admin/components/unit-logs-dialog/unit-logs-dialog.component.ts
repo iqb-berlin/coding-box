@@ -1,4 +1,7 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  Component, OnInit, inject, ChangeDetectionStrategy
+} from '@angular/core';
 import {
   MAT_DIALOG_DATA,
   MatDialogActions,
@@ -8,17 +11,19 @@ import {
 } from '@angular/material/dialog';
 import { MatList, MatListItem } from '@angular/material/list';
 import { MatButton } from '@angular/material/button';
+import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../utils/log-display';
 
 @Component({
-  selector: 'app-unit-logs-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-unit-logs-dialog',
   template: `
     <div class="dialog-header">
-      <h1 mat-dialog-title>Unit Logs</h1>
+      <h1 mat-dialog-title>{{ 'ui-text.unit-logs-dialog.title' | translate }}</h1>
       <div class="header-info">
-        <span class="log-count">{{ data.logs.length }} Einträge</span>
+        <span class="log-count">{{ 'ui-text.log-dialog.entry-count' | translate: { length: (data.logs.length) } }}</span>
         @if (processingDuration) {
         <span class="processing-duration">
-          <span class="duration-label">Bearbeitungsdauer:</span>
+          <span class="duration-label">{{ 'ui-text.log-dialog.processing-duration' | translate }}</span>
           <span class="duration-value">{{ processingDuration }}</span>
         </span>
         }
@@ -33,7 +38,7 @@ import { MatButton } from '@angular/material/button';
           <div class="search-box">
             <input
               type="text"
-              placeholder="Suchen..."
+              [placeholder]="'ui-text.training-sample-editor.search' | translate"
               (input)="filterLogs($event)"
             />
           </div>
@@ -56,7 +61,7 @@ import { MatButton } from '@angular/material/button';
     </div>
 
     <div mat-dialog-actions align="end">
-      <button mat-stroked-button (click)="closeDialog()">Schließen</button>
+      <button mat-stroked-button (click)="closeDialog()">{{ 'deferred-view.close' | translate }}</button>
     </div>
   `,
   styles: [
@@ -219,7 +224,7 @@ import { MatButton } from '@angular/material/button';
     `
   ],
 
-  imports: [
+  imports: [TranslateModule,
     MatListItem,
     MatList,
     MatDialogContent,
@@ -231,7 +236,7 @@ import { MatButton } from '@angular/material/button';
 })
 export class UnitLogsDialogComponent implements OnInit {
   dialogRef = inject<MatDialogRef<UnitLogsDialogComponent>>(MatDialogRef);
-  data = inject<{
+  protected data = inject<{
     logs: {
       id: number;
       unitid: number;
@@ -242,7 +247,7 @@ export class UnitLogsDialogComponent implements OnInit {
     title?: string;
   }>(MAT_DIALOG_DATA);
 
-  filteredLogs: {
+  protected filteredLogs: {
     id: number;
     unitid: number;
     ts: string;
@@ -250,11 +255,10 @@ export class UnitLogsDialogComponent implements OnInit {
     parameter: string;
   }[] = [];
 
-  processingDuration: string | null = null;
+  protected processingDuration: string | null = null;
 
   ngOnInit(): void {
-    this.filteredLogs = [...this.data.logs];
-    this.sortLogsByTimestamp();
+    this.filteredLogs = filterAndSortLogs(this.data.logs);
     this.calculateProcessingDuration();
   }
 
@@ -273,81 +277,21 @@ export class UnitLogsDialogComponent implements OnInit {
         const durationMs = endTime - startTime;
 
         // Store the duration for display
-        this.processingDuration = this.formatDuration(durationMs);
+        this.processingDuration = formatDuration(durationMs);
       }
     }
   }
 
-  /**
-   * Formats a duration in milliseconds to a readable format (minutes:seconds)
-   */
-  private formatDuration(durationMs: number): string {
-    if (durationMs < 0) return '00:00';
+  protected readonly formatTimestamp = formatLogTimestamp;
 
-    // Convert to seconds
-    const totalSeconds = Math.floor(durationMs / 1000);
-
-    // Calculate minutes and remaining seconds
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-
-    // Format as MM:SS
-    return `${minutes.toString().padStart(2, '0')}:${seconds
-      .toString()
-      .padStart(2, '0')}`;
-  }
-
-  /**
-   * Formats a timestamp to a readable date and time
-   */
-  formatTimestamp(timestamp: string): string {
-    const date = new Date(Number(timestamp));
-    return date.toLocaleString('de-DE', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    });
-  }
-
-  /**
-   * Filters logs based on search input
-   */
-  filterLogs(event: Event): void {
-    const searchTerm = (event.target as HTMLInputElement).value.toLowerCase();
-
-    if (!searchTerm) {
-      // If search term is empty, show all logs
-      this.filteredLogs = [...this.data.logs];
-    } else {
-      // Filter logs by key or parameter containing the search term
-      this.filteredLogs = this.data.logs.filter(
-        log => log.key.toLowerCase().includes(searchTerm) ||
-          log.parameter.toLowerCase().includes(searchTerm)
-      );
-    }
-
-    // Always maintain the sort order
-    this.sortLogsByTimestamp();
-  }
-
-  /**
-   * Sorts logs by timestamp (newest first)
-   */
-  private sortLogsByTimestamp(): void {
-    this.filteredLogs.sort((a, b) => {
-      const timeA = Number(a.ts);
-      const timeB = Number(b.ts);
-      return timeB - timeA; // Descending order (newest first)
-    });
+  protected filterLogs(event: Event): void {
+    this.filteredLogs = filterAndSortLogs(this.data.logs, (event.target as HTMLInputElement).value);
   }
 
   /**
    * Closes the dialog
    */
-  closeDialog(): void {
+  protected closeDialog(): void {
     this.dialogRef.close();
   }
 }

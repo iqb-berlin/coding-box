@@ -1,15 +1,12 @@
-import { randomUUID } from 'crypto';
 import {
   Injectable, NotFoundException, BadRequestException
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository, In } from 'typeorm';
-import * as fastCsv from 'fast-csv';
+import { lockWorkspaceTestResultsMutationInTransaction, withWorkspaceTestResultsMutationTransaction } from '../shared/workspace-test-results-lock.util';
+import { assertCodingResourceCreation, assertCodingResourceMutation } from '../shared/coding-ownership.policy';
 import {
   JobDefinition,
-  JobDefinitionCoderConfig,
-  JobDefinitionDistributionSnapshot,
-  JobDefinitionDistributionSnapshotDoubleCodingInfo,
   JobDefinitionDistributionSnapshotSource,
   JobDefinitionVariable,
   JobDefinitionVariableBundle,
@@ -30,11 +27,35 @@ import {
   JobDefinitionRefreshApplyResultDto,
   JobDefinitionRefreshPreviewDto
 } from '../../../../../../../api-dto/coding/job-refresh.dto';
-import { sanitizeCsvText } from '../../../utils/csv.util';
-
-type JobDefinitionBundleForUsage = JobDefinitionVariableBundle & {
-  variables?: JobDefinitionVariable[];
-};
+import {
+  DistributionResultForSnapshot,
+  buildDistributionSnapshot,
+  getSnapshotCoderIds,
+  writeDistributionCsv
+} from './job-definition-snapshot';
+import {
+  PlannedVariableUsageBatchRequest,
+  DefinitionDistributionRequest,
+  makeVariableKey,
+  buildDistributionVariableSelection,
+  createDistributionSeed,
+  getDefinitionDistributionSeed,
+  buildPlannedVariableUsageBatchRequest,
+  buildDefinitionUsageRequest,
+  definitionsForPlanning,
+  mergeSavedBundleVariableOptions,
+  toOptionalNumber,
+  buildDistributionRequest
+} from './job-definition-distribution';
+import {
+  ResolvedCoderAssignments,
+  getStoredCoderAssignments,
+  resolveCoderAssignments
+} from './job-definition-coders';
+import {
+  findVariableConflicts, getDeriveErrorVariableKeysFromUsageRequests, getAvailableCasesForConflict
+} from './job-definition-conflicts';
+import { JournalService } from '../shared/journal.service';
 
 type HydratedJobDefinitionVariableBundle = JobDefinitionVariableBundle & {
   description?: string;
@@ -42,25 +63,6 @@ type HydratedJobDefinitionVariableBundle = JobDefinitionVariableBundle & {
   updatedAt?: Date;
   variables?: JobDefinitionVariable[];
 };
-
-type CoderAssignmentInput = {
-  assignedCoders?: number[];
-  assignedCoderConfigs?: JobDefinitionCoderConfig[];
-};
-
-type ResolvedCoderAssignments = {
-  assignedCoders: number[];
-  assignedCoderConfigs: JobDefinitionCoderConfig[];
-};
-
-interface JobDefinitionForUsage {
-  id?: number;
-  assigned_variables?: JobDefinitionVariable[];
-  assigned_variable_bundles?: JobDefinitionBundleForUsage[];
-  max_coding_cases?: number | null;
-  case_ordering_mode?: CaseOrderingMode;
-  distribution_seed?: string;
-}
 
 type GetJobDefinitionsOptions = {
   includePlannedUsage?: boolean;
@@ -122,6 +124,7 @@ interface PreparedJobDefinitionUpdate {
 }
 
 interface PrepareJobDefinitionUpdateOptions {
+  manager?: EntityManager;
   ignoreMissingValidationAvailabilityForExistingVariables?: boolean;
 }
 
@@ -136,99 +139,6 @@ interface VariableConflictCheckRequest {
   requireAssignedBundles?: boolean;
   ignoreMissingValidationAvailabilityForVariableKeys?: Set<string>;
 }
-
-type PlannedVariableUsageBatchRequest = {
-  key: string | number;
-  selectedVariables: JobDefinitionVariable[];
-  selectedVariableBundles: JobDefinitionDistributionVariableBundle[];
-  maxCodingCases?: number | null;
-  caseOrderingMode?: CaseOrderingMode;
-  jobDefinitionId?: number;
-  excludeJobDefinitionId?: number;
-  distributionSeed?: string;
-};
-
-type JobDefinitionDistributionVariableBundle = {
-  id: number;
-  name: string;
-  caseOrderingMode?: CaseOrderingMode;
-  variables: JobDefinitionVariable[];
-};
-
-type DefinitionDistributionRequest = {
-  selectedVariables: JobDefinitionVariable[];
-  selectedVariableBundles: JobDefinitionDistributionVariableBundle[];
-  selectedCoders: {
-    id: number;
-    name: string;
-    username: string;
-    capacityPercent: number;
-  }[];
-  doubleCodingAbsolute?: number;
-  doubleCodingPercentage?: number;
-  caseOrderingMode?: CaseOrderingMode;
-  maxCodingCases?: number | null;
-  jobDefinitionId: number;
-  distributionSeed: string;
-  showScore: boolean;
-  allowComments: boolean;
-  suppressGeneralInstructions: boolean;
-  missingsProfileId: number;
-};
-
-type DistributionResultDoubleCodingInfo = {
-  totalCases: number;
-  distinctCases?: number;
-  codingTasksTotal?: number;
-  doubleCodedCases: number;
-  singleCodedCasesAssigned: number;
-  doubleCodedCasesPerCoder?: Record<string, number>;
-  doubleCodedCasesPerCoderId?: Record<string, number>;
-};
-
-type DistributionResultForSnapshot = {
-  success: boolean;
-  distribution: Record<string, Record<string, number>>;
-  distributionByCoderId?: Record<string, Record<string, number>>;
-  doubleCodingInfo: Record<string, DistributionResultDoubleCodingInfo>;
-  aggregationInfo: Record<string, { uniqueCases: number; totalResponses: number }>;
-  matchingFlags: string[];
-  pairDistribution?: Record<string, number>;
-  tasksPerCoder?: Record<string, number>;
-  coderWeights?: Record<string, number>;
-  preview?: JobDefinitionRefreshPreviewDto;
-  jobs: {
-    itemKey?: string;
-    coderId: number;
-    variable: { unitName: string; variableId: string };
-    jobId: number;
-    caseCount: number;
-  }[];
-};
-
-const DEFAULT_CODER_CAPACITY_PERCENT = 100;
-const MIN_CODER_CAPACITY_PERCENT = 10;
-const MAX_CODER_CAPACITY_PERCENT = 300;
-const JOB_DEFINITION_DISTRIBUTION_CSV_HEADERS = [
-  'Job-Definition-ID',
-  'Job-Definition-Name',
-  'Snapshot-Zeitpunkt',
-  'Quelle',
-  'Typ',
-  'Variable/Buendel',
-  'Coder-ID',
-  'Coder',
-  'Fallzahl',
-  'Gesamt',
-  'Doppelt kodiert',
-  'Einfach zugewiesen',
-  'Doppelt kodiert fuer Coder'
-] as const;
-
-type JobDefinitionDistributionCsvRow = Record<
-typeof JOB_DEFINITION_DISTRIBUTION_CSV_HEADERS[number],
-string | number
->;
 
 @Injectable()
 export class JobDefinitionService {
@@ -263,9 +173,8 @@ export class JobDefinitionService {
       existingDefinitionIds
     );
 
-    const reservedCasesByVariable = new Map<string, DistributionVariableUsageByStatus>();
     const requestedUsageKey = 'requested';
-    const requestedUsageRequest = this.buildPlannedVariableUsageBatchRequest(
+    const requestedUsageRequest = buildPlannedVariableUsageBatchRequest(
       requestedUsageKey,
       {
         id: request.jobDefinitionId,
@@ -279,27 +188,15 @@ export class JobDefinitionService {
     if (request.excludeJobDefinitionId !== undefined) {
       requestedUsageRequest.excludeJobDefinitionId = request.excludeJobDefinitionId;
     }
-    const existingUsageRequests = (await Promise.all(
-      existingDefinitions.map(async definition => {
-        if (definition.id === request.excludeJobDefinitionId) {
-          return undefined;
-        }
-        if ((createdJobsCountByDefinitionId.get(definition.id) || 0) > 0) {
-          return undefined;
-        }
-
-        const hydratedBundles = await this.hydrateVariableBundles(definition.assigned_variable_bundles || []);
-        return this.buildPlannedVariableUsageBatchRequest(definition.id, {
-          id: definition.id,
-          assigned_variables: definition.assigned_variables || [],
-          assigned_variable_bundles: hydratedBundles,
-          max_coding_cases: definition.max_coding_cases,
-          case_ordering_mode: definition.case_ordering_mode,
-          distribution_seed: this.getDefinitionDistributionSeed(definition)
-        });
-      })
-    )).filter((usageRequest): usageRequest is PlannedVariableUsageBatchRequest => usageRequest !== undefined);
-    const requestedDeriveErrorVariableKeys = this.getDeriveErrorVariableKeysFromUsageRequests([
+    const remaining = definitionsForPlanning(
+      existingDefinitions, createdJobsCountByDefinitionId, request.excludeJobDefinitionId
+    );
+    const bundles = await this.loadBundleIndex(remaining.flatMap(definition => definition.assigned_variable_bundles ?? []));
+    const existingUsageRequests = remaining.map(definition => buildDefinitionUsageRequest({
+      ...definition,
+      assigned_variable_bundles: this.resolveBundleVariables(definition.assigned_variable_bundles ?? [], bundles)
+    }));
+    const requestedDeriveErrorVariableKeys = getDeriveErrorVariableKeysFromUsageRequests([
       requestedUsageRequest
     ]);
     const incompleteVariables = await this.codingValidationService.getCodingIncompleteVariables(
@@ -311,10 +208,10 @@ export class JobDefinitionService {
     );
     const availableCasesByVariable = new Map(
       incompleteVariables.map(variable => {
-        const variableKey = this.makeVariableKey(variable.unitName, variable.variableId);
+        const variableKey = makeVariableKey(variable.unitName, variable.variableId);
         return [
           variableKey,
-          this.getAvailableCasesForConflict(
+          getAvailableCasesForConflict(
             variable,
             requestedDeriveErrorVariableKeys.has(variableKey)
           )
@@ -338,155 +235,15 @@ export class JobDefinitionService {
       workspaceId,
       usageRequests
     );
-    const requestedUsage = this.normalizeVariableUsageByKey(
-      usageByRequestKey.get(requestedUsageKey) ||
-        new Map<string, DistributionVariableUsageByStatus>()
-    );
-    const plannerAvailableUsage = availableUsageRequest ?
-      this.normalizeVariableUsageByKey(
-        usageByRequestKey.get(availableUsageKey) ||
-          new Map<string, DistributionVariableUsageByStatus>()
-      ) :
-      requestedUsage;
-
-    existingUsageRequests.forEach(usageRequest => {
-      const usage = this.normalizeVariableUsageByKey(
-        usageByRequestKey.get(usageRequest.key) ||
-          new Map<string, DistributionVariableUsageByStatus>()
-      );
-      usage.forEach((usageCount, variableKey) => {
-        this.addVariableUsageByStatus(reservedCasesByVariable, variableKey, usageCount);
-      });
+    return findVariableConflicts({
+      usageByRequestKey,
+      requestedUsageKey,
+      availableUsageKey: availableUsageRequest?.key,
+      existingUsageRequests,
+      requestedDeriveErrorVariableKeys,
+      availableCasesByVariable,
+      ignoreMissingValidationAvailabilityForVariableKeys: request.ignoreMissingValidationAvailabilityForVariableKeys
     });
-
-    const unavailableVariables: string[] = [];
-
-    requestedUsage.forEach((requestedUsageCount, variableKey) => {
-      const includeDeriveError = requestedDeriveErrorVariableKeys.has(variableKey);
-      const availableCases = availableCasesByVariable.get(variableKey);
-      const requestedCases = this.getVariableUsageCountForConflict(
-        requestedUsageCount,
-        includeDeriveError
-      );
-      const reservedCases = this.getVariableUsageCountForConflict(
-        reservedCasesByVariable.get(variableKey),
-        includeDeriveError
-      );
-      const plannerAvailableCases = this.getVariableUsageCountForConflict(
-        plannerAvailableUsage.get(variableKey),
-        includeDeriveError
-      );
-      const remainingCases = plannerAvailableCases - reservedCases;
-
-      const missingValidationAvailability =
-        availableCases === undefined &&
-        !request.ignoreMissingValidationAvailabilityForVariableKeys?.has(variableKey);
-
-      if (missingValidationAvailability || remainingCases <= 0 || requestedCases > remainingCases) {
-        unavailableVariables.push(variableKey.replace('::', ':'));
-      }
-    });
-
-    return unavailableVariables;
-  }
-
-  private getDeriveErrorVariableKeysFromUsageRequests(
-    requests: Pick<
-    PlannedVariableUsageBatchRequest,
-    'selectedVariables' | 'selectedVariableBundles'
-    >[]
-  ): Set<string> {
-    const keys = new Set<string>();
-
-    requests.forEach(request => {
-      (request.selectedVariables || []).forEach(variable => {
-        if (variable.includeDeriveError === true) {
-          keys.add(this.makeVariableKey(variable.unitName, variable.variableId));
-        }
-      });
-
-      (request.selectedVariableBundles || []).forEach(bundle => {
-        (bundle.variables || []).forEach(variable => {
-          if (variable.includeDeriveError === true) {
-            keys.add(this.makeVariableKey(variable.unitName, variable.variableId));
-          }
-        });
-      });
-    });
-
-    return keys;
-  }
-
-  private getAvailableCasesForConflict(
-    variable: {
-      availableCases: number;
-      availableCasesWithDeriveError?: number;
-    },
-    includeDeriveError: boolean
-  ): number {
-    if (
-      includeDeriveError &&
-      typeof variable.availableCasesWithDeriveError === 'number' &&
-      Number.isFinite(variable.availableCasesWithDeriveError)
-    ) {
-      return variable.availableCasesWithDeriveError;
-    }
-
-    return variable.availableCases;
-  }
-
-  private addVariableUsageByStatus(
-    usageByVariable: Map<string, DistributionVariableUsageByStatus>,
-    variableKey: string,
-    usageToAdd: DistributionVariableUsageByStatus
-  ): void {
-    const currentUsage = usageByVariable.get(variableKey) || {
-      regular: 0,
-      deriveError: 0,
-      total: 0
-    };
-
-    currentUsage.regular += usageToAdd.regular;
-    currentUsage.deriveError += usageToAdd.deriveError;
-    currentUsage.total += usageToAdd.total;
-    usageByVariable.set(variableKey, currentUsage);
-  }
-
-  private normalizeVariableUsageByKey(
-    usageByVariable: Map<string, DistributionVariableUsageByStatus>
-  ): Map<string, DistributionVariableUsageByStatus> {
-    const normalizedUsage = new Map<
-    string,
-    DistributionVariableUsageByStatus
-    >();
-
-    usageByVariable.forEach((usage, variableKey) => {
-      const separatorIndex = variableKey.indexOf('::');
-      const normalizedKey = separatorIndex < 0 ?
-        variableKey :
-        this.makeVariableKey(
-          variableKey.slice(0, separatorIndex),
-          variableKey.slice(separatorIndex + 2)
-        );
-      this.addVariableUsageByStatus(normalizedUsage, normalizedKey, usage);
-    });
-
-    return normalizedUsage;
-  }
-
-  private getVariableUsageCountForConflict(
-    usage: DistributionVariableUsageByStatus | undefined,
-    includeDeriveError: boolean
-  ): number {
-    if (!usage) {
-      return 0;
-    }
-
-    return includeDeriveError ? usage.total : usage.regular;
-  }
-
-  private makeVariableKey(unitName: string, variableId: string): string {
-    return `${unitName.toUpperCase()}::${variableId}`;
   }
 
   private async getDistributionVariableKeysForDefinition(
@@ -495,129 +252,39 @@ export class JobDefinitionService {
     const hydratedBundles = await this.hydrateVariableBundles(
       jobDefinition.assigned_variable_bundles || []
     );
-    const variableSelection = this.buildDistributionVariableSelection(
+    const variableSelection = buildDistributionVariableSelection(
       jobDefinition.assigned_variables || [],
       hydratedBundles
     );
 
     return new Set([
       ...variableSelection.selectedVariables.map(
-        variable => this.makeVariableKey(variable.unitName, variable.variableId)
+        variable => makeVariableKey(variable.unitName, variable.variableId)
       ),
       ...variableSelection.selectedVariableBundles.flatMap(bundle => (
         bundle.variables.map(
-          variable => this.makeVariableKey(variable.unitName, variable.variableId)
+          variable => makeVariableKey(variable.unitName, variable.variableId)
         )
       ))
     ]);
   }
 
-  private buildDistributionVariableSelection(
-    assignedVariables: JobDefinitionVariable[] = [],
-    assignedVariableBundles: JobDefinitionBundleForUsage[] = []
-  ): {
-      selectedVariables: JobDefinitionVariable[];
-      selectedVariableBundles: JobDefinitionDistributionVariableBundle[];
-    } {
-    const assignedVariableOptionsByKey = assignedVariables.reduce(
-      (variablesByKey, variable) => {
-        const key = this.makeVariableKey(variable.unitName, variable.variableId);
-        const existing = variablesByKey.get(key);
-        variablesByKey.set(key, {
-          ...variable,
-          ...(existing?.includeDeriveError === true || variable.includeDeriveError === true ?
-            { includeDeriveError: true } :
-            {})
-        });
-        return variablesByKey;
-      },
-      new Map<string, JobDefinitionVariable>()
-    );
-    const selectedVariableBundles = assignedVariableBundles.map(bundle => ({
-      id: bundle.id,
-      name: bundle.name,
-      caseOrderingMode: bundle.caseOrderingMode,
-      variables: (bundle.variables || []).map(variable => {
-        const assignedVariable = assignedVariableOptionsByKey.get(
-          this.makeVariableKey(variable.unitName, variable.variableId)
-        );
-
-        return {
-          ...variable,
-          ...(variable.includeDeriveError === true || assignedVariable?.includeDeriveError === true ?
-            { includeDeriveError: true } :
-            {})
-        };
-      })
-    }));
-    const bundleVariableKeys = new Set(
-      selectedVariableBundles
-        .flatMap(bundle => bundle.variables)
-        .map(variable => this.makeVariableKey(variable.unitName, variable.variableId))
-    );
-
-    return {
-      selectedVariables: Array.from(assignedVariableOptionsByKey.values()).filter(
-        variable => !bundleVariableKeys.has(this.makeVariableKey(variable.unitName, variable.variableId))
-      ),
-      selectedVariableBundles
-    };
-  }
-
-  private createDistributionSeed(workspaceId: number): string {
-    return `job-definition:${workspaceId}:${randomUUID()}`;
-  }
-
-  private getDefinitionDistributionSeed(
-    jobDefinition: Pick<JobDefinition, 'id' | 'workspace_id' | 'distribution_seed'>
-  ): string {
-    if (jobDefinition.distribution_seed) {
-      return jobDefinition.distribution_seed;
-    }
-
-    if (jobDefinition.id !== undefined && jobDefinition.id !== null) {
-      return `job-definition:${jobDefinition.id}`;
-    }
-
-    return this.createDistributionSeed(jobDefinition.workspace_id);
-  }
-
-  private buildPlannedVariableUsageBatchRequest(
-    key: string | number,
-    definition: JobDefinitionForUsage
-  ): PlannedVariableUsageBatchRequest {
-    const variableSelection = this.buildDistributionVariableSelection(
-      definition.assigned_variables || [],
-      definition.assigned_variable_bundles || []
-    );
-
-    return {
-      key,
-      selectedVariables: variableSelection.selectedVariables,
-      selectedVariableBundles: variableSelection.selectedVariableBundles,
-      caseOrderingMode: definition.case_ordering_mode,
-      maxCodingCases: definition.max_coding_cases,
-      jobDefinitionId: definition.id,
-      distributionSeed: definition.distribution_seed
-    };
+  private async loadBundleIndex(assigned: JobDefinitionVariableBundle[], manager?: EntityManager): Promise<Map<number, VariableBundle>> {
+    const ids = new Set(assigned.map(bundle => bundle.id));
+    if (!ids.size) return new Map();
+    const bundles = await (manager?.getRepository(VariableBundle) || this.variableBundleRepository).find({
+      where: { id: In([...ids]) }
+    });
+    return new Map(bundles.map(bundle => [bundle.id, bundle]));
   }
 
   private async hydrateVariableBundles(
-    assignedVariableBundles?: JobDefinitionVariableBundle[],
+    assignedVariableBundles: JobDefinitionVariableBundle[] = [],
     requireAllBundles = false
-  ): Promise<JobDefinitionBundleForUsage[]> {
-    if (!assignedVariableBundles || assignedVariableBundles.length === 0) {
-      return [];
-    }
-
-    const bundleIds = assignedVariableBundles.map(bundle => bundle.id);
-    const variableBundles = await this.variableBundleRepository.find({
-      where: { id: In(bundleIds) }
-    });
-    const variableBundlesById = new Map(variableBundles.map(bundle => [bundle.id, bundle]));
-
+  ): Promise<JobDefinitionVariableBundle[]> {
+    const variableBundlesById = await this.loadBundleIndex(assignedVariableBundles);
     if (requireAllBundles) {
-      const missingBundleIds = bundleIds.filter(id => !variableBundlesById.has(id));
+      const missingBundleIds = assignedVariableBundles.map(bundle => bundle.id).filter(id => !variableBundlesById.has(id));
       if (missingBundleIds.length > 0) {
         throw new BadRequestException(
           `Unknown variable bundle IDs: ${missingBundleIds.join(', ')}`
@@ -625,9 +292,16 @@ export class JobDefinitionService {
       }
     }
 
+    return this.resolveBundleVariables(assignedVariableBundles, variableBundlesById);
+  }
+
+  private resolveBundleVariables(
+    assignedVariableBundles: JobDefinitionVariableBundle[],
+    variableBundlesById: ReadonlyMap<number, VariableBundle>
+  ): JobDefinitionVariableBundle[] {
     return assignedVariableBundles.map(bundle => ({
       ...bundle,
-      variables: this.mergeSavedBundleVariableOptions(
+      variables: mergeSavedBundleVariableOptions(
         variableBundlesById.get(bundle.id)?.variables || [],
         bundle.variables || []
       )
@@ -640,69 +314,30 @@ export class JobDefinitionService {
     await this.hydrateVariableBundles(assignedVariableBundles, true);
   }
 
-  private mergeSavedBundleVariableOptions(
-    fullVariables: JobDefinitionVariable[] = [],
-    savedVariables: JobDefinitionVariable[] = []
-  ): JobDefinitionVariable[] {
-    const savedVariablesByKey = new Map(
-      savedVariables.map(variable => [
-        this.makeVariableKey(variable.unitName, variable.variableId),
-        variable
-      ])
+  private async hydrateAssignedVariableBundles(definitions: JobDefinition[], manager?: EntityManager): Promise<void> {
+    const byId = await this.loadBundleIndex(
+      definitions.flatMap(definition => definition.assigned_variable_bundles ?? []), manager
     );
-
-    return fullVariables.map(variable => {
-      const savedVariable = savedVariablesByKey.get(
-        this.makeVariableKey(variable.unitName, variable.variableId)
-      );
-
-      return {
-        ...variable,
-        ...(variable.includeDeriveError === true || savedVariable?.includeDeriveError === true ?
-          { includeDeriveError: true } :
-          {})
-      };
-    });
-  }
-
-  private async hydrateAssignedVariableBundles(jobDefinition: JobDefinition): Promise<JobDefinition> {
-    const assignedBundles = jobDefinition.assigned_variable_bundles;
-
-    if (!assignedBundles || assignedBundles.length === 0) {
-      return jobDefinition;
+    for (const definition of definitions) {
+      const assigned = definition.assigned_variable_bundles;
+      if (!assigned?.length) continue;
+      const modes = new Map(assigned.map(bundle => [bundle.id, bundle.caseOrderingMode]));
+      const hydrated: HydratedJobDefinitionVariableBundle[] = [];
+      for (const saved of assigned) {
+        const bundle = byId.get(saved.id);
+        if (!bundle) continue;
+        hydrated.push({
+          id: bundle.id,
+          name: bundle.name,
+          description: bundle.description,
+          createdAt: bundle.created_at,
+          updatedAt: bundle.updated_at,
+          variables: mergeSavedBundleVariableOptions(bundle.variables || [], saved.variables || []),
+          caseOrderingMode: modes.get(bundle.id)
+        });
+      }
+      definition.assigned_variable_bundles = hydrated;
     }
-
-    const bundleIds = assignedBundles.map(bundle => bundle.id);
-    const savedBundleModes = new Map(assignedBundles.map(bundle => [bundle.id, bundle.caseOrderingMode]));
-    const fullBundles = await this.variableBundleRepository.find({
-      where: { id: In(bundleIds) }
-    });
-    const fullBundlesById = new Map(fullBundles.map(bundle => [bundle.id, bundle]));
-
-    jobDefinition.assigned_variable_bundles = assignedBundles
-      .map((savedBundle): HydratedJobDefinitionVariableBundle | undefined => {
-        const fullBundle = fullBundlesById.get(savedBundle.id);
-
-        if (!fullBundle) {
-          return undefined;
-        }
-
-        return {
-          id: fullBundle.id,
-          name: fullBundle.name,
-          description: fullBundle.description,
-          createdAt: fullBundle.created_at,
-          updatedAt: fullBundle.updated_at,
-          variables: this.mergeSavedBundleVariableOptions(
-            fullBundle.variables || [],
-            savedBundle.variables || []
-          ),
-          caseOrderingMode: savedBundleModes.get(fullBundle.id)
-        };
-      })
-      .filter((bundle): bundle is JobDefinitionVariableBundle => bundle !== undefined);
-
-    return jobDefinition;
   }
 
   private validateDefinitionState(definition: JobDefinitionValidationState): void {
@@ -786,106 +421,6 @@ export class JobDefinitionService {
     }
   }
 
-  private toOptionalNumber(value: unknown): number | undefined {
-    if (value === undefined || value === null || value === '') {
-      return undefined;
-    }
-
-    const numberValue = Number(value);
-    return Number.isNaN(numberValue) ? undefined : numberValue;
-  }
-
-  private normalizeCoderConfigs(
-    configs: JobDefinitionCoderConfig[] = []
-  ): ResolvedCoderAssignments {
-    const assignedCoders: number[] = [];
-    const assignedCoderConfigs: JobDefinitionCoderConfig[] = [];
-    const seenCoderIds = new Set<number>();
-
-    configs.forEach(config => {
-      const coderId = Number(config.coderId);
-      const capacityPercent = Number(config.capacityPercent);
-
-      if (!Number.isInteger(coderId) || coderId < 1) {
-        throw new BadRequestException('assignedCoderConfigs.coderId must be a positive integer.');
-      }
-
-      if (seenCoderIds.has(coderId)) {
-        throw new BadRequestException(`Duplicate coder ID in assignedCoderConfigs: ${coderId}`);
-      }
-
-      if (
-        !Number.isFinite(capacityPercent) ||
-        capacityPercent < MIN_CODER_CAPACITY_PERCENT ||
-        capacityPercent > MAX_CODER_CAPACITY_PERCENT
-      ) {
-        throw new BadRequestException(
-          `assignedCoderConfigs.capacityPercent must be between ${MIN_CODER_CAPACITY_PERCENT} and ${MAX_CODER_CAPACITY_PERCENT}.`
-        );
-      }
-
-      seenCoderIds.add(coderId);
-      assignedCoders.push(coderId);
-      assignedCoderConfigs.push({
-        coderId,
-        capacityPercent
-      });
-    });
-
-    return {
-      assignedCoders,
-      assignedCoderConfigs
-    };
-  }
-
-  private buildCoderAssignmentsFromIds(
-    coderIds: number[] = [],
-    existingConfigs: JobDefinitionCoderConfig[] = []
-  ): ResolvedCoderAssignments {
-    const existingCapacityByCoderId = new Map(
-      this.normalizeCoderConfigs(existingConfigs).assignedCoderConfigs
-        .map(config => [config.coderId, config.capacityPercent])
-    );
-
-    return this.normalizeCoderConfigs(
-      coderIds.map(coderId => ({
-        coderId: Number(coderId),
-        capacityPercent: existingCapacityByCoderId.get(Number(coderId)) ??
-          DEFAULT_CODER_CAPACITY_PERCENT
-      }))
-    );
-  }
-
-  private getStoredCoderAssignments(jobDefinition: JobDefinition): ResolvedCoderAssignments {
-    if (jobDefinition.assigned_coder_configs !== undefined && jobDefinition.assigned_coder_configs !== null) {
-      return this.normalizeCoderConfigs(jobDefinition.assigned_coder_configs || []);
-    }
-
-    return this.buildCoderAssignmentsFromIds(jobDefinition.assigned_coders || []);
-  }
-
-  private resolveCoderAssignments(
-    input: CoderAssignmentInput,
-    existingAssignments?: ResolvedCoderAssignments
-  ): ResolvedCoderAssignments {
-    if (input.assignedCoderConfigs !== undefined) {
-      return this.normalizeCoderConfigs(input.assignedCoderConfigs || []);
-    }
-
-    if (input.assignedCoders !== undefined) {
-      return this.buildCoderAssignmentsFromIds(
-        input.assignedCoders || [],
-        existingAssignments?.assignedCoderConfigs || []
-      );
-    }
-
-    if (existingAssignments) {
-      return existingAssignments;
-    }
-
-    return this.buildCoderAssignmentsFromIds([]);
-  }
-
   private validateStatusTransition(
     currentStatus: JobDefinition['status'],
     nextStatus?: JobDefinition['status']
@@ -911,81 +446,6 @@ export class JobDefinitionService {
     }
   }
 
-  private mapVariableUsageByStatusToRecord(
-    usage: Map<string, DistributionVariableUsageByStatus>
-  ): Record<string, DistributionVariableUsageByStatus> {
-    return Object.fromEntries(usage.entries());
-  }
-
-  private mapVariableUsageByStatusRecordToTotals(
-    usageByStatus: Record<string, DistributionVariableUsageByStatus>
-  ): Record<string, number> {
-    return Object.fromEntries(
-      Object.entries(usageByStatus).map(([variableKey, usage]) => [
-        variableKey,
-        usage.total
-      ])
-    );
-  }
-
-  private buildSnapshotDoubleCodingInfo(
-    doubleCodingInfo: Record<string, DistributionResultDoubleCodingInfo>
-  ): Record<string, JobDefinitionDistributionSnapshotDoubleCodingInfo> {
-    return Object.fromEntries(
-      Object.entries(doubleCodingInfo).map(([itemKey, info]) => [
-        itemKey,
-        {
-          totalCases: info.totalCases,
-          distinctCases: info.distinctCases,
-          codingTasksTotal: info.codingTasksTotal,
-          doubleCodedCases: info.doubleCodedCases,
-          singleCodedCasesAssigned: info.singleCodedCasesAssigned,
-          doubleCodedCasesPerCoderId: info.doubleCodedCasesPerCoderId || {}
-        }
-      ])
-    );
-  }
-
-  private buildDistributionSnapshot(
-    source: JobDefinitionDistributionSnapshotSource,
-    request: DefinitionDistributionRequest,
-    result: DistributionResultForSnapshot
-  ): JobDefinitionDistributionSnapshot {
-    return {
-      version: 1,
-      source,
-      createdAt: new Date().toISOString(),
-      distributionSeed: request.distributionSeed,
-      selectedVariables: request.selectedVariables,
-      selectedVariableBundles: request.selectedVariableBundles,
-      selectedCoders: request.selectedCoders.map(coder => ({
-        coderId: coder.id,
-        capacityPercent: coder.capacityPercent
-      })),
-      settings: {
-        maxCodingCases: request.maxCodingCases,
-        doubleCodingAbsolute: request.doubleCodingAbsolute,
-        doubleCodingPercentage: request.doubleCodingPercentage,
-        caseOrderingMode: request.caseOrderingMode
-      },
-      distributionByCoderId: result.distributionByCoderId || {},
-      doubleCodingInfo: this.buildSnapshotDoubleCodingInfo(result.doubleCodingInfo || {}),
-      aggregationInfo: result.aggregationInfo || {},
-      matchingFlags: result.matchingFlags || [],
-      pairDistribution: result.pairDistribution || {},
-      tasksPerCoder: result.tasksPerCoder || {},
-      coderWeights: result.coderWeights || {},
-      jobs: (result.jobs || []).map(job => ({
-        itemKey: job.itemKey,
-        coderId: job.coderId,
-        variable: job.variable,
-        jobId: job.jobId,
-        caseCount: job.caseCount
-      })),
-      ...(result.preview ? { refreshPreview: result.preview } : {})
-    };
-  }
-
   private async appendDistributionSnapshot(
     jobDefinitionId: number,
     source: JobDefinitionDistributionSnapshotSource,
@@ -1007,90 +467,102 @@ export class JobDefinitionService {
       [];
     jobDefinition.distribution_snapshots = [
       ...snapshots,
-      this.buildDistributionSnapshot(source, request, result)
+      buildDistributionSnapshot(source, request, result)
     ];
 
     await repository.save(jobDefinition);
   }
 
-  async createJobDefinition(createDto: CreateJobDefinitionDto, workspaceId: number): Promise<JobDefinition> {
-    const coderAssignments = this.resolveCoderAssignments(createDto);
-    const distributionSeed = createDto.distributionSeed || this.createDistributionSeed(workspaceId);
-    const missingsProfileId = await this.missingsProfilesService.resolveMissingsProfileId(
-      workspaceId,
-      createDto.missingsProfileId
-    );
+  async createJobDefinition(createDto: CreateJobDefinitionDto, workspaceId: number,
+                            actorUserId?: number): Promise<JobDefinition> {
+    return withWorkspaceTestResultsMutationTransaction(this.jobDefinitionRepository.manager, async transactionManager => {
+      await lockWorkspaceTestResultsMutationInTransaction(transactionManager, workspaceId);
+      const repository = transactionManager.getRepository(JobDefinition);
 
-    await this.codingJobService.assertDeriveErrorManualCodingEnabled(
-      workspaceId,
-      {
-        selectedVariables: createDto.assignedVariables || [],
-        selectedVariableBundles: createDto.assignedVariableBundles || []
-      }
-    );
-
-    this.validateDefinitionState({
-      status: createDto.status ?? 'draft',
-      assignedVariables: createDto.assignedVariables,
-      assignedVariableBundles: createDto.assignedVariableBundles,
-      assignedCoders: coderAssignments.assignedCoders,
-      durationSeconds: createDto.durationSeconds,
-      maxCodingCases: createDto.maxCodingCases,
-      doubleCodingAbsolute: createDto.doubleCodingAbsolute,
-      doubleCodingPercentage: createDto.doubleCodingPercentage,
-      caseOrderingMode: createDto.caseOrderingMode
-    });
-    await this.codingJobService.assertCodersCanCodeInWorkspace(
-      coderAssignments.assignedCoders,
-      workspaceId
-    );
-
-    const conflicts = await this.checkVariableConflicts(
-      workspaceId,
-      {
-        assignedVariables: createDto.assignedVariables || [],
-        assignedVariableBundles: createDto.assignedVariableBundles || [],
-        maxCodingCases: createDto.maxCodingCases,
-        caseOrderingMode: createDto.caseOrderingMode,
-        distributionSeed,
-        requireAssignedBundles: true
-      }
-    );
-
-    if (conflicts.length > 0) {
-      throw new BadRequestException(
-        `The following variables have no remaining cases for this job definition: ${conflicts.join(', ')}`
+      const creatorUserId = await assertCodingResourceCreation(transactionManager, workspaceId, actorUserId);
+      const coderAssignments = resolveCoderAssignments(createDto);
+      const distributionSeed = createDto.distributionSeed || createDistributionSeed(workspaceId);
+      const missingsProfileId = await this.missingsProfilesService.resolveMissingsProfileId(
+        workspaceId,
+        createDto.missingsProfileId,
+        transactionManager
       );
-    }
 
-    const jobDefinition = this.jobDefinitionRepository.create({
-      workspace_id: workspaceId,
-      name: createDto.name,
-      description: createDto.description ?? null,
-      status: createDto.status ?? 'draft',
-      assigned_variables: createDto.assignedVariables,
-      assigned_variable_bundles: this.toStoredAssignedVariableBundles(
-        createDto.assignedVariableBundles
-      ),
-      assigned_coders: coderAssignments.assignedCoders,
-      assigned_coder_configs: coderAssignments.assignedCoderConfigs,
-      missings_profile_id: missingsProfileId,
-      distribution_seed: distributionSeed,
-      duration_seconds: createDto.durationSeconds,
-      max_coding_cases: createDto.maxCodingCases,
-      double_coding_absolute: createDto.doubleCodingAbsolute,
-      double_coding_percentage: createDto.doubleCodingPercentage,
-      case_ordering_mode: createDto.caseOrderingMode,
-      show_score: createDto.showScore ?? false,
-      allow_comments: createDto.allowComments ?? true,
-      suppress_general_instructions: createDto.suppressGeneralInstructions ?? false
+      await this.codingJobService.assertDeriveErrorManualCodingEnabled(
+        workspaceId,
+        {
+          selectedVariables: createDto.assignedVariables || [],
+          selectedVariableBundles: createDto.assignedVariableBundles || []
+        }
+      );
+
+      this.validateDefinitionState({
+        status: createDto.status ?? 'draft',
+        assignedVariables: createDto.assignedVariables,
+        assignedVariableBundles: createDto.assignedVariableBundles,
+        assignedCoders: coderAssignments.assignedCoders,
+        durationSeconds: createDto.durationSeconds,
+        maxCodingCases: createDto.maxCodingCases,
+        doubleCodingAbsolute: createDto.doubleCodingAbsolute,
+        doubleCodingPercentage: createDto.doubleCodingPercentage,
+        caseOrderingMode: createDto.caseOrderingMode
+      });
+      await this.codingJobService.assertCodersCanCodeInWorkspace(
+        coderAssignments.assignedCoders,
+        workspaceId,
+        transactionManager
+      );
+
+      const conflicts = await this.checkVariableConflicts(
+        workspaceId,
+        {
+          assignedVariables: createDto.assignedVariables || [],
+          assignedVariableBundles: createDto.assignedVariableBundles || [],
+          maxCodingCases: createDto.maxCodingCases,
+          caseOrderingMode: createDto.caseOrderingMode,
+          distributionSeed,
+          requireAssignedBundles: true
+        }
+      );
+
+      if (conflicts.length > 0) {
+        throw new BadRequestException(
+          `The following variables have no remaining cases for this job definition: ${conflicts.join(', ')}`
+        );
+      }
+
+      const jobDefinition = repository.create({
+        workspace_id: workspaceId,
+        creatorUserId,
+        name: createDto.name,
+        description: createDto.description ?? null,
+        status: createDto.status ?? 'draft',
+        assigned_variables: createDto.assignedVariables,
+        assigned_variable_bundles: this.toStoredAssignedVariableBundles(
+          createDto.assignedVariableBundles
+        ),
+        assigned_coders: coderAssignments.assignedCoders,
+        assigned_coder_configs: coderAssignments.assignedCoderConfigs,
+        missings_profile_id: missingsProfileId,
+        distribution_seed: distributionSeed,
+        duration_seconds: createDto.durationSeconds,
+        max_coding_cases: createDto.maxCodingCases,
+        double_coding_absolute: createDto.doubleCodingAbsolute,
+        double_coding_percentage: createDto.doubleCodingPercentage,
+        case_ordering_mode: createDto.caseOrderingMode,
+        show_score: createDto.showScore ?? false,
+        allow_comments: createDto.allowComments ?? true,
+        suppress_general_instructions: createDto.suppressGeneralInstructions ?? false
+      });
+
+      const saved = await repository.save(jobDefinition);
+      await this.recordDefinitionEvent(transactionManager, workspaceId, saved.id, 'JOB_DEFINITION_CREATED', actorUserId);
+      return saved;
     });
-
-    return this.jobDefinitionRepository.save(jobDefinition);
   }
 
-  async getJobDefinition(id: number, workspaceId: number): Promise<JobDefinition> {
-    const jobDefinition = await this.jobDefinitionRepository.findOne({
+  async getJobDefinition(id: number, workspaceId: number, manager?: EntityManager): Promise<JobDefinition> {
+    const jobDefinition = await (manager?.getRepository(JobDefinition) || this.jobDefinitionRepository).findOne({
       where: {
         id,
         workspace_id: workspaceId
@@ -1101,7 +573,7 @@ export class JobDefinitionService {
       throw new NotFoundException(`Job definition with ID ${id} not found`);
     }
 
-    await this.hydrateAssignedVariableBundles(jobDefinition);
+    await this.hydrateAssignedVariableBundles([jobDefinition], manager);
 
     return jobDefinition;
   }
@@ -1122,41 +594,9 @@ export class JobDefinitionService {
       );
     }
 
-    const coderIds = this.getSnapshotCoderIds(snapshot);
+    const coderIds = getSnapshotCoderIds(snapshot);
     const coderNamesById = await this.getCoderNamesById(coderIds);
-    const rows = this.createDistributionCsvRows(
-      jobDefinition.id,
-      jobDefinition.name,
-      snapshot,
-      coderIds,
-      coderNamesById
-    );
-
-    return fastCsv.writeToString(rows, {
-      headers: [...JOB_DEFINITION_DISTRIBUTION_CSV_HEADERS],
-      alwaysWriteHeaders: true,
-      delimiter: ';',
-      quote: '"'
-    });
-  }
-
-  private getSnapshotCoderIds(snapshot: JobDefinitionDistributionSnapshot): number[] {
-    const coderIds = new Set<number>();
-
-    (snapshot.selectedCoders || []).forEach(coder => {
-      coderIds.add(coder.coderId);
-    });
-
-    Object.values(snapshot.distributionByCoderId || {}).forEach(coderCases => {
-      Object.keys(coderCases || {}).forEach(coderId => {
-        const parsedCoderId = Number(coderId);
-        if (Number.isFinite(parsedCoderId)) {
-          coderIds.add(parsedCoderId);
-        }
-      });
-    });
-
-    return Array.from(coderIds).sort((a, b) => a - b);
+    return writeDistributionCsv(jobDefinition, snapshot, coderIds, coderNamesById);
   }
 
   private async getCoderNamesById(coderIds: number[]): Promise<Map<number, string>> {
@@ -1166,90 +606,6 @@ export class JobDefinitionService {
 
     const users = await this.usersRepository.find({ where: { id: In(coderIds) } });
     return new Map(users.map(user => [user.id, user.username]));
-  }
-
-  private createDistributionCsvRows(
-    jobDefinitionId: number,
-    jobDefinitionName: string,
-    snapshot: JobDefinitionDistributionSnapshot,
-    coderIds: number[],
-    coderNamesById: Map<number, string>
-  ): JobDefinitionDistributionCsvRow[] {
-    return Object.entries(snapshot.distributionByCoderId || {})
-      .sort(([itemKeyA], [itemKeyB]) => itemKeyA.localeCompare(itemKeyB))
-      .flatMap(([itemKey, coderCases]) => {
-        const doubleCodingInfo = snapshot.doubleCodingInfo?.[itemKey];
-        const fallbackTotalCases = Object.values(coderCases || {}).reduce(
-          (sum, caseCount) => sum + caseCount,
-          0
-        );
-        const totalCases = this.getSnapshotDistinctCaseCount(
-          doubleCodingInfo,
-          snapshot.aggregationInfo?.[itemKey]?.uniqueCases,
-          fallbackTotalCases
-        );
-
-        return coderIds.map(coderId => ({
-          'Job-Definition-ID': jobDefinitionId,
-          'Job-Definition-Name': sanitizeCsvText(jobDefinitionName),
-          'Snapshot-Zeitpunkt': sanitizeCsvText(snapshot.createdAt),
-          Quelle: sanitizeCsvText(this.getSnapshotSourceLabel(snapshot.source)),
-          Typ: sanitizeCsvText(this.getSnapshotItemType(itemKey)),
-          'Variable/Buendel': sanitizeCsvText(this.getSnapshotItemLabel(snapshot, itemKey)),
-          'Coder-ID': coderId,
-          Coder: sanitizeCsvText(coderNamesById.get(coderId) || `Coder ${coderId}`),
-          Fallzahl: coderCases?.[String(coderId)] || 0,
-          Gesamt: totalCases,
-          'Doppelt kodiert': doubleCodingInfo?.doubleCodedCases || 0,
-          'Einfach zugewiesen': doubleCodingInfo?.singleCodedCasesAssigned || 0,
-          'Doppelt kodiert fuer Coder': doubleCodingInfo?.doubleCodedCasesPerCoderId?.[String(coderId)] || 0
-        }));
-      });
-  }
-
-  private getSnapshotDistinctCaseCount(
-    doubleCodingInfo: JobDefinitionDistributionSnapshotDoubleCodingInfo | undefined,
-    aggregationUniqueCases: number | undefined,
-    fallbackTotalCases: number
-  ): number {
-    const legacySelectedCases = doubleCodingInfo ?
-      doubleCodingInfo.doubleCodedCases + doubleCodingInfo.singleCodedCasesAssigned :
-      undefined;
-    const snapshotCaseCount = [
-      doubleCodingInfo?.distinctCases,
-      legacySelectedCases,
-      aggregationUniqueCases,
-      doubleCodingInfo?.totalCases,
-      fallbackTotalCases
-    ].find(caseCount => typeof caseCount === 'number' && Number.isFinite(caseCount));
-
-    return snapshotCaseCount ?? fallbackTotalCases;
-  }
-
-  private getSnapshotSourceLabel(source: JobDefinitionDistributionSnapshotSource): string {
-    return source === 'refresh' ? 'Neuverteilung' : 'Ersterstellung';
-  }
-
-  private getSnapshotItemType(itemKey: string): string {
-    return itemKey.startsWith('bundle:') ? 'Buendel' : 'Variable';
-  }
-
-  private getSnapshotItemLabel(
-    snapshot: JobDefinitionDistributionSnapshot,
-    itemKey: string
-  ): string {
-    if (itemKey.startsWith('bundle:')) {
-      const bundleId = Number(itemKey.slice('bundle:'.length));
-      const bundle = snapshot.selectedVariableBundles.find(selectedBundle => selectedBundle.id === bundleId);
-      return bundle?.name || itemKey;
-    }
-
-    const parts = itemKey.split('::');
-    if (parts.length === 2) {
-      return `${parts[0]} -> ${parts[1]}`;
-    }
-
-    return itemKey;
   }
 
   private async attachCreatedJobsCounts(
@@ -1268,130 +624,53 @@ export class JobDefinitionService {
       definitionsByWorkspaceId.set(definition.workspace_id, workspaceDefinitions);
     });
 
-    const workspaceEntries = Array.from(definitionsByWorkspaceId.entries());
-
-    await Promise.all(
-      workspaceEntries.map(async ([definitionWorkspaceId, workspaceDefinitions]) => {
-        const definitionIds = workspaceDefinitions
-          .map(definition => definition.id)
-          .filter((definitionId): definitionId is number => definitionId !== undefined);
-        const [
-          countsByDefinitionId,
-          blockingCountsByDefinitionId
-        ] = await Promise.all([
-          this.codingJobService.getCodingJobCountsByDefinitionIds(
-            definitionWorkspaceId,
-            definitionIds
-          ),
-          this.codingJobService.getBlockingCodingJobCountsByDefinitionIds(
-            definitionWorkspaceId,
-            definitionIds
-          )
-        ]);
-        const plannedUsageByDefinitionId = new Map<number, Record<string, number>>();
-        const plannedUsageByStatusByDefinitionId =
-          new Map<number, Record<string, DistributionVariableUsageByStatus>>();
-
-        if (options.includePlannedUsage) {
-          const usageRequestPromises: Promise<PlannedVariableUsageBatchRequest | undefined>[] =
-            workspaceDefinitions.map(async definition => {
-              if (definition.id === undefined) {
-                return undefined;
-              }
-
-              const createdJobsCount = countsByDefinitionId.get(definition.id) || 0;
-              if (createdJobsCount > 0) {
-                plannedUsageByDefinitionId.set(definition.id, {});
-                plannedUsageByStatusByDefinitionId.set(definition.id, {});
-                return undefined;
-              }
-
-              const hydratedBundles = await this.hydrateVariableBundles(
-                definition.assigned_variable_bundles || []
-              );
-
-              return this.buildPlannedVariableUsageBatchRequest(definition.id, {
-                id: definition.id,
-                assigned_variables: definition.assigned_variables || [],
-                assigned_variable_bundles: hydratedBundles,
-                max_coding_cases: definition.max_coding_cases,
-                case_ordering_mode: definition.case_ordering_mode,
-                distribution_seed: this.getDefinitionDistributionSeed(definition)
-              });
-            });
-          const usageRequests = (await Promise.all(usageRequestPromises))
-            .filter((request): request is PlannedVariableUsageBatchRequest => request !== undefined);
-
-          if (usageRequests.length > 0) {
-            const usageByDefinitionId = await this.codingJobService.calculateDistributionVariableUsageByStatusBatch(
-              definitionWorkspaceId,
-              usageRequests
-            );
-
-            usageRequests.forEach(request => {
-              if (typeof request.key === 'number') {
-                const usageByStatus = this.mapVariableUsageByStatusToRecord(
-                  usageByDefinitionId.get(request.key) || new Map()
-                );
-                plannedUsageByStatusByDefinitionId.set(request.key, usageByStatus);
-                plannedUsageByDefinitionId.set(
-                  request.key,
-                  this.mapVariableUsageByStatusRecordToTotals(usageByStatus)
-                );
-              }
-            });
-          }
-        }
-
-        workspaceDefinitions.forEach(definition => {
-          const createdJobsCount = definition.id === undefined ?
-            0 :
-            countsByDefinitionId.get(definition.id) || 0;
-          const blockingCreatedJobsCount = definition.id === undefined ?
-            0 :
-            blockingCountsByDefinitionId.get(definition.id) || 0;
-          Object.assign(definition, {
-            createdJobsCount,
-            created_jobs_count: createdJobsCount,
-            blockingCreatedJobsCount,
-            blocking_created_jobs_count: blockingCreatedJobsCount,
-            openCreatedJobsCount: blockingCreatedJobsCount,
-            open_created_jobs_count: blockingCreatedJobsCount,
-            plannedVariableUsage: definition.id === undefined ?
-              {} :
-              plannedUsageByDefinitionId.get(definition.id) || {},
-            planned_variable_usage: definition.id === undefined ?
-              {} :
-              plannedUsageByDefinitionId.get(definition.id) || {},
-            plannedVariableUsageByStatus: definition.id === undefined ?
-              {} :
-              plannedUsageByStatusByDefinitionId.get(definition.id) || {},
-            planned_variable_usage_by_status: definition.id === undefined ?
-              {} :
-              plannedUsageByStatusByDefinitionId.get(definition.id) || {}
-          });
+    const counts = new Map<JobDefinition, {
+      created: number;
+      blocking: number;
+      usage?: Map<string, DistributionVariableUsageByStatus>;
+    }>();
+    await Promise.all(Array.from(definitionsByWorkspaceId, async ([workspaceId, group]) => {
+      const ids = group.map(definition => definition.id);
+      const [created, blocking] = await Promise.all([
+        this.codingJobService.getCodingJobCountsByDefinitionIds(workspaceId, ids),
+        this.codingJobService.getBlockingCodingJobCountsByDefinitionIds(workspaceId, ids)
+      ]);
+      const requests = options.includePlannedUsage ?
+        definitionsForPlanning(group, created).map(buildDefinitionUsageRequest) :
+        [];
+      const planned = requests.length ?
+        await this.codingJobService.calculateDistributionVariableUsageByStatusBatch(workspaceId, requests) :
+        undefined;
+      group.forEach(definition => {
+        counts.set(definition, {
+          created: created.get(definition.id) ?? 0,
+          blocking: blocking.get(definition.id) ?? 0,
+          usage: planned?.get(definition.id)
         });
-      })
-    );
+      });
+    }));
 
-    definitions.forEach(definition => {
-      if (!Object.prototype.hasOwnProperty.call(definition, 'createdJobsCount')) {
-        Object.assign(definition, {
-          createdJobsCount: 0,
-          created_jobs_count: 0,
-          blockingCreatedJobsCount: 0,
-          blocking_created_jobs_count: 0,
-          openCreatedJobsCount: 0,
-          open_created_jobs_count: 0,
-          plannedVariableUsage: {},
-          planned_variable_usage: {},
-          plannedVariableUsageByStatus: {},
-          planned_variable_usage_by_status: {}
-        });
-      }
+    // Both naming conventions are part of the list response.
+    return definitions.map(definition => {
+      const summary = counts.get(definition);
+      const created = summary?.created ?? 0;
+      const blocking = summary?.blocking ?? 0;
+      const usage = summary?.usage ?? new Map<string, DistributionVariableUsageByStatus>();
+      const byStatus = Object.fromEntries(usage);
+      const totals = Object.fromEntries(Array.from(usage, ([key, value]) => [key, value.total]));
+      return Object.assign(definition, {
+        createdJobsCount: created,
+        created_jobs_count: created,
+        blockingCreatedJobsCount: blocking,
+        blocking_created_jobs_count: blocking,
+        openCreatedJobsCount: blocking,
+        open_created_jobs_count: blocking,
+        plannedVariableUsage: totals,
+        planned_variable_usage: totals,
+        plannedVariableUsageByStatus: byStatus,
+        planned_variable_usage_by_status: byStatus
+      });
     });
-
-    return definitions as JobDefinitionWithCreatedJobsCount[];
   }
 
   async getJobDefinitions(
@@ -1407,9 +686,7 @@ export class JobDefinitionService {
       order: { created_at: 'DESC' }
     });
 
-    for (const definition of definitions) {
-      await this.hydrateAssignedVariableBundles(definition);
-    }
+    await this.hydrateAssignedVariableBundles(definitions);
 
     return this.attachCreatedJobsCounts(definitions, options);
   }
@@ -1461,10 +738,10 @@ export class JobDefinitionService {
   private normalizeBundlesForComparison(
     bundles?: JobDefinitionVariableBundle[]
   ): {
-      id: number;
-      caseOrderingMode?: CaseOrderingMode;
-      variables: JobDefinitionVariable[];
-    }[] {
+    id: number;
+    caseOrderingMode?: CaseOrderingMode;
+    variables: JobDefinitionVariable[];
+  }[] {
     return (bundles || [])
       .map(bundle => ({
         id: Number(bundle.id),
@@ -1574,7 +851,7 @@ export class JobDefinitionService {
   }
 
   private doubleCodingValue(value: unknown): number {
-    return Number(this.toOptionalNumber(value) || 0);
+    return Number(toOptionalNumber(value) || 0);
   }
 
   private async getCreatedJobsCount(jobDefinition: JobDefinition): Promise<number> {
@@ -1629,7 +906,7 @@ export class JobDefinitionService {
       (updateDto.assignedCoders !== undefined ||
         updateDto.assignedCoderConfigs !== undefined) &&
       this.valuesDiffer(
-        this.getStoredCoderAssignments(jobDefinition).assignedCoders,
+        getStoredCoderAssignments(jobDefinition).assignedCoders,
         nextCoderAssignments.assignedCoders
       )
     ) {
@@ -1639,7 +916,7 @@ export class JobDefinitionService {
     if (
       updateDto.assignedCoderConfigs !== undefined &&
       this.valuesDiffer(
-        this.getStoredCoderAssignments(jobDefinition).assignedCoderConfigs,
+        getStoredCoderAssignments(jobDefinition).assignedCoderConfigs,
         nextCoderAssignments.assignedCoderConfigs
       )
     ) {
@@ -1655,8 +932,8 @@ export class JobDefinitionService {
 
     if (
       updateDto.maxCodingCases !== undefined &&
-      this.toOptionalNumber(updateDto.maxCodingCases) !==
-        this.toOptionalNumber(jobDefinition.max_coding_cases)
+      toOptionalNumber(updateDto.maxCodingCases) !==
+        toOptionalNumber(jobDefinition.max_coding_cases)
     ) {
       changedFields.push('maxCodingCases');
     }
@@ -1764,18 +1041,21 @@ export class JobDefinitionService {
     updateDto: UpdateJobDefinitionDto,
     options: PrepareJobDefinitionUpdateOptions = {}
   ): Promise<PreparedJobDefinitionUpdate> {
-    const jobDefinition = await this.getJobDefinition(id, workspaceId);
-    const existingCoderAssignments = this.getStoredCoderAssignments(jobDefinition);
-    const nextCoderAssignments = this.resolveCoderAssignments(updateDto, existingCoderAssignments);
-    const distributionSeed = this.getDefinitionDistributionSeed(jobDefinition);
+    const manager = options.manager;
+    const jobDefinition = await this.getJobDefinition(id, workspaceId, manager);
+    const existingCoderAssignments = getStoredCoderAssignments(jobDefinition);
+    const nextCoderAssignments = resolveCoderAssignments(updateDto, existingCoderAssignments);
+    const distributionSeed = getDefinitionDistributionSeed(jobDefinition);
     const currentMissingsProfileId = await this.missingsProfilesService.resolveMissingsProfileId(
       jobDefinition.workspace_id,
-      jobDefinition.missings_profile_id
+      jobDefinition.missings_profile_id,
+      manager
     );
     const nextMissingsProfileId = updateDto.missingsProfileId !== undefined ?
       await this.missingsProfilesService.resolveMissingsProfileId(
         jobDefinition.workspace_id,
-        updateDto.missingsProfileId
+        updateDto.missingsProfileId,
+        manager
       ) :
       currentMissingsProfileId;
     const nextAssignedVariables = updateDto.assignedVariables !== undefined ?
@@ -1801,7 +1081,7 @@ export class JobDefinitionService {
         jobDefinition.max_coding_cases,
       doubleCodingAbsolute: updateDto.doubleCodingAbsolute ?? jobDefinition.double_coding_absolute,
       doubleCodingPercentage: updateDto.doubleCodingPercentage ??
-        this.toOptionalNumber(jobDefinition.double_coding_percentage),
+        toOptionalNumber(jobDefinition.double_coding_percentage),
       caseOrderingMode: updateDto.caseOrderingMode ?? jobDefinition.case_ordering_mode
     };
 
@@ -1831,7 +1111,8 @@ export class JobDefinitionService {
     if (coderAssignmentsChanged || approvesDefinition) {
       await this.codingJobService.assertCodersCanCodeInWorkspace(
         nextCoderAssignments.assignedCoders,
-        jobDefinition.workspace_id
+        jobDefinition.workspace_id,
+        manager
       );
     }
 
@@ -1922,31 +1203,39 @@ export class JobDefinitionService {
     }
   }
 
-  async updateJobDefinition(id: number, workspaceId: number, updateDto: UpdateJobDefinitionDto): Promise<JobDefinition> {
-    const normalizedId = Number(id);
-    const preparedUpdate = await this.prepareJobDefinitionUpdate(
-      normalizedId,
-      workspaceId,
-      updateDto
-    );
-    if (
-      preparedUpdate.createdJobsCount > 0 &&
-      preparedUpdate.changedExistingJobBoundFields.length > 0
-    ) {
-      throw new BadRequestException(
-        `Cannot update job definition ${normalizedId} because existing coding jobs must be refreshed for changes to: ${preparedUpdate.changedExistingJobBoundFields.join(', ')}`
-      );
-    }
+  async updateJobDefinition(id: number, workspaceId: number, updateDto: UpdateJobDefinitionDto,
+                            actorUserId?: number): Promise<JobDefinition> {
+    return withWorkspaceTestResultsMutationTransaction(this.jobDefinitionRepository.manager, async transactionManager => {
+      await lockWorkspaceTestResultsMutationInTransaction(transactionManager, workspaceId);
+      const repository = transactionManager.getRepository(JobDefinition);
 
-    const syncExistingJobDisplayOptions = preparedUpdate.createdJobsCount > 0 &&
+      await assertCodingResourceMutation(repository.manager, workspaceId, 'definition', id, actorUserId);
+      const normalizedId = Number(id);
+      const preparedUpdate = await this.prepareJobDefinitionUpdate(
+        normalizedId,
+        workspaceId,
+        updateDto,
+        { manager: transactionManager }
+      );
+      if (
+        preparedUpdate.createdJobsCount > 0 &&
+      preparedUpdate.changedExistingJobBoundFields.length > 0
+      ) {
+        throw new BadRequestException(
+          `Cannot update job definition ${normalizedId} because existing coding jobs must be refreshed for changes to: ${preparedUpdate.changedExistingJobBoundFields.join(', ')}`
+        );
+      }
+
+      const syncExistingJobDisplayOptions = preparedUpdate.createdJobsCount > 0 &&
       (
         updateDto.showScore !== undefined ||
         updateDto.allowComments !== undefined ||
         updateDto.suppressGeneralInstructions !== undefined
       );
 
-    if (syncExistingJobDisplayOptions) {
-      return this.jobDefinitionRepository.manager.transaction(async manager => {
+      if (syncExistingJobDisplayOptions) {
+        const manager = transactionManager;
+        await assertCodingResourceMutation(manager, workspaceId, 'definition', normalizedId, actorUserId);
         const savedDefinition = await manager
           .getRepository(JobDefinition)
           .save(preparedUpdate.updatedDefinition);
@@ -1959,71 +1248,83 @@ export class JobDefinitionService {
             allowComments: updateDto.allowComments,
             suppressGeneralInstructions: updateDto.suppressGeneralInstructions
           },
-          manager
+          manager,
+          actorUserId
         );
 
+        await this.recordDefinitionEvent(transactionManager, workspaceId, id, 'JOB_DEFINITION_UPDATED', actorUserId);
         return savedDefinition;
-      });
-    }
+      }
 
-    return this.jobDefinitionRepository.save(
-      preparedUpdate.updatedDefinition
-    );
+      const saved = await repository.save(preparedUpdate.updatedDefinition);
+      await this.recordDefinitionEvent(transactionManager, workspaceId, id, 'JOB_DEFINITION_UPDATED', actorUserId);
+      return saved;
+    });
   }
 
-  async approveJobDefinition(id: number, workspaceId: number, approveDto: ApproveJobDefinitionDto): Promise<JobDefinition> {
-    const jobDefinition = await this.getJobDefinition(id, workspaceId);
-    const coderAssignments = this.getStoredCoderAssignments(jobDefinition);
+  async approveJobDefinition(id: number, workspaceId: number, approveDto: ApproveJobDefinitionDto,
+                             actorUserId?: number): Promise<JobDefinition> {
+    return withWorkspaceTestResultsMutationTransaction(this.jobDefinitionRepository.manager, async transactionManager => {
+      await lockWorkspaceTestResultsMutationInTransaction(transactionManager, workspaceId);
+      const repository = transactionManager.getRepository(JobDefinition);
 
-    this.validateStatusTransition(jobDefinition.status, approveDto.status);
-    this.validateDefinitionState({
-      status: approveDto.status,
-      assignedVariables: jobDefinition.assigned_variables || [],
-      assignedVariableBundles: jobDefinition.assigned_variable_bundles || [],
-      assignedCoders: coderAssignments.assignedCoders,
-      durationSeconds: jobDefinition.duration_seconds,
-      maxCodingCases: jobDefinition.max_coding_cases,
-      doubleCodingAbsolute: jobDefinition.double_coding_absolute,
-      doubleCodingPercentage: this.toOptionalNumber(jobDefinition.double_coding_percentage),
-      caseOrderingMode: jobDefinition.case_ordering_mode
+      await assertCodingResourceMutation(repository.manager, workspaceId, 'definition', id, actorUserId);
+      const jobDefinition = await this.getJobDefinition(id, workspaceId, transactionManager);
+      const coderAssignments = getStoredCoderAssignments(jobDefinition);
+
+      this.validateStatusTransition(jobDefinition.status, approveDto.status);
+      this.validateDefinitionState({
+        status: approveDto.status,
+        assignedVariables: jobDefinition.assigned_variables || [],
+        assignedVariableBundles: jobDefinition.assigned_variable_bundles || [],
+        assignedCoders: coderAssignments.assignedCoders,
+        durationSeconds: jobDefinition.duration_seconds,
+        maxCodingCases: jobDefinition.max_coding_cases,
+        doubleCodingAbsolute: jobDefinition.double_coding_absolute,
+        doubleCodingPercentage: toOptionalNumber(jobDefinition.double_coding_percentage),
+        caseOrderingMode: jobDefinition.case_ordering_mode
+      });
+
+      if (approveDto.status === jobDefinition.status) {
+        return jobDefinition;
+      }
+
+      if (approveDto.status === 'pending_review' && jobDefinition.status === 'draft') {
+        jobDefinition.status = 'pending_review';
+      } else if (approveDto.status === 'approved' && ['draft', 'pending_review'].includes(jobDefinition.status)) {
+        await this.codingJobService.assertDeriveErrorManualCodingEnabled(
+          workspaceId,
+          buildPlannedVariableUsageBatchRequest(jobDefinition.id, {
+            id: jobDefinition.id,
+            assigned_variables: jobDefinition.assigned_variables || [],
+            assigned_variable_bundles: jobDefinition.assigned_variable_bundles || [],
+            max_coding_cases: jobDefinition.max_coding_cases,
+            case_ordering_mode: jobDefinition.case_ordering_mode,
+            distribution_seed: getDefinitionDistributionSeed(jobDefinition)
+          })
+        );
+        await this.codingJobService.assertCodersCanCodeInWorkspace(
+          coderAssignments.assignedCoders,
+          jobDefinition.workspace_id,
+          transactionManager
+        );
+        // Validate variable availability before approving
+        await this.validateVariableAvailability(jobDefinition);
+        jobDefinition.status = 'approved';
+      } else {
+        throw new BadRequestException(`Invalid status transition from ${jobDefinition.status} to ${approveDto.status}`);
+      }
+
+      jobDefinition.missings_profile_id = await this.missingsProfilesService.resolveMissingsProfileId(
+        jobDefinition.workspace_id,
+        jobDefinition.missings_profile_id,
+        transactionManager
+      );
+
+      const savedDefinition = await repository.save(jobDefinition);
+      await this.recordDefinitionEvent(transactionManager, workspaceId, id, approveDto.status === 'approved' ? 'JOB_DEFINITION_APPROVED' : 'JOB_DEFINITION_UPDATED', actorUserId);
+      return savedDefinition;
     });
-
-    if (approveDto.status === jobDefinition.status) {
-      return jobDefinition;
-    }
-
-    if (approveDto.status === 'pending_review' && jobDefinition.status === 'draft') {
-      jobDefinition.status = 'pending_review';
-    } else if (approveDto.status === 'approved' && ['draft', 'pending_review'].includes(jobDefinition.status)) {
-      await this.codingJobService.assertDeriveErrorManualCodingEnabled(
-        workspaceId,
-        this.buildPlannedVariableUsageBatchRequest(jobDefinition.id, {
-          id: jobDefinition.id,
-          assigned_variables: jobDefinition.assigned_variables || [],
-          assigned_variable_bundles: jobDefinition.assigned_variable_bundles || [],
-          max_coding_cases: jobDefinition.max_coding_cases,
-          case_ordering_mode: jobDefinition.case_ordering_mode,
-          distribution_seed: this.getDefinitionDistributionSeed(jobDefinition)
-        })
-      );
-      await this.codingJobService.assertCodersCanCodeInWorkspace(
-        coderAssignments.assignedCoders,
-        jobDefinition.workspace_id
-      );
-      // Validate variable availability before approving
-      await this.validateVariableAvailability(jobDefinition);
-      jobDefinition.status = 'approved';
-    } else {
-      throw new BadRequestException(`Invalid status transition from ${jobDefinition.status} to ${approveDto.status}`);
-    }
-
-    jobDefinition.missings_profile_id = await this.missingsProfilesService.resolveMissingsProfileId(
-      jobDefinition.workspace_id,
-      jobDefinition.missings_profile_id
-    );
-
-    const savedDefinition = await this.jobDefinitionRepository.save(jobDefinition);
-    return savedDefinition;
   }
 
   /**
@@ -2038,7 +1339,7 @@ export class JobDefinitionService {
         assignedVariableBundles: jobDefinition.assigned_variable_bundles || [],
         maxCodingCases: jobDefinition.max_coding_cases,
         caseOrderingMode: jobDefinition.case_ordering_mode,
-        distributionSeed: this.getDefinitionDistributionSeed(jobDefinition),
+        distributionSeed: getDefinitionDistributionSeed(jobDefinition),
         excludeJobDefinitionId: jobDefinition.id
       }
     );
@@ -2050,10 +1351,18 @@ export class JobDefinitionService {
     }
   }
 
-  async deleteJobDefinition(id: number, workspaceId: number): Promise<void> {
-    const jobDefinition = await this.getJobDefinition(id, workspaceId);
-    await this.assertJobDefinitionHasNoBlockingCreatedJobs(jobDefinition);
-    await this.jobDefinitionRepository.remove(jobDefinition);
+  async deleteJobDefinition(id: number, workspaceId: number,
+                            actorUserId?: number): Promise<void> {
+    return withWorkspaceTestResultsMutationTransaction(this.jobDefinitionRepository.manager, async transactionManager => {
+      await lockWorkspaceTestResultsMutationInTransaction(transactionManager, workspaceId);
+      const repository = transactionManager.getRepository(JobDefinition);
+
+      await assertCodingResourceMutation(repository.manager, workspaceId, 'definition', id, actorUserId);
+      const jobDefinition = await this.getJobDefinition(id, workspaceId, transactionManager);
+      await this.assertJobDefinitionHasNoBlockingCreatedJobs(jobDefinition);
+      await repository.remove(jobDefinition);
+      await this.recordDefinitionEvent(transactionManager, workspaceId, id, 'JOB_DEFINITION_DELETED', actorUserId);
+    });
   }
 
   async getApprovedJobDefinitions(workspaceId?: number): Promise<JobDefinition[]> {
@@ -2076,9 +1385,7 @@ export class JobDefinitionService {
       });
     }
 
-    for (const definition of definitions) {
-      await this.hydrateAssignedVariableBundles(definition);
-    }
+    await this.hydrateAssignedVariableBundles(definitions);
 
     return definitions;
   }
@@ -2088,89 +1395,33 @@ export class JobDefinitionService {
     workspaceId: number,
     providedJobDefinition?: JobDefinition
   ): Promise<DefinitionDistributionRequest> {
-    const jobDefinition = providedJobDefinition ||
+    // Resolve the full bundle for the request without changing what the update transaction saves.
+    const jobDefinition = providedJobDefinition ?
+      { ...providedJobDefinition } :
       await this.getJobDefinition(jobDefinitionId, workspaceId);
 
     if (jobDefinition.status !== 'approved') {
       throw new BadRequestException('Only approved job definitions can be used to create coding jobs');
     }
 
-    const variableBundleIds = jobDefinition.assigned_variable_bundles?.map(bundle => bundle.id) || [];
-    const fullVariableBundles = variableBundleIds.length > 0 ?
-      await this.variableBundleRepository.find({
-        where: { id: In(variableBundleIds) }
-      }) :
-      [];
-    const fullVariableBundlesById = new Map(
-      fullVariableBundles.map(bundle => [bundle.id, bundle])
-    );
-
-    const savedBundleModes = new Map(
-      (jobDefinition.assigned_variable_bundles || [])
-        .map(bundle => [bundle.id, bundle.caseOrderingMode])
-    );
-    const hydratedBundles = (jobDefinition.assigned_variable_bundles || [])
-      .map((savedBundle): JobDefinitionDistributionVariableBundle | undefined => {
-        const fullBundle = fullVariableBundlesById.get(savedBundle.id);
-        if (!fullBundle) {
-          return undefined;
-        }
-        return {
-          id: fullBundle.id,
-          name: fullBundle.name,
-          variables: this.mergeSavedBundleVariableOptions(
-            fullBundle.variables || [],
-            savedBundle.variables || []
-          ),
-          caseOrderingMode: savedBundleModes.get(fullBundle.id)
-        };
-      })
-      .filter((bundle): bundle is JobDefinitionDistributionVariableBundle => bundle !== undefined);
-    const variableSelection = this.buildDistributionVariableSelection(
-      jobDefinition.assigned_variables || [],
-      hydratedBundles
-    );
-    const coderAssignments = this.getStoredCoderAssignments(jobDefinition);
-    const capacityByCoderId = new Map(
-      coderAssignments.assignedCoderConfigs.map(config => [config.coderId, config.capacityPercent])
-    );
+    if (providedJobDefinition) {
+      await this.hydrateAssignedVariableBundles([jobDefinition]);
+    }
+    const coderAssignments = getStoredCoderAssignments(jobDefinition);
     const assignedCoderIds = coderAssignments.assignedCoders;
     const assignedUsers = assignedCoderIds.length > 0 ?
       await this.usersRepository.find({ where: { id: In(assignedCoderIds) } }) :
       [];
-    const assignedUsersById = new Map(assignedUsers.map(user => [user.id, user]));
     const missingsProfileId = await this.missingsProfilesService.resolveMissingsProfileId(
       workspaceId,
       jobDefinition.missings_profile_id
     );
-    const selectedCoders = assignedCoderIds.map(coderId => {
-      const username = assignedUsersById.get(coderId)?.username || `Coder ${coderId}`;
-      return {
-        id: coderId,
-        name: username,
-        username,
-        capacityPercent: capacityByCoderId.get(coderId) ?? DEFAULT_CODER_CAPACITY_PERCENT
-      };
-    });
-
-    return {
-      selectedVariables: variableSelection.selectedVariables,
-      selectedVariableBundles: variableSelection.selectedVariableBundles,
-      selectedCoders,
-      doubleCodingAbsolute: jobDefinition.double_coding_absolute,
-      doubleCodingPercentage: this.toOptionalNumber(jobDefinition.double_coding_percentage),
-      caseOrderingMode: jobDefinition.case_ordering_mode,
-      maxCodingCases: jobDefinition.max_coding_cases,
-      jobDefinitionId,
-      distributionSeed: this.getDefinitionDistributionSeed(jobDefinition),
-      showScore: jobDefinition.show_score,
-      allowComments: jobDefinition.allow_comments,
-      suppressGeneralInstructions: jobDefinition.suppress_general_instructions,
-      missingsProfileId
-    };
+    return buildDistributionRequest(jobDefinition, coderAssignments, assignedUsers, missingsProfileId);
   }
 
-  async createCodingJobFromDefinition(jobDefinitionId: number, workspaceId: number) {
+  async createCodingJobFromDefinition(jobDefinitionId: number, workspaceId: number,
+                                      actorUserId?: number) {
+    await assertCodingResourceMutation(this.jobDefinitionRepository.manager, workspaceId, 'definition', jobDefinitionId, actorUserId);
     const request = await this.buildDistributionRequestFromDefinition(jobDefinitionId, workspaceId);
     return this.codingJobService.createDistributedCodingJobs(
       workspaceId,
@@ -2183,7 +1434,8 @@ export class JobDefinitionService {
           result,
           manager
         );
-      }
+      },
+      actorUserId
     );
   }
 
@@ -2234,8 +1486,10 @@ export class JobDefinitionService {
 
   async refreshCodingJobFromDefinition(
     jobDefinitionId: number,
-    workspaceId: number
+    workspaceId: number,
+    actorUserId?: number
   ): Promise<JobDefinitionRefreshApplyResultDto> {
+    await assertCodingResourceMutation(this.jobDefinitionRepository.manager, workspaceId, 'definition', jobDefinitionId, actorUserId);
     const request = await this.buildDistributionRequestFromDefinition(jobDefinitionId, workspaceId);
     const result = await this.codingJobService.refreshDistributedCodingJobs(
       workspaceId,
@@ -2248,7 +1502,8 @@ export class JobDefinitionService {
           transactionResult,
           manager
         );
-      }
+      },
+      actorUserId
     );
     if (!result.success) {
       throw new BadRequestException(result.message);
@@ -2265,8 +1520,10 @@ export class JobDefinitionService {
   async refreshCodingJobFromUpdatedDefinition(
     jobDefinitionId: number,
     workspaceId: number,
-    updateDto: UpdateJobDefinitionDto
+    updateDto: UpdateJobDefinitionDto,
+    actorUserId?: number
   ): Promise<JobDefinitionRefreshApplyResultDto> {
+    await assertCodingResourceMutation(this.jobDefinitionRepository.manager, workspaceId, 'definition', jobDefinitionId, actorUserId);
     const preparedUpdate = await this.prepareJobDefinitionUpdate(
       jobDefinitionId,
       workspaceId,
@@ -2288,6 +1545,7 @@ export class JobDefinitionService {
         await manager.getRepository(JobDefinition).save(
           preparedUpdate.updatedDefinition
         );
+        await this.recordDefinitionEvent(manager, workspaceId, jobDefinitionId, 'JOB_DEFINITION_UPDATED', actorUserId);
         await this.appendDistributionSnapshot(
           jobDefinitionId,
           'refresh',
@@ -2295,7 +1553,8 @@ export class JobDefinitionService {
           transactionResult,
           manager
         );
-      }
+      },
+      actorUserId
     );
 
     if (!result.success) {
@@ -2308,5 +1567,19 @@ export class JobDefinitionService {
       preview: result.preview,
       jobsCreated: result.jobsCreated
     };
+  }
+
+  private recordDefinitionEvent(manager: EntityManager, workspaceId: number, id: number,
+                                eventType: string, actorUserId?: number) {
+    return JournalService.recordEventInTransaction(manager, {
+      workspaceId,
+      actorUserId,
+      actorType: actorUserId ? 'user' : 'system',
+      eventType,
+      entityType: 'job-definition',
+      entityId: id,
+      result: 'success',
+      summary: eventType
+    });
   }
 }

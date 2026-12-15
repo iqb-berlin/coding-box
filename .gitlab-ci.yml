@@ -22,16 +22,47 @@ stages:
 
 image: ${DOCKER_HUB_PROXY}${BASE_IMAGE}
 
+workflow:
+  rules:
+    # Feature-branch push pipelines include the complete develop-PR job set.
+    # Suppress only the matching same-repository GitHub PR event; keep main PRs
+    # and incomplete/foreign PR metadata on their existing validation path.
+    - if: $CI_PIPELINE_SOURCE == "external_pull_request_event" &&
+        $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop" &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_NAME &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_NAME == $CI_COMMIT_BRANCH &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_NAME != "develop" &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_NAME != "main" &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_REPOSITORY &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_REPOSITORY == $CI_EXTERNAL_PULL_REQUEST_TARGET_REPOSITORY &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_SHA &&
+        $CI_EXTERNAL_PULL_REQUEST_SOURCE_BRANCH_SHA == $CI_COMMIT_SHA
+      when: never
+    # The GitHub project bot cannot pull from the group-level Dependency Proxy.
+    # Use the same public upstream images without granting it group access.
+    - if: $CI_PIPELINE_SOURCE == "external_pull_request_event" && ($CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop" || $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "main")
+      variables:
+        DOCKER_HUB_PROXY: ""
+        DOCKER_IMAGE: docker:28
+        DOCKER_SERVICE: docker:28-dind
+        TRAEFIK_BASE_IMAGE: traefik:v2.11
+        TRIVY_IMAGE: aquasec/trivy:latest
+    - when: always
+
 variables:
   REGISTRY: "${CI_REGISTRY}"
   REGISTRY_USER: "${CI_REGISTRY_USER}"
   REGISTRY_PASSWORD: "${CI_REGISTRY_PASSWORD}"
   REGISTRY_PROJECT: "/${CI_PROJECT_PATH}/"
   DOCKER_HUB_PROXY: "${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/"
-  BASE_IMAGE: node:lts-bookworm-slim
+  # Match package.json/.nvmrc and retain Python/compiler tools for native modules.
+  POSTGRES17_BASE_IMAGE: postgres:17.12-alpine3.24@sha256:a77aa70e641402a21411b92b721c58d10f23b50ae5fdd2333efd22d166e1e5f7
+  BASE_IMAGE: node:24.22.1-bookworm
   CICD_BASE_IMAGE: "${BASE_IMAGE}-git"
-  CYPRESS_IMAGE: cypress/browsers:node-22.14.0-chrome-134.0.6998.165-1-ff-136.0.3-edge-134.0.3124.85-1
+  CYPRESS_IMAGE: cypress/browsers:node-24.22.1-chrome-156.0.8078.73-1-ff-159.0-edge-156.0.4314.50-1
   CYPRESS_CACHE_FOLDER: "${CI_PROJECT_DIR}/cache/Cypress"
+  # Cold Electron verification can exceed 30 seconds on the shared runner.
+  CYPRESS_VERIFY_TIMEOUT: "120000"
   E2E_BASE_IMAGE: "${CYPRESS_IMAGE}-docker"
   DOCKER_HOST: tcp://docker:2375
   DOCKER_DAEMON_OPTIONS: "--mtu=${DOCKER_SERVICE_MTU}"
@@ -96,7 +127,8 @@ gemnasium-dependency_scanning:
   interruptible: true
   allow_failure: true
   rules:
-    - if: $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "develop"
     - if: $CI_EXTERNAL_PULL_REQUEST_TARGET_BRANCH_NAME == "main"
+    # Retain the former develop-PR scan in the canonical feature-branch run.
+    - !reference [ .default_rules, rules ]
     - when: never
   needs: []

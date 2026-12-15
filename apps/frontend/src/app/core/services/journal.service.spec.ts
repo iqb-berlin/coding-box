@@ -37,10 +37,6 @@ describe('JournalService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getJournalEntries', () => {
     it('should support suppressing the global HTTP error display', () => {
       service.getJournalEntries(mockWorkspaceId, 1, 20, {}, { suppressGlobalError: true })

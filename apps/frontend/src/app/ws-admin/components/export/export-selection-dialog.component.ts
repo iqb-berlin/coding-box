@@ -1,5 +1,6 @@
+import { TranslateModule } from '@ngx-translate/core';
 import { CommonModule } from '@angular/common';
-import { Component, Inject } from '@angular/core';
+import { Component, inject, ChangeDetectionStrategy } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
@@ -7,6 +8,7 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatIconModule } from '@angular/material/icon';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { JobDefinition } from '../../../coding/services/coding-job-backend.service';
 import { CoderTraining } from '../../../coding/models/coder-training.model';
 import { Coder } from '../../../coding/models/coder.model';
@@ -24,9 +26,10 @@ export interface ExportSelectionDialogResult {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-export-selection-dialog',
   standalone: true,
-  imports: [
+  imports: [TranslateModule,
     CommonModule,
     FormsModule,
     MatDialogModule,
@@ -37,14 +40,15 @@ export interface ExportSelectionDialogResult {
     MatIconModule
   ],
   template: `
-    <h2 mat-dialog-title>Filter auswählen</h2>
+    <h2 mat-dialog-title>{{ 'ui-text.export-selection-dialog.title' | translate }}</h2>
 
     <mat-dialog-content class="dialog-content">
       <mat-tab-group>
-        <mat-tab label="Jobdefinitionen">
+        <mat-tab [label]="'process-overview.details.jobDefinitionCount' | translate">
           <div class="section">
             <div class="list">
-              <mat-expansion-panel *ngFor="let def of data.jobDefinitions" class="definition-panel">
+              @for (def of data.jobDefinitions; track def.id) {
+              <mat-expansion-panel class="definition-panel">
                 <mat-expansion-panel-header>
                   <mat-panel-title>
                     <mat-checkbox
@@ -61,38 +65,45 @@ export interface ExportSelectionDialogResult {
 
                 <div class="details">
                   <div class="details-row">
-                    <div class="details-title">Kodierer</div>
+                    <div class="details-title">{{ 'ws-admin.export-options.coders' | translate }}</div>
                     <div class="details-value">{{ getDefinitionCoders(def) || '-' }}</div>
                   </div>
 
                   <div class="details-row">
-                    <div class="details-title">Variablen</div>
+                    <div class="details-title">{{ 'coding.my-coding-jobs.job-variables' | translate }}</div>
                     <div class="details-value prewrap">{{ getDefinitionVariables(def) || '-' }}</div>
                   </div>
 
                   <div class="details-row">
-                    <div class="details-title">Variablenbündel</div>
+                    <div class="details-title">{{ 'coding-management-manual.titles.variable-bundles' | translate }}</div>
                     <div class="details-value prewrap">{{ getDefinitionBundles(def) || '-' }}</div>
                   </div>
                 </div>
               </mat-expansion-panel>
+              }
 
-              <div *ngIf="!data.jobDefinitions?.length" class="empty">Keine Jobdefinitionen vorhanden.</div>
+              @if (!data.jobDefinitions?.length) {
+                <div class="empty">{{ 'ui-text.export-selection-dialog.no-definitions' | translate }}</div>
+              }
             </div>
           </div>
         </mat-tab>
 
-        <mat-tab label="Coder-Trainings">
+        <mat-tab [label]="'ui-text.export-selection-dialog.trainings' | translate">
           <div class="section">
             <div class="list">
-              <div *ngFor="let training of data.coderTrainings" class="training-row">
+              @for (training of data.coderTrainings; track training.id) {
+              <div class="training-row">
                 <mat-checkbox
                   [checked]="isSelected(trainingValue(training))"
                   (change)="toggle(trainingValue(training))">
                   {{ training.label || ('Training #' + training.id) }}
                 </mat-checkbox>
               </div>
-              <div *ngIf="!data.coderTrainings?.length" class="empty">Keine Coder-Trainings vorhanden.</div>
+              }
+              @if (!data.coderTrainings?.length) {
+                <div class="empty">{{ 'ui-text.export-selection-dialog.no-trainings' | translate }}</div>
+              }
             </div>
           </div>
         </mat-tab>
@@ -100,10 +111,10 @@ export interface ExportSelectionDialogResult {
     </mat-dialog-content>
 
     <mat-dialog-actions align="end">
-      <button mat-button (click)="clear()">Zurücksetzen</button>
-      <button mat-button (click)="cancel()">Abbrechen</button>
+      <button mat-button (click)="clear()">{{ 'ui-text.export-selection-dialog.reset' | translate }}</button>
+      <button mat-button (click)="cancel()">{{ 'cancel' | translate }}</button>
       <button mat-raised-button color="primary" (click)="apply()">
-        Übernehmen
+        {{ 'ui-text.export-selection-dialog.apply' | translate }}
       </button>
     </mat-dialog-actions>
   `,
@@ -169,66 +180,68 @@ export interface ExportSelectionDialogResult {
   `]
 })
 export class ExportSelectionDialogComponent {
+  private readonly uiTranslate = injectUiTranslator();
+
+  dialogRef = inject<MatDialogRef<ExportSelectionDialogComponent>>(MatDialogRef);
+  protected data = inject<ExportSelectionDialogData>(MAT_DIALOG_DATA);
+
   private selected = new Set<string>();
 
-  constructor(
-    public dialogRef: MatDialogRef<ExportSelectionDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: ExportSelectionDialogData
-  ) {
-    for (const id of data.selectedCombinedJobIds ?? []) {
+  constructor() {
+    for (const id of this.data.selectedCombinedJobIds ?? []) {
       this.selected.add(id);
     }
   }
 
-  jobValue(def: JobDefinition): string {
+  protected jobValue(def: JobDefinition): string {
     return `job_${def.id}`;
   }
 
-  getDefinitionLabel(definition: JobDefinition): string {
+  protected getDefinitionLabel(definition: JobDefinition): string {
     return getJobDefinitionDisplayLabel(definition);
   }
 
-  trainingValue(training: CoderTraining): string {
+  protected trainingValue(training: CoderTraining): string {
     return `training_${training.id}`;
   }
 
-  isSelected(value: string): boolean {
+  protected isSelected(value: string): boolean {
     return this.selected.has(value);
   }
 
-  toggle(value: string): void {
+  protected toggle(value: string): void {
     if (this.selected.has(value)) this.selected.delete(value);
     else this.selected.add(value);
   }
 
-  clear(): void {
+  protected clear(): void {
     this.selected.clear();
   }
 
-  cancel(): void {
+  protected cancel(): void {
     this.dialogRef.close();
   }
 
-  apply(): void {
+  protected apply(): void {
     const result: ExportSelectionDialogResult = {
       selectedCombinedJobIds: Array.from(this.selected)
     };
     this.dialogRef.close(result);
   }
 
-  getDefinitionSummary(def: JobDefinition): string {
+  protected getDefinitionSummary(def: JobDefinition): string {
     const varsCount = def.assignedVariables?.length ?? 0;
     const bundlesCount = def.assignedVariableBundles?.length ?? 0;
     const codersCount = def.assignedCoders?.length ?? 0;
-    return `${varsCount} Variablen, ${bundlesCount} Bündel, ${codersCount} Kodierer`;
+    return this.uiTranslate('ui-text.export-selection-dialog.selection-summary', { varsCount: varsCount, bundlesCount: bundlesCount, codersCount: codersCount });
   }
 
-  getDefinitionVariables(def: JobDefinition): string {
+  protected getDefinitionVariables(def: JobDefinition): string {
     const vars = def.assignedVariables ?? [];
     return vars.map(v => `${v.unitName}_${v.variableId}`).join(', ');
   }
 
-  getDefinitionBundles(def: JobDefinition): string {
+  protected getDefinitionBundles(def: JobDefinition): string {
     const bundles = def.assignedVariableBundles ?? [];
     return bundles
       .map(b => {
@@ -238,7 +251,7 @@ export class ExportSelectionDialogComponent {
       .join(', ');
   }
 
-  getDefinitionCoders(def: JobDefinition): string {
+  protected getDefinitionCoders(def: JobDefinition): string {
     const coderIds = def.assignedCoders ?? [];
     const codersById = new Map<number, Coder>();
     for (const coder of this.data.coders ?? []) {

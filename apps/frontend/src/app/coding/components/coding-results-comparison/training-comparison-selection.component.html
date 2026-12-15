@@ -1,0 +1,161 @@
+          @if (mode() === 'between-trainings') {
+            <div
+              class="training-selection"
+              >
+              <h3>{{ 'coding.trainings.compare.select-trainings' | translate }}</h3>
+              <div class="training-options">
+                <mat-form-field>
+                  <mat-label>{{ 'coding.trainings.compare.search-label' | translate }}</mat-label>
+                  <mat-icon matPrefix>search</mat-icon>
+                  <input
+                    matInput #trainingFilterInput
+                    (keyup)="filterChanged.emit(trainingFilterInput.value)"
+                    [placeholder]="'coding.trainings.compare.filter-trainings' | translate"
+                    />
+                </mat-form-field>
+              </div>
+              @for (training of filteredTrainings(); track training.id) {
+                <mat-checkbox
+                  class="training-checkbox"
+                  [checked]="selectedTrainings().includes(training.id)"
+        (change)="
+          trainingToggled.emit(training.id)
+        "
+                  >
+                  <span class="training-option-title">{{ getTrainingOptionTitle(training) }}</span>
+                  <span class="training-option-meta">{{ getTrainingOptionMeta(training) }}</span>
+                </mat-checkbox>
+              }
+              @if (betweenCoders().length > 0) {
+                <div
+                  class="coder-selection"
+                  >
+                  <mat-form-field class="full-width-select">
+                    <mat-label>{{ 'coding.trainings.compare.filter-coders' | translate }}</mat-label>
+                    <mat-select
+                      [formControl]="betweenControl()"
+                      multiple
+                      (selectionChange)="betweenCodersChanged.emit()"
+                      >
+                      <mat-select-trigger>
+                        {{ 'coding.trainings.compare.selected-coders' | translate:{count: betweenControl().value?.length || 0} }}
+                        @if (
+                          (betweenControl().value?.length || 0) ===
+                          betweenCoders().length
+                          ) {
+                          <span
+                            class="all-selected-hint"
+                            >{{ 'coding.trainings.compare.all-selected' | translate }}</span
+                            >
+                          }
+                        </mat-select-trigger>
+                        @for (coder of betweenCoders(); track coder.trainingId + ":" + coder.coderId) {
+                          <mat-option
+                            [value]="coder.trainingId + '_' + coder.coderId"
+                            >
+                            {{ 'coding.trainings.compare.training-coder' | translate:{training: coder.trainingLabel, id: coder.trainingId, coder: coder.coderName} }}
+                          </mat-option>
+                        }
+                      </mat-select>
+                    </mat-form-field>
+                  </div>
+                }
+              </div>
+            }
+
+            @if (mode() === 'within-training') {
+              <div
+                class="training-selection"
+                >
+                <h3>{{ 'coding.trainings.compare.select-training' | translate }}</h3>
+                <mat-form-field class="full-width-select">
+                  <mat-label>{{ 'coding.trainings.compare.training' | translate }}</mat-label>
+                  <mat-select
+                    [ngModel]="selectedWithin()"
+                    (selectionChange)="withinChanged.emit($event.value)"
+                    >
+                    <mat-select-trigger>
+                      @if (selectedTraining(); as training) {
+                        <span class="selected-training-trigger">
+                          <span class="selected-training-title">{{ getTrainingOptionTitle(training) }}</span>
+                          <span class="selected-training-meta">{{ getTrainingOptionMeta(training) }}</span>
+                        </span>
+                      }
+                    </mat-select-trigger>
+                    @for (training of trainings(); track training.id) {
+                      <mat-option
+                        [value]="training.id"
+                        >
+                        <div class="training-option">
+                          <span class="training-option-title">{{ getTrainingOptionTitle(training) }}</span>
+                          <span class="training-option-meta">{{ getTrainingOptionMeta(training) }}</span>
+                        </div>
+                      </mat-option>
+                    }
+                  </mat-select>
+                </mat-form-field>
+                @if (withinCoders().length > 0) {
+                  <div class="coder-selection">
+                    <mat-form-field class="full-width-select">
+                      <mat-label>{{ 'coding.trainings.compare.compare-coders' | translate }}</mat-label>
+                      <mat-select
+                        [formControl]="withinControl()"
+                        multiple
+                        (selectionChange)="withinCodersChanged.emit()"
+                        >
+                        <mat-select-trigger>
+                          {{ 'coding.trainings.compare.selected-coders' | translate:{count: withinControl().value?.length || 0} }}
+                          @if (
+                            (withinControl().value?.length || 0) ===
+                            withinCoders().length
+                            ) {
+                            <span
+                              class="all-selected-hint"
+                              >{{ 'coding.trainings.compare.all-selected' | translate }}</span
+                              >
+                            }
+                          </mat-select-trigger>
+                          @for (coder of withinCoders(); track coder.jobId) {
+                            <mat-option
+                              [value]="coder.jobId"
+                              >{{ coder.coderName }}</mat-option
+                              >
+                            }
+                          </mat-select>
+                        </mat-form-field>
+                      </div>
+                    }
+                    @if (selectedWithin()) {
+                      <div class="training-apply-actions">
+                        @if (canApply()) {
+                        <button
+                          mat-stroked-button
+                          type="button"
+                          color="primary"
+                          [disabled]="loading() || applying()"
+                          (click)="applyRequested.emit('auto_agreement')"
+                          >
+                          <mat-icon>verified</mat-icon>
+                          {{ 'coding.trainings.compare.apply-agreements' | translate }}
+                        </button>
+                        <button
+                          mat-raised-button
+                          type="button"
+                          color="primary"
+                          [disabled]="loading() || applying()"
+                          (click)="applyRequested.emit('manual')"
+                          >
+                          <mat-icon>rule</mat-icon>
+                          {{ 'coding.trainings.compare.apply-discussion' | translate }}
+                        </button>
+                        }
+                        @if (applying()) {
+                          <mat-progress-spinner
+                            mode="indeterminate"
+                            diameter="24"
+                          ></mat-progress-spinner>
+                        }
+                      </div>
+                    }
+                  </div>
+                }

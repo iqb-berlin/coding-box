@@ -1,8 +1,8 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { TranslateModule } from '@ngx-translate/core';
 import { of, throwError } from 'rxjs';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
 import { CoderListComponent } from './coder-list.component';
 import { CoderService } from '../../services/coder.service';
 
@@ -31,7 +31,7 @@ describe('CoderListComponent', () => {
     snackBar = { open: jest.fn() };
 
     await TestBed.configureTestingModule({
-      imports: [CoderListComponent, NoopAnimationsModule, TranslateModule.forRoot()],
+      imports: [GermanTranslationsTestingModule, CoderListComponent, TranslateModule.forRoot()],
       providers: [
         { provide: CoderService, useValue: coderService },
         { provide: MatSnackBar, useValue: snackBar }
@@ -43,10 +43,11 @@ describe('CoderListComponent', () => {
   });
 
   it('loads, filters, selects and edits coders', async () => {
-    component.ngOnInit();
-    component.ngAfterViewInit();
+    fixture.detectChanges();
+    await fixture.whenStable();
 
     expect(component.dataSource.data).toEqual(coders);
+    expect(component.dataSource.sort).toBe(component.sort());
     component.applyFilter('ONE');
     expect(component.dataSource.filter).toBe('one');
     expect(component.isAllSelected()).toBe(false);
@@ -91,5 +92,12 @@ describe('CoderListComponent', () => {
     component.updateCoder();
 
     expect(snackBar.open).toHaveBeenCalled();
+  });
+
+  it('resets typed text controls to empty strings when editing is cancelled', () => {
+    component.startEditCoder(coders[0] as never);
+    component.cancelEdit();
+    expect(component.coderForm.getRawValue()).toEqual({ name: '', displayName: '', email: '' });
+    expect(component.coderForm.invalid).toBe(true);
   });
 });

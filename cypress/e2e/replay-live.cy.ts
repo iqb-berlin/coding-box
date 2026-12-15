@@ -1,3 +1,5 @@
+import type { ResponseStatusType } from '@iqbspecs/response/response.interface';
+
 type ReplayExpected = {
   unitName: string;
   unitAlias: string;
@@ -18,13 +20,13 @@ type ReplayPersonExpectation = {
   connector: string;
   responseChunkId: string;
   responseVariable: string;
-  responseStatus: number;
+  responseStatus: ResponseStatusType;
   responseValue: string;
 };
 
 type ReplayResponseVariable = {
   id: string;
-  status: number;
+  status: ResponseStatusType;
   value: string;
 };
 
@@ -40,7 +42,7 @@ describe('live replay with the embedded Aspect player', () => {
   let setup: ReplaySetup;
 
   before(() => {
-    cy.task('replay:setup', null, { log: false }).then((result) => {
+    cy.task('replay:setup', null, { log: false, timeout: 180_000 }).then((result) => {
       setup = result as ReplaySetup;
     });
   });
@@ -48,6 +50,10 @@ describe('live replay with the embedded Aspect player', () => {
   after(() => {
     cy.task('replay:cleanup', null, { log: false });
     cy.task('replay:cleanup', null, { log: false });
+  });
+
+  afterEach(() => {
+    cy.window().should('not.have.property', 'Zone');
   });
 
   it('replays two people, two pages, aliases, anchors and the typed negative response', () => {

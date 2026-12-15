@@ -1,10 +1,11 @@
 import {
-  Component, Inject, OnInit, OnDestroy
+  Component, OnInit, OnDestroy, signal, ChangeDetectionStrategy, DestroyRef, inject
 } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA, MatDialogModule, MatDialogRef
 } from '@angular/material/dialog';
-import { CommonModule } from '@angular/common';
+
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
@@ -19,8 +20,10 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   Subscription, interval, switchMap, takeWhile
 } from 'rxjs';
-import * as ExcelJS from 'exceljs';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
+import { CodingPermissionsService } from '../../services/coding-permissions.service';
+import { AppService } from '../../../core/services/app.service';
 
 export interface ImportComparisonRow {
   unitAlias: string;
@@ -58,10 +61,10 @@ export interface ImportComparisonData {
 }
 
 @Component({
-  selector: 'app-import-comparison-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-import-comparison-dialog',
   standalone: true,
   imports: [
-    CommonModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -77,199 +80,198 @@ export interface ImportComparisonData {
   ],
   template: `
     <div class="import-comparison-dialog">
-      <h2 mat-dialog-title>Import-Vergleichstabelle</h2>
+      <h2 mat-dialog-title>{{ 'coding-management-manual.titles.comparison-table' | translate }}</h2>
 
       <mat-dialog-content class="dialog-content">
         <div class="summary-info">
           <p>{{data.message}}</p>
-          <p>Betroffene Zeilen: {{data.affectedRows.length}}</p>
-          <p>Verarbeitete Zeilen: {{data.processedRows}}</p>
-          <p>Zu aktualisierende Zeilen: {{data.updatedRows}}</p>
+          <p>{{ 'ui-text.import-comparison-dialog.affected-rows' | translate: { length: (data.affectedRows.length) } }}</p>
+          <p>{{ 'ui-text.import-comparison-dialog.processed-rows' | translate: { processedRows: (data.processedRows) } }}</p>
+          <p>{{ 'ui-text.import-comparison-dialog.rows-to-update' | translate: { updatedRows: (data.updatedRows) } }}</p>
           <div class="matched-indicator">
             <mat-icon class="matched-icon">{{data.isPreview ? 'preview' : 'check_circle'}}</mat-icon>
-            <span>{{data.updatedRows}} Zeilen werden {{data.isPreview ? 'aktualisiert (Vorschau)' : 'aktualisiert'}}</span>
+            <span>{{ 'ui-text.import-comparison-dialog.row-action' | translate: { updatedRows: (data.updatedRows), value2: (data.isPreview ? 'aktualisiert (Vorschau)' : 'aktualisiert') } }}</span>
           </div>
-          <div *ngIf="data.isPreview" class="preview-notice">
-            <mat-icon class="warning-icon">info</mat-icon>
-            <span>Dies ist eine Vorschau. Die Änderungen wurden noch nicht angewendet.</span>
-          </div>
-          <div *ngIf="applyProgress >= 0" class="apply-progress">
-            <p>Import läuft... {{applyProgress}}%</p>
-            <mat-progress-bar mode="determinate" [value]="applyProgress"></mat-progress-bar>
-          </div>
+          @if (data.isPreview) {
+            <div class="preview-notice">
+              <mat-icon class="warning-icon">info</mat-icon>
+              <span>{{ 'ui-text.import-comparison-dialog.preview-hint' | translate }}</span>
+            </div>
+          }
+          @if (applyProgress() >= 0) {
+            <div class="apply-progress">
+              <p>{{ 'ui-text.import-comparison-dialog.importing' | translate: { value1: (applyProgress()) } }}</p>
+              <mat-progress-bar mode="determinate" [value]="applyProgress()"></mat-progress-bar>
+            </div>
+          }
         </div>
 
-        <div class="table-container" *ngIf="data.affectedRows.length > 0">
-          <mat-form-field appearance="outline" class="page-size-field">
-            <mat-label>Einträge pro Seite</mat-label>
-            <mat-select [(value)]="pageSize" (selectionChange)="onPageSizeChange()">
-              <mat-option value="50">50</mat-option>
-              <mat-option value="100">100</mat-option>
-              <mat-option value="200">200</mat-option>
-              <mat-option value="500">500</mat-option>
-            </mat-select>
-          </mat-form-field>
-
-          <table mat-table [dataSource]="dataSource" class="comparison-table">
-            <!-- Unit Alias Column -->
-            <ng-container matColumnDef="unitAlias">
-              <th mat-header-cell *matHeaderCellDef>Unit-Alias</th>
-              <td mat-cell *matCellDef="let row">{{row.unitAlias}}</td>
-            </ng-container>
-
-            <!-- Variable ID Column -->
-            <ng-container matColumnDef="variableId">
-              <th mat-header-cell *matHeaderCellDef>Variablen-ID</th>
-              <td mat-cell *matCellDef="let row">{{row.variableId}}</td>
-            </ng-container>
-
-            <!-- Person Login Column -->
-            <ng-container matColumnDef="personLogin">
-              <th mat-header-cell *matHeaderCellDef>Person-Login</th>
-              <td mat-cell *matCellDef="let row">{{row.personLogin || '-'}}</td>
-            </ng-container>
-
-            <!-- Person Code Column -->
-            <ng-container matColumnDef="personCode">
-              <th mat-header-cell *matHeaderCellDef>Person-Code</th>
-              <td mat-cell *matCellDef="let row">{{row.personCode || '-'}}</td>
-            </ng-container>
-
-            <!-- Person Group Column -->
-            <ng-container matColumnDef="personGroup">
-              <th mat-header-cell *matHeaderCellDef>Person-Gruppe</th>
-              <td mat-cell *matCellDef="let row">{{row.personGroup || '-'}}</td>
-            </ng-container>
-
-            <!-- Booklet Name Column -->
-            <ng-container matColumnDef="bookletName">
-              <th mat-header-cell *matHeaderCellDef>Booklet-Name</th>
-              <td mat-cell *matCellDef="let row">{{row.bookletName || '-'}}</td>
-            </ng-container>
-
-            <!-- Import Action Column -->
-            <ng-container matColumnDef="importAction">
-              <th mat-header-cell *matHeaderCellDef>Import</th>
-              <td mat-cell *matCellDef="let row">
-                <span class="action-chip"
-                      [class.action-update]="row.importAction === 'update' || !row.importAction"
-                      [class.action-skip]="row.importAction === 'skip'"
-                      [class.action-unchanged]="row.importAction === 'unchanged'">
-                  {{getActionLabel(row)}}
-                </span>
-                <span *ngIf="row.actionReason" class="action-reason">
-                  {{row.actionReason}}
-                </span>
-              </td>
-            </ng-container>
-
-            <!-- Original Status Column -->
-            <ng-container matColumnDef="originalStatus">
-              <th mat-header-cell *matHeaderCellDef>Original Status</th>
-              <td mat-cell *matCellDef="let row">{{row.originalCodedStatus}}</td>
-            </ng-container>
-
-            <!-- Original Code Column -->
-            <ng-container matColumnDef="originalCode">
-              <th mat-header-cell *matHeaderCellDef>Original Code</th>
-              <td mat-cell *matCellDef="let row">{{row.originalCode ?? '-'}}</td>
-            </ng-container>
-
-            <!-- Original Score Column -->
-            <ng-container matColumnDef="originalScore">
-              <th mat-header-cell *matHeaderCellDef>Original Score</th>
-              <td mat-cell *matCellDef="let row">{{row.originalScore ?? '-'}}</td>
-            </ng-container>
-
-            <!-- Updated Status Column -->
-            <ng-container matColumnDef="updatedStatus">
-              <th mat-header-cell *matHeaderCellDef>Aktualisierter Status</th>
-              <td mat-cell *matCellDef="let row"
+        @if (data.affectedRows.length > 0) {
+          <div class="table-container">
+            <mat-form-field appearance="outline" class="page-size-field">
+              <mat-label>{{ 'ui-text.import-comparison-dialog.items-per-page' | translate }}</mat-label>
+              <mat-select [(value)]="pageSize" (selectionChange)="onPageSizeChange()">
+                <mat-option value="50">50</mat-option>
+                <mat-option value="100">100</mat-option>
+                <mat-option value="200">200</mat-option>
+                <mat-option value="500">500</mat-option>
+              </mat-select>
+            </mat-form-field>
+            <table mat-table [dataSource]="dataSource" class="comparison-table">
+              <!-- Unit Alias Column -->
+              <ng-container matColumnDef="unitAlias">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.unit-alias' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.unitAlias}}</td>
+              </ng-container>
+              <!-- Variable ID Column -->
+              <ng-container matColumnDef="variableId">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.filters.variable-id' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.variableId}}</td>
+              </ng-container>
+              <!-- Person Login Column -->
+              <ng-container matColumnDef="personLogin">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-login' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.personLogin || '-'}}</td>
+              </ng-container>
+              <!-- Person Code Column -->
+              <ng-container matColumnDef="personCode">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-code' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.personCode || '-'}}</td>
+              </ng-container>
+              <!-- Person Group Column -->
+              <ng-container matColumnDef="personGroup">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-group' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.personGroup || '-'}}</td>
+              </ng-container>
+              <!-- Booklet Name Column -->
+              <ng-container matColumnDef="bookletName">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.booklet-name' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.bookletName || '-'}}</td>
+              </ng-container>
+              <!-- Import Action Column -->
+              <ng-container matColumnDef="importAction">
+                <th mat-header-cell *matHeaderCellDef>{{ 'ui-text.test-results.import' | translate }}</th>
+                <td mat-cell *matCellDef="let row">
+                  <span class="action-chip"
+                    [class.action-update]="row.importAction === 'update' || !row.importAction"
+                    [class.action-skip]="row.importAction === 'skip'"
+                    [class.action-unchanged]="row.importAction === 'unchanged'">
+                    {{getActionLabel(row)}}
+                  </span>
+                  @if (row.actionReason) {
+                    <span class="action-reason">
+                      {{row.actionReason}}
+                    </span>
+                  }
+                </td>
+              </ng-container>
+              <!-- Original Status Column -->
+              <ng-container matColumnDef="originalStatus">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-status' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.originalCodedStatus}}</td>
+              </ng-container>
+              <!-- Original Code Column -->
+              <ng-container matColumnDef="originalCode">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-code' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.originalCode ?? '-'}}</td>
+              </ng-container>
+              <!-- Original Score Column -->
+              <ng-container matColumnDef="originalScore">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-score' | translate }}</th>
+                <td mat-cell *matCellDef="let row">{{row.originalScore ?? '-'}}</td>
+              </ng-container>
+              <!-- Updated Status Column -->
+              <ng-container matColumnDef="updatedStatus">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-status' | translate }}</th>
+                <td mat-cell *matCellDef="let row"
                   [class.updated-value]="row.updatedCodedStatus !== row.originalCodedStatus"
                   [class.matched-row]="row.importAction !== 'skip'">
-                {{row.updatedCodedStatus || '-'}}
-              </td>
-            </ng-container>
-
-            <!-- Updated Code Column -->
-            <ng-container matColumnDef="updatedCode">
-              <th mat-header-cell *matHeaderCellDef>Aktualisierter Code</th>
-              <td mat-cell *matCellDef="let row"
+                  {{row.updatedCodedStatus || '-'}}
+                </td>
+              </ng-container>
+              <!-- Updated Code Column -->
+              <ng-container matColumnDef="updatedCode">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-code' | translate }}</th>
+                <td mat-cell *matCellDef="let row"
                   [class.updated-value]="row.updatedCode !== row.originalCode"
                   [class.matched-row]="row.importAction !== 'skip'">
-                {{row.updatedCode ?? '-'}}
-              </td>
-            </ng-container>
-
-            <!-- Updated Score Column -->
-            <ng-container matColumnDef="updatedScore">
-              <th mat-header-cell *matHeaderCellDef>Aktualisierter Score</th>
-              <td mat-cell *matCellDef="let row"
+                  {{row.updatedCode ?? '-'}}
+                </td>
+              </ng-container>
+              <!-- Updated Score Column -->
+              <ng-container matColumnDef="updatedScore">
+                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-score' | translate }}</th>
+                <td mat-cell *matCellDef="let row"
                   [class.updated-value]="row.updatedScore !== row.originalScore"
                   [class.matched-row]="row.importAction !== 'skip'">
-                {{row.updatedScore ?? '-'}}
-              </td>
-            </ng-container>
-
-            <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-            <tr mat-row *matRowDef="let row; columns: displayedColumns;"
+                  {{row.updatedScore ?? '-'}}
+                </td>
+              </ng-container>
+              <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+              <tr mat-row *matRowDef="let row; columns: displayedColumns;"
                 [class.matched-row]="row.importAction !== 'skip'"
                 [class.skipped-row]="row.importAction === 'skip'"
-                [class.unchanged-row]="row.importAction === 'unchanged'"></tr>
-          </table>
+              [class.unchanged-row]="row.importAction === 'unchanged'"></tr>
+            </table>
+            <mat-paginator
+              [length]="data.affectedRows.length"
+              [pageSize]="pageSize"
+              [pageSizeOptions]="[50, 100, 200, 500]"
+              (page)="onPageChange($event)"
+              showFirstLastButtons>
+            </mat-paginator>
+          </div>
+        }
 
-          <mat-paginator
-            [length]="data.affectedRows.length"
-            [pageSize]="pageSize"
-            [pageSizeOptions]="[50, 100, 200, 500]"
-            (page)="onPageChange($event)"
-            showFirstLastButtons>
-          </mat-paginator>
-        </div>
-
-        <div class="error-section" *ngIf="data.errors.length > 0">
-          <h3>Fehler und Warnungen</h3>
-          <mat-list>
-            <mat-list-item *ngFor="let error of data.errors">
-              <mat-icon matListItemIcon class="error-icon">error</mat-icon>
-              <div matListItemTitle>{{error}}</div>
-            </mat-list-item>
-          </mat-list>
-        </div>
+        @if (data.errors.length > 0) {
+          <div class="error-section">
+            <h3>{{ 'coding-management-manual.import.errors-and-warnings' | translate }}</h3>
+            <mat-list>
+              @for (error of data.errors; track error) {
+                <mat-list-item>
+                  <mat-icon matListItemIcon class="error-icon">error</mat-icon>
+                  <div matListItemTitle>{{error}}</div>
+                </mat-list-item>
+              }
+            </mat-list>
+          </div>
+        }
       </mat-dialog-content>
 
       <mat-dialog-actions align="end">
         <button mat-button (click)="downloadComparisonTable()"
-                [disabled]="isLoading || !data.affectedRows.length"
-                matTooltip="Als Excel herunterladen">
+          [disabled]="isLoading() || !data.affectedRows.length"
+          [matTooltip]="'coding-management-manual.buttons.download-excel' | translate">
           <mat-icon>download</mat-icon>
-          Herunterladen
+          {{ 'download' | translate }}
         </button>
 
         <!-- Preview mode buttons -->
-        <ng-container *ngIf="data.isPreview">
-          <button mat-button (click)="closeDialog()" matTooltip="Vorschau abbrechen">
+        @if (data.isPreview) {
+          <button mat-button (click)="closeDialog()" [matTooltip]="'ui-text.import-comparison-dialog.cancel-preview' | translate">
             <mat-icon>cancel</mat-icon>
-            Abbrechen
+            {{ 'cancel' | translate }}
           </button>
+          @if (canApplyImport) {
           <button mat-raised-button color="primary" (click)="applyImport()"
-                  [disabled]="isLoading || data.updatedRows === 0"
-                  matTooltip="Änderungen anwenden">
+            [disabled]="isLoading() || data.updatedRows === 0"
+            [matTooltip]="'ui-text.import-comparison-dialog.apply-changes' | translate">
             <mat-icon>check_circle</mat-icon>
-            Änderungen anwenden
+            {{ 'ui-text.import-comparison-dialog.apply-changes' | translate }}
           </button>
-        </ng-container>
+          }
+        }
 
         <!-- Normal mode button -->
-        <ng-container *ngIf="!data.isPreview">
-          <button mat-button (click)="closeDialog()" matTooltip="Dialog schließen">
+        @if (!data.isPreview) {
+          <button mat-button (click)="closeDialog()" [matTooltip]="'ui-text.coding-job-result-dialog.close' | translate">
             <mat-icon>close</mat-icon>
-            Schließen
+            {{ 'deferred-view.close' | translate }}
           </button>
-        </ng-container>
+        }
       </mat-dialog-actions>
     </div>
-  `,
+    `,
   styles: [`
     .import-comparison-dialog {
       min-width: 90vw;
@@ -466,7 +468,19 @@ export interface ImportComparisonData {
   `]
 })
 export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
-  displayedColumns: string[] = [
+  private readonly uiTranslate = injectUiTranslator();
+
+  dialogRef = inject<MatDialogRef<ImportComparisonDialogComponent>>(MatDialogRef);
+  protected data = inject<ImportComparisonData>(MAT_DIALOG_DATA);
+  private translateService = inject(TranslateService);
+  private testPersonCodingService = inject(TestPersonCodingService);
+  private snackBar = inject(MatSnackBar);
+  private readonly permissions = inject(CodingPermissionsService);
+  private readonly appService = inject(AppService);
+
+  private readonly destroyRef = inject(DestroyRef);
+
+  protected displayedColumns: string[] = [
     'unitAlias',
     'variableId',
     'personLogin',
@@ -482,52 +496,49 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
     'updatedScore'
   ];
 
-  dataSource = new MatTableDataSource<ImportComparisonRow>([]);
-  pageSize = 100;
-  isLoading = false;
-  applyProgress = -1;
+  protected dataSource = new MatTableDataSource<ImportComparisonRow>([]);
+  protected pageSize = 100;
+  readonly isLoading = signal(false);
+  readonly applyProgress = signal(-1);
 
   private pollingSubscription?: Subscription;
 
-  constructor(
-    public dialogRef: MatDialogRef<ImportComparisonDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: ImportComparisonData,
-    private translateService: TranslateService,
-    private testPersonCodingService: TestPersonCodingService,
-    private snackBar: MatSnackBar
-  ) {}
-
   ngOnInit(): void {
+    if (this.data.workspaceId) this.permissions.load(this.data.workspaceId);
     this.dataSource.data = this.data.affectedRows;
+  }
+
+  protected get canApplyImport(): boolean {
+    return this.data.workspaceId === this.appService.selectedWorkspaceId && this.permissions.canApply;
   }
 
   ngOnDestroy(): void {
     this.pollingSubscription?.unsubscribe();
   }
 
-  onPageChange(event: PageEvent): void {
+  protected onPageChange(event: PageEvent): void {
     this.pageSize = event.pageSize;
     this.updateDataSource();
   }
 
-  onPageSizeChange(): void {
+  protected onPageSizeChange(): void {
     this.updateDataSource();
   }
 
-  getActionLabel(row: ImportComparisonRow): string {
+  protected getActionLabel(row: ImportComparisonRow): string {
     if (row.importAction === 'skip') {
-      return row.hasConflict ? 'Konflikt übersprungen' : 'Übersprungen';
+      return row.hasConflict ? this.uiTranslate('ui-text.import-comparison-dialog.conflict-skipped') : this.uiTranslate('ui-text.import-comparison-dialog.skipped');
     }
 
     if (row.importAction === 'unchanged') {
-      return 'Unverändert';
+      return this.uiTranslate('ui-text.import-comparison-dialog.unchanged');
     }
 
     if (!row.hasExistingCoding) {
-      return 'Wird importiert';
+      return this.uiTranslate('ui-text.import-comparison-dialog.import-action-outcome');
     }
 
-    return this.data.existingCodingMode === 'overwrite' ? 'Wird überschrieben' : 'Wird ergänzt';
+    return this.data.existingCodingMode === 'overwrite' ? this.uiTranslate('ui-text.import-comparison-dialog.overwritten') : this.uiTranslate('ui-text.import-comparison-dialog.added');
   }
 
   private updateDataSource(): void {
@@ -535,26 +546,28 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
     // In a real implementation, you might want to slice the data manually
   }
 
-  downloadComparisonTable(): void {
+  protected async downloadComparisonTable(): Promise<void> {
     if (!this.data.affectedRows || this.data.affectedRows.length === 0) {
       return;
     }
 
-    this.isLoading = true;
+    this.isLoading.set(true);
 
     try {
+      const { default: ExcelJS } = await import('exceljs');
+      if (this.destroyRef.destroyed) return;
       const workbook = new ExcelJS.Workbook();
-      const worksheet = workbook.addWorksheet('Import Vergleich');
+      const worksheet = workbook.addWorksheet(this.uiTranslate('ui-text.import-comparison-dialog.export-sheet'));
 
       const headers = [
         'Unit Alias',
-        'Variable ID',
+        this.uiTranslate('variable-analysis.variable-id-column'),
         'Person Login',
         'Person Code',
         'Person Group',
         'Booklet Name',
-        'Import Aktion',
-        'Import Hinweis',
+        this.uiTranslate('ui-text.import-comparison-dialog.import-action'),
+        this.uiTranslate('ui-text.import-comparison-dialog.import-note'),
         'Original Status',
         'Original Code',
         'Original Score',
@@ -607,38 +620,38 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
         }
       });
 
-      workbook.xlsx.writeBuffer().then(buffer => {
-        const blob = new Blob([buffer], {
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-        });
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        const timestamp = new Date().toISOString().slice(0, 10);
-        link.download = `import-comparison-${timestamp}.xlsx`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        window.URL.revokeObjectURL(url);
+      const buffer = await workbook.xlsx.writeBuffer();
+      if (this.destroyRef.destroyed) return;
+      const blob = new Blob([buffer], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
       });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const timestamp = new Date().toISOString().slice(0, 10);
+      link.download = `import-comparison-${timestamp}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      window.URL.revokeObjectURL(url);
     } catch {
       // Swallow error; UI state is reset in finally block
     } finally {
-      this.isLoading = false;
+      this.isLoading.set(false);
     }
   }
 
-  closeDialog(): void {
+  protected closeDialog(): void {
     this.dialogRef.close();
   }
 
-  applyImport(): void {
-    if (!this.data.isPreview || !this.data.workspaceId || !this.data.fileData || !this.data.fileName) {
+  protected applyImport(): void {
+    if (!this.canApplyImport || !this.data.isPreview || !this.data.workspaceId || !this.data.fileData || !this.data.fileName) {
       return;
     }
 
-    this.isLoading = true;
-    this.applyProgress = 0;
+    this.isLoading.set(true);
+    this.applyProgress.set(0);
 
     this.testPersonCodingService.startExternalCodingImportJob(
       this.data.workspaceId,
@@ -650,22 +663,22 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
         scoreMode: this.data.scoreMode,
         existingCodingMode: this.data.existingCodingMode
       }
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: ({ jobId }) => {
         this.pollImportJob(this.data.workspaceId!, jobId);
       },
       error: error => {
-        this.isLoading = false;
-        this.applyProgress = -1;
+        this.isLoading.set(false);
+        this.applyProgress.set(-1);
         if (error.status === 409) {
           this.snackBar.open(
-            'Ein Import läuft bereits für diesen Workspace.',
+            this.uiTranslate('ui-text.import-comparison-dialog.already-running'),
             '',
             { duration: 5000 }
           );
         } else {
           this.snackBar.open(
-            `Import fehlgeschlagen: ${error.error?.message || error.message || 'Unbekannter Fehler'}`,
+            this.uiTranslate('ui-text.import-comparison-dialog.import-failed', { value1: error.error?.message || error.message || this.uiTranslate('error.unknown') }),
             '',
             { duration: 5000 }
           );
@@ -680,25 +693,25 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
       takeWhile(status => status.status !== 'completed' && status.status !== 'failed', true)
     ).subscribe({
       next: status => {
-        this.applyProgress = status.progress;
+        this.applyProgress.set(status.progress);
 
         if (status.status === 'completed') {
           this.fetchImportResult(workspaceId, jobId);
         } else if (status.status === 'failed') {
-          this.isLoading = false;
-          this.applyProgress = -1;
+          this.isLoading.set(false);
+          this.applyProgress.set(-1);
           this.snackBar.open(
-            `Import fehlgeschlagen: ${status.error || 'Unbekannter Fehler'}`,
+            this.uiTranslate('ui-text.import-comparison-dialog.import-failed', { value1: status.error || this.uiTranslate('error.unknown') }),
             '',
             { duration: 5000 }
           );
         }
       },
       error: () => {
-        this.isLoading = false;
-        this.applyProgress = -1;
+        this.isLoading.set(false);
+        this.applyProgress.set(-1);
         this.snackBar.open(
-          'Fehler beim Abfragen des Import-Status.',
+          this.uiTranslate('ui-text.import-comparison-dialog.status-query-failed'),
           '',
           { duration: 5000 }
         );
@@ -707,19 +720,19 @@ export class ImportComparisonDialogComponent implements OnInit, OnDestroy {
   }
 
   private fetchImportResult(workspaceId: number, jobId: string): void {
-    this.testPersonCodingService.getExternalCodingImportResult(workspaceId, jobId).subscribe({
+    this.testPersonCodingService.getExternalCodingImportResult(workspaceId, jobId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
-        this.isLoading = false;
-        this.applyProgress = -1;
+        this.isLoading.set(false);
+        this.applyProgress.set(-1);
         this.notifyImportApplied(workspaceId);
         this.dialogRef.close({ applied: true, result });
       },
       error: () => {
-        this.isLoading = false;
-        this.applyProgress = -1;
+        this.isLoading.set(false);
+        this.applyProgress.set(-1);
         this.notifyImportApplied(workspaceId);
         this.snackBar.open(
-          'Import abgeschlossen, aber Ergebnis konnte nicht geladen werden.',
+          this.uiTranslate('ui-text.import-comparison-dialog.result-load-failed'),
           '',
           { duration: 5000 }
         );

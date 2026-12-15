@@ -2,6 +2,7 @@ import User from '../../entities/user.entity';
 import Workspace from '../../entities/workspace.entity';
 import WorkspaceUser from '../../entities/workspace_user.entity';
 import { WorkspaceUsersService } from './workspace-users.service';
+import { JournalService } from '../shared/journal.service';
 
 const createLockedRowsQuery = (rows: unknown[] = []) => ({
   setLock: jest.fn().mockReturnThis(),
@@ -41,6 +42,7 @@ describe('WorkspaceUsersService', () => {
   let service: WorkspaceUsersService;
 
   beforeEach(() => {
+    jest.spyOn(JournalService, 'recordEventInTransaction').mockResolvedValue({} as never);
     workspaceUsersRepository = createRepo();
     usersRepository = createRepo();
     workspacesRepository = createRepo();
@@ -61,11 +63,32 @@ describe('WorkspaceUsersService', () => {
     workspaceUsersRepository.manager.transaction.mockImplementation(callback => callback(transactionManager));
     service = new WorkspaceUsersService(
       workspaceUsersRepository as never,
-      usersRepository as never,
-      workspacesRepository as never
+      usersRepository as never
     );
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; error: jest.Mock } }).logger, 'log').mockImplementation(jest.fn());
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; error: jest.Mock } }).logger, 'error').mockImplementation(jest.fn());
+  });
+
+  it('loads the signed-in user’s access and workspace data together, preserving explicit restrictions', async () => {
+    workspaceUsersRepository.find.mockResolvedValue([
+      { workspace: { id: 3, name: 'A', settings: null }, accessLevel: 1 },
+      { workspace: { id: 8, name: 'B', settings: {} }, accessLevel: 1, canCode: false },
+      { workspace: { id: 7 }, accessLevel: 0 },
+      { workspace: null, accessLevel: 1 }
+    ]);
+    await expect(service.findAllUserWorkspaces(11)).resolves.toEqual([
+      {
+        id: 3, name: 'A', settings: {}, accessLevel: 1, canCode: true
+      },
+      {
+        id: 8, name: 'B', settings: {}, accessLevel: 1, canCode: false
+      }
+    ]);
+    expect(workspaceUsersRepository.find).toHaveBeenCalledWith({
+      where: { userId: 11, accessLevel: expect.anything() },
+      relations: { workspace: true }
+    });
+    expect(usersRepository.findOne).not.toHaveBeenCalled();
   });
 
   it('finds coders by canCode rather than access level', async () => {

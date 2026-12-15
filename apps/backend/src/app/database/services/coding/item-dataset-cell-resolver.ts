@@ -1,3 +1,4 @@
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import type {
   ItemDatasetNotReachedScope,
   ItemMatrixCellFailureReason
@@ -16,6 +17,7 @@ import type {
 import type { IqbStandardMissingId } from './missings-profiles.service';
 import { ItemDatasetCellExportError } from './item-dataset-cell-export-error';
 import { mapCodeForExport } from '../../../utils/coding-utils';
+import { compareItemDatasetVariableNames } from './item-dataset-variable-positions.util';
 
 export interface ItemDatasetColumn {
   key: string;
@@ -35,6 +37,7 @@ export interface ItemDatasetResponseValue {
   code: number | null;
   score: number | null;
   status: number | null;
+  failureReason?: ItemMatrixCellFailureReason;
 }
 
 export interface ItemDatasetBookletUnitPosition {
@@ -45,6 +48,7 @@ export interface ItemDatasetBookletUnitPosition {
 
 export interface ItemDatasetBookletDesign {
   units: Map<string, ItemDatasetBookletUnitPosition>;
+  ambiguousUnitPositions?: ReadonlySet<string>;
 }
 
 export interface ItemDatasetMissingValue {
@@ -62,6 +66,8 @@ export interface ItemDatasetProfile {
 export interface ItemDatasetCellResolutionConfiguration {
   notReachedScope?: ItemDatasetNotReachedScope;
   recodeTrailingOmissions?: boolean;
+  /** Unit metadata positions, calculated once before expanding to people. */
+  variablePositions?: ReadonlyMap<string, number>;
 }
 
 export interface ResolvedItemDatasetCell {
@@ -138,28 +144,21 @@ export class ItemDatasetCellResolver {
       yield* this.checkpoint(operationCounter);
       const value = responseValues.get(column.key);
       derivedWithoutResult.push(
-        column.isDerived &&
+        column.isDerived && !value?.failureReason &&
           (!value || (value.code === null && value.score === null))
       );
-      initialCells.push(
-        design.units.has(column.unitId) ?
-          this.resolveInitialCell(value, profile) :
-          this.fromMissing(profile.byId.get('mbd')!)
-      );
+      initialCells.push(this.resolveCellInDesign(column.unitId, design, value, profile));
     }
     const sourceColumns = yield* this.getDerivedSourceColumns(
       columns,
       derivedSources,
-      operationCounter
+      operationCounter,
+      configuration.variablePositions
     );
     const sourceCells: ResolvedItemDatasetCell[] = [];
     for (const column of sourceColumns) {
       yield* this.checkpoint(operationCounter);
-      sourceCells.push(
-        design.units.has(column.unitId) ?
-          this.resolveInitialCell(responseValues.get(column.key), profile) :
-          this.fromMissing(profile.byId.get('mbd')!)
-      );
+      sourceCells.push(this.resolveCellInDesign(column.unitId, design, responseValues.get(column.key), profile));
     }
     const resolutionColumns = [...columns, ...sourceColumns];
     const resolutionCells = [...initialCells, ...sourceCells];
@@ -170,7 +169,8 @@ export class ItemDatasetCellResolver {
       profile,
       configuration.notReachedScope || 'unit',
       configuration.recodeTrailingOmissions === true,
-      operationCounter
+      operationCounter,
+      configuration.variablePositions
     );
     const cells = resolutionCells.slice(0, columns.length);
     const cellsByResponseKey = new Map<string, ResolvedItemDatasetCell>();
@@ -204,15 +204,8 @@ export class ItemDatasetCellResolver {
         recursion,
         operationCounter
       );
-      const targetValue = responseValues.get(column.key);
-      const isPartialInvalidResponse =
-        partialInvalidMissingSourceTypes.has(column.sourceType || '') &&
-        this.hasStatus(targetValue, 'INVALID') &&
-        derivedResolution.hasResolvedSource === true &&
-        derivedResolution.hasOmittedSource === true &&
-        derivedResolution.hasIneligibleSource === false &&
-        !derivedResolution.failureReason;
-      if (isPartialInvalidResponse) {
+      const isPartialMissingResponse = this.isPartialMissingResponse(column, derivedResolution);
+      if (isPartialMissingResponse) {
         cells[index] = this.fromMissing(profile.byId.get('mir')!);
       } else if (
         derivedResolution.state !== 'valid' &&
@@ -233,6 +226,20 @@ export class ItemDatasetCellResolver {
       cellsByResponseKey.set(column.key, cells[index]);
     }
     return cells;
+  }
+
+  private isPartialMissingResponse(
+    column: ItemDatasetColumn,
+    resolution: DerivedStateResolution
+  ): boolean {
+    // A valid aggregate with both answered and missing sources has no
+    // numeric target to export. Preserve that partial response as MIR;
+    // source errors and design conflicts must remain unresolved.
+    return partialInvalidMissingSourceTypes.has(column.sourceType || '') &&
+      resolution.state === 'valid' &&
+      resolution.hasResolvedSource === true &&
+      (resolution.hasOmittedSource === true || resolution.hasIneligibleSource === true) &&
+      !resolution.failureReason;
   }
 
   getExportValue(
@@ -290,7 +297,8 @@ export class ItemDatasetCellResolver {
   private* getDerivedSourceColumns(
     columns: ItemDatasetColumn[],
     derivedSources: Map<string, string[]>,
-    operationCounter: { value: number }
+    operationCounter: { value: number },
+    variablePositions?: ReadonlyMap<string, number>
   ): Generator<void, ItemDatasetColumn[], void> {
     const directColumns = new Map<string, ItemDatasetColumn | null>();
     const registerDirectColumn = (
@@ -331,6 +339,7 @@ export class ItemDatasetCellResolver {
       const existing = sourceAnchors.get(sourceKey);
       if (
         existing &&
+        !variablePositions?.has(sourceKey) &&
         ItemDatasetSelectionKey.from(
           existing.unitId,
           existing.itemId
@@ -412,16 +421,25 @@ export class ItemDatasetCellResolver {
     }
   }
 
+  private resolveCellInDesign(
+    unitId: string,
+    design: ItemDatasetBookletDesign,
+    value: ItemDatasetResponseValue | undefined,
+    profile: ItemDatasetProfile
+  ): ResolvedItemDatasetCell {
+    if (design.ambiguousUnitPositions?.has(unitId) || value?.failureReason) {
+      return { ...this.unresolvedCell(value?.failureReason), activity: false };
+    }
+    return design.units.has(unitId) ? this.resolveInitialCell(value, profile) : this.fromMissing(profile.byId.get('mbd')!);
+  }
+
   private resolveInitialCell(
     value: ItemDatasetResponseValue | undefined,
     profile: ItemDatasetProfile
   ): ResolvedItemDatasetCell {
     if (value && (value.code !== null || value.score !== null)) {
-      if (value.code === -3 || value.code === -4) {
-        return this.fromMissing(
-          profile.byId.get(value.code === -3 ? 'mir' : 'mci')!
-        );
-      }
+      const missingId = value.code === null ? undefined : manualMissingIdsByIssueOptionId.get(value.code);
+      if (missingId) return this.fromMissing(profile.byId.get(missingId)!);
       const storedMissing =
         value.code !== null && value.code < 0 ?
           profile.byCode.get(value.code) :
@@ -487,8 +505,21 @@ export class ItemDatasetCellResolver {
     profile: ItemDatasetProfile,
     scope: ItemDatasetNotReachedScope,
     recodeTrailingOmissions: boolean,
-    operationCounter: { value: number }
+    operationCounter: { value: number },
+    variablePositions?: ReadonlyMap<string, number>
   ): Generator<void, void, void> {
+    const getPosition = (column: ItemDatasetColumn): number => (
+      variablePositions?.get(column.key) ??
+      variablePositions?.get(ItemDatasetResponseKey.from(column.unitName, column.sourceVariableId).toString()) ??
+      Infinity
+    );
+    const compareVariables = (left: ItemDatasetColumn, right: ItemDatasetColumn): number => {
+      const leftPosition = getPosition(left);
+      const rightPosition = getPosition(right);
+      return leftPosition === Infinity && rightPosition === Infinity ?
+        compareItemDatasetVariableNames(left.variableId, right.variableId) :
+        leftPosition - rightPosition;
+    };
     const groups = new Map<string, number[]>();
     for (let index = 0; index < columns.length; index += 1) {
       yield* this.checkpoint(operationCounter);
@@ -514,7 +545,7 @@ export class ItemDatasetCellResolver {
         const rightPosition = design.units.get(columns[right].unitId)!;
         return (
           leftPosition.order - rightPosition.order ||
-          columns[left].itemOrder - columns[right].itemOrder
+          compareVariables(columns[left], columns[right])
         );
       });
       let laterActivity = false;
@@ -525,7 +556,6 @@ export class ItemDatasetCellResolver {
         const referencePosition = design.units.get(
           columns[referenceIndex].unitId
         )!;
-        const itemOrder = columns[referenceIndex].itemOrder;
         let firstAtPosition = position;
         while (firstAtPosition > 0) {
           yield* this.checkpoint(operationCounter);
@@ -535,7 +565,7 @@ export class ItemDatasetCellResolver {
           )!;
           if (
             previousPosition.order !== referencePosition.order ||
-            columns[previousIndex].itemOrder !== itemOrder
+            compareVariables(columns[previousIndex], columns[referenceIndex]) !== 0
           ) {
             break;
           }
@@ -559,7 +589,9 @@ export class ItemDatasetCellResolver {
         }
         for (const cellIndex of positionIndexes) {
           yield* this.checkpoint(operationCounter);
-          if (cells[cellIndex].activity) {
+          // Calculated results do not prove that a later response was seen or answered.
+          // Their actual source responses participate at their own positions.
+          if (!columns[cellIndex].isDerived && cells[cellIndex].activity) {
             laterActivity = true;
             break;
           }
@@ -611,70 +643,27 @@ export class ItemDatasetCellResolver {
     for (const sourceKey of sources) {
       yield* this.checkpoint(operationCounter);
       const sourceValue = responseValues.get(sourceKey);
-      if (
-        sourceValue &&
-        (sourceValue.code !== null || sourceValue.score !== null)
-      ) {
-        const state =
-          cellsByResponseKey.get(sourceKey)?.state ||
-          this.resolveInitialCell(sourceValue, profile).state;
-        const hasResolvedSource = state === 'valid';
-        const hasOmittedSource = state === 'mbi_mbo';
-        resolutions.push({
-          state,
-          hasResolvedSource,
-          hasOmittedSource,
-          hasIneligibleSource: !hasResolvedSource && !hasOmittedSource
-        });
-        continue;
-      }
-      if (derivedSources.has(sourceKey)) {
-        resolutions.push(
-          yield* this.resolveDerivedState(
-            sourceKey,
-            responseValues,
-            derivedSources,
-            profile,
-            cellsByResponseKey,
-            recursion,
-            operationCounter
-          )
-        );
-        continue;
-      }
       const resolvedSource = cellsByResponseKey.get(sourceKey);
-      if (resolvedSource) {
-        const hasResolvedSource = resolvedSource.state === 'valid';
-        const hasOmittedSource = resolvedSource.state === 'mbi_mbo';
-        resolutions.push({
-          state: resolvedSource.state,
-          failureReason: resolvedSource.failureReason,
-          hasResolvedSource,
-          hasOmittedSource,
-          hasIneligibleSource: !hasResolvedSource && !hasOmittedSource
-        });
-        continue;
-      }
-      if (sourceValue) {
+      if (sourceValue?.failureReason) {
+        resolutions.push(this.summarizeDerivedSource('error', sourceValue.failureReason));
+      } else if (sourceValue && (sourceValue.code !== null || sourceValue.score !== null)) {
+        const state = resolvedSource?.state || this.resolveInitialCell(sourceValue, profile).state;
+        resolutions.push(this.summarizeDerivedSource(state));
+      } else if (derivedSources.has(sourceKey)) {
+        resolutions.push(yield* this.resolveDerivedState(
+          sourceKey, responseValues, derivedSources, profile, cellsByResponseKey, recursion, operationCounter
+        ));
+      } else if (resolvedSource) {
+        resolutions.push(this.summarizeDerivedSource(resolvedSource.state, resolvedSource.failureReason));
+      } else if (sourceValue) {
         const sourceCell = this.resolveInitialCell(sourceValue, profile);
-        const hasResolvedSource = sourceCell.state === 'valid';
-        const hasOmittedSource = sourceCell.state === 'mbi_mbo' ||
-          this.isOmittedResponse(sourceValue);
-        resolutions.push({
-          state: sourceCell.state,
-          failureReason: sourceCell.failureReason,
-          hasResolvedSource,
-          hasOmittedSource,
-          hasIneligibleSource: !hasResolvedSource && !hasOmittedSource
-        });
+        resolutions.push(this.summarizeDerivedSource(
+          sourceCell.state,
+          sourceCell.failureReason,
+          sourceCell.state === 'mbi_mbo' || this.isOmittedResponse(sourceValue)
+        ));
       } else {
-        resolutions.push({
-          state: 'error',
-          failureReason: 'derived-source-unresolved',
-          hasResolvedSource: false,
-          hasOmittedSource: false,
-          hasIneligibleSource: true
-        });
+        resolutions.push(this.summarizeDerivedSource('error', 'derived-source-unresolved'));
       }
     }
     recursion.delete(key);
@@ -720,6 +709,17 @@ export class ItemDatasetCellResolver {
       ...(state === 'error' ?
         { failureReason: 'derived-source-unresolved' as const } :
         {})
+    };
+  }
+
+  private summarizeDerivedSource(
+    state: ItemDatasetMissingState,
+    failureReason?: ItemMatrixCellFailureReason,
+    hasOmittedSource = state === 'mbi_mbo'
+  ): DerivedStateResolution {
+    const hasResolvedSource = state === 'valid';
+    return {
+      state, failureReason, hasResolvedSource, hasOmittedSource, hasIneligibleSource: !hasResolvedSource && !hasOmittedSource
     };
   }
 

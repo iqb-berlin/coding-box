@@ -5,8 +5,8 @@ import { ApiProperty } from '@nestjs/swagger';
  */
 export class BookletConfigItemDto {
   @ApiProperty({ description: 'Configuration key', example: 'loading_mode' })
-    key!: string;
+  key!: string;
 
   @ApiProperty({ description: 'Configuration value', example: 'LAZY' })
-    value!: string;
+  value!: string;
 }

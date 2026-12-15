@@ -17,12 +17,19 @@ describe('CacheService', () => {
       del: jest.fn(),
       exists: jest.fn(),
       incr: jest.fn(),
+      eval: jest.fn(),
       scan: jest.fn()
     };
     service = new CacheService(redis as never);
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger, 'log').mockImplementation(jest.fn());
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger, 'warn').mockImplementation(jest.fn());
     jest.spyOn((service as unknown as { logger: { log: jest.Mock; warn: jest.Mock; error: jest.Mock } }).logger, 'error').mockImplementation(jest.fn());
+  });
+
+  it('distinguishes Redis failures from missing cleanup metadata in strict reads', async () => {
+    redis.get.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('redis unavailable'));
+    await expect(service.getStrict('absent')).resolves.toBeNull();
+    await expect(service.getStrict('artifact')).rejects.toThrow('redis unavailable');
   });
 
   it('reads numbers and falls back on invalid values or redis errors', async () => {
@@ -77,6 +84,59 @@ describe('CacheService', () => {
     await expect(service.exists('a')).resolves.toBe(true);
     await expect(service.exists('b')).resolves.toBe(false);
     await expect(service.exists('c')).resolves.toBe(false);
+  });
+
+  it('gets and deletes values atomically with a redis script', async () => {
+    redis.eval
+      .mockResolvedValueOnce(JSON.stringify({ ok: true }))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce('not-json')
+      .mockRejectedValueOnce(new Error('redis down'));
+
+    await expect(service.getAndDelete('json')).resolves.toEqual({ ok: true });
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining('redis.call("GET", KEYS[1])'),
+      1,
+      'json'
+    );
+    await expect(service.getAndDelete('missing')).resolves.toBeNull();
+    await expect(service.getAndDelete('broken')).resolves.toBeNull();
+    await expect(service.getAndDelete('error')).resolves.toBeNull();
+  });
+
+  it('deletes a cached value only when the requested field matches', async () => {
+    redis.eval
+      .mockResolvedValueOnce(JSON.stringify({ browserChallenge: 'expected' }))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null);
+
+    await expect(
+      service.getAndDeleteIfFieldMatches('login-code', 'browserChallenge', 'expected')
+    ).resolves.toEqual({ browserChallenge: 'expected' });
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining('decoded[ARGV[1]] ~= ARGV[2]'),
+      1,
+      'login-code',
+      'browserChallenge',
+      'expected'
+    );
+    await expect(
+      service.getAndDeleteIfFieldMatches('login-code', 'browserChallenge', 'wrong')
+    ).resolves.toBeNull();
+    await expect(
+      service.getAndDeleteIfFieldMatches('missing-code', 'browserChallenge', 'expected')
+    ).resolves.toBeNull();
+  });
+
+  it('compares and deletes the serialized run marker in one Redis operation', async () => {
+    await service.deleteIfMarkerMatches('analysis:run', 'finished-run');
+
+    expect(redis.eval).toHaveBeenCalledWith(
+      expect.stringContaining('if redis.call("GET", KEYS[1]) == ARGV[1] then redis.call("DEL", KEYS[1]) end'),
+      1,
+      'analysis:run',
+      JSON.stringify('finished-run')
+    );
   });
 
   it('stores and pages validation results', async () => {

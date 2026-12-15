@@ -2,7 +2,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException } from '@nestjs/common';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Brackets, Repository } from 'typeorm';
-import { CoderTrainingService, TrainingResponseIdsMap } from './coder-training.service';
+import { createCoderTrainingFixture } from './coder-training-test.factory';
+import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
+import { CoderTrainingService } from './coder-training.service';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
 import { CodingJobVariable } from '../../entities/coding-job-variable.entity';
@@ -17,19 +19,28 @@ import { VariableBundle } from '../../entities/variable-bundle.entity';
 import { ChunkEntity } from '../../entities/chunk.entity';
 import { CodingJobService, ResponseMatchingFlag } from './coding-job.service';
 import { CodingStatisticsService } from './coding-statistics.service';
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { CoderTrainingDiscussionResult } from '../../entities/coder-training-discussion-result.entity';
 import User from '../../entities/user.entity';
 import { MissingsProfilesService } from './missings-profiles.service';
-import type { CaseSelectionMode, ReferenceMode } from '../../entities/coder-training.entity';
 import { statusStringToNumber } from '../../utils/response-status-converter';
+// Domain fixtures isolate ownership, which is exercised with the real policy in coding-ownership-mutations.spec.ts.
+jest.mock('../shared/coding-ownership.policy', () => ({
+  ...jest.requireActual('../shared/coding-ownership.policy'),
+  assertCodingResourceCreation: jest.fn().mockResolvedValue(7),
+  assertCodingResourceMutation: jest.fn(async (_manager, workspaceId, _kind, id) => ({ id, workspace_id: workspaceId, creatorUserId: 7 })),
+  assertCodingReviewMutation: jest.fn().mockResolvedValue(undefined),
+  getCodingReviewCapabilities: jest.fn(async (_manager, _workspaceId, responseIds) => ({
+    canApplyResults: true, canEditDraft: new Map(responseIds.map(id => [id, true]))
+  }))
+}));
 
 jest.mock('../workspace/workspace-files.service', () => ({
   WorkspaceFilesService: class {}
 }));
 
 describe('CoderTrainingService', () => {
+  let fixture: ReturnType<typeof createCoderTrainingFixture>;
   let service: CoderTrainingService;
   let coderTrainingRepository: Repository<CoderTraining>;
   let codingJobRepository: Repository<CodingJob>;
@@ -130,12 +141,15 @@ describe('CoderTrainingService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        CoderTrainingService,
+        { provide: createCoderTrainingFixture, useFactory: createCoderTrainingFixture, inject: [getRepositoryToken(CodingJob), getRepositoryToken(CodingJobCoder), getRepositoryToken(CodingJobVariable), getRepositoryToken(CodingJobUnit), getRepositoryToken(CoderTraining), getRepositoryToken(CoderTrainingVariable), getRepositoryToken(CoderTrainingBundle), getRepositoryToken(CoderTrainingCoder), getRepositoryToken(CoderTrainingDiscussionResult), getRepositoryToken(CodingJobVariableBundle), getRepositoryToken(User), getRepositoryToken(ResponseEntity), getRepositoryToken(VariableBundle), getRepositoryToken(ChunkEntity), CodingJobService, WORKSPACE_FILE_METADATA_READER, MissingsProfilesService, WorkspaceExclusionService, CodingStatisticsService] },
         { provide: getRepositoryToken(CodingJob), useValue: mockRepository },
         { provide: getRepositoryToken(CodingJobCoder), useValue: mockRepository },
         { provide: getRepositoryToken(CodingJobVariable), useValue: mockRepository },
         { provide: getRepositoryToken(CodingJobUnit), useValue: mockRepository },
-        { provide: getRepositoryToken(CoderTraining), useValue: { ...mockRepository, save: jest.fn().mockResolvedValue({ id: 1 }) } },
+        {
+          provide: getRepositoryToken(CoderTraining),
+          useValue: { ...mockRepository, save: jest.fn(async entity => ({ ...entity, id: 1 })) }
+        },
         { provide: getRepositoryToken(CoderTrainingVariable), useValue: mockRepository },
         { provide: getRepositoryToken(CoderTrainingBundle), useValue: mockRepository },
         { provide: getRepositoryToken(CoderTrainingCoder), useValue: mockRepository },
@@ -146,7 +160,7 @@ describe('CoderTrainingService', () => {
         { provide: getRepositoryToken(VariableBundle), useValue: mockRepository },
         { provide: getRepositoryToken(ChunkEntity), useValue: mockRepository },
         { provide: CodingJobService, useValue: mockCodingJobService },
-        { provide: WorkspaceFilesService, useValue: mockWorkspaceFilesService },
+        { provide: WORKSPACE_FILE_METADATA_READER, useValue: mockWorkspaceFilesService },
         { provide: MissingsProfilesService, useValue: missingsProfilesService },
         { provide: CodingStatisticsService, useValue: codingStatisticsService },
         {
@@ -162,7 +176,19 @@ describe('CoderTrainingService', () => {
       ]
     }).compile();
 
-    service = module.get<CoderTrainingService>(CoderTrainingService);
+    Object.assign(mockRepository, {
+      manager: {
+        transaction: jest.fn(async callback => callback({
+          query: jest.fn().mockResolvedValue([]),
+          getRepository: entity => module.get(getRepositoryToken(entity))
+        }))
+      }
+    });
+    for (const entity of [CoderTraining, CoderTrainingVariable, CoderTrainingBundle, CoderTrainingCoder, CodingJob, CodingJobUnit, CodingJobCoder, CodingJobVariable, CodingJobVariableBundle, CoderTrainingDiscussionResult]) {
+      Object.assign(module.get(getRepositoryToken(entity)), { manager: (mockRepository as unknown as { manager: unknown }).manager });
+    }
+    fixture = module.get(createCoderTrainingFixture);
+    service = fixture.facade;
     coderTrainingRepository = module.get<Repository<CoderTraining>>(getRepositoryToken(CoderTraining));
     codingJobRepository = module.get<Repository<CodingJob>>(getRepositoryToken(CodingJob));
     coderTrainingVariableRepository = module.get<Repository<CoderTrainingVariable>>(getRepositoryToken(CoderTrainingVariable));
@@ -172,11 +198,25 @@ describe('CoderTrainingService', () => {
     coderTrainingDiscussionResultRepository = module.get<Repository<CoderTrainingDiscussionResult>>(getRepositoryToken(CoderTrainingDiscussionResult));
   });
 
-  it('should be defined', () => {
-    expect(service).toBeDefined();
-  });
-
   describe('createCoderTrainingJobs', () => {
+    const mockTrainingPackage = () => jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
+      .mockResolvedValue([{
+        coderId: 10,
+        coderName: 'Coder 1',
+        responses: [{
+          responseId: 101,
+          unitAlias: 'Unit Alias',
+          variableId: 'v1',
+          unitName: 'u1',
+          value: 'value',
+          personLogin: 'login',
+          personCode: 'code',
+          personGroup: 'group',
+          bookletName: 'booklet',
+          variable: 'v1'
+        }]
+      }]);
+
     it('should save configuration to relational tables with sample counts', async () => {
       const workspaceId = 1;
       const selectedCoders = [{ id: 10, name: 'Coder 1' }];
@@ -197,15 +237,17 @@ describe('CoderTrainingService', () => {
       }]);
       mockRepository.save.mockResolvedValue({ id: 1 }); // For all saves
 
-      await service.createCoderTrainingJobs(
-        workspaceId,
+      const generatePackagesSpy = mockTrainingPackage();
+      const result = await service.createCoderTrainingJobs(workspaceId, {
         selectedCoders,
         variableConfigs,
         trainingLabel,
-        undefined,
         assignedVariables,
         assignedVariableBundles
-      );
+      });
+
+      generatePackagesSpy.mockRestore();
+      expect(result).toMatchObject({ success: true, jobsCreated: 1 });
 
       // Verify CoderTraining save
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -214,66 +256,42 @@ describe('CoderTrainingService', () => {
       }));
 
       // Verify CoderTrainingVariable save
-      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: 1,
         variable_id: 'v1',
         unit_name: 'u1',
         sample_count: 5,
         include_derive_error: true
-      }));
+      })]), { chunk: 500 });
 
       // Verify CoderTrainingBundle save
-      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: 1,
         variable_bundle_id: 2,
         sample_count: 20
-      }));
+      })]), { chunk: 500 });
 
       // Verify CoderTrainingCoder save
-      expect(coderTrainingCoderRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingCoderRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: 1,
         user_id: 10
-      }));
+      })]), { chunk: 500 });
     });
 
     it('should persist display options on the training and created jobs', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
-        .mockResolvedValue([{
-          coderId: 10,
-          coderName: 'Coder 1',
-          responses: [{
-            responseId: 101,
-            unitAlias: 'Unit Alias',
-            variableId: 'v1',
-            unitName: 'u1',
-            value: 'value',
-            personLogin: 'login',
-            personCode: 'code',
-            personGroup: 'group',
-            bookletName: 'booklet',
-            variable: 'v1'
-          }]
-        }]);
+      const generatePackagesSpy = mockTrainingPackage();
       (coderTrainingRepository.save as jest.Mock).mockClear();
       (codingJobRepository.save as jest.Mock).mockClear();
       mockRepository.save.mockResolvedValue({ id: 100 });
 
-      await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 1 }],
-        'Training with display option',
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true,
-        false,
-        true
-      );
+      await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 1 }],
+        trainingLabel: 'Training with display option',
+        showScore: true,
+        allowComments: false,
+        suppressGeneralInstructions: true
+      });
 
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         show_score: true,
@@ -289,8 +307,8 @@ describe('CoderTrainingService', () => {
       generatePackagesSpy.mockRestore();
     });
 
-    it('should create job metadata and units for mixed manual and bundled training variables', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+    it('keeps job metadata, bundle assignments and case order consistent on creation and rebuild', async () => {
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([{
           coderId: 10,
           coderName: 'Coder 1',
@@ -322,7 +340,9 @@ describe('CoderTrainingService', () => {
           ]
         }]);
       const assignedVariables = [{ variableId: 'VAR', unitName: 'UNIT', sampleCount: 8 }];
-      const assignedVariableBundles = [{ id: 5, name: 'Bundle', sampleCount: 4 }];
+      const assignedVariableBundles = [{
+        id: 5, name: 'Bundle', sampleCount: 4, caseOrderingMode: 'alternating' as const
+      }];
 
       mockRepository.find.mockReset();
       mockRepository.find.mockResolvedValue([{
@@ -337,31 +357,35 @@ describe('CoderTrainingService', () => {
         }
         return entity;
       });
-
-      const result = await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [
+      const assignments = {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [
           { variableId: 'VAR', unitId: 'UNIT', sampleCount: 8 },
           { variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }
         ],
-        'Mixed Training',
-        undefined,
         assignedVariables,
         assignedVariableBundles
-      );
+      };
+      const result = await service.createCoderTrainingJobs(1, { ...assignments, trainingLabel: 'Mixed Training' });
 
       expect(result.success).toBe(true);
       expect(result.jobsCreated).toBe(1);
-      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         variable_id: 'VAR',
         unit_name: 'UNIT',
         sample_count: 8
+      })]), { chunk: 500 });
+      expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+        creatorUserId: 7, workspace_id: 1, label: 'Mixed Training'
       }));
-      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      const expectedJob = expect.objectContaining({
+        creatorUserId: 7, workspace_id: 1, name: 'Mixed Training-Coder 1', description: ''
+      });
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedJob);
+      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         variable_bundle_id: 5,
         sample_count: 4
-      }));
+      })]), { chunk: 500 });
       expect(mockRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         coding_job_id: 200,
         variable_bundle_id: 5
@@ -376,28 +400,43 @@ describe('CoderTrainingService', () => {
         variable_id: 'VAR2',
         unit_name: 'UNIT2'
       }));
-      expect(mockRepository.save).toHaveBeenCalledWith(expect.arrayContaining([
-        expect.objectContaining({
-          response_id: 101,
-          workspace_id: 1,
-          variable_id: 'VAR',
-          unit_name: 'UNIT',
-          variable_bundle_id: null
-        }),
+      const expectedUnits = [
         expect.objectContaining({
           response_id: 202,
           workspace_id: 1,
           variable_id: 'VAR2',
           unit_name: 'UNIT2',
           variable_bundle_id: 5
+        }),
+        expect.objectContaining({
+          response_id: 101,
+          workspace_id: 1,
+          variable_id: 'VAR',
+          unit_name: 'UNIT',
+          variable_bundle_id: null
         })
-      ]));
-
+      ];
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedUnits);
+      mockRepository.save.mockClear();
+      mockRepository.findOne.mockResolvedValue({
+        id: 1,
+        workspace_id: 1,
+        label: 'Mixed Training',
+        creatorUserId: 7,
+        coders: [{ user_id: 11 }],
+        variables: [],
+        bundles: [],
+        codingJobs: [{ id: 100 }]
+      });
+      const rebuilt = await service.updateCoderTraining(1, 1, { ...assignments, label: 'Mixed Training' });
+      expect(rebuilt).toMatchObject({ success: true, jobsCreated: 1 });
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedJob);
+      expect(mockRepository.save).toHaveBeenCalledWith(expectedUnits);
       generatePackagesSpy.mockRestore();
     });
 
     it('should generate packages from normalized selections when variable configs are missing bundle variables', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([]);
       mockRepository.find.mockResolvedValue([{
         id: 5,
@@ -415,22 +454,20 @@ describe('CoderTrainingService', () => {
         }]
       }];
 
-      await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        'Bundle Training',
-        undefined,
-        [],
+      await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        trainingLabel: 'Bundle Training',
+        assignedVariables: [],
         assignedVariableBundles
-      );
+      });
 
-      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         variable_id: 'VAR2',
         unit_name: 'UNIT2',
         sample_count: 4,
         include_derive_error: true
-      }));
+      })]), { chunk: 500 });
       expect(generatePackagesSpy).toHaveBeenCalledWith(
         1,
         [{ id: 10, name: 'Coder 1' }],
@@ -455,15 +492,13 @@ describe('CoderTrainingService', () => {
       mockRepository.find.mockResolvedValue([]);
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        'Invalid Bundle Training',
-        undefined,
-        [],
-        [{ id: 99, name: 'Foreign Bundle', sampleCount: 4 }]
-      );
+      const result = await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        trainingLabel: 'Invalid Bundle Training',
+        assignedVariables: [],
+        assignedVariableBundles: [{ id: 99, name: 'Foreign Bundle', sampleCount: 4 }]
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('Unknown variable bundle IDs for workspace 1: 99');
@@ -479,15 +514,13 @@ describe('CoderTrainingService', () => {
     it('should reject invalid variable bundle ids before creating the training', async () => {
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.createCoderTrainingJobs(
-        1,
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        'Invalid Bundle Training',
-        undefined,
-        [],
-        [{ id: '99' as unknown as number, name: 'Invalid Bundle', sampleCount: 4 }]
-      );
+      const result = await service.createCoderTrainingJobs(1, {
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        trainingLabel: 'Invalid Bundle Training',
+        assignedVariables: [],
+        assignedVariableBundles: [{ id: '99' as unknown as number, name: 'Invalid Bundle', sampleCount: 4 }]
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('Invalid variable bundle IDs: 99');
@@ -524,26 +557,23 @@ describe('CoderTrainingService', () => {
       }]);
       mockRepository.save.mockResolvedValue({ id: trainingId });
 
-      await service.updateCoderTraining(
-        workspaceId,
-        trainingId,
-        trainingLabel,
+      await service.updateCoderTraining(workspaceId, trainingId, {
+        label: trainingLabel,
         selectedCoders,
         variableConfigs,
-        undefined,
         assignedVariables,
         assignedVariableBundles
-      );
+      });
 
       // Verify deletion of old relations
       expect(coderTrainingCoderRepository.delete).toHaveBeenCalledWith({ coder_training_id: trainingId });
 
       // Verify saving of new bundle with sample count
-      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: trainingId,
         variable_bundle_id: 3,
         sample_count: 15
-      }));
+      })]), { chunk: 500 });
     });
 
     it('should update display options on an existing training without recreating jobs', async () => {
@@ -576,23 +606,16 @@ describe('CoderTrainingService', () => {
       (codingJobRepository.save as jest.Mock).mockClear();
       mockRepository.save.mockResolvedValue({ id: 100 });
 
-      await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        true,
-        false,
-        true
-      );
+      await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        showScore: true,
+        allowComments: false,
+        suppressGeneralInstructions: true
+      });
 
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         show_score: true,
@@ -628,16 +651,13 @@ describe('CoderTrainingService', () => {
       mockRepository.findOne.mockResolvedValue(existingTraining);
       mockRepository.count.mockRejectedValue(new Error('Equivalent profiles must not trigger recreation'));
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        undefined,
-        [],
-        []
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        assignedVariables: [],
+        assignedVariableBundles: []
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.count).not.toHaveBeenCalled();
@@ -645,7 +665,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should normalize mixed training job profiles when an explicit target profile is selected', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([]);
       const existingTraining = {
         id: 1,
@@ -663,16 +683,14 @@ describe('CoderTrainingService', () => {
       mockRepository.findOne.mockResolvedValue(existingTraining);
       mockRepository.delete.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [],
-        1,
-        [],
-        []
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [],
+        missingsProfileId: 1,
+        assignedVariables: [],
+        assignedVariableBundles: []
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.delete).toHaveBeenCalledWith({ coding_job_id: 100 });
@@ -694,7 +712,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should recreate jobs when only the case selection mode changes', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([]);
       const existingTraining = {
         id: 1,
@@ -711,18 +729,14 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'newest_first'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'newest_first'
+      });
 
       expect(result.success).toBe(true);
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -750,7 +764,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should reject destructive updates when the training already has coding progress', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([]);
       const existingTraining = {
         id: 1,
@@ -768,18 +782,14 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'newest_first'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'newest_first'
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('bereits bearbeitet');
@@ -791,7 +801,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should reject destructive updates when discussion results already exist', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([]);
       const existingTraining = {
         id: 1,
@@ -811,18 +821,14 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'newest_first'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'newest_first'
+      });
 
       expect(result.success).toBe(false);
       expect(result.message).toContain('bereits bearbeitet');
@@ -840,7 +846,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should recreate jobs when only the reference training selection changes', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([]);
       const existingTraining = {
         id: 1,
@@ -859,20 +865,16 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       (coderTrainingRepository.save as jest.Mock).mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
-        undefined,
-        [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
-        [],
-        undefined,
-        'oldest_first',
-        [44],
-        'same'
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }],
+        assignedVariables: [{ variableId: 'v1', unitName: 'u1', sampleCount: 5 }],
+        assignedVariableBundles: [],
+        caseSelectionMode: 'oldest_first',
+        referenceTrainingIds: [44],
+        referenceMode: 'same'
+      });
 
       expect(result.success).toBe(true);
       expect(coderTrainingRepository.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -896,7 +898,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should keep existing assignments when update omits optional assignment fields', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages');
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages');
       const existingJob = { id: 100, suppressGeneralInstructions: false };
       const existingTraining = {
         id: 1,
@@ -923,13 +925,11 @@ describe('CoderTrainingService', () => {
       mockRepository.delete.mockClear();
       mockRepository.save.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }]
-      );
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'v1', unitId: 'u1', sampleCount: 5 }]
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.delete).not.toHaveBeenCalled();
@@ -943,7 +943,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should recreate jobs with existing assignments when only global ordering changes', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([{
           coderId: 10,
           coderName: 'Coder 1',
@@ -1007,34 +1007,29 @@ describe('CoderTrainingService', () => {
       mockRepository.save.mockClear();
       mockRepository.delete.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [
           { variableId: 'a', unitId: 'Unit', sampleCount: 4 },
           { variableId: 'b', unitId: 'Unit', sampleCount: 4 }
         ],
-        undefined,
-        undefined,
-        undefined,
-        'alternating'
-      );
+        caseOrderingMode: 'alternating'
+      });
 
       expect(result.success).toBe(true);
-      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingVariableRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: 1,
         variable_id: 'manual',
         unit_name: 'Manual Unit',
         sample_count: 3
-      }));
-      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      })]), { chunk: 500 });
+      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: 1,
         variable_bundle_id: 5,
         sample_count: 4,
         case_ordering_mode: null
-      }));
+      })]), { chunk: 500 });
       expect(codingJobRepository.save).toHaveBeenCalledWith(expect.objectContaining({
         workspace_id: 1,
         training_id: 1,
@@ -1050,7 +1045,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('should recreate jobs when a bundle ordering mode changes', async () => {
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages')
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages')
         .mockResolvedValue([{
           coderId: 10,
           coderName: 'Coder 1',
@@ -1138,33 +1133,30 @@ describe('CoderTrainingService', () => {
       mockRepository.save.mockClear();
       mockRepository.delete.mockClear();
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [
           { variableId: 'a', unitId: 'Unit', sampleCount: 4 },
           { variableId: 'b', unitId: 'Unit', sampleCount: 4 }
         ],
-        undefined,
-        [],
-        [{
+        assignedVariables: [],
+        assignedVariableBundles: [{
           id: 5,
           name: 'Bundle',
           sampleCount: 4,
           caseOrderingMode: 'alternating'
         }],
-        'continuous'
-      );
+        caseOrderingMode: 'continuous'
+      });
 
       expect(result.success).toBe(true);
-      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.objectContaining({
+      expect(coderTrainingBundleRepository.save).toHaveBeenCalledWith(expect.arrayContaining([expect.objectContaining({
         coder_training_id: 1,
         variable_bundle_id: 5,
         sample_count: 4,
         case_ordering_mode: 'alternating'
-      }));
+      })]), { chunk: 500 });
       expect(mockRepository.delete).toHaveBeenCalledWith({ coding_job_id: 100 });
       expect(mockRepository.delete).toHaveBeenCalledWith(100);
       expect(mockRepository.save).toHaveBeenCalledWith(expect.objectContaining({
@@ -1214,23 +1206,20 @@ describe('CoderTrainingService', () => {
       mockRepository.count.mockRejectedValue(new Error('Unchanged legacy bundle variables must not trigger progress checks'));
       (coderTrainingRepository.save as jest.Mock).mockClear();
       (coderTrainingCoderRepository.delete as jest.Mock).mockClear();
-      const generatePackagesSpy = jest.spyOn(service, 'generateCoderTrainingPackages');
+      const generatePackagesSpy = jest.spyOn(fixture.selection, 'generateCoderTrainingPackages');
 
-      const result = await service.updateCoderTraining(
-        1,
-        1,
-        'Updated Label',
-        [{ id: 10, name: 'Coder 1' }],
-        [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
-        undefined,
-        [],
-        [{
+      const result = await service.updateCoderTraining(1, 1, {
+        label: 'Updated Label',
+        selectedCoders: [{ id: 10, name: 'Coder 1' }],
+        variableConfigs: [{ variableId: 'VAR2', unitId: 'UNIT2', sampleCount: 4 }],
+        assignedVariables: [],
+        assignedVariableBundles: [{
           id: 5,
           name: 'Bundle',
           sampleCount: 4,
           variables: [{ unitName: 'UNIT2', variableId: 'VAR2', sampleCount: 4 }]
         }]
-      );
+      });
 
       expect(result.success).toBe(true);
       expect(mockRepository.count).not.toHaveBeenCalled();
@@ -1379,8 +1368,8 @@ describe('CoderTrainingService', () => {
     });
 
     it('returns a paged between-training comparison with global summary metrics', async () => {
-      const fullComparisonSpy = jest.spyOn(service, 'getTrainingCodingComparison').mockResolvedValue([]);
-      const serviceInternals = service as unknown as {
+      const fullComparisonSpy = jest.spyOn(fixture.comparison, 'getTrainingCodingComparison').mockResolvedValue([]);
+      const serviceInternals = fixture.comparisonQuery as unknown as {
         getTrainingComparisonAvailableCodersForJobs: () => Promise<unknown>;
         getTrainingComparisonAggregateRows: () => Promise<unknown>;
         getTrainingComparisonRowsForResponseIds: () => Promise<unknown>;
@@ -1545,7 +1534,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('normalizes selected coder keys before calculating between-training slots', () => {
-      const serviceInternals = service as unknown as {
+      const serviceInternals = fixture.comparison as unknown as {
         getTrainingComparisonSelection: (
           selectedTrainingIds: number[],
           selectedCoderKeys: string[],
@@ -1597,7 +1586,7 @@ describe('CoderTrainingService', () => {
         hasNotes: 'true'
       }];
       const qb = createRawQueryBuilder(rawRows);
-      const serviceInternals = service as unknown as {
+      const serviceInternals = fixture.comparisonQuery as unknown as {
         getTrainingComparisonAggregateRows: (
           workspaceId: number,
           trainingIds: number[],
@@ -1693,7 +1682,7 @@ describe('CoderTrainingService', () => {
         }
       ];
       const qb = createRawQueryBuilder(rawRows);
-      const serviceInternals = service as unknown as {
+      const serviceInternals = fixture.comparisonQuery as unknown as {
         getTrainingComparisonRowsForResponseIds: (
           workspaceId: number,
           trainingIds: number[],
@@ -1854,7 +1843,7 @@ describe('CoderTrainingService', () => {
         createQueryBuilder: jest.fn().mockReturnValue(responseQb)
       };
 
-      (service as unknown as { responseRepository: typeof responseRepository }).responseRepository = responseRepository;
+      (fixture.selection as unknown as { responseRepository: typeof responseRepository }).responseRepository = responseRepository;
 
       return responseQb;
     };
@@ -1892,7 +1881,7 @@ describe('CoderTrainingService', () => {
         createQueryBuilder: jest.fn().mockReturnValue(responseQb)
       };
 
-      (service as unknown as { responseRepository: typeof responseRepository }).responseRepository = responseRepository;
+      (fixture.selection as unknown as { responseRepository: typeof responseRepository }).responseRepository = responseRepository;
 
       const result = await service.generateCoderTrainingPackages(
         1,
@@ -2102,8 +2091,8 @@ describe('CoderTrainingService', () => {
         })
       };
 
-      (service as unknown as { responseRepository: typeof responseRepository }).responseRepository = responseRepository;
-      (service as unknown as { chunkRepository: typeof chunkRepository }).chunkRepository = chunkRepository;
+      (fixture.selection as unknown as { responseRepository: typeof responseRepository }).responseRepository = responseRepository;
+      (fixture.selection as unknown as { chunkRepository: typeof chunkRepository }).chunkRepository = chunkRepository;
 
       const result = await service.generateCoderTrainingPackages(
         1,
@@ -2173,361 +2162,59 @@ describe('CoderTrainingService', () => {
     });
   });
 
-  describe('sampleResponses', () => {
-    type SampleResponse = {
-      responseId: number;
-      unitAlias: string;
-      variableId: string;
-      unitName: string;
-      value: string;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      bookletName: string;
-      variable: string;
-      chunkTs?: number;
-    };
-
-    type SampleResponsesFn = (
-      responses: SampleResponse[],
-      sampleCount: number,
-      caseSelectionMode?: CaseSelectionMode
-    ) => SampleResponse[];
-
-    const getSampleResponses = (svc: CoderTrainingService): SampleResponsesFn => (svc as unknown as { sampleResponses: SampleResponsesFn }).sampleResponses.bind(svc);
-
-    const makeResponse = (responseId: number, chunkTs?: number, personGroup = '') => ({
-      responseId,
-      unitAlias: 'unit',
-      variableId: 'var',
-      unitName: 'unit',
-      value: 'value',
-      personLogin: 'login',
-      personCode: 'code',
-      personGroup,
-      bookletName: 'booklet',
-      variable: 'var',
-      chunkTs
-    });
-
-    it('should select oldest responses by chunk timestamp for oldest_first', () => {
-      const responses = [
-        makeResponse(4, 90),
-        makeResponse(2, 90),
-        makeResponse(3, 100)
-      ];
-
-      const result = getSampleResponses(service)(responses, 2, 'oldest_first');
-
-      expect(result.map((r: { responseId: number }) => r.responseId)).toEqual([2, 4]);
-    });
-
-    it('should select newest responses by chunk timestamp for newest_first', () => {
-      const responses = [
-        makeResponse(4, 90),
-        makeResponse(2, 90),
-        makeResponse(3, 100)
-      ];
-
-      const result = getSampleResponses(service)(responses, 2, 'newest_first');
-
-      expect(result.map((r: { responseId: number }) => r.responseId)).toEqual([3, 4]);
-    });
-
-    it('should sample one response per group for random_per_testgroup when sampleCount matches groups', () => {
-      const responses = [
-        makeResponse(1, 10, 'A'),
-        makeResponse(2, 20, 'A'),
-        makeResponse(3, 10, 'B'),
-        makeResponse(4, 20, 'B')
-      ];
-
-      const result = getSampleResponses(service)(responses, 2, 'random_per_testgroup');
-
-      expect(result).toHaveLength(2);
-      const groups = Array.from(new Set(result.map((r: { personGroup: string }) => r.personGroup))).sort();
-      expect(groups).toEqual(['A', 'B']);
-    });
-
-    it('should fill the requested count for random_per_testgroup with uneven large groups', () => {
-      const responses = [
-        ...Array.from({ length: 90 }, (_, index) => makeResponse(1000 + index, index, 'A')),
-        ...Array.from({ length: 9 }, (_, index) => makeResponse(2000 + index, index, 'B')),
-        makeResponse(3000, 1, 'C')
-      ];
-      const shuffleSpy = jest.spyOn(service as unknown as { shuffle: <T>(arr: T[]) => T[] }, 'shuffle')
-        .mockImplementation(<T>(arr: T[]) => [...arr]);
-
-      const result = getSampleResponses(service)(responses, 10, 'random_per_testgroup');
-      const groupCounts = result.reduce<Record<string, number>>((acc, response) => {
-        acc[response.personGroup] = (acc[response.personGroup] || 0) + 1;
-        return acc;
-      }, {});
-
-      expect(result).toHaveLength(10);
-      expect(new Set(result.map(response => response.responseId)).size).toBe(10);
-      expect(groupCounts).toEqual({ A: 5, B: 4, C: 1 });
-      shuffleSpy.mockRestore();
-    });
-
-    it('should take cases from a randomly chosen test group before moving to the next for random_testgroups', () => {
-      const responses = [
-        makeResponse(1, 10, 'A'),
-        makeResponse(2, 20, 'A'),
-        makeResponse(3, 10, 'B'),
-        makeResponse(4, 20, 'B')
-      ];
-      const shuffleSpy = jest.spyOn(service as unknown as { shuffle: <T>(arr: T[]) => T[] }, 'shuffle')
-        .mockImplementation(<T>(arr: T[]) => [...arr]);
-
-      const result = getSampleResponses(service)(responses, 3, 'random_testgroups');
-
-      expect(result.map((r: { responseId: number }) => r.responseId)).toEqual([1, 2, 3]);
-      expect(result.map((r: { personGroup: string }) => r.personGroup)).toEqual(['A', 'A', 'B']);
-      shuffleSpy.mockRestore();
-    });
-
-    it('should take all requested random_testgroups cases from the first group when it has enough cases', () => {
-      const responses = [
-        ...Array.from({ length: 90 }, (_, index) => makeResponse(1000 + index, index, 'A')),
-        ...Array.from({ length: 9 }, (_, index) => makeResponse(2000 + index, index, 'B')),
-        makeResponse(3000, 1, 'C')
-      ];
-      const shuffleSpy = jest.spyOn(service as unknown as { shuffle: <T>(arr: T[]) => T[] }, 'shuffle')
-        .mockImplementation(<T>(arr: T[]) => [...arr]);
-
-      const result = getSampleResponses(service)(responses, 10, 'random_testgroups');
-
-      expect(result).toHaveLength(10);
-      expect(new Set(result.map(response => response.personGroup))).toEqual(new Set(['A']));
-      expect(result.map(response => response.responseId)).toEqual([1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009]);
-      shuffleSpy.mockRestore();
-    });
-
-    it('should return all cases when sampleCount is larger than the available pool', () => {
-      const responses = [
-        makeResponse(1, 10, 'A'),
-        makeResponse(2, 20, 'B'),
-        makeResponse(3, 30, 'C')
-      ];
-
-      const result = getSampleResponses(service)(responses, 10, 'random_per_testgroup');
-
-      expect(result).toEqual(responses);
-    });
-  });
-
-  describe('applyReferenceFilter', () => {
-    type ReferenceResponse = {
-      responseId: number;
-      unitAlias: string;
-      variableId: string;
-      unitName: string;
-      value: string;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      bookletName: string;
-      variable: string;
-    };
-
-    type ApplyReferenceFilterFn = (
-      responses: ReferenceResponse[],
-      referenceMode: ReferenceMode | undefined,
-      referenceResponseIdsByConfig: TrainingResponseIdsMap | null,
-      configKey: string
-    ) => ReferenceResponse[];
-
-    const getApplyReferenceFilter = (svc: CoderTrainingService): ApplyReferenceFilterFn => (
-      svc as unknown as { applyReferenceFilter: ApplyReferenceFilterFn }
-    ).applyReferenceFilter.bind(svc);
-
-    const responses: ReferenceResponse[] = [
-      {
-        responseId: 1,
-        unitAlias: 'alias',
-        variableId: 'var',
-        unitName: 'unit',
-        value: 'one',
-        personLogin: 'login-1',
-        personCode: 'code-1',
-        personGroup: 'group',
-        bookletName: 'booklet',
-        variable: 'var'
-      },
-      {
-        responseId: 2,
-        unitAlias: 'alias',
-        variableId: 'var',
-        unitName: 'unit',
-        value: 'two',
-        personLogin: 'login-2',
-        personCode: 'code-2',
-        personGroup: 'group',
-        bookletName: 'booklet',
-        variable: 'var'
-      }
-    ];
-
-    it('should keep only referenced cases for same mode', () => {
-      const result = getApplyReferenceFilter(service)(responses, 'same', { 'unit:var': [2] }, 'unit:var');
-
-      expect(result.map(r => r.responseId)).toEqual([2]);
-    });
-
-    it('should return no cases for same mode when the reference has no matching variable', () => {
-      const result = getApplyReferenceFilter(service)(responses, 'same', { 'other:var': [2] }, 'unit:var');
-
-      expect(result).toEqual([]);
-    });
-
-    it('should keep all cases for different mode when the reference has no matching variable', () => {
-      const result = getApplyReferenceFilter(service)(responses, 'different', { 'other:var': [2] }, 'unit:var');
-
-      expect(result).toEqual(responses);
-    });
-  });
-
-  describe('deriveAutomaticDiscussionResult', () => {
-    type DeriveAutomaticDiscussionResultFn = (
-      coders: Array<{
-        jobId: number;
-        coderName: string;
-        code: string | null;
-        score: number | null;
-        notes: string | null;
-        codingIssueOption: number | null;
-      }>
-    ) => { code: number; score: number | null } | null;
-
-    const getAutomaticDiscussionResult = (svc: CoderTrainingService): DeriveAutomaticDiscussionResultFn => {
-      const serviceWithPrivateMethod = svc as unknown as { deriveAutomaticDiscussionResult: DeriveAutomaticDiscussionResultFn };
-      return serviceWithPrivateMethod.deriveAutomaticDiscussionResult.bind(svc);
-    };
-
-    const coderResult = (jobId: number, code: string | null, score: number | null) => ({
-      jobId,
-      coderName: `Coder ${jobId}`,
-      code,
-      score,
-      notes: null,
-      codingIssueOption: null
-    });
-
-    const exclusions = {
-      globalIgnoredUnits: [],
-      ignoredBooklets: [],
-      testletIgnoredUnits: []
-    };
-
-    const createTrainingWithResponseJobs = (profileIds: Array<number | null>) => ({
-      id: 5,
-      workspace_id: 1,
-      codingJobs: profileIds.map((profileId, index) => ({
-        id: 11 + index,
-        missings_profile_id: profileId,
-        codingJobUnits: [{
-          response_id: 101,
-          unit_name: 'UNIT',
-          booklet_name: 'BOOKLET'
-        }]
-      }))
-    } as CoderTraining);
-
-    type DeriveAutomaticDiscussionResultForResponseFn = (
-      workspaceId: number,
-      training: CoderTraining,
-      responseId: number,
-      coders: Array<{
-        jobId: number;
-        coderName: string;
-        code: string | null;
-        score: number | null;
-        notes: string | null;
-        codingIssueOption: number | null;
-      }>,
-      resolvedExclusions: typeof exclusions
-    ) => Promise<{ code: number; score: number | null } | null>;
-
-    const getAutomaticDiscussionResultForResponse = (
-      svc: CoderTrainingService
-    ): DeriveAutomaticDiscussionResultForResponseFn => {
-      const serviceWithPrivateMethod = svc as unknown as {
-        deriveAutomaticDiscussionResultForResponse: DeriveAutomaticDiscussionResultForResponseFn
+  describe('automatic discussion results', () => {
+    function clearManualResult(cases: { code: number | null; score: number | null; profileId?: number }[]) {
+      const training = {
+        id: 5,
+        workspace_id: 1,
+        codingJobs: cases.map(({ code, score, profileId }, index) => ({
+          id: 11 + index,
+          missings_profile_id: profileId ?? null,
+          codingJobUnits: [{
+            response_id: 101,
+            unit_name: 'UNIT',
+            booklet_name: 'BOOKLET',
+            coding_issue_option: null,
+            code,
+            score
+          }]
+        }))
       };
-      return serviceWithPrivateMethod.deriveAutomaticDiscussionResultForResponse.bind(svc);
-    };
-
-    type MapDisplayCodeAndScoreFn = (
-      code: number | null,
-      score: number | null,
-      codingIssueOption: number | null,
-      missingCodes: { mirCode: number; mciCode: number; negativeCodes: Set<number>; scoresByCode: Map<number, number | null> }
-    ) => { code: string | null; score: number | null };
-
-    const getMapDisplayCodeAndScore = (svc: CoderTrainingService): MapDisplayCodeAndScoreFn => {
-      const serviceWithPrivateMethod = svc as unknown as { mapDisplayCodeAndScore: MapDisplayCodeAndScoreFn };
-      return serviceWithPrivateMethod.mapDisplayCodeAndScore.bind(svc);
-    };
-
-    type GetMissingScoresByCodeFromMissingsFn = (
-      missings: Array<{ id?: string; code: number; score?: unknown }>
-    ) => Map<number, number | null>;
-
-    const getMissingScoresByCodeFromMissings = (svc: CoderTrainingService): GetMissingScoresByCodeFromMissingsFn => {
-      const serviceWithPrivateMethod = svc as unknown as {
-        getMissingScoresByCodeFromMissings: GetMissingScoresByCodeFromMissingsFn
-      };
-      return serviceWithPrivateMethod.getMissingScoresByCodeFromMissings.bind(svc);
-    };
-
-    it('should derive a discussion result only when all coders fully agree', () => {
-      const result = getAutomaticDiscussionResult(service)([
-        coderResult(1, '7', 2),
-        coderResult(2, '7', 2),
-        coderResult(3, '7', 2)
-      ]);
-
-      expect(result).toEqual({ code: 7, score: 2 });
-    });
-
-    it('should leave conflicts and incomplete coder sets without automatic discussion result', () => {
-      const derive = getAutomaticDiscussionResult(service);
-
-      expect(derive([
-        coderResult(1, '7', 2),
-        coderResult(2, '8', 2)
-      ])).toBeNull();
-      expect(derive([
-        coderResult(1, '7', 2),
-        coderResult(2, '7', 3)
-      ])).toBeNull();
-      expect(derive([
-        coderResult(1, '7', 2),
-        coderResult(2, null, null)
-      ])).toBeNull();
-    });
-
-    it('should normalize configured negative missing scores before automatic agreement', async () => {
-      const mapDisplay = getMapDisplayCodeAndScore(service);
-      const result = mapDisplay(-99, null, null, {
-        mirCode: -98,
-        mciCode: -97,
-        negativeCodes: new Set([-97, -98, -99]),
-        scoresByCode: new Map([[-97, 0], [-98, 0], [-99, 0]])
+      mockRepository.findOne.mockResolvedValueOnce(training).mockResolvedValueOnce(null);
+      missingsProfilesService.getMissingsProfileDetails.mockResolvedValue({
+        parseMissings: () => [{ id: 'mbi_mbo', code: -99, score: 0 }]
       });
+      return service.saveDiscussionResult(1, 5, 101, 99, 'Manager', null);
+    }
 
-      expect(result).toEqual({ code: '-99', score: 0 });
-      await expect(getAutomaticDiscussionResultForResponse(service)(
-        1,
-        createTrainingWithResponseJobs([77, 77]),
-        101,
-        [
-          coderResult(1, '-99', 0),
-          coderResult(2, '-99', 0)
-        ],
-        exclusions
-      )).resolves.toEqual({ code: -99, score: 0 });
+    it('derives a discussion result only when all coders fully agree', async () => {
+      const result = await clearManualResult(Array.from({ length: 3 }, () => ({ code: 7, score: 2 })));
+      expect(result).toMatchObject({
+        success: true, source: 'auto_agreement', code: 7, score: 2
+      });
+    });
+
+    it.each([
+      { code: 8, score: 2 },
+      { code: 7, score: 3 },
+      { code: null, score: null }
+    ])('leaves conflicts and incomplete coder sets without automatic agreement for %j', async second => {
+      const result = await clearManualResult([{ code: 7, score: 2 }, second]);
+      expect(result).toMatchObject({
+        success: true, source: null, code: null, score: null
+      });
+    });
+
+    it('normalizes configured negative missing scores before automatic agreement', async () => {
+      const context = await fixture.display.getDefaultMissingCodeDisplayContext(1);
+      expect(fixture.display.mapDisplayCodeAndScore(-99, null, null, context)).toEqual({ code: '-99', score: 0 });
+      const result = await clearManualResult([
+        { code: -99, score: null, profileId: 77 },
+        { code: -99, score: 0, profileId: 77 }
+      ]);
+      expect(result).toMatchObject({
+        success: true, source: 'auto_agreement', code: -99, score: 0
+      });
     });
 
     it.each([
@@ -2535,46 +2222,27 @@ describe('CoderTrainingService', () => {
       ['blank string', '  '],
       ['boolean false', false],
       ['empty array', []]
-    ])('should reject missing profile scores that are %s during display normalization', (_label, score) => {
-      expect(() => getMissingScoresByCodeFromMissings(service)([
-        {
-          id: 'mir',
-          code: -98,
-          score
-        }
-      ])).toThrow('score');
+    ])('rejects missing profile scores that are %s during display normalization', async (_label, score) => {
+      missingsProfilesService.ensureDefaultMissingsProfile.mockResolvedValueOnce({
+        parseMissings: () => [{ id: 'mir', code: -98, score }, { id: 'mci', code: -97, score: 0 }]
+      });
+      await expect(fixture.display.getDefaultMissingCodeDisplayContext(1)).rejects.toThrow('score');
     });
 
-    it('should keep explicit NA missing scores during display normalization', () => {
-      const scoresByCode = getMissingScoresByCodeFromMissings(service)([
-        {
-          id: 'mci',
-          code: -97,
-          score: null
-        }
-      ]);
-      const mapDisplay = getMapDisplayCodeAndScore(service);
-
-      expect(scoresByCode.get(-97)).toBeNull();
-      expect(mapDisplay(-97, null, null, {
-        mirCode: -98,
-        mciCode: -97,
-        negativeCodes: new Set([-97, -98]),
-        scoresByCode
-      })).toEqual({ code: '-97', score: null });
+    it('keeps explicit NA missing scores during display normalization', async () => {
+      missingsProfilesService.ensureDefaultMissingsProfile.mockResolvedValueOnce({
+        parseMissings: () => [{ id: 'mir', code: -98, score: 0 }, { id: 'mci', code: -97, score: null }]
+      });
+      const context = await fixture.display.getDefaultMissingCodeDisplayContext(1);
+      expect(context.scoresByCode.get(-97)).toBeNull();
+      expect(fixture.display.mapDisplayCodeAndScore(-97, null, null, context)).toEqual({ code: '-97', score: null });
     });
 
-    it('should reject automatic missing agreement when response jobs use different missing profiles', async () => {
-      await expect(getAutomaticDiscussionResultForResponse(service)(
-        1,
-        createTrainingWithResponseJobs([77, 78]),
-        101,
-        [
-          coderResult(1, '-99', 0),
-          coderResult(2, '-99', 0)
-        ],
-        exclusions
-      )).rejects.toThrow('Conflicting missing profiles for response 101 in training 5');
+    it('rejects automatic missing agreement when response jobs use different missing profiles', async () => {
+      await expect(clearManualResult([
+        { code: -99, score: 0, profileId: 77 },
+        { code: -99, score: 0, profileId: 78 }
+      ])).rejects.toThrow('Conflicting missing profiles for response 101 in training 5');
     });
   });
 
@@ -2902,7 +2570,7 @@ describe('CoderTrainingService', () => {
       });
       expect(codingJobRepository.find).toHaveBeenCalledWith({
         where: { workspace_id: 1, training_id: 5 },
-        relations: ['codingJobCoders.user'],
+        relations: { codingJobCoders: { user: true } },
         order: { id: 'ASC' }
       });
       expect(qb.getRawMany).toHaveBeenCalled();
@@ -2936,8 +2604,8 @@ describe('CoderTrainingService', () => {
     });
 
     it('filters within-training comparison pages before calculating the returned summary', async () => {
-      const fullComparisonSpy = jest.spyOn(service, 'getWithinTrainingCodingComparison').mockResolvedValue([]);
-      const serviceInternals = service as unknown as {
+      const fullComparisonSpy = jest.spyOn(fixture.comparison, 'getWithinTrainingCodingComparison').mockResolvedValue([]);
+      const serviceInternals = fixture.comparisonQuery as unknown as {
         getWithinTrainingComparisonAggregateRows: () => Promise<unknown>;
         getWithinTrainingComparisonRowsForResponseIds: () => Promise<unknown>;
       };
@@ -3055,7 +2723,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('treats regex-enabled comparison text filters as literal text on the backend', async () => {
-      const serviceInternals = service as unknown as {
+      const serviceInternals = fixture.comparisonQuery as unknown as {
         getWithinTrainingComparisonAggregateRows: () => Promise<unknown>;
         getWithinTrainingComparisonRowsForResponseIds: () => Promise<unknown>;
       };
@@ -3149,7 +2817,7 @@ describe('CoderTrainingService', () => {
     });
 
     it('calculates within-training kappa from aggregate case rows and selected job values', async () => {
-      const fullComparisonSpy = jest.spyOn(service, 'getWithinTrainingCodingComparison').mockResolvedValue([]);
+      const fullComparisonSpy = jest.spyOn(fixture.comparison, 'getWithinTrainingCodingComparison').mockResolvedValue([]);
       (coderTrainingRepository.findOne as jest.Mock).mockResolvedValueOnce({
         id: 5,
         workspace_id: 1

@@ -10,13 +10,18 @@ x-env-redis: &env-redis
   REDIS_PORT: 6379
   REDIS_PREFIX: coding-box
 
-x-env-keycloak: &env-keycloak
-  KEYCLOAK_URL: ${KEYCLOAK_URL}
-  KEYCLOAK_REALM: ${KEYCLOAK_REALM}
-  KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID}
-  KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET}
+x-env-oidc: &env-oidc
+  OIDC_PROVIDER_URL: ${OIDC_PROVIDER_URL}
   OIDC_ISSUER: ${OIDC_ISSUER}
+  OIDC_ACCOUNT_ENDPOINT: ${OIDC_ACCOUNT_ENDPOINT}
+  OIDC_AUTHORIZATION_ENDPOINT: ${OIDC_AUTHORIZATION_ENDPOINT}
+  OIDC_TOKEN_ENDPOINT: ${OIDC_TOKEN_ENDPOINT}
+  OIDC_USERINFO_ENDPOINT: ${OIDC_USERINFO_ENDPOINT}
+  OIDC_END_SESSION_ENDPOINT: ${OIDC_END_SESSION_ENDPOINT}
   OIDC_JWKS_URI: ${OIDC_JWKS_URI}
+  OAUTH2_CLIENT_ID: ${OAUTH2_CLIENT_ID}
+  OAUTH2_CLIENT_SECRET: ${OAUTH2_CLIENT_SECRET}
+  OAUTH2_REDIRECT_URL: ${OAUTH2_REDIRECT_URL}
 
 x-env-auth-policy: &env-auth-policy
   WORKSPACE_TOKEN_REPLAY_READ_MAX_DURATION_DAYS: ${WORKSPACE_TOKEN_REPLAY_READ_MAX_DURATION_DAYS:-90}
@@ -36,6 +41,7 @@ services:
       retries: 5
 
   db:
+    shm_size: ${POSTGRES_SHM_SIZE:-512m}
     environment:
       <<: *env-postgres
     volumes:
@@ -71,26 +77,38 @@ services:
         condition: service_healthy
     environment:
       APP_ROLE: api
+      PUBLIC_IMPRINT_URL: ${PUBLIC_IMPRINT_URL:-}
       API_HOST: backend
+      HTTP_PORT: ${HTTP_PORT:-4200}
       JWT_SECRET: ${JWT_SECRET}
       NODE_OPTIONS: ${BACKEND_NODE_OPTIONS:-}
+      NODE_EXTRA_CA_CERTS: ${NODE_EXTRA_CA_CERTS:-}
       GEOGEBRA_BUNDLE_DOWNLOAD_URL: ${GEOGEBRA_BUNDLE_DOWNLOAD_URL:-}
       EXPORT_CODING_LIST_BATCH_SIZE: ${EXPORT_CODING_LIST_BATCH_SIZE:-500}
       EXPORT_VERSIONED_BATCH_SIZE: ${EXPORT_VERSIONED_BATCH_SIZE:-250}
       POSTGRES_POOL_MAX: ${POSTGRES_POOL_MAX:-10}
+      POSTGRES_POOL_ACQUIRE_TIMEOUT_MS: ${POSTGRES_POOL_ACQUIRE_TIMEOUT_MS:-0}
+      POSTGRES_SLOW_QUERY_MS: ${POSTGRES_SLOW_QUERY_MS:-0}
       POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS:-900000}
       IN_FLIGHT_REQUEST_THRESHOLD_MS: ${IN_FLIGHT_REQUEST_THRESHOLD_MS:-10000}
       REQUEST_START_LOGGING: ${REQUEST_START_LOGGING:-false}
+      TESTCENTER_ALLOWED_URLS: ${TESTCENTER_ALLOWED_URLS:-}
+      AUTH_RATE_LIMIT_LIMIT: ${AUTH_RATE_LIMIT_LIMIT:-120}
+      AUTH_RATE_LIMIT_TTL_MS: ${AUTH_RATE_LIMIT_TTL_MS:-60000}
+      HTTP_TRUSTED_PROXIES: ${HTTP_TRUSTED_PROXIES:-}
       RESPONSE_CACHE_WORKSPACE_CONCURRENCY: ${RESPONSE_CACHE_WORKSPACE_CONCURRENCY:-1}
       RESPONSE_CACHE_ITEM_CONCURRENCY: ${RESPONSE_CACHE_ITEM_CONCURRENCY:-4}
       CODING_FILE_LOAD_CONCURRENCY: ${CODING_FILE_LOAD_CONCURRENCY:-4}
+      AUTOCODER_SCHEMA_VALIDATION_MODE: ${AUTOCODER_SCHEMA_VALIDATION_MODE:-compatible}
       DISABLED_JOB_QUEUE_PROCESSORS: data-export
-      <<: [ *env-redis, *env-postgres, *env-keycloak, *env-auth-policy ]
+      <<: [ *env-redis, *env-postgres, *env-oidc, *env-auth-policy ]
+    volumes:
+      - "./config/trusted-cas:/etc/coding-box/trusted-cas:ro"
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "node -e \"const http=require('http');const req=http.get('http://backend:3333/api/health',res=>process.exit(res.statusCode===200?0:1));req.on('error',()=>process.exit(1));req.setTimeout(2000,()=>{req.destroy();process.exit(1);});\""
+          "node -e \"const http=require('http');const req=http.get('http://backend:3333/api/health/ready',res=>process.exit(res.statusCode===200?0:1));req.on('error',()=>process.exit(1));req.setTimeout(2000,()=>{req.destroy();process.exit(1);});\""
         ]
       interval: 5s
       timeout: 3s
@@ -115,10 +133,12 @@ services:
       EXPORT_CODING_LIST_BATCH_SIZE: ${EXPORT_CODING_LIST_BATCH_SIZE:-500}
       EXPORT_VERSIONED_BATCH_SIZE: ${EXPORT_VERSIONED_BATCH_SIZE:-250}
       POSTGRES_POOL_MAX: ${EXPORT_WORKER_POSTGRES_POOL_MAX:-4}
+      POSTGRES_POOL_ACQUIRE_TIMEOUT_MS: ${EXPORT_WORKER_POSTGRES_POOL_ACQUIRE_TIMEOUT_MS:-${POSTGRES_POOL_ACQUIRE_TIMEOUT_MS:-0}}
+      POSTGRES_SLOW_QUERY_MS: ${POSTGRES_SLOW_QUERY_MS:-0}
       POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${EXPORT_WORKER_POSTGRES_IDLE_IN_TRANSACTION_TIMEOUT_MS:-0}
       JOB_QUEUE_PROCESSORS: data-export
       PGOPTIONS: ${EXPORT_WORKER_PGOPTIONS:--c jit=off}
-      <<: [ *env-redis, *env-postgres, *env-keycloak, *env-auth-policy ]
+      <<: [ *env-redis, *env-postgres, *env-oidc, *env-auth-policy ]
     networks:
       - application-network
 
@@ -135,6 +155,9 @@ services:
 
 volumes:
   db_vol:
+    # Keep the historical volume by default; a 14 cluster must be migrated explicitly.
+    name: ${POSTGRES_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_db_vol}
+    external: ${POSTGRES_DATA_VOLUME_EXTERNAL:-false}
   backend_vol:
   export_temp_vol:
   redis_data:

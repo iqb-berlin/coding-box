@@ -1,6 +1,8 @@
-import {
-  ComponentFixture, TestBed, fakeAsync, tick
-} from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { MAT_TABS_CONFIG } from '@angular/material/tabs';
+import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
+import { MatTabGroupHarness } from '@angular/material/tabs/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { EventEmitter } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import {
@@ -8,18 +10,25 @@ import {
 } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
-import { Observable, of, Subject } from 'rxjs';
+import {
+  Observable, of, Subject, throwError
+} from 'rxjs';
 import { FormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
+import { JobDistributionPreviewComponent } from './job-distribution-preview.component';
+import { JobCoderCapacityComponent } from './job-coder-capacity.component';
+import { JobVariableFilters, JobVariableRow } from './job-variable-selection.component';
+import { JobBundleRow } from './job-bundle-selection.component';
+import { JobDistributionPreviewFacade } from './job-distribution-preview.facade';
 import { CodingJobDefinitionDialogComponent, CodingJobDefinitionDialogData } from './coding-job-definition-dialog.component';
 import { CodingJobBackendService } from '../../services/coding-job-backend.service';
-import { DistributedCodingService } from '../../services/distributed-coding.service';
+import { DistributedCodingService, DistributionCalculationResponse } from '../../services/distributed-coding.service';
 import { AppService } from '../../../core/services/app.service';
 import { SERVER_URL } from '../../../injection-tokens';
 import { CoderService } from '../../services/coder.service';
 import { CodingJobService } from '../../services/coding-job.service';
 import { MissingsProfileService } from '../../services/missings-profile.service';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
 import { CodingJob, Variable, VariableBundle } from '../../models/coding-job.model';
 import { Coder } from '../../models/coder.model';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
@@ -128,7 +137,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
     } as unknown as Partial<DistributedCodingService>;
 
     mockAppService = {
-      selectedWorkspaceId: 1
+      selectedWorkspaceId: 1,
+      selectedWorkspaceId$: new Subject<number>()
     };
 
     mockCoderService = {
@@ -161,8 +171,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
     };
 
     mockTranslateService = {
-      instant: jest.fn().mockImplementation((key: string) => key),
-      get: jest.fn().mockImplementation((key: string) => of(key)),
+      instant: jest.fn().mockImplementation((key: string, params?: Record<string, unknown>) => (key.startsWith('ui-text.') ? translateGerman(key, params) : key)),
+      get: jest.fn().mockImplementation((key: string, params?: Record<string, unknown>) => of(key.startsWith('ui-text.') ? translateGerman(key, params) : key)),
       onLangChange: new EventEmitter<unknown>(),
       onTranslationChange: new EventEmitter<unknown>(),
       onDefaultLangChange: new EventEmitter<unknown>()
@@ -173,11 +183,10 @@ describe('CodingJobDefinitionDialogComponent', () => {
     };
 
     await TestBed.configureTestingModule({
-      imports: [
+      imports: [GermanTranslationsTestingModule,
         CodingJobDefinitionDialogComponent,
         ReactiveFormsModule,
-        TranslateModule.forRoot(),
-        NoopAnimationsModule
+        TranslateModule.forRoot()
       ],
       providers: [
         FormBuilder,
@@ -227,9 +236,124 @@ describe('CodingJobDefinitionDialogComponent', () => {
     TestBed.inject(SessionRecoveryService).clearAllDrafts();
   });
 
-  it('should create', () => {
+  it('keeps the latest filter rows and scope when earlier responses arrive last', async () => {
     createComponent();
-    expect(component).toBeTruthy();
+    const older = new Subject<Variable[]>();
+    const newer = new Subject<Variable[]>();
+    const oldScope = new Subject<unknown>();
+    const newScope = new Subject<unknown>();
+    (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock)
+      .mockReturnValueOnce(older).mockReturnValueOnce(newer);
+    (mockCodingJobBackendService.getManualCodingScopeSummary as jest.Mock)
+      .mockReturnValueOnce(oldScope).mockReturnValueOnce(newScope);
+
+    component.unitNameFilter.set('Unit 1');
+    component.applyFilter();
+    component.unitNameFilter.set('Unit 2');
+    component.applyFilter();
+    newer.next([{ ...mockVariables[1] }]); newer.complete();
+    const summary = (manualResponseCount: number) => ({
+      manualVariableCount: 1,
+      manualResponseCount,
+      coveredSourceVariableCount: 0,
+      coveredSourceResponseCount: 0,
+      coveredSourceVariables: []
+    });
+    newScope.next(summary(5)); newScope.complete();
+    older.next([{ ...mockVariables[0] }]); older.complete();
+    oldScope.next(summary(10)); oldScope.complete();
+
+    await fixture.whenStable();
+    expect(component.dataSource.data.map(variable => variable.unitName)).toEqual(['Unit 2']);
+    expect(Reflect.get(component, 'manualCodingScopeSummary')().manualResponseCount).toBe(5);
+    expect(older.observed).toBe(false);
+    expect(oldScope.observed).toBe(false);
+  });
+
+  it('retries failed filters and cancels both requests across a workspace round trip', () => {
+    createComponent();
+    const variables = new Subject<Variable[]>();
+    const scope = new Subject<unknown>();
+    (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValueOnce(variables);
+    (mockCodingJobBackendService.getManualCodingScopeSummary as jest.Mock).mockReturnValueOnce(scope);
+    component.loadCodingIncompleteVariables('Unit 1', true);
+    variables.error(new Error('offline'));
+    scope.error(new Error('offline'));
+    expect(component.isLoadingVariableAnalysis()).toBe(false);
+
+    const pendingVariables = new Subject<Variable[]>();
+    const pendingScope = new Subject<unknown>();
+    (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValueOnce(pendingVariables);
+    (mockCodingJobBackendService.getManualCodingScopeSummary as jest.Mock).mockReturnValueOnce(pendingScope);
+    component.loadCodingIncompleteVariables('Unit 2', true);
+    expect(pendingVariables.observed).toBe(true);
+    mockAppService.selectedWorkspaceId = 2;
+    (mockAppService.selectedWorkspaceId$ as Subject<number>).next(2);
+    mockAppService.selectedWorkspaceId = 1;
+    (mockAppService.selectedWorkspaceId$ as Subject<number>).next(1);
+    expect(pendingVariables.observed).toBe(false);
+    expect(pendingScope.observed).toBe(false);
+    expect(component.isLoadingVariableAnalysis()).toBe(false);
+
+    component.loadCodingIncompleteVariables('Unit 2', true);
+    expect(component.variables()).toHaveLength(mockVariables.length);
+  });
+
+  it('cancels a pending filter when returning to preloaded rows', () => {
+    createComponent({ preloadedVariables: [{ ...mockVariables[1] }] });
+    const pending = new Subject<Variable[]>();
+    (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValueOnce(pending);
+    component.loadCodingIncompleteVariables('Unit 1', true);
+    expect(pending.observed).toBe(true);
+    component.loadCodingIncompleteVariables();
+    expect(pending.observed).toBe(false);
+    pending.next([{ ...mockVariables[0] }]);
+    expect(component.variables().map(variable => variable.unitName)).toEqual(['Unit 2']);
+    expect(component.isLoadingVariableAnalysis()).toBe(false);
+  });
+
+  it('cancels both queries on destruction and ignores later responses', () => {
+    createComponent();
+    const variables = new Subject<Variable[]>();
+    const scope = new Subject<unknown>();
+    (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValueOnce(variables);
+    (mockCodingJobBackendService.getManualCodingScopeSummary as jest.Mock).mockReturnValueOnce(scope);
+    component.loadCodingIncompleteVariables('Unit 1', true);
+    const before = component.variables();
+    fixture.destroy();
+    expect(variables.observed).toBe(false);
+    expect(scope.observed).toBe(false);
+    variables.next([{ ...mockVariables[0] }]);
+    expect(component.variables()).toBe(before);
+    expect(component.isLoadingVariableAnalysis()).toBe(false);
+  });
+
+  it('keeps a recovered filter loading after synchronous preloaded rows finish', () => {
+    createComponent({ preloadedVariables: cloneVariables() });
+    component.unitNameFilter.set('Unit 2');
+    const recovery = TestBed.inject(SessionRecoveryService);
+    recovery.captureRegisteredDrafts();
+    fixture.destroy();
+
+    // The setting arrives after the other recovery dependencies, then accepts
+    // preloaded rows synchronously and immediately restores the saved filter.
+    const setting = new Subject<boolean>();
+    const filteredVariables = new Subject<Variable[]>();
+    (mockWorkspaceSettingsService.getIncludeDeriveErrorInManualCoding as jest.Mock).mockReturnValueOnce(setting);
+    (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValueOnce(filteredVariables);
+    fixture = TestBed.createComponent(CodingJobDefinitionDialogComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+    setting.next(false);
+    setting.complete();
+
+    expect(component.unitNameFilter()).toBe('Unit 2');
+    expect(filteredVariables.observed).toBe(true);
+    expect(component.isLoadingVariableAnalysis()).toBe(true);
+    filteredVariables.next([{ ...mockVariables[1] }]);
+    filteredVariables.complete();
+    expect(component.isLoadingVariableAnalysis()).toBe(false);
+    expect(component.variables().map(variable => variable.unitName)).toEqual(['Unit 2']);
   });
 
   it('explains why existing job definitions are read-only', () => {
@@ -313,8 +437,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
       undefined
     );
     expect(mockCoderService.getCoders).toHaveBeenCalled();
-    expect(component.variables.length).toBe(3);
-    expect(component.availableCoders.length).toBe(2);
+    expect(component.variables().length).toBe(3);
+    expect(component.availableCoders().length).toBe(2);
   });
 
   it('loads edit availability excluding the current definition and keeps its variables editable', () => {
@@ -353,8 +477,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
       undefined,
       55
     );
-    expect(component.isVariableDisabled(component.variables[0])).toBe(false);
-    expect(component.isVariableDisabled(component.variables[1])).toBe(true);
+    expect(component.isVariableDisabled(component.variables()[0])).toBe(false);
+    expect(component.isVariableDisabled(component.variables()[1])).toBe(true);
   });
 
   it('should apply availability filters correctly', () => {
@@ -364,19 +488,22 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(component.dataSource.data.length).toBe(3);
 
     // Filter 'full' (Unit 1: 10/10)
-    component.availabilityFilter = 'full';
+    // Filter 'full' (Unit 1: 10/10)
+    component.availabilityFilter.set('full');
     component.applyAvailabilityFilter();
     expect(component.dataSource.data.length).toBe(1);
     expect(component.dataSource.data[0].unitName).toBe('Unit 1');
 
     // Filter 'none' (Unit 2: 0/5)
-    component.availabilityFilter = 'none';
+    // Filter 'none' (Unit 2: 0/5)
+    component.availabilityFilter.set('none');
     component.applyAvailabilityFilter();
     expect(component.dataSource.data.length).toBe(1);
     expect(component.dataSource.data[0].unitName).toBe('Unit 2');
 
     // Filter 'partial' (Unit 3: 4/8)
-    component.availabilityFilter = 'partial';
+    // Filter 'partial' (Unit 3: 4/8)
+    component.availabilityFilter.set('partial');
     component.applyAvailabilityFilter();
     expect(component.dataSource.data.length).toBe(1);
     expect(component.dataSource.data[0].unitName).toBe('Unit 3');
@@ -402,10 +529,10 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     createComponent();
 
-    component.unitNameFilter = 'DLV003';
+    component.unitNameFilter.set('DLV003');
     component.applyFilter();
     const selectedFilteredVariable = component.dataSource.data[0];
-    component.selectedVariables.select(selectedFilteredVariable);
+    component.selectedVariables().select(selectedFilteredVariable);
 
     component.clearFilters();
 
@@ -415,9 +542,9 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     expect(reloadedVariable).toBeDefined();
     expect(reloadedVariable).not.toBe(selectedFilteredVariable);
-    expect(component.selectedVariables.isSelected(reloadedVariable!)).toBe(true);
-    expect(component.selectedVariables.selected).toContain(reloadedVariable);
-    expect(component.selectedVariables.selected).not.toContain(selectedFilteredVariable);
+    expect(component.selectedVariables().isSelected(reloadedVariable!)).toBe(true);
+    expect(component.selectedVariables().selected).toContain(reloadedVariable);
+    expect(component.selectedVariables().selected).not.toContain(selectedFilteredVariable);
   });
 
   it('should subtract existing definition usage from backend availability without repeated subtraction', () => {
@@ -442,9 +569,9 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     createComponent();
 
-    expect(component.variables[0].availableCases).toBe(2);
+    expect(component.variables()[0].availableCases).toBe(2);
     component.applyJobDefinitionUsage();
-    expect(component.variables[0].availableCases).toBe(2);
+    expect(component.variables()[0].availableCases).toBe(2);
   });
 
   it('should not subtract DERIVE_ERROR-only planned usage from regular frontend availability', () => {
@@ -475,8 +602,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     createComponent(undefined, true);
 
-    expect(component.variables[0].availableCases).toBe(5);
-    expect(component.variables[0].availableCasesWithDeriveError).toBe(5);
+    expect(component.variables()[0].availableCases).toBe(5);
+    expect(component.variables()[0].availableCasesWithDeriveError).toBe(5);
   });
 
   it('should not subtract planned usage for definitions with already created jobs', () => {
@@ -502,19 +629,19 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     createComponent();
 
-    expect(component.variables[0].availableCases).toBe(6);
+    expect(component.variables()[0].availableCases).toBe(6);
     component.applyJobDefinitionUsage();
-    expect(component.variables[0].availableCases).toBe(6);
+    expect(component.variables()[0].availableCases).toBe(6);
   });
 
   it('should deselect individual variables if they are covered by a newly selected bundle', () => {
     createComponent();
     // Select Unit 1 individually
-    component.selectedVariables.select(mockVariables[0]);
-    expect(component.selectedVariables.isSelected(mockVariables[0])).toBe(true);
+    component.selectedVariables().select(mockVariables[0]);
+    expect(component.selectedVariables().isSelected(mockVariables[0])).toBe(true);
 
     // Helper to find the bundle containing Unit 1
-    const bundle = component.variableBundles.find(b => b.name === 'Bundle 1');
+    const bundle = component.variableBundles().find(b => b.name === 'Bundle 1');
     expect(bundle).toBeDefined();
 
     // Toggle bundle selection
@@ -522,7 +649,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     // Should be deselected individually
     expect(component.selectedVariableBundles.isSelected(bundle!)).toBe(true);
-    expect(component.selectedVariables.isSelected(mockVariables[0])).toBe(false);
+    expect(component.selectedVariables().isSelected(mockVariables[0])).toBe(false);
   });
 
   it('should set double coding mode without toggling the selected value back', () => {
@@ -531,13 +658,13 @@ describe('CodingJobDefinitionDialogComponent', () => {
     component.codingJobForm.patchValue({ doubleCodingAbsolute: 3, doubleCodingPercentage: 25 });
     component.setDoubleCodingMode('percentage');
 
-    expect(component.doubleCodingMode).toBe('percentage');
+    expect(component.doubleCodingMode()).toBe('percentage');
     expect(component.codingJobForm.get('doubleCodingAbsolute')?.value).toBe(0);
     expect(component.codingJobForm.get('doubleCodingPercentage')?.value).toBe(25);
 
     component.setDoubleCodingMode('absolute');
 
-    expect(component.doubleCodingMode).toBe('absolute');
+    expect(component.doubleCodingMode()).toBe('absolute');
     expect(component.codingJobForm.get('doubleCodingPercentage')?.value).toBe(0);
   });
 
@@ -560,7 +687,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     createComponent();
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
     component.codingJobForm.patchValue({ durationSeconds: 0 });
 
     await component.onSubmit();
@@ -571,7 +698,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
   it('should count planned coding jobs using selected items and coders', () => {
     createComponent();
-    const bundle = component.variableBundles.find(b => b.name === 'Bundle 1');
+    const bundle = component.variableBundles().find(b => b.name === 'Bundle 1');
     expect(bundle).toBeDefined();
 
     component.selectedCoders.select(mockCoders[0]);
@@ -580,7 +707,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     expect(component.getCodingJobCount()).toBe(2);
 
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
 
     expect(component.getCodingJobCount()).toBe(4);
   });
@@ -588,12 +715,12 @@ describe('CodingJobDefinitionDialogComponent', () => {
   it('should distinguish selected effective cases from cases available for new jobs', () => {
     createComponent();
 
-    const unit2 = component.variables.find(variable => variable.unitName === 'Unit 2');
-    const unit3 = component.variables.find(variable => variable.unitName === 'Unit 3');
+    const unit2 = component.variables().find(variable => variable.unitName === 'Unit 2');
+    const unit3 = component.variables().find(variable => variable.unitName === 'Unit 3');
     expect(unit2).toBeDefined();
     expect(unit3).toBeDefined();
 
-    component.selectedVariables.select(unit2!, unit3!);
+    component.selectedVariables().select(unit2!, unit3!);
 
     expect(component.getSelectedEffectiveCodingCases()).toBe(13);
     expect(component.getDistributableCodingCasesBeforeLimit()).toBe(4);
@@ -612,7 +739,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(saveSubject.asObservable());
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
 
     component.onSubmit();
     component.onSubmit();
@@ -630,10 +757,10 @@ describe('CodingJobDefinitionDialogComponent', () => {
     createComponent();
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(of({ id: 123 }));
 
-    const coder = component.availableCoders[0];
+    const coder = component.availableCoders()[0];
     component.selectedCoders.select(coder);
     component.updateCoderCapacityPercent(coder, 50);
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
 
     await component.onSubmit();
 
@@ -643,56 +770,61 @@ describe('CodingJobDefinitionDialogComponent', () => {
     }));
   });
 
-  it('saves display-only definition updates directly when coding jobs exist', fakeAsync(() => {
-    createComponent({
-      isEdit: true,
-      mode: 'definition',
-      jobDefinitionId: 55,
-      createdJobsCount: 2,
-      codingJob: {
-        id: 55,
-        status: 'approved',
-        assignedCoders: [1],
-        assignedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
-        missingsProfileId: 7,
-        maxCodingCases: 5,
-        doubleCodingAbsolute: 0,
-        doubleCodingPercentage: 0,
-        caseOrderingMode: 'continuous',
-        showScore: false,
-        allowComments: true,
-        suppressGeneralInstructions: false
-      } as CodingJob
-    });
-    (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mockReturnValue(of({ id: 55 }));
+  it('saves display-only definition updates directly when coding jobs exist', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      createComponent({
+        isEdit: true,
+        mode: 'definition',
+        jobDefinitionId: 55,
+        createdJobsCount: 2,
+        codingJob: {
+          id: 55,
+          status: 'approved',
+          assignedCoders: [1],
+          assignedVariables: [{ unitName: 'Unit 1', variableId: 'Var 1' }],
+          missingsProfileId: 7,
+          maxCodingCases: 5,
+          doubleCodingAbsolute: 0,
+          doubleCodingPercentage: 0,
+          caseOrderingMode: 'continuous',
+          showScore: false,
+          allowComments: true,
+          suppressGeneralInstructions: false
+        } as CodingJob
+      });
+      (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mockReturnValue(of({ id: 55 }));
 
-    component.codingJobForm.patchValue({
-      name: '  Neuer Anzeigename  ',
-      description: '   ',
-      showScore: true
-    });
-    component.onSubmit();
-    tick();
-
-    expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(
-      1,
-      55,
-      expect.objectContaining({
-        name: 'Neuer Anzeigename',
-        description: null,
+      component.codingJobForm.patchValue({
+        name: '  Neuer Anzeigename  ',
+        description: '   ',
         showScore: true
-      })
-    );
-    expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(
-      1,
-      55,
-      expect.not.objectContaining({
-        maxCodingCases: expect.anything(),
-        assignedVariables: expect.anything()
-      })
-    );
-    expect(mockCodingJobBackendService.previewJobDefinitionUpdateRefresh).not.toHaveBeenCalled();
-  }));
+      });
+      component.onSubmit();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(
+        1,
+        55,
+        expect.objectContaining({
+          name: 'Neuer Anzeigename',
+          description: null,
+          showScore: true
+        })
+      );
+      expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(
+        1,
+        55,
+        expect.not.objectContaining({
+          maxCodingCases: expect.anything(),
+          assignedVariables: expect.anything()
+        })
+      );
+      expect(mockCodingJobBackendService.previewJobDefinitionUpdateRefresh).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('previews and applies distribution-relevant definition updates when coding jobs exist', async () => {
     const preview = {
@@ -766,7 +898,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(of({ id: 123 }));
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
     component.setDeriveErrorIncluded(mockVariables[0], true);
 
     await component.onSubmit();
@@ -780,20 +912,41 @@ describe('CodingJobDefinitionDialogComponent', () => {
     }));
   });
 
+  it('preserves the Space default of the nested DERIVE_ERROR checkbox', async () => {
+    TestBed.overrideProvider(MAT_TABS_CONFIG, { useValue: { animationDuration: '0ms' } });
+    createComponent(undefined, true);
+    component.selectedVariables().select(mockVariables[0]);
+    const tabs = await TestbedHarnessEnvironment.loader(fixture).getHarness(MatTabGroupHarness);
+    await tabs.selectTab({ label: 'Einzelne Variablen' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const checkbox = fixture.nativeElement.querySelector('.derive-error-option input[type="checkbox"]') as HTMLInputElement;
+    expect(checkbox).not.toBeNull();
+    expect(checkbox.disabled).toBe(false);
+    const event = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    checkbox.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(component.isVariableSelected(mockVariables[0])).toBe(true);
+    checkbox.click();
+    await fixture.whenStable();
+    expect(component.isDeriveErrorIncluded(component.variables()[0])).toBe(true);
+  });
+
   it('should show the DERIVE_ERROR opt-in only for variables with DERIVE_ERROR responses', () => {
     createComponent(undefined, true);
 
-    expect(component.hasDeriveErrorResponses(component.variables[0])).toBe(true);
-    expect(component.hasDeriveErrorResponses(component.variables[1])).toBe(false);
+    expect(component.hasDeriveErrorResponses(component.variables()[0])).toBe(true);
+    expect(component.hasDeriveErrorResponses(component.variables()[1])).toBe(false);
     expect(component.dataSource.data.filter(variable => component.hasDeriveErrorResponses(variable))).toHaveLength(1);
   });
 
   it('should not enable DERIVE_ERROR opt-in for variables without DERIVE_ERROR responses', () => {
     createComponent(undefined, true);
 
-    component.setDeriveErrorIncluded(component.variables[1], true);
+    component.setDeriveErrorIncluded(component.variables()[1], true);
 
-    expect(component.variables[1].includeDeriveError).toBe(false);
+    expect(component.variables()[1].includeDeriveError).toBe(false);
   });
 
   it('should allow DERIVE_ERROR-only variables when the workspace opt-in is enabled', async () => {
@@ -815,15 +968,15 @@ describe('CodingJobDefinitionDialogComponent', () => {
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(of({ id: 123 }));
 
     createComponent(undefined, true);
-    const variable = component.variables[0];
+    const variable = component.variables()[0];
 
     expect(component.isVariableDisabled(variable)).toBe(false);
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(variable);
+    component.selectedVariables().select(variable);
     component.setDeriveErrorIncluded(variable, true);
 
-    expect(component.getAvailabilityText(variable)).toBe('3/3');
+    expect(component.getAvailabilityText(component.variables()[0])).toBe('3/3');
     expect(component.getTotalCodingCases()).toBe(3);
 
     await component.onSubmit();
@@ -864,8 +1017,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     createComponent(undefined, true);
 
-    const regularVariable = component.variables.find(variable => variable.unitName === 'Unit R');
-    const deriveOnlyVariable = component.variables.find(variable => variable.unitName === 'Unit D');
+    const regularVariable = component.variables().find(variable => variable.unitName === 'Unit R');
+    const deriveOnlyVariable = component.variables().find(variable => variable.unitName === 'Unit D');
 
     expect(regularVariable).toBeDefined();
     expect(deriveOnlyVariable).toBeDefined();
@@ -873,9 +1026,40 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
     component.masterToggle();
 
-    expect(component.selectedVariables.isSelected(regularVariable!)).toBe(true);
-    expect(component.selectedVariables.isSelected(deriveOnlyVariable!)).toBe(false);
+    expect(component.selectedVariables().isSelected(regularVariable!)).toBe(true);
+    expect(component.selectedVariables().isSelected(deriveOnlyVariable!)).toBe(false);
     expect(component.isAllSelected()).toBe(true);
+  });
+
+  it.each(['definition', 'job'] as const)('enables every %s action only with both required selections', mode => {
+    createComponent({ mode });
+    const disabled = () => {
+      fixture.detectChanges();
+      const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll<HTMLButtonElement>('.dialog-actions button[color="primary"]');
+      return Array.from(buttons, button => button.disabled);
+    };
+    const expected = (value: boolean) => (mode === 'definition' ? [value, value] : [value]);
+    expect(disabled()).toEqual(expected(true));
+    component.selectedCoders.select(mockCoders[0]);
+    expect(disabled()).toEqual(expected(true));
+    component.selectedVariables().select(mockVariables[0]);
+    expect(disabled()).toEqual(expected(false));
+    component.selectedCoders.clear();
+    expect(disabled()).toEqual(expected(true));
+  });
+
+  it.each(['onSubmit', 'onSubmitForReview'] as const)('uses the same selection checks in %s', async action => {
+    createComponent();
+    await component[action]();
+    expect(mockSnackBar.open).toHaveBeenLastCalledWith(
+      'coding-job-definition-dialog.validation.coder-required', 'common.close', { duration: 5000 }
+    );
+    component.selectedCoders.select(mockCoders[0]);
+    await component[action]();
+    expect(mockSnackBar.open).toHaveBeenLastCalledWith(
+      'coding-job-definition-dialog.validation.variable-or-bundle-required', 'common.close', { duration: 5000 }
+    );
+    expect(mockCodingJobBackendService.createJobDefinition).not.toHaveBeenCalled();
   });
 
   it('should not submit DERIVE_ERROR-only variables before explicit opt-in', async () => {
@@ -898,7 +1082,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     createComponent(undefined, true);
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(component.variables[0]);
+    component.selectedVariables().select(component.variables()[0]);
 
     await component.onSubmit();
 
@@ -930,7 +1114,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     createComponent(undefined, true);
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(component.variables[0]);
+    component.selectedVariables().select(component.variables()[0]);
 
     component.onSubmitForReview();
 
@@ -947,7 +1131,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(of({ id: 123 }));
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
     component.codingJobForm.patchValue({
       name: '  Lesen Klasse 4  ',
       description: '  Erste Erhebung  ',
@@ -964,102 +1148,336 @@ describe('CodingJobDefinitionDialogComponent', () => {
   });
 
   describe('Mode: Job (Create/Edit)', () => {
-    it('should submit create calling createCodingJob and assignCoder when 1 variable selected', fakeAsync(() => {
-      createComponent({ mode: 'job', isEdit: false });
+    it('should create the coding job with its coder and retry key', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        createComponent({ mode: 'job', isEdit: false });
 
+        component.selectedCoders.select(mockCoders[0]);
+        component.selectedVariables().select(mockVariables[0]); // Only 1 variable
+
+        const mockCreatedJob = { id: 101, name: 'New Job' };
+        (mockCodingJobBackendService.createCodingJob as jest.Mock).mockReturnValue(of(mockCreatedJob));
+
+        component.onSubmit();
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(mockCodingJobBackendService.createCodingJob).toHaveBeenCalledWith(1, expect.objectContaining({
+          workspace_id: 1,
+          name: '',
+          status: 'pending',
+          assignedCoders: [1],
+          variables: [mockVariables[0]]
+        }), expect.any(String));
+        expect(mockCodingJobService.assignCoder).not.toHaveBeenCalled();
+        expect(mockDialogRef.close).toHaveBeenCalledWith(expect.objectContaining({ id: 101 }));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should submit edit calling updateCodingJob and assignCoder', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        const existingJob: Partial<CodingJob> = {
+          id: 202, name: 'Edit Job', variables: [], assignedCoders: []
+        };
+        createComponent({ mode: 'job', isEdit: true, codingJob: existingJob as CodingJob });
+
+        component.selectedCoders.select(mockCoders[1]); // Change coder
+        component.selectedVariables().select(mockVariables[0]);
+
+        (mockCodingJobBackendService.updateCodingJob as jest.Mock).mockReturnValue(of(existingJob));
+
+        component.onSubmit();
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(mockCodingJobBackendService.updateCodingJob).toHaveBeenCalledWith(
+          1,
+          202,
+          expect.objectContaining({ assignedCoders: [2] })
+        );
+        expect(mockCodingJobService.assignCoder).toHaveBeenCalledWith(202, 2);
+        expect(mockDialogRef.close).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should allow editing a job when its assigned variables are not in the current incomplete list', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValue(of([]));
+        (mockCoderService.getCodersByJobId as jest.Mock).mockReturnValue(of([mockCoders[0]]));
+        const existingJob: Partial<CodingJob> = {
+          id: 303,
+          name: 'Existing Job',
+          assignedCoders: [1],
+          assignedVariables: [{ unitName: 'Finished Unit', variableId: 'Finished Var' }]
+        };
+        createComponent({ mode: 'job', isEdit: true, codingJob: existingJob as CodingJob });
+
+        (mockCodingJobBackendService.updateCodingJob as jest.Mock).mockReturnValue(of(existingJob));
+
+        component.onSubmit();
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(mockCodingJobBackendService.updateCodingJob).toHaveBeenCalledWith(
+          1,
+          303,
+          expect.objectContaining({ assignedCoders: [1] })
+        );
+        expect(mockSnackBar.open).not.toHaveBeenCalledWith(
+          'coding-job-definition-dialog.validation.variable-or-bundle-required',
+          'common.close',
+          expect.anything()
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should update definition when in definition mode and editing', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+      try {
+        createComponent({ mode: 'definition', isEdit: true, jobDefinitionId: 555 });
+        component.selectedCoders.select(mockCoders[0]);
+        component.selectedVariables().select(mockVariables[0]);
+        component.codingJobForm.patchValue({
+          showScore: true,
+          allowComments: false,
+          suppressGeneralInstructions: true
+        });
+
+        (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mockReturnValue(of({ id: 555 }));
+
+        component.onSubmit();
+        await jest.advanceTimersByTimeAsync(0);
+
+        const updatePayload = (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mock.calls[0][2];
+        expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(1, 555, expect.objectContaining({
+          showScore: true,
+          allowComments: false,
+          suppressGeneralInstructions: true,
+          missingsProfileId: 7
+        }));
+        expect(updatePayload).not.toHaveProperty('distributionSeed');
+        expect(mockDialogRef.close).toHaveBeenCalled();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  describe.each([false, true])('job save feedback (edit: %s)', isEdit => {
+    const existingJob: CodingJob = {
+      id: 202,
+      workspace_id: 1,
+      name: 'Existing job',
+      status: 'pending',
+      created_at: new Date('2026-01-01'),
+      updated_at: new Date('2026-01-02')
+    };
+
+    const prepareSave = () => {
+      createComponent({ mode: 'job', isEdit, codingJob: isEdit ? existingJob : undefined });
+      component.selectedVariables().select(mockVariables[0]);
       component.selectedCoders.select(mockCoders[0]);
-      component.selectedVariables.select(mockVariables[0]); // Only 1 variable
+      return (isEdit ? mockCodingJobBackendService.updateCodingJob : mockCodingJobBackendService.createCodingJob) as jest.Mock;
+    };
 
-      const mockCreatedJob = { id: 101, name: 'New Job' };
-      (mockCodingJobBackendService.createCodingJob as jest.Mock).mockReturnValue(of(mockCreatedJob));
+    it('waits for assignments, prevents duplicate writes and retains success feedback', async () => {
+      const write = prepareSave();
+      const saved = new Subject<CodingJob>();
+      const assigned = new Subject<CodingJob>();
+      write.mockReturnValue(saved);
+      (mockCodingJobService.assignCoder as jest.Mock).mockReturnValue(assigned);
 
-      component.onSubmit();
-      tick();
-
-      expect(mockCodingJobBackendService.createCodingJob).toHaveBeenCalledWith(1, expect.objectContaining({
+      await component.onSubmit();
+      await component.onSubmit();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(component.isSaving()).toBe(true);
+      expect(mockCodingJobService.assignCoder).not.toHaveBeenCalled();
+      const payload = write.mock.calls[0][isEdit ? 2 : 1];
+      expect(payload).toEqual(expect.objectContaining({
+        id: isEdit ? 202 : 0,
         assignedCoders: [1],
-        variables: [mockVariables[0]]
-      }));
-      expect(mockCodingJobService.assignCoder).toHaveBeenCalledWith(101, 1);
-      expect(mockDialogRef.close).toHaveBeenCalledWith(expect.objectContaining({ id: 101 }));
-    }));
-
-    it('should submit edit calling updateCodingJob and assignCoder', fakeAsync(() => {
-      const existingJob: Partial<CodingJob> = {
-        id: 202, name: 'Edit Job', variables: [], assignedCoders: []
-      };
-      createComponent({ mode: 'job', isEdit: true, codingJob: existingJob as CodingJob });
-
-      component.selectedCoders.select(mockCoders[1]); // Change coder
-      component.selectedVariables.select(mockVariables[0]);
-
-      (mockCodingJobBackendService.updateCodingJob as jest.Mock).mockReturnValue(of(existingJob));
-
-      component.onSubmit();
-      tick();
-
-      expect(mockCodingJobBackendService.updateCodingJob).toHaveBeenCalledWith(
-        1,
-        202,
-        expect.objectContaining({ assignedCoders: [2] })
-      );
-      expect(mockCodingJobService.assignCoder).toHaveBeenCalledWith(202, 2);
-      expect(mockDialogRef.close).toHaveBeenCalled();
-    }));
-
-    it('should allow editing a job when its assigned variables are not in the current incomplete list', fakeAsync(() => {
-      (mockCodingJobBackendService.getCodingIncompleteVariables as jest.Mock).mockReturnValue(of([]));
-      (mockCoderService.getCodersByJobId as jest.Mock).mockReturnValue(of([mockCoders[0]]));
-      const existingJob: Partial<CodingJob> = {
-        id: 303,
-        name: 'Existing Job',
-        assignedCoders: [1],
-        assignedVariables: [{ unitName: 'Finished Unit', variableId: 'Finished Var' }]
-      };
-      createComponent({ mode: 'job', isEdit: true, codingJob: existingJob as CodingJob });
-
-      (mockCodingJobBackendService.updateCodingJob as jest.Mock).mockReturnValue(of(existingJob));
-
-      component.onSubmit();
-      tick();
-
-      expect(mockCodingJobBackendService.updateCodingJob).toHaveBeenCalledWith(
-        1,
-        303,
-        expect.objectContaining({ assignedCoders: [1] })
-      );
-      expect(mockSnackBar.open).not.toHaveBeenCalledWith(
-        'coding-job-definition-dialog.validation.variable-or-bundle-required',
-        'common.close',
-        expect.anything()
-      );
-    }));
-
-    it('should update definition when in definition mode and editing', fakeAsync(() => {
-      createComponent({ mode: 'definition', isEdit: true, jobDefinitionId: 555 });
-      component.selectedCoders.select(mockCoders[0]);
-      component.selectedVariables.select(mockVariables[0]);
-      component.codingJobForm.patchValue({
+        assignedVariables: [mockVariables[0]],
+        variables: [mockVariables[0]],
         showScore: true,
-        allowComments: false,
-        suppressGeneralInstructions: true
+        allowComments: true,
+        suppressGeneralInstructions: false
+      }));
+      if (isEdit) expect(payload.created_at).toBe(existingJob.created_at);
+
+      const result = { ...existingJob, assignedCoders: [1] };
+      saved.next(isEdit ? existingJob : result);
+      saved.complete();
+      if (isEdit) {
+        expect(component.isSaving()).toBe(true);
+        expect(mockDialogRef.close).not.toHaveBeenCalled();
+        assigned.next(result);
+        assigned.complete();
+      } else {
+        expect(mockCodingJobService.assignCoder).not.toHaveBeenCalled();
+      }
+      expect(component.isSaving()).toBe(false);
+      expect(mockDialogRef.close).toHaveBeenCalledTimes(1);
+      expect(mockDialogRef.close).toHaveBeenCalledWith(result);
+      expect(mockSnackBar.open).toHaveBeenCalledWith(
+        `coding-job-definition-dialog.snackbars.job-${isEdit ? 'updated' : 'created'}-success`,
+        'common.close',
+        { duration: 3000 }
+      );
+    });
+
+    it('keeps a failed job write open for retry and retains the write-error feedback', async () => {
+      const write = prepareSave();
+      write.mockReturnValue(throwError(() => new Error('Write failed')));
+      await component.onSubmit();
+      expect(component.isSaving()).toBe(false);
+      expect(mockDialogRef.close).not.toHaveBeenCalled();
+      expect(mockCodingJobService.assignCoder).not.toHaveBeenCalled();
+      expect(mockSnackBar.open).toHaveBeenCalledWith(
+        `coding-job-definition-dialog.snackbars.error-${isEdit ? 'updating' : 'creating'}-job`,
+        'common.close',
+        { duration: 5000 }
+      );
+      expect(mockTranslateService.instant).toHaveBeenCalledWith(
+        `coding-job-definition-dialog.snackbars.error-${isEdit ? 'updating' : 'creating'}-job`,
+        { error: 'Write failed' }
+      );
+
+      write.mockReturnValue(of(existingJob));
+      await component.onSubmit();
+      expect(write).toHaveBeenCalledTimes(2);
+      if (!isEdit) {
+        expect(write.mock.calls[0][2]).toMatch(/^[a-f0-9-]{36}$/);
+        expect(write.mock.calls[1][2]).toBe(write.mock.calls[0][2]);
+      }
+      expect(mockDialogRef.close).toHaveBeenCalledTimes(1);
+    });
+
+    if (!isEdit) {
+      it.each([
+        { status: 400 },
+        { status: 409, error: { code: 'CODING_JOB_WORKSPACE_BUSY' } }
+      ])('allows correcting inputs after a definitive first rejection (%j)', async rejection => {
+        const write = prepareSave();
+        write.mockReturnValueOnce(throwError(() => rejection)).mockReturnValue(of(existingJob));
+        await component.onSubmit();
+        component.codingJobForm.patchValue({ allowComments: false });
+        await component.onSubmit();
+
+        expect(write).toHaveBeenCalledTimes(2);
+        expect(write.mock.calls[1][1].allowComments).toBe(false);
+        expect(write.mock.calls[1][2]).not.toBe(write.mock.calls[0][2]);
+        expect(mockDialogRef.close).toHaveBeenCalledWith(existingJob);
       });
 
-      (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mockReturnValue(of({ id: 555 }));
+      it('keeps the original attempt after a lost response is followed by a busy retry', async () => {
+        const write = prepareSave();
+        write.mockReturnValueOnce(throwError(() => new Error('HTTP response lost')))
+          .mockReturnValueOnce(throwError(() => ({ status: 409, error: { code: 'CODING_JOB_WORKSPACE_BUSY' } })))
+          .mockReturnValue(of(existingJob));
+        await component.onSubmit();
+        await component.onSubmit();
+        component.codingJobForm.patchValue({ allowComments: false });
+        await component.onSubmit();
 
-      component.onSubmit();
-      tick();
+        expect(write).toHaveBeenCalledTimes(2);
+        expect(write.mock.calls[1][2]).toBe(write.mock.calls[0][2]);
+        expect(component.isSaving()).toBe(false);
+        expect(mockDialogRef.close).not.toHaveBeenCalled();
+      });
 
-      const updatePayload = (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mock.calls[0][2];
-      expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(1, 555, expect.objectContaining({
-        showScore: true,
-        allowComments: false,
-        suppressGeneralInstructions: true,
-        missingsProfileId: 7
-      }));
-      expect(updatePayload).not.toHaveProperty('distributionSeed');
-      expect(mockDialogRef.close).toHaveBeenCalled();
-    }));
+      it.each(['maxCodingCases', 'showScore', 'coder', 'variable', 'additional coder', 'additional variable'] as const)(
+        'rejects changed %s after a committed creation loses its HTTP response, then recovers the original job',
+        async field => {
+          const write = prepareSave();
+          let committedJob: CodingJob | undefined;
+          write.mockImplementation((_workspaceId: number, payload: CodingJob) => {
+            committedJob ??= { ...payload, id: 202 };
+            return throwError(() => new Error('HTTP response lost after commit'));
+          });
+          await component.onSubmit();
+          const originalPayload = write.mock.calls[0][1] as CodingJob;
+          const originalRequestId = write.mock.calls[0][2];
+          expect(committedJob?.id).toBe(202);
+
+          if (field === 'maxCodingCases') component.codingJobForm.patchValue({ maxCodingCases: 2 });
+          if (field === 'showScore') component.codingJobForm.patchValue({ showScore: !originalPayload.showScore });
+          if (field === 'coder') {
+            component.selectedCoders.clear();
+            component.selectedCoders.select(mockCoders[1]);
+          }
+          if (field === 'variable') {
+            component.selectedVariables().clear();
+            component.selectedVariables().select(mockVariables[1]);
+          }
+          if (field === 'additional coder') component.selectedCoders.select(mockCoders[1]);
+          if (field === 'additional variable') component.selectedVariables().select(mockVariables[2]);
+          write.mockReturnValue(of(committedJob));
+          await component.onSubmit();
+
+          expect(write).toHaveBeenCalledTimes(1);
+          expect(mockMatDialog.open).not.toHaveBeenCalled();
+          expect(mockDistributedCodingService.createDistributedCodingJobs).not.toHaveBeenCalled();
+          expect(component.isSaving()).toBe(false);
+          expect(mockDialogRef.close).not.toHaveBeenCalled();
+          expect(mockSnackBar.open).toHaveBeenLastCalledWith(
+            'coding-job-definition-dialog.snackbars.job-creation-inputs-changed',
+            'common.close',
+            { duration: 10000 }
+          );
+          expect(mockCodingJobService.assignCoder).not.toHaveBeenCalled();
+
+          component.codingJobForm.patchValue({
+            maxCodingCases: originalPayload.maxCodingCases ?? null, showScore: originalPayload.showScore
+          });
+          component.selectedCoders.clear();
+          component.selectedCoders.select(mockCoders[0]);
+          component.selectedVariables().clear();
+          component.selectedVariables().select(mockVariables[0]);
+          await component.onSubmit();
+
+          expect(write).toHaveBeenCalledTimes(2);
+          expect(write.mock.calls[1][2]).toBe(originalRequestId);
+          expect(mockDialogRef.close).toHaveBeenCalledWith(committedJob);
+        }
+      );
+    }
+
+    if (isEdit) {
+      it('retains the saved job and partial-failure feedback if coder assignment fails', async () => {
+        prepareSave().mockReturnValue(of(existingJob));
+        (mockCodingJobService.assignCoder as jest.Mock).mockReturnValue(throwError(() => new Error('Assignment failed')));
+        await component.onSubmit();
+        expect(component.isSaving()).toBe(false);
+        expect(mockDialogRef.close).toHaveBeenCalledWith({ ...existingJob, assignedCoders: [1] });
+        expect(mockSnackBar.open).toHaveBeenCalledWith(
+          `coding-job-definition-dialog.snackbars.job-${isEdit ? 'updated' : 'created'}-coder-failed`,
+          'common.close',
+          { duration: 5000 }
+        );
+      });
+    }
+
+    it.each(isEdit ? ['write', 'assignment'] : ['write'])('cancels a pending %s when the dialog is destroyed', async phase => {
+      const write = prepareSave();
+      const pending = new Subject<CodingJob>();
+      write.mockReturnValue(phase === 'write' ? pending : of(existingJob));
+      (mockCodingJobService.assignCoder as jest.Mock).mockReturnValue(pending);
+      await component.onSubmit();
+      expect(pending.observed).toBe(true);
+      fixture.destroy();
+      expect(pending.observed).toBe(false);
+      pending.next(existingJob);
+      pending.complete();
+      expect(mockDialogRef.close).not.toHaveBeenCalled();
+      expect(mockSnackBar.open).not.toHaveBeenCalled();
+      if (phase === 'write') expect(mockCodingJobService.assignCoder).not.toHaveBeenCalled();
+    });
   });
 
   it('should not load coders by job id when editing a definition and should keep assigned coder selection', () => {
@@ -1081,32 +1499,37 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(component.selectedCoders.selected[0].capacityPercent).toBe(50);
   });
 
-  it('should preserve edited coder capacity configs when updating a definition', fakeAsync(() => {
-    const definitionAsCodingJob = {
-      id: 555,
-      assignedCoders: [1],
-      assignedCoderConfigs: [{ coderId: 1, capacityPercent: 50 }]
-    } as Partial<CodingJob>;
+  it('should preserve edited coder capacity configs when updating a definition', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const definitionAsCodingJob = {
+        id: 555,
+        assignedCoders: [1],
+        assignedCoderConfigs: [{ coderId: 1, capacityPercent: 50 }]
+      } as Partial<CodingJob>;
 
-    createComponent({
-      mode: 'definition',
-      isEdit: true,
-      jobDefinitionId: 555,
-      codingJob: definitionAsCodingJob as CodingJob
-    }, true);
+      createComponent({
+        mode: 'definition',
+        isEdit: true,
+        jobDefinitionId: 555,
+        codingJob: definitionAsCodingJob as CodingJob
+      }, true);
 
-    component.selectedVariables.select(mockVariables[0]);
-    component.updateCoderCapacityPercent(component.selectedCoders.selected[0], 150);
-    (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mockReturnValue(of({ id: 555 }));
+      component.selectedVariables().select(mockVariables[0]);
+      component.updateCoderCapacityPercent(component.selectedCoders.selected[0], 150);
+      (mockCodingJobBackendService.updateJobDefinition as jest.Mock).mockReturnValue(of({ id: 555 }));
 
-    component.onSubmit();
-    tick();
+      component.onSubmit();
+      await jest.advanceTimersByTimeAsync(0);
 
-    expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(1, 555, expect.objectContaining({
-      assignedCoders: [1],
-      assignedCoderConfigs: [{ coderId: 1, capacityPercent: 150 }]
-    }));
-  }));
+      expect(mockCodingJobBackendService.updateJobDefinition).toHaveBeenCalledWith(1, 555, expect.objectContaining({
+        assignedCoders: [1],
+        assignedCoderConfigs: [{ coderId: 1, capacityPercent: 150 }]
+      }));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('should restore the DERIVE_ERROR opt-in when editing a definition', () => {
     const definitionAsCodingJob = {
@@ -1125,10 +1548,10 @@ describe('CodingJobDefinitionDialogComponent', () => {
       codingJob: definitionAsCodingJob as CodingJob
     }, true);
 
-    const restoredVariable = component.variables.find(variable => variable.unitName === 'Unit 1' && variable.variableId === 'Var 1');
+    const restoredVariable = component.variables().find(variable => variable.unitName === 'Unit 1' && variable.variableId === 'Var 1');
 
     expect(restoredVariable).toBeDefined();
-    expect(component.selectedVariables.selected).toContain(restoredVariable);
+    expect(component.selectedVariables().selected).toContain(restoredVariable);
     expect(restoredVariable?.includeDeriveError).toBe(true);
   });
 
@@ -1180,10 +1603,10 @@ describe('CodingJobDefinitionDialogComponent', () => {
       codingJob: definitionAsCodingJob as CodingJob
     });
 
-    const restoredVariable = component.variables.find(variable => variable.unitName === 'Unit 1' && variable.variableId === 'Var 1');
+    const restoredVariable = component.variables().find(variable => variable.unitName === 'Unit 1' && variable.variableId === 'Var 1');
 
     expect(restoredVariable).toBeDefined();
-    expect(component.selectedVariables.selected).toContain(restoredVariable);
+    expect(component.selectedVariables().selected).toContain(restoredVariable);
     expect(restoredVariable?.includeDeriveError).toBe(false);
   });
 
@@ -1220,7 +1643,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     await component.onSubmit();
 
     expect(component.selectedCoders.selected.map(coder => coder.id)).toEqual([1]);
-    expect(component.doubleCodingMode).toBe('absolute');
+    expect(component.doubleCodingMode()).toBe('absolute');
     expect(mockCodingJobBackendService.updateJobDefinition).not.toHaveBeenCalled();
     expect(mockDialogRef.close).toHaveBeenCalled();
   });
@@ -1231,8 +1654,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
       // Select 2 variables
       component.selectedCoders.select({ ...mockCoders[0], capacityPercent: 999 });
-      component.selectedVariables.select(mockVariables[0]);
-      component.selectedVariables.select(mockVariables[2]);
+      component.selectedVariables().select(mockVariables[0]);
+      component.selectedVariables().select(mockVariables[2]);
       component.codingJobForm.patchValue({
         caseOrderingMode: 'alternating',
         maxCodingCases: 3
@@ -1266,7 +1689,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
       createComponent({ mode: 'job', isEdit: false });
 
       component.selectedCoders.select(mockCoders[0], mockCoders[1]);
-      component.selectedVariables.select(mockVariables[0]);
+      component.selectedVariables().select(mockVariables[0]);
 
       const dialogRefMock = {
         afterClosed: () => of({
@@ -1301,7 +1724,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     it('should open bulk creation dialog when a bundle has multiple coders selected', async () => {
       createComponent({ mode: 'job', isEdit: false });
 
-      const bundle = component.variableBundles.find(b => b.name === 'Bundle 1');
+      const bundle = component.variableBundles().find(b => b.name === 'Bundle 1');
       expect(bundle).toBeDefined();
 
       component.selectedCoders.select(mockCoders[0], mockCoders[1]);
@@ -1340,8 +1763,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
 
   it('should validate maxCodingCases against selected input', () => {
     createComponent();
-    component.selectedVariables.select(component.variables[0]); // 10 cases
-    component.selectedVariables.select(component.variables[2]); // 4 cases
+    component.selectedVariables().select(component.variables()[0]); // 10 cases
+    component.selectedVariables().select(component.variables()[2]); // 4 cases
     // Total 14
 
     // Set limit
@@ -1356,7 +1779,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
   it('should use synchronized availability for bundle variables in total case count', () => {
     createComponent();
 
-    const bundle = component.variableBundles.find(b => b.name === 'Bundle 1');
+    const bundle = component.variableBundles().find(b => b.name === 'Bundle 1');
     expect(bundle).toBeDefined();
 
     if (bundle) {
@@ -1394,7 +1817,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(of({ id: 123 }));
 
     createComponent(undefined, true);
-    const bundle = component.variableBundles[0];
+    const bundle = component.variableBundles()[0];
     const bundleVariable = bundle.variables[0];
 
     component.selectedCoders.select(mockCoders[0]);
@@ -1466,20 +1889,130 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(mockCodingJobBackendService.updateJobDefinition).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('refreshes cached totals when selected bundle rows are reloaded (readOnly=%s)', readOnly => {
+    (mockCodingJobBackendService.getJobDefinitions as jest.Mock).mockReturnValue(of([]));
+    createComponent({ readOnly });
+    const selectedBundle = component.variableBundles()[0];
+    component.selectedVariableBundles.select(selectedBundle);
+    expect(component.getTotalCodingCases()).toBe(18);
+
+    (mockCodingJobBackendService.getVariableBundles as jest.Mock).mockReturnValueOnce(of([
+      { ...selectedBundle, variables: [mockVariables[1]] }
+    ]));
+    component.loadVariableBundles();
+
+    expect(component.selectedVariableBundles.selected[0].variables).toHaveLength(1);
+    expect(component.getTotalCodingCases()).toBe(5);
+    expect(component.getFormattedTotalTime()).toBe('0:05');
+  });
+
+  it('does not run or invalidate the fallback estimate when authoritative previews change', () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const preview = new Subject<DistributionCalculationResponse>();
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockReturnValue(preview);
+      createComponent();
+      const estimate = jest.spyOn(component as unknown as {
+        getSelectedDistributionVariableCaseCountsAfterLimit(): number[];
+      }, 'getSelectedDistributionVariableCaseCountsAfterLimit');
+      const variable = {
+        unitName: 'Large unit', variableId: 'Large variable', responseCount: 100000, availableCases: 100000
+      };
+      component.selectedVariables().select(variable);
+      component.selectedCoders.select(mockCoders[0]);
+      jest.advanceTimersByTime(300);
+      const callsBeforePreview = estimate.mock.calls.length;
+      preview.next({
+        ...emptyDistributionPreview,
+        doubleCodingInfo: {
+          item: {
+            totalCases: 4, distinctCases: 4, doubleCodedCases: 1, codingTasksTotal: 5, singleCodedCasesAssigned: 3, doubleCodedCasesPerCoder: {}
+          }
+        }
+      });
+      expect(component.getTotalCodingTasks()).toBe(5);
+      expect(estimate).toHaveBeenCalledTimes(callsBeforePreview);
+
+      preview.error(new Error('offline'));
+      expect(component.getTotalCodingTasks()).toBe(100000);
+      expect(estimate).toHaveBeenCalledTimes(1);
+
+      const retry = new Subject<DistributionCalculationResponse>();
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockReturnValue(retry);
+      fixture.debugElement.injector.get(JobDistributionPreviewFacade).refresh(1, () => ({
+        variables: [variable],
+        coders: [{ id: 1, name: 'Coder 1', username: 'Coder 1' }],
+        bundles: [],
+        distributionSeed: 'stable'
+      }));
+      jest.advanceTimersByTime(300);
+      retry.next({
+        ...emptyDistributionPreview,
+        doubleCodingInfo: {
+          item: {
+            totalCases: 7, distinctCases: 7, doubleCodedCases: 1, codingTasksTotal: 8, singleCodedCasesAssigned: 6, doubleCodedCasesPerCoder: {}
+          }
+        }
+      });
+      expect(component.getTotalCodingTasks()).toBe(8);
+      retry.error(new Error('offline'));
+      expect(component.getTotalCodingTasks()).toBe(100000);
+      expect(estimate).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('shares the fallback calculation across all summary bindings until inputs change', () => {
+    createComponent();
+    const estimate = jest.spyOn(component as unknown as {
+      getSelectedDistributionVariableCaseCountsAfterLimit(): number[];
+    }, 'getSelectedDistributionVariableCaseCountsAfterLimit');
+    component.selectedVariables().select({
+      unitName: 'Large unit', variableId: 'Large variable', responseCount: 100000, availableCases: 100000
+    });
+    component.selectedCoders.select(mockCoders[0], mockCoders[1]);
+    component.codingJobForm.patchValue({ doubleCodingAbsolute: 2, durationSeconds: 60 });
+
+    expect(component.getTotalCodingCases()).toBe(100000);
+    expect(component.getTotalCodingTasks()).toBe(100002);
+    expect(component.getTotalTimeInSeconds()).toBe(6000120);
+    expect(component.getTimePerCoderInSeconds()).toBe(3000060);
+    fixture.detectChanges();
+    fixture.detectChanges();
+    component.getFormattedTotalTime();
+    component.getFormattedTimePerCoder();
+    expect(estimate).toHaveBeenCalledTimes(1);
+
+    component.codingJobForm.patchValue({ durationSeconds: 30, name: 'Renamed definition' });
+    expect(component.getTotalTimeInSeconds()).toBe(3000060);
+    expect(estimate).toHaveBeenCalledTimes(1);
+
+    component.codingJobForm.controls.maxCodingCases.setValue(100);
+    expect(component.getTotalCodingTasks()).toBe(102);
+    expect(component.getMaxCasesLimitReduction()).toBe(99900);
+    fixture.detectChanges();
+    expect(estimate).toHaveBeenCalledTimes(2);
+
+    component.selectedVariables().clear();
+    expect(component.getTotalCodingTasks()).toBe(0);
+    expect(component.getFormattedTotalTime()).toBe('0:00');
+  });
+
   it('should calculate double coding totals per selected variable', () => {
     createComponent();
 
-    component.selectedVariables.select(component.variables[0]);
-    component.selectedVariables.select(component.variables[2]);
+    component.selectedVariables().select(component.variables()[0]);
+    component.selectedVariables().select(component.variables()[2]);
 
-    component.doubleCodingMode = 'absolute';
+    component.doubleCodingMode.set('absolute');
     component.codingJobForm.patchValue({ doubleCodingAbsolute: 2 });
 
     expect(component.getTotalCodingCases()).toBe(14);
     expect(component.getTotalDoubleCodedCases()).toBe(4);
     expect(component.getTotalCodingTasks()).toBe(18);
 
-    component.doubleCodingMode = 'percentage';
+    component.doubleCodingMode.set('percentage');
     component.codingJobForm.patchValue({ doubleCodingPercentage: 10 });
 
     expect(component.getTotalDoubleCodedCases()).toBe(2);
@@ -1490,12 +2023,12 @@ describe('CodingJobDefinitionDialogComponent', () => {
     (mockCodingJobBackendService.getJobDefinitions as jest.Mock).mockReturnValue(of([]));
     createComponent();
 
-    const bundle = component.variableBundles.find(b => b.name === 'Bundle 1');
+    const bundle = component.variableBundles().find(b => b.name === 'Bundle 1');
     expect(bundle).toBeDefined();
 
     component.selectedVariableBundles.select(bundle!);
-    component.selectedVariables.select(component.variables[1]);
-    component.doubleCodingMode = 'absolute';
+    component.selectedVariables().select(component.variables()[1]);
+    component.doubleCodingMode.set('absolute');
     component.codingJobForm.patchValue({
       maxCodingCases: 6,
       doubleCodingAbsolute: 2
@@ -1506,124 +2039,144 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(component.getTotalCodingTasks()).toBe(11);
   });
 
-  it('should use the backend distribution preview for definition estimates', fakeAsync(() => {
-    (mockCodingJobBackendService.getJobDefinitions as jest.Mock).mockReturnValue(of([]));
-    (mockDistributedCodingService.calculateDistribution as jest.Mock).mockReturnValue(of({
-      ...emptyDistributionPreview,
-      doubleCodingInfo: {
-        'bundle:1': {
-          totalCases: 10,
-          distinctCases: 6,
-          doubleCodedCases: 4,
-          singleCodedCasesAssigned: 2,
-          codingTasksTotal: 10,
-          doubleCodedCasesPerCoder: {}
+  it('should use the backend distribution preview for definition estimates', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      (mockCodingJobBackendService.getJobDefinitions as jest.Mock).mockReturnValue(of([]));
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockReturnValue(of({
+        ...emptyDistributionPreview,
+        doubleCodingInfo: {
+          'bundle:1': {
+            totalCases: 10,
+            distinctCases: 6,
+            doubleCodedCases: 4,
+            singleCodedCasesAssigned: 2,
+            codingTasksTotal: 10,
+            doubleCodedCasesPerCoder: {}
+          }
+        },
+        tasksPerCoder: {
+          1: 7,
+          2: 3
         }
-      },
-      tasksPerCoder: {
-        1: 7,
-        2: 3
-      }
-    }));
-    createComponent();
-    (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
+      }));
+      createComponent();
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
 
-    const bundle = component.variableBundles.find(b => b.name === 'Bundle 1');
-    expect(bundle).toBeDefined();
+      const bundle = component.variableBundles().find(b => b.name === 'Bundle 1');
+      expect(bundle).toBeDefined();
 
-    component.selectedCoders.select(component.availableCoders[0], component.availableCoders[1]);
-    component.selectedVariableBundles.select(bundle!);
-    component.codingJobForm.patchValue({
-      maxCodingCases: 6,
-      doubleCodingAbsolute: 2,
-      durationSeconds: 60
-    });
+      component.selectedCoders.select(component.availableCoders()[0], component.availableCoders()[1]);
+      component.selectedVariableBundles.select(bundle!);
+      component.codingJobForm.patchValue({
+        maxCodingCases: 6,
+        doubleCodingAbsolute: 2,
+        durationSeconds: 60
+      });
 
-    tick(300);
+      await jest.advanceTimersByTimeAsync(300);
 
-    expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledWith(
-      1,
-      [],
-      [
-        expect.objectContaining({ id: 1, capacityPercent: 100 }),
-        expect.objectContaining({ id: 2, capacityPercent: 100 })
-      ],
-      2,
-      0,
-      [expect.objectContaining({ id: 1, name: 'Bundle 1' })],
-      'continuous',
-      6,
-      expect.stringMatching(/^job-definition:1:/)
-    );
-    expect(component.getTotalCodingCases()).toBe(6);
-    expect(component.getTotalDoubleCodedCases()).toBe(4);
-    expect(component.getTotalCodingTasks()).toBe(10);
-    expect(component.getTimePerCoderInSeconds()).toBe(420);
-  }));
+      expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledWith(
+        1,
+        [],
+        [
+          expect.objectContaining({ id: 1, capacityPercent: 100 }),
+          expect.objectContaining({ id: 2, capacityPercent: 100 })
+        ],
+        2,
+        0,
+        [expect.objectContaining({ id: 1, name: 'Bundle 1' })],
+        'continuous',
+        6,
+        expect.stringMatching(/^job-definition:1:/)
+      );
+      expect(component.getTotalCodingCases()).toBe(6);
+      expect(component.getTotalDoubleCodedCases()).toBe(4);
+      expect(component.getTotalCodingTasks()).toBe(10);
+      expect(component.getTimePerCoderInSeconds()).toBe(420);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
-  it('should cancel an outdated distribution preview before starting the next one', fakeAsync(() => {
-    const firstPreviewCancelled = jest.fn();
-    const firstPreview = new Observable(() => firstPreviewCancelled);
-    (mockDistributedCodingService.calculateDistribution as jest.Mock)
-      .mockReturnValueOnce(firstPreview)
-      .mockReturnValue(of(emptyDistributionPreview));
-    createComponent();
-    (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
+  it('should cancel an outdated distribution preview before starting the next one', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      const firstPreviewCancelled = jest.fn();
+      const firstPreview = new Observable(() => firstPreviewCancelled);
+      (mockDistributedCodingService.calculateDistribution as jest.Mock)
+        .mockReturnValueOnce(firstPreview)
+        .mockReturnValue(of(emptyDistributionPreview));
+      createComponent();
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
 
-    component.selectedCoders.select(component.availableCoders[0]);
-    component.selectedVariables.select(component.variables[0]);
-    tick(300);
+      component.selectedCoders.select(component.availableCoders()[0]);
+      component.selectedVariables().select(component.variables()[0]);
+      await jest.advanceTimersByTimeAsync(300);
 
-    expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(1);
-    expect(firstPreviewCancelled).not.toHaveBeenCalled();
+      expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(1);
+      expect(firstPreviewCancelled).not.toHaveBeenCalled();
 
-    component.codingJobForm.patchValue({ maxCodingCases: 5 });
+      component.codingJobForm.patchValue({ maxCodingCases: 5 });
 
-    expect(firstPreviewCancelled).toHaveBeenCalledTimes(1);
-    expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(1);
+      expect(firstPreviewCancelled).toHaveBeenCalledTimes(1);
+      expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(1);
 
-    tick(300);
+      await jest.advanceTimersByTimeAsync(300);
 
-    expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(2);
-  }));
+      expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
-  it('should not recalculate distribution for unrelated definition fields', fakeAsync(() => {
-    createComponent();
-    component.selectedCoders.select(component.availableCoders[0]);
-    component.selectedVariables.select(component.variables[0]);
-    tick(300);
-    (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
+  it('should not recalculate distribution for unrelated definition fields', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      createComponent();
+      component.selectedCoders.select(component.availableCoders()[0]);
+      component.selectedVariables().select(component.variables()[0]);
+      await jest.advanceTimersByTimeAsync(300);
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
 
-    component.codingJobForm.patchValue({
-      name: 'Neuer Name',
-      description: 'Neue Beschreibung',
-      durationSeconds: 60,
-      showScore: true
-    });
-    tick(300);
+      component.codingJobForm.patchValue({
+        name: 'Neuer Name',
+        description: 'Neue Beschreibung',
+        durationSeconds: 60,
+        showScore: true
+      });
+      await jest.advanceTimersByTimeAsync(300);
 
-    expect(mockDistributedCodingService.calculateDistribution).not.toHaveBeenCalled();
-  }));
+      expect(mockDistributedCodingService.calculateDistribution).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
-  it('should calculate distribution while the unrelated required name is empty', fakeAsync(() => {
-    createComponent(undefined, false, false);
-    (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
+  it('should calculate distribution while the unrelated required name is empty', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      createComponent(undefined, false, false);
+      (mockDistributedCodingService.calculateDistribution as jest.Mock).mockClear();
 
-    expect(component.codingJobForm.get('name')?.invalid).toBe(true);
+      expect(component.codingJobForm.get('name')?.invalid).toBe(true);
 
-    component.selectedCoders.select(component.availableCoders[0]);
-    component.selectedVariables.select(component.variables[0]);
-    tick(300);
+      component.selectedCoders.select(component.availableCoders()[0]);
+      component.selectedVariables().select(component.variables()[0]);
+      await jest.advanceTimersByTimeAsync(300);
 
-    expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(1);
-  }));
+      expect(mockDistributedCodingService.calculateDistribution).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 
   it('should send a stable distribution seed when submitting a new definition for review', () => {
     createComponent();
     (mockCodingJobBackendService.createJobDefinition as jest.Mock).mockReturnValue(of({ id: 123 }));
 
     component.selectedCoders.select(mockCoders[0]);
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
 
     component.onSubmitForReview();
 
@@ -1641,7 +2194,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
     component.selectedCoders.select(mockCoders[1]);
 
     // Select Unit 1 (10 cases)
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
 
     // Set duration to 60 seconds (1 minute per case)
     component.codingJobForm.patchValue({ durationSeconds: 60 });
@@ -1654,7 +2207,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(component.getFormattedTimePerCoder()).toBe('5:00');
 
     // Add double coding (absolute: 2)
-    component.doubleCodingMode = 'absolute';
+    // Add double coding (absolute: 2)
+    component.doubleCodingMode.set('absolute');
     component.codingJobForm.patchValue({ doubleCodingAbsolute: 2 });
 
     // Total tasks: 10 (unique) + 2 (double) = 12
@@ -1666,7 +2220,8 @@ describe('CodingJobDefinitionDialogComponent', () => {
     expect(component.getFormattedTimePerCoder()).toBe('6:00');
 
     // Switch to percentage (50%)
-    component.doubleCodingMode = 'percentage';
+    // Switch to percentage (50%)
+    component.doubleCodingMode.set('percentage');
     component.codingJobForm.patchValue({ doubleCodingPercentage: 50 });
 
     // Total tasks: 10 + ceil(0.5 * 10) = 15
@@ -1680,7 +2235,7 @@ describe('CodingJobDefinitionDialogComponent', () => {
   it('should include coder capacity in the time-per-coder estimate', () => {
     createComponent();
 
-    component.selectedVariables.select(mockVariables[0]);
+    component.selectedVariables().select(mockVariables[0]);
     component.codingJobForm.patchValue({ durationSeconds: 60 });
 
     component.selectedCoders.select(
@@ -1702,9 +2257,9 @@ describe('CodingJobDefinitionDialogComponent', () => {
     const sessionRecoveryService = TestBed.inject(SessionRecoveryService);
     sessionRecoveryService.clearAllDrafts();
 
-    const selectedCoder = component.availableCoders[0];
-    const selectedVariable = component.variables[1];
-    const selectedBundle = component.variableBundles[0];
+    const selectedCoder = component.availableCoders()[0];
+    const selectedVariable = component.variables()[1];
+    const selectedBundle = component.variableBundles()[0];
 
     component.codingJobForm.patchValue({
       name: 'Lesen Klasse 4',
@@ -1719,15 +2274,15 @@ describe('CodingJobDefinitionDialogComponent', () => {
       missingsProfileId: 9
     });
     component.updateCoderCapacityPercent(selectedCoder, 150);
-    component.selectedCoders.select(selectedCoder);
-    component.selectedVariables.select(selectedVariable);
+    component.selectedCoders.select(component.availableCoders()[0]);
+    component.selectedVariables().select(selectedVariable);
     component.toggleBundleSelection(selectedBundle);
     component.setBundleOrderingMode(selectedBundle, 'alternating');
-    component.unitNameFilter = 'Unit';
-    component.variableIdFilter = 'Var';
-    component.bundleNameFilter = 'Bundle';
-    component.availabilityFilter = 'partial';
-    component.trainingRequiredFilter = 'false';
+    component.unitNameFilter.set('Unit');
+    component.variableIdFilter.set('Var');
+    component.bundleNameFilter.set('Bundle');
+    component.availabilityFilter.set('partial');
+    component.trainingRequiredFilter.set('false');
 
     sessionRecoveryService.captureRegisteredDrafts();
     expect(sessionRecoveryService.peekDraft('coding-job-definition-active-state')).toEqual(expect.objectContaining({
@@ -1766,15 +2321,15 @@ describe('CodingJobDefinitionDialogComponent', () => {
       expect.objectContaining({ id: 1, capacityPercent: 150 })
     ]);
     // The restored backend filter reload reapplies availability and prunes unavailable variables.
-    expect(component.selectedVariables.selected).toEqual([]);
+    expect(component.selectedVariables().selected).toEqual([]);
     expect(component.selectedVariableBundles.selected).toEqual([
       expect.objectContaining({ id: 1, caseOrderingMode: 'alternating' })
     ]);
-    expect(component.unitNameFilter).toBe('Unit');
-    expect(component.variableIdFilter).toBe('Var');
-    expect(component.bundleNameFilter).toBe('Bundle');
-    expect(component.availabilityFilter).toBe('partial');
-    expect(component.trainingRequiredFilter).toBe('false');
+    expect(component.unitNameFilter()).toBe('Unit');
+    expect(component.variableIdFilter()).toBe('Var');
+    expect(component.bundleNameFilter()).toBe('Bundle');
+    expect(component.availabilityFilter()).toBe('partial');
+    expect(component.trainingRequiredFilter()).toBe('false');
     expect(mockCodingJobBackendService.getCodingIncompleteVariables).toHaveBeenCalledWith(
       1,
       'Unit',
@@ -1782,5 +2337,58 @@ describe('CodingJobDefinitionDialogComponent', () => {
       true,
       undefined
     );
+  });
+
+  it('retains selection view references until their data, filters or selections change', () => {
+    createComponent();
+    const view = component as unknown as {
+      variableSelectionRows(): JobVariableRow[];
+      bundleSelectionRows(): JobBundleRow[];
+      variableSelectionFilters(): JobVariableFilters;
+      applyBundleFilter(): void;
+    };
+    const variables = view.variableSelectionRows();
+    const bundles = view.bundleSelectionRows();
+    const filters = view.variableSelectionFilters();
+    component.isLoading.set(true);
+    component.codingJobForm.controls.durationSeconds.setValue(60);
+    expect(view.variableSelectionRows()).toBe(variables);
+    expect(view.bundleSelectionRows()).toBe(bundles);
+    expect(view.variableSelectionFilters()).toBe(filters);
+
+    component.selectedVariables().select(component.variables()[0]);
+    expect(view.variableSelectionRows()[0].selected).toBe(true);
+    expect(view.variableSelectionRows()).not.toBe(variables);
+    component.selectedVariableBundles.select(component.variableBundles()[0]);
+    expect(view.bundleSelectionRows()[0].selected).toBe(true);
+    expect(view.bundleSelectionRows()).not.toBe(bundles);
+
+    component.bundleNameFilter.set('missing');
+    view.applyBundleFilter();
+    expect(view.bundleSelectionRows()).toEqual([]);
+    component.unitNameFilter.set('Unit 3');
+    component.applyAvailabilityFilter();
+    expect(view.variableSelectionFilters().unitName).toBe('Unit 3');
+    expect(view.variableSelectionRows().map(row => row.variable.unitName)).toEqual(['Unit 3']);
+  });
+
+  it('routes capacity changes through the owner and renders its shared workload snapshot', () => {
+    createComponent();
+    const capacity = fixture.debugElement.query(By.directive(JobCoderCapacityComponent)).componentInstance as JobCoderCapacityComponent;
+    const coder = component.availableCoders()[0];
+    capacity.coderToggled.emit(coder);
+    capacity.capacityChanged.emit({ coder, value: '150' });
+    component.selectedVariables().select(component.variables()[0]);
+    fixture.detectChanges();
+
+    const preview = fixture.debugElement.query(By.directive(JobDistributionPreviewComponent)).componentInstance as JobDistributionPreviewComponent;
+    expect(component.selectedCoders.isSelected(coder)).toBe(true);
+    expect(component.availableCoders()[0].capacityPercent).toBe(150);
+    expect(capacity.coders()[0].capacityPercent).toBe(150);
+    expect(component.getSelectedCoderConfigs()).toEqual([{ coderId: coder.id, capacityPercent: 150 }]);
+    expect(preview.variables()).toEqual(component.selectedVariableValues());
+    expect(preview.coderCount()).toBe(component.selectedCoders.selected.length);
+    expect(preview.summary().jobCount).toBe(component.getCodingJobCount());
+    expect(preview.summary()).toBe((component as unknown as { workloadSummary(): unknown }).workloadSummary());
   });
 });

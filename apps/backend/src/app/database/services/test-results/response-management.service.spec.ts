@@ -6,9 +6,11 @@ import { ResponseEntity } from '../../entities/response.entity';
 
 describe('ResponseManagementService', () => {
   let loggerErrorSpy: jest.SpyInstance;
-  const workspaceTestResultsService = {
-    invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined),
-    invalidateCodingStatisticsCache: jest.fn().mockResolvedValue(undefined)
+  const workspaceStatsCacheService = {
+    invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(true)
+  };
+  const codingStatisticsService = {
+    invalidateCache: jest.fn().mockResolvedValue(undefined)
   };
 
   const createQueryBuilder = (
@@ -22,10 +24,10 @@ describe('ResponseManagementService', () => {
     execute: jest.fn().mockResolvedValue(executeResult)
   });
 
-  const createService = (codingFreshnessService?: unknown) => new ResponseManagementService(
+  const createService = (codingFreshnessService?: unknown) => new ResponseManagementService({} as never,
     {} as never,
-    {} as never,
-    workspaceTestResultsService as never,
+    workspaceStatsCacheService as never,
+    codingStatisticsService as never,
     codingFreshnessService as never
   );
 
@@ -36,6 +38,26 @@ describe('ResponseManagementService', () => {
 
   afterEach(() => {
     loggerErrorSpy.mockRestore();
+  });
+
+  it('retains database null for newly inserted responses without a subform', async () => {
+    const insert = jest.fn().mockResolvedValue({});
+    const queryRunner = {
+      manager: { insert, query: jest.fn().mockResolvedValue([]) },
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn()
+    } as unknown as QueryRunner;
+    await createService().updateResponsesInDatabase(1, [{
+      id: -1,
+      isNew: true,
+      unitid: 7,
+      variableid: 'V1',
+      value: 'answer',
+      status: 3,
+      subform: ''
+    }], queryRunner);
+    expect(insert).toHaveBeenCalledWith(ResponseEntity, expect.objectContaining({ subform: null }));
   });
 
   it('updates existing generated autocoder rows and clears stale generated rows', async () => {
@@ -171,7 +193,56 @@ describe('ResponseManagementService', () => {
     expect(codingFreshnessService.markVersionCurrent.mock.invocationCallOrder[0])
       .toBeLessThan(release.mock.invocationCallOrder[0]);
     expect(queryRunner.commitTransaction).toHaveBeenCalled();
-    expect(workspaceTestResultsService.invalidateWorkspaceStatsCache).toHaveBeenCalledWith(1);
+    expect(workspaceStatsCacheService.invalidateWorkspaceStatsCache).toHaveBeenCalledWith(1);
+  });
+
+  it('clears database defaults for generated results created only by run 2', async () => {
+    const cleanupSelectQueryBuilder = {
+      select: jest.fn().mockReturnThis(),
+      where: jest.fn().mockReturnThis(),
+      andWhere: jest.fn().mockReturnThis(),
+      getMany: jest.fn().mockResolvedValue([])
+    };
+    const upsertUpdateQueryBuilder = createQueryBuilder({ affected: 1, raw: [{ id: 12 }] });
+    const manager = {
+      getRepository: jest.fn().mockReturnValue({
+        createQueryBuilder: jest.fn().mockReturnValue(cleanupSelectQueryBuilder)
+      }),
+      createQueryBuilder: jest.fn().mockReturnValue(upsertUpdateQueryBuilder),
+      insert: jest.fn(),
+      update: jest.fn(),
+      query: jest.fn().mockResolvedValue([])
+    };
+    const queryRunner = {
+      manager,
+      commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(),
+      release: jest.fn()
+    } as unknown as QueryRunner;
+    await createService().updateResponsesInDatabase(1, [{
+      id: -1,
+      isNew: true,
+      isAutocoderGenerated: true,
+      unitid: 1,
+      variableid: '_03',
+      value: '',
+      status: 3,
+      subform: 'elementCodes',
+      status_v3: 'CODING_COMPLETE',
+      code_v3: 1,
+      score_v3: 1
+    }], queryRunner, undefined, undefined, undefined, undefined, { unitIds: [1], autoCoderRun: 2, markCurrentVersion: 'v3' });
+    expect(upsertUpdateQueryBuilder.set).toHaveBeenCalledWith(expect.objectContaining({
+      status_v1: null,
+      code_v1: null,
+      score_v1: null,
+      status_v2: null,
+      code_v2: null,
+      score_v2: null,
+      status_v3: 5,
+      code_v3: 1,
+      score_v3: 1
+    }));
   });
 
   it('marks applied jobs stale when generated autocoder upsert updates an existing row', async () => {
@@ -597,13 +668,12 @@ describe('ResponseManagementService', () => {
       markUnitsStaleAfterResultChange: jest.fn().mockResolvedValue(undefined),
       markCodingJobsStaleForResponseIds: jest.fn().mockResolvedValue(undefined)
     };
-    const service = new ResponseManagementService(
-      connection as never,
+    const service = new ResponseManagementService(connection as never,
       journalService as never,
-      workspaceTestResultsService as never,
+      workspaceStatsCacheService as never,
+      codingStatisticsService as never,
       codingFreshnessService as never
     );
-    journalService.recordEvent.mockRejectedValueOnce(new Error('audit down'));
 
     const result = await service.deleteResponse(1, 50, 'user-1');
 
@@ -612,9 +682,9 @@ describe('ResponseManagementService', () => {
       .toHaveBeenCalledWith(1, [50], 'RESULT_DELETED', 'stale_source', manager);
     expect(codingFreshnessService.markUnitsStaleAfterResultChange)
       .toHaveBeenCalledWith(1, [7], 'RESULT_DELETED');
-    expect(workspaceTestResultsService.invalidateWorkspaceStatsCache)
+    expect(workspaceStatsCacheService.invalidateWorkspaceStatsCache)
       .toHaveBeenCalledWith(1);
-    expect(workspaceTestResultsService.invalidateCodingStatisticsCache)
+    expect(codingStatisticsService.invalidateCache)
       .toHaveBeenCalledWith(1);
     expect(journalService.recordEvent).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -624,7 +694,8 @@ describe('ResponseManagementService', () => {
         entityType: 'response',
         entityId: 50,
         result: 'success'
-      })
+      }),
+      manager
     );
   });
 
@@ -665,10 +736,10 @@ describe('ResponseManagementService', () => {
       markUnitsStaleAfterResultChange: jest.fn().mockResolvedValue(undefined),
       markCodingJobsStaleForResponseIds: jest.fn().mockResolvedValue(undefined)
     };
-    const service = new ResponseManagementService(
-      connection as never,
+    const service = new ResponseManagementService(connection as never,
       journalService as never,
-      workspaceTestResultsService as never,
+      workspaceStatsCacheService as never,
+      codingStatisticsService as never,
       codingFreshnessService as never
     );
     const key = [
@@ -726,7 +797,7 @@ describe('ResponseManagementService', () => {
     expect(queryRunner.commitTransaction).not.toHaveBeenCalled();
     expect(queryRunner.rollbackTransaction).not.toHaveBeenCalled();
     expect(queryRunner.release).not.toHaveBeenCalled();
-    expect(workspaceTestResultsService.invalidateWorkspaceStatsCache)
+    expect(workspaceStatsCacheService.invalidateWorkspaceStatsCache)
       .not.toHaveBeenCalled();
   });
 });

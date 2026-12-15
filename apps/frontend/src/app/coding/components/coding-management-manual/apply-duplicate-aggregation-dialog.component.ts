@@ -1,5 +1,5 @@
-import { Component, Inject } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+
 import { MatDialogModule, MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
@@ -15,10 +15,10 @@ export interface ApplyDuplicateAggregationDialogData {
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-apply-duplicate-aggregation-dialog',
   standalone: true,
   imports: [
-    CommonModule,
     MatDialogModule,
     MatButtonModule,
     MatIconModule,
@@ -165,16 +165,14 @@ export interface ApplyDuplicateAggregationDialogData {
   `]
 })
 export class ApplyDuplicateAggregationDialogComponent {
-  constructor(
-    public dialogRef: MatDialogRef<ApplyDuplicateAggregationDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: ApplyDuplicateAggregationDialogData
-  ) { }
+  dialogRef = inject<MatDialogRef<ApplyDuplicateAggregationDialogComponent>>(MatDialogRef);
+  protected data = inject<ApplyDuplicateAggregationDialogData>(MAT_DIALOG_DATA);
 
-  onCancel(): void {
+  protected onCancel(): void {
     this.dialogRef.close(false);
   }
 
-  onConfirm(): void {
+  protected onConfirm(): void {
     this.dialogRef.close(true);
   }
 }

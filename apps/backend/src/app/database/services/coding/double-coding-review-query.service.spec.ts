@@ -1,6 +1,20 @@
+import { ForbiddenException } from '@nestjs/common';
 import { DoubleCodingReviewQueryService } from './double-coding-review-query.service';
 import { CodingJobCoder } from '../../entities/coding-job-coder.entity';
 import { applyResolvedExclusionsToQuery } from '../workspace/workspace-exclusion.service';
+import User from '../../entities/user.entity';
+import WorkspaceUser from '../../entities/workspace_user.entity';
+import { getCodingReviewCapabilities } from '../shared/coding-ownership.policy';
+// Domain fixtures isolate ownership; the capability regression tests below use the real policy.
+jest.mock('../shared/coding-ownership.policy', () => ({
+  ...jest.requireActual('../shared/coding-ownership.policy'),
+  assertCodingResourceCreation: jest.fn().mockResolvedValue(7),
+  assertCodingResourceMutation: jest.fn(async (_manager, workspaceId, _kind, id) => ({ id, workspace_id: workspaceId, creatorUserId: 7 })),
+  assertCodingReviewMutation: jest.fn().mockResolvedValue(undefined),
+  getCodingReviewCapabilities: jest.fn(async (_manager, _workspaceId, responseIds) => ({
+    canApplyResults: true, canEditDraft: new Map(responseIds.map(id => [id, true]))
+  }))
+}));
 
 jest.mock('./coding-statistics.service', () => ({
   CodingStatisticsService: jest.fn()
@@ -10,6 +24,14 @@ jest.mock('../workspace/workspace-exclusion.service', () => ({
   applyResolvedExclusionsToQuery: jest.fn(),
   isExcludedByResolvedExclusions: jest.fn().mockReturnValue(false),
   WorkspaceExclusionService: jest.fn()
+}));
+
+// Unit cases exercise grouping; real cursor/snapshot behavior is checked in orm-schema.postgres.spec.ts.
+jest.mock('../shared/postgres-query-batches.util', () => ({
+  readPostgresQueryBatches: async function* readBatches(query, batchSize, prepareSnapshot) {
+    await prepareSnapshot?.({});
+    yield await query.limit(batchSize).getRawMany();
+  }
 }));
 
 describe('DoubleCodingReviewQueryService', () => {
@@ -47,6 +69,7 @@ describe('DoubleCodingReviewQueryService', () => {
     query: jest.Mock;
     find: jest.Mock;
     findOne: jest.Mock;
+    manager?: { findOne: jest.Mock; find: jest.Mock };
   };
   let jobDefinitionRepository: {
     find: jest.Mock;
@@ -59,6 +82,7 @@ describe('DoubleCodingReviewQueryService', () => {
     getSelectableReviewCodeForUnit: jest.Mock;
   };
   let defaultMissingsProfilesService: {
+    getMissingResolverForSnapshot: jest.Mock;
     getMissingByIdForProfileOrDefault: jest.Mock;
     getMissingByCodeForProfileOrDefault: jest.Mock;
   };
@@ -206,6 +230,12 @@ describe('DoubleCodingReviewQueryService', () => {
       )
     };
     defaultMissingsProfilesService = {
+      getMissingResolverForSnapshot: jest.fn().mockResolvedValue((_profileId, selector) => ({
+        id: selector.id ?? String(selector.code),
+        label: 'Missing',
+        code: selector.code ?? (selector.id === 'mir' ? -3 : -4),
+        score: null
+      })),
       getMissingByIdForProfileOrDefault: jest.fn().mockImplementation(
         async (_workspaceId: number, _profileId: number | null, missingId: string) => ({
           id: missingId,
@@ -315,17 +345,10 @@ describe('DoubleCodingReviewQueryService', () => {
     expect(queryBuilder.having).toHaveBeenCalledWith('COUNT(DISTINCT review_coder.user_id) > 1');
     expect(codingJobUnitRepository.find).toHaveBeenCalledWith({
       where: { response_id: expect.any(Object) },
-      relations: [
-        'coding_job',
-        'coding_job.training',
-        'coding_job.codingJobVariableBundles',
-        'coding_job.codingJobCoders',
-        'coding_job.codingJobCoders.user',
-        'response',
-        'response.unit',
-        'response.unit.booklet',
-        'response.unit.booklet.person'
-      ]
+      relations: {
+        coding_job: { training: true, codingJobVariableBundles: true, codingJobCoders: { user: true } },
+        response: { unit: { booklet: { person: true } } }
+      }
     });
     expect(result).toMatchObject({
       total: 1,
@@ -1121,10 +1144,10 @@ describe('DoubleCodingReviewQueryService', () => {
     ]);
   });
 
-  it('applies coder filters only through single-distinct-coder jobs', async () => {
-    await service.getDoubleCodedVariablesForReview(
+  it.each([false, true])('applies the coder filter through single-coder jobs with scope=%s', async scoped => {
+    const result = await service.getDoubleCodedVariablesForReview(
       workspaceId,
-      { coderId: 1 }
+      { coderId: 1, ...(scoped && { jobDefinitionIds: [11], coderTrainingIds: [21] }) }
     );
 
     const coderFilterFactory = queryBuilder.andWhere.mock.calls
@@ -1150,6 +1173,15 @@ describe('DoubleCodingReviewQueryService', () => {
 
     const condition = coderFilterFactory(coderFilterSubQuery);
 
+    if (scoped) {
+      expect(coderFilterSubQuery.andWhere).toHaveBeenCalledWith(
+        '(cj2.job_definition_id IN (:...coderFilterJobDefinitionIds) OR cj2.training_id IN (:...coderFilterTrainingIds))',
+        { coderFilterJobDefinitionIds: [11], coderFilterTrainingIds: [21] }
+      );
+      expect(result.total).toBe(1);
+      expect(result.data.map(group => group.responseId)).toEqual([10]);
+      expect(result.data[0].coderResults.map(row => row.coderId)).toEqual([1, 2]);
+    }
     expect(condition).toBe('cju.response_id IN (coder filter query)');
     expect(coderFilterSubQuery.innerJoin).toHaveBeenCalledWith(
       CodingJobCoder,
@@ -1334,7 +1366,7 @@ describe('DoubleCodingReviewQueryService', () => {
         id: expect.any(Object),
         workspace_id: workspaceId
       },
-      select: ['id', 'variables']
+      select: { id: true, variables: true }
     });
     expect(queryBuilder.andWhere.mock.calls[1][0]).toContain('variable_bundle scope_vb');
     expect(queryBuilder.andWhere.mock.calls[1][0]).toContain('scope_vb.variables');
@@ -1353,12 +1385,45 @@ describe('DoubleCodingReviewQueryService', () => {
 
     expect(codingJobUnitRepository.find).not.toHaveBeenCalled();
     expect(result).toEqual({
+      canApplyResults: true,
       data: [],
       total: 0,
       page: 1,
       limit: 50
     });
   });
+
+  it.each([
+    { unitName: 'UNIT', variableId: "VAR'%_" },
+    { unitName: 'UNIT' },
+    { variableId: 'VAR' },
+    { unitName: '', variableId: '' }
+  ])('binds exact optional Kappa predicates before paging: %j', async filters => {
+    queryBuilder.getRawMany.mockResolvedValueOnce([]);
+    await service.getCodedVariablesForKappa(workspaceId, true, [], [], [], 'code', filters);
+    if (filters.unitName) {
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('cju.unit_name = :kappaUnitName', { kappaUnitName: filters.unitName });
+    } else {
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith('cju.unit_name = :kappaUnitName', expect.anything());
+    }
+    if (filters.variableId) {
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('cju.variable_id = :kappaVariableId', { kappaVariableId: filters.variableId });
+    } else {
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith('cju.variable_id = :kappaVariableId', expect.anything());
+    }
+    expect(queryBuilder.offset).not.toHaveBeenCalled();
+    expect(queryBuilder.limit).toHaveBeenCalledWith(5000);
+  });
+
+  it.each([{ unitName: 'UNIT\0' }, { variableId: ['VAR'] as unknown as string }])(
+    'does not bind filters that could never match a stored text value: %j', async filters => {
+      queryBuilder.getRawMany.mockResolvedValueOnce([]);
+      await service.getCodedVariablesForKappa(workspaceId, true, [], [], [], 'code', filters);
+      expect(queryBuilder.andWhere).toHaveBeenCalledWith('1 = 0');
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith('cju.unit_name = :kappaUnitName', expect.anything());
+      expect(queryBuilder.andWhere).not.toHaveBeenCalledWith('cju.variable_id = :kappaVariableId', expect.anything());
+    }
+  );
 
   it('loads coded variables for kappa with exclusions, training filter and coder deduplication', async () => {
     queryBuilder.getRawMany.mockResolvedValueOnce([
@@ -1466,7 +1531,7 @@ describe('DoubleCodingReviewQueryService', () => {
     expect(queryBuilder.andWhere).toHaveBeenCalledWith('cj.training_id IS NULL');
     expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('cju.id', 'ASC');
     expect(queryBuilder.addOrderBy).toHaveBeenCalledWith('cjc.id', 'ASC');
-    expect(queryBuilder.offset).toHaveBeenCalledWith(0);
+    expect(queryBuilder.offset).not.toHaveBeenCalled();
     expect(queryBuilder.limit).toHaveBeenCalledWith(5000);
     expect(applyResolvedExclusionsToQuery).toHaveBeenCalledWith(queryBuilder, emptyExclusions, {
       unitNameExpression: 'cju.unit_name',
@@ -1535,22 +1600,22 @@ describe('DoubleCodingReviewQueryService', () => {
   });
 
   it('normalizes general missing codes before filtering score-level kappa data', async () => {
-    const missingsProfilesService = {
-      getMissingByIdForProfileOrDefault: jest.fn()
-        .mockImplementation(async (_workspaceId: number, _profileId: number | null, missingId: string) => (
-          missingId === 'mir' ?
-            {
-              id: 'mir', label: 'Missing invalid response', code: -98, score: 0
-            } :
-            {
-              id: 'mci', label: 'Missing coding impossible', code: -97, score: null
-            }
-        )),
-      getMissingByCodeForProfileOrDefault: jest.fn()
-        .mockResolvedValue({
-          id: 'mbi_mbo', label: 'Missing by omission', code: -99, score: 0
-        })
-    };
+    const resolveMissing = jest.fn().mockImplementation((_profileId, selector) => {
+      if (selector.id === 'mir') {
+        return {
+          id: 'mir', label: 'Missing invalid response', code: -98, score: 0
+        };
+      }
+      if (selector.id === 'mci') {
+        return {
+          id: 'mci', label: 'Missing coding impossible', code: -97, score: null
+        };
+      }
+      return {
+        id: 'mbi_mbo', label: 'Missing by omission', code: -99, score: 0
+      };
+    });
+    const missingsProfilesService = { getMissingResolverForSnapshot: jest.fn().mockResolvedValue(resolveMissing) };
     service = new DoubleCodingReviewQueryService(
       codingJobUnitRepository as never,
       jobDefinitionRepository as never,
@@ -1647,12 +1712,10 @@ describe('DoubleCodingReviewQueryService', () => {
       'score'
     );
 
-    expect(missingsProfilesService.getMissingByIdForProfileOrDefault)
-      .toHaveBeenCalledWith(workspaceId, 77, 'mir');
-    expect(missingsProfilesService.getMissingByIdForProfileOrDefault)
-      .toHaveBeenCalledWith(workspaceId, 77, 'mci');
-    expect(missingsProfilesService.getMissingByCodeForProfileOrDefault)
-      .toHaveBeenCalledWith(workspaceId, 77, -99);
+    expect(resolveMissing).toHaveBeenCalledWith(77, { id: 'mir' });
+    expect(resolveMissing).toHaveBeenCalledWith(77, { id: 'mci' });
+    expect(resolveMissing).toHaveBeenCalledWith(77, { code: -99 });
+    expect(missingsProfilesService.getMissingResolverForSnapshot).toHaveBeenCalledTimes(1);
     expect(result).toEqual([
       expect.objectContaining({
         responseId: 10,
@@ -1839,6 +1902,133 @@ describe('DoubleCodingReviewQueryService', () => {
     expect(queryBuilder.setParameter).toHaveBeenCalledWith('kappaCoderTrainingIds', [21]);
   });
 
+  describe('review capabilities with the real ownership policy', () => {
+    let manager: { findOne: jest.Mock; find: jest.Mock };
+    let units: Array<Record<string, unknown>>;
+    let originalCapabilities: typeof getCodingReviewCapabilities;
+
+    beforeEach(() => {
+      originalCapabilities = jest.mocked(getCodingReviewCapabilities).getMockImplementation()!;
+      jest.mocked(getCodingReviewCapabilities).mockImplementation(
+        jest.requireActual('../shared/coding-ownership.policy').getCodingReviewCapabilities
+      );
+      units = [1, 2].map(coderId => makeCodingJobUnit({
+        id: coderId,
+        coding_job_id: 100 + coderId,
+        code: coderId,
+        coding_job: {
+          workspace_id: workspaceId,
+          creatorUserId: 7,
+          training_id: null,
+          codingJobCoders: [{ user_id: coderId, user: { username: `Coder ${coderId}` } }]
+        }
+      }));
+      codingJobUnitRepository.find.mockResolvedValue(units);
+      manager = {
+        findOne: jest.fn(async entity => {
+          if (entity === User) return { id: 7, isAdmin: false };
+          if (entity === WorkspaceUser) return { accessLevel: 2 };
+          return null;
+        }),
+        find: jest.fn().mockResolvedValue(units)
+      };
+      codingJobUnitRepository.manager = manager;
+      service = new DoubleCodingReviewQueryService(
+        codingJobUnitRepository as never,
+        jobDefinitionRepository as never,
+        variableBundleRepository as never,
+        {
+          calculateCohensKappa: jest.fn(pairs => pairs.map(pair => ({
+            ...pair,
+            kappa: 0.5,
+            agreement: 0.75,
+            validPairs: pair.codes.length,
+            totalItems: pair.codes.length,
+            interpretation: 'Moderate'
+          }))),
+          roundKappaCalculationResult: jest.fn(result => result)
+        } as never,
+        { resolveExclusionsForQueries: jest.fn().mockResolvedValue(emptyExclusions) } as never,
+        codingJobService as never,
+        defaultMissingsProfilesService as never,
+        reviewDecisionRepository as never
+      );
+    });
+
+    afterEach(() => {
+      jest.mocked(getCodingReviewCapabilities).mockImplementation(originalCapabilities);
+    });
+
+    it.each([7, 8, null])('calculates workspace kappa without a review actor for owner %s', async owner => {
+      (units[1].coding_job as { creatorUserId: number | null }).creatorUserId = owner;
+      const result = await service.getWorkspaceCohensKappaSummary(workspaceId);
+
+      expect(result.workspaceSummary).toMatchObject({
+        totalDoubleCodedResponses: 1,
+        totalCoderPairs: 1,
+        averageKappa: 0.5,
+        variablesIncluded: 1,
+        codersIncluded: 2
+      });
+      expect(result.coderPairs[0]).toMatchObject({ coder1Id: 1, coder2Id: 2, validPairs: 1 });
+      expect(manager.findOne).not.toHaveBeenCalled();
+      expect(manager.find).not.toHaveBeenCalled();
+    });
+
+    it('returns an empty workspace kappa summary without a review actor', async () => {
+      codingJobUnitRepository.query.mockResolvedValue([{ total: '0' }]);
+
+      await expect(service.getWorkspaceCohensKappaSummary(workspaceId)).resolves.toMatchObject({
+        coderPairs: [],
+        workspaceSummary: { totalDoubleCodedResponses: 0, averageKappa: null }
+      });
+      expect(manager.findOne).not.toHaveBeenCalled();
+      expect(manager.find).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { owner: 7, canEditDraft: true },
+      { owner: 8, canEditDraft: false },
+      { owner: null, canEditDraft: false }
+    ])(
+      'keeps level 2 review capabilities scoped to owner $owner', async ({ owner, canEditDraft }) => {
+        (units[1].coding_job as { creatorUserId: number | null }).creatorUserId = owner;
+
+        const result = await service.getDoubleCodedVariablesForReview(workspaceId, {}, 7);
+
+        expect(result.canApplyResults).toBe(false);
+        expect(result.data[0].canEditDraft).toBe(canEditDraft);
+      }
+    );
+
+    it.each([false, true])('retains elevated review capabilities (admin=%s)', async isAdmin => {
+      manager.findOne.mockImplementation(async entity => (
+        entity === User ? { id: 7, isAdmin } : { accessLevel: 3 }
+      ));
+      (units[1].coding_job as { creatorUserId: number | null }).creatorUserId = null;
+
+      const result = await service.getDoubleCodedVariablesForReview(workspaceId, {}, 7);
+
+      expect(result.canApplyResults).toBe(true);
+      expect(result.data[0].canEditDraft).toBe(true);
+    });
+
+    it.each([0, 1])('rejects missing actors even when review total is %s', async total => {
+      codingJobUnitRepository.query.mockResolvedValue([{ total: String(total) }]);
+
+      await expect(service.getDoubleCodedVariablesForReview(workspaceId)).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('returns capabilities for an authenticated empty review', async () => {
+      codingJobUnitRepository.query.mockResolvedValue([{ total: '0' }]);
+
+      await expect(service.getDoubleCodedVariablesForReview(workspaceId, {}, 7)).resolves.toMatchObject({
+        canApplyResults: false, data: [], total: 0
+      });
+      expect(manager.find).not.toHaveBeenCalled();
+    });
+  });
+
   it('returns an empty workspace kappa summary for a single selected coder', async () => {
     const getDoubleCodedVariablesForReviewSpy = jest.spyOn(
       service,
@@ -1897,8 +2087,11 @@ describe('DoubleCodingReviewQueryService', () => {
       defaultMissingsProfilesService as never,
       reviewDecisionRepository as never
     );
-    const getDoubleCodedVariablesForReviewSpy = jest
-      .spyOn(service, 'getDoubleCodedVariablesForReview')
+    const queryService = service as unknown as {
+      getDoubleCodedReviewData: DoubleCodingReviewQueryService['getDoubleCodedVariablesForReview'];
+    };
+    const getDoubleCodedReviewDataSpy = jest
+      .spyOn(queryService, 'getDoubleCodedReviewData')
       .mockResolvedValueOnce({
         data: [
           {
@@ -1981,7 +2174,7 @@ describe('DoubleCodingReviewQueryService', () => {
       [31, 32]
     );
 
-    expect(getDoubleCodedVariablesForReviewSpy).toHaveBeenCalledWith(
+    expect(getDoubleCodedReviewDataSpy).toHaveBeenCalledWith(
       workspaceId,
       {
         page: 1,

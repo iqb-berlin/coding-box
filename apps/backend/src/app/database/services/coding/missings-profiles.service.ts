@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
+import type { RequestBody } from '../../../../../../../api-dto/request-contracts';
 import { MissingsProfile } from '../../entities/missings-profile.entity';
 import { CodingJob } from '../../entities/coding-job.entity';
 import { JobDefinition } from '../../entities/job-definition.entity';
@@ -15,6 +17,10 @@ export interface ResolvedMissingValue {
   code: number;
   score: number | null;
 }
+
+export type SnapshotMissingResolver = (
+  profileId: number | null, selector: { id: string } | { code: number }
+) => ResolvedMissingValue;
 
 export interface ResolvedMissingsProfile {
   id: number;
@@ -78,12 +84,12 @@ export class MissingsProfilesService {
 
       const profiles = await this.missingsProfileRepository.find({
         where: { workspace_id: workspaceId },
-        select: ['id', 'label']
+        select: { id: true, label: true }
       });
 
       return profiles.map(profile => ({ label: profile.label, id: profile.id }));
     } catch (error) {
-      this.logger.error(`Error getting missings profiles for workspace ${workspaceId}: ${error.message}`, error.stack);
+      this.logger.error(`Error getting missings profiles for workspace ${workspaceId}: ${getErrorMessage(error)}`, getErrorStack(error));
       return [];
     }
   }
@@ -96,7 +102,7 @@ export class MissingsProfilesService {
     );
     const profiles = await this.missingsProfileRepository.find({
       where: { workspace_id: workspaceId },
-      select: ['id', 'label']
+      select: { id: true, label: true }
     });
 
     return profiles.map(profile => ({ label: profile.label, id: profile.id }));
@@ -114,7 +120,7 @@ export class MissingsProfilesService {
 
       return await this.enrichIqbStandardEntityIfNeeded(profileEntity);
     } catch (error) {
-      this.logger.error(`Error getting missings profile by label: ${error.message}`, error.stack);
+      this.logger.error(`Error getting missings profile by label: ${getErrorMessage(error)}`, getErrorStack(error));
       return null;
     }
   }
@@ -158,12 +164,12 @@ export class MissingsProfilesService {
 
       return await this.enrichIqbStandardEntityIfNeeded(profileEntity, manager);
     } catch (error) {
-      this.logger.error(`Error getting missings profile by id: ${error.message}`, error.stack);
+      this.logger.error(`Error getting missings profile by id: ${getErrorMessage(error)}`, getErrorStack(error));
       return null;
     }
   }
 
-  private toProfileDto(profile: MissingsProfilesDto): MissingsProfilesDto {
+  private toProfileDto(profile: RequestBody<'MissingsProfilesDto'>): MissingsProfilesDto {
     if (profile instanceof MissingsProfilesDto) {
       return profile;
     }
@@ -299,7 +305,7 @@ export class MissingsProfilesService {
     return normalizedMissings;
   }
 
-  private prepareProfileForStorage(rawProfile: MissingsProfilesDto): MissingsProfilesDto {
+  private prepareProfileForStorage(rawProfile: RequestBody<'MissingsProfilesDto'>): MissingsProfilesDto {
     const profile = this.toProfileDto(rawProfile);
 
     if (!profile.label || typeof profile.label !== 'string' || profile.label.trim() === '') {
@@ -357,6 +363,38 @@ export class MissingsProfilesService {
       label: missing.label,
       code,
       score
+    };
+  }
+
+  /** Resolve lazily from one read-only snapshot, without enriching stored defaults. */
+  async getMissingResolverForSnapshot(
+    workspaceId: number, manager: EntityManager
+  ): Promise<SnapshotMissingResolver> {
+    const entities = await manager.getRepository(MissingsProfile).find({ where: { workspace_id: workspaceId } });
+    const profiles = new Map(entities.map(entity => [entity.id, this.toDto(entity)]));
+    const defaultProfile = entities.find(entity => entity.label === this.defaultProfileLabel);
+    const missingsByProfile = new Map<number | null, MissingDto[]>();
+    return (profileId, selector) => {
+      const id = profileId === null || profileId === 0 ? defaultProfile?.id ?? null : profileId;
+      if (id !== null && (!Number.isInteger(id) || id < 1)) {
+        throw new BadRequestException(`Invalid missings profile id: ${id}`);
+      }
+      let missings = missingsByProfile.get(id);
+      if (!missings) {
+        const profile = id === null ? this.createDefaultMissingsProfile() : profiles.get(id);
+        if (!profile) throw new BadRequestException(`Missing profile ${id} not found`);
+        missings = (profile.label === this.defaultProfileLabel ?
+          this.synchronizeIqbStandardProfile(profile).profile : profile).parseMissings();
+        missingsByProfile.set(id, missings);
+      }
+      const missing = 'id' in selector ?
+        missings.find(entry => entry.id === selector.id) :
+        missings.find(entry => Number(entry.code) === selector.code);
+      if (!missing) {
+        const description = 'id' in selector ? `'${selector.id}'` : `code ${selector.code}`;
+        throw new BadRequestException(`Missing ${description} not found in profile ${id}`);
+      }
+      return this.assertMissingHasScore(missing);
     };
   }
 
@@ -520,18 +558,6 @@ export class MissingsProfilesService {
       .filter(code => Number.isInteger(code) && code < 0));
   }
 
-  private isUniqueConstraintViolation(error: unknown): boolean {
-    if (typeof error !== 'object' || error === null) {
-      return false;
-    }
-
-    const databaseError = error as {
-      code?: unknown;
-      driverError?: { code?: unknown };
-    };
-    return databaseError.code === '23505' || databaseError.driverError?.code === '23505';
-  }
-
   async ensureDefaultMissingsProfile(
     workspaceId: number,
     manager?: EntityManager
@@ -539,48 +565,26 @@ export class MissingsProfilesService {
     try {
       const repository = manager?.getRepository(MissingsProfile) ||
         this.missingsProfileRepository;
-      const existingProfile = await repository.findOne({
-        where: { workspace_id: workspaceId, label: this.defaultProfileLabel }
-      });
+      const scope = { workspace_id: workspaceId, label: this.defaultProfileLabel };
+      const existing = await repository.findOne({ where: scope });
+      if (existing) return await this.enrichIqbStandardEntityIfNeeded(existing, manager);
 
-      if (existingProfile) {
-        const enriched = this.synchronizeIqbStandardProfile(this.toDto(existingProfile));
-        if (enriched.changed) {
-          existingProfile.missings = enriched.profile.missings as string;
-          const savedProfile = await repository.save(existingProfile);
-          return this.toDto(savedProfile);
-        }
-        return enriched.profile;
+      const profile = this.prepareProfileForStorage(this.createDefaultMissingsProfile());
+      const [inserted] = await repository.query<{ id: number }[]>(`
+        INSERT INTO public.missings_profile (workspace_id, label, missings)
+        VALUES ($1, $2, $3)
+        ON CONFLICT (workspace_id, label) DO NOTHING
+        RETURNING id
+      `, [workspaceId, profile.label, profile.missings]);
+      if (inserted) {
+        profile.id = inserted.id;
+        return profile;
       }
 
-      const defaultProfile = this.prepareProfileForStorage(this.createDefaultMissingsProfile());
-      const profileEntity = new MissingsProfile();
-      profileEntity.workspace_id = workspaceId;
-      profileEntity.label = defaultProfile.label;
-      profileEntity.missings = defaultProfile.missings as string;
-
-      try {
-        const savedProfile = await repository.save(profileEntity);
-        return this.toDto(savedProfile);
-      } catch (error) {
-        if (!this.isUniqueConstraintViolation(error)) {
-          throw error;
-        }
-
-        const concurrentlyCreatedProfile = await repository.findOne({
-          where: { workspace_id: workspaceId, label: this.defaultProfileLabel }
-        });
-        if (!concurrentlyCreatedProfile) {
-          throw error;
-        }
-
-        return await this.enrichIqbStandardEntityIfNeeded(
-          concurrentlyCreatedProfile,
-          manager
-        );
-      }
+      const concurrentProfile = await repository.findOneByOrFail(scope);
+      return await this.enrichIqbStandardEntityIfNeeded(concurrentProfile, manager);
     } catch (error) {
-      this.logger.error(`Error ensuring default missings profile for workspace ${workspaceId}: ${error.message}`, error.stack);
+      this.logger.error(`Error ensuring default missings profile for workspace ${workspaceId}: ${getErrorMessage(error)}`, getErrorStack(error));
       throw error;
     }
   }
@@ -728,7 +732,7 @@ export class MissingsProfilesService {
     }
   }
 
-  async createMissingsProfile(workspaceId: number, profile: MissingsProfilesDto): Promise<MissingsProfilesDto | null> {
+  async createMissingsProfile(workspaceId: number, profile: RequestBody<'MissingsProfilesDto'>): Promise<MissingsProfilesDto | null> {
     try {
       this.logger.log(`Creating missings profile for workspace ${workspaceId}`);
       const normalizedProfile = this.prepareProfileForStorage(profile);
@@ -752,12 +756,12 @@ export class MissingsProfilesService {
 
       return this.toDto(savedProfile);
     } catch (error) {
-      this.logger.error(`Error creating missings profile: ${error.message}`, error.stack);
+      this.logger.error(`Error creating missings profile: ${getErrorMessage(error)}`, getErrorStack(error));
       throw error;
     }
   }
 
-  async updateMissingsProfile(workspaceId: number, label: string, profile: MissingsProfilesDto): Promise<MissingsProfilesDto | null> {
+  async updateMissingsProfile(workspaceId: number, label: string, profile: RequestBody<'MissingsProfilesDto'>): Promise<MissingsProfilesDto | null> {
     try {
       this.logger.log(`Updating missings profile '${label}' for workspace ${workspaceId}`);
       const normalizedProfile = this.prepareProfileForStorage(profile);
@@ -791,7 +795,7 @@ export class MissingsProfilesService {
 
       return this.toDto(savedProfile);
     } catch (error) {
-      this.logger.error(`Error updating missings profile: ${error.message}`, error.stack);
+      this.logger.error(`Error updating missings profile: ${getErrorMessage(error)}`, getErrorStack(error));
       throw error;
     }
   }
@@ -817,7 +821,7 @@ export class MissingsProfilesService {
 
       return deleted;
     } catch (error) {
-      this.logger.error(`Error deleting missings profile: ${error.message}`, error.stack);
+      this.logger.error(`Error deleting missings profile: ${getErrorMessage(error)}`, getErrorStack(error));
       if (error instanceof BadRequestException) {
         throw error;
       }
@@ -830,7 +834,7 @@ export class MissingsProfilesService {
       this.logger.log(`Getting missings profile details for '${id}' in workspace ${workspaceId}`);
       return await this.getMissingsProfileById(workspaceId, id);
     } catch (error) {
-      this.logger.error(`Error getting missings profile details: ${error.message}`, error.stack);
+      this.logger.error(`Error getting missings profile details: ${getErrorMessage(error)}`, getErrorStack(error));
       return null;
     }
   }

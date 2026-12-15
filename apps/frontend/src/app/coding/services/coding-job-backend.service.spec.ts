@@ -1,3 +1,4 @@
+import { firstValueFrom } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
 import {
   HttpTestingController,
@@ -7,21 +8,15 @@ import {
   provideHttpClient,
   withInterceptorsFromDi
 } from '@angular/common/http';
-import Keycloak from 'keycloak-js';
+import type { CodingJobResponse } from '../../../../../../api-dto/coding/coding-job-response';
 import { CodingJobBackendService } from './coding-job-backend.service';
 import { SERVER_URL } from '../../injection-tokens';
-import { CodingJob } from '../models/coding-job.model';
 import { ValidationTaskStateService } from '../../shared/services/validation/validation-task-state.service';
 
 describe('CodingJobBackendService', () => {
   let service: CodingJobBackendService;
   let httpMock: HttpTestingController;
   let validationTaskStateServiceMock: { invalidateWorkspace: jest.Mock };
-  let keycloak: {
-    authenticated: boolean;
-    token?: string;
-    updateToken: jest.Mock;
-  };
   let fetchMock: jest.Mock;
   let originalFetch: typeof globalThis.fetch | undefined;
 
@@ -32,12 +27,6 @@ describe('CodingJobBackendService', () => {
       invalidateWorkspace: jest.fn()
     };
     originalFetch = globalThis.fetch;
-    keycloak = {
-      authenticated: true,
-      token: 'keycloak-token',
-      updateToken: jest.fn().mockResolvedValue(true)
-    };
-
     Object.defineProperty(window, 'localStorage', {
       value: {
         getItem: jest.fn().mockReturnValue('mock-token')
@@ -54,7 +43,6 @@ describe('CodingJobBackendService', () => {
           provide: ValidationTaskStateService,
           useValue: validationTaskStateServiceMock
         },
-        { provide: Keycloak, useValue: keycloak },
         { provide: SERVER_URL, useValue: mockServerUrl }
       ]
     });
@@ -72,8 +60,29 @@ describe('CodingJobBackendService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
+  it('gets one filtered page of my jobs across workspaces with the full selection totals', async () => {
+    const summary = {
+      codedUnits: 7, totalUnits: 10, incompleteJobs: 4, completedJobs: 8
+    };
+    const response = firstValueFrom(service.getPersonalCodingJobs([2, 5], 2, 10, { status: 'active', jobName: 'A & B' }));
+    const request = httpMock.expectOne(req => req.url === `${mockServerUrl}wsg-admin/coding-jobs/mine`);
+    expect(request.request.params.get('workspaceIds')).toBe('2,5');
+    expect(request.request.params.get('page')).toBe('2');
+    expect(request.request.params.get('limit')).toBe('10');
+    expect(request.request.params.get('status')).toBe('active');
+    expect(request.request.params.get('jobName')).toBe('A & B');
+    request.flush({
+      data: [{ id: 21, workspace_id: 5, coded_units: 4 }], page: 2, limit: 10, total: 12, summary
+    });
+    await expect(response).resolves.toMatchObject({ data: [{ id: 21, codedUnits: 4 }], total: 12, summary });
+  });
+
+  it('submits bulk deletion as one workspace-scoped request', () => {
+    service.deleteCodingJobs(5, [1, 2]).subscribe(result => expect(result.success).toBe(true));
+    const request = httpMock.expectOne(`${mockServerUrl}wsg-admin/workspace/5/coding-job/bulk-delete`);
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body).toEqual({ ids: [1, 2] });
+    request.flush({ success: true });
   });
 
   describe('keepalive fetch authentication', () => {
@@ -85,17 +94,16 @@ describe('CodingJobBackendService', () => {
       globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
     });
 
-    it('attaches the current Keycloak token to keepalive job updates synchronously', () => {
-      service.updateCodingJobKeepalive(1, 2, { status: 'active' });
+    it('attaches the stored auth token to keepalive job updates synchronously', () => {
+      service.updateCodingJobKeepalive(1, 2, 'active');
 
-      expect(keycloak.updateToken).not.toHaveBeenCalled();
       expect(fetchMock).toHaveBeenCalledWith(
-        `${mockServerUrl}wsg-admin/workspace/1/coding-job/2`,
+        `${mockServerUrl}wsg-admin/workspace/1/coding-job/2/status`,
         expect.objectContaining({
           method: 'PUT',
           keepalive: true,
           headers: {
-            Authorization: 'Bearer keycloak-token',
+            Authorization: 'Bearer mock-token',
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({ status: 'active' })
@@ -106,7 +114,6 @@ describe('CodingJobBackendService', () => {
     it('preserves explicit scoped tokens for keepalive pause requests', () => {
       service.pauseCodingJobKeepalive(1, 2, 'scoped-token');
 
-      expect(keycloak.updateToken).not.toHaveBeenCalled();
       expect(fetchMock).toHaveBeenCalledWith(
         `${mockServerUrl}wsg-admin/workspace/1/coding-job/2/pause`,
         expect.objectContaining({
@@ -171,7 +178,75 @@ describe('CodingJobBackendService', () => {
     });
   });
 
+  it.each(['list', 'detail', 'create'] as const)('normalizes coding job assignments and counts for %s', async operation => {
+    const url = `${mockServerUrl}wsg-admin/workspace/1/coding-job`;
+    const payload = {
+      id: 8,
+      name: 'Job',
+      status: 'pending',
+      workspaceId: 1,
+      assigned_coders: [7],
+      assigned_variables: [{ unitName: 'U', variableId: 'V' }],
+      assigned_variable_bundles: [{ name: 'Group', variables: [] }],
+      createdAt: '2026-01-02T00:00:00.000Z',
+      job_definition_id: 17,
+      codedUnits: 0,
+      coded_units: 9,
+      total: 12,
+      open_units: 3,
+      aggregationEnabled: false,
+      aggregation_enabled: true,
+      freshness_affected_units: 0
+    };
+    const read = () => {
+      if (operation === 'list') return firstValueFrom(service.getCodingJobs(1)).then(page => page.data[0]);
+      if (operation === 'detail') return firstValueFrom(service.getCodingJob(1, 8));
+      return firstValueFrom(service.createCodingJob(1, {
+        name: 'Job', workspace_id: 1, status: 'pending', assignedCoders: [7], created_at: new Date(), updated_at: new Date()
+      }));
+    };
+    const result = read();
+    const req = httpMock.expectOne(operation === 'detail' ? `${url}/8` : url);
+    req.flush(operation === 'list' ? { data: [payload], total: 1 } : payload);
+    expect(await result).toMatchObject({
+      workspace_id: 1,
+      created_at: payload.createdAt,
+      assignedCoders: [7],
+      variables: payload.assigned_variables,
+      assignedVariables: payload.assigned_variables,
+      variableBundles: payload.assigned_variable_bundles,
+      jobDefinitionId: 17,
+      codedUnits: 0,
+      totalUnits: 12,
+      openUnits: 3,
+      aggregationEnabled: false,
+      freshnessAffectedUnits: 0
+    });
+  });
+
   describe('getCodingJobs', () => {
+    it.each([
+      ['aggregationThreshold', 'aggregation_threshold', 2],
+      ['responseMatchingFlags', 'response_matching_flags', ['IGNORE_CASE']],
+      ['aggregationSettingsVersion', 'aggregation_settings_version', 1],
+      ['freshnessReason', 'freshness_reason', 'AUTOCODE_RUN'],
+      ['freshnessUpdatedAt', 'freshness_updated_at', '2026-01-02T00:00:00.000Z']
+    ] as const)('preserves null and only falls back to the legacy name for missing %s', async (field, legacy, value) => {
+      const result = firstValueFrom(service.getCodingJobs(1));
+      const req = httpMock.expectOne(`${mockServerUrl}wsg-admin/workspace/1/coding-job`);
+      req.flush({
+        data: [
+          { id: 1, [field]: null },
+          { id: 2, [field]: null, [legacy]: value },
+          { id: 3, [legacy]: value },
+          { id: 4, [legacy]: null },
+          { id: 5 }
+        ],
+        total: 5
+      });
+      expect((await result).data.map(job => job[field])).toStrictEqual([null, null, value, null, undefined]);
+    });
+
     it('should fetch jobs and map properties', () => {
       const mockApiResponse = {
         data: [
@@ -362,7 +437,7 @@ describe('CodingJobBackendService', () => {
       );
       expect(req.request.method).toBe('POST');
       expect(req.request.body).toEqual({});
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
       req.flush({
         success: true,
         jobsCreated: 3,
@@ -397,7 +472,7 @@ describe('CodingJobBackendService', () => {
         `${mockServerUrl}admin/workspace/1/coding/job-definitions/42/create-job-preview`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
       req.flush({
         distribution: { 'Unit::Var': { Ada: 1 } },
         distributionByCoderId: { 'Unit::Var': { 1: 1 } },
@@ -439,7 +514,7 @@ describe('CodingJobBackendService', () => {
       );
       expect(req.request.method).toBe('GET');
       expect(req.request.responseType).toBe('blob');
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.headers.get('Authorization')).toBe('Bearer mock-token');
       req.flush(mockBlob);
     });
 
@@ -717,17 +792,34 @@ describe('CodingJobBackendService', () => {
   });
 
   describe('createCodingJob', () => {
-    it('should create coding job', () => {
-      const job = { name: 'J', workspace_id: 1 } as unknown as Omit<
-      CodingJob,
-      'id' | 'createdAt' | 'updatedAt'
-      >;
-      service.createCodingJob(1, job).subscribe();
-      const req = httpMock.expectOne(
-        `${mockServerUrl}wsg-admin/workspace/1/coding-job`
-      );
+    it('normalizes the creation response without assignments or progress', async () => {
+      const now = new Date('2026-01-02T00:00:00.000Z');
+      const job = {
+        name: 'J', workspace_id: 1, status: 'pending', assignedCoders: [7], created_at: now, updated_at: now
+      };
+      const result = firstValueFrom(service.createCodingJob(1, job));
+      const req = httpMock.expectOne(`${mockServerUrl}wsg-admin/workspace/1/coding-job`);
       expect(req.request.method).toBe('POST');
-      req.flush({});
+      expect(req.request.body).toEqual(job);
+      const payload = {
+        id: 8,
+        name: job.name,
+        status: job.status,
+        workspace_id: 1,
+        workspaceId: 1,
+        created_at: now.toISOString(),
+        createdAt: now.toISOString(),
+        updated_at: now.toISOString(),
+        updatedAt: now.toISOString(),
+        aggregationEnabled: false,
+        aggregationThreshold: null,
+        freshnessReason: null,
+        freshnessUpdatedAt: null
+      } satisfies CodingJobResponse;
+      req.flush(payload);
+      expect(await result).toMatchObject({
+        ...payload, assignedCoders: [], assignedVariables: [], variableBundles: [], progress: 0
+      });
     });
   });
 

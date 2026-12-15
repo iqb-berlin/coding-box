@@ -58,7 +58,7 @@ describe('Personal Coding Jobs Guard', () => {
     expect(router.createUrlTree).toHaveBeenCalledWith(['/home']);
   });
 
-  it('redirects Keycloak admins away from the personal coding jobs route', () => {
+  it('redirects OIDC admins away from the personal coding jobs route', () => {
     const result = createPersonalCodingJobsGuardResult(router, '/coding', 'ready', authData, ['admin']);
 
     expect(result).toEqual({ redirect: true });
@@ -75,6 +75,15 @@ describe('Personal Coding Jobs Guard', () => {
         returnUrl: '/coding'
       }
     });
+  });
+
+  it('reuses permissions on every workspace without fetching any user lists', async () => {
+    const users = { getUsers: jest.fn() };
+    const workspaces = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, accessLevel: 1, canCode: true }));
+    await expect(userHasAnyManagementWorkspaceAccess({ ...authData, workspaces }, users)).resolves.toBe(false);
+    workspaces[29].accessLevel = 2;
+    await expect(userHasAnyManagementWorkspaceAccess({ ...authData, workspaces }, users)).resolves.toBe(true);
+    expect(users.getUsers).not.toHaveBeenCalled();
   });
 
   it('detects management access across the users workspaces', async () => {

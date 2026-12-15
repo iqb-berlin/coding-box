@@ -13,7 +13,7 @@ import {
   ContentPoolUploadFilesProgress,
   ContentPoolUploadFilesRequest,
   ContentPoolUploadFilesStartResponse
-} from '../models/content-pool.model';
+} from '../../shared/models/content-pool.model';
 
 @Injectable({
   providedIn: 'root'
@@ -24,7 +24,7 @@ export class ContentPoolIntegrationService {
   private readonly serverUrl = inject(SERVER_URL);
 
   private get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
   getWorkspaceConfig(workspaceId: number): Observable<ContentPoolSettings> {

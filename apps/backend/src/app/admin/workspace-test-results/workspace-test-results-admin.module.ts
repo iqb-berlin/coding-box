@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
-import { BullModule } from '@nestjs/bull';
+import { BullModule } from '@nestjs/bullmq';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { workspaceExportTicketProvider } from '../workspace/workspace-download-ticket';
+import { WorkspaceSettingsModule } from '../../workspace/workspace-settings.module';
 import { DatabaseModule } from '../../database/database.module';
 import { WorkspaceModule } from '../../workspace/workspace.module';
 import { AuthModule } from '../../auth/auth.module';
@@ -12,12 +14,14 @@ import { WorkspaceTestResultsManagementController } from '../workspace/workspace
 import { WorkspaceTestResultsLogsController } from '../workspace/workspace-test-results-logs.controller';
 import { WorkspaceTestResultsResponseController } from '../workspace/workspace-test-results-response.controller';
 import { WorkspaceTestResultsAnalysisController } from '../workspace/workspace-test-results-analysis.controller';
+import { ResultUploadStagingService } from '../workspace/result-upload-staging.service';
 import { WorkspaceTestResultsImportController } from '../workspace/workspace-test-results-import.controller';
 import { WorkspaceTestResultsExportController } from '../workspace/workspace-test-results-export.controller';
 import { Setting } from '../../database/entities/setting.entity';
 
 @Module({
   imports: [
+    WorkspaceSettingsModule,
     DatabaseModule,
     WorkspaceModule,
     AuthModule,
@@ -28,6 +32,7 @@ import { Setting } from '../../database/entities/setting.entity';
     CacheModule,
     TypeOrmModule.forFeature([Setting])
   ],
+  providers: [workspaceExportTicketProvider, ResultUploadStagingService],
   controllers: [
     WorkspaceTestResultsController,
     WorkspaceTestResultsStatisticsController,

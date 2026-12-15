@@ -1,8 +1,8 @@
+import { provideZonelessChangeDetection } from '@angular/core';
+import { delay } from 'rxjs/operators';
 import {
   ComponentFixture,
-  TestBed,
-  fakeAsync,
-  tick
+  TestBed
 } from '@angular/core/testing';
 import {
   MatDialogRef,
@@ -10,7 +10,6 @@ import {
   MatDialog
 } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { of, Subject, throwError } from 'rxjs';
 import { TranslateModule } from '@ngx-translate/core';
 import {
@@ -53,7 +52,7 @@ describe('VariableAnalysisDialogComponent', () => {
         id: 1,
         unitid: 10,
         variableid: 'VAR1',
-        status: 'VALUE',
+        status: 'VALUE_CHANGED',
         value: 'Val1',
         subform: ''
       },
@@ -61,7 +60,7 @@ describe('VariableAnalysisDialogComponent', () => {
         id: 2,
         unitid: 10,
         variableid: 'VAR1',
-        status: 'VALUE',
+        status: 'VALUE_CHANGED',
         value: 'Val1',
         subform: ''
       },
@@ -69,7 +68,7 @@ describe('VariableAnalysisDialogComponent', () => {
         id: 3,
         unitid: 10,
         variableid: 'VAR2',
-        status: 'VALUE',
+        status: 'VALUE_CHANGED',
         value: 'Val2',
         subform: ''
       }
@@ -124,13 +123,13 @@ describe('VariableAnalysisDialogComponent', () => {
 
     await TestBed.configureTestingModule({
       imports: [
-        NoopAnimationsModule,
         TranslateModule.forRoot(),
         VariableAnalysisDialogComponent
       ],
       providers: [
+        provideZonelessChangeDetection(),
         { provide: MatDialogRef, useValue: mockDialogRef },
-        { provide: MAT_DIALOG_DATA, useValue: mockDialogData },
+        { provide: MAT_DIALOG_DATA, useValue: { ...mockDialogData } },
         {
           provide: VariableAnalysisService,
           useValue: mockVariableAnalysisService
@@ -145,12 +144,39 @@ describe('VariableAnalysisDialogComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  function enterSearch(value: string): void {
+    const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+    input.value = value;
+    input.dispatchEvent(new Event('input'));
+  }
+
+  it.each(['provided', 'loaded'])('allows choosing the first code analysis with %s empty jobs', source => {
+    fixture.destroy();
+    component.data.responses = [];
+    component.data.jobs = source === 'provided' ? [] : undefined;
+    mockVariableAnalysisService.getAllJobs.mockReturnValue(of([]));
+    mockVariableAnalysisService.createAnalysisJob.mockReturnValue(new Subject<VariableAnalysisJobDto>());
+    fixture = TestBed.createComponent(VariableAnalysisDialogComponent);
+    component = fixture.componentInstance;
+    fixture.detectChanges();
+
+    expect(mockVariableAnalysisService.createAnalysisJob).not.toHaveBeenCalled();
+    expect(component.activeJob()).toBeUndefined();
+    expect(fixture.nativeElement.querySelector('.analysis-options mat-select').getAttribute('aria-disabled')).toBe('false');
+
+    component.newAnalysisMode.set('codes');
+    component.newCodingVersion.set('v2');
+    fixture.detectChanges();
+    fixture.nativeElement.querySelectorAll('.top-actions button')[1].click();
+
+    expect(mockVariableAnalysisService.createAnalysisJob).toHaveBeenCalledTimes(1);
+    expect(mockVariableAnalysisService.createAnalysisJob).toHaveBeenCalledWith(
+      1, 10, undefined, { analysisMode: 'codes', codingVersion: 'v2' }
+    );
   });
 
   it('should keep tracking the response-analysis guard after destroy while a job is active', () => {
-    expect(component.activeJob).toBeDefined();
+    expect(component.activeJob()).toBeDefined();
 
     component.ngOnDestroy();
 
@@ -160,26 +186,88 @@ describe('VariableAnalysisDialogComponent', () => {
   });
 
   describe('analyzeVariables', () => {
+    it('renders a truncated empty response as empty and retains its flag in the local projection', () => {
+      const preview = `${' '.repeat(500)}... [truncated 1000 chars, md5:test]`;
+      component.data.analysisResults = {
+        total: 1,
+        variableCombos: [{
+          unitId: 10, unitName: 'UNIT', variableId: 'VAR', totalCount: 2, validCount: 1, emptyCount: 1
+        }],
+        frequencies: {
+          '10:VAR': [
+            {
+              unitId: 10, variableId: 'VAR', value: preview, count: 1, percentage: 50, isEmptyValue: true
+            },
+            {
+              unitId: 10, variableId: 'VAR', value: `${preview}x`, count: 1, percentage: 50, isEmptyValue: false
+            }
+          ]
+        }
+      };
+      component.analyzeVariables();
+      fixture.detectChanges();
+
+      const cells = fixture.nativeElement.querySelectorAll('td.mat-column-value');
+      expect(cells).toHaveLength(2);
+      expect(cells[0].querySelector('.empty-value')?.textContent).toContain('variable-analysis.empty-value');
+      expect(cells[1].querySelector('.empty-value')).toBeNull();
+      expect(component.analysisRows()[0]).toMatchObject({ isEmptyValue: true, validOccurrenceCount: 0 });
+      expect(component.analysisRows()[1]).toMatchObject({ isEmptyValue: false, validOccurrenceCount: 1 });
+    });
+
     it('should calculate frequencies from responses if no analysisResults provided', () => {
       component.analyzeVariables();
 
       const comboKey = '0:VAR1';
-      expect(component.variableFrequencies[comboKey]).toBeDefined();
-      expect(component.variableFrequencies[comboKey][0].value).toBe('Val1');
-      expect(component.variableFrequencies[comboKey][0].count).toBe(2);
-      expect(component.variableFrequencies[comboKey][0].percentage).toBe(
+      expect(component.variableFrequencies()[comboKey]).toBeDefined();
+      expect(component.variableFrequencies()[comboKey][0].value).toBe('Val1');
+      expect(component.variableFrequencies()[comboKey][0].count).toBe(2);
+      expect(component.variableFrequencies()[comboKey][0].percentage).toBe(
         (2 / 2) * 100
       );
-      expect(component.variableFrequencies[comboKey][0].percentageValid).toBe(
+      expect(component.variableFrequencies()[comboKey][0].percentageValid).toBe(
         100
       );
       expect(
-        component.allVariableCombos.find(combo => combo.variableId === 'VAR1')
+        component.allVariableCombos().find(combo => combo.variableId === 'VAR1')
       ).toEqual(expect.objectContaining({
         totalCount: 2,
         validCount: 2,
         invalidCount: 0
       }));
+    });
+
+    it('orders tied positions and missing scores like the server without sorting the source frequencies', () => {
+      const row = {
+        unitId: 1, variableId: 'v', count: 1, percentage: 10, value: 'A2'
+      };
+      const rows = [
+        { ...row, value: 'A10' },
+        { ...row, score: 2, position: 2 },
+        { ...row, value: 'A1', score: 1 },
+        { ...row, score: 2, position: 1 },
+        {
+          ...row, isSchemaOnly: true, count: 0, percentage: 0
+        }
+      ];
+      component.data.analysisResults = {
+        total: 1,
+        variableCombos: [{
+          unitId: 1, unitName: 'U', variableId: 'v', distinctValueCount: 6, totalCount: 10, validCount: 5
+        }],
+        frequencies: { '1:v': rows }
+      };
+      component.analyzeVariables();
+      component.onSortChange({ active: 'score', direction: 'desc' });
+      const result = component.analysisRows();
+      expect(result.map(item => item.value)).toEqual(['A2', 'A2', 'A1', 'A2', 'A10']);
+      expect(result.slice(0, 2).map(item => item.position)).toEqual([1, 2]);
+      expect(result[0]).toMatchObject({ hiddenValueCount: 2, percentageValid: 20 });
+      expect(result[3].isSchemaOnly).toBe(true);
+      expect(rows[0].value).toBe('A10');
+      component.onSortChange({ active: 'unknown', direction: '' });
+      expect(component.sortBy()).toBe('unitName');
+      expect(component.sortDirection()).toBe('asc');
     });
 
     it('should use analysisResults if provided', () => {
@@ -204,23 +292,153 @@ describe('VariableAnalysisDialogComponent', () => {
       component.analyzeVariables();
 
       const comboKey = '10:VAR1';
-      expect(component.variableFrequencies[comboKey]).toBeDefined();
-      expect(component.variableFrequencies[comboKey][0].value).toBe('Result1');
+      expect(component.variableFrequencies()[comboKey]).toBeDefined();
+      expect(component.variableFrequencies()[comboKey][0].value).toBe('Result1');
     });
   });
 
   describe('filterVariables', () => {
-    it('should filter variables based on searchText', fakeAsync(() => {
-      component.onSearchChange({
-        target: { value: 'VAR1' }
-      } as unknown as Event);
-      tick(300);
+    it('matches a trimmed local search using the server search rules', async () => {
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      enterSearch('  vAr1  ');
+      jest.advanceTimersByTime(300);
+      jest.useRealTimers();
 
-      expect(component.variableCombos.length).toBe(1);
-      expect(component.variableCombos[0].variableId).toBe('VAR1');
-    }));
+      expect(component.variableCombos().length).toBe(1);
+      expect(component.variableCombos()[0].variableId).toBe('VAR1');
+    });
 
-    it('should render filtered analysis table rows', fakeAsync(() => {
+    it('keeps the search field focused and cancels the superseded search request', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+      const pendingResults = new Subject<VariableAnalysisResultPageDto>();
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValueOnce(pendingResults);
+      input.focus();
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      try {
+        enterSearch('VA');
+        jest.advanceTimersByTime(300);
+        fixture.detectChanges();
+
+        expect(component.isLoading()).toBe(true);
+        expect(pendingResults.observed).toBe(true);
+        expect(document.activeElement).toBe(input);
+
+        enterSearch(`${input.value}R2`);
+        jest.advanceTimersByTime(300);
+        fixture.detectChanges();
+
+        expect(mockVariableAnalysisService.getAnalysisResultsPage).toHaveBeenLastCalledWith(
+          1, 1, expect.objectContaining({ search: 'VAR2' })
+        );
+        expect(pendingResults.observed).toBe(false);
+        expect(component.isLoading()).toBe(false);
+        expect(document.activeElement).toBe(input);
+        expect(input.value).toBe('VAR2');
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('updates the same status region when filtered results start and finish loading', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const getStatus = (): HTMLElement => fixture.nativeElement.querySelector('[role="status"]');
+      const status = getStatus();
+      expect(status).not.toBeNull();
+      expect(status.textContent?.trim()).toBe('');
+
+      const pendingResults = new Subject<VariableAnalysisResultPageDto>();
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValueOnce(pendingResults);
+
+      component.includeSchemaCodes.set(true);
+      component.onSchemaCodesToggleChange();
+      await fixture.whenStable();
+      expect(getStatus()).toBe(status);
+      expect(status.textContent?.trim()).toBe('variable-analysis.loading-results');
+
+      pendingResults.next({
+        variableCombos: [],
+        frequencies: {},
+        total: 0,
+        unfilteredTotal: 0,
+        page: 1,
+        pageSize: 50,
+        totalPages: 0
+      });
+      pendingResults.complete();
+      await fixture.whenStable();
+      expect(getStatus()).toBe(status);
+      expect(status.textContent?.trim()).toBe('');
+    });
+
+    it('clears a pending search and can search again for the same term', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const input: HTMLInputElement = fixture.nativeElement.querySelector('.search-field input');
+      const getResults = mockVariableAnalysisService.getAnalysisResultsPage;
+      const pendingResults = new Subject<VariableAnalysisResultPageDto>();
+      getResults.mockClear();
+      getResults.mockReturnValueOnce(pendingResults);
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      try {
+        enterSearch('VAR');
+        jest.advanceTimersByTime(300);
+        fixture.detectChanges();
+        expect(component.isLoading()).toBe(true);
+
+        enterSearch('VAR2');
+        const clearButton: HTMLButtonElement = fixture.nativeElement.querySelector('.search-field button');
+        clearButton.focus();
+        clearButton.click();
+        expect(getResults).toHaveBeenLastCalledWith(1, 1, expect.objectContaining({ search: '' }));
+        expect(pendingResults.observed).toBe(false);
+        fixture.detectChanges();
+        await Promise.resolve();
+        jest.advanceTimersByTime(300);
+
+        expect(getResults).toHaveBeenCalledTimes(2);
+        expect(document.activeElement).toBe(input);
+        expect(input.value).toBe('');
+
+        enterSearch('VAR');
+        jest.advanceTimersByTime(300);
+
+        expect(getResults).toHaveBeenCalledTimes(3);
+        expect(getResults).toHaveBeenLastCalledWith(1, 1, expect.objectContaining({ search: 'VAR' }));
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('uses the applied search when another filter changes before the debounce ends', async () => {
+      component.viewJobResults(1);
+      await fixture.whenStable();
+      const getResults = mockVariableAnalysisService.getAnalysisResultsPage;
+      getResults.mockClear();
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      try {
+        enterSearch('VAR');
+        component.includeSchemaCodes.set(true);
+        component.onSchemaCodesToggleChange();
+        expect(getResults).toHaveBeenLastCalledWith(
+          1, 1, expect.objectContaining({ search: '', includeSchemaCodes: true })
+        );
+
+        jest.advanceTimersByTime(300);
+        expect(getResults).toHaveBeenLastCalledWith(
+          1, 1, expect.objectContaining({ search: 'VAR', includeSchemaCodes: true })
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should render filtered analysis table rows', async () => {
       const getAnalysisTableText = (): string => (
         fixture.nativeElement.querySelector('.analysis-table')?.textContent || ''
       );
@@ -233,20 +451,20 @@ describe('VariableAnalysisDialogComponent', () => {
       expect(tableText).toContain('VAR1');
       expect(tableText).toContain('Val1');
 
-      component.onSearchChange({
-        target: { value: 'VAR2' }
-      } as unknown as Event);
-      tick(300);
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      enterSearch('VAR2');
+      jest.advanceTimersByTime(300);
+      jest.useRealTimers();
       fixture.detectChanges();
       tableText = getAnalysisTableText();
 
-      expect(component.analysisRows.map(row => row.variableId)).toEqual([
+      expect(component.analysisRows().map(row => row.variableId)).toEqual([
         'VAR2'
       ]);
       expect(tableText).toContain('VAR2');
       expect(tableText).toContain('Val2');
       expect(tableText).not.toContain('VAR1');
-    }));
+    });
 
     it('should keep rows with missing labels last when sorting descending', () => {
       component.data.analysisResults = {
@@ -286,7 +504,7 @@ describe('VariableAnalysisDialogComponent', () => {
       component.analyzeVariables();
       component.onSortChange({ active: 'label', direction: 'desc' });
 
-      expect(component.analysisRows.map(row => row.value)).toEqual([
+      expect(component.analysisRows().map(row => row.value)).toEqual([
         'beta',
         'alpha',
         'missing'
@@ -297,9 +515,9 @@ describe('VariableAnalysisDialogComponent', () => {
   describe('empty state', () => {
     it('should distinguish no analysis from filtered server-side results', () => {
       component.data.analysisResults = undefined;
-      component.allVariableCombos = [];
-      component.activeJob = undefined;
-      component.isStartingJob = false;
+      component.allVariableCombos.set([]);
+      component.activeJob.set(undefined);
+      component.isStartingJob.set(false);
 
       expect(component.getEmptyStateMessageKey()).toBe(
         'variable-analysis.no-results-yet'
@@ -335,7 +553,7 @@ describe('VariableAnalysisDialogComponent', () => {
     it('should load jobs from service', () => {
       component.refreshJobs();
       expect(mockVariableAnalysisService.getAllJobs).toHaveBeenCalledWith(1);
-      expect(component.jobs.length).toBe(1);
+      expect(component.jobs().length).toBe(1);
     });
 
     it('should show error snackbar on failure', () => {
@@ -373,11 +591,11 @@ describe('VariableAnalysisDialogComponent', () => {
 
   describe('startNewAnalysis', () => {
     it('should call service and refresh jobs', () => {
-      component.activeJob = undefined;
+      component.activeJob.set(undefined);
       component.startNewAnalysis();
       expect(
         mockVariableAnalysisService.createAnalysisJob
-      ).toHaveBeenCalledWith(1, 10);
+      ).toHaveBeenCalledWith(1, 10, undefined, { analysisMode: 'values', codingVersion: undefined });
       expect(mockVariableAnalysisService.getAllJobs).toHaveBeenCalled();
     });
 
@@ -387,8 +605,8 @@ describe('VariableAnalysisDialogComponent', () => {
         id: 2,
         status: 'pending'
       };
-      component.activeJob = undefined;
-      component.jobs = [];
+      component.activeJob.set(undefined);
+      component.jobs.set([]);
       mockVariableAnalysisService.createAnalysisJob.mockReturnValueOnce(
         of(startedJob)
       );
@@ -400,7 +618,7 @@ describe('VariableAnalysisDialogComponent', () => {
 
       component.startNewAnalysis();
 
-      expect(component.activeJob).toEqual(startedJob);
+      expect(component.activeJob()).toEqual(startedJob);
       expect(mockVariableAnalysisService.getAllJobs).toHaveBeenCalledTimes(1);
       expect(
         mockVariableAnalysisService.setVariableAnalysisGuardRunning
@@ -437,12 +655,14 @@ describe('VariableAnalysisDialogComponent', () => {
       );
 
       component.viewJobResults(1);
-      expect(component.isLoading).toBe(true);
+      expect(component.isLoading()).toBe(true);
+      expect(pendingResults.observed).toBe(true);
 
       component.deleteJob(1);
 
-      expect(component.isLoading).toBe(false);
+      expect(component.isLoading()).toBe(false);
       expect(component.data.analysisResults).toBeUndefined();
+      expect(pendingResults.observed).toBe(false);
       expect(dismissLoadingResults).toHaveBeenCalled();
     });
   });
@@ -524,14 +744,14 @@ describe('VariableAnalysisDialogComponent', () => {
       expect(
         fixture.nativeElement.querySelector('.page-window-message')
       ).not.toBeNull();
-      expect(component.currentPage).toBe(0);
+      expect(component.currentPage()).toBe(0);
     });
 
     it('reloads server-side results when schema code visibility changes', () => {
       component.viewJobResults(1);
       mockVariableAnalysisService.getAnalysisResultsPage.mockClear();
 
-      component.includeSchemaCodes = true;
+      component.includeSchemaCodes.set(true);
       component.onSchemaCodesToggleChange();
 
       expect(
@@ -547,14 +767,69 @@ describe('VariableAnalysisDialogComponent', () => {
       });
     });
 
+    it('displays rule matches, fallback categories and explicit values separately', () => {
+      component.data.analysisResults = {
+        variableCombos: [{
+          unitId: 10, unitName: 'Unit 10', variableId: 'VAR1', totalCount: 4
+        }],
+        frequencies: {
+          '10:VAR1': [
+            {
+              unitId: 10, variableId: 'VAR1', value: 'Hai', count: 2, percentage: 50, score: 1, code: 0, isFromSchema: true, schemaMatch: 'rule'
+            },
+            {
+              unitId: 10, variableId: 'VAR1', value: 'Elefant', count: 1, percentage: 25, score: 0, code: 0, isFromSchema: true, schemaMatch: 'fallback'
+            },
+            {
+              unitId: 10, variableId: 'VAR1', value: 'value_3', count: 1, percentage: 25, schemaMatch: 'explicit'
+            },
+            {
+              unitId: 10, variableId: 'VAR1', value: '', count: 0, percentage: 0, isSchemaOnly: true
+            }
+          ]
+        },
+        total: 1
+      };
+      component.analyzeVariables();
+      fixture.detectChanges();
+      const chips = Array.from(fixture.nativeElement.querySelectorAll('.schema-chip') as NodeListOf<HTMLElement>);
+      expect(chips).toHaveLength(3);
+      expect(chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'Hai')?.textContent?.trim())
+        .toBe('ui-text.response-variable-analysis.schema-rule');
+      expect(chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'Elefant')?.textContent?.trim())
+        .toBe('ui-text.response-variable-analysis.schema-fallback');
+      const explicitChip = chips.find(chip => chip.previousElementSibling?.textContent?.trim() === 'value_3');
+      expect(explicitChip?.textContent?.trim()).toBe('ui-text.response-variable-analysis.schema-explicit');
+      expect(explicitChip?.closest('tr')?.querySelector('.mat-column-code')?.textContent?.trim()).toBe('-');
+      expect(explicitChip?.closest('tr')?.querySelector('.mat-column-score')?.textContent?.trim()).toBe('-');
+      expect(fixture.nativeElement.querySelector('.mat-column-code').textContent).toContain('variable-analysis.code-column');
+      expect(fixture.nativeElement.querySelector('.schema-chip').closest('tr').querySelector('.mat-column-code').textContent.trim()).toBe('0');
+      expect(component.analysisRows().find(row => row.value === 'Hai')).toMatchObject({
+        isFromSchema: true, schemaMatch: 'rule', count: 2, score: 1, code: 0
+      });
+      expect(component.analysisRows().find(row => row.value === 'Elefant')).toMatchObject({
+        isFromSchema: true, schemaMatch: 'fallback', count: 1, score: 0, code: 0
+      });
+    });
+
+    it('asks for a new analysis and clears old results when the evaluation has changed', () => {
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValue(throwError(() => ({
+        error: { code: 'VARIABLE_ANALYSIS_OUTDATED' }
+      })));
+      component.viewJobResults(1);
+      expect(mockSnackBar.open).toHaveBeenLastCalledWith('variable-analysis.results-outdated', 'error.error_title', { duration: 3000 });
+      expect(component.analysisRows()).toEqual([]);
+      expect(component.canExportAnalysisResults()).toBe(false);
+    });
+
     it('reloads server-side results when sorting changes', () => {
       component.viewJobResults(1);
       mockVariableAnalysisService.getAnalysisResultsPage.mockClear();
 
       component.onSortChange({ active: 'count', direction: 'desc' });
 
-      expect(component.sortBy).toBe('count');
-      expect(component.sortDirection).toBe('desc');
+      expect(component.sortBy()).toBe('count');
+      expect(component.sortDirection()).toBe('desc');
       expect(
         mockVariableAnalysisService.getAnalysisResultsPage
       ).toHaveBeenCalledWith(1, 1, {
@@ -568,7 +843,7 @@ describe('VariableAnalysisDialogComponent', () => {
       });
     });
 
-    it('should dismiss stale loading snackbars without applying stale results', fakeAsync(() => {
+    it('dismisses the superseded loading snackbar while the newer request stays active', async () => {
       const firstResults = new Subject<VariableAnalysisResultPageDto>();
       const secondResults = new Subject<VariableAnalysisResultPageDto>();
       const firstDismiss = jest.fn();
@@ -580,10 +855,18 @@ describe('VariableAnalysisDialogComponent', () => {
         .mockReturnValueOnce(secondResults);
 
       component.viewJobResults(1);
-      component.onSearchChange({
-        target: { value: 'VAR' }
-      } as unknown as Event);
-      tick(300);
+      await fixture.whenStable();
+      const status: HTMLElement = fixture.nativeElement.querySelector('[role="status"]');
+      expect(status.textContent?.trim()).toBe('');
+      expect(mockSnackBar.open).toHaveBeenCalledWith(
+        'variable-analysis.loading-results', '', expect.any(Object)
+      );
+
+      jest.useFakeTimers({ doNotFake: ['queueMicrotask', 'requestAnimationFrame'] });
+      enterSearch('VAR');
+      jest.advanceTimersByTime(300);
+      jest.useRealTimers();
+      fixture.detectChanges();
 
       firstResults.next({
         variableCombos: [],
@@ -595,12 +878,53 @@ describe('VariableAnalysisDialogComponent', () => {
         totalPages: 1
       });
 
-      expect(firstDismiss).toHaveBeenCalled();
+      expect(firstDismiss).toHaveBeenCalledTimes(1);
+      expect(firstResults.observed).toBe(false);
+      expect(secondResults.observed).toBe(true);
+      expect(component.isLoading()).toBe(true);
+      expect(status.textContent?.trim()).toBe('variable-analysis.loading-results');
       expect(component.data.analysisResults?.total).not.toBe(1);
-    }));
+    });
   });
 
   describe('downloadAnalysisResults', () => {
+    it.each(['csv', 'xlsx'] as const)('keeps the original mode and coding run in a delayed %s export after viewing another job', format => {
+      const page: VariableAnalysisResultPageDto = {
+        variableCombos: [{
+          unitId: 10, unitName: 'UNIT', variableId: 'VAR', analysisMode: 'codes', codingVersion: 'v2'
+        }],
+        frequencies: {},
+        total: 1,
+        unfilteredTotal: 1,
+        page: 1,
+        pageSize: 50,
+        totalPages: 1
+      };
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValueOnce(of(page));
+      component.viewJobResults(1);
+      const exportResponse = new Subject<Blob>();
+      const exportMethod = format === 'csv' ?
+        mockVariableAnalysisService.exportAnalysisResultsAsCsv :
+        mockVariableAnalysisService.exportAnalysisResultsAsXlsx;
+      exportMethod.mockReturnValue(exportResponse);
+      const saveSpy = jest.spyOn(component as unknown as { saveBlob(blob: Blob, name: string): void }, 'saveBlob').mockImplementation(jest.fn());
+
+      component.downloadAnalysisResults(format);
+      mockVariableAnalysisService.getAnalysisResultsPage.mockReturnValueOnce(of({
+        ...page,
+        variableCombos: [{
+          unitId: 10, unitName: 'UNIT', variableId: 'VAR', analysisMode: 'values'
+        }]
+      }));
+      component.viewJobResults(2);
+      const blob = new Blob(['code result']);
+      exportResponse.next(blob);
+      exportResponse.complete();
+
+      expect(exportMethod).toHaveBeenCalledWith(1, 1, expect.any(Object));
+      expect(saveSpy).toHaveBeenCalledWith(blob, expect.stringMatching(new RegExp(`^variable-analysis-1-codes-v2-.*\\.${format}$`)));
+    });
+
     it('should export the current completed analysis with active filters', () => {
       Object.defineProperty(window.URL, 'createObjectURL', {
         value: jest.fn().mockReturnValue('blob:variable-analysis'),
@@ -615,8 +939,8 @@ describe('VariableAnalysisDialogComponent', () => {
         .mockImplementation(jest.fn());
 
       component.viewJobResults(1);
-      component.searchText = 'VAR';
-      component.onlyWithEmptyValues = true;
+      component.searchText.set('VAR');
+      component.onlyWithEmptyValues.set(true);
 
       expect(component.canExportAnalysisResults()).toBe(true);
       component.downloadAnalysisResults('csv');
@@ -635,5 +959,142 @@ describe('VariableAnalysisDialogComponent', () => {
 
       clickSpy.mockRestore();
     });
+  });
+  it('renders a delayed server response without another user action', async () => {
+    const backend = TestBed.inject(VariableAnalysisService);
+    const response = backend.getAllJobs(1).pipe(delay(30));
+    jest.spyOn(backend, 'getAllJobs').mockReturnValue(response);
+    fixture.destroy();
+    fixture = TestBed.createComponent(VariableAnalysisDialogComponent);
+    component = fixture.componentInstance;
+    fixture.autoDetectChanges();
+    await new Promise<void>(resolve => { setTimeout(resolve, 80); });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.textContent).toContain('variable-analysis.analysis-running');
+  });
+  it('starts a code analysis for the selected run without changing the displayed result mode', () => {
+    component.activeJob.set(undefined);
+    component.newAnalysisMode.set('codes');
+    component.newCodingVersion.set('v2');
+    component.startNewAnalysis();
+    expect(mockVariableAnalysisService.createAnalysisJob).toHaveBeenCalledWith(1, 10, undefined, { analysisMode: 'codes', codingVersion: 'v2' });
+    expect(component.resultAnalysisMode()).toBe('values');
+  });
+
+  it('shows code labels, zero scores, missing counts and one status summary per variable', () => {
+    component.data.analysisResults = {
+      total: 1,
+      variableCombos: [{
+        unitId: 10, unitName: 'UNIT', variableId: 'VAR', analysisMode: 'codes', codingVersion: 'v2', totalCount: 3, validCount: 2, invalidCount: 1, emptyCount: 0, statusCounts: [{ status: 5, count: 2, percentage: 200 / 3 }]
+      }],
+      frequencies: {
+        '10:VAR': [
+          {
+            unitId: 10, variableId: 'VAR', value: '0', label: 'Incorrect', score: 0, count: 1, percentage: 100 / 3
+          },
+          {
+            unitId: 10, variableId: 'VAR', value: '1', label: 'Correct', count: 1, percentage: 100 / 3
+          }
+        ]
+      }
+    };
+    component.analyzeVariables();
+    fixture.detectChanges();
+    expect(component.resultCodingVersion()).toBe('v2');
+    expect(fixture.nativeElement.querySelector('th.mat-column-value').textContent).toContain('variable-analysis.code-column');
+    expect(fixture.nativeElement.querySelector('td.mat-column-score').textContent.trim()).toBe('0');
+    expect(fixture.nativeElement.querySelector('td.mat-column-invalidCount').textContent.trim()).toBe('1');
+    const columns = Array.from(fixture.nativeElement.querySelectorAll('.analysis-table th') as NodeListOf<HTMLElement>);
+    expect(columns.findIndex(cell => cell.classList.contains('mat-column-invalidCount'))).toBeLessThan(columns.findIndex(cell => cell.classList.contains('mat-column-value')));
+    expect(fixture.nativeElement.querySelector('th.mat-column-code')).toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('.variable-status-entry')).toHaveLength(1);
+    expect(fixture.nativeElement.querySelectorAll('.analysis-table .mat-column-statusSummary')).toHaveLength(0);
+    component.data.analysisResults.variableCombos[0].analysisMode = 'values';
+    component.analyzeVariables();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('td.mat-column-score').textContent.trim()).toBe('0');
+    expect(fixture.nativeElement.querySelector('th.mat-column-code')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('th.mat-column-value').textContent).toContain('variable-analysis.value-category-column');
+  });
+
+  it.each(['v1', 'v2', 'v3'] as const)('renders special zero codes separately from regular zero for %s', codingVersion => {
+    component.data.analysisResults = {
+      total: 1,
+      variableCombos: [{
+        unitId: 10,
+        unitName: 'UNIT',
+        variableId: 'VAR',
+        analysisMode: 'codes',
+        codingVersion,
+        totalCount: 3,
+        validCount: 2,
+        invalidCount: 1,
+        distinctValueCount: 3,
+        emptyCount: 0
+      }],
+      frequencies: {
+        '10:VAR': [
+          {
+            unitId: 10, variableId: 'VAR', value: '0', label: 'Richtig', score: 1, count: 1, validOccurrenceCount: 1, percentage: 100 / 3
+          },
+          {
+            unitId: 10, variableId: 'VAR', value: '0 (INTENDED_INCOMPLETE)', label: 'Unvollständig', score: 0, count: 1, validOccurrenceCount: 1, percentage: 100 / 3
+          },
+          {
+            unitId: 10, variableId: 'VAR', value: '0 (INVALID)', label: 'Ungültig', score: 0, count: 1, validOccurrenceCount: 0, percentage: 100 / 3
+          }
+        ]
+      }
+    };
+    component.analyzeVariables();
+    fixture.detectChanges();
+    const rows = Array.from(fixture.nativeElement.querySelectorAll('.analysis-table tbody tr') as NodeListOf<HTMLElement>);
+    const cell = (row: HTMLElement, column: string) => row.querySelector(`.mat-column-${column}`)?.textContent?.trim();
+    expect(rows.map(row => ['value', 'label', 'score', 'count', 'validOccurrenceCount', 'percentageValid'].map(column => cell(row, column)))).toEqual([
+      ['0', 'Richtig', '1', '1', '1', '50.0%'],
+      ['0 (INTENDED_INCOMPLETE)', 'Unvollständig', '0', '1', '1', '50.0%'],
+      ['0 (INVALID)', 'Ungültig', '0', '1', '0', '0.0%']
+    ]);
+    expect(component.resultCodingVersion()).toBe(codingVersion);
+    expect(component.analysisRows().every(row => !row.isSchemaOnly)).toBe(true);
+  });
+
+  it.each(['null', 'NULL', ' null '])('preserves the literal answer %s in the local response preview', value => {
+    component.data.analysisResults = undefined;
+    component.data.responses = [
+      {
+        id: 1, unitid: 10, variableid: 'VAR', value, status: 'VALUE_CHANGED', subform: ''
+      },
+      {
+        id: 2, unitid: 10, variableid: 'VAR', value: '', status: 'VALUE_CHANGED', subform: ''
+      }
+    ];
+    component.analyzeVariables();
+    expect(component.allVariableCombos()[0]).toMatchObject({
+      totalCount: 2, validCount: 1, invalidCount: 1, emptyCount: 1
+    });
+    expect(component.variableFrequencies()['0:VAR'].find(row => row.value === value)).toMatchObject({
+      count: 1, validOccurrenceCount: 1, percentageTotal: 50, percentageValid: 100
+    });
+  });
+
+  it('uses the same raw-value validity rules for the local response preview', () => {
+    component.data.analysisResults = undefined;
+    component.data.responses = [
+      {
+        id: 1, unitid: 10, variableid: 'VAR', value: 'A', status: 'VALUE_CHANGED', subform: ''
+      },
+      {
+        id: 2, unitid: 10, variableid: 'VAR', value: 'A', status: 'INVALID', subform: ''
+      },
+      {
+        id: 3, unitid: 10, variableid: 'VAR', value: '   ', status: 'VALUE_CHANGED', subform: ''
+      }
+    ];
+    component.analyzeVariables();
+    expect(component.allVariableCombos()[0]).toMatchObject({
+      totalCount: 3, validCount: 1, invalidCount: 2, emptyCount: 1
+    });
+    expect(component.variableFrequencies()['0:VAR'].find(row => row.value === 'A')).toMatchObject({ count: 2, validOccurrenceCount: 1, percentageValid: 100 });
   });
 });

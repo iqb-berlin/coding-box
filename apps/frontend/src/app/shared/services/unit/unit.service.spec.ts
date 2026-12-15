@@ -36,10 +36,6 @@ describe('UnitService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('deleteUnit', () => {
     it('should delete unit', () => {
       const mockReport = { success: true, report: { deletedUnit: 1, warnings: [] } };

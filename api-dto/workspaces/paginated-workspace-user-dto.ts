@@ -3,14 +3,14 @@ import { WorkspaceUserDto } from './workspace-user-dto';
 
 export class PaginatedWorkspaceUserDto {
   @ApiProperty({ type: [WorkspaceUserDto] })
-    data!: WorkspaceUserDto[];
+  data!: WorkspaceUserDto[];
 
   @ApiProperty()
-    total!: number;
+  total!: number;
 
   @ApiProperty()
-    page!: number;
+  page!: number;
 
   @ApiProperty()
-    limit!: number;
+  limit!: number;
 }

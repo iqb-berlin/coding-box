@@ -8,7 +8,7 @@ import {
   withInterceptorsFromDi
 } from '@angular/common/http';
 import { of } from 'rxjs';
-import Keycloak from 'keycloak-js';
+import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
 import {
   TestPersonCodingService,
   CodingStatistics,
@@ -22,21 +22,18 @@ import { AppService } from '../../core/services/app.service';
 import {
   ResponseMatchingFlag,
   WorkspaceSettingsService
-} from '../../ws-admin/services/workspace-settings.service';
+} from '../../shared/services/workspace/workspace-settings.service';
 import { CodingBackgroundJobsService } from './coding-background-jobs.service';
+import { AuthService } from '../../core/services/auth.service';
 import type { ManualCodingPlanningSnapshot } from './manual-coding-planning-snapshot.model';
 
 describe('TestPersonCodingService', () => {
   let service: TestPersonCodingService;
   let httpMock: HttpTestingController;
   let codingBackgroundJobsService: CodingBackgroundJobsService;
+  let authService: { getValidToken: jest.Mock };
   let appServiceMock: jest.Mocked<AppService>;
   let workspaceSettingsServiceMock: jest.Mocked<WorkspaceSettingsService>;
-  let keycloak: {
-    authenticated: boolean;
-    token?: string;
-    updateToken: jest.Mock;
-  };
   let fetchMock: jest.Mock;
   let originalFetch: typeof globalThis.fetch | undefined;
   const mockServerUrl = 'http://localhost:3000/';
@@ -45,11 +42,6 @@ describe('TestPersonCodingService', () => {
 
   beforeEach(() => {
     originalFetch = globalThis.fetch;
-    keycloak = {
-      authenticated: true,
-      token: 'keycloak-token',
-      updateToken: jest.fn().mockResolvedValue(true)
-    };
     appServiceMock = {
       createOwnToken: jest.fn().mockReturnValue(of('replay-auth-token')),
       getWorkspaceTokenPolicy: jest.fn().mockReturnValue(
@@ -76,13 +68,17 @@ describe('TestPersonCodingService', () => {
       },
       writable: true
     });
+    authService = {
+      getValidToken: jest.fn().mockResolvedValue(mockAuthToken)
+    };
 
     TestBed.configureTestingModule({
+      imports: [GermanTranslationsTestingModule],
       providers: [
         provideHttpClient(withInterceptorsFromDi()),
         provideHttpClientTesting(),
         TestPersonCodingService,
-        { provide: Keycloak, useValue: keycloak },
+        { provide: AuthService, useValue: authService },
         { provide: AppService, useValue: appServiceMock },
         {
           provide: WorkspaceSettingsService,
@@ -103,67 +99,51 @@ describe('TestPersonCodingService', () => {
     } else {
       delete (globalThis as { fetch?: unknown }).fetch;
     }
-    try {
-      httpMock.verify();
-    } catch (error) {
-      // Error in httpMock.verify() handled
-    }
-  });
-
-  it('should be created', () => {
-    expect(service).toBeTruthy();
+    httpMock.verify();
   });
 
   describe('codeTestPersons', () => {
-    it('should send a GET request to code test persons', () => {
-      const mockTestPersonIds = '1,2,3';
+    it('posts numeric and comma-containing group names as distinct names', () => {
+      const selection = { groupNames: ['12', 'Group,A'] };
       const mockResponse: CodingStatistics = {
         totalResponses: 3,
         statusCounts: { coded: 3 }
       };
 
       service
-        .codeTestPersons(mockWorkspaceId, mockTestPersonIds, 1)
+        .codeTestPersons(mockWorkspaceId, selection, 1)
         .subscribe(response => {
           expect(response).toEqual(mockResponse);
         });
 
-      const req = httpMock.expectOne(
-        request => request.url ===
-            `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding` &&
-          request.params.get('testPersons') === mockTestPersonIds &&
-          request.params.get('autoCoderRun') === '1'
-      );
-      expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding`);
+      expect(req.request.body).toEqual({ selection, autoCoderRun: 1 });
+      expect(req.request.method).toBe('POST');
+      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
       req.flush(mockResponse);
     });
 
     it('should handle errors and return empty statistics with an error message', () => {
-      const mockTestPersonIds = '1,2,3';
+      const selection = { groupNames: ['12', 'Group,A'] };
 
       service
-        .codeTestPersons(mockWorkspaceId, mockTestPersonIds, 1)
+        .codeTestPersons(mockWorkspaceId, selection, 1)
         .subscribe(response => {
           expect(response.totalResponses).toBe(0);
           expect(response.statusCounts).toEqual({});
           expect(response.message).toContain('Http failure response');
         });
 
-      const req = httpMock.expectOne(
-        request => request.url ===
-            `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding` &&
-          request.params.get('testPersons') === mockTestPersonIds &&
-          request.params.get('autoCoderRun') === '1'
-      );
+      const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding`);
+      expect(req.request.body).toEqual({ selection, autoCoderRun: 1 });
       req.error(new ProgressEvent('error'));
     });
 
     it('should surface backend error messages when coding is blocked', () => {
-      const mockTestPersonIds = '1,2,3';
+      const selection = { groupNames: ['12', 'Group,A'] };
 
       service
-        .codeTestPersons(mockWorkspaceId, mockTestPersonIds, 2)
+        .codeTestPersons(mockWorkspaceId, selection, 2)
         .subscribe(response => {
           expect(response).toEqual({
             totalResponses: 0,
@@ -172,12 +152,8 @@ describe('TestPersonCodingService', () => {
           });
         });
 
-      const req = httpMock.expectOne(
-        request => request.url ===
-            `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding` &&
-          request.params.get('testPersons') === mockTestPersonIds &&
-          request.params.get('autoCoderRun') === '2'
-      );
+      const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding`);
+      expect(req.request.body).toEqual({ selection, autoCoderRun: 2 });
       req.flush(
         { message: 'Der 2. Autocoder-Lauf kann nicht gestartet werden.' },
         { status: 400, statusText: 'Bad Request' }
@@ -186,35 +162,31 @@ describe('TestPersonCodingService', () => {
   });
 
   describe('importExternalCodingWithProgress', () => {
-    it('should attach a valid Keycloak token to streaming fetch imports', async () => {
+    it('should attach the stored auth token to streaming fetch imports', async () => {
       fetchMock = jest.fn().mockResolvedValue({
         ok: false,
         status: 401,
         statusText: 'Unauthorized'
       });
       globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
-      const onError = jest.fn();
-
-      await service.importExternalCodingWithProgress(
+      await expect(service.importExternalCodingWithProgress(
         mockWorkspaceId,
         { file: 'content', fileName: 'coding.csv' },
         jest.fn(),
-        jest.fn(),
-        onError
-      );
+        new AbortController().signal
+      )).rejects.toThrow('HTTP 401: Unauthorized');
 
-      expect(keycloak.updateToken).toHaveBeenCalledWith(30);
       expect(fetchMock).toHaveBeenCalledWith(
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/external-coding-import/stream`,
         expect.objectContaining({
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: 'Bearer keycloak-token'
+            Authorization: `Bearer ${mockAuthToken}`
           }
         })
       );
-      expect(onError).toHaveBeenCalledWith('HTTP 401: Unauthorized');
+      expect(authService.getValidToken).toHaveBeenCalled();
     });
   });
 
@@ -534,7 +506,8 @@ describe('TestPersonCodingService', () => {
           request.params.get('emptyPage') === '2' &&
           request.params.get('emptyLimit') === '25' &&
           request.params.get('duplicatePage') === '3' &&
-          request.params.get('duplicateLimit') === '50'
+          request.params.get('duplicateLimit') === '50' &&
+          request.params.get('occurrencesLimit') === '5'
       );
       expect(req.request.method).toBe('GET');
       req.flush(mockResponse);
@@ -550,7 +523,7 @@ describe('TestPersonCodingService', () => {
       });
 
       const req = httpMock.expectOne(
-        `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/response-analysis`
+        `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/response-analysis?occurrencesLimit=5`
       );
       req.flush(
         { message: 'analysis failed' },
@@ -646,7 +619,7 @@ describe('TestPersonCodingService', () => {
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/progress-overview`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
       req.flush(mockResponse);
     });
 
@@ -683,7 +656,7 @@ describe('TestPersonCodingService', () => {
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/aggregation-settings`
       );
       expect(req.request.method).toBe('GET');
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
       req.flush(mockResponse);
     });
 
@@ -713,7 +686,7 @@ describe('TestPersonCodingService', () => {
         threshold: 9,
         flags: [ResponseMatchingFlag.NO_AGGREGATION]
       });
-      expect(req.request.headers.get('Authorization')).toBeNull();
+      expect(req.request.headers.get('Authorization')).toBe(`Bearer ${mockAuthToken}`);
       req.flush(mockResponse);
     });
   });
@@ -742,7 +715,7 @@ describe('TestPersonCodingService', () => {
 
       service.getJobStatus(mockWorkspaceId, mockJobId).subscribe(response => {
         expect(response).toEqual({
-          error: `Failed to get status for job ${mockJobId}`
+          error: `Failed to get status for job ${mockJobId}`, notFound: false
         });
       });
 
@@ -766,7 +739,7 @@ describe('TestPersonCodingService', () => {
   });
 
   describe('cancelJob', () => {
-    it('should send a GET request to cancel job', () => {
+    it('should send a POST request to cancel job', () => {
       const mockJobId = 'job-123';
       const mockResponse = {
         success: true,
@@ -780,7 +753,7 @@ describe('TestPersonCodingService', () => {
       const req = httpMock.expectOne(
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/${mockJobId}/cancel`
       );
-      expect(req.request.method).toBe('GET');
+      expect(req.request.method).toBe('POST');
       req.flush(mockResponse);
     });
 
@@ -812,6 +785,24 @@ describe('TestPersonCodingService', () => {
         `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/ /cancel`
       );
     });
+  });
+
+  it('deletes the job resource and reports a state conflict from the server', () => {
+    const result = jest.fn();
+    service.deleteJob(mockWorkspaceId, '17').subscribe(result);
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/17`);
+    expect(req.request.method).toBe('DELETE');
+    req.flush({ message: 'Job is active' }, { status: 409, statusText: 'Conflict' });
+    expect(result).toHaveBeenCalledWith({ success: false, message: 'Job is active' });
+  });
+
+  it('posts the restart command and returns the new job ID', () => {
+    const result = jest.fn();
+    service.restartJob(mockWorkspaceId, '17').subscribe(result);
+    const req = httpMock.expectOne(`${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/17/restart`);
+    expect(req.request.method).toBe('POST');
+    req.flush({ success: true, message: 'Restarted', jobId: '18' });
+    expect(result).toHaveBeenCalledWith(expect.objectContaining({ jobId: '18' }));
   });
 
   describe('getAllJobs', () => {
@@ -1159,6 +1150,52 @@ describe('TestPersonCodingService', () => {
         currentRevision: 0,
         items: []
       }
+    });
+
+    it('keeps in-flight requests and planning snapshots valid in other workspaces', () => {
+      const other = mockWorkspaceId + 1;
+      const snapshot = createPlanningSnapshot();
+      const generation = service.beginManualCodingPlanningSnapshot();
+      service.getCodingFreshness(mockWorkspaceId).subscribe();
+      const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/freshness`;
+      const pending = httpMock.expectOne(url);
+      const response = { workspaceId: mockWorkspaceId, currentRevision: 42, items: [] };
+      service.notifyTestResultsChanged({ workspaceId: other });
+      service.saveManualCodingPlanningSnapshot(mockWorkspaceId, snapshot, generation);
+      service.saveManualCodingPlanningSnapshot(other, snapshot, generation);
+      expect(service.getManualCodingPlanningSnapshot(mockWorkspaceId)).toBe(snapshot);
+      expect(service.getManualCodingPlanningSnapshot(other)).toBeNull();
+      const subscriber = jest.fn();
+      service.getCodingFreshness(mockWorkspaceId).subscribe(subscriber);
+      httpMock.expectNone(url);
+      pending.flush(response);
+      service.getCodingFreshness(mockWorkspaceId).subscribe(subscriber);
+      httpMock.expectNone(url);
+      expect(subscriber).toHaveBeenCalledTimes(2);
+      expect(subscriber).toHaveBeenLastCalledWith(response);
+    });
+
+    it('discards all outstanding snapshots and cache-only results on global invalidation', () => {
+      const generation = service.beginManualCodingPlanningSnapshot();
+      const subscriber = jest.fn();
+      service.getCachedAutocodingReadiness(mockWorkspaceId).subscribe(subscriber);
+      const pending = httpMock.expectOne(req => req.params.get('cacheOnly') === 'true');
+      service.invalidateCodingStatusCache();
+      pending.flush({ readiness: 'READY' });
+      expect(subscriber).toHaveBeenCalledWith(null);
+      service.saveManualCodingPlanningSnapshot(mockWorkspaceId + 1, createPlanningSnapshot(), generation);
+      expect(service.getManualCodingPlanningSnapshot(mockWorkspaceId + 1)).toBeNull();
+    });
+
+    it('keeps a full refresh when an earlier cache-only request finishes later', () => {
+      const subscriber = jest.fn();
+      service.getCachedAutocodingReadiness(mockWorkspaceId).subscribe(subscriber);
+      const lookup = httpMock.expectOne(req => req.params.get('cacheOnly') === 'true');
+      service.getAutocodingReadiness(mockWorkspaceId, 1, true).subscribe();
+      httpMock.expectOne(req => req.params.get('forceRefresh') === 'true').flush({ readiness: 'READY' });
+      lookup.flush({ readiness: 'BLOCKED' });
+      service.getAutocodingReadiness(mockWorkspaceId).subscribe(subscriber);
+      expect(subscriber.mock.calls).toEqual([[{ readiness: 'READY' }], [{ readiness: 'READY' }]]);
     });
 
     it('should keep a planning snapshot until its workspace is invalidated', () => {
@@ -1978,6 +2015,60 @@ describe('TestPersonCodingService', () => {
           false,
           jobId
         );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it.each(['completed', 'paused', 'failed', 'cancelled'])('polls once through a slow %s response', status => {
+      jest.useFakeTimers();
+      try {
+        const jobId = 'slow';
+        const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/${jobId}`;
+        const invalidate = jest.spyOn(service, 'invalidateCodingStatusCache');
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, jobId);
+        jest.advanceTimersByTime(5000);
+        const first = httpMock.expectOne(url);
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, jobId);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
+        first.flush({ status, progress: 50 });
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('cancels the outstanding guard request on explicit release and never restarts it', () => {
+      jest.useFakeTimers();
+      try {
+        const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/outstanding`;
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, 'outstanding');
+        jest.advanceTimersByTime(5000);
+        const request = httpMock.expectOne(url);
+        service.setFreshnessCodingGuardRunning(mockWorkspaceId, 'outstanding', false);
+        expect(request.cancelled).toBe(true);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('releases the guard and stops polling when the tracked job is gone', () => {
+      jest.useFakeTimers();
+      try {
+        const jobId = 'removed';
+        const url = `${mockServerUrl}admin/workspace/${mockWorkspaceId}/coding/job/${jobId}`;
+        const running = jest.spyOn(codingBackgroundJobsService, 'setJobRunning');
+        service.trackFreshnessCodingGuardUntilComplete(mockWorkspaceId, jobId);
+        jest.advanceTimersByTime(5000);
+        httpMock.expectOne(url).flush({}, { status: 404, statusText: 'Not Found' });
+        expect(running).toHaveBeenLastCalledWith(mockWorkspaceId, 'freshness-coding', false, jobId);
+        jest.advanceTimersByTime(10000);
+        httpMock.expectNone(url);
       } finally {
         jest.useRealTimers();
       }

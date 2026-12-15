@@ -1,4 +1,7 @@
-import { Component, OnInit, inject } from '@angular/core';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  Component, OnInit, inject, ChangeDetectionStrategy
+} from '@angular/core';
 import {
   MAT_DIALOG_DATA,
   MatDialogActions,
@@ -7,32 +10,34 @@ import {
   MatDialogTitle
 } from '@angular/material/dialog';
 import { MatList, MatListItem } from '@angular/material/list';
-import { NgClass } from '@angular/common';
 import { MatButton } from '@angular/material/button';
+import { hasCompleteUnitProgress } from '../test-results/booklet-result-status';
+import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../utils/log-display';
 
 @Component({
-  selector: 'app-log-dialog',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  selector: 'coding-box-log-dialog',
   template: `
     <div class="dialog-header">
-      <h1 mat-dialog-title>Booklet Logs</h1>
+      <h1 mat-dialog-title>{{ 'ui-text.log-dialog.title' | translate }}</h1>
       <div class="header-info">
-        <span class="log-count">{{ data.logs.length }} Einträge</span>
+        <span class="log-count">{{ 'ui-text.log-dialog.entry-count' | translate: { length: (data.logs.length) } }}</span>
         @if (processingDuration) {
         <span class="processing-duration">
-          <span class="duration-label">Bearbeitungsdauer:</span>
+          <span class="duration-label">{{ 'ui-text.log-dialog.processing-duration' | translate }}</span>
           <span class="duration-value">{{ processingDuration }}</span>
         </span>
         } @if (data.units && data.units.length > 0) {
         <span class="unit-progress">
-          <span class="progress-label">Unit-Fortschritt:</span>
+          <span class="progress-label">{{ 'ui-text.log-dialog.unit-progress' | translate }}</span>
           <span
             class="progress-value"
-            [ngClass]="{
+            [class]="{
               complete: unitProgressComplete,
               incomplete: !unitProgressComplete
             }"
           >
-            {{ unitProgressComplete ? 'Vollständig' : 'Unvollständig' }}
+            {{ unitProgressComplete ? ('ui-text.files-validation.complete' | translate) : ('double-coded-review.decision.status-incomplete' | translate) }}
           </span>
         </span>
         }
@@ -44,8 +49,8 @@ import { MatButton } from '@angular/material/button';
       @if (data.sessions && data.sessions.length > 0) {
       <div class="session-section">
         <div class="section-header">
-          <h2>Session Information</h2>
-          <span class="session-count">{{ data.sessions.length }} Sessions</span>
+          <h2>{{ 'ui-text.log-dialog.session-info' | translate }}</h2>
+          <span class="session-count">{{ 'ui-text.log-dialog.sessions' | translate: { length: (data.sessions.length) } }}</span>
         </div>
         <div class="session-list">
           @for (session of data.sessions; track session) {
@@ -57,17 +62,17 @@ import { MatButton } from '@angular/material/button';
             </div>
             <div class="session-details">
               <div class="detail-item">
-                <span class="detail-label">Browser:</span>
+                <span class="detail-label">{{ 'ui-text.log-dialog.browser' | translate }}</span>
                 <span class="detail-value">{{
                   session.browser || 'Unknown'
                 }}</span>
               </div>
               <div class="detail-item">
-                <span class="detail-label">OS:</span>
+                <span class="detail-label">{{ 'ui-text.log-dialog.operating-system' | translate }}</span>
                 <span class="detail-value">{{ session.os || 'Unknown' }}</span>
               </div>
               <div class="detail-item">
-                <span class="detail-label">Screen:</span>
+                <span class="detail-label">{{ 'ui-text.log-dialog.screen' | translate }}</span>
                 <span class="detail-value">{{
                   session.screen || 'Unknown'
                 }}</span>
@@ -82,11 +87,11 @@ import { MatButton } from '@angular/material/button';
       <!-- Logs Section -->
       <div class="logs-section">
         <div class="section-header">
-          <h2>Booklet Logs</h2>
+          <h2>{{ 'ui-text.log-dialog.title' | translate }}</h2>
           <div class="search-box">
             <input
               type="text"
-              placeholder="Suchen..."
+              [placeholder]="'ui-text.training-sample-editor.search' | translate"
               (input)="filterLogs($event)"
             />
           </div>
@@ -109,7 +114,7 @@ import { MatButton } from '@angular/material/button';
     </div>
 
     <div mat-dialog-actions align="end">
-      <button mat-stroked-button (click)="closeDialog()">Schließen</button>
+      <button mat-stroked-button (click)="closeDialog()">{{ 'deferred-view.close' | translate }}</button>
     </div>
   `,
   styles: [
@@ -369,20 +374,19 @@ import { MatButton } from '@angular/material/button';
     `
   ],
 
-  imports: [
+  imports: [TranslateModule,
     MatListItem,
     MatList,
     MatDialogContent,
     MatDialogTitle,
     MatDialogActions,
-    MatButton,
-    NgClass
+    MatButton
   ],
   standalone: true
 })
 export class LogDialogComponent implements OnInit {
   dialogRef = inject<MatDialogRef<LogDialogComponent>>(MatDialogRef);
-  data = inject<{
+  protected data = inject<{
     logs: {
       id: number;
       bookletid: number;
@@ -416,7 +420,7 @@ export class LogDialogComponent implements OnInit {
     }[];
   }>(MAT_DIALOG_DATA);
 
-  filteredLogs: {
+  protected filteredLogs: {
     id: number;
     bookletid: number;
     ts: string;
@@ -424,41 +428,14 @@ export class LogDialogComponent implements OnInit {
     parameter: string;
   }[] = [];
 
-  processingDuration: string | null = null;
+  protected processingDuration: string | null = null;
 
-  unitProgressComplete: boolean = false;
+  protected unitProgressComplete: boolean = false;
 
   ngOnInit(): void {
-    this.filteredLogs = [...this.data.logs];
-    this.sortLogsByTimestamp();
+    this.filteredLogs = filterAndSortLogs(this.data.logs);
     this.calculateProcessingDuration();
-    this.checkUnitProgress();
-  }
-
-  /**
-   * Checks if all units in the booklet have corresponding log entries with log-key CURRENT_UNIT_ID
-   */
-  private checkUnitProgress(): void {
-    // If no units data is provided, we can't check unit progress
-    if (!this.data.units || this.data.units.length === 0) {
-      return;
-    }
-
-    // Get all log entries with key CURRENT_UNIT_ID
-    const unitIdLogs = this.data.logs.filter(
-      log => log.key === 'CURRENT_UNIT_ID'
-    );
-
-    // Get all unit aliases
-    const unitAliases = this.data.units
-      .map(unit => unit.alias)
-      .filter(alias => alias !== null) as string[];
-
-    // Check if each unit alias has a corresponding log entry
-    const allUnitsVisited = unitAliases.every(alias => unitIdLogs.some(log => log.parameter === alias)
-    );
-
-    this.unitProgressComplete = allUnitsVisited && unitAliases.length > 0;
+    this.unitProgressComplete = hasCompleteUnitProgress(this.data.units, this.data.logs);
   }
 
   /**
@@ -480,81 +457,21 @@ export class LogDialogComponent implements OnInit {
         const durationMs = terminatedTime - pollingTime;
 
         // Store the duration for display
-        this.processingDuration = this.formatDuration(durationMs);
+        this.processingDuration = formatDuration(durationMs);
       }
     }
   }
 
-  /**
-   * Formats a duration in milliseconds to a readable format (minutes:seconds)
-   */
-  private formatDuration(durationMs: number): string {
-    if (durationMs < 0) return '00:00';
+  protected readonly formatTimestamp = formatLogTimestamp;
 
-    // Convert to seconds
-    const totalSeconds = Math.floor(durationMs / 1000);
-
-    // Calculate minutes and remaining seconds
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-
-    // Format as MM:SS
-    return `${minutes.toString().padStart(2, '0')}:${seconds
-      .toString()
-      .padStart(2, '0')}`;
-  }
-
-  /**
-   * Formats a timestamp to a readable date and time
-   */
-  formatTimestamp(timestamp: string): string {
-    const date = new Date(Number(timestamp));
-    return date.toLocaleString('de-DE', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit'
-    });
-  }
-
-  /**
-   * Filters logs based on search input
-   */
-  filterLogs(event: Event): void {
-    const searchTerm = (event.target as HTMLInputElement).value.toLowerCase();
-
-    if (!searchTerm) {
-      // If search term is empty, show all logs
-      this.filteredLogs = [...this.data.logs];
-    } else {
-      // Filter logs by key or parameter containing the search term
-      this.filteredLogs = this.data.logs.filter(
-        log => log.key.toLowerCase().includes(searchTerm) ||
-          log.parameter.toLowerCase().includes(searchTerm)
-      );
-    }
-
-    // Always maintain the sort order
-    this.sortLogsByTimestamp();
-  }
-
-  /**
-   * Sorts logs by timestamp (newest first)
-   */
-  private sortLogsByTimestamp(): void {
-    this.filteredLogs.sort((a, b) => {
-      const timeA = Number(a.ts);
-      const timeB = Number(b.ts);
-      return timeB - timeA; // Descending order (newest first)
-    });
+  protected filterLogs(event: Event): void {
+    this.filteredLogs = filterAndSortLogs(this.data.logs, (event.target as HTMLInputElement).value);
   }
 
   /**
    * Closes the dialog
    */
-  closeDialog(): void {
+  protected closeDialog(): void {
     this.dialogRef.close();
   }
 }

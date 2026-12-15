@@ -1,12 +1,15 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import {
+  Inject, Injectable, Logger, Optional
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { getErrorMessage } from '../../../utils/error.util';
 import { ResponseEntity } from '../../entities/response.entity';
 import { Setting } from '../../entities/setting.entity';
 import { statusNumberToString } from '../../utils/response-status-converter';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
-import { WorkspaceCoreService } from '../workspace/workspace-core.service';
+
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
+
 import {
   applyResolvedExclusionsToQuery,
   WorkspaceExclusionService
@@ -51,8 +54,8 @@ export class CodingListQueryService {
     @InjectRepository(ResponseEntity)
     private readonly responseRepository: Repository<ResponseEntity>,
     private readonly fileCacheService: CodingFileCacheService,
-    private readonly workspaceFilesService: WorkspaceFilesService,
-    private readonly workspaceCoreService: WorkspaceCoreService,
+    @Inject(WORKSPACE_FILE_METADATA_READER)
+    private readonly workspaceFilesService: WorkspaceFileMetadataReader,
     private readonly workspaceExclusionService: WorkspaceExclusionService,
     @Optional() private readonly replayAnchorService?: CodingReplayAnchorService,
     @Optional()
@@ -77,9 +80,9 @@ export class CodingListQueryService {
     serverUrl?: string,
     trainingRequired?: boolean
   ): Promise<{
-      items: CodingItem[];
-      total: number;
-    }> {
+    items: CodingItem[];
+    total: number;
+  }> {
     try {
       const server = serverUrl;
       const includeDeriveError =
@@ -290,7 +293,7 @@ export class CodingListQueryService {
       );
       return { items: sortedResult, total: sortedResult.length };
     } catch (error) {
-      this.logger.error(`Error fetching coding list: ${error.message}`);
+      this.logger.error(`Error fetching coding list: ${getErrorMessage(error)}`);
       return { items: [], total: 0 };
     }
   }
@@ -312,7 +315,7 @@ export class CodingListQueryService {
             );
           } catch (error) {
             this.logger.warn(
-              `Error loading variable page map for unit ${unitKey}: ${error.message}`
+              `Error loading variable page map for unit ${unitKey}: ${getErrorMessage(error)}`
             );
             variablePageMap.set(unitKey, new Map<string, string>());
           }
@@ -341,7 +344,7 @@ export class CodingListQueryService {
       );
     } catch (error) {
       this.logger.warn(
-        `Error loading replay anchor maps for workspace ${workspaceId}: ${error.message}`
+        `Error loading replay anchor maps for workspace ${workspaceId}: ${getErrorMessage(error)}`
       );
       unitKeys.forEach(unitKey => variableAnchorMap.set(unitKey, new Map()));
     }

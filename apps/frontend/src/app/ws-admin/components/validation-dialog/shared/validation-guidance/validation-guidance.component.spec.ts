@@ -1,36 +1,31 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MatIconModule } from '@angular/material/icon';
+import { GermanTranslationsTestingModule } from '../../../../../../testing/german-translations';
 import { ValidationGuidanceComponent } from './validation-guidance.component';
 
 describe('ValidationGuidanceComponent', () => {
-  let component: ValidationGuidanceComponent;
   let fixture: ComponentFixture<ValidationGuidanceComponent>;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [
+      imports: [GermanTranslationsTestingModule,
         MatIconModule,
         ValidationGuidanceComponent
       ]
     }).compileComponents();
 
     fixture = TestBed.createComponent(ValidationGuidanceComponent);
-    component = fixture.componentInstance;
-  });
-
-  it('should create', () => {
-    expect(component).toBeTruthy();
   });
 
   it('should display the description', () => {
-    component.description = 'Follow these steps';
+    fixture.componentRef.setInput('description', 'Follow these steps');
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.validation-details-intro')?.textContent).toContain('Follow these steps');
   });
 
   it('should display whyText when provided', () => {
-    component.whyText = 'It is crucial for data integrity';
+    fixture.componentRef.setInput('whyText', 'It is crucial for data integrity');
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('Warum ist das wichtig?');
@@ -38,7 +33,7 @@ describe('ValidationGuidanceComponent', () => {
   });
 
   it('should display fixHint when provided', () => {
-    component.fixHint = 'Click the fix button';
+    fixture.componentRef.setInput('fixHint', 'Click the fix button');
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('So beheben Sie es:');

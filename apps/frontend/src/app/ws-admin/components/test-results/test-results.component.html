@@ -1,3 +1,8 @@
+@let selectedUnitValue = selectedUnit();
+@let quickSearchTableFiltersValue = quickSearchTableFilters();
+@let testPersonValue = testPerson();
+@let overviewValue = overview();
+@let logAnomalySummaryValue = logAnomalySummary();
 <div class="fx-column-start-start fx-gap-10 container">
   <div>
     <div class="fx-row-center-center-stretch fx-gap-20 action-bar">
@@ -8,7 +13,7 @@
         class="action-button"
       >
         <mat-icon>upload</mat-icon>
-        <span>Import</span>
+        <span>{{ 'ui-text.test-results.import' | translate }}</span>
       </button>
 
       <button
@@ -17,15 +22,15 @@
         (click)="openExportDialog()"
         class="action-button"
       >
-        @if (!isExporting) {
+        @if (!isExporting()) {
         <mat-icon>download</mat-icon>
-        } @if (isExporting) {
+        } @if (isExporting()) {
         <mat-spinner
           diameter="20"
           style="display: inline-block; margin-right: 8px"
         ></mat-spinner>
         }
-        <span>Export</span>
+        <span>{{ 'workspace.export' | translate }}</span>
       </button>
 
       <button
@@ -38,8 +43,8 @@
         <mat-icon class="rotating-icon">sync</mat-icon>
         } @if (!isAnyValidationRunning()) {
         <mat-icon>rule</mat-icon>
-        } <span>Validieren</span> @if (isAnyValidationRunning()) {
-        <span class="validation-status-text">Läuft...</span>
+        } <span>{{ 'workspace.validate' | translate }}</span> @if (isAnyValidationRunning()) {
+        <span class="validation-status-text">{{ 'ui-text.test-results.running' | translate }}</span>
         }
       </button>
 
@@ -50,7 +55,7 @@
         class="action-button"
       >
         <mat-icon>search</mat-icon>
-        <span>Schnellsuche</span>
+        <span>{{ 'ui-text.test-results.quick-search' | translate }}</span>
       </button>
 
       <button
@@ -60,7 +65,7 @@
         class="action-button"
       >
         <mat-icon>analytics</mat-icon>
-        <span>Antwortwertanalyse</span>
+        <span>{{ 'ui-text.test-results.response-analysis' | translate }}</span>
       </button>
 
       <button
@@ -71,26 +76,26 @@
         class="action-button maintenance-action"
       >
         <mat-icon>cleaning_services</mat-icon>
-        <span>Antworten bereinigen</span>
+        <span>{{ 'access-matrix.feature.clean-responses' | translate }}</span>
       </button>
 
       <button
         mat-stroked-button
         color="primary"
-        (click)="toggleTableView()"
+        (click)="setTableView(!isTableView())"
         class="action-button"
       >
         <mat-icon>table_chart</mat-icon>
-        @if (!isTableView) {
-        <span>Tabellenansicht</span>
+        @if (!isTableView()) {
+        <span>{{ 'ui-text.test-results.table-view' | translate }}</span>
         } @else {
-        <span>Ergebnisbrowser</span>
+        <span>{{ 'ui-text.test-results.result-browser' | translate }}</span>
         }
       </button>
     </div>
   </div>
 
-  @if (hasCodingFreshnessWarning) {
+  @if (hasCodingFreshnessWarning()) {
   <div class="coding-freshness-banner">
     <div class="coding-freshness-icon">
       <mat-icon>warning</mat-icon>
@@ -102,7 +107,7 @@
         <div class="coding-freshness-help">{{ codingFreshnessExplanationText }}</div>
       </div>
       <div class="coding-freshness-chip-row">
-        @for (item of codingFreshnessDisplayWarnings; track item.version + item.state) {
+        @for (item of codingFreshnessDisplayWarnings(); track item.version + item.state) {
         <span class="coding-freshness-chip">
           {{ getCodingFreshnessChipLabel(item) }}
         </span>
@@ -110,92 +115,92 @@
       </div>
     </div>
     <button mat-stroked-button type="button" (click)="openCodingFreshnessTarget()">
-      <mat-icon>{{ codingFreshnessActionIcon }}</mat-icon>
-      {{ codingFreshnessActionLabel }}
+      <mat-icon>{{ codingFreshnessActionIcon() }}</mat-icon>
+      {{ codingFreshnessActionLabel() }}
     </button>
   </div>
   }
 
-  @if (showTestResultsLogAnomalies) {
+  @if (showTestResultsLogAnomalies()) {
   <div class="log-quality-card">
     <div class="log-quality-header">
       <div>
-        <h2 class="section-title">Log-Qualität</h2>
+        <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
         <p class="section-description">
-          Technische Auffälligkeiten in Booklet- und Aufgaben-Logs
+          {{ 'ui-text.test-results.log-quality-hint' | translate }}
         </p>
       </div>
-      @if (logAnomalySummary; as summary) {
+      @if (logAnomalySummaryValue; as summary) {
       <span
         class="log-quality-pill"
         [class.critical]="summary.criticalBooklets > 0"
         [class.warning]="summary.criticalBooklets === 0 && summary.warningBooklets > 0"
         [class.clean]="summary.affectedBooklets === 0"
       >
-        {{ summary.affectedBooklets === 0 ? 'unauffällig' : summary.criticalBooklets > 0 ? 'kritisch' : 'auffällig' }}
+        {{ summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
       </span>
       }
     </div>
     <mat-divider></mat-divider>
 
-    @if (isLoadingLogAnomalySummary) {
+    @if (isLoadingLogAnomalySummary()) {
     <div class="loading-container compact">
       <mat-spinner class="mat-spinner" diameter="32"></mat-spinner>
-      <p class="loading-text">Log-Qualität wird geladen...</p>
+      <p class="loading-text">{{ 'ui-text.test-results.loading-log-quality' | translate }}</p>
     </div>
     }
 
-    @if (!isLoadingLogAnomalySummary && logAnomalySummaryLoadFailed) {
+    @if (!isLoadingLogAnomalySummary() && logAnomalySummaryLoadFailed()) {
     <div class="log-quality-note warning">
       <mat-icon>warning</mat-icon>
-      <span>Die Log-Qualität konnte nicht geladen werden.</span>
+      <span>{{ 'ui-text.test-results.log-quality-load-failed' | translate }}</span>
       <button
         mat-stroked-button
         type="button"
         (click)="loadLogAnomalySummaryOnDemand()"
       >
         <mat-icon>refresh</mat-icon>
-        Erneut laden
+        {{ 'home.retry-auth-data' | translate }}
       </button>
     </div>
     }
 
-    @if (!isLoadingLogAnomalySummary && !logAnomalySummaryLoadFailed && !logAnomalySummaryRequested) {
+    @if (!isLoadingLogAnomalySummary() && !logAnomalySummaryLoadFailed() && !logAnomalySummaryRequested()) {
     <div class="log-quality-note neutral">
       <mat-icon>troubleshoot</mat-icon>
-      <span>Die Log-Qualität wird bei Bedarf berechnet.</span>
+      <span>{{ 'ui-text.test-results.log-quality-on-demand' | translate }}</span>
       <button
         mat-stroked-button
         type="button"
         (click)="loadLogAnomalySummaryOnDemand()"
       >
         <mat-icon>refresh</mat-icon>
-        Log-Qualität laden
+        {{ 'ui-text.test-results.load-log-quality' | translate }}
       </button>
     </div>
     }
 
-    @if (!isLoadingLogAnomalySummary && !logAnomalySummaryLoadFailed && logAnomalySummary; as summary) {
+    @if (!isLoadingLogAnomalySummary() && !logAnomalySummaryLoadFailed() && logAnomalySummaryValue; as summary) {
     <div class="log-quality-grid">
       <div class="log-quality-metric">
-        <div class="label">Booklets geprüft</div>
+        <div class="label">{{ 'ui-text.test-results.checked-booklets' | translate }}</div>
         <div class="value">{{ summary.totalBooklets }}</div>
       </div>
       <div class="log-quality-metric affected">
-        <div class="label">Auffällig</div>
+        <div class="label">{{ 'ui-text.test-results.anomalous-booklets' | translate }}</div>
         <div class="value">{{ summary.affectedBooklets }}</div>
-        <div class="hint">{{ logAnomalyAffectedPercent }}%</div>
+        <div class="hint">{{ logAnomalyAffectedPercent() }}%</div>
       </div>
       <div class="log-quality-metric critical">
-        <div class="label">Kritisch</div>
+        <div class="label">{{ 'system-notifications.severities.critical' | translate }}</div>
         <div class="value">{{ summary.criticalBooklets }}</div>
       </div>
       <div class="log-quality-metric warning">
-        <div class="label">Warnung</div>
+        <div class="label">{{ 'warning' | translate }}</div>
         <div class="value">{{ summary.warningBooklets }}</div>
       </div>
       <div class="log-quality-metric">
-        <div class="label">Ereignisse</div>
+        <div class="label">{{ 'ui-text.test-results.events' | translate }}</div>
         <div class="value">{{ summary.totalAnomalyEvents }}</div>
       </div>
     </div>
@@ -203,7 +208,7 @@
     @if (summary.affectedBooklets === 0) {
     <div class="log-quality-note clean">
       <mat-icon>check_circle</mat-icon>
-      <span>In den vorhandenen Logs wurden keine technischen Auffälligkeiten erkannt.</span>
+      <span>{{ 'ui-text.test-results.no-log-anomalies' | translate }}</span>
     </div>
     }
 
@@ -224,7 +229,7 @@
           (click)="openLogAnomalyDetailsDialog()"
         >
           <mat-icon>troubleshoot</mat-icon>
-          Details anzeigen
+          {{ 'ws-admin.export-options.item-dataset-diagnostics-show-details' | translate }}
         </button>
         <button
           mat-stroked-button
@@ -232,7 +237,7 @@
           (click)="showLogAnomaliesInTable()"
         >
           <mat-icon>table_chart</mat-icon>
-          In Tabelle anzeigen
+          {{ 'ui-text.test-results.show-in-table' | translate }}
         </button>
       </div>
     </div>
@@ -241,86 +246,13 @@
   </div>
   }
 
-  <div class="overview-card">
-    <h2 class="section-title">Testergebnis-Übersicht</h2>
-    <p class="section-description">
-      Alle Kennzahlen beziehen sich auf den aktuellen Arbeitsbereich.
-    </p>
-    <mat-divider></mat-divider>
-
-    @if (isLoadingOverview) {
-    <div class="loading-container">
-      <mat-spinner class="mat-spinner"></mat-spinner>
-      <p class="loading-text">Übersicht wird geladen...</p>
-    </div>
-    } @if (!isLoadingOverview && overview) {
-    <div class="overview-grid">
-      <div class="overview-metric">
-        <div class="label">Testgruppen</div>
-        <div class="value">{{ overview.testGroups | number:'1.0-0' }}</div>
-      </div>
-      <div class="overview-metric">
-        <div class="label">Testpersonen</div>
-        <div class="value">{{ overview.testPersons | number:'1.0-0' }}</div>
-      </div>
-      <div class="overview-metric">
-        <div class="label">Verschiedene Aufgaben</div>
-        <div class="value">{{ overview.uniqueUnits | number:'1.0-0' }}</div>
-      </div>
-      <div class="overview-metric">
-        <div class="label">Verschiedene Testhefte</div>
-        <div class="value">{{ overview.uniqueBooklets | number:'1.0-0' }}</div>
-      </div>
-      <div class="overview-metric">
-        <div class="label">Antwortwerte gesamt</div>
-        <div class="value">{{ overview.uniqueResponses | number:'1.0-0' }}</div>
-      </div>
-    </div>
-
-    <div class="overview-status">
-      <h3 class="sub-title">Statusverteilung der Antwortwerte</h3>
-      <div class="status-grid">
-        @for (sc of overviewStatusCounts; track sc.status) {
-        <button
-          type="button"
-          class="status-chip"
-          [class.is-active]="quickSearchTableFilters?.responseStatus === sc.status && isTableView"
-          [matTooltip]="getResponseStatusTooltip(sc.status)"
-          [attr.aria-label]="'Antwortstatus ' + sc.status + ' in der Tabellenansicht anzeigen'"
-          (click)="openResponseStatusInTable(sc.status)"
-        >
-          <span class="status">{{ sc.status }}</span>
-          <span class="count">{{ sc.count | number:'1.0-0' }}</span>
-          <span class="percent">{{ sc.percent | number:'1.0-1' }}%</span>
-        </button>
-        }
-      </div>
-    </div>
-
-    <p class="overview-scope-note">
-      Basis: berücksichtigte Testpersonen; ignorierte Inhalte und automatisch erzeugte Antwortwerte sind ausgeschlossen.
-    </p>
-
-    <div class="overview-distributions">
-      <button
-        mat-stroked-button
-        type="button"
-        (click)="openSessionDistributionsDialog()"
-      >
-        <mat-icon>devices</mat-icon>
-        Sitzungsdaten
-      </button>
-    </div>
-    } @if (!isLoadingOverview && !overview) {
-    <div class="empty-state-container" style="max-width: unset">
-      <mat-icon class="empty-state-icon">info</mat-icon>
-      <h2 class="empty-state-title">Keine Übersicht verfügbar</h2>
-      <p class="empty-state-description">
-        Die Übersicht konnte nicht geladen werden.
-      </p>
-    </div>
-    }
-  </div>
+  <coding-box-test-results-overview
+    [overview]="overviewValue"
+    [loading]="isLoadingOverview()"
+    [selectedStatus]="isTableView() ? quickSearchTableFiltersValue?.responseStatus : undefined"
+    (statusSelected)="openResponseStatusInTable($event)"
+    (sessionDetailsRequested)="openSessionDistributionsDialog()"
+  />
 
   <input
     #hiddenResponsesFileInput
@@ -340,133 +272,196 @@
     [hidden]="true"
     (change)="onFileSelected($event.currentTarget, 'logs')"
   />
-  @if (isUploadingResults) {
+  @if (isUploadingResults()) {
   <div class="loading-container">
     <mat-spinner class="mat-spinner"></mat-spinner>
-    <p class="loading-text">{{ uploadingMessage }}</p>
+    <p class="loading-text">{{ uploadingMessage() }}</p>
   </div>
-  } @if(!isUploadingResults){ @if (dataSource) { @if (isTableView) {
-  <coding-box-test-results-flat-table
-    [initialFilters]="quickSearchTableFilters"
-    [showWorkspaceLogAnomalies]="showTestResultsLogAnomalies"
-    [forceShowLogAnomalies]="forceShowLogAnomalyTableColumn"
-    [enableRegexSearch]="enableRegexSearch"
-    (responseDeleted)="onFlatTableResponseDeleted()"
-  ></coding-box-test-results-flat-table>
+  } @if(!isUploadingResults()){
+  @if (isDeleteJobRunning() || hasDeletionFailure()) {
+  <div class="delete-progress-container" role="status" aria-live="polite">
+    <div class="delete-progress-header">
+      <mat-icon>delete_sweep</mat-icon>
+      <span>{{ deleteProgressMessage() }}</span>
+      <span class="delete-progress-value">{{ deleteProgress() }}%</span>
+    </div>
+    <mat-progress-bar mode="determinate" [value]="deleteProgress()"></mat-progress-bar>
+    @if (canRetryDeletion()) {
+    <button mat-stroked-button type="button" (click)="retryDeletion()">
+      <mat-icon>refresh</mat-icon>
+      {{ deletionRetryLabelKey() | translate }}
+    </button>
+    }
+  </div>
+  }
+  @if (isTableView()) {
+    @defer (on immediate) {
+      <coding-box-test-results-flat-table
+        [initialFilters]="quickSearchTableFiltersValue"
+        [showWorkspaceLogAnomalies]="showTestResultsLogAnomalies()"
+        [forceShowLogAnomalies]="forceShowLogAnomalyTableColumn()"
+        [enableRegexSearch]="enableRegexSearch()"
+        (responseDeleted)="onFlatTableResponseDeleted()"
+      />
+    } @loading (after 100ms) {
+      <p role="status">{{ 'deferred-view.loading' | translate }}</p>
+    } @error {
+      <p role="alert">{{ 'deferred-view.error' | translate }}</p>
+    }
   } @else {
-  <div class="content-container">
+  @if (testResultsLoadFailed()) {
+  <div class="coding-freshness-banner test-results-load-error" role="alert">
+    <mat-icon>warning</mat-icon>
+    <span>{{ 'search-filter.test-results-load-error' | translate }}</span>
+    <button mat-stroked-button type="button" (click)="retryTestResultsLoad()">
+      <mat-icon>refresh</mat-icon>
+      {{ 'test-results-page.retry' | translate }}
+    </button>
+  </div>
+  }
+  @if (isLoading() && !dataSource) {
+  <div class="loading-container">
+    <mat-spinner class="mat-spinner"></mat-spinner>
+    <p class="loading-text">{{ 'test-results-page.loading' | translate }}</p>
+  </div>
+  }
+  @if (dataSource) {
+  <div class="content-container" [class.deleting-persons]="deleteMode()">
     <div class="data-card">
-      <div class="section-header">
-        <div class="section-info">
-          <h2 class="section-title">Testpersonen</h2>
-          <p class="section-description">
-            Wählen Sie eine Testperson aus. Danach können Sie Testhefte, Aufgaben und Antworten durchsuchen.
-          </p>
-        </div>
-        <div class="section-actions">
-          <button
-            mat-stroked-button
-            [disabled]="selection.selected.length === 0 || isDeleteJobRunning()"
-            (click)="deleteSelectedPersons()"
-            class="delete-button"
-          >
-            <mat-icon>delete</mat-icon>
-            Ausgewählte löschen
-          </button>
-          <button
-            mat-stroked-button
-            [disabled]="selection.selected.length === 0 || isDeleteJobRunning()"
-            (click)="deleteSelectedGroups()"
-            class="delete-button"
-          >
-            <mat-icon>group_remove</mat-icon>
-            Testgruppe(n) löschen
-          </button>
-          <button
-            mat-stroked-button
-            [disabled]="totalRecords === 0 || isDeleteJobRunning()"
-            (click)="deleteFilteredPersons()"
-            class="delete-button"
-          >
-            <mat-icon>filter_alt_off</mat-icon>
-            Gefilterte löschen
-          </button>
-        </div>
-      </div>
-      <mat-divider></mat-divider>
+      <h2 class="section-title">{{ 'ws-admin.test-persons' | translate }}</h2>
+      <p class="section-description">
+        {{ (deleteMode() ? 'test-results-page.deletion.mode-hint' : 'ui-text.test-results.person-selection-hint') | translate }}
+      </p>
 
-      @if (isDeleteJobRunning()) {
-      <div class="delete-progress-container">
-        <div class="delete-progress-header">
-          <mat-icon>delete_sweep</mat-icon>
-          <span>{{ deleteProgressMessage || 'Löschung läuft...' }}</span>
-          <span class="delete-progress-value">{{ deleteProgress }}%</span>
-        </div>
-        <mat-progress-bar mode="determinate" [value]="deleteProgress"></mat-progress-bar>
-      </div>
-      }
-
-      @if (isDeletingTestPersons) {
+      @if (isDeletingTestPersons()) {
       <div class="loading-container">
         <mat-spinner class="mat-spinner"></mat-spinner>
-        <p class="loading-text">{{ deleteProgressMessage || 'Löschung wird vorbereitet...' }}</p>
+        <p class="loading-text">{{ deleteProgressMessage() || 'Löschung wird vorbereitet...' }}</p>
       </div>
-      } @if (isLoading && !isSearching && !isDeletingTestPersons) {
+      } @if (isLoading() && !isSearching() && !isDeletingTestPersons()) {
       <div class="loading-container">
         <mat-spinner class="mat-spinner"></mat-spinner>
-        <p class="loading-text">Daten werden geladen...</p>
+        <p class="loading-text">{{ 'test-results-table.loading' | translate }}</p>
       </div>
-      } @if (!isLoading || isSearching) {
+      } @if (!isLoading() || isSearching()) {
       <div class="table-section">
-        <div class="search-container">
-          <mat-icon class="search-icon">search</mat-icon>
-          <input
-            matInput
-            (input)="applyFilter($event)"
-            placeholder="Suchen..."
-            class="search-input"
-          />
-          <button
-            mat-icon-button
-            (click)="clearSearch()"
-            class="clear-button"
-            aria-label="Clear search"
-          >
-            <mat-icon>clear</mat-icon>
+        <div class="person-toolbar">
+          <div class="search-container">
+            <mat-icon class="search-icon">search</mat-icon>
+            <input
+              matInput
+              [value]="personSearchText()"
+              (input)="applyFilter($event)"
+              [placeholder]="'test-results-page.search-person' | translate"
+              [attr.aria-label]="'test-results-page.search-person' | translate"
+              class="search-input"
+            />
+            @if (personSearchText()) {
+            <button mat-icon-button type="button" (click)="clearSearch()" class="clear-button"
+              [attr.aria-label]="'ui-text.test-results.clear-search' | translate">
+              <mat-icon>clear</mat-icon>
+            </button>
+            }
+          </div>
+          <button mat-stroked-button type="button" class="delete-mode-toggle"
+            [attr.aria-expanded]="deleteMode()"
+            [disabled]="!deleteMode() && (isDeleteJobRunning() || !isPersonListCurrent() || !totalRecords())"
+            (click)="setDeleteMode(!deleteMode())">
+            <mat-icon>{{ deleteMode() ? 'close' : 'delete_outline' }}</mat-icon>
+            @if (deleteMode()) {
+              {{ (isDeleteJobRunning() ? 'test-results-page.deletion.back' : 'cancel') | translate }}
+            } @else {
+              {{ 'test-results-page.deletion.open' | translate }}
+            }
           </button>
         </div>
+        @if (deleteMode()) {
+        <section class="delete-options">
+          <div>
+            <h3 id="person-delete-scope">{{ 'test-results-page.deletion.scope' | translate }}</h3>
+            <mat-radio-group color="primary" aria-labelledby="person-delete-scope" [value]="allPages()"
+              [disabled]="!isPersonListCurrent() || isDeleteJobRunning()" (change)="changeDeleteOption('allPages', $event.value)">
+              <mat-radio-button [value]="false">
+                {{ 'test-results-page.deletion.marked' | translate : { count: selection.selected.length } }}
+              </mat-radio-button>
+              <mat-radio-button [value]="true">
+                @if (isPersonListCurrent()) {
+                  {{ (personSearchText().trim() ? 'test-results-page.deletion.matches' : 'test-results-page.deletion.workspace')
+                    | translate : { count: totalRecords() } }}
+                } @else {
+                  {{ 'test-results-page.deletion.all-pages' | translate }}
+                }
+              </mat-radio-button>
+            </mat-radio-group>
+          </div>
+          <div>
+            <h3 id="person-delete-target">{{ 'test-results-page.deletion.target' | translate }}</h3>
+            <mat-radio-group color="primary" aria-labelledby="person-delete-target" [value]="wholeGroups()"
+              [disabled]="isDeleteJobRunning()" (change)="changeDeleteOption('wholeGroups', $event.value)">
+              <mat-radio-button [value]="false">{{ 'test-results-page.deletion.persons-only' | translate }}</mat-radio-button>
+              <mat-radio-button [value]="true">{{ 'test-results-page.deletion.whole-groups' | translate }}</mat-radio-button>
+            </mat-radio-group>
+          </div>
+          <div class="preview-actions">
+            <div role="status">
+              @if (allPages() && !personSearchText().trim()) {
+                <p>{{ 'test-results-page.deletion.workspace-warning' | translate }}</p>
+              }
+              @if (wholeGroups()) {
+                <p>{{ 'test-results-page.deletion.group-warning' | translate }}</p>
+              }
+            </div>
+            <button type="button" mat-stroked-button color="primary" class="preview-persons"
+              [disabled]="!canPreviewPersons()" (click)="previewPersons()">
+              {{ 'test-results-page.deletion.preview' | translate }}
+            </button>
+          </div>
+        </section>
+        }
         <div class="table-container">
-          @if (isSearching) {
+          @if (isSearching()) {
           <div class="search-loading-indicator">
             <mat-spinner diameter="20"></mat-spinner>
-            <span>Suche läuft...</span>
+            <span>{{ 'test-results-search.loading' | translate }}</span>
           </div>
           }
           <mat-table [dataSource]="dataSource" matSort class="persons-table">
             <ng-container matColumnDef="select">
               <mat-header-cell *matHeaderCellDef>
-                <mat-checkbox
+                <mat-checkbox color="primary"
+                  [aria-label]="'test-results-page.deletion.mark-page' | translate"
+                  [disabled]="!canMarkRows() || !dataSource.data.length"
                   (change)="masterToggle()"
-                  [checked]="isAllSelected()"
-                  [indeterminate]="selection.hasValue() && !isAllSelected()"
+                  [checked]="allPages() || isAllSelected()"
+                  [indeterminate]="!allPages() && selection.hasValue() && !isAllSelected()"
                 >
                 </mat-checkbox>
               </mat-header-cell>
               <mat-cell *matCellDef="let row">
-                <mat-checkbox
+                <mat-checkbox color="primary"
                   (click)="$event.stopPropagation()"
+                  [aria-label]="'test-results-page.deletion.mark-person' | translate : { code: row.code, login: row.login }"
+                  [disabled]="!canMarkRows()"
                   (change)="toggleRowSelection(row)"
-                  [checked]="selection.isSelected(row)"
+                  [checked]="allPages() || selection.isSelected(row)"
                 >
                 </mat-checkbox>
               </mat-cell>
             </ng-container>
             <ng-container matColumnDef="code">
               <mat-header-cell *matHeaderCellDef mat-sort-header="code">
-                Code
+                {{ 'ws-admin.export-options.matrix-value-code' | translate }}
               </mat-header-cell>
               <mat-cell *matCellDef="let element">
-                {{ element.code }}
+                @if (deleteMode()) {
+                  {{ element.code }}
+                } @else {
+                  <button type="button" class="person-code"
+                    [attr.aria-label]="'test-results-page.open-person' | translate : { code: element.code, login: element.login }"
+                    (click)="$event.stopPropagation(); onRowClick(element)">
+                    {{ element.code || '–' }}
+                  </button>
+                }
               </mat-cell>
             </ng-container>
             <ng-container matColumnDef="group">
@@ -479,7 +474,7 @@
             </ng-container>
             <ng-container matColumnDef="login">
               <mat-header-cell *matHeaderCellDef mat-sort-header="login"
-                >Login</mat-header-cell
+                >{{ 'test-results-search.table-headers.login' | translate }}</mat-header-cell
               >
               <mat-cell *matCellDef="let element">
                 {{ element.login }}
@@ -487,44 +482,43 @@
             </ng-container>
             <ng-container matColumnDef="uploaded_at">
               <mat-header-cell *matHeaderCellDef mat-sort-header="uploaded_at"
-                >Hinzugefügt am</mat-header-cell
+                >{{ 'file-upload.created_at' | translate }}</mat-header-cell
               >
               <mat-cell *matCellDef="let element">
                 {{ element.uploaded_at | date : 'dd.MM.yyyy HH:mm' }}
               </mat-cell>
             </ng-container>
             <mat-header-row
-              *matHeaderRowDef="displayedColumns; sticky: true"
+              *matHeaderRowDef="displayedColumns(); sticky: true"
             ></mat-header-row>
             <mat-row
               (click)="onRowClick(row)"
-              *matRowDef="let row; columns: displayedColumns"
+              *matRowDef="let row; columns: displayedColumns()"
               class="clickable-row"
-              [class.active-test-person]="testPerson?.id === row.id"
+              [class.active-test-person]="deleteMode() ? allPages() || selection.isSelected(row) : testPersonValue?.id === row.id"
             ></mat-row>
           </mat-table>
 
-          @if (dataSource && dataSource.data.length === 0) {
+          @if (dataSource && dataSource.data.length === 0 && !isLoading() && !testResultsLoadFailed()) {
           <div class="empty-state-container">
             <mat-icon class="empty-state-icon">search_off</mat-icon>
-            <h2 class="empty-state-title">Keine Ergebnisse gefunden</h2>
+            <h2 class="empty-state-title">{{ 'test-results-table.empty' | translate }}</h2>
             <p class="empty-state-description">
-              Bitte versuchen Sie es mit einem anderen Suchbegriff oder setzen
-              Sie den Filter zurück.
+              {{ 'ui-text.test-results.search-hint' | translate }}
             </p>
             <div class="empty-state-actions">
-              <a mat-raised-button color="primary" (click)="clearSearch()">
+              <button type="button" mat-raised-button color="primary" (click)="clearSearch()">
                 <mat-icon>clear</mat-icon>
-                Filter zurücksetzen
-              </a>
+                {{ 'coding.trainings.compare.reset-filters' | translate }}
+              </button>
             </div>
           </div>
           }
         </div>
         <mat-paginator
-          [length]="totalRecords"
-          [pageSize]="pageSize"
-          [pageIndex]="pageIndex"
+          [length]="totalRecords()"
+          [pageSize]="pageSize()"
+          [pageIndex]="pageIndex()"
           [pageSizeOptions]="[50, 100, 200, 500]"
           showFirstLastButtons
           (page)="onPaginatorChange($event)"
@@ -537,13 +531,13 @@
 
     <div class="results-section">
       <div class="booklets-card">
-        <h2 class="section-title">Testhefte</h2>
+        <h2 class="section-title">{{ 'ui-text.files-validation.booklets' | translate }}</h2>
         <p class="section-description">
-          Wählen Sie ein Testheft aus, um dessen Aufgaben anzuzeigen
+          {{ 'ui-text.test-results.booklet-selection-hint' | translate }}
         </p>
         <mat-divider></mat-divider>
 
-        @if (!testPerson) {
+        @if (!testPersonValue) {
         <div
           class="empty-state-container"
           style="
@@ -557,26 +551,25 @@
           "
         >
           <mat-icon class="empty-state-icon">info</mat-icon>
-          <h2 class="empty-state-title">Keine Testperson ausgewählt</h2>
+          <h2 class="empty-state-title">{{ 'ui-text.test-results.no-person' | translate }}</h2>
           <p class="empty-state-description">
-            Bitte wählen Sie links eine Testperson aus, um Testhefte und
-            Sitzungen anzeigen zu können.
+            {{ 'ui-text.test-results.person-required-for-booklets' | translate }}
           </p>
         </div>
-        } @else { @if (isLoadingBooklets) {
+        } @else { @if (isLoadingBooklets()) {
         <div class="loading-container">
           <mat-spinner class="mat-spinner"></mat-spinner>
-          <p class="loading-text">Testhefte werden geladen...</p>
+          <p class="loading-text">{{ 'ui-text.test-results.loading-booklets' | translate }}</p>
         </div>
         }
 
         <mat-accordion
           class="accordion"
-          [style.display]="isLoadingBooklets ? 'none' : 'block'"
+          [style.display]="isLoadingBooklets() ? 'none' : 'block'"
         >
-          @for (booklet of booklets; track booklet.id) {
+          @for (booklet of booklets(); track booklet.id) {
           <mat-expansion-panel
-            [expanded]="booklets.length === 1"
+            [expanded]="booklets().length === 1"
             class="booklet-panel"
           >
             <mat-expansion-panel-header>
@@ -596,7 +589,7 @@
                 class="action-button"
               >
                 <mat-icon>play_arrow</mat-icon>
-                Replay
+                {{ 'ws-admin.select-unit-play' | translate }}
               </button>
               <button
                 mat-stroked-button
@@ -605,7 +598,7 @@
                 class="action-button"
               >
                 <mat-icon>list</mat-icon>
-                Logs
+                {{ 'ui-text.test-center-options-step.logs' | translate }}
               </button>
               <button
                 mat-stroked-button
@@ -614,7 +607,7 @@
                 class="action-button"
               >
                 <mat-icon>info</mat-icon>
-                Info
+                {{ 'common.info' | translate }}
               </button>
               <button
                 mat-stroked-button
@@ -624,7 +617,7 @@
                 class="action-button"
               >
                 <mat-icon>delete_sweep</mat-icon>
-                Alle gleichen löschen
+                {{ 'ui-text.test-results.delete-matching' | translate }}
               </button>
             </div>
             @if (hasShortProcessingTime(booklet) || !isBookletComplete(booklet))
@@ -648,7 +641,7 @@
             </div>
             }
             <mat-divider class="section-divider"></mat-divider>
-            <h3 class="units-title">Aufgaben</h3>
+            <h3 class="units-title">{{ 'coding.jobs.table.units' | translate }}</h3>
             <mat-list class="unit-list">
               @for (unit of booklet.units; track unit.id) {
               <mat-list-item
@@ -661,7 +654,7 @@
                     unit?.alias || 'Unbenannte Einheit'
                   }}</span>
                   @if (hasGeogebraResponse(unit)) {
-                  <span class="geogebra-tag">Geogebra</span>
+                  <span class="geogebra-tag">{{ 'ui-text.test-results.geogebra' | translate }}</span>
                   }
                 </div>
                 @if (unit.id) {
@@ -677,8 +670,8 @@
                   color="warn"
                   (click)="$event.stopPropagation(); deleteUnit(unit, booklet)"
                   class="delete-unit-button"
-                  matTooltip="Unit löschen"
-                >
+                  [matTooltip]="'test-results-search.buttons.delete-unit' | translate"
+                 [attr.aria-label]="'test-results-search.buttons.delete-unit' | translate">
                   <mat-icon>delete</mat-icon>
                 </button>
                 <button
@@ -687,8 +680,8 @@
                   [disabled]="isDeleteJobRunning()"
                   (click)="$event.stopPropagation(); deleteUnitsByName(unit)"
                   class="delete-unit-button bulk-delete-unit-button"
-                  matTooltip="Alle Aufgaben dieses Namens löschen"
-                >
+                  [matTooltip]="'accessibility.actions.delete-units-by-name' | translate"
+                 [attr.aria-label]="'accessibility.actions.delete-units-by-name' | translate">
                   <mat-icon>delete_sweep</mat-icon>
                 </button>
                 }
@@ -702,14 +695,13 @@
       </div>
 
       <div class="responses-card">
-        <h2 class="section-title">Aufgaben</h2>
+        <h2 class="section-title">{{ 'coding.jobs.table.units' | translate }}</h2>
         <p class="section-description">
-          Wählen Sie links ein Testheft und eine Aufgabe aus, um Antworten
-          anzuzeigen
+          {{ 'ui-text.test-results.response-selection-hint' | translate }}
         </p>
         <mat-divider></mat-divider>
 
-        @if (!testPerson) {
+        @if (!testPersonValue) {
         <div
           class="empty-state-container"
           style="
@@ -722,13 +714,12 @@
           "
         >
           <mat-icon class="empty-state-icon">info</mat-icon>
-          <h2 class="empty-state-title">Keine Testperson ausgewählt</h2>
+          <h2 class="empty-state-title">{{ 'ui-text.test-results.no-person' | translate }}</h2>
           <p class="empty-state-description">
-            Bitte wählen Sie links eine Testperson aus, um Aufgaben/Units
-            anzeigen zu können.
+            {{ 'ui-text.test-results.person-required-for-units' | translate }}
           </p>
         </div>
-        } @else if (!selectedBooklet) {
+        } @else if (!selectedBooklet()) {
         <div
           class="empty-state-container"
           style="
@@ -741,13 +732,12 @@
           "
         >
           <mat-icon class="empty-state-icon">info</mat-icon>
-          <h2 class="empty-state-title">Kein Testheft ausgewählt</h2>
+          <h2 class="empty-state-title">{{ 'ui-text.test-results.no-booklet' | translate }}</h2>
           <p class="empty-state-description">
-            Bitte wählen Sie zuerst ein Testheft aus, um Aufgaben/Units anzeigen
-            zu können.
+            {{ 'ui-text.test-results.booklet-required-for-units' | translate }}
           </p>
         </div>
-        } @else if (!selectedUnit) {
+        } @else if (!selectedUnitValue) {
         <div
           class="empty-state-container"
           style="
@@ -760,12 +750,12 @@
           "
         >
           <mat-icon class="empty-state-icon">assignment</mat-icon>
-          <h2 class="empty-state-title">Keine Aufgabe ausgewählt</h2>
+          <h2 class="empty-state-title">{{ 'ui-text.test-results.no-unit' | translate }}</h2>
           <p class="empty-state-description">
-            Bitte wählen Sie eine Aufgabe aus dem ausgewählten Testheft aus.
+            {{ 'ui-text.test-results.unit-required' | translate }}
           </p>
         </div>
-        } @else { @if (responses.length > 0) {
+        } @else { @if (responses().length > 0) {
         <div class="response-actions">
           <button
             mat-stroked-button
@@ -774,7 +764,7 @@
             class="action-button"
           >
             <mat-icon>play_arrow</mat-icon>
-            Replay
+            {{ 'ws-admin.select-unit-play' | translate }}
           </button>
           <button
             mat-stroked-button
@@ -783,7 +773,7 @@
             class="action-button"
           >
             <mat-icon>list</mat-icon>
-            Logs
+            {{ 'ui-text.test-center-options-step.logs' | translate }}
           </button>
           <button
             mat-stroked-button
@@ -792,17 +782,17 @@
             class="action-button"
           >
             <mat-icon>info</mat-icon>
-            Info
+            {{ 'common.info' | translate }}
           </button>
           <button
             mat-stroked-button
             color="warn"
-            [disabled]="isDeleteJobRunning() || !selectedUnit"
-            (click)="selectedUnit ? deleteUnitsByName(selectedUnit) : null"
+            [disabled]="isDeleteJobRunning() || !selectedUnitValue"
+            (click)="selectedUnitValue ? deleteUnitsByName(selectedUnitValue) : null"
             class="action-button"
           >
             <mat-icon>delete_sweep</mat-icon>
-            Alle gleichen Aufgaben löschen
+            {{ 'ui-text.test-results.delete-matching-units' | translate }}
           </button>
           <button
             mat-stroked-button
@@ -811,7 +801,7 @@
             class="action-button"
           >
             <mat-icon>label</mat-icon>
-            Tags
+            {{ 'test-results-search.table-headers.tags' | translate }}
           </button>
           <div style="position: relative; display: inline-block">
             <button
@@ -821,10 +811,10 @@
               class="action-button"
             >
               <mat-icon>note</mat-icon>
-              Notizen
+              {{ 'coding.trainings.compare.notes' | translate }}
             </button>
-            @if (selectedUnit && selectedUnit.id &&
-            hasUnitNotes(selectedUnit.id)) {
+            @if (selectedUnitValue && selectedUnitValue.id &&
+            hasUnitNotes(selectedUnitValue.id)) {
             <span
               style="
                 position: absolute;
@@ -851,12 +841,12 @@
           </div>
         </div>
         <div class="var-list">
-          @for (response of this.responses; track response.id) {
+          @for (response of responses(); track response.id) {
           <div class="response-item">
             <div class="response-header">
               <div class="response-content">
                 <div
-                  [ngStyle]="{ 'background-color': getColor(response.status) }"
+                  [style.background-color]="getColor(response.status)"
                   class="status-indicator"
                 ></div>
                 <span class="variable-id">{{ response.variableid }}</span>
@@ -868,15 +858,16 @@
                   color="warn"
                   (click)="$event.stopPropagation(); deleteResponse(response)"
                   class="delete-response-button"
-                  matTooltip="Antwort löschen"
-                >
+                  [matTooltip]="'test-results-search.buttons.delete-answer' | translate"
+                 [attr.aria-label]="'test-results-search.buttons.delete-answer' | translate">
                   <mat-icon>delete</mat-icon>
                 </button>
                 <button
                   mat-icon-button
-                  (click)="response.expanded = !response.expanded"
+                  (click)="toggleResponseExpansion(response.id)"
+                  [attr.aria-expanded]="response.expanded"
                   class="expand-button"
-                >
+                 [attr.aria-label]="'accessibility.actions.toggle-response-expansion' | translate">
                   <mat-icon>{{
                     response.expanded ? 'expand_less' : 'expand_more'
                   }}</mat-icon>
@@ -887,22 +878,22 @@
             <div class="response-details">
               @if (response.code && response.codedstatus) {
               <div class="detail-row">
-                <span class="detail-label">Code:</span>
+                <span class="detail-label">{{ 'coding.trainings.compare.code-label' | translate }}</span>
                 <span class="detail-value">{{ response.code }}</span>
               </div>
               } @if (response.score && response.codedstatus) {
               <div class="detail-row">
-                <span class="detail-label">Score:</span>
+                <span class="detail-label">{{ 'ui-text.test-results.score' | translate }}</span>
                 <span class="detail-value">{{ response.score }}</span>
               </div>
               } @if (response.codedstatus) {
               <div class="detail-row">
-                <span class="detail-label">Kodier Status:</span>
+                <span class="detail-label">{{ 'ui-text.test-results.coding-status' | translate }}</span>
                 <span class="detail-value">{{ response.codedstatus }}</span>
               </div>
               }
               <div class="detail-row">
-                <span class="detail-label">Value:</span>
+                <span class="detail-label">{{ 'ui-text.test-results.value' | translate }}</span>
                 <span class="detail-value"
                   >{{ response.value ? (response.value | slice : 0 : 1000) : ''
                   }}{{
@@ -928,22 +919,22 @@
           "
         >
           <mat-icon class="empty-state-icon">assignment</mat-icon>
-          <h2 class="empty-state-title">Keine Testergebnisse vorhanden</h2>
+          <h2 class="empty-state-title">{{ 'ui-text.test-results.empty-title' | translate }}</h2>
           <p class="empty-state-description">
-            Laden Sie Antworten oder Logs hoch, um Testergebnisse anzuzeigen.
+            {{ 'ui-text.test-results.empty-description' | translate }}
           </p>
         </div>
         } }
       </div>
     </div>
   </div>
-  } } @else {
+  } @else if (!isLoading() && !testResultsLoadFailed()) {
   <div class="empty-state-container">
     <mat-icon class="empty-state-icon">assignment</mat-icon>
-    <h2 class="empty-state-title">Keine Testergebnisse vorhanden</h2>
+    <h2 class="empty-state-title">{{ 'ui-text.test-results.empty-title' | translate }}</h2>
     <p class="empty-state-description">
-      Laden Sie Antworten oder Logs hoch, um Testergebnisse anzuzeigen.
+      {{ 'ui-text.test-results.empty-description' | translate }}
     </p>
   </div>
-  } }
+  } } }
 </div>

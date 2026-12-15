@@ -3,11 +3,11 @@ import { WorkspaceSettingsDto } from './workspace-settings-dto';
 
 export class WorkspaceFullDto {
   @ApiProperty()
-    id!: number;
+  id!: number;
 
   @ApiProperty({ example: 'VERA2002' })
-    name?: string;
+  name?: string;
 
   @ApiProperty()
-    settings?: WorkspaceSettingsDto;
+  settings?: WorkspaceSettingsDto;
 }

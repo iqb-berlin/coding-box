@@ -1,17 +1,22 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { catchError, Observable, of } from 'rxjs';
+import {
+  catchError, Observable, of, timeout
+} from 'rxjs';
+import type { RequestBody } from '../../../../../../../api-dto/request-contracts';
 import { SERVER_URL } from '../../../injection-tokens';
 import { TestGroupsInfoDto } from '../../../../../../../api-dto/files/test-groups-info.dto';
 import {
-  ImportOptionsDto as ImportOptions,
+  ImportOptionsDto,
   ImportResultDto as Result,
   TestResultsOverwriteMode
 } from '../../../../../../../api-dto/files/import-options.dto';
 import { ImportWorkspaceFilesProgressDto } from '../../../../../../../api-dto/files/import-workspace-progress.dto';
 import { TestGroupsLoadProgressDto } from '../../../../../../../api-dto/files/test-groups-load-progress.dto';
 
-export { ImportOptions, Result };
+export { Result };
+
+export type ImportOptions = { [Key in keyof ImportOptionsDto]: boolean };
 
 @Injectable({
   providedIn: 'root'
@@ -33,43 +38,22 @@ export class ImportService {
     importRunId?: string,
     responseOverwriteMode: TestResultsOverwriteMode = 'skip'
   ): Observable<Result> {
-    const {
-      units,
-      responses,
-      definitions,
-      player,
-      codings,
-      metadata,
-      logs,
-      testTakers,
-      booklets
-    } = importOptions;
-
-    const params = new HttpParams()
-      .set('tc_workspace', testCenterWorkspace)
-      .set('server', server)
-      .set('url', encodeURIComponent(url))
-      .set('responses', String(responses))
-      .set('logs', String(logs))
-      .set('definitions', String(definitions))
-      .set('units', String(units))
-      .set('codings', String(codings))
-      .set('player', String(player))
-      .set('token', token)
-      .set('testTakers', String(testTakers))
-      .set('booklets', String(booklets))
-      .set('metadata', String(metadata))
-      .set('testGroups', String(testGroups.join(',')))
-      .set('overwriteExistingLogs', String(overwriteExistingLogs))
-      .set('overwriteFileIds', String((overwriteFileIds || []).join(';')))
-      .set('importRunId', String(importRunId || ''))
-      .set('responseOverwriteMode', responseOverwriteMode);
-
-    return this.http
-      .get<Result>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles`,
-      { params }
+    const body: RequestBody<'TestcenterImportRequest'> = {
+      testCenterWorkspace: String(testCenterWorkspace),
+      server,
+      url,
+      token,
+      options: importOptions,
+      testGroups,
+      overwriteExistingLogs,
+      overwriteFileIds,
+      importRunId,
+      responseOverwriteMode
+    };
+    const request = this.http.post<Result>(
+      `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles`, body
     );
+    return importOptions.responses || importOptions.logs ? request.pipe(timeout(180000)) : request;
   }
 
   getImportWorkspaceFilesProgress(
@@ -79,10 +63,10 @@ export class ImportService {
     const params = new HttpParams().set('importRunId', importRunId);
     return this.http
       .get<ImportWorkspaceFilesProgressDto>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles/progress`,
-      { params }
-    )
-      .pipe(catchError(() => of(null)));
+        `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles/progress`,
+        { params }
+      )
+      .pipe(timeout(10000), catchError(() => of(null)));
   }
 
   importTestcenterGroups(
@@ -93,20 +77,11 @@ export class ImportService {
     authToken: string,
     importRunId?: string
   ): Observable<TestGroupsInfoDto[]> {
-    let params = new HttpParams()
-      .set('tc_workspace', testCenterWorkspace)
-      .set('server', server)
-      .set('url', encodeURIComponent(url))
-      .set('token', authToken);
-
-    if (importRunId) {
-      params = params.set('importRunId', importRunId);
-    }
-
-    return this.http
-      .get<TestGroupsInfoDto[]>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles/testGroups`,
-      { params }
+    const body: RequestBody<'TestcenterGroupsRequest'> = {
+      testCenterWorkspace: String(testCenterWorkspace), server, url, token: authToken, importRunId
+    };
+    return this.http.post<TestGroupsInfoDto[]>(
+      `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles/testGroups`, body
     );
   }
 
@@ -117,9 +92,9 @@ export class ImportService {
     const params = new HttpParams().set('importRunId', importRunId);
     return this.http
       .get<TestGroupsLoadProgressDto>(
-      `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles/testGroups/progress`,
-      { params }
-    )
+        `${this.serverUrl}admin/workspace/${workspace_id}/importWorkspaceFiles/testGroups/progress`,
+        { params }
+      )
       .pipe(catchError(() => of(null)));
   }
 }

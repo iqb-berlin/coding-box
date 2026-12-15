@@ -95,7 +95,8 @@
         "default",
         "^production",
         "{workspaceRoot}/jest.config.ts",
-        "{workspaceRoot}/jest.preset.js"
+        "{workspaceRoot}/jest.preset.js",
+        "{workspaceRoot}/scripts/qa/**/*"
       ]
     },
     "e2e": {
@@ -117,14 +118,24 @@
       "{workspaceRoot}/.nvmrc",
       "{workspaceRoot}/package.json",
       "{workspaceRoot}/package-lock.json",
-      "{workspaceRoot}/tsconfig.base.json"
+      "{workspaceRoot}/vendor/**/*",
+      "{workspaceRoot}/tsconfig.base.json",
+      "{workspaceRoot}/eslint.config.cjs",
+      "{workspaceRoot}/config/quality/**/*",
+      {
+        "runtime": "node --version"
+      }
     ],
     "sharedApiDto": [
       "{workspaceRoot}/api-dto/**/*"
     ],
     "frontendE2e": [
-      "{workspaceRoot}/cypress.config.ts",
-      "{workspaceRoot}/cypress/**/*"
+      "{workspaceRoot}/cypress*.config.ts",
+      "{workspaceRoot}/cypress/**/*",
+      "{workspaceRoot}/scripts/qa/cypress-reporting.cjs",
+      "{workspaceRoot}/scripts/qa/e2e*.mjs",
+      "{workspaceRoot}/docs/qa/e2e-workflows.json",
+      { "env": "CI_PIPELINE_ID" }
     ],
     "production": [
       "default"

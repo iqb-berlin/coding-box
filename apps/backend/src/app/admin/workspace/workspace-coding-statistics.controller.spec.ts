@@ -1,12 +1,16 @@
 import 'reflect-metadata';
-import { BadRequestException } from '@nestjs/common';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
+import {
+  BadRequestException, ForbiddenException, Logger, RequestMethod
+} from '@nestjs/common';
+import { GUARDS_METADATA, PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import * as ExcelJS from 'exceljs';
 import { EventEmitter } from 'events';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard } from './access-level.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceCodingStatisticsController } from './workspace-coding-statistics.controller';
+import { CohensKappaStatisticsService } from '../../database/services/coding/cohens-kappa-statistics.service';
+import { CohensKappaExportService } from '../../database/services/coding/cohens-kappa-export.service';
 
 describe('WorkspaceCodingStatisticsController', () => {
   let codingStatisticsService: {
@@ -115,7 +119,8 @@ describe('WorkspaceCodingStatisticsController', () => {
       {} as never,
       {} as never,
       codingReadinessService as never,
-      codingReplayService as never,
+      new CohensKappaStatisticsService(codingReviewService as never, codingStatisticsService as never),
+      new CohensKappaExportService(codingReplayService as never),
       {} as never,
       distributionPreviewLimiterService as never
     );
@@ -125,6 +130,32 @@ describe('WorkspaceCodingStatisticsController', () => {
       }
       return undefined;
     });
+  });
+
+  it.each([new Error('Original database failure'), new ForbiddenException('Access denied')])(
+    'preserves the original kappa service error and stack', async error => {
+      const log = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      codingReviewService.getCodedVariablesForKappa.mockRejectedValueOnce(error);
+      try {
+        await expect(controller.getCohensKappaStatistics(47)).rejects.toBe(error);
+      } finally {
+        log.mockRestore();
+      }
+    }
+  );
+
+  it.each([
+    ['getCohensKappaStatistics', ':workspace_id/coding/cohens-kappa'],
+    ['exportCohensKappaStatisticsAsCsv', ':workspace_id/coding/cohens-kappa/export/csv'],
+    ['exportCohensKappaSummaryAsCsv', ':workspace_id/coding/cohens-kappa/export/summary/csv'],
+    ['exportCohensKappaStatisticsAsXlsx', ':workspace_id/coding/cohens-kappa/export/xlsx'],
+    ['getWorkspaceCohensKappaSummary', ':workspace_id/coding/cohens-kappa/workspace-summary']
+  ] as const)('preserves the GET route and workspace guards for %s', (name, route) => {
+    const handler = WorkspaceCodingStatisticsController.prototype[name];
+    expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe(route);
+    expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(RequestMethod.GET);
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([JwtAuthGuard, WorkspaceGuard]);
+    expect(Reflect.getMetadata('accessLevel', handler)).toBeUndefined();
   });
 
   it('requires coding-manager access for applied results overview', () => {
@@ -157,13 +188,13 @@ describe('WorkspaceCodingStatisticsController', () => {
       selectedVariables: [],
       selectedCoders: [],
       jobDefinitionId: 42
-    } as never)).rejects.toBeInstanceOf(BadRequestException);
+    } as never, { user: { id: 7 } } as never)).rejects.toBeInstanceOf(BadRequestException);
 
     expect(codingJobService.createDistributedCodingJobs).not.toHaveBeenCalled();
   });
 
   it('rejects generic distributed job requests without a request body', async () => {
-    await expect(controller.createDistributedCodingJobs(5, undefined as never))
+    await expect(controller.createDistributedCodingJobs(5, undefined as never, { user: { id: 7 } } as never))
       .rejects.toBeInstanceOf(BadRequestException);
 
     expect(codingJobService.createDistributedCodingJobs).not.toHaveBeenCalled();
@@ -175,9 +206,9 @@ describe('WorkspaceCodingStatisticsController', () => {
       selectedCoders: [{ id: 1, name: 'Coder', username: 'coder' }]
     };
 
-    await controller.createDistributedCodingJobs(5, body);
+    await controller.createDistributedCodingJobs(5, body, { user: { id: 7 } } as never);
 
-    expect(codingJobService.createDistributedCodingJobs).toHaveBeenCalledWith(5, body);
+    expect(codingJobService.createDistributedCodingJobs).toHaveBeenCalledWith(5, body, undefined, 7);
   });
 
   it('runs distribution previews through the concurrency limiter', async () => {
@@ -344,15 +375,18 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     const result = await controller.getCohensKappaStatistics(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'false',
+      false,
       '11,12',
       '21',
       ['31', '32']
     );
 
+    expect(Object.keys(result)).toEqual(['variables', 'workspaceSummary']);
+    expect(result).not.toHaveProperty('sourceItems');
+    expect(JSON.stringify(result)).not.toContain('personLogin');
     expect(result.variables[0].meanKappa).toBe(0.667);
     expect(result.variables[0].meanAgreement).toBe(0.833);
     expect(result.variables[0].caseCount).toBe(2);
@@ -367,7 +401,7 @@ describe('WorkspaceCodingStatisticsController', () => {
     expect(result.workspaceSummary.totalDoubleCodedResponses).toBe(1);
     expect(
       codingReviewService.getCodedVariablesForKappa
-    ).toHaveBeenCalledWith(5, false, [11, 12], [21], [31, 32], 'code');
+    ).toHaveBeenCalledWith(5, false, [11, 12], [21], [31, 32], 'code', { unitName: undefined, variableId: undefined });
   });
 
   it('calculates detailed kappa statistics on score level when requested', async () => {
@@ -447,10 +481,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     const result = await controller.getCohensKappaStatistics(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'false',
+      false,
       undefined,
       undefined,
       undefined,
@@ -469,7 +503,7 @@ describe('WorkspaceCodingStatisticsController', () => {
       'score'
     );
     expect(codingReviewService.getCodedVariablesForKappa)
-      .toHaveBeenCalledWith(5, false, [], [], [], 'score');
+      .toHaveBeenCalledWith(5, false, [], [], [], 'score', { unitName: undefined, variableId: undefined });
     expect(result.variables[0].doubleCodedCount).toBe(1);
     expect(result.workspaceSummary.calculationLevel).toBe('score');
   });
@@ -480,10 +514,10 @@ describe('WorkspaceCodingStatisticsController', () => {
   ])('rejects ambiguous kappa calculation levels', async level => {
     await expect(controller.getCohensKappaStatistics(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'false',
+      false,
       undefined,
       undefined,
       undefined,
@@ -565,7 +599,7 @@ describe('WorkspaceCodingStatisticsController', () => {
       }
     ]);
 
-    const result = await controller.getCohensKappaStatistics(5, 'false');
+    const result = await controller.getCohensKappaStatistics(5, false);
 
     expect(result.variables[0].meanKappa).toBe(0.75);
     expect(result.variables[0].meanAgreement).toBe(0.875);
@@ -628,10 +662,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaStatisticsAsCsv(
       5,
-      'false',
+      false,
       'UNIT',
       'VAR',
-      'false',
+      false,
       undefined,
       undefined,
       undefined,
@@ -640,7 +674,7 @@ describe('WorkspaceCodingStatisticsController', () => {
     );
 
     expect(codingReviewService.getCodedVariablesForKappa)
-      .toHaveBeenCalledWith(5, false, [], [], [], 'code');
+      .toHaveBeenCalledWith(5, false, [], [], [], 'code', { unitName: 'UNIT', variableId: 'VAR' });
     expect(response.setHeader).toHaveBeenCalledWith(
       'Content-Type',
       'text/csv; charset=utf-8'
@@ -713,10 +747,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaStatisticsAsCsv(
       5,
-      'true',
+      true,
       '=UNIT',
       '+VAR',
-      'true',
+      true,
       undefined,
       undefined,
       undefined,
@@ -806,10 +840,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaSummaryAsCsv(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'true',
+      true,
       undefined,
       undefined,
       undefined,
@@ -900,10 +934,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaStatisticsAsXlsx(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'true',
+      true,
       undefined,
       undefined,
       undefined,
@@ -930,7 +964,7 @@ describe('WorkspaceCodingStatisticsController', () => {
       'xlsx-auth-token'
     );
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(response.send.mock.calls[0][0] as Buffer);
+    await workbook.xlsx.load(response.send.mock.calls[0][0] as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
     const summarySheet = workbook.getWorksheet('Übereinstimmung_gesamt');
     const pairwiseSheet = workbook.getWorksheet('Übereinstimmung_paarweise');
@@ -1026,10 +1060,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaStatisticsAsXlsx(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'true',
+      true,
       undefined,
       undefined,
       undefined,
@@ -1100,10 +1134,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaStatisticsAsXlsx(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'true',
+      true,
       undefined,
       undefined,
       undefined,
@@ -1114,7 +1148,7 @@ describe('WorkspaceCodingStatisticsController', () => {
     );
 
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(response.send.mock.calls[0][0] as Buffer);
+    await workbook.xlsx.load(response.send.mock.calls[0][0] as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
     const codingResultsSheet = workbook.getWorksheet('Kodierergebnisse');
 
@@ -1210,10 +1244,10 @@ describe('WorkspaceCodingStatisticsController', () => {
 
     await controller.exportCohensKappaStatisticsAsXlsx(
       5,
-      'true',
+      true,
       undefined,
       undefined,
-      'true',
+      true,
       undefined,
       undefined,
       undefined,
@@ -1224,7 +1258,7 @@ describe('WorkspaceCodingStatisticsController', () => {
     );
 
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(response.send.mock.calls[0][0] as Buffer);
+    await workbook.xlsx.load(response.send.mock.calls[0][0] as unknown as Parameters<typeof workbook.xlsx.load>[0]);
 
     const codingResultsSheet = workbook.getWorksheet('Kodierergebnisse');
 

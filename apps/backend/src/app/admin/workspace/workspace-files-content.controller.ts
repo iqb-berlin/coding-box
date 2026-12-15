@@ -2,10 +2,10 @@ import {
   BadRequestException,
   Controller,
   Get,
-  InternalServerErrorException,
   NotFoundException,
   Param,
-  UseGuards
+  UseGuards,
+  HttpException
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -16,6 +16,7 @@ import {
   ApiBadRequestResponse,
   ApiTags
 } from '@nestjs/swagger';
+import { getErrorMessage } from '../../utils/error.util';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceFilesService } from '../../database/services/workspace';
@@ -43,7 +44,7 @@ export class WorkspaceFilesContentController {
   })
   @ApiParam({
     name: 'unit_id',
-    type: Number,
+    type: String,
     required: true,
     description: 'The unique ID of the unit'
   })
@@ -59,14 +60,14 @@ export class WorkspaceFilesContentController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async getUnitContent(
     @Param('workspace_id') workspace_id: number,
-      @Param('unit_id') unit_id: number
+    @Param('unit_id') unit_id: string
   ): Promise<{ content: string }> {
     if (!workspace_id || workspace_id <= 0) {
       throw new BadRequestException(
         'Invalid workspace ID. Please provide a valid ID.'
       );
     }
-    if (!unit_id || unit_id <= 0) {
+    if (!unit_id?.trim()) {
       throw new BadRequestException(
         'Invalid unit ID. Please provide a valid ID.'
       );
@@ -79,14 +80,15 @@ export class WorkspaceFilesContentController {
       );
       return { content };
     } catch (error) {
-      if (error.message.includes('not found')) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      if (getErrorMessage(error).includes('not found')) {
         throw new NotFoundException(
           `Unit with ID ${unit_id} not found in workspace ${workspace_id}`
         );
       }
-      throw new InternalServerErrorException(
-        `Error retrieving unit content: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -119,7 +121,7 @@ export class WorkspaceFilesContentController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async getTestTakerContent(
     @Param('workspace_id') workspace_id: number,
-      @Param('testtaker_id') testtaker_id: string
+    @Param('testtaker_id') testtaker_id: string
   ): Promise<{ content: string }> {
     if (!workspace_id || workspace_id <= 0) {
       throw new BadRequestException(
@@ -140,15 +142,16 @@ export class WorkspaceFilesContentController {
       );
       return { content };
     } catch (error) {
-      if (error.message.includes('not found')) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      if (getErrorMessage(error).includes('not found')) {
         throw new NotFoundException(
           `TestTakers file with id ${testtaker_id} not found in workspace ${workspace_id}`
         );
       }
 
-      throw new InternalServerErrorException(
-        `Error retrieving TestTakers content: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -184,7 +187,7 @@ export class WorkspaceFilesContentController {
   @UseGuards(JwtAuthGuard, WorkspaceGuard)
   async getCodingSchemeFile(
     @Param('workspace_id') workspace_id: number,
-      @Param('coding_scheme_ref') coding_scheme_ref: string
+    @Param('coding_scheme_ref') coding_scheme_ref: string
   ): Promise<FileDownloadDto> {
     if (!workspace_id || workspace_id <= 0) {
       throw new BadRequestException(
@@ -197,18 +200,8 @@ export class WorkspaceFilesContentController {
       );
     }
 
-    try {
-      return await this.workspaceFilesService.getCodingSchemeByRef(
-        workspace_id,
-        coding_scheme_ref
-      );
-    } catch (error) {
-      if (error.status === 404) {
-        throw error;
-      }
-      throw new InternalServerErrorException(
-        `Error retrieving coding scheme file: ${error.message}`
-      );
-    }
+    const file = await this.workspaceFilesService.getCodingSchemeByRef(workspace_id, coding_scheme_ref);
+    if (!file) throw new NotFoundException('Coding scheme not found');
+    return file;
   }
 }

@@ -1,11 +1,21 @@
+import { computed } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { HttpErrorResponse } from '@angular/common/http';
 import { of, Subject, throwError } from 'rxjs';
+import { AuthRequestCancelledError } from '../../core/interceptors/auth-request-cancelled.error';
+import { AuthRefreshUnavailableError } from '../../core/interceptors/auth-refresh-unavailable.error';
 import { CodingJobBackendService } from '../../coding/services/coding-job-backend.service';
 import { ReplayCodingService } from './replay-coding.service';
 import { CodingJob } from '../../coding/models/coding-job.model';
-import { CodingScheme } from '../../models/coding-interfaces';
+import { CodeSelectedEvent, CodingScheme } from '../../models/coding-interfaces';
+
+// A macrotask boundary lets the complete native Promise queue settle before inspecting
+// the next queued request, without relying on Zone.js microtask scheduling.
+const settleQueuedMutations = () => new Promise<void>(resolve => {
+  setTimeout(resolve, 0);
+});
 
 describe('ReplayCodingService', () => {
   let service: ReplayCodingService;
@@ -16,6 +26,8 @@ describe('ReplayCodingService', () => {
   beforeEach(() => {
     codingJobBackendServiceMock = {
       updateCodingJob: jest.fn(),
+      updateCodingJobStatus: jest.fn(),
+      updateCodingJobComment: jest.fn(),
       pauseCodingJob: jest.fn(),
       resumeCodingJob: jest.fn(),
       submitCodingJob: jest.fn(),
@@ -48,8 +60,231 @@ describe('ReplayCodingService', () => {
     service = TestBed.inject(ReplayCodingService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
+  describe('reactive coding state readers', () => {
+    it('reuses counts across navigation and updates duplicate positions without rescanning the job', async () => {
+      const unit = {
+        id: 1, name: 'U', alias: null, bookletId: 1, testPerson: 'P', variableId: 'V'
+      };
+      const data = {
+        id: 1,
+        name: 'Replay',
+        currentUnitIndex: 0,
+        units: [unit, { ...unit, id: 2 }, { ...unit, id: 3, variableId: undefined }]
+      };
+      const key = jest.spyOn(service, 'generateCompositeKey');
+      const count = computed(() => service.getCompletedCount(data));
+      expect(count()).toBe(0);
+      expect(service.getProgressPercentage({ ...data, currentUnitIndex: 1 })).toBe(0);
+      expect(service.getOpenCount(data)).toBe(0);
+      expect(key).toHaveBeenCalledTimes(2);
+      key.mockClear();
+      await service.handleCodeSelected({
+        variableId: 'V',
+        code: null,
+        codingIssueOption: {
+          id: 'new', code: -2, label: 'New', description: 'Explain'
+        }
+      }, 'P', 'U', 1, data);
+      expect(count()).toBe(0);
+      service.updateLocalNotes('P', 'U', 'V', 'reason');
+      expect(count()).toBe(2);
+      expect(service.getProgressPercentage(data)).toBe(67);
+      service.updateLocalNotes('P', 'U', 'V', '');
+      expect(count()).toBe(0);
+      expect(key).toHaveBeenCalledTimes(3);
+      await service.handleCodeSelected({
+        variableId: 'V', code: { id: 1, label: 'one' } as never, codingIssueOption: null
+      }, 'P', 'U', 1, data);
+      expect(count()).toBe(2);
+      expect(service.getCompletedCount({ ...data, units: [unit] })).toBe(1);
+      await service.handleCodeSelected({ variableId: 'V', code: null, codingIssueOption: null }, 'P', 'U', 1, data);
+      expect(count()).toBe(0);
+    });
+
+    it('rebuilds the counts when a new session reuses the visible units', () => {
+      const data = {
+        id: 1,
+        name: 'Replay',
+        currentUnitIndex: 0,
+        units: [{
+          id: 1, name: 'U', alias: null, bookletId: 1, testPerson: 'P', variableId: 'V'
+        }]
+      };
+      const key = service.generateCompositeKey('P', 'U', 'V');
+      const session = {
+        units: [],
+        notes: {},
+        job: {
+          status: 'active', showScore: false, allowComments: true, suppressGeneralInstructions: false, comment: null
+        },
+        serverTimings: { totalMs: 1 }
+      };
+      expect(service.getCompletedCount(data)).toBe(0);
+      service.applyReplayCodingSession({ ...session, progress: { [key]: { id: 1, label: 'one' } } });
+      expect(service.getProgressPercentage(data)).toBe(100);
+      service.applyReplayCodingSession({ ...session, progress: { [`${key}:open`]: { id: -1, label: 'OPEN' } } });
+      expect(service.getCompletedCount(data)).toBe(0);
+      expect(service.getOpenCount(data)).toBe(1);
+    });
+
+    it('invalidates derived notes when local drafts change or are cleared', () => {
+      const notes = computed(() => service.getNotes('p1', 'u1', 'v1'));
+      expect(notes()).toBe('');
+
+      service.updateLocalNotes('p1', 'u1', 'v1', 'First draft');
+      expect(notes()).toBe('First draft');
+      service.updateLocalNotes('p1', 'u1', 'v1', 'Latest draft');
+      expect(notes()).toBe('Latest draft');
+      service.updateLocalNotes('p1', 'u1', 'v1', '   ');
+      expect(notes()).toBe('');
+    });
+
+    it('invalidates derived code and issue selections independently of progress readers', async () => {
+      const codeId = computed(() => service.getPreSelectedCodeId('p1', 'u1', 'v1'));
+      const issueId = computed(() => service.getPreSelectedCodingIssueOptionId('p1', 'u1', 'v1'));
+      expect(codeId()).toBeNull();
+      expect(issueId()).toBeNull();
+
+      await service.handleCodeSelected({
+        variableId: 'v1',
+        code: { id: 7, label: 'Code 7' } as never,
+        codingIssueOption: { id: 'uncertain', code: -1, label: 'Uncertain' }
+      }, 'p1', 'u1', 1, null);
+      expect(codeId()).toBe(7);
+      expect(issueId()).toBe(-1);
+
+      await service.handleCodeSelected({
+        variableId: 'v1', code: { id: 7, label: 'Code 7' } as never, codingIssueOption: null
+      }, 'p1', 'u1', 1, null);
+      expect(codeId()).toBe(7);
+      expect(issueId()).toBeNull();
+
+      await service.handleCodeSelected({
+        variableId: 'v1', code: null, codingIssueOption: null
+      }, 'p1', 'u1', 1, null);
+      expect(codeId()).toBeNull();
+      expect(issueId()).toBeNull();
+    });
+
+    it('invalidates total and unit-scoped open counts after recovery and coding', async () => {
+      const key = service.generateCompositeKey('p1', 'u1', 'v1');
+      const otherKey = service.generateCompositeKey('p2', 'u2', 'v2');
+      const unitsData = {
+        id: 1,
+        name: 'Replay',
+        currentUnitIndex: 0,
+        units: [{
+          id: 1, name: 'u1', alias: 'u1', bookletId: 0, testPerson: 'p1', variableId: 'v1'
+        }]
+      };
+      const total = computed(() => service.getOpenCount());
+      const scoped = computed(() => service.getOpenCount(unitsData));
+      expect(total()).toBe(0);
+      expect(scoped()).toBe(0);
+
+      service.restoreRecoverySnapshot({
+        codingJobId: null,
+        currentVariableId: 'v1',
+        selectedCodes: [],
+        pendingSelections: [],
+        openUnitKeys: [key, otherKey],
+        notes: [],
+        codingJobComment: ''
+      });
+      expect(total()).toBe(2);
+      expect(scoped()).toBe(1);
+
+      await service.handleCodeSelected({
+        variableId: 'v1', code: { id: 7, label: 'Code 7' } as never, codingIssueOption: null
+      }, 'p1', 'u1', 1, null);
+      expect(total()).toBe(1);
+      expect(scoped()).toBe(0);
+
+      service.resetCodingData();
+      expect(total()).toBe(0);
+      expect(scoped()).toBe(0);
+    });
+  });
+
+  it.each([true, false])('persists new-code-needed during a progress save (with regular code: %s)', async withRegularCode => {
+    const pending = new Subject<CodingJob>();
+    codingJobBackendServiceMock.saveCodingProgress.mockReturnValueOnce(pending).mockReturnValue(of({} as CodingJob));
+    codingJobBackendServiceMock.saveCodingNotes.mockReturnValue(of({} as CodingJob));
+    service.codingJobId = 100;
+    await service.saveNotes(1, 'p1', 'u1', 'v1', 'Existing saved explanation');
+    await service.flushPendingRowMutations();
+    const first = service.handleCodeSelected({
+      variableId: 'v1', code: { id: 1, label: 'Code 1' } as never, codingIssueOption: null
+    }, 'p1', 'u1', 1, null);
+    await settleQueuedMutations();
+    await settleQueuedMutations();
+    expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenCalledTimes(1);
+    const second = service.handleCodeSelected({
+      variableId: 'v1',
+      code: withRegularCode ? { id: 1, label: 'Code 1' } as never : null,
+      codingIssueOption: { id: 'new-code', code: -2, label: 'New code needed' }
+    }, 'p1', 'u1', 1, null);
+    pending.next({} as CodingJob);
+    pending.complete();
+    await Promise.all([first, second]);
+    await service.flushPendingRowMutations();
+    expect(service.getPreSelectedCodingIssueOptionId('p1', 'u1', 'v1')).toBe(-2);
+    expect(service.hasSaveError).toBe(false);
+    expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenLastCalledWith(1, 100, expect.objectContaining({
+      selectedCode: expect.objectContaining({ codingIssueOption: -2 })
+    }));
+  });
+
+  it('keeps new-code-needed unsaved after a failed pending note and persists it after retry', async () => {
+    const pending = new Subject<CodingJob>();
+    codingJobBackendServiceMock.saveCodingNotes.mockReturnValueOnce(pending).mockReturnValue(of({} as CodingJob));
+    codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(of({} as CodingJob));
+    service.codingJobId = 100;
+    const noteSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'Explanation').catch(error => error);
+    await service.handleCodeSelected({
+      variableId: 'v1',
+      code: null,
+      codingIssueOption: { id: 'new-code', code: -2, label: 'New code needed' }
+    }, 'p1', 'u1', 1, null);
+    expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
+    pending.error(new Error('Note failed'));
+    await noteSave;
+    expect(service.hasSaveError).toBe(true);
+    expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
+    await service.saveNotes(1, 'p1', 'u1', 'v1', 'Explanation');
+    await service.flushPendingRowMutations();
+    expect(service.hasSaveError).toBe(false);
+    expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenCalledWith(1, 100, expect.objectContaining({
+      selectedCode: expect.objectContaining({ codingIssueOption: -2 })
+    }));
+  });
+
+  it('does not persist new-code-needed if a newer queued note fails', async () => {
+    const firstNote = new Subject<CodingJob>();
+    const secondNote = new Subject<CodingJob>();
+    codingJobBackendServiceMock.saveCodingNotes
+      .mockReturnValueOnce(firstNote)
+      .mockReturnValueOnce(secondNote);
+    codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(of({} as CodingJob));
+    service.codingJobId = 100;
+
+    const firstSave = service.saveNotes(1, 'p1', 'u1', 'v1', '');
+    await settleQueuedMutations();
+    const secondSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'Unsaved explanation').catch(error => error);
+    await service.handleCodeSelected({
+      variableId: 'v1',
+      code: null,
+      codingIssueOption: { id: 'new-code', code: -2, label: 'New code needed' }
+    }, 'p1', 'u1', 1, null);
+
+    firstNote.next({} as CodingJob);
+    firstNote.complete();
+    await settleQueuedMutations();
+    await settleQueuedMutations();
+    expect(codingJobBackendServiceMock.saveCodingNotes).toHaveBeenCalledTimes(2);
+    secondNote.error(new Error('Latest note failed'));
+    await Promise.all([firstSave, secondSave]);
+    expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
   });
 
   it('should reuse consecutively parsed standalone VOCS data', () => {
@@ -87,21 +322,22 @@ describe('ReplayCodingService', () => {
   });
 
   describe('updateCodingJobStatus', () => {
-    it('should resume active status via dedicated backend endpoint', async () => {
-      codingJobBackendServiceMock.resumeCodingJob.mockReturnValue(of({} as CodingJob));
+    it('should update status via backend', async () => {
+      codingJobBackendServiceMock.updateCodingJobStatus.mockReturnValue(of({} as CodingJob));
       await service.updateCodingJobStatus(1, 100, 'active');
-      expect(codingJobBackendServiceMock.resumeCodingJob).toHaveBeenCalledWith(1, 100);
+      expect(codingJobBackendServiceMock.updateCodingJobStatus).toHaveBeenCalledWith(1, 100, 'active');
     });
 
     it('should pass the replay auth token to backend status updates', async () => {
-      codingJobBackendServiceMock.resumeCodingJob.mockReturnValue(of({} as CodingJob));
+      codingJobBackendServiceMock.updateCodingJobStatus.mockReturnValue(of({} as CodingJob));
       service.setAuthToken('replay-token');
 
       await service.updateCodingJobStatus(1, 100, 'active');
 
-      expect(codingJobBackendServiceMock.resumeCodingJob).toHaveBeenCalledWith(
+      expect(codingJobBackendServiceMock.updateCodingJobStatus).toHaveBeenCalledWith(
         1,
         100,
+        'active',
         'replay-token'
       );
     });
@@ -196,10 +432,14 @@ describe('ReplayCodingService', () => {
       expect(codingJobBackendServiceMock.getCodingJob).toHaveBeenCalledWith(1, 100, 'replay-token');
     });
 
-    it('should handle errors gracefully', async () => {
-      codingJobBackendServiceMock.getCodingProgress.mockReturnValue(of({}));
-      await service.loadSavedCodingProgress(1, 100);
+    it('propagates read failures so the replay view can report and retry them', async () => {
+      const failure = new Error('Progress request failed');
+      codingJobBackendServiceMock.getCodingProgress.mockReturnValue(throwError(() => failure));
+      codingJobBackendServiceMock.getCodingNotes.mockReturnValue(of({}));
+      codingJobBackendServiceMock.getCodingJob.mockReturnValue(of({} as CodingJob));
+      await expect(service.loadSavedCodingProgress(1, 100)).rejects.toBe(failure);
       expect(service.selectedCodes.size).toBe(0);
+      expect(service.notes.size).toBe(0);
     });
   });
 
@@ -254,6 +494,54 @@ describe('ReplayCodingService', () => {
   });
 
   describe('saveCodingProgress', () => {
+    it.each([
+      new HttpErrorResponse({ status: 403 }),
+      new HttpErrorResponse({ status: 401 }),
+      new AuthRequestCancelledError(),
+      new AuthRefreshUnavailableError()
+    ])('keeps the pending selection recoverable without replacing auth diagnostics for %s', async error => {
+      service.codingJobId = 100;
+      const event: CodeSelectedEvent = {
+        variableId: 'v1',
+        code: {
+          id: 7,
+          type: 'FULL_CREDIT',
+          label: 'Code 7',
+          score: 1,
+          ruleSetOperatorAnd: false,
+          ruleSets: [],
+          manualInstruction: ''
+        },
+        codingIssueOption: null
+      };
+      codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(throwError(() => error));
+
+      await expect(service.handleCodeSelected(event, 'p1', 'u1', 1, null)).rejects.toBe(error);
+
+      const key = service.generateCompositeKey('p1', 'u1', 'v1');
+      expect(service.createRecoverySnapshot()?.pendingSelections).toEqual([
+        [key, expect.objectContaining({ id: 7, label: 'Code 7' })]
+      ]);
+      expect(service.hasSaveError).toBe(true);
+      expect(snackBarMock.open).not.toHaveBeenCalled();
+
+      codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(of({} as CodingJob));
+      await service.handleCodeSelected(event, 'p1', 'u1', 1, null);
+      expect(service.getPreSelectedCodeId('p1', 'u1', 'v1')).toBe(7);
+      expect(service.hasSaveError).toBe(false);
+    });
+
+    it('keeps a coding save failure hint for other errors', async () => {
+      const error = new HttpErrorResponse({ status: 500 });
+      codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(throwError(() => error));
+
+      await expect(service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 7, label: 'Code 7' }))
+        .rejects.toBe(error);
+
+      expect(service.hasSaveError).toBe(true);
+      expect(snackBarMock.open).toHaveBeenCalled();
+    });
+
     it('should save progress via backend', async () => {
       codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(of({} as CodingJob));
       await service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 1, label: 'l' });
@@ -363,7 +651,7 @@ describe('ReplayCodingService', () => {
       service.setAuthToken('old-token');
 
       const firstSave = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 1, label: 'one' });
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(subjects).toHaveLength(1);
 
       const secondSave = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 2, label: 'two' });
@@ -374,7 +662,7 @@ describe('ReplayCodingService', () => {
       subjects[0].next({} as CodingJob);
       subjects[0].complete();
       await firstSave;
-      await Promise.resolve();
+      await settleQueuedMutations();
 
       expect(subjects).toHaveLength(2);
       expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenNthCalledWith(
@@ -410,8 +698,9 @@ describe('ReplayCodingService', () => {
       service.setAuthToken('old-token');
 
       const firstSave = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 1, label: 'one' });
-      await Promise.resolve();
+      await settleQueuedMutations();
       const secondSave = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 2, label: 'two' });
+      const secondFailure = expect(secondSave).rejects.toThrow('old save failed');
       service.resetCodingData();
       service.codingJobId = 200;
       service.setAuthToken('new-token');
@@ -419,9 +708,9 @@ describe('ReplayCodingService', () => {
       firstSubject.next({} as CodingJob);
       firstSubject.complete();
       await firstSave;
-      await Promise.resolve();
+      await settleQueuedMutations();
 
-      await expect(secondSave).rejects.toThrow('old save failed');
+      await secondFailure;
       expect(service.hasSaveError).toBe(false);
       expect(service.lastSaveError).toBeNull();
       expect(snackBarMock.open).not.toHaveBeenCalled();
@@ -433,13 +722,13 @@ describe('ReplayCodingService', () => {
       service.codingJobId = 100;
 
       const savePromise = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 1, label: 'one' });
-      await Promise.resolve();
+      await settleQueuedMutations();
       let didFlush = false;
       const flushPromise = service.flushPendingRowMutations().then(() => {
         didFlush = true;
       });
 
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(didFlush).toBe(false);
 
       pendingSave.next({} as CodingJob);
@@ -463,14 +752,14 @@ describe('ReplayCodingService', () => {
       };
 
       const savePromise = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 1, label: 'one' });
-      await Promise.resolve();
+      await settleQueuedMutations();
 
       expect(service.isUnitSavePending(unit)).toBe(true);
 
       pendingSave.next({} as CodingJob);
       pendingSave.complete();
       await savePromise;
-      await Promise.resolve();
+      await settleQueuedMutations();
 
       expect(service.isUnitSavePending(unit)).toBe(false);
     });
@@ -481,7 +770,7 @@ describe('ReplayCodingService', () => {
       service.codingJobId = 100;
 
       const savePromise = service.saveCodingProgress(1, 100, 'p1', 'u1', 'v1', { id: 1, label: 'one' });
-      await Promise.resolve();
+      await settleQueuedMutations();
       const flushPromise = service.flushPendingRowMutations();
 
       pendingSave.error(new Error('pending save failed'));
@@ -570,14 +859,14 @@ describe('ReplayCodingService', () => {
         null
       );
 
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(subjects.length).toBe(1);
       subjects[0].next({} as CodingJob);
       subjects[0].complete();
       await expect(first).resolves.toBeNull();
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(service.selectedCodes.size).toBe(0);
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(subjects.length).toBe(2);
 
       subjects[1].next({} as CodingJob);
@@ -605,7 +894,7 @@ describe('ReplayCodingService', () => {
         1,
         null
       );
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(subjects).toHaveLength(1);
 
       const second = service.handleCodeSelected(
@@ -624,7 +913,7 @@ describe('ReplayCodingService', () => {
       subjects[0].next({} as CodingJob);
       subjects[0].complete();
       await expect(first).resolves.toBeNull();
-      await Promise.resolve();
+      await settleQueuedMutations();
 
       expect(subjects).toHaveLength(2);
       expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenNthCalledWith(
@@ -784,7 +1073,7 @@ describe('ReplayCodingService', () => {
 
       await service.pauseCodingJob(1, 100);
 
-      expect(codingJobBackendServiceMock.updateCodingJob).not.toHaveBeenCalled();
+      expect(codingJobBackendServiceMock.updateCodingJobStatus).not.toHaveBeenCalled();
     });
 
     it('uses keepalive status update for unload pauses', () => {
@@ -815,6 +1104,33 @@ describe('ReplayCodingService', () => {
   });
 
   describe('saveNotes', () => {
+    it.each([
+      new HttpErrorResponse({ status: 403 }),
+      new HttpErrorResponse({ status: 401 }),
+      new AuthRequestCancelledError(),
+      new AuthRefreshUnavailableError()
+    ])('preserves auth diagnostics and the pending draft for %s', async error => {
+      service.codingJobId = 100;
+      codingJobBackendServiceMock.saveCodingNotes.mockReturnValue(throwError(() => error));
+
+      await expect(service.saveNotes(1, 'person', 'UNIT', 'VAR', 'pending draft')).rejects.toBe(error);
+
+      expect(service.getNotes('person', 'UNIT', 'VAR')).toBe('pending draft');
+      expect(service.lastSaveError).not.toBeNull();
+      expect(snackBarMock.open).not.toHaveBeenCalled();
+      codingJobBackendServiceMock.saveCodingNotes.mockReturnValue(of({} as CodingJob));
+      await service.saveNotes(1, 'person', 'UNIT', 'VAR', 'pending draft');
+      expect(service.lastSaveError).toBeNull();
+    });
+
+    it('keeps a save failure hint for non-authentication errors', async () => {
+      service.codingJobId = 100;
+      const error = new HttpErrorResponse({ status: 500 });
+      codingJobBackendServiceMock.saveCodingNotes.mockReturnValue(throwError(() => error));
+      await expect(service.saveNotes(1, 'person', 'UNIT', 'VAR', 'pending draft')).rejects.toBe(error);
+      expect(snackBarMock.open).toHaveBeenCalled();
+    });
+
     it('saves notes without sending a dummy selected code', async () => {
       codingJobBackendServiceMock.saveCodingNotes.mockReturnValue(of({} as CodingJob));
       service.codingJobId = 100;
@@ -873,7 +1189,7 @@ describe('ReplayCodingService', () => {
       service.setAuthToken('old-token');
 
       const firstSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'first');
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(subjects).toHaveLength(1);
 
       const secondSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'second');
@@ -884,7 +1200,7 @@ describe('ReplayCodingService', () => {
       subjects[0].next({} as CodingJob);
       subjects[0].complete();
       await firstSave;
-      await Promise.resolve();
+      await settleQueuedMutations();
 
       expect(subjects).toHaveLength(2);
       expect(codingJobBackendServiceMock.saveCodingNotes).toHaveBeenNthCalledWith(
@@ -906,6 +1222,32 @@ describe('ReplayCodingService', () => {
 
       const noteKey = service.generateCompositeKey('p1', 'u1', 'v1');
       expect(service.notes.has(noteKey)).toBe(false);
+    });
+
+    it('keeps the newest note visible while earlier saves are still pending', async () => {
+      const subjects: Subject<CodingJob>[] = [];
+      codingJobBackendServiceMock.saveCodingNotes.mockImplementation(() => {
+        const subject = new Subject<CodingJob>();
+        subjects.push(subject);
+        return subject.asObservable();
+      });
+      service.codingJobId = 100;
+
+      const firstSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'P');
+      await settleQueuedMutations();
+      const secondSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'Persisted live note');
+      expect(service.getNotes('p1', 'u1', 'v1')).toBe('Persisted live note');
+
+      subjects[0].next({} as CodingJob);
+      subjects[0].complete();
+      await firstSave;
+      await settleQueuedMutations();
+      expect(service.getNotes('p1', 'u1', 'v1')).toBe('Persisted live note');
+
+      subjects[1].next({} as CodingJob);
+      subjects[1].complete();
+      await secondSave;
+      expect(service.getNotes('p1', 'u1', 'v1')).toBe('Persisted live note');
     });
 
     it('keeps note save errors until the failed note saves successfully', async () => {
@@ -1007,7 +1349,7 @@ describe('ReplayCodingService', () => {
       });
 
       const noteSave = service.saveNotes(1, 'p1', 'u1', 'v1', 'needs a new code');
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(codingJobBackendServiceMock.saveCodingNotes).toHaveBeenCalledTimes(1);
 
       const regularSave = service.handleCodeSelected(
@@ -1021,14 +1363,14 @@ describe('ReplayCodingService', () => {
         1,
         null
       );
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
 
       noteSubject.next({} as CodingJob);
       noteSubject.complete();
       await noteSave;
-      await Promise.resolve();
-      await Promise.resolve();
+      await settleQueuedMutations();
+      await settleQueuedMutations();
 
       expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenCalledTimes(1);
       expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenCalledWith(
@@ -1084,14 +1426,14 @@ describe('ReplayCodingService', () => {
         null
       );
       await newCodeNeededSelection;
-      await Promise.resolve();
+      await settleQueuedMutations();
       expect(codingJobBackendServiceMock.saveCodingNotes).toHaveBeenCalledTimes(1);
       expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
 
       noteSubject.next({} as CodingJob);
       noteSubject.complete();
-      await Promise.resolve();
-      await Promise.resolve();
+      await settleQueuedMutations();
+      await settleQueuedMutations();
 
       expect(codingJobBackendServiceMock.saveCodingProgress).toHaveBeenCalledWith(
         1,
@@ -1225,7 +1567,7 @@ describe('ReplayCodingService', () => {
       codingJobBackendServiceMock.saveCodingProgress.mockReturnValue(of({} as CodingJob));
       codingJobBackendServiceMock.saveCodingNotes.mockReturnValue(of({} as CodingJob));
       const pendingCommentSave = new Subject<CodingJob>();
-      codingJobBackendServiceMock.updateCodingJob.mockReturnValueOnce(pendingCommentSave.asObservable());
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValueOnce(pendingCommentSave.asObservable());
       service.codingJobId = 100;
       const commentSavePromise = service.saveCodingJobComment(1, 'comment');
 
@@ -1247,8 +1589,8 @@ describe('ReplayCodingService', () => {
 
       codingJobBackendServiceMock.saveCodingProgress.mockClear();
       codingJobBackendServiceMock.saveCodingNotes.mockClear();
-      codingJobBackendServiceMock.updateCodingJob.mockClear();
-      codingJobBackendServiceMock.updateCodingJob.mockReturnValue(of({} as CodingJob));
+      codingJobBackendServiceMock.updateCodingJobComment.mockClear();
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValue(of({} as CodingJob));
 
       service.resetCodingData();
       service.codingJobId = 100;
@@ -1281,7 +1623,7 @@ describe('ReplayCodingService', () => {
           notes: 'note'
         }
       );
-      expect(codingJobBackendServiceMock.updateCodingJob).toHaveBeenCalledWith(1, 100, { comment: 'comment' });
+      expect(codingJobBackendServiceMock.updateCodingJobComment).toHaveBeenCalledWith(1, 100, 'comment');
     });
 
     it('keeps recovered coding state unsaved when required context is missing', async () => {
@@ -1291,7 +1633,7 @@ describe('ReplayCodingService', () => {
 
       expect(codingJobBackendServiceMock.saveCodingProgress).not.toHaveBeenCalled();
       expect(codingJobBackendServiceMock.saveCodingNotes).not.toHaveBeenCalled();
-      expect(codingJobBackendServiceMock.updateCodingJob).not.toHaveBeenCalled();
+      expect(codingJobBackendServiceMock.updateCodingJobComment).not.toHaveBeenCalled();
     });
 
     it('rejects recovered coding state when the recovered job comment cannot be saved', async () => {
@@ -1306,7 +1648,7 @@ describe('ReplayCodingService', () => {
         codingJobComment: 'comment',
         codingJobCommentChanged: true
       });
-      codingJobBackendServiceMock.updateCodingJob.mockReturnValue(throwError(() => new Error('save failed')));
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValue(throwError(() => new Error('save failed')));
 
       await expect(service.saveRecoveredCodingState(1, null)).rejects.toThrow('save failed');
     });
@@ -1314,7 +1656,7 @@ describe('ReplayCodingService', () => {
     it('persists recovered cleared coding job comments', async () => {
       service.codingJobId = 100;
       service.codingJobComment = 'comment before timeout';
-      codingJobBackendServiceMock.updateCodingJob.mockReturnValue(of({} as CodingJob));
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValue(of({} as CodingJob));
 
       expect(service.restoreRecoverySnapshot({
         codingJobId: 100,
@@ -1329,12 +1671,12 @@ describe('ReplayCodingService', () => {
 
       await expect(service.saveRecoveredCodingState(1, null)).resolves.toBe(true);
 
-      expect(codingJobBackendServiceMock.updateCodingJob).toHaveBeenCalledWith(1, 100, { comment: '' });
+      expect(codingJobBackendServiceMock.updateCodingJobComment).toHaveBeenCalledWith(1, 100, '');
     });
 
     it('captures pending cleared coding job comments in recovery snapshots', async () => {
       const pendingCommentSave = new Subject<CodingJob>();
-      codingJobBackendServiceMock.updateCodingJob.mockReturnValue(pendingCommentSave.asObservable());
+      codingJobBackendServiceMock.updateCodingJobComment.mockReturnValue(pendingCommentSave.asObservable());
       service.codingJobId = 100;
 
       const commentSavePromise = service.saveCodingJobComment(1, '');
@@ -1356,7 +1698,7 @@ describe('ReplayCodingService', () => {
     it('keeps the latest overlapping coding job comment save recoverable after an earlier save completes', async () => {
       const firstCommentSave = new Subject<CodingJob>();
       const latestCommentSave = new Subject<CodingJob>();
-      codingJobBackendServiceMock.updateCodingJob
+      codingJobBackendServiceMock.updateCodingJobComment
         .mockReturnValueOnce(firstCommentSave.asObservable())
         .mockReturnValueOnce(latestCommentSave.asObservable());
       service.codingJobId = 100;
@@ -1421,7 +1763,7 @@ describe('ReplayCodingService', () => {
       await service.resumeCodingJob(1, 100);
       await service.submitCodingJob(1, 100);
 
-      expect(codingJobBackendServiceMock.updateCodingJob).not.toHaveBeenCalled();
+      expect(codingJobBackendServiceMock.updateCodingJobComment).not.toHaveBeenCalled();
       expect(codingJobBackendServiceMock.pauseCodingJob).not.toHaveBeenCalled();
       expect(codingJobBackendServiceMock.resumeCodingJob).not.toHaveBeenCalled();
       expect(codingJobBackendServiceMock.submitCodingJob).not.toHaveBeenCalled();

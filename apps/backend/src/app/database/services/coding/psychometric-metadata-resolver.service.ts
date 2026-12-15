@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Inject, BadRequestException, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ILike, Repository } from 'typeorm';
 import {
@@ -7,7 +7,7 @@ import {
   PsychometricDomainSelection
 } from '../../../../../../../api-dto/coding/psychometric-discrimination.dto';
 import FileUpload from '../../entities/file_upload.entity';
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
 import { MissingsProfilesService } from './missings-profiles.service';
 import {
   getPsychometricLogicalKey,
@@ -41,7 +41,7 @@ export class PsychometricMetadataResolver {
   constructor(
     @InjectRepository(FileUpload)
     private readonly fileUploadRepository: Repository<FileUpload>,
-    private readonly workspaceFilesService: WorkspaceFilesService,
+    @Inject(WORKSPACE_FILE_METADATA_READER) private readonly workspaceFilesService: WorkspaceFileMetadataReader,
     private readonly missingsProfilesService: MissingsProfilesService
   ) {}
 
@@ -158,6 +158,17 @@ export class PsychometricMetadataResolver {
           return [getPsychometricLogicalKey(unit.unitName, variableId)];
         })
       );
+      const resolvedAliasKeys = new Set(
+        resolvedItems.flatMap(({ resolution }) => {
+          if (resolution.issue || !resolution.variable) {
+            return [];
+          }
+          const variableAlias = String(
+            resolution.variable.alias || resolution.variable.id
+          ).trim();
+          return [getPsychometricLogicalKey(unit.unitName, variableAlias)];
+        })
+      );
 
       resolvedItems
         .forEach(({
@@ -259,11 +270,18 @@ export class PsychometricMetadataResolver {
           items.push(mappedItem);
           mappingSourceByKey.set(key, mappingSource);
 
-          [variableId, sourceVariableId].forEach(responseVariableId => {
+          [variableId, sourceVariableId].forEach((responseVariableId, index) => {
             const logicalKey = getPsychometricLogicalKey(
               unit.unitName,
               responseVariableId
             );
+            const isDistinctSourceId =
+              index === 1 &&
+              normalizePsychometricVariableKey(sourceVariableId) !==
+              normalizePsychometricVariableKey(variableId);
+            if (isDistinctSourceId && resolvedAliasKeys.has(logicalKey)) {
+              return;
+            }
             const existing = byLogicalKey.get(logicalKey);
             if (existing && existing !== mappedItem) {
               const message =
@@ -374,14 +392,14 @@ export class PsychometricMetadataResolver {
     const mappingIssueCount = mapping.issues.length;
     const mappingFallbackCount = mapping.fallbacks.length;
     const candidates = new Map<
-    string,
-    {
-      scope: PsychometricMetadataScope;
-      profileId: string;
-      entryId: string;
-      label: string;
-      valuesByItem: Map<string, MetadataScalarValue[]>;
-    }
+      string,
+      {
+        scope: PsychometricMetadataScope;
+        profileId: string;
+        entryId: string;
+        label: string;
+        valuesByItem: Map<string, MetadataScalarValue[]>;
+      }
     >();
 
     mapping.items.forEach(item => {
@@ -447,12 +465,12 @@ export class PsychometricMetadataResolver {
     itemId: string,
     vomdVariableId: string
   ): {
-      variable?: PsychometricMappedItem['variable'];
-      issue?: string;
-      issueCode?: PsychometricMappingIssueCode;
-      fallbackNote?: string;
-    } {
-    const variableCandidates = this.findVariableCandidates(
+    variable?: PsychometricMappedItem['variable'];
+    issue?: string;
+    issueCode?: PsychometricMappingIssueCode;
+    fallbackNote?: string;
+  } {
+    const variableCandidates = this.findVariableCandidatesByAlias(
       unit.variables,
       vomdVariableId
     );
@@ -470,7 +488,7 @@ export class PsychometricMetadataResolver {
       normalizePsychometricVariableKey(itemId) !==
       normalizePsychometricVariableKey(vomdVariableId);
     const fallbackCandidates = canTryItemId ?
-      this.findVariableCandidates(unit.variables, itemId) :
+      this.findVariableCandidatesByAlias(unit.variables, itemId) :
       [];
     if (fallbackCandidates.length === 1) {
       const reason = vomdVariableId ?
@@ -514,12 +532,12 @@ export class PsychometricMetadataResolver {
         return 'Im betroffenen VOMD-Item eine eindeutige Item-ID ergänzen.';
       case 'missing-variable-id':
       case 'variable-not-found':
-        return 'variableId im VOMD-Item mit ID oder Alias der Unit-/VOCS-' +
+        return 'variableId im VOMD-Item mit dem Alias der Unit-/VOCS-' +
           'Variable abgleichen und korrigieren.';
       case 'ambiguous-variable':
       case 'ambiguous-item-fallback':
       case 'ambiguous-variable-mapping':
-        return 'Doppelte Variablen-IDs oder -Aliasse bereinigen und im ' +
+        return 'Doppelte Variablen-Aliasse bereinigen und im ' +
           'VOMD-Item eine eindeutige variableId setzen.';
       case 'duplicate-vomd-item':
         return 'Veraltete oder doppelte VOMD-Items entfernen und die ' +
@@ -529,7 +547,7 @@ export class PsychometricMetadataResolver {
     }
   }
 
-  private findVariableCandidates(
+  private findVariableCandidatesByAlias(
     variables: PsychometricMappedItem['variable'][],
     identifier: string
   ): PsychometricMappedItem['variable'][] {
@@ -537,10 +555,9 @@ export class PsychometricMetadataResolver {
     if (!normalizedIdentifier) {
       return [];
     }
-    return variables.filter(variable => [variable.alias, variable.id]
-      .map(value => normalizePsychometricVariableKey(value))
-      .includes(normalizedIdentifier)
-    );
+    return variables.filter(variable => (
+      normalizePsychometricVariableKey(variable.alias) === normalizedIdentifier
+    ));
   }
 
   private async loadVomdDocuments(
@@ -560,7 +577,9 @@ export class PsychometricMetadataResolver {
           file_id: ILike('%.vomd')
         }
       ],
-      select: ['id', 'file_id', 'filename', 'data']
+      select: {
+        id: true, file_id: true, filename: true, data: true
+      }
     });
     const uniqueFiles = Array.from(
       new Map(files.map(file => [file.id, file])).values()
@@ -606,14 +625,14 @@ export class PsychometricMetadataResolver {
 
   private addCandidateEntries(
     candidates: Map<
-    string,
-    {
-      scope: PsychometricMetadataScope;
-      profileId: string;
-      entryId: string;
-      label: string;
-      valuesByItem: Map<string, MetadataScalarValue[]>;
-    }
+      string,
+      {
+        scope: PsychometricMetadataScope;
+        profileId: string;
+        entryId: string;
+        label: string;
+        valuesByItem: Map<string, MetadataScalarValue[]>;
+      }
     >,
     item: PsychometricMappedItem,
     scope: PsychometricMetadataScope,

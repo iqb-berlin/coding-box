@@ -1,7 +1,9 @@
 import 'reflect-metadata';
-import { BadRequestException } from '@nestjs/common';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { BadRequestException, RequestMethod } from '@nestjs/common';
+import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
+import { JwtOrWorkspaceTokenAuthGuard } from '../../auth/jwt-or-workspace-token-auth.guard';
+import { WORKSPACE_TOKEN_SCOPE_CODING_JOB_OPERATE } from '../../auth/workspace-token';
 import { AccessLevelGuard } from '../../admin/workspace/access-level.guard';
 import { WorkspaceGuard } from '../../admin/workspace/workspace.guard';
 import { WsgCodingJobController } from './coding-job.controller';
@@ -16,11 +18,14 @@ describe('WsgCodingJobController', () => {
   let codingJobService: {
     getCodingJobs: jest.Mock;
     getCodingJob: jest.Mock;
+    getCodingJobByIdForWorkspace: jest.Mock;
+    getCodingJobStart: jest.Mock;
     getCodingJobUnits: jest.Mock;
     getCodingJobReplaySession: jest.Mock;
     getBulkCodingProgress: jest.Mock;
     createCodingJob: jest.Mock;
     updateCodingJob: jest.Mock;
+    startCodingJob: jest.Mock;
     pauseCodingJob: jest.Mock;
     resumeCodingJob: jest.Mock;
     submitCodingJob: jest.Mock;
@@ -54,6 +59,8 @@ describe('WsgCodingJobController', () => {
         limit: undefined
       }),
       getCodingJob: jest.fn().mockResolvedValue({ codingJob: { id: 123 } }),
+      getCodingJobByIdForWorkspace: jest.fn().mockResolvedValue({ id: 123, workspace_id: 47 }),
+      getCodingJobStart: jest.fn().mockResolvedValue({ total: 0, first: null }),
       getCodingJobUnits: jest.fn().mockResolvedValue([]),
       getCodingJobReplaySession: jest.fn().mockResolvedValue({
         units: [],
@@ -70,7 +77,8 @@ describe('WsgCodingJobController', () => {
       }),
       getBulkCodingProgress: jest.fn().mockResolvedValue({}),
       createCodingJob: jest.fn().mockResolvedValue({ id: 124 }),
-      updateCodingJob: jest.fn(),
+      updateCodingJob: jest.fn().mockResolvedValue({ id: 123 }),
+      startCodingJob: jest.fn().mockResolvedValue({ id: 123, status: 'active' }),
       pauseCodingJob: jest.fn().mockResolvedValue({ id: 123, status: 'paused' }),
       resumeCodingJob: jest.fn().mockResolvedValue({ id: 123, status: 'active' }),
       submitCodingJob: jest.fn().mockResolvedValue({ id: 123, status: 'completed' }),
@@ -101,7 +109,6 @@ describe('WsgCodingJobController', () => {
   it.each([
     'transferCodingCases',
     'createCodingJob',
-    'updateCodingJob',
     'deleteCodingJob',
     'restartCodingJobWithOpenUnits'
   ] as const)('requires coding-manager access for %s', methodName => {
@@ -115,6 +122,41 @@ describe('WsgCodingJobController', () => {
     expect(Reflect.getMetadata('accessLevel', handler)).toBe(2);
   });
 
+  it('restores the human-authenticated submit-review route for assigned coders', async () => {
+    const handler = WsgCodingJobController.prototype.submitCodingJobForReview;
+    codingJobService.updateCodingJob.mockResolvedValue({
+      id: 123,
+      workspace_id: 47,
+      status: 'review'
+    } as never);
+
+    const result = await controller.submitCodingJobForReview(47, 123, req);
+
+    expect(Reflect.getMetadata(PATH_METADATA, handler)).toBe(':id/submit-review');
+    expect(Reflect.getMetadata(METHOD_METADATA, handler)).toBe(RequestMethod.POST);
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+      JwtAuthGuard,
+      WorkspaceGuard
+    ]);
+    expect(codingJobService.assertUserCanCodeCodingJob).toHaveBeenCalledWith(123, 47, 5);
+    expect(codingJobService.updateCodingJob).toHaveBeenCalledWith(123, 47, { status: 'review' }, 5, true);
+    expect(result.status).toBe('review');
+  });
+
+  it('allows operate workspace tokens for updateCodingJob while keeping coding-manager access', () => {
+    const handler = WsgCodingJobController.prototype.updateCodingJob;
+
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+      JwtOrWorkspaceTokenAuthGuard,
+      WorkspaceGuard,
+      AccessLevelGuard
+    ]);
+    expect(Reflect.getMetadata('workspaceTokenScopes', handler)).toEqual([
+      WORKSPACE_TOKEN_SCOPE_CODING_JOB_OPERATE
+    ]);
+    expect(Reflect.getMetadata('accessLevel', handler)).toBe(2);
+  });
+
   it.each([
     'pauseCodingJob',
     'resumeCodingJob',
@@ -124,14 +166,37 @@ describe('WsgCodingJobController', () => {
     const handler = WsgCodingJobController.prototype[methodName];
 
     expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
-      JwtAuthGuard,
+      JwtOrWorkspaceTokenAuthGuard,
       WorkspaceGuard
+    ]);
+    expect(Reflect.getMetadata('workspaceTokenScopes', handler)).toEqual([
+      WORKSPACE_TOKEN_SCOPE_CODING_JOB_OPERATE
     ]);
     expect(Reflect.getMetadata('accessLevel', handler)).toBeUndefined();
   });
 
+  it.each([
+    'getCodingJob',
+    'updateCodingJobStatus',
+    'updateCodingJobComment',
+    'saveCodingProgress',
+    'saveCodingNotes',
+    'getCodingProgress',
+    'getCodingJobUnits'
+  ] as const)('allows scoped workspace tokens for %s', methodName => {
+    const handler = WsgCodingJobController.prototype[methodName];
+
+    expect(Reflect.getMetadata(GUARDS_METADATA, handler)).toEqual([
+      JwtOrWorkspaceTokenAuthGuard,
+      WorkspaceGuard
+    ]);
+    expect(Reflect.getMetadata('workspaceTokenScopes', handler)).toEqual([
+      WORKSPACE_TOKEN_SCOPE_CODING_JOB_OPERATE
+    ]);
+  });
+
   it('passes onlyOpen=true to the coding job service when requested', async () => {
-    await controller.getCodingJobUnits(47, 123, req, 'true');
+    await controller.getCodingJobUnits(47, 123, req, true);
 
     expect(codingJobService.assertUserCanAccessCodingJob).toHaveBeenCalledWith(
       123,
@@ -153,7 +218,7 @@ describe('WsgCodingJobController', () => {
       47,
       123,
       req,
-      'true'
+      true
     );
 
     expect(codingJobService.assertUserCanAccessCodingJob).toHaveBeenCalledWith(
@@ -198,9 +263,7 @@ describe('WsgCodingJobController', () => {
   });
 
   it('changes completed jobs back to active when starting them again', async () => {
-    codingJobService.getCodingJob.mockResolvedValue({
-      codingJob: { id: 123, status: 'completed' }
-    });
+    codingJobService.getCodingJobByIdForWorkspace.mockResolvedValue({ id: 123, workspace_id: 47, status: 'completed' });
 
     await controller.startCodingJob(47, 123, req);
 
@@ -212,38 +275,34 @@ describe('WsgCodingJobController', () => {
     expect(
       codingJobService.assertUserCanAccessCodingJob
     ).not.toHaveBeenCalled();
-    expect(codingJobService.updateCodingJob).toHaveBeenCalledWith(123, 47, {
-      status: 'active'
-    });
+    expect(codingJobService.startCodingJob).toHaveBeenCalledWith(123, 47, 5);
   });
 
   it.each(['review', 'results_applied'])(
     'does not change %s jobs to active when preparing replay data',
     async status => {
-      codingJobService.getCodingJob.mockResolvedValue({
-        codingJob: { id: 123, status }
-      });
+      codingJobService.getCodingJobByIdForWorkspace.mockResolvedValue({ id: 123, workspace_id: 47, status });
 
       await controller.startCodingJob(47, 123, req);
 
-      expect(codingJobService.updateCodingJob).not.toHaveBeenCalled();
+      expect(codingJobService.startCodingJob).not.toHaveBeenCalled();
     }
   );
 
-  it('allows assigned coders to submit completed coding jobs for review', async () => {
-    codingJobService.updateCodingJob.mockResolvedValue({
+  it('allows assigned coders to submit coding jobs', async () => {
+    codingJobService.submitCodingJob.mockResolvedValue({
       id: 123,
       workspace_id: 47,
       name: 'Job',
-      status: 'review'
+      status: 'completed'
     });
 
     await expect(
-      controller.submitCodingJobForReview(47, 123, req)
+      controller.submitCodingJob(47, 123, req)
     ).resolves.toMatchObject({
       id: 123,
       workspace_id: 47,
-      status: 'review'
+      status: 'completed'
     });
 
     expect(codingJobService.assertUserCanCodeCodingJob).toHaveBeenCalledWith(
@@ -251,9 +310,7 @@ describe('WsgCodingJobController', () => {
       47,
       5
     );
-    expect(codingJobService.updateCodingJob).toHaveBeenCalledWith(123, 47, {
-      status: 'review'
-    });
+    expect(codingJobService.submitCodingJob).toHaveBeenCalledWith(123, 47, 5);
   });
 
   it.each([
@@ -271,21 +328,18 @@ describe('WsgCodingJobController', () => {
     expect(
       codingJobService.assertUserCanAccessCodingJob
     ).not.toHaveBeenCalled();
-    expect(codingJobService[serviceMethod]).toHaveBeenCalledWith(123, 47);
+    expect(codingJobService[serviceMethod]).toHaveBeenCalledWith(123, 47, 5);
   });
 
   it('prepares read-only reviews with management access and without changing job state', async () => {
-    codingJobService.getCodingJobUnits.mockResolvedValue([
-      {
-        unitName: 'UNIT',
-        variableId: 'VAR'
-      }
-    ]);
+    codingJobService.getCodingJobStart.mockResolvedValue({
+      total: 12, first: { unitName: 'UNIT', variableId: 'VAR' }
+    });
 
     await expect(
       controller.prepareCodingJobReview(47, 123, req)
     ).resolves.toEqual({
-      total: 1,
+      total: 12,
       firstReplayUrl: 'http://localhost/#/replay/p/u/0/v'
     });
 
@@ -296,7 +350,8 @@ describe('WsgCodingJobController', () => {
     );
     expect(codingJobService.assertUserCanCodeCodingJob).not.toHaveBeenCalled();
     expect(codingJobService.updateCodingJob).not.toHaveBeenCalled();
-    expect(codingJobService.getCodingJobUnits).toHaveBeenCalledWith(123, false);
+    expect(codingJobService.getCodingJobStart).toHaveBeenCalledWith({ id: 123, workspace_id: 47 }, false);
+    expect(codingJobService.getCodingJobUnits).not.toHaveBeenCalled();
     expect(
       codingReplayService.generateReplayUrlsForItemsBulk
     ).toHaveBeenCalledWith(
@@ -326,7 +381,7 @@ describe('WsgCodingJobController', () => {
     expect(
       codingJobService.assertUserCanAccessCodingJob
     ).not.toHaveBeenCalled();
-    expect(codingJobService.saveCodingProgress).toHaveBeenCalled();
+    expect(codingJobService.saveCodingProgress).toHaveBeenCalledWith(123, expect.objectContaining({ unitId: 'u' }), 5);
   });
 
   it('uses manager access for saving coding issue review progress', async () => {
@@ -374,31 +429,47 @@ describe('WsgCodingJobController', () => {
     expect(
       codingJobService.assertUserCanAccessCodingJob
     ).not.toHaveBeenCalled();
-    expect(codingJobService.saveCodingNotes).toHaveBeenCalled();
+    expect(codingJobService.saveCodingNotes).toHaveBeenCalledWith(123, expect.objectContaining({ notes: 'note' }), 5);
   });
 
-  it('uses manager access for saving coding issue review notes', async () => {
-    await controller.saveCodingNotes(
-      47,
-      123,
-      {
-        testPerson: 'p@c@b',
-        unitId: 'u',
-        variableId: 'v',
-        notes: 'note',
-        issueReview: true
-      } as never,
-      req
-    );
+  it('uses general access for regular coding job updates', async () => {
+    await controller.updateCodingJob(47, 123, { name: 'New name' } as never, req);
 
+    expect(codingJobService.assertUserCanAccessCodingJob).toHaveBeenCalledWith(123, 47, 5);
     expect(codingJobService.assertUserCanCodeCodingJob).not.toHaveBeenCalled();
-    expect(usersService.getUserAccessLevel).toHaveBeenCalledWith(5, 47);
-    expect(codingJobService.saveCodingIssueReviewNotes).toHaveBeenCalledWith(
+    expect(codingJobService.updateCodingJob).toHaveBeenCalledWith(
       123,
-      5,
-      expect.objectContaining({ issueReview: true })
+      47,
+      { name: 'New name' },
+      5
     );
-    expect(codingJobService.saveCodingNotes).not.toHaveBeenCalled();
+  });
+
+  it('uses coding access and only forwards status for replay status updates', async () => {
+    await controller.updateCodingJobStatus(47, 123, { status: 'paused' }, req);
+
+    expect(codingJobService.assertUserCanCodeCodingJob).toHaveBeenCalledWith(123, 47, 5);
+    expect(codingJobService.assertUserCanAccessCodingJob).not.toHaveBeenCalled();
+    expect(codingJobService.updateCodingJob).toHaveBeenCalledWith(
+      123,
+      47,
+      { status: 'paused' },
+      5,
+      true
+    );
+  });
+
+  it('uses general access and only forwards comment for replay comment updates', async () => {
+    await controller.updateCodingJobComment(47, 123, { comment: 'review note' }, req);
+
+    expect(codingJobService.assertUserCanAccessCodingJob).toHaveBeenCalledWith(123, 47, 5);
+    expect(codingJobService.assertUserCanCodeCodingJob).not.toHaveBeenCalled();
+    expect(codingJobService.updateCodingJob).toHaveBeenCalledWith(
+      123,
+      47,
+      { comment: 'review note' },
+      5
+    );
   });
 
   it('rejects jobDefinitionId on direct coding job creates', async () => {
@@ -406,7 +477,7 @@ describe('WsgCodingJobController', () => {
       controller.createCodingJob(47, {
         name: 'Direct job',
         jobDefinitionId: 9
-      } as never)
+      } as never, { user: { id: 7 } } as never)
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(codingJobService.createCodingJob).not.toHaveBeenCalled();
@@ -414,7 +485,7 @@ describe('WsgCodingJobController', () => {
 
   it('rejects direct coding job creates without a request body', async () => {
     await expect(
-      controller.createCodingJob(47, undefined as never)
+      controller.createCodingJob(47, undefined as never, { user: { id: 7 } } as never)
     ).rejects.toBeInstanceOf(BadRequestException);
 
     expect(codingJobService.createCodingJob).not.toHaveBeenCalled();
@@ -569,7 +640,7 @@ describe('WsgCodingJobController', () => {
       'updatedAt',
       'asc',
       'none',
-      'true',
+      true,
       req
     );
 

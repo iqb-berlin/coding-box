@@ -1,14 +1,18 @@
 import {
-  Injectable, Logger, BadRequestException, ForbiddenException
+  Injectable, Logger, BadRequestException, ForbiddenException, NotFoundException
 } from '@nestjs/common';
-import { In, MoreThan, Repository } from 'typeorm';
+import {
+  EntityManager, In, MoreThan, Repository
+} from 'typeorm';
 import { InjectRepository } from '@nestjs/typeorm';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
+import type { RequestBody } from '../../../../../../../api-dto/request-contracts';
 import User from '../../entities/user.entity';
 import { UserFullDto } from '../../../../../../../api-dto/user/user-full-dto';
 import { CreateUserDto } from '../../../../../../../api-dto/user/create-user-dto';
 import WorkspaceUser from '../../entities/workspace_user.entity';
+import { JournalService } from '../shared/journal.service';
 import { WorkspaceUserInListDto } from '../../../../../../../api-dto/user/workspace-user-in-list-dto';
-import { UserInListDto } from '../../../../../../../api-dto/user/user-in-list-dto';
 import {
   assertStudyManagersRemain,
   DEFAULT_WORKSPACE_USER_ACCESS,
@@ -33,7 +37,7 @@ export class UsersService {
     if (workspaceId) {
       const workspaceUsers = await this.workspaceUserRepository.find({
         where: { workspaceId, accessLevel: MoreThan(0) },
-        select: ['userId']
+        select: { userId: true }
       });
       workspaceUsers.forEach(wsUser => validUsers.add(wsUser.userId));
     }
@@ -43,6 +47,7 @@ export class UsersService {
       .map(user => ({
         id: user.id,
         username: user.username,
+        displayName: this.getDisplayName(user),
         isAdmin: user.isAdmin
       }));
   }
@@ -65,8 +70,9 @@ export class UsersService {
         const workspaceAccess = validUserMap.get(user.id);
         return {
           id: user.id,
-          name: user.username, // Assuming "name" is the same as "username"
+          name: user.username,
           username: user.username,
+          displayName: this.getDisplayName(user),
           accessLevel: workspaceAccess?.accessLevel || 0, // Default accessLevel is 0 if not found
           canCode: workspaceAccess?.canCode ?? (workspaceAccess?.accessLevel === 1),
           isAdmin: user.isAdmin
@@ -74,7 +80,7 @@ export class UsersService {
       });
   }
 
-  async updateUsersAccess(workspaceId: number, users: UserInListDto[]): Promise<boolean> {
+  async updateUsersAccess(workspaceId: number, users: RequestBody<'UsersController_updateUsersAccess'>, actorUserId?: number): Promise<boolean> {
     this.logger.log('Patch users access rights');
     const normalizedWorkspaceId = Number(workspaceId);
     if (!Number.isInteger(normalizedWorkspaceId) || normalizedWorkspaceId < 1) {
@@ -143,12 +149,23 @@ export class UsersService {
       if (usersToUpsert.length > 0) {
         await workspaceUsersRepository.upsert(usersToUpsert, ['workspaceId', 'userId']);
       }
+      await JournalService.recordAccessChangesInTransaction(
+        manager,
+        normalizedWorkspaceId,
+        lockedWorkspaceUsers,
+        [...lockedWorkspaceUsers.filter(entry => !seenUserIds.has(entry.userId)), ...usersToUpsert],
+        actorUserId
+      );
     });
 
     return true;
   }
 
-  async assertUsersCanCodeInWorkspace(userIds: number[], workspaceId: number): Promise<void> {
+  async assertUsersCanCodeInWorkspace(
+    userIds: number[],
+    workspaceId: number,
+    manager?: EntityManager
+  ): Promise<void> {
     const uniqueUserIds = Array.from(new Set(userIds));
     if (uniqueUserIds.length === 0) {
       return;
@@ -159,14 +176,17 @@ export class UsersService {
       throw new BadRequestException('Selected coders must have positive integer IDs.');
     }
 
-    const coderRows = await this.workspaceUserRepository.find({
+    const repository = manager ?
+      manager.getRepository(WorkspaceUser) :
+      this.workspaceUserRepository;
+    const coderRows = await repository.find({
       where: {
         workspaceId,
         userId: In(uniqueUserIds),
         accessLevel: MoreThan(0),
         canCode: true
       },
-      select: ['userId']
+      select: { userId: true }
     });
     const coderUserIds = new Set(coderRows.map(row => row.userId));
     const missingUserIds = uniqueUserIds.filter(userId => !coderUserIds.has(userId));
@@ -178,19 +198,20 @@ export class UsersService {
     }
   }
 
-  async canUserCodeInWorkspace(userId: number, workspaceId: number): Promise<boolean> {
+  async canUserCodeInWorkspace(userId: number, workspaceId: number, manager?: EntityManager): Promise<boolean> {
     if (!Number.isInteger(userId) || userId < 1) {
       return false;
     }
 
-    const workspaceUser = await this.workspaceUserRepository.findOne({
+    const repository = manager ? manager.getRepository(WorkspaceUser) : this.workspaceUserRepository;
+    const workspaceUser = await repository.findOne({
       where: {
         workspaceId,
         userId,
         accessLevel: MoreThan(0),
         canCode: true
       },
-      select: ['userId']
+      select: { userId: true }
     });
 
     return !!workspaceUser;
@@ -225,11 +246,11 @@ export class UsersService {
   }
 
   async findUserByIdentity(id: string): Promise<UserFullDto | null> {
-    this.logger.log(`Searching for user with identity: ${id}`);
+    this.logger.log('Searching for user by identity');
     const user = await this.usersRepository.findOne({ where: { identity: id } });
 
     if (!user) {
-      this.logger.warn(`User with identity ${id} not found.`);
+      this.logger.warn('User not found by identity');
       return null;
     }
     this.logger.log(`Returning user with id: ${user.id}`);
@@ -258,23 +279,33 @@ export class UsersService {
     } as UserFullDto;
   }
 
-  async updateUser(userId: number, userData: UserFullDto): Promise<UserFullDto> {
+  async updateUser(userId: number, userData: RequestBody<'UserFullDto'>): Promise<UserFullDto> {
     this.logger.log(`Updating user with id: ${userId}`);
     const existingUser = await this.usersRepository.findOne({ where: { id: userId } });
     if (!existingUser) {
       this.logger.warn(`User with id: ${userId} not found.`);
-      throw new Error(`User with id: ${userId} not found.`);
+      throw new NotFoundException(`User with id: ${userId} not found.`);
     }
-    const updatedUser = await this.usersRepository.save({ id: userId, ...userData });
+    // Only documented write fields may reach persistence; the URL owns the ID.
+    const updatedUser = await this.usersRepository.save({
+      id: userId,
+      ...(userData.username !== undefined ? { username: userData.username } : {}),
+      ...(userData.isAdmin !== undefined ? { isAdmin: userData.isAdmin } : {}),
+      ...(userData.description !== undefined ? { description: userData.description } : {})
+    });
     return updatedUser;
   }
 
-  async assignUserWorkspaces(userId: number, workspaceIds: number[]): Promise<boolean> {
+  async assignUserWorkspaces(userId: number, workspaceIds: number[], actorUserId?: number): Promise<boolean> {
     this.logger.log(`Setting workspaces for user with ID: ${userId}`);
     try {
-      const savedEntries = await this.workspaceUserRepository.manager.transaction(async manager => {
+      await this.workspaceUserRepository.manager.transaction(async manager => {
         const workspaceUsersRepository = manager.getRepository(WorkspaceUser);
         await lockUserRows(manager, [userId]);
+        const userExists = await manager.getRepository(User).exists({ where: { id: userId } });
+        if (!userExists) {
+          throw new NotFoundException(`User with id: ${userId} not found.`);
+        }
         const existingEntries = await workspaceUsersRepository.find({ where: { userId } });
         const affectedWorkspaceIds = Array.from(new Set([
           ...workspaceIds,
@@ -289,7 +320,7 @@ export class UsersService {
         const workspaceIdSet = new Set(workspaceIds);
         const entries = workspaceIds.map(workspaceId => {
           const existingEntry = existingByWorkspaceId.get(workspaceId);
-          if (existingEntry && existingEntry.accessLevel > 0) {
+          if (existingEntry?.accessLevel != null && existingEntry.accessLevel > 0) {
             return {
               userId,
               workspaceId,
@@ -322,57 +353,74 @@ export class UsersService {
           });
         }
 
-        if (entries.length === 0) {
-          return [];
+        const saved = entries.length ? await workspaceUsersRepository.save(entries) : [];
+        for (const workspaceId of affectedWorkspaceIds) {
+          await JournalService.recordAccessChangesInTransaction(
+            manager,
+            workspaceId,
+            lockedWorkspaceUsers.filter(entry => entry.userId === userId && entry.workspaceId === workspaceId),
+            entries.filter(entry => entry.workspaceId === workspaceId),
+            actorUserId
+          );
         }
-
-        return workspaceUsersRepository.save(entries);
+        return saved;
       });
 
       this.logger.log(`Workspaces successfully set for user with ID: ${userId}`);
-      // Return true if at least one entry was saved
-      return savedEntries.length > 0;
+      return true;
     } catch (error) {
-      if (error instanceof BadRequestException) {
+      if (error instanceof BadRequestException || error instanceof NotFoundException) {
         throw error;
       }
       this.logger.error(
-        `Error setting workspaces for user with ID: ${userId}. Details: ${error.message}`,
-        error.stack
+        `Error setting workspaces for user with ID: ${userId}. Details: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw new Error('Failed to set user workspaces');
     }
   }
 
-  async create(user: CreateUserDto): Promise<number> {
+  async create(user: RequestBody<'CreateUserDto'>): Promise<number> {
     try {
       this.logger.log('Creating a new user');
 
-      const newUser = this.usersRepository.create(user);
+      const newUser = this.usersRepository.create({
+        username: user.username,
+        isAdmin: user.isAdmin,
+        issuer: user.issuer,
+        identity: user.identity,
+        ...this.getProfileNames(user)
+      });
       const savedUser = await this.usersRepository.save(newUser);
 
       this.logger.log(`User created successfully with ID: ${savedUser.id}`);
       return savedUser.id;
     } catch (error) {
-      this.logger.error('Error creating a new user', error.stack);
+      this.logger.error('Error creating a new user', getErrorStack(error));
       throw new Error('Failed to create user');
     }
   }
 
-  async createUser(user: CreateUserDto): Promise<number> {
+  async createUser(user: RequestBody<'CreateUserDto'>): Promise<number> {
     const existingUser: User | null = await this.usersRepository.findOne({
       where: { username: user.username },
-      select: ['id', 'username'] // Fetch only the needed fields for validation
+      select: { id: true, username: true } // Fetch only the needed fields for validation
     });
 
-    this.logger.log(`Attempting to create user with username: ${user.username}`);
+    this.logger.log('Attempting to create user');
 
     if (existingUser) {
-      this.logger.warn(`User with username '${user.username}' already exists with ID: ${existingUser.id}`);
+      this.logger.warn({ event: 'user.already-exists', userId: existingUser.id });
       return existingUser.id;
     }
 
-    const newUser = this.usersRepository.create(user);
+    const newUser = this.usersRepository.create({
+      username: user.username,
+      isAdmin: user.isAdmin,
+      issuer: user.issuer,
+      identity: user.identity,
+      ...this.getProfileNames(user)
+    });
 
     await this.usersRepository.save(newUser);
 
@@ -448,6 +496,52 @@ export class UsersService {
     });
   }
 
+  async createOidcProviderUser(oidcPdUser: CreateUserDto): Promise<number> {
+    const {
+      username, identity, issuer, isAdmin
+    } = oidcPdUser;
+    const existingUser = await this.usersRepository.findOne({
+      where: [
+        { identity, issuer },
+        { username }
+      ],
+      select: {
+        id: true, username: true, identity: true, issuer: true, isAdmin: true, firstName: true, lastName: true
+      }
+    });
+
+    if (existingUser) {
+      const updatedFields: Partial<User> = {};
+      const profileNames = this.getProfileNames(oidcPdUser);
+      if (profileNames.firstName !== undefined && existingUser.firstName !== profileNames.firstName) {
+        updatedFields.firstName = profileNames.firstName;
+      }
+      if (profileNames.lastName !== undefined && existingUser.lastName !== profileNames.lastName) {
+        updatedFields.lastName = profileNames.lastName;
+      }
+      const nextIsAdmin = existingUser.isAdmin || !!isAdmin;
+      if (identity && existingUser.identity !== identity) updatedFields.identity = identity;
+      if (issuer && existingUser.issuer !== issuer) updatedFields.issuer = issuer;
+      if (username && existingUser.username !== username) updatedFields.username = username;
+      if (existingUser.isAdmin !== nextIsAdmin) updatedFields.isAdmin = nextIsAdmin;
+
+      if (Object.keys(updatedFields).length > 0) {
+        await this.usersRepository.update({ id: existingUser.id }, updatedFields);
+        this.logger.log({ event: 'user.oidc.updated', userId: existingUser.id });
+      }
+
+      return existingUser.id;
+    }
+    const newUser = this.usersRepository.create({
+      username, identity, issuer, isAdmin, ...this.getProfileNames(oidcPdUser)
+    });
+    await this.usersRepository.save(newUser);
+
+    this.logger.log({ event: 'user.oidc.created', userId: newUser.id });
+
+    return newUser.id;
+  }
+
   async syncKeycloakUser(keycloakUser: CreateUserDto): Promise<number> {
     const {
       username, identity, issuer, isAdmin = false
@@ -463,12 +557,19 @@ export class UsersService {
         { username }
       ],
       select: {
-        id: true, username: true, identity: true, issuer: true, isAdmin: true
+        id: true, username: true, identity: true, issuer: true, isAdmin: true, firstName: true, lastName: true
       }
     });
 
     if (existingUser) {
       const updatedFields: Partial<User> = {};
+      const profileNames = this.getProfileNames(keycloakUser);
+      if (profileNames.firstName !== undefined && existingUser.firstName !== profileNames.firstName) {
+        updatedFields.firstName = profileNames.firstName;
+      }
+      if (profileNames.lastName !== undefined && existingUser.lastName !== profileNames.lastName) {
+        updatedFields.lastName = profileNames.lastName;
+      }
       const nextIsAdmin = existingUser.isAdmin || !!isAdmin;
       if (identity && existingUser.identity !== identity) updatedFields.identity = identity;
       if (issuer && existingUser.issuer !== issuer) updatedFields.issuer = issuer;
@@ -477,21 +578,34 @@ export class UsersService {
 
       if (Object.keys(updatedFields).length > 0) {
         await this.usersRepository.update({ id: existingUser.id }, updatedFields);
-        this.logger.log(`Updating existing user: ${JSON.stringify({ ...existingUser, ...updatedFields })}`);
+        this.logger.log({ event: 'user.keycloak.updated', userId: existingUser.id });
       }
 
       return existingUser.id;
     }
-    this.logger.log(`Creating new Keycloak user: ${JSON.stringify(keycloakUser)}`);
     const newUser = this.usersRepository.create({
       username,
       identity,
       issuer,
-      isAdmin: !!isAdmin
+      isAdmin: !!isAdmin,
+      ...this.getProfileNames(keycloakUser)
     });
     await this.usersRepository.save(newUser);
 
+    this.logger.log({ event: 'user.keycloak.created', userId: newUser.id });
+
     return newUser.id;
+  }
+
+  private getProfileNames(user: CreateUserDto): Pick<User, 'firstName' | 'lastName'> {
+    return {
+      ...(typeof user.firstName === 'string' ? { firstName: user.firstName.trim() } : {}),
+      ...(typeof user.lastName === 'string' ? { lastName: user.lastName.trim() } : {})
+    };
+  }
+
+  private getDisplayName(user: User): string {
+    return [user.firstName?.trim(), user.lastName?.trim()].filter(Boolean).join(' ');
   }
 
   async createKeycloakUser(keycloakUser: CreateUserDto): Promise<number> {

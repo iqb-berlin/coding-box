@@ -1,148 +1,374 @@
-.workspace-header {
-  padding: 4px 0 4px 10px;
-  background-color: lightgray;
-  div {
-    font-size: larger;
-    font-weight: normal;
+:host {
+  // Both panels sit just above center while there is room above and below.
+  display: grid;
+  flex: 1;
+  min-block-size: 0;
+  grid-template: 4fr minmax(0, max-content) 5fr / minmax(0, 1fr);
+  color: #172f35;
+  --workspace-row-height: 3.125rem;
+}
+
+// Only lists scroll independently. Reserve room for the heading, search and one row
+// without making the whole page as tall as the unfiltered list.
+:host:has(.workspace-results) {
+  container: workspaces / size;
+  contain-intrinsic-block-size: 10rem;
+}
+
+// Position the panel using the unfiltered list so the search field stays put while typing.
+:host:has(.workspace-search) {
+  --list-height: calc(var(--workspace-count) * (var(--workspace-row-height) + 1px));
+  grid-template-rows: 4fr minmax(0, min(100%, 12.5rem + var(--list-height))) 5fr;
+}
+
+.login-panel,
+.workspace-panel {
+  grid-row: 2;
+  box-sizing: border-box;
+  margin-inline: auto;
+  background: #fff;
+  border: 1px solid #dce5e5;
+  border-radius: 1.25rem;
+  box-shadow: 0 1rem 3rem rgb(7 70 94 / 8%), 0 0.125rem 0.375rem rgb(7 70 94 / 4%);
+}
+
+.login-panel {
+  inline-size: min(100%, 32.5rem);
+  padding: clamp(1.5rem, 4vw, 2.75rem);
+  text-align: center;
+
+  h2 {
+    max-inline-size: 9em;
+    margin: 0 auto 0.875rem;
   }
 }
 
-.workspace-gap {
-  row-gap: 20px;
+.workspace-panel {
+  display: flex;
+  flex-direction: column;
+  align-self: start;
+  max-block-size: 100%;
+  overflow-y: auto;
+  inline-size: min(100%, clamp(40rem, 75vw, 53rem));
+  padding: 1.75rem;
 }
 
-.mat-button {
-  line-height: 24px;
+.login-illustration {
+  display: block;
+  block-size: auto;
+  margin-inline: auto;
+  inline-size: min(100%, clamp(9rem, 27vh, 15rem));
+  margin-block-end: 1.375rem;
+}
+
+.workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.875rem;
+  margin-block-end: 0.875rem;
+
+  h2 {
+    margin: 0;
+    font-size: 1.625rem;
+  }
+}
+
+.workspace-illustration {
+  inline-size: 4.5rem;
+  block-size: auto;
+}
+
+h2 {
+  margin: 0 0 1rem;
+  color: #103c4c;
+  font-size: clamp(1.5rem, 5vw, 2rem);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.login-description,
+.workspace-feedback {
+  margin: 0;
+  color: #465b60;
+  line-height: 1.55;
+}
+
+.login-description {
+  font-size: 1rem;
+  text-wrap: balance;
+}
+
+.login-button {
+  inline-size: 100%;
+  min-block-size: 3.125rem;
+  margin-block-start: 1.875rem;
+  padding-inline: 1.25rem;
+  border-radius: 0.5rem;
+  font-size: 1rem;
+  letter-spacing: 0.01em;
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 3px;
+  }
+}
+
+@media (max-height: 40rem) {
+  .login-panel {
+    padding-block: 1.25rem;
+  }
+
+  .login-illustration {
+    inline-size: 7rem;
+    margin-block-end: 0.75rem;
+  }
+
+  .login-button {
+    margin-block-start: 1rem;
+  }
+}
+
+@media (max-height: 32rem) {
+  .login-illustration,
+  .workspace-illustration {
+    display: none;
+  }
+
+  .login-panel h2,
+  .workspace-panel h2 {
+    max-inline-size: none;
+    font-size: 1.5rem;
+  }
+}
+
+.reauthentication-hint {
+  display: flex;
+  text-align: start;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin: 1rem 0 0;
+  padding: 0.75rem;
+  border: 1px solid #e8d7b5;
+  border-radius: 0.5rem;
+  background: #fff8eb;
+  color: #614416;
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
+.workspace-search {
+  padding-block: 0.5rem 0.75rem;
+  background: #fff;
+
+  mat-form-field {
+    inline-size: 100%;
+    --mat-form-field-outlined-container-shape: 0.625rem;
+    --mat-form-field-outlined-outline-color: #93aaaf;
+    --mat-form-field-outlined-label-text-color: #52696f;
+    --mat-form-field-container-height: 3.125rem;
+    --mat-form-field-container-vertical-padding: 0.8125rem;
+  }
+
+  mat-icon {
+    color: var(--primary);
+  }
+
+  input::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+.workspace-results {
+  min-block-size: var(--workspace-row-height);
+  overflow-y: auto;
+}
+
+.workspace-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li + li {
+    border-block-start: 1px solid #e4eeee;
+  }
 }
 
 .workspace {
-  width: 100%;
-  border-radius: 8px;
-  line-height: 1.35;
-  min-height: 56px;
-  padding: 18px 24px;
-  white-space: normal;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  min-block-size: var(--workspace-row-height);
+  padding: 0.5rem 0.25rem;
+  border-radius: 0.5rem;
+  color: #103c4c;
+  font-size: 1rem;
+  font-weight: 500;
+  line-height: 1.375;
+  text-decoration: none;
   overflow-wrap: anywhere;
+
+  span {
+    flex: 1;
+  }
+
+  .workspace-icon {
+    display: grid;
+    place-items: center;
+    inline-size: 1.75rem;
+    block-size: 1.75rem;
+    border-radius: 0.5rem;
+    background: #e5f6f5;
+    font-size: 1.125rem;
+  }
+
+  &:hover,
+  &:focus-visible {
+    background: #f0f8f8;
+    color: var(--primary);
+
+    .workspace-icon {
+      background: var(--primary);
+      color: #fff;
+    }
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -2px;
+  }
 }
 
-.workspaces {
-  height: 100%;
+.workspace mat-icon,
+.reauthentication-hint mat-icon {
+  flex: none;
+}
+
+.workspace mat-icon {
+  color: var(--primary);
+}
+
+// Use the available height on large displays before scrolling a long list.
+@media (min-width: 62rem) and (min-height: 80rem) {
+  :host:has(.workspace-search) {
+    --workspace-row-height: clamp(2.75rem, (100dvh - 26rem) / var(--workspace-count), 3.125rem);
+  }
+}
+
+@media (width > 37.5rem) {
+  .workspace {
+    letter-spacing: normal;
+  }
+}
+
+@media (max-width: 37.5rem) {
+  :host {
+    --workspace-row-height: 3rem;
+  }
+
+  // Wrapped names make the height of the unfiltered list unpredictable on mobile.
+  :host:has(.workspace-search) {
+    grid-template-rows: 0 minmax(0, max-content) 1fr;
+  }
+
+  .workspace-panel {
+    padding: 1rem 0.75rem;
+  }
+
+  .workspace-heading {
+    gap: 0.5rem;
+    margin-block-end: 0.375rem;
+
+    .workspace-illustration {
+      inline-size: 3.5rem;
+    }
+
+    h2 {
+      font-size: 1.25rem;
+    }
+  }
+
+  .workspace-search {
+    padding-block-end: 0.25rem;
+  }
+
+  .workspace {
+    font-size: 0.9375rem;
+    line-height: 1.35;
+
+    .workspace-icon {
+      display: none;
+    }
+  }
+}
+
+@media (max-height: 25rem) {
+  .login-panel {
+    padding-block: 0.5rem;
+  }
+}
+
+// System notices can reduce the available space even in a tall viewport.
+@container workspaces (max-height: 15rem) {
+  .workspace-panel {
+    padding-block: 0.5rem;
+  }
+
+  .workspace-illustration {
+    display: none;
+  }
+
+  .workspace-heading {
+    margin-block-end: 0.25rem;
+  }
+
+  .workspace-search {
+    padding-block: 0.25rem;
+  }
+}
+
+@media (max-width: 22rem) {
+  .workspace-illustration {
+    display: none;
+  }
+
+  .workspace-search mat-form-field {
+    --mat-form-field-outlined-label-text-size: 0.875rem;
+    --mat-form-field-outlined-label-text-tracking: 0;
+  }
+}
+
+.workspace-feedback {
+  padding-block: 1rem;
+  text-align: center;
+  font-size: 1rem;
 }
 
 .workspace-state {
   display: flex;
-  flex-direction: column;
   align-items: flex-start;
-  gap: 14px;
+  gap: 0.75rem;
+  color: #465b60;
 
   p {
     margin: 0;
+    line-height: 1.55;
   }
+}
 
-  button mat-icon {
-    margin-right: 8px;
-  }
+.workspace-state-error {
+  flex-direction: column;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  background: #fbebec;
+  color: #721c24;
 }
 
 .workspace-state-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-}
-
-.workspace-state-error {
-  padding: 14px 16px;
-  border-left: 4px solid #dc3545;
-  border-radius: 4px;
-  background: #f8d7da;
-  color: #721c24;
-
-  > mat-icon {
-    flex: 0 0 auto;
-  }
-}
-
-.login-panel {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-
-.reauthentication-hint {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  width: 100%;
-  box-sizing: border-box;
-  margin-bottom: 18px;
-  padding: 14px 16px;
-  border-left: 4px solid #dc3545;
-  border-radius: 4px;
-  background: #f8d7da;
-  color: #721c24;
-
-  mat-icon {
-    flex: 0 0 auto;
-    margin-top: 1px;
-  }
-
-  strong {
-    display: block;
-    margin-bottom: 4px;
-    font-size: 15px;
-  }
-
-  p {
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.4;
-  }
-}
-
-p {
-  font-size: 18px;
-  line-height: 20pt;
-}
-
-.login-button {
-  padding: 12px 24px;
-  font-size: 16px;
-  border-radius: 8px;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-  transition: all 0.3s ease;
-  min-width: 180px;
-  margin-top: 16px;
-
-  mat-icon {
-    margin-right: 8px;
-    font-size: 20px;
-    height: 20px;
-    width: 20px;
-  }
-
-  &:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 6px 12px rgba(0, 0, 0, 0.3);
-  }
-}
-
-@media (max-width: 480px) {
-  h1 {
-    font-size: 1.5rem;
-    margin-top: 0;
-  }
-
-  p {
-    font-size: 16px;
-    line-height: 1.5;
-  }
-
-  .workspace {
-    padding: 14px 16px;
-  }
-
-  .login-button {
-    width: 100%;
-    min-width: 0;
-  }
+  gap: 0.625rem;
 }

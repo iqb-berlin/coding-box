@@ -1,24 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { CodingFileCacheService } from './coding-file-cache.service';
-// eslint-disable-next-line import/no-cycle
+
 import { CodingListQueryService } from './coding-list-query.service';
 import { CodingListStreamService } from './coding-list-stream.service';
+import type { CodingItem } from './coding-item-builder.service';
 
-// Re-export interfaces for backward compatibility
-export interface CodingItem {
-  unit_key: string;
-  unit_alias: string;
-  person_login: string;
-  person_code: string;
-  person_group: string;
-  booklet_name: string;
-  variable_id: string;
-  variable_page: string;
-  variable_anchor: string;
-  status_v1?: string;
-  value?: string;
-  url?: string;
-}
+export type { CodingItem } from './coding-item-builder.service';
 
 interface JsonStream {
   on(event: 'data', listener: (item: CodingItem) => void): void;
@@ -69,9 +56,9 @@ export class CodingListService {
     serverUrl?: string,
     trainingRequired?: boolean
   ): Promise<{
-      items: CodingItem[];
-      total: number;
-    }> {
+    items: CodingItem[];
+    total: number;
+  }> {
     return this.queryService.getCodingList(workspace_id, authToken, serverUrl, trainingRequired);
   }
 

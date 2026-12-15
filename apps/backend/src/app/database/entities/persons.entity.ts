@@ -1,6 +1,9 @@
 import {
+  JoinColumn, ManyToOne,
   Column, Entity, Index, PrimaryGeneratedColumn, Unique, OneToMany
 } from 'typeorm';
+import type { Relation } from 'typeorm';
+import Workspace from './workspace.entity';
 import { TcMergeBooklet } from '../services/shared';
 // eslint-disable-next-line import/no-cycle
 import { Booklet } from './booklet.entity';
@@ -13,43 +16,47 @@ import { Booklet } from './booklet.entity';
 @Index(['workspace_id', 'consider']) // Composite index for counts and basic filtering
 
 class Persons {
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE', nullable: false })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
   @PrimaryGeneratedColumn()
-    id!: number;
+  id!: number;
 
   @Index()
   @Column({ type: 'varchar' })
-    login!: string;
+  login!: string;
 
   @Index()
   @Column({ type: 'varchar' })
-    code!: string;
+  code!: string;
 
   @Index()
   @Column({ type: 'varchar' })
-    group!: string;
+  group!: string;
 
   @Index()
   @Column({ type: 'integer' })
-    workspace_id!: number;
+  workspace_id!: number;
 
   @Column({ type: 'timestamp' })
-    uploaded_at!: Date;
+  uploaded_at!: Date;
 
-  @Column({ type: 'jsonb' })
-    booklets: TcMergeBooklet[];
+  @Column({ type: 'jsonb', nullable: true })
+  booklets: TcMergeBooklet[] | null;
 
-  @Column({ type: 'varchar' })
-    source!: string;
+  @Column({ type: 'varchar', nullable: true })
+  source!: string | null;
 
   @Column({ type: 'boolean', default: true })
-    consider!: boolean;
+  consider!: boolean;
 
   // Add explicit relationship to Booklet entity
   @OneToMany(() => Booklet, booklet => booklet.person, {
     // Cascade operations to booklets when person is modified
     cascade: true
   })
-    booklets_relation!: Booklet[];
+  booklets_relation!: Booklet[];
 }
 
 export default Persons;

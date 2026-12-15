@@ -1,7 +1,5 @@
 import {
-  BadRequestException,
   Controller,
-  ConflictException,
   Delete,
   Get,
   NotFoundException,
@@ -24,12 +22,14 @@ import {
   ApiTags
 } from '@nestjs/swagger';
 import { Response } from 'express';
+import type { VariableAnalysisMode, VariableAnalysisCodingVersion } from '../../../../../../api-dto/coding/variable-analysis-options';
+import { getErrorMessage } from '../../utils/error.util';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from '../workspace/workspace.guard';
 import { WorkspaceId } from '../workspace/workspace.decorator';
 import { VariableAnalysisService } from '../../database/services/test-results';
-import { VariableAnalysisResultDto } from './dto/variable-analysis-result.dto';
-import { VariableAnalysisResultPageDto } from './dto/variable-analysis-result-page.dto';
+import { VARIABLE_ANALYSIS_SORT_FIELDS } from '../../../../../../api-dto/coding/variable-analysis-sort';
+import { VariableAnalysisResultDto, VariableAnalysisResultPageDto } from './dto/variable-analysis-result.dto';
 import { VariableAnalysisJobDto } from './dto/variable-analysis-job.dto';
 
 @ApiTags('Variable Analysis')
@@ -64,6 +64,12 @@ export class VariableAnalysisController {
     required: false,
     description: 'Optional variable ID to filter by'
   })
+  @ApiQuery({
+    name: 'analysisMode', enum: ['values', 'codes'], required: false, description: 'Analyze raw values (default) or assigned codes'
+  })
+  @ApiQuery({
+    name: 'codingVersion', enum: ['v1', 'v2', 'v3'], required: false, description: 'Coding run for code analysis (default: v1)'
+  })
   @ApiCreatedResponse({
     description: 'The variable analysis job has been successfully created.',
     type: VariableAnalysisJobDto
@@ -80,26 +86,17 @@ export class VariableAnalysisController {
   })
   async createAnalysisJob(
     @WorkspaceId() workspaceId: number,
-      @Query('unitId') unitId?: number,
-      @Query('variableId') variableId?: string
+    @Query('unitId') unitId?: number,
+    @Query('variableId') variableId?: string,
+    @Query('analysisMode') analysisMode?: VariableAnalysisMode,
+    @Query('codingVersion') codingVersion?: VariableAnalysisCodingVersion
   ): Promise<VariableAnalysisJobDto> {
-    try {
-      return await this.variableAnalysisService.createAnalysisJob(
-        workspaceId,
-        unitId,
-        variableId
-      );
-    } catch (error) {
-      if (
-        error instanceof NotFoundException ||
-        error instanceof ConflictException
-      ) {
-        throw error;
-      }
-      throw new BadRequestException(
-        `Failed to create variable analysis job: ${error.message}`
-      );
-    }
+    return this.variableAnalysisService.createAnalysisJob(
+      workspaceId,
+      unitId,
+      variableId,
+      { analysisMode, codingVersion }
+    );
   }
 
   @Get('jobs')
@@ -128,16 +125,7 @@ export class VariableAnalysisController {
   async getAnalysisJobs(
     @WorkspaceId() workspaceId: number
   ): Promise<VariableAnalysisJobDto[]> {
-    try {
-      return await this.variableAnalysisService.getAnalysisJobs(workspaceId);
-    } catch (error) {
-      if (error instanceof NotFoundException) {
-        throw error;
-      }
-      throw new BadRequestException(
-        `Failed to retrieve variable analysis jobs: ${error.message}`
-      );
-    }
+    return this.variableAnalysisService.getAnalysisJobs(workspaceId);
   }
 
   @Get('jobs/:job_id')
@@ -171,7 +159,7 @@ export class VariableAnalysisController {
   })
   async getAnalysisJob(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string
+    @Param('job_id') jobId: string
   ): Promise<VariableAnalysisJobDto> {
     try {
       return await this.variableAnalysisService.getAnalysisJob(
@@ -182,12 +170,10 @@ export class VariableAnalysisController {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      if (error.message && error.message.includes('not found in workspace')) {
-        throw new NotFoundException(error.message);
+      if (getErrorMessage(error) && getErrorMessage(error).includes('not found in workspace')) {
+        throw new NotFoundException(getErrorMessage(error));
       }
-      throw new BadRequestException(
-        `Failed to retrieve variable analysis job: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -214,7 +200,7 @@ export class VariableAnalysisController {
     name: 'includeSchemaCodes',
     type: Boolean,
     required: false,
-    description: 'Include coding scheme codes that are not part of the default top values'
+    description: 'Include explicitly defined answer values that were not observed'
   })
   @ApiOkResponse({
     description:
@@ -229,8 +215,8 @@ export class VariableAnalysisController {
   })
   async getAnalysisResults(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string,
-      @Query('includeSchemaCodes') includeSchemaCodes?: string
+    @Param('job_id') jobId: string,
+    @Query('includeSchemaCodes') includeSchemaCodes?: string
   ): Promise<VariableAnalysisResultDto> {
     try {
       return await this.variableAnalysisService.getAnalysisResults(
@@ -242,12 +228,10 @@ export class VariableAnalysisController {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      if (error.message && error.message.includes('not found in workspace')) {
-        throw new NotFoundException(error.message);
+      if (getErrorMessage(error) && getErrorMessage(error).includes('not found in workspace')) {
+        throw new NotFoundException(getErrorMessage(error));
       }
-      throw new BadRequestException(
-        `Failed to retrieve variable analysis results: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -299,14 +283,13 @@ export class VariableAnalysisController {
     name: 'includeSchemaCodes',
     type: Boolean,
     required: false,
-    description: 'Include coding scheme codes that are not part of the default top values'
+    description: 'Include explicitly defined answer values that were not observed'
   })
   @ApiQuery({
     name: 'sortBy',
-    type: String,
+    enum: [...VARIABLE_ANALYSIS_SORT_FIELDS],
     required: false,
-    description:
-      'Sort column for table rows: unitName, variableId, value, label, score, count, validOccurrenceCount, percentage, percentageTotal, percentageValid, totalCount, validCount, emptyCount, emptyPercentage, statusSummary'
+    description: 'Sort column for table rows'
   })
   @ApiQuery({
     name: 'sortDirection',
@@ -327,14 +310,14 @@ export class VariableAnalysisController {
   })
   async getAnalysisResultsPage(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string,
-      @Query('page') page?: string,
-      @Query('pageSize') pageSize?: string,
-      @Query('search') search?: string,
-      @Query('onlyEmpty') onlyEmpty?: string,
-      @Query('includeSchemaCodes') includeSchemaCodes?: string,
-      @Query('sortBy') sortBy?: string,
-      @Query('sortDirection') sortDirection?: string
+    @Param('job_id') jobId: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('search') search?: string,
+    @Query('onlyEmpty') onlyEmpty?: string,
+    @Query('includeSchemaCodes') includeSchemaCodes?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDirection') sortDirection?: string
   ): Promise<VariableAnalysisResultPageDto> {
     try {
       return await this.variableAnalysisService.getAnalysisResultsPage(
@@ -354,12 +337,10 @@ export class VariableAnalysisController {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      if (error.message && error.message.includes('not found in workspace')) {
-        throw new NotFoundException(error.message);
+      if (getErrorMessage(error) && getErrorMessage(error).includes('not found in workspace')) {
+        throw new NotFoundException(getErrorMessage(error));
       }
-      throw new BadRequestException(
-        `Failed to retrieve variable analysis result page: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -399,7 +380,7 @@ export class VariableAnalysisController {
     name: 'includeSchemaCodes',
     type: Boolean,
     required: false,
-    description: 'Include coding scheme codes that are not part of the default top values'
+    description: 'Include explicitly defined answer values that were not observed'
   })
   @ApiOkResponse({
     description: 'Variable analysis results exported as CSV.',
@@ -420,11 +401,11 @@ export class VariableAnalysisController {
   })
   async exportAnalysisResultsAsCsv(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string,
-      @Query('search') search: string | undefined,
-      @Query('onlyEmpty') onlyEmpty: string | undefined,
-      @Query('includeSchemaCodes') includeSchemaCodes: string | undefined,
-      @Res() res: Response
+    @Param('job_id') jobId: string,
+    @Query('search') search: string | undefined,
+    @Query('onlyEmpty') onlyEmpty: string | undefined,
+    @Query('includeSchemaCodes') includeSchemaCodes: string | undefined,
+    @Res() res: Response
   ): Promise<void> {
     try {
       const csv = await this.variableAnalysisService.exportAnalysisResultsAsCsv(
@@ -449,12 +430,10 @@ export class VariableAnalysisController {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      if (error.message && error.message.includes('not found in workspace')) {
-        throw new NotFoundException(error.message);
+      if (getErrorMessage(error) && getErrorMessage(error).includes('not found in workspace')) {
+        throw new NotFoundException(getErrorMessage(error));
       }
-      throw new BadRequestException(
-        `Failed to export variable analysis results as CSV: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -494,7 +473,7 @@ export class VariableAnalysisController {
     name: 'includeSchemaCodes',
     type: Boolean,
     required: false,
-    description: 'Include coding scheme codes that are not part of the default top values'
+    description: 'Include explicitly defined answer values that were not observed'
   })
   @ApiOkResponse({
     description: 'Variable analysis results exported as XLSX.',
@@ -515,11 +494,11 @@ export class VariableAnalysisController {
   })
   async exportAnalysisResultsAsXlsx(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string,
-      @Query('search') search: string | undefined,
-      @Query('onlyEmpty') onlyEmpty: string | undefined,
-      @Query('includeSchemaCodes') includeSchemaCodes: string | undefined,
-      @Res() res: Response
+    @Param('job_id') jobId: string,
+    @Query('search') search: string | undefined,
+    @Query('onlyEmpty') onlyEmpty: string | undefined,
+    @Query('includeSchemaCodes') includeSchemaCodes: string | undefined,
+    @Res() res: Response
   ): Promise<void> {
     try {
       const xlsx =
@@ -548,12 +527,10 @@ export class VariableAnalysisController {
       if (error instanceof NotFoundException) {
         throw error;
       }
-      if (error.message && error.message.includes('not found in workspace')) {
-        throw new NotFoundException(error.message);
+      if (getErrorMessage(error) && getErrorMessage(error).includes('not found in workspace')) {
+        throw new NotFoundException(getErrorMessage(error));
       }
-      throw new BadRequestException(
-        `Failed to export variable analysis results as XLSX: ${error.message}`
-      );
+      throw error;
     }
   }
 
@@ -581,19 +558,13 @@ export class VariableAnalysisController {
   })
   async deleteJob(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string
+    @Param('job_id') jobId: string
   ): Promise<{ success: boolean; message?: string }> {
-    try {
-      const success = await this.variableAnalysisService.deleteJob(
-        workspaceId,
-        jobId
-      );
-      return { success };
-    } catch (error) {
-      throw new BadRequestException(
-        `Failed to delete variable analysis job: ${error.message}`
-      );
-    }
+    const success = await this.variableAnalysisService.deleteJob(
+      workspaceId,
+      jobId
+    );
+    return { success };
   }
 
   @Delete('jobs')
@@ -619,14 +590,8 @@ export class VariableAnalysisController {
   async deleteAllJobs(
     @WorkspaceId() workspaceId: number
   ): Promise<{ success: boolean }> {
-    try {
-      await this.variableAnalysisService.deleteAllJobs(workspaceId);
-      return { success: true };
-    } catch (error) {
-      throw new BadRequestException(
-        `Failed to delete all variable analysis jobs: ${error.message}`
-      );
-    }
+    await this.variableAnalysisService.deleteAllJobs(workspaceId);
+    return { success: true };
   }
 
   @Post('jobs/:job_id/cancel')
@@ -653,19 +618,13 @@ export class VariableAnalysisController {
   })
   async cancelJob(
     @WorkspaceId() workspaceId: number,
-      @Param('job_id') jobId: string
+    @Param('job_id') jobId: string
   ): Promise<{ success: boolean; message?: string }> {
-    try {
-      const success = await this.variableAnalysisService.cancelJob(
-        workspaceId,
-        jobId
-      );
-      return { success };
-    } catch (error) {
-      throw new BadRequestException(
-        `Failed to cancel variable analysis job: ${error.message}`
-      );
-    }
+    const success = await this.variableAnalysisService.cancelJob(
+      workspaceId,
+      jobId
+    );
+    return { success };
   }
 
   private toSafeFilenamePart(value: string): string {

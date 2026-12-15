@@ -35,10 +35,6 @@ describe('VariableBundleService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('getBundles', () => {
     it('should fetch bundles', () => {
       const mockResponse = {

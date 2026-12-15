@@ -1,7 +1,11 @@
 import { ConsoleLogger, Logger } from '@nestjs/common';
+import {
+  createWorkspaceFilesService, xmlUploads, resourceUploads, fileCaches
+} from './workspace-files-test.factory';
+import { WorkspaceFileMetadataService } from './workspace-file-metadata.service';
 import { WorkspaceFilesService } from './workspace-files.service';
 import { FileIo } from '../../../admin/workspace/file-io.interface';
-import { getManualCodingScopeKey } from '../../utils/manual-coding-scope.util';
+
 import { NO_CODING_SCHEME_REF_NORMALIZED } from '../../entities/file_upload.entity';
 
 describe('WorkspaceFilesService.handleFile', () => {
@@ -24,13 +28,12 @@ describe('WorkspaceFilesService.handleFile', () => {
     jest.restoreAllMocks();
   });
 
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   function makeService(overrides: Partial<{
     workspaceXmlSchemaValidationService: CtorParams[5];
   }> = {}): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      {} as unknown as CtorParams[0],
+    return createWorkspaceFilesService({} as unknown as CtorParams[0],
       {} as unknown as CtorParams[1],
       {} as unknown as CtorParams[2],
       {} as unknown as CtorParams[3],
@@ -41,7 +44,8 @@ describe('WorkspaceFilesService.handleFile', () => {
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
       { delete: jest.fn() } as unknown as CtorParams[10],
-      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
+      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
+      new WorkspaceFileMetadataService(({} as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
   }
 
@@ -59,7 +63,7 @@ describe('WorkspaceFilesService.handleFile', () => {
 
     const handleXmlSpy = jest
       .spyOn(
-        service as unknown as {
+        xmlUploads(service) as unknown as {
           handleXmlFile: (...args: unknown[]) => Promise<unknown>;
         },
         'handleXmlFile'
@@ -79,7 +83,7 @@ describe('WorkspaceFilesService.handleFile', () => {
 
     const handleXmlSpy = jest
       .spyOn(
-        service as unknown as {
+        xmlUploads(service) as unknown as {
           handleXmlFile: (...args: unknown[]) => Promise<unknown>;
         },
         'handleXmlFile'
@@ -99,7 +103,7 @@ describe('WorkspaceFilesService.handleFile', () => {
 
     const handleXmlSpy = jest
       .spyOn(
-        service as unknown as {
+        xmlUploads(service) as unknown as {
           handleXmlFile: (...args: unknown[]) => Promise<unknown>;
         },
         'handleXmlFile'
@@ -119,7 +123,7 @@ describe('WorkspaceFilesService.handleFile', () => {
 
     const handleXmlSpy = jest
       .spyOn(
-        service as unknown as {
+        xmlUploads(service) as unknown as {
           handleXmlFile: (...args: unknown[]) => Promise<unknown>;
         },
         'handleXmlFile'
@@ -144,7 +148,7 @@ describe('WorkspaceFilesService.handleFile', () => {
 
     await expect(
       (
-        service as unknown as {
+        xmlUploads(service) as unknown as {
           handleXmlFile: (...args: unknown[]) => Promise<unknown>;
         }
       ).handleXmlFile(1, badFile, true)
@@ -164,7 +168,7 @@ describe('WorkspaceFilesService.handleFile', () => {
     });
 
     const result = await (
-      service as unknown as {
+      xmlUploads(service) as unknown as {
         handleXmlFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleXmlFile(1, makeXmlFile('application/xml'), true);
@@ -181,7 +185,7 @@ describe('WorkspaceFilesService.handleFile', () => {
 });
 
 describe('WorkspaceFilesService coding scheme freshness', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   const createCodingScheme = (
     options: {
@@ -235,7 +239,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     findOne: jest.fn(),
     upsert: jest.fn().mockResolvedValue(undefined),
     manager: {
-      connection: {
+      dataSource: {
         createQueryRunner: jest.fn(() => ({
           connect: jest.fn().mockResolvedValue(undefined),
           query: jest.fn().mockResolvedValue([{ locked: true }]),
@@ -266,8 +270,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
   };
 
   function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      mockFileUploadRepository as unknown as CtorParams[0],
+    return createWorkspaceFilesService(mockFileUploadRepository as unknown as CtorParams[0],
       {} as unknown as CtorParams[1],
       {} as unknown as CtorParams[2],
       {} as unknown as CtorParams[3],
@@ -279,7 +282,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
       {} as unknown as CtorParams[9],
       { delete: jest.fn() } as unknown as CtorParams[10],
       mockWorkspaceTestResultsService as unknown as CtorParams[11],
-      undefined,
+      new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never),
       mockCodingFreshnessService as unknown as CtorParams[13],
       undefined,
       undefined
@@ -322,7 +325,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
       file_type: 'Unit',
       file_id_normalized: 'UNIT_A'
     }));
-    expect(findOptions.select).toEqual(['file_id', 'data']);
+    expect(findOptions.select).toEqual({ file_id: true, data: true });
     expect(result).toEqual([expect.objectContaining({
       id: 'v1',
       alias: 'v1',
@@ -340,7 +343,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     });
 
     await (
-      service as unknown as {
+      resourceUploads(service) as unknown as {
         handleOctetStreamFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleOctetStreamFile(1, createVocsFile(newData), true);
@@ -362,7 +365,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     });
 
     await (
-      service as unknown as {
+      resourceUploads(service) as unknown as {
         handleOctetStreamFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleOctetStreamFile(1, createVocsFile(newData), true);
@@ -384,7 +387,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     });
 
     await (
-      service as unknown as {
+      resourceUploads(service) as unknown as {
         handleOctetStreamFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleOctetStreamFile(1, createVocsFile(newData), true);
@@ -426,7 +429,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     });
 
     await (
-      service as unknown as {
+      resourceUploads(service) as unknown as {
         handleOctetStreamFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleOctetStreamFile(1, createVocsFile(newData), true);
@@ -495,7 +498,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     mockFileUploadRepository.findOne.mockResolvedValue(null);
 
     await (
-      service as unknown as {
+      resourceUploads(service) as unknown as {
         handleOctetStreamFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleOctetStreamFile(
@@ -540,7 +543,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     mockWorkspaceFileParsingService.extractUnitInfo.mockResolvedValue({});
 
     await (
-      service as unknown as {
+      resourceUploads(service) as unknown as {
         handleOctetStreamFile: (...args: unknown[]) => Promise<unknown>;
       }
     ).handleOctetStreamFile(
@@ -587,7 +590,7 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
     mockFileUploadRepository.find.mockResolvedValue([]);
     const invalidateSpy = jest
       .spyOn(
-        service as unknown as {
+        fileCaches(service) as unknown as {
           invalidateWorkspaceFileCaches: (workspaceId: number) => Promise<void>;
         },
         'invalidateWorkspaceFileCaches'
@@ -663,105 +666,8 @@ describe('WorkspaceFilesService coding scheme freshness', () => {
   });
 });
 
-describe('WorkspaceFilesService.onModuleInit', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
-
-  const mockQueryBuilder = {
-    select: jest.fn().mockReturnThis(),
-    where: jest.fn().mockReturnThis(),
-    getRawMany: jest.fn()
-  };
-
-  const mockFileUploadRepository = {
-    createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder)
-  };
-
-  function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      mockFileUploadRepository as unknown as CtorParams[0],
-      {} as unknown as CtorParams[1],
-      {} as unknown as CtorParams[2],
-      {} as unknown as CtorParams[3],
-      {} as unknown as CtorParams[4],
-      {} as unknown as CtorParams[5],
-      {} as unknown as CtorParams[6],
-      {} as unknown as CtorParams[7],
-      {} as unknown as CtorParams[8],
-      {} as unknown as CtorParams[9],
-      { delete: jest.fn() } as unknown as CtorParams[10],
-      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
-    );
-  }
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it('should refresh the startup unit variable cache for raw workspace_id values', async () => {
-    mockQueryBuilder.getRawMany.mockResolvedValue([{ workspace_id: '1' }]);
-    const service = makeService();
-    const refreshSpy = jest
-      .spyOn(service, 'refreshUnitVariableCache')
-      .mockResolvedValue(undefined);
-
-    await service.onModuleInit();
-
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
-    expect(refreshSpy).toHaveBeenCalledWith(1);
-    expect(refreshSpy).not.toHaveBeenCalledWith(undefined);
-  });
-
-  it('should skip invalid startup workspace ids', async () => {
-    mockQueryBuilder.getRawMany.mockResolvedValue([{ workspace_id: null }]);
-    const service = makeService();
-    const refreshSpy = jest
-      .spyOn(service, 'refreshUnitVariableCache')
-      .mockResolvedValue(undefined);
-    const errorSpy = jest.spyOn(Logger.prototype, 'error');
-
-    await service.onModuleInit();
-
-    expect(refreshSpy).not.toHaveBeenCalled();
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Skipping unit variable cache refresh for invalid workspace id: null'
-    );
-  });
-
-  it('should reuse one unit variable cache refresh for concurrent workspace requests', async () => {
-    const service = makeService();
-    let resolveRefresh: () => void = () => undefined;
-    const refreshSpy = jest
-      .spyOn(
-        service as unknown as {
-          refreshUnitVariableCacheInternal: (workspaceId: number) => Promise<void>;
-        },
-        'refreshUnitVariableCacheInternal'
-      )
-      .mockImplementation(
-        () => new Promise<void>(resolve => {
-          resolveRefresh = resolve;
-        })
-      );
-
-    const firstRefresh = service.refreshUnitVariableCache(4);
-    const secondRefresh = service.refreshUnitVariableCache(4);
-
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
-    expect(refreshSpy).toHaveBeenCalledWith(4);
-
-    resolveRefresh();
-    await Promise.all([firstRefresh, secondRefresh]);
-  });
-});
-
 describe('WorkspaceFilesService.deleteTestFiles', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   const mockQueryBuilder = {
     delete: jest.fn().mockReturnThis(),
@@ -774,7 +680,7 @@ describe('WorkspaceFilesService.deleteTestFiles', () => {
   const mockFileUploadRepository = {
     createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder),
     manager: {
-      connection: {
+      dataSource: {
         createQueryRunner: jest.fn(() => ({
           connect: jest.fn().mockResolvedValue(undefined),
           query: jest.fn().mockResolvedValue([{ locked: true }]),
@@ -792,8 +698,7 @@ describe('WorkspaceFilesService.deleteTestFiles', () => {
   };
 
   function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      mockFileUploadRepository as unknown as CtorParams[0],
+    return createWorkspaceFilesService(mockFileUploadRepository as unknown as CtorParams[0],
       {} as unknown as CtorParams[1],
       {} as unknown as CtorParams[2],
       {} as unknown as CtorParams[3],
@@ -804,7 +709,8 @@ describe('WorkspaceFilesService.deleteTestFiles', () => {
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
       { delete: jest.fn() } as unknown as CtorParams[10],
-      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
+      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
+      new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
   }
 
@@ -832,7 +738,7 @@ describe('WorkspaceFilesService.deleteTestFiles', () => {
       'id IN (:...ids)',
       { ids: [1, 2, 3] }
     );
-    const queryRunner = mockFileUploadRepository.manager.connection
+    const queryRunner = mockFileUploadRepository.manager.dataSource
       .createQueryRunner.mock.results[0].value;
     expect(queryRunner.manager.getRepository).toHaveBeenCalledTimes(1);
     expect(mockQueryBuilder.execute).toHaveBeenCalled();
@@ -890,7 +796,7 @@ describe('WorkspaceFilesService.deleteTestFiles', () => {
 });
 
 describe('WorkspaceFilesService response deletion cache invalidation', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   const mockWorkspaceResponseValidationService = {
     deleteInvalidResponses: jest.fn(),
@@ -898,12 +804,13 @@ describe('WorkspaceFilesService response deletion cache invalidation', () => {
   };
 
   const mockWorkspaceTestResultsService = {
-    invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined)
+    invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined),
+    invalidateCodingStatisticsCache: jest.fn().mockResolvedValue(undefined),
+    invalidateCodingAvailabilityCache: jest.fn().mockResolvedValue(undefined)
   };
 
   function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      {} as unknown as CtorParams[0],
+    return createWorkspaceFilesService({} as unknown as CtorParams[0],
       {} as unknown as CtorParams[1],
       {} as unknown as CtorParams[2],
       {} as unknown as CtorParams[3],
@@ -914,7 +821,8 @@ describe('WorkspaceFilesService response deletion cache invalidation', () => {
       mockWorkspaceResponseValidationService as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
       { delete: jest.fn() } as unknown as CtorParams[10],
-      mockWorkspaceTestResultsService as unknown as CtorParams[11]
+      mockWorkspaceTestResultsService as unknown as CtorParams[11],
+      new WorkspaceFileMetadataService(({} as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
   }
 
@@ -942,6 +850,16 @@ describe('WorkspaceFilesService response deletion cache invalidation', () => {
     expect(mockWorkspaceTestResultsService.invalidateWorkspaceStatsCache).not.toHaveBeenCalled();
   });
 
+  it('invalidates all affected views after a later deletion batch fails', async () => {
+    const service = makeService();
+    mockWorkspaceResponseValidationService.deleteInvalidResponses.mockRejectedValueOnce(new Error('audit unavailable'));
+    await expect(service.deleteInvalidResponses(1, [10, 11], { actorUserId: 7, jobId: 'task-1' })).rejects.toThrow('audit unavailable');
+    expect(mockWorkspaceResponseValidationService.deleteInvalidResponses).toHaveBeenCalledWith(1, [10, 11], { actorUserId: 7, jobId: 'task-1' });
+    expect(mockWorkspaceTestResultsService.invalidateWorkspaceStatsCache).toHaveBeenCalledWith(1);
+    expect(mockWorkspaceTestResultsService.invalidateCodingStatisticsCache).toHaveBeenCalledWith(1);
+    expect(mockWorkspaceTestResultsService.invalidateCodingAvailabilityCache).toHaveBeenCalledWith(1);
+  });
+
   it('should invalidate workspace stats after deleting all invalid responses', async () => {
     const service = makeService();
     mockWorkspaceResponseValidationService.deleteAllInvalidResponses.mockResolvedValue(3);
@@ -954,7 +872,7 @@ describe('WorkspaceFilesService response deletion cache invalidation', () => {
 });
 
 describe('WorkspaceFilesService.findAllFileTypes', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   const baseQueryBuilder = {
     select: jest.fn().mockReturnThis(),
@@ -973,7 +891,7 @@ describe('WorkspaceFilesService.findAllFileTypes', () => {
   const mockFileUploadRepository = {
     createQueryBuilder: jest.fn(),
     manager: {
-      connection: {
+      dataSource: {
         createQueryRunner: jest.fn().mockReturnValue({
           connect: jest.fn().mockResolvedValue(undefined),
           startTransaction: jest.fn().mockResolvedValue(undefined),
@@ -987,8 +905,7 @@ describe('WorkspaceFilesService.findAllFileTypes', () => {
   };
 
   function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      mockFileUploadRepository as unknown as CtorParams[0],
+    return createWorkspaceFilesService(mockFileUploadRepository as unknown as CtorParams[0],
       {} as unknown as CtorParams[1],
       {} as unknown as CtorParams[2],
       {} as unknown as CtorParams[3],
@@ -999,7 +916,8 @@ describe('WorkspaceFilesService.findAllFileTypes', () => {
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
       { delete: jest.fn() } as unknown as CtorParams[10],
-      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
+      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
+      new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
   }
 
@@ -1038,12 +956,13 @@ describe('WorkspaceFilesService.findAllFileTypes', () => {
 });
 
 describe('WorkspaceFilesService.findFiles', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   const mockQueryBuilder = {
     where: jest.fn().mockReturnThis(),
     andWhere: jest.fn().mockReturnThis(),
     select: jest.fn().mockReturnThis(),
+    addSelect: jest.fn().mockReturnThis(),
     orderBy: jest.fn().mockReturnThis(),
     skip: jest.fn().mockReturnThis(),
     take: jest.fn().mockReturnThis(),
@@ -1060,7 +979,7 @@ describe('WorkspaceFilesService.findFiles', () => {
   const mockFileUploadRepository = {
     createQueryBuilder: jest.fn(),
     manager: {
-      connection: {
+      dataSource: {
         createQueryRunner: jest.fn().mockReturnValue({
           connect: jest.fn().mockResolvedValue(undefined),
           startTransaction: jest.fn().mockResolvedValue(undefined),
@@ -1073,8 +992,7 @@ describe('WorkspaceFilesService.findFiles', () => {
     }
   };
 
-  const mockService = () => new WorkspaceFilesService(
-    mockFileUploadRepository as unknown as CtorParams[0],
+  const mockService = () => createWorkspaceFilesService(mockFileUploadRepository as unknown as CtorParams[0],
     {} as unknown as CtorParams[1],
     {} as unknown as CtorParams[2],
     {} as unknown as CtorParams[3],
@@ -1085,7 +1003,8 @@ describe('WorkspaceFilesService.findFiles', () => {
     {} as unknown as CtorParams[8],
     {} as unknown as CtorParams[9],
     { delete: jest.fn() } as unknown as CtorParams[10],
-    { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
+    { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
+    new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
   );
 
   beforeEach(() => {
@@ -1107,6 +1026,25 @@ describe('WorkspaceFilesService.findFiles', () => {
       'LOWER(file.filename) LIKE :extension',
       { extension: '%.vocs' }
     );
+    expect(mockQueryBuilder.addSelect).not.toHaveBeenCalled();
+  });
+
+  it('returns the full Schemer version without exposing other stored metadata', async () => {
+    const beta = {
+      id: 1, filename: 'renamed.html', file_id: 'IQB-SCHEMER-2.9.0', file_type: 'Schemer'
+    };
+    const legacy = {
+      id: 2, filename: 'legacy.html', file_id: 'IQB-SCHEMER-1.5.0', file_type: 'Schemer'
+    };
+    mockQueryBuilder.getManyAndCount.mockResolvedValueOnce([[
+      { ...beta, structured_data: { metadata: { version: '2.9.0-beta.3', name: 'Schemer' } } },
+      { ...legacy, structured_data: null }
+    ], 2]);
+
+    const result = await mockService().findFiles(1, { page: 1, limit: 20, fileType: 'Schemer' });
+
+    expect(mockQueryBuilder.addSelect).toHaveBeenCalledWith('file.structured_data');
+    expect(result).toEqual([[{ ...beta, schemerVersion: '2.9.0-beta.3' }, legacy], 2, []]);
   });
 
   it('should use a case-sensitive regex search when enabled', async () => {
@@ -1126,7 +1064,7 @@ describe('WorkspaceFilesService.findFiles', () => {
 });
 
 describe('WorkspaceFilesService.downloadWorkspaceFilesAsZip', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
+  type CtorParams = Parameters<typeof createWorkspaceFilesService>;
 
   const mockFileUploadRepository = {
     find: jest.fn()
@@ -1136,8 +1074,7 @@ describe('WorkspaceFilesService.downloadWorkspaceFilesAsZip', () => {
   };
 
   function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      mockFileUploadRepository as unknown as CtorParams[0],
+    return createWorkspaceFilesService(mockFileUploadRepository as unknown as CtorParams[0],
       {} as unknown as CtorParams[1],
       {} as unknown as CtorParams[2],
       {} as unknown as CtorParams[3],
@@ -1148,7 +1085,8 @@ describe('WorkspaceFilesService.downloadWorkspaceFilesAsZip', () => {
       {} as unknown as CtorParams[8],
       {} as unknown as CtorParams[9],
       { delete: jest.fn() } as unknown as CtorParams[10],
-      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
+      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11],
+      new WorkspaceFileMetadataService((mockFileUploadRepository as unknown as CtorParams[0]) as never, ({ delete: jest.fn() } as unknown as CtorParams[10]) as never, (undefined) as never)
     );
   }
 
@@ -1172,341 +1110,5 @@ describe('WorkspaceFilesService.downloadWorkspaceFilesAsZip', () => {
       { file_type: 'Resource', filename: 'a.vocs' },
       { file_type: 'Unit', filename: 'unit.xml' }
     ]);
-  });
-});
-
-describe('WorkspaceFilesService.getUnitVariableDetails', () => {
-  type CtorParams = ConstructorParameters<typeof WorkspaceFilesService>;
-  const cacheStore = new Map<string, unknown>();
-
-  const unitXml = `
-    <Unit>
-      <Metadata><Id>UnitA</Id></Metadata>
-      <BaseVariables>
-        <Variable id="B1" alias="base_alias" type="string" multiple="1" nullable="false">
-          <Values complete="1">
-            <Value><label>Alpha</label><value>A</value></Value>
-            <Value><label>Beta</label><value>B</value></Value>
-          </Values>
-          <ValuePositionLabels>
-            <ValuePositionLabel>First option</ValuePositionLabel>
-            <ValuePositionLabel>Second option</ValuePositionLabel>
-          </ValuePositionLabels>
-        </Variable>
-        <Variable id="04" alias="02" type="string" />
-        <Variable id="07" alias="04" type="string" />
-        <Variable alias="derived_alias" type="integer" />
-      </BaseVariables>
-      <DerivedVariables>
-        <Variable id="DX" alias="xml_derived_alias" type="boolean" />
-      </DerivedVariables>
-    </Unit>
-  `;
-
-  const codingScheme = {
-    version: '3.2',
-    variableCodings: [
-      {
-        id: 'B1',
-        alias: 'base_alias',
-        sourceType: 'BASE',
-        type: 'string',
-        processing: ['TAKE_EMPTY_AS_VALID'],
-        codes: []
-      },
-      {
-        id: '04',
-        alias: '02',
-        sourceType: 'BASE',
-        type: 'string',
-        codes: []
-      },
-      {
-        id: '07',
-        alias: '04',
-        sourceType: 'BASE',
-        type: 'string',
-        codes: []
-      },
-      {
-        id: 'D1',
-        alias: 'derived_alias',
-        sourceType: 'MANUAL',
-        type: 'integer',
-        deriveSources: ['B1'],
-        codes: [{
-          id: 1,
-          label: 'Code 1',
-          score: 1,
-          manualInstruction: '<p>Manual</p>'
-        }]
-      },
-      {
-        id: 'DX',
-        alias: 'xml_derived_alias',
-        sourceType: 'MANUAL',
-        type: 'boolean',
-        deriveSources: ['base_alias'],
-        codes: []
-      },
-      {
-        id: 'S1',
-        alias: 'scheme_only_alias',
-        sourceType: 'SUM_SCORE',
-        type: 'number',
-        codes: [{ id: 2, label: 'Code 2', score: 2 }]
-      },
-      {
-        id: 'G1',
-        alias: 'general_instruction_only',
-        sourceType: 'MANUAL',
-        type: 'string',
-        manualInstruction: '<p>General instruction only</p>',
-        codes: [{
-          id: 3,
-          label: 'Code 3',
-          score: 3,
-          manualInstruction: ''
-        }]
-      },
-      {
-        id: 'N1',
-        alias: 'excluded_alias',
-        sourceType: 'BASE_NO_VALUE',
-        type: 'string',
-        codes: []
-      }
-    ]
-  };
-
-  const unitFiles = [
-    {
-      workspace_id: 1,
-      file_type: 'Unit',
-      file_id: 'UnitA',
-      data: Buffer.from(unitXml)
-    }
-  ];
-
-  const codingSchemes = [
-    {
-      workspace_id: 1,
-      file_type: 'Resource',
-      file_id: 'UnitA.VOCS',
-      data: JSON.stringify(codingScheme)
-    }
-  ];
-
-  const mockFileUploadRepository = {
-    find: jest.fn()
-  };
-  const mockCacheService = {
-    get: jest.fn((key: string) => Promise.resolve(cacheStore.get(key) || null)),
-    set: jest.fn((key: string, value: unknown) => {
-      cacheStore.set(key, value);
-      return Promise.resolve(true);
-    }),
-    delete: jest.fn((key: string) => {
-      cacheStore.delete(key);
-      return Promise.resolve(true);
-    })
-  };
-
-  function makeService(): WorkspaceFilesService {
-    return new WorkspaceFilesService(
-      mockFileUploadRepository as unknown as CtorParams[0],
-      {} as unknown as CtorParams[1],
-      {} as unknown as CtorParams[2],
-      {} as unknown as CtorParams[3],
-      {} as unknown as CtorParams[4],
-      {} as unknown as CtorParams[5],
-      {} as unknown as CtorParams[6],
-      {} as unknown as CtorParams[7],
-      {} as unknown as CtorParams[8],
-      {} as unknown as CtorParams[9],
-      mockCacheService as unknown as CtorParams[10],
-      { invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined) } as unknown as CtorParams[11]
-    );
-  }
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    cacheStore.clear();
-    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-    mockFileUploadRepository.find.mockImplementation(({ where }) => {
-      if (where.file_type === 'Unit') {
-        return Promise.resolve(unitFiles);
-      }
-      if (where.file_type === 'Resource') {
-        return Promise.resolve(codingSchemes);
-      }
-      return Promise.resolve([]);
-    });
-  });
-
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
-  it('should mark base XML variables as derived when the VOCS sourceType is derived', async () => {
-    const service = makeService();
-
-    const [unit] = await service.getUnitVariableDetails(1);
-    const derivedFromScheme = unit.variables.find(variable => variable.alias === 'derived_alias');
-    const baseVariable = unit.variables.find(variable => variable.alias === 'base_alias');
-
-    expect(baseVariable).toMatchObject({
-      id: 'B1',
-      alias: 'base_alias',
-      isDerived: false,
-      multiple: true,
-      nullable: false,
-      processing: ['TAKE_EMPTY_AS_VALID'],
-      valuesComplete: true,
-      values: [
-        { value: 'A', label: 'Alpha' },
-        { value: 'B', label: 'Beta' }
-      ],
-      valuePositionLabels: ['First option', 'Second option']
-    });
-    expect(derivedFromScheme).toMatchObject({
-      id: 'D1',
-      alias: 'derived_alias',
-      type: 'integer',
-      isDerived: true
-    });
-  });
-
-  it('should keep schema ids separate from aliases when ids collide with other aliases', async () => {
-    const service = makeService();
-
-    const [unit] = await service.getUnitVariableDetails(1);
-    const visibleVariable02 = unit.variables.find(variable => variable.alias === '02');
-    const visibleVariable04 = unit.variables.find(variable => variable.alias === '04');
-
-    expect(visibleVariable02).toMatchObject({
-      id: '04',
-      alias: '02',
-      sourceType: 'BASE'
-    });
-    expect(visibleVariable04).toMatchObject({
-      id: '07',
-      alias: '04',
-      sourceType: 'BASE'
-    });
-  });
-
-  it('should include XML-derived and scheme-only derived variables', async () => {
-    const service = makeService();
-
-    const [unit] = await service.getUnitVariableDetails(1);
-    const xmlDerived = unit.variables.find(variable => variable.alias === 'xml_derived_alias');
-    const schemeOnlyDerived = unit.variables.find(variable => variable.alias === 'scheme_only_alias');
-    const excludedVariable = unit.variables.find(variable => variable.alias === 'excluded_alias');
-
-    expect(xmlDerived).toMatchObject({
-      id: 'DX',
-      alias: 'xml_derived_alias',
-      isDerived: true
-    });
-    expect(schemeOnlyDerived).toMatchObject({
-      id: 'S1',
-      alias: 'scheme_only_alias',
-      type: 'number',
-      isDerived: true
-    });
-    expect(excludedVariable).toBeUndefined();
-  });
-
-  it('should resolve derived variable source mappings from deriveSources', async () => {
-    const service = makeService();
-
-    const sourceMap = await service.getDerivedVariablesBySourceMap(1);
-
-    expect(sourceMap.get(getManualCodingScopeKey('UnitA', 'base_alias')))
-      .toEqual(new Set(['derived_alias', 'xml_derived_alias']));
-    expect(mockCacheService.set).toHaveBeenCalledWith(
-      'workspace_files:v2:derived_variables_by_source:1',
-      {
-        [getManualCodingScopeKey('UnitA', 'base_alias')]: [
-          'derived_alias',
-          'xml_derived_alias'
-        ]
-      }
-    );
-  });
-
-  it('should expose derived metadata only after a complete refresh', async () => {
-    const service = makeService();
-
-    const metadata = await service.getDerivedVariableMetadata(1);
-
-    expect(metadata.metadataAvailable).toBe(true);
-    expect(metadata.derivedVariableMap.get('UnitA')).toEqual(new Set([
-      'derived_alias',
-      'xml_derived_alias',
-      'scheme_only_alias',
-      'general_instruction_only'
-    ]));
-    expect(
-      metadata.derivedVariablesBySourceMap.get(
-        getManualCodingScopeKey('UnitA', 'base_alias')
-      )
-    ).toEqual(new Set(['derived_alias', 'xml_derived_alias']));
-    expect(cacheStore.get(
-      'workspace_files:v2:derived_variable_metadata_complete:1'
-    )).toBe(true);
-  });
-
-  it('should mark derived metadata unavailable after a parsing error', async () => {
-    mockFileUploadRepository.find.mockImplementation(({ where }) => {
-      if (where.file_type === 'Unit') {
-        return Promise.resolve(unitFiles);
-      }
-      if (where.file_type === 'Resource') {
-        return Promise.resolve([{
-          ...codingSchemes[0],
-          data: '{invalid json'
-        }]);
-      }
-      return Promise.resolve([]);
-    });
-    const service = makeService();
-
-    const metadata = await service.getDerivedVariableMetadata(1);
-
-    expect(metadata).toEqual({
-      metadataAvailable: false,
-      derivedVariableMap: new Map(),
-      derivedVariablesBySourceMap: new Map()
-    });
-    expect(cacheStore.get(
-      'workspace_files:v2:derived_variable_metadata_complete:1'
-    )).toBe(false);
-  });
-
-  it('should cache variables with manual instructions by response alias', async () => {
-    const service = makeService();
-
-    const manualInstructionMap = await service.getManualInstructionVariableMap(1);
-
-    expect(manualInstructionMap.get('UnitA')).toEqual(new Set(['derived_alias']));
-    expect(mockCacheService.set).toHaveBeenCalledWith(
-      'workspace_files:v2:manual_instruction_variables:1',
-      {
-        UnitA: ['derived_alias']
-      }
-    );
-  });
-
-  it('should not treat variable-level instructions as selectable manual codes', async () => {
-    const service = makeService();
-
-    const manualInstructionMap = await service.getManualInstructionVariableMap(1);
-
-    expect(manualInstructionMap.get('UnitA'))
-      .not.toContain('general_instruction_only');
   });
 });

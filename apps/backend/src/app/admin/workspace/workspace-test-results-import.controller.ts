@@ -1,23 +1,11 @@
 import {
-  BadRequestException,
-  Body,
-  Controller,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  UseGuards,
-  UseInterceptors,
-  UploadedFiles,
-  ParseIntPipe,
-  Logger,
-  Get,
-  NotFoundException
+  BadRequestException, Controller, Param, Post, Put, Query, Req, UseGuards, UseInterceptors, UploadedFiles, ParseIntPipe, Logger, Get, NotFoundException,
+  ParseBoolPipe
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { pipeline } from 'stream/promises';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -31,24 +19,28 @@ import {
 } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { Request } from 'express';
+import type { EntityManager } from 'typeorm';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import { ValidatedBody } from '../../http/validated-body.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceId } from './workspace.decorator';
 import { UploadResultsService } from '../../database/services/test-results';
+import { readTestResultsUploadProgress } from '../../../../../../api-dto/files/test-results-upload-progress.dto';
 import { TestResultsUploadJobDto } from '../../../../../../api-dto/files/test-results-upload-job.dto';
-import {
-  ChunkedUploadInitRequestDto,
-  ChunkedUploadInitResponseDto,
-  ChunkedUploadChunkResponseDto,
-  ChunkedUploadCompleteRequestDto
-} from '../../../../../../api-dto/files/chunked-upload.dto';
+import { ChunkedUploadInitResponseDto, ChunkedUploadChunkResponseDto } from '../../../../../../api-dto/files/chunked-upload.dto';
 import { CacheService } from '../../cache/cache.service';
 import { JobQueueService } from '../../job-queue/job-queue.service';
 
+import { ResultUploadStagingService, RESULT_UPLOAD_ROOT, UPLOAD_SESSION_TTL } from './result-upload-staging.service';
+
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB
-const UPLOAD_SESSION_TTL = 3600; // 1 hour
-const UPLOADS_BASE_DIR = '/tmp/chunked-uploads';
+
+const uploadScopes = ['workspace', 'person', 'group', 'booklet', 'unit', 'response'] as const;
+function normalizeUploadScope(scope?: string): typeof uploadScopes[number] {
+  return uploadScopes.find(value => value === scope?.toLowerCase()) ?? 'person';
+}
 
 interface ChunkedUploadSession {
   uploadId: string;
@@ -72,7 +64,8 @@ export class WorkspaceTestResultsImportController {
   constructor(
     private uploadResults: UploadResultsService,
     private cacheService: CacheService,
-    private jobQueueService: JobQueueService
+    private jobQueueService: JobQueueService,
+    private staging: ResultUploadStagingService
   ) {}
 
   private async invalidateFlatResponseFilterOptionsCache(
@@ -87,7 +80,7 @@ export class WorkspaceTestResultsImportController {
       workspaceId,
       60000,
       {
-        jobId: `flat-response-filter-options:${workspaceId}:v${nextVersion}:thr60000`,
+        jobId: `flat-response-filter-options-${workspaceId}-v${nextVersion}-thr60000`,
         removeOnComplete: true,
         removeOnFail: true
       }
@@ -115,7 +108,7 @@ export class WorkspaceTestResultsImportController {
     required: true,
     description: 'Type of results to upload (logs or responses)'
   })
-  @UseInterceptors(FilesInterceptor('files', 10, { dest: '/tmp' }))
+  @UseInterceptors(FilesInterceptor('files', 10, { dest: path.join(RESULT_UPLOAD_ROOT, 'multipart') }))
   @ApiConsumes('multipart/form-data')
   @ApiBody({
     schema: {
@@ -172,17 +165,18 @@ export class WorkspaceTestResultsImportController {
   @ApiQuery({ name: 'subform', required: false })
   async addTestResults(
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
-      @Param('resultType') resultType: 'logs' | 'responses',
-      @UploadedFiles() files: Express.Multer.File[],
-      @Query('overwriteExisting') overwriteExisting?: string,
-      @Query('personMatchMode') personMatchMode?: string,
-      @Query('overwriteMode') overwriteMode?: string,
-      @Query('scope') scope?: string,
-      @Query('groupName') groupName?: string,
-      @Query('bookletName') bookletName?: string,
-      @Query('unitNameOrAlias') unitNameOrAlias?: string,
-      @Query('variableId') variableId?: string,
-      @Query('subform') subform?: string
+    @Param('resultType') resultType: 'logs' | 'responses',
+    @UploadedFiles() files: Express.Multer.File[],
+    @Query('overwriteExisting', new ParseBoolPipe({ optional: true })) overwriteExisting?: boolean,
+    @Query('personMatchMode') personMatchMode?: string,
+    @Query('overwriteMode') overwriteMode?: string,
+    @Query('scope') scope?: string,
+    @Query('groupName') groupName?: string,
+    @Query('bookletName') bookletName?: string,
+    @Query('unitNameOrAlias') unitNameOrAlias?: string,
+    @Query('variableId') variableId?: string,
+    @Query('subform') subform?: string,
+    @Req() request?: { user: { id: number } }
   ): Promise<TestResultsUploadJobDto[]> {
     const startTime = Date.now();
 
@@ -193,7 +187,7 @@ export class WorkspaceTestResultsImportController {
     if (!files || files.length === 0) {
       throw new BadRequestException('No files were uploaded.');
     }
-    const shouldOverwrite = overwriteExisting !== 'false';
+    const shouldOverwrite = overwriteExisting !== false;
 
     this.logger.log(
       `Uploading ${files.length} test results file(s) with overwriteExisting=${shouldOverwrite}`
@@ -212,22 +206,6 @@ export class WorkspaceTestResultsImportController {
           finalOverwriteMode = 'merge';
         }
       }
-
-      const finalScope = (scope || '').toLowerCase();
-      const allowedScopes = [
-        'workspace',
-        'person',
-        'group',
-        'booklet',
-        'unit',
-        'response'
-      ] as const;
-      type UploadScope = (typeof allowedScopes)[number];
-      const normalizedScope: UploadScope = (
-        allowedScopes as readonly string[]
-      ).includes(finalScope) ?
-        (finalScope as UploadScope) :
-        'person';
 
       // Non-blocking cache invalidation - fire and forget
       const t1 = Date.now();
@@ -253,14 +231,16 @@ export class WorkspaceTestResultsImportController {
         shouldOverwrite,
         mode,
         finalOverwriteMode,
-        normalizedScope,
+        normalizeUploadScope(scope),
         {
           groupName,
           bookletName,
           unitNameOrAlias,
           variableId,
           subform
-        }
+        },
+        request?.user.id,
+        { jobIdForFile: file => `multipart-${file.filename}` }
       );
 
       const totalTime = Date.now() - startTime;
@@ -282,9 +262,7 @@ export class WorkspaceTestResultsImportController {
         `Error queuing test results upload after ${totalTime}ms!`,
         error
       );
-      throw new BadRequestException(
-        'Uploading test results failed to queue. Please try again.'
-      );
+      throw error;
     }
   }
 
@@ -324,14 +302,18 @@ export class WorkspaceTestResultsImportController {
             'paused'
           ]
         },
-        progress: { type: 'number' },
+        progress: {
+          type: 'number',
+          description: 'Percentage of file bytes read. The job status determines when processing has ended.'
+        },
+        phase: { type: 'string', enum: ['reading', 'processing'] },
         result: { type: 'object' },
         error: { type: 'object' }
       }
     }
   })
   async getJobStatus(
-  @WorkspaceId() workspaceId: number,
+    @WorkspaceId() workspaceId: number,
     @Param('job_id') jobId: string
   ) {
     const job = await this.jobQueueService.getUploadJob(jobId);
@@ -344,14 +326,14 @@ export class WorkspaceTestResultsImportController {
     }
 
     const state = await job.getState();
-    const progress = await job.progress();
+    const progress = readTestResultsUploadProgress(job.progress);
     const result = job.returnvalue;
     const error = job.failedReason;
 
     return {
       id: job.id,
       status: state,
-      progress,
+      ...progress,
       result,
       error
     };
@@ -373,12 +355,12 @@ export class WorkspaceTestResultsImportController {
   })
   @ApiParam({ name: 'workspace_id', type: Number, required: true })
   @ApiParam({ name: 'resultType', enum: ['logs', 'responses'], required: true })
-  @ApiBody({ type: ChunkedUploadInitRequestDto })
+
   @ApiOkResponse({ type: ChunkedUploadInitResponseDto })
   async initChunkedUpload(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @Param('resultType') resultType: 'logs' | 'responses',
-      @Body() body: ChunkedUploadInitRequestDto
+    @Param('resultType') resultType: 'logs' | 'responses',
+    @ValidatedBody('ChunkedUploadInitRequestDto') body: RequestBody<'ChunkedUploadInitRequestDto'>
   ): Promise<ChunkedUploadInitResponseDto> {
     if (!body.fileName || !body.fileSize || !body.mimeType) {
       throw new BadRequestException(
@@ -388,9 +370,9 @@ export class WorkspaceTestResultsImportController {
 
     const uploadId = randomUUID();
     const totalChunks = Math.ceil(body.fileSize / CHUNK_SIZE);
-    const tempDir = path.join(UPLOADS_BASE_DIR, uploadId);
+    const tempDir = path.join(RESULT_UPLOAD_ROOT, uploadId);
 
-    fs.mkdirSync(tempDir, { recursive: true });
+    await fs.promises.mkdir(tempDir, { recursive: true });
 
     const session: ChunkedUploadSession = {
       uploadId,
@@ -404,11 +386,9 @@ export class WorkspaceTestResultsImportController {
       tempDir
     };
 
-    await this.cacheService.set(
-      this.uploadSessionKey(uploadId),
-      session,
-      UPLOAD_SESSION_TTL
-    );
+    if (!await this.cacheService.set(this.uploadSessionKey(uploadId), session, UPLOAD_SESSION_TTL)) {
+      throw new Error('Could not initialize upload session');
+    }
 
     this.logger.log(
       `Chunked upload initialized: ${uploadId}, file=${body.fileName}, size=${body.fileSize}, chunks=${totalChunks}`
@@ -432,11 +412,11 @@ export class WorkspaceTestResultsImportController {
   @ApiOkResponse({ type: ChunkedUploadChunkResponseDto })
   async uploadChunk(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @Param('uploadId') uploadId: string,
-      @Param('chunkIndex', ParseIntPipe) chunkIndex: number,
-      @Req() req: Request
+    @Param('uploadId') uploadId: string,
+    @Param('chunkIndex', ParseIntPipe) chunkIndex: number,
+    @Req() req: Request
   ): Promise<ChunkedUploadChunkResponseDto> {
-    const session = await this.cacheService.get<ChunkedUploadSession>(
+    const session = await this.cacheService.getStrict<ChunkedUploadSession>(
       this.uploadSessionKey(uploadId)
     );
     if (!session) {
@@ -455,37 +435,29 @@ export class WorkspaceTestResultsImportController {
       );
     }
 
-    const chunkPath = path.join(
-      session.tempDir,
-      `chunk_${String(chunkIndex).padStart(6, '0')}`
-    );
-
-    await new Promise<void>((resolve, reject) => {
-      const writeStream = fs.createWriteStream(chunkPath);
-      req.pipe(writeStream);
-      writeStream.on('finish', resolve);
-      writeStream.on('error', reject);
-      req.on('error', reject);
-    });
-
-    if (!session.receivedChunks.includes(chunkIndex)) {
-      session.receivedChunks.push(chunkIndex);
+    const partial = path.join(session.tempDir, `part-${randomUUID()}`);
+    try {
+      const expectedSize = Math.min(CHUNK_SIZE, session.fileSize - chunkIndex * CHUNK_SIZE);
+      let receivedBytes = 0;
+      async function* checkedBytes(source: AsyncIterable<Buffer>) {
+        for await (const bytes of source) {
+          receivedBytes += bytes.length;
+          if (receivedBytes <= expectedSize) yield bytes;
+        }
+      }
+      await pipeline(req, checkedBytes, fs.createWriteStream(partial));
+      if (receivedBytes !== expectedSize) throw new BadRequestException(`Expected ${expectedSize} bytes for chunk ${chunkIndex}`);
+      return await this.staging.withUploadLock(uploadId, async () => {
+        const key = this.uploadSessionKey(uploadId);
+        const current = await this.cacheService.getStrict<ChunkedUploadSession>(key);
+        if (!current) throw new NotFoundException('Upload session expired or completed');
+        await this.staging.recordChunk(current, chunkIndex, partial, expectedSize);
+        if (!await this.cacheService.set(key, current, UPLOAD_SESSION_TTL)) throw new Error('Could not persist upload progress');
+        return { received: true, chunksReceived: current.receivedChunks.length, totalChunks: current.totalChunks };
+      });
+    } finally {
+      await fs.promises.rm(partial, { force: true });
     }
-    await this.cacheService.set(
-      this.uploadSessionKey(uploadId),
-      session,
-      UPLOAD_SESSION_TTL
-    );
-
-    this.logger.log(
-      `Chunk ${chunkIndex}/${session.totalChunks - 1} received for upload ${uploadId} (${session.receivedChunks.length}/${session.totalChunks})`
-    );
-
-    return {
-      received: true,
-      chunksReceived: session.receivedChunks.length,
-      totalChunks: session.totalChunks
-    };
   }
 
   @Post(':workspace_id/upload/results/:uploadId/complete')
@@ -498,14 +470,41 @@ export class WorkspaceTestResultsImportController {
   })
   @ApiParam({ name: 'workspace_id', type: Number, required: true })
   @ApiParam({ name: 'uploadId', type: String, required: true })
-  @ApiBody({ type: ChunkedUploadCompleteRequestDto })
+
   @ApiOkResponse({ type: TestResultsUploadJobDto, isArray: true })
   async completeChunkedUpload(
     @Param('workspace_id', ParseIntPipe) workspaceId: number,
-      @Param('uploadId') uploadId: string,
-      @Body() body: ChunkedUploadCompleteRequestDto
+    @Param('uploadId') uploadId: string,
+    @ValidatedBody('ChunkedUploadCompleteRequestDto', true) body: RequestBody<'ChunkedUploadCompleteRequestDto'> = {},
+    @Req() request?: { user: { id: number } }
   ): Promise<TestResultsUploadJobDto[]> {
-    const session = await this.cacheService.get<ChunkedUploadSession>(
+    const jobId = `upload-${uploadId}`;
+    const findAccepted = () => this.jobQueueService.getWorkspaceJob(workspaceId, 'test-results-upload', jobId);
+    try {
+      if (await findAccepted()) return [{ jobId }];
+      const session = await this.getCompleteSession(workspaceId, uploadId);
+      const accepted = await this.staging.withPreparedFile(session, async (publish, manager) => {
+        if (await findAccepted()) return false;
+        if (!await this.cacheService.getStrict(this.uploadSessionKey(uploadId))) throw new NotFoundException('Upload session expired');
+        await this.enqueuePreparedUpload(session, await publish(), body, manager, request?.user.id);
+        return true;
+      });
+      if (accepted) {
+        await this.cacheService.delete(this.uploadSessionKey(uploadId));
+        await this.staging.removeAcceptedParts(session);
+        this.invalidateFlatResponseFilterOptionsCache(workspaceId).catch(error => {
+          this.logger.error(`Cache invalidation failed: ${error.message}`, error.stack);
+        });
+      }
+    } catch (error) {
+      // A parallel completion or a lost Redis acknowledgement can win the race.
+      if (!await findAccepted()) throw error;
+    }
+    return [{ jobId }];
+  }
+
+  private async getCompleteSession(workspaceId: number, uploadId: string) {
+    const session = await this.cacheService.getStrict<ChunkedUploadSession>(
       this.uploadSessionKey(uploadId)
     );
     if (!session) {
@@ -529,40 +528,22 @@ export class WorkspaceTestResultsImportController {
       throw new BadRequestException(`Missing chunks: ${missing.join(', ')}`);
     }
 
-    // Merge chunks into a single file
-    const mergedPath = path.join(session.tempDir, 'merged.csv');
-    const writeStream = fs.createWriteStream(mergedPath);
+    return session;
+  }
 
-    for (let i = 0; i < session.totalChunks; i++) {
-      const chunkPath = path.join(
-        session.tempDir,
-        `chunk_${String(i).padStart(6, '0')}`
-      );
-      const chunkData = fs.readFileSync(chunkPath);
-      writeStream.write(chunkData);
-      fs.unlinkSync(chunkPath);
-    }
-
-    await new Promise<void>((resolve, reject) => {
-      writeStream.end(() => resolve());
-      writeStream.on('error', reject);
-    });
-
-    const mergedSize = fs.statSync(mergedPath).size;
-    this.logger.log(
-      `Merged ${session.totalChunks} chunks into ${mergedPath} (${mergedSize} bytes)`
-    );
-
-    // Build a file object compatible with the existing upload pipeline
+  private async enqueuePreparedUpload(
+    session: ChunkedUploadSession, mergedPath: string,
+    body: RequestBody<'ChunkedUploadCompleteRequestDto'>, manager: EntityManager, requestedByUserId?: number
+  ) {
     const file = {
       fieldname: 'files',
       originalname: session.fileName,
       encoding: '7bit',
       mimetype: session.mimeType,
       buffer: Buffer.alloc(0),
-      size: mergedSize,
+      size: session.fileSize,
       path: mergedPath,
-      destination: session.tempDir,
+      destination: path.dirname(mergedPath),
       filename: 'merged.csv'
     };
 
@@ -579,52 +560,24 @@ export class WorkspaceTestResultsImportController {
       else if (requestedOverwriteMode === 'merge') finalOverwriteMode = 'merge';
     }
 
-    const finalScope = (body.scope || '').toLowerCase();
-    const allowedScopes = [
-      'workspace',
-      'person',
-      'group',
-      'booklet',
-      'unit',
-      'response'
-    ] as const;
-    type UploadScope = (typeof allowedScopes)[number];
-    const normalizedScope: UploadScope = (
-      allowedScopes as readonly string[]
-    ).includes(finalScope) ?
-      (finalScope as UploadScope) :
-      'person';
-
-    // Invalidate cache
-    this.invalidateFlatResponseFilterOptionsCache(workspaceId).catch(err => {
-      this.logger.error(`Cache invalidation failed: ${err.message}`, err.stack);
-    });
-
     // Queue the upload job
-    const result = await this.uploadResults.uploadTestResults(
-      workspaceId,
+    return this.uploadResults.uploadTestResults(
+      session.workspaceId,
       [file],
       session.resultType,
       shouldOverwrite,
       personMatchMode,
       finalOverwriteMode,
-      normalizedScope,
+      normalizeUploadScope(body.scope),
       {
         groupName: body.groupName,
         bookletName: body.bookletName,
         unitNameOrAlias: body.unitNameOrAlias,
         variableId: body.variableId,
         subform: body.subform
-      }
+      },
+      requestedByUserId,
+      { jobIdForFile: () => `upload-${session.uploadId}`, manager }
     );
-
-    // Cleanup session from Redis
-    await this.cacheService.delete(this.uploadSessionKey(uploadId));
-
-    this.logger.log(
-      `Chunked upload ${uploadId} completed, ${result.length} job(s) queued`
-    );
-
-    return result;
   }
 }

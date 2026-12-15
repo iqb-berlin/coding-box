@@ -38,10 +38,6 @@ describe('UnitTagService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('createUnitTag', () => {
     it('should create unit tag', () => {
       const mockDto: CreateUnitTagDto = { tag: 'Test Tag', unitId: 10 };

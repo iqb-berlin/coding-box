@@ -1,22 +1,28 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  Inject, BadRequestException, Injectable, Logger
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import * as ExcelJS from 'exceljs';
+import ExcelJS from 'exceljs';
 import * as fastCsv from 'fast-csv';
 import * as fs from 'fs';
 import { PassThrough, Stream } from 'stream';
 import { once } from 'events';
 import { pipeline } from 'stream/promises';
 import { Repository } from 'typeorm';
+import type { RawResponseValueRow } from './item-dataset-response-row';
+import { resolveItemDatasetLegacyResponseUnits } from './item-dataset-booklet-aliases';
 import {
   ItemDatasetNotReachedScope,
   ItemDatasetOptionsDto,
   ItemDatasetSelection,
+  ItemMatrixExportDiagnosticCellDto,
   ItemMatrixExportDiagnosticGroupDto,
   ItemMatrixExportDiagnosticsDto
 } from '../../../../../../../api-dto/coding/export-request.dto';
 import {
   ItemDatasetResponseKey,
-  ItemDatasetSelectionKey
+  ItemDatasetSelectionKey,
+  normalizeItemDatasetUnitId
 } from '../../../../../../../api-dto/coding/item-dataset-key';
 import { Booklet } from '../../entities/booklet.entity';
 import { ResponseEntity } from '../../entities/response.entity';
@@ -25,19 +31,19 @@ import {
   normalizeExclusionBookletId,
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
+import { WORKSPACE_FILE_METADATA_READER, type WorkspaceFileMetadataReader } from '../workspace/workspace-file-metadata-reader.token';
 import {
   IqbStandardMissingId,
   MissingsProfilesService,
   ResolvedMissingValue
 } from './missings-profiles.service';
 import {
-  ItemDatasetBookletDesign,
+  ItemDatasetBookletDesign as BookletDesign,
   ItemDatasetCellResolver,
-  ItemDatasetColumn,
-  ItemDatasetProfile,
-  ItemDatasetResponseValue,
-  ResolvedItemDatasetCell
+  ItemDatasetColumn as MatrixColumn,
+  ItemDatasetProfile as ProfileDefinitions,
+  ItemDatasetResponseValue as ResponseValue,
+  ResolvedItemDatasetCell as ResolvedCell
 } from './item-dataset-cell-resolver';
 import {
   ItemDatasetCellExportError,
@@ -54,13 +60,12 @@ export type ItemMatrixFormat = 'csv' | 'excel';
 export type ItemMatrixVersion = 'v1' | 'v2' | 'v3';
 
 export interface ItemMatrixExportConfiguration {
+  onDiagnostic?: (cell: ItemMatrixExportDiagnosticCellDto) => Promise<void>;
   missingsProfileId: number;
   notReachedScope?: ItemDatasetNotReachedScope;
   recodeTrailingOmissions?: boolean;
   items?: ItemDatasetSelection[];
 }
-
-type MatrixColumn = ItemDatasetColumn;
 
 interface MatrixRow {
   bookletId: number;
@@ -72,33 +77,6 @@ interface MatrixRow {
 
 interface RawMatrixRow extends MatrixRow {}
 
-interface RawResponseValueRow {
-  id: number;
-  bookletId: number | string;
-  bookletName: string;
-  unitName: string;
-  unitAlias: string | null;
-  variableId: string;
-  status: number | string | null;
-  statusV1: number | string | null;
-  codeV1: number | string | null;
-  scoreV1: number | string | null;
-  statusV2: number | string | null;
-  codeV2: number | string | null;
-  scoreV2: number | string | null;
-  statusV3: number | string | null;
-  codeV3: number | string | null;
-  scoreV3: number | string | null;
-}
-
-type ResponseValue = ItemDatasetResponseValue;
-
-type BookletDesign = ItemDatasetBookletDesign;
-
-type ProfileDefinitions = ItemDatasetProfile;
-
-type ResolvedCell = ResolvedItemDatasetCell;
-
 interface MatrixContext {
   rows: MatrixRow[];
   columns: MatrixColumn[];
@@ -106,6 +84,7 @@ interface MatrixContext {
   bookletDesigns: Map<string, BookletDesign>;
   profile: ProfileDefinitions;
   derivedSources: Map<string, string[]>;
+  variablePositions: Map<string, number>;
 }
 
 interface ItemMatrixDiagnosticsCollector {
@@ -142,7 +121,7 @@ export class CodingItemMatrixExportService {
     private readonly responseRepository: Repository<ResponseEntity>,
     @InjectRepository(Booklet)
     private readonly bookletRepository: Repository<Booklet>,
-    private readonly workspaceFilesService: WorkspaceFilesService,
+    @Inject(WORKSPACE_FILE_METADATA_READER) private readonly workspaceFilesService: WorkspaceFileMetadataReader,
     private readonly workspaceExclusionService: WorkspaceExclusionService,
     private readonly missingsProfilesService: MissingsProfilesService,
     private readonly metadataService: ItemDatasetMetadataService
@@ -152,6 +131,8 @@ export class CodingItemMatrixExportService {
     workspaceId: number
   ): Promise<ItemDatasetOptionsDto> {
     const result = await this.buildColumns(workspaceId);
+    const orderWarnings = result.issues.length ? [] :
+      (await this.metadataService.getVariableOrder(workspaceId, result.columns)).warnings;
     return {
       items: result.columns.map(column => ({
         unitId: column.unitId,
@@ -164,7 +145,7 @@ export class CodingItemMatrixExportService {
         columnName: column.header
       })),
       mappingIssues: result.issues,
-      mappingWarnings: result.warnings
+      mappingWarnings: [...result.warnings, ...orderWarnings]
     };
   }
 
@@ -462,7 +443,12 @@ export class CodingItemMatrixExportService {
       analysisColumns: orderedColumns,
       bookletDesigns,
       profile,
-      derivedSources
+      derivedSources,
+      variablePositions: (await this.metadataService.getVariableOrder(
+        workspaceId,
+        orderedColumns,
+        checkCancellation
+      )).positions
     };
   }
 
@@ -507,11 +493,7 @@ export class CodingItemMatrixExportService {
     selection?: ItemDatasetSelection[],
     checkCancellation?: () => Promise<void>
   ): Promise<ItemDatasetColumnResolution> {
-    return this.metadataService.buildColumns(
-      workspaceId,
-      selection,
-      checkCancellation
-    );
+    return this.metadataService.buildColumns(workspaceId, selection, checkCancellation);
   }
 
   private filterColumns(
@@ -572,6 +554,7 @@ export class CodingItemMatrixExportService {
       .addOrderBy('person.login', 'ASC')
       .addOrderBy('person.code', 'ASC')
       .addOrderBy('bookletinfo.name', 'ASC')
+      .addOrderBy('booklet.id', 'ASC')
       .getRawMany<RawMatrixRow>();
     return rows
       .filter(
@@ -595,7 +578,7 @@ export class CodingItemMatrixExportService {
     progressCallback?: (percentage: number) => Promise<void>,
     checkCancellation?: () => Promise<void>,
     diagnosticsCollector: ItemMatrixDiagnosticsCollector =
-    this.createDiagnosticsCollector()
+      this.createDiagnosticsCollector()
   ): AsyncGenerator<Record<string, string | number>> {
     const batchSize = 100;
     let written = 0;
@@ -603,10 +586,7 @@ export class CodingItemMatrixExportService {
       await checkCancellation?.();
       const rows = context.rows.slice(start, start + batchSize);
       const valuesByBooklet = await this.getResponseValuesForRows(
-        workspaceId,
-        rows,
-        version,
-        checkCancellation
+        workspaceId, rows, version, context.bookletDesigns, checkCancellation
       );
       for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
         await this.checkExportCancellationPoint(rowIndex, checkCancellation);
@@ -619,16 +599,16 @@ export class CodingItemMatrixExportService {
             `Booklet-Struktur für Itemdatensatz nicht gefunden: ${row.bookletName}`
           );
         }
-        const responseValues = valuesByBooklet.get(row.bookletId) || new Map();
         const analysisColumns = context.analysisColumns || context.columns;
         const cells = await this.resolveRowCells(
           analysisColumns,
           design,
-          responseValues,
+          valuesByBooklet.get(row.bookletId) || new Map(),
           context.profile,
           context.derivedSources,
           configuration,
-          checkCancellation
+          checkCancellation,
+          context.variablePositions
         );
         const exportRow: Record<string, string | number> = {
           person_login: row.personLogin,
@@ -664,8 +644,22 @@ export class CodingItemMatrixExportService {
               start + rowIndex + 2,
               row.bookletName,
               column.header,
-              error.reason
+              error.reason,
+              { unitId: column.unitId, variableId: column.sourceVariableId || column.variableId }
             );
+            await configuration.onDiagnostic?.({
+              rowNumber: start + rowIndex + 2,
+              columnNumber: fixedHeaders.length + index + 1,
+              personLogin: row.personLogin,
+              personCode: row.personCode,
+              personGroup: row.personGroup,
+              bookletId: row.bookletId,
+              bookletName: row.bookletName,
+              columnName: column.header,
+              unitId: column.unitId,
+              variableId: column.sourceVariableId || column.variableId,
+              reasonCode: error.reason
+            });
             exportRow[column.header] = '';
           }
         }
@@ -690,11 +684,13 @@ export class CodingItemMatrixExportService {
     rowNumber: number,
     bookletName: string,
     columnName: string,
-    reasonCode: ItemDatasetCellExportFailureReason
+    reasonCode: ItemDatasetCellExportFailureReason,
+    variable?: { unitId: string; variableId: string }
   ): void {
     collector.total += 1;
     const key = [reasonCode, bookletName, columnName].join('\u001F');
     const group = collector.groups.get(key) || {
+      ...variable,
       reasonCode,
       bookletName,
       columnName,
@@ -732,7 +728,8 @@ export class CodingItemMatrixExportService {
     profile: ProfileDefinitions,
     derivedSources: Map<string, string[]>,
     configuration: ItemMatrixExportConfiguration,
-    checkCancellation?: () => Promise<void>
+    checkCancellation?: () => Promise<void>,
+    variablePositions?: ReadonlyMap<string, number>
   ): Promise<ResolvedCell[]> {
     await checkCancellation?.();
     const resolution = this.cellResolver.resolveIncrementally(
@@ -741,7 +738,7 @@ export class CodingItemMatrixExportService {
       responseValues,
       profile,
       derivedSources,
-      configuration
+      { ...configuration, variablePositions }
     );
     let step = resolution.next();
     while (!step.done) {
@@ -770,21 +767,22 @@ export class CodingItemMatrixExportService {
     workspaceId: number,
     rows: MatrixRow[],
     version: ItemMatrixVersion,
+    bookletDesigns: ReadonlyMap<string, BookletDesign>,
     checkCancellation?: () => Promise<void>
   ): Promise<Map<number, Map<string, ResponseValue>>> {
     if (rows.length === 0) {
       return new Map();
     }
-    const exclusions =
-      await this.workspaceExclusionService.resolveExclusionsForQueries(
-        workspaceId
-      );
-    const validMap =
-      await this.workspaceFilesService.getUnitVariableMap(workspaceId);
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const isIncluded = (row: RawResponseValueRow) => (
+      !isExcludedByResolvedExclusions(exclusions, row.bookletName, row.unitName)
+    );
+    const validMap = await this.workspaceFilesService.getUnitVariableMap(workspaceId);
+    const canonicalIds = new Set(Array.from(validMap.keys(), normalizeItemDatasetUnitId));
     const validPairs = new Set(
-      Array.from(validMap.entries()).flatMap(([unitName, variables]) => Array.from(variables).map(variable => this.getResponseKey(unitName, variable)
-      )
-      )
+      Array.from(validMap).flatMap(([unitId, variables]) => Array.from(
+        variables, variableId => ItemDatasetResponseKey.from(unitId, variableId).toString()
+      ))
     );
     await checkCancellation?.();
     const responses = await this.responseRepository
@@ -795,6 +793,7 @@ export class CodingItemMatrixExportService {
       .select('response.id', 'id')
       .addSelect('booklet.id', 'bookletId')
       .addSelect('bookletinfo.name', 'bookletName')
+      .addSelect('unit.id', 'unitId')
       .addSelect('unit.name', 'unitName')
       .addSelect('unit.alias', 'unitAlias')
       .addSelect('response.variableid', 'variableId')
@@ -814,36 +813,41 @@ export class CodingItemMatrixExportService {
       .orderBy('response.id', 'ASC')
       .getRawMany<RawResponseValueRow>();
     await checkCancellation?.();
+    const warnAmbiguousUnit = (bookletId: number, unitId: string) => this.logger.warn(
+      `Workspace ${workspaceId}, booklet instance ${bookletId}: multiple imported units for '${unitId}'`
+    );
+    const legacyUnits = resolveItemDatasetLegacyResponseUnits(responses, bookletDesigns, canonicalIds, isIncluded, warnAmbiguousUnit);
     const result = new Map<number, Map<string, ResponseValue>>();
+    const canonicalKeysByBooklet = new Map<number, Set<string>>();
     for (let index = 0; index < responses.length; index += 1) {
       if (index % 500 === 0) {
         await checkCancellation?.();
         await this.yieldToEventLoop();
       }
       const response = responses[index];
-      if (
-        isExcludedByResolvedExclusions(
-          exclusions,
-          response.bookletName || '',
-          response.unitName || ''
-        )
-      ) {
-        continue;
-      }
-      const key = [response.unitAlias, response.unitName]
-        .filter((unitId): unitId is string => !!unitId)
-        .map(unitId => this.getResponseKey(
-          unitId,
-          response.variableId || ''
-        ))
-        .find(candidate => validPairs.has(candidate));
-      if (!key) {
-        continue;
-      }
+      if (!isIncluded(response)) continue;
+      const unitName = normalizeItemDatasetUnitId(response.unitName);
+      const legacyUnit = legacyUnits.get(Number(response.unitId));
+      const canonical = !legacyUnit && canonicalIds.has(unitName);
+      const unitId = canonical ? unitName : legacyUnit?.canonicalId;
+      if (!unitId) continue;
+
+      const key = ItemDatasetResponseKey.from(unitId, response.variableId).toString();
+      if (!validPairs.has(key)) continue;
+
       const bookletId = Number(response.bookletId);
       const values = result.get(bookletId) || new Map<string, ResponseValue>();
-      values.set(key, this.getVersionedValue(response, version));
+      const canonicalKeys = canonicalKeysByBooklet.get(bookletId) || new Set<string>();
+      if (!canonical && canonicalKeys.has(key)) continue;
+
+      values.set(key, legacyUnit?.ambiguous ?
+        {
+          code: null, score: null, status: null, failureReason: 'unresolved-cell'
+        } :
+        this.getVersionedValue(response, version));
+      if (canonical) canonicalKeys.add(key);
       result.set(bookletId, values);
+      canonicalKeysByBooklet.set(bookletId, canonicalKeys);
     }
     return result;
   }
@@ -897,10 +901,6 @@ export class CodingItemMatrixExportService {
 
   private getSelectionKey(unitId: string, itemId: string): string {
     return ItemDatasetSelectionKey.from(unitId, itemId).toString();
-  }
-
-  private getResponseKey(unitId: string, variableId: string): string {
-    return ItemDatasetResponseKey.from(unitId, variableId).toString();
   }
 
   private toNullableNumber(

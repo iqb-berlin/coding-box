@@ -1,0 +1,106 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`CodingExportService (WS-Admin export smoke) exports a marked v3 result with most-frequent and keeps manual coder values separate 1`] = `
+[
+  [
+    ,
+    "Test Person Login",
+    "Test Person Code",
+    "Test Person Group",
+    "Replay URL",
+    "UNIT_VAR",
+    "UNIT_VAR Modalwert-Gleichstand",
+    "UNIT_VAR Modalwert-Kandidaten",
+  ],
+  [
+    ,
+    "login-a",
+    "code-a",
+    "group-a",
+    "https://replay.example/#/replay/login-a@code-a@group-a@BOOKLET-A/UNIT/2/VAR?workspaceId=7",
+    "9",
+    "Nein",
+    "9",
+  ],
+]
+`;
+
+exports[`CodingExportService (WS-Admin export smoke) exports a marked v3 result with new-column-per-coder and keeps manual coder values separate 1`] = `
+[
+  [
+    ,
+    "Test Person Login",
+    "Test Person Code",
+    "Test Person Group",
+    "UNIT_VAR_Autocoder",
+    "UNIT_VAR_Coder_1",
+    "UNIT_VAR_Coder_2",
+    "Häufigster Wert",
+    "Anzahl der Abweichungen",
+    "Modalwert-Gleichstand",
+    "Modalwert-Kandidaten",
+    "Kommentare",
+  ],
+  [
+    ,
+    "login-a",
+    "code-a",
+    "group-a",
+    "9",
+    ,
+    ,
+    9,
+    0,
+    "Nein",
+    "9",
+    "1: Review note",
+  ],
+]
+`;
+
+exports[`CodingExportService (WS-Admin export smoke) exports a marked v3 result with new-row-per-variable and keeps manual coder values separate 1`] = `
+[
+  [
+    ,
+    "Test Person Login",
+    "Test Person Code",
+    "Test Person Group",
+    "Unit",
+    "Variable",
+    "value",
+    "Replay URL",
+    "Coder_1 Code",
+    "Coder_1 Score",
+    "Coder_1 Note",
+    "Coder_2 Code",
+    "Coder_2 Score",
+    "Coder_2 Note",
+    "Häufigster Wert",
+    "Anzahl der Abweichungen",
+    "Modalwert-Gleichstand",
+    "Modalwert-Kandidaten",
+    "Kommentare",
+  ],
+  [
+    ,
+    "login-a",
+    "code-a",
+    "group-a",
+    "UNIT",
+    "VAR",
+    "sample answer",
+    "https://replay.example/#/replay/login-a@code-a@group-a@BOOKLET-A/UNIT/2/VAR?workspaceId=7",
+    ,
+    ,
+    "Review note",
+    ,
+    ,
+    ,
+    9,
+    0,
+    "Nein",
+    "9",
+    "Coder_1: Review note",
+  ],
+]
+`;

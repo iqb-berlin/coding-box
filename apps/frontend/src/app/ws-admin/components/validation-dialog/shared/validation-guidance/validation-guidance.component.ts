@@ -1,30 +1,40 @@
-import { Component, Input } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { TranslateModule } from '@ngx-translate/core';
+import {
+  Component, input, ChangeDetectionStrategy
+} from '@angular/core';
+
 import { MatIconModule } from '@angular/material/icon';
 
 /**
  * Component for displaying validation guidance with "why" and "how to fix" information
  */
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-validation-guidance',
   standalone: true,
-  imports: [CommonModule, MatIconModule],
+  imports: [TranslateModule, MatIconModule],
   template: `
     <div class="validation-details">
-      <p class="validation-details-intro" *ngIf="description">{{ description }}</p>
+      @if (description()) {
+        <p class="validation-details-intro">{{ description() }}</p>
+      }
 
       <div class="validation-guidance">
-        <div class="info-banner" *ngIf="whyText">
-          <mat-icon>help</mat-icon>
-          <span><strong>Warum ist das wichtig?</strong> {{ whyText }}</span>
-        </div>
-        <div class="info-banner" *ngIf="fixHint">
-          <mat-icon>build</mat-icon>
-          <span><strong>So beheben Sie es:</strong> {{ fixHint }}</span>
-        </div>
+        @if (whyText()) {
+          <div class="info-banner">
+            <mat-icon>help</mat-icon>
+            <span><strong>{{ 'ui-text.validation-guidance.purpose' | translate }}</strong> {{ whyText() }}</span>
+          </div>
+        }
+        @if (fixHint()) {
+          <div class="info-banner">
+            <mat-icon>build</mat-icon>
+            <span><strong>{{ 'ui-text.validation-guidance.remediation' | translate }}</strong> {{ fixHint() }}</span>
+          </div>
+        }
       </div>
     </div>
-  `,
+    `,
   styles: [`
     .validation-details {
       display: flex;
@@ -82,7 +92,7 @@ import { MatIconModule } from '@angular/material/icon';
   `]
 })
 export class ValidationGuidanceComponent {
-  @Input() description?: string;
-  @Input() whyText?: string;
-  @Input() fixHint?: string;
+  readonly description = input<string>();
+  readonly whyText = input<string>();
+  readonly fixHint = input<string>();
 }

@@ -1,12 +1,19 @@
-import { Injectable, inject } from '@angular/core';
+import {
+  Injectable, inject, signal, OnDestroy
+} from '@angular/core';
 import { TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { firstValueFrom } from 'rxjs';
+import { HttpErrorResponse } from '@angular/common/http';
+import {
+  firstValueFrom, forkJoin, Subject, takeUntil
+} from 'rxjs';
+import { AuthRequestCancelledError } from '../../core/interceptors/auth-request-cancelled.error';
 import { CodingJobBackendService } from '../../coding/services/coding-job-backend.service';
 import {
   Code, CodingScheme, CodeSelectedEvent
 } from '../../models/coding-interfaces';
 import { findVariableCodingByPublicId } from '../../coding/utils/coding-scheme.util';
+import { ReplayProgressIndex } from './replay-progress-index';
 import { UnitsReplay, UnitsReplayUnit } from './units-replay.service';
 import type { ReplayCodingSessionDto } from '../../../../../../api-dto/coding/replay-coding-session.dto';
 
@@ -40,48 +47,236 @@ interface CodingContextSnapshot {
 @Injectable({
   providedIn: 'root'
 })
-export class ReplayCodingService {
+export class ReplayCodingService implements OnDestroy {
+  private progressLoadRunId = 0;
+  private readonly progressLoadCancelled = new Subject<void>();
+
+  private cancelProgressLoad(): void {
+    this.progressLoadRunId += 1;
+    this.progressLoadCancelled.next();
+  }
+
+  ngOnDestroy(): void {
+    this.resetCodingData();
+    this.progressLoadCancelled.complete();
+  }
+
   private codingJobBackendService = inject(CodingJobBackendService);
   private translate = inject(TranslateService);
   private snackBar = inject(MatSnackBar);
   private authToken?: string;
   private readonly newCodeNeededOptionId = -2;
+  // Track in-place collection changes without copying large coding jobs on every save.
+  private readonly codingStateVersion = signal(0);
+  private progressIndex?: ReplayProgressIndex;
+  private readonly saveError = signal(false);
 
-  codingScheme: CodingScheme | null = null;
-  currentVariableId: string = '';
-  codingJobId: number | null = null;
+  private readonly codingSchemeState = signal<CodingScheme | null>(null);
+
+  get codingScheme(): CodingScheme | null {
+    return this.codingSchemeState();
+  }
+
+  set codingScheme(value: CodingScheme | null) {
+    this.codingSchemeState.set(value);
+  }
+
+  private readonly currentVariableIdState = signal<string>('');
+
+  get currentVariableId(): string {
+    return this.currentVariableIdState();
+  }
+
+  set currentVariableId(value: string) {
+    this.currentVariableIdState.set(value);
+  }
+
+  private readonly codingJobIdState = signal<number | null>(null);
+
+  get codingJobId(): number | null {
+    return this.codingJobIdState();
+  }
+
+  set codingJobId(value: number | null) {
+    this.codingJobIdState.set(value);
+  }
+
   selectedCodes: Map<string, SavedCode> = new Map();
   openUnitKeys: Set<string> = new Set();
   notes: Map<string, string> = new Map();
-  codingJobComment: string = '';
-  isPausingJob: boolean = false;
-  isCodingJobCompleted: boolean = false;
-  isCodingJobPaused: boolean = false;
-  isSubmittingJob: boolean = false;
-  isResumingJob: boolean = false;
-  isCodingJobFinalized: boolean = false;
-  isCompletedJobReview: boolean = false;
-  isReviewMode: boolean = false;
-  isCodingIssueReviewMode: boolean = false;
-  hasSaveError: boolean = false;
-  lastSaveError: string | null = null;
+  private readonly codingJobCommentState = signal<string>('');
+
+  get codingJobComment(): string {
+    return this.codingJobCommentState();
+  }
+
+  set codingJobComment(value: string) {
+    this.codingJobCommentState.set(value);
+  }
+
+  private readonly isPausingJobState = signal<boolean>(false);
+
+  get isPausingJob(): boolean {
+    return this.isPausingJobState();
+  }
+
+  set isPausingJob(value: boolean) {
+    this.isPausingJobState.set(value);
+  }
+
+  private readonly isCodingJobCompletedState = signal<boolean>(false);
+
+  get isCodingJobCompleted(): boolean {
+    return this.isCodingJobCompletedState();
+  }
+
+  set isCodingJobCompleted(value: boolean) {
+    this.isCodingJobCompletedState.set(value);
+  }
+
+  private readonly isCodingJobPausedState = signal<boolean>(false);
+
+  get isCodingJobPaused(): boolean {
+    return this.isCodingJobPausedState();
+  }
+
+  set isCodingJobPaused(value: boolean) {
+    this.isCodingJobPausedState.set(value);
+  }
+
+  private readonly isSubmittingJobState = signal<boolean>(false);
+
+  get isSubmittingJob(): boolean {
+    return this.isSubmittingJobState();
+  }
+
+  set isSubmittingJob(value: boolean) {
+    this.isSubmittingJobState.set(value);
+  }
+
+  private readonly isResumingJobState = signal<boolean>(false);
+
+  get isResumingJob(): boolean {
+    return this.isResumingJobState();
+  }
+
+  set isResumingJob(value: boolean) {
+    this.isResumingJobState.set(value);
+  }
+
+  private readonly isCodingJobFinalizedState = signal<boolean>(false);
+
+  get isCodingJobFinalized(): boolean {
+    return this.isCodingJobFinalizedState();
+  }
+
+  set isCodingJobFinalized(value: boolean) {
+    this.isCodingJobFinalizedState.set(value);
+  }
+
+  private readonly isCompletedJobReviewState = signal<boolean>(false);
+
+  get isCompletedJobReview(): boolean {
+    return this.isCompletedJobReviewState();
+  }
+
+  set isCompletedJobReview(value: boolean) {
+    this.isCompletedJobReviewState.set(value);
+  }
+
+  private readonly isReviewModeState = signal<boolean>(false);
+
+  get isReviewMode(): boolean {
+    return this.isReviewModeState();
+  }
+
+  set isReviewMode(value: boolean) {
+    this.isReviewModeState.set(value);
+  }
+
+  private readonly isCodingIssueReviewModeState = signal<boolean>(false);
+
+  get isCodingIssueReviewMode(): boolean {
+    return this.isCodingIssueReviewModeState();
+  }
+
+  set isCodingIssueReviewMode(value: boolean) {
+    this.isCodingIssueReviewModeState.set(value);
+  }
+
+  get hasSaveError(): boolean {
+    return this.saveError();
+  }
+
+  set hasSaveError(value: boolean) {
+    this.saveError.set(value);
+  }
+
+  private readonly lastSaveErrorState = signal<string | null>(null);
+
+  get lastSaveError(): string | null {
+    return this.lastSaveErrorState();
+  }
+
+  set lastSaveError(value: string | null) {
+    this.lastSaveErrorState.set(value);
+  }
+
   private failedSaveKeys = new Set<string>();
   private rowMutationChains = new Map<string, Promise<void>>();
   private pendingRowMutations = new Set<Promise<void>>();
+  private pendingNoteMutations = new Map<string, Promise<void>>();
   private latestSelectionRevisionByKey = new Map<string, number>();
   private latestRequestedSelectionByKey = new Map<string, SavedCode | null>();
   private selectionRevision = 0;
   private codingDataRunId = 0;
   private codingSchemeSource: string | null = null;
-  currentCodingJobStatus: string | null = null;
-  showScore = false;
-  allowComments = true;
-  suppressGeneralInstructions = false;
+  private readonly currentCodingJobStatusState = signal<string | null>(null);
+
+  get currentCodingJobStatus(): string | null {
+    return this.currentCodingJobStatusState();
+  }
+
+  set currentCodingJobStatus(value: string | null) {
+    this.currentCodingJobStatusState.set(value);
+  }
+
+  private readonly showScoreState = signal<boolean>(false);
+
+  get showScore(): boolean {
+    return this.showScoreState();
+  }
+
+  set showScore(value: boolean) {
+    this.showScoreState.set(value);
+  }
+
+  private readonly allowCommentsState = signal<boolean>(true);
+
+  get allowComments(): boolean {
+    return this.allowCommentsState();
+  }
+
+  set allowComments(value: boolean) {
+    this.allowCommentsState.set(value);
+  }
+
+  private readonly suppressGeneralInstructionsState = signal<boolean>(false);
+
+  get suppressGeneralInstructions(): boolean {
+    return this.suppressGeneralInstructionsState();
+  }
+
+  set suppressGeneralInstructions(value: boolean) {
+    this.suppressGeneralInstructionsState.set(value);
+  }
+
   private codingJobCommentRevision = 0;
   private savedCodingJobCommentRevision = 0;
   private recoveredCodingJobCommentChanged = false;
 
   resetCodingData() {
+    this.cancelProgressLoad();
     this.codingDataRunId += 1;
     this.codingScheme = null;
     this.codingSchemeSource = null;
@@ -106,6 +301,7 @@ export class ReplayCodingService {
     this.failedSaveKeys.clear();
     this.rowMutationChains.clear();
     this.pendingRowMutations.clear();
+    this.pendingNoteMutations.clear();
     this.latestSelectionRevisionByKey.clear();
     this.latestRequestedSelectionByKey.clear();
     this.selectionRevision = 0;
@@ -116,6 +312,7 @@ export class ReplayCodingService {
     this.codingJobCommentRevision = 0;
     this.savedCodingJobCommentRevision = 0;
     this.recoveredCodingJobCommentChanged = false;
+    this.notifyProgressChanged();
   }
 
   setAuthToken(authToken?: string): void {
@@ -165,6 +362,7 @@ export class ReplayCodingService {
     this.latestRequestedSelectionByKey = new Map(snapshot.pendingSelections || []);
     this.openUnitKeys = new Set(snapshot.openUnitKeys || []);
     this.notes = new Map(snapshot.notes || []);
+    this.notifyProgressChanged();
     this.codingJobComment = snapshot.codingJobComment ?? this.codingJobComment;
     this.recoveredCodingJobCommentChanged = snapshot.codingJobCommentChanged === true ||
       (
@@ -242,13 +440,8 @@ export class ReplayCodingService {
     return this.authToken ? [this.authToken] : [];
   }
 
-  async updateCodingJobStatus(workspaceId: number, jobId: number, status: 'active' | 'paused' | 'completed' | 'open') {
+  async updateCodingJobStatus(workspaceId: number, jobId: number, status: 'active' | 'paused' | 'completed') {
     if (this.isReviewMode) return Promise.resolve(undefined);
-    if (status === 'active') {
-      return firstValueFrom(
-        this.codingJobBackendService.resumeCodingJob(workspaceId, jobId, ...this.authTokenArg)
-      );
-    }
     if (status === 'paused') {
       return firstValueFrom(
         this.codingJobBackendService.pauseCodingJob(workspaceId, jobId, ...this.authTokenArg)
@@ -259,8 +452,9 @@ export class ReplayCodingService {
         this.codingJobBackendService.submitCodingJob(workspaceId, jobId, ...this.authTokenArg)
       );
     }
+
     return firstValueFrom(
-      this.codingJobBackendService.updateCodingJob(workspaceId, jobId, { status }, ...this.authTokenArg)
+      this.codingJobBackendService.updateCodingJobStatus(workspaceId, jobId, status, ...this.authTokenArg)
     );
   }
 
@@ -299,31 +493,26 @@ export class ReplayCodingService {
   }
 
   async loadSavedCodingProgress(workspaceId: number, jobId: number): Promise<void> {
+    this.cancelProgressLoad();
     if (!jobId || !workspaceId) return;
 
+    const runId = this.progressLoadRunId;
+    const authTokenArg = this.authTokenArg;
     this.resetLoadedCodingState();
 
-    try {
-      const savedProgress = await firstValueFrom(
-        this.codingJobBackendService.getCodingProgress(workspaceId, jobId, ...this.authTokenArg)
-      ) as { [key: string]: SavedCode };
-      this.applySavedProgress(savedProgress);
-
-      const savedNotes = await firstValueFrom(
-        this.codingJobBackendService.getCodingNotes(workspaceId, jobId, ...this.authTokenArg)
-      );
-      this.applySavedNotes(savedNotes ?? {});
-
-      const codingJob = await firstValueFrom(
-        this.codingJobBackendService.getCodingJob(workspaceId, jobId, ...this.authTokenArg)
-      );
-      this.setCodingJobMetadata(codingJob);
-    } catch (error) {
-      // Ignore errors when loading saved coding progress
-    }
+    const saved = await firstValueFrom(forkJoin({
+      progress: this.codingJobBackendService.getCodingProgress(workspaceId, jobId, ...authTokenArg),
+      notes: this.codingJobBackendService.getCodingNotes(workspaceId, jobId, ...authTokenArg),
+      job: this.codingJobBackendService.getCodingJob(workspaceId, jobId, ...authTokenArg)
+    }).pipe(takeUntil(this.progressLoadCancelled)), { defaultValue: null });
+    if (!saved || runId !== this.progressLoadRunId) return;
+    this.applySavedProgress(saved.progress as Record<string, SavedCode>);
+    this.applySavedNotes(saved.notes ?? {});
+    this.setCodingJobMetadata(saved.job);
   }
 
   applyReplayCodingSession(session: ReplayCodingSessionDto): void {
+    this.cancelProgressLoad();
     this.resetLoadedCodingState();
     const progress = Object.fromEntries(
       Object.entries(session.progress)
@@ -346,6 +535,7 @@ export class ReplayCodingService {
     this.openUnitKeys.clear();
     this.notes.clear();
     this.latestRequestedSelectionByKey.clear();
+    this.notifyProgressChanged();
   }
 
   private applySavedProgress(savedProgress: Record<string, SavedCode>): void {
@@ -365,12 +555,14 @@ export class ReplayCodingService {
         this.openUnitKeys.delete(compositeKey);
       }
     });
+    this.notifyProgressChanged();
   }
 
   private applySavedNotes(savedNotes: Record<string, string>): void {
     Object.keys(savedNotes).forEach(key => {
       this.notes.set(key, savedNotes[key]);
     });
+    this.notifyProgressChanged();
   }
 
   findCodeById(codeId: number): Code | null {
@@ -456,14 +648,7 @@ export class ReplayCodingService {
         if (this.isCurrentCodingContext(contextSnapshot)) {
           const saveErrorMessage = this.translate.instant('replay.failed-to-save-coding-progress');
           this.markSaveFailure(saveFailureKey, saveErrorMessage);
-          this.snackBar.open(
-            saveErrorMessage,
-            this.translate.instant('replay.close'),
-            {
-              duration: 5000,
-              panelClass: ['snackbar-error']
-            }
-          );
+          this.showSaveError(saveErrorMessage, error);
         }
         throw error;
       }
@@ -537,6 +722,8 @@ export class ReplayCodingService {
       if (this.shouldApplySelectionMutation(compositeKey, revision, contextSnapshot)) {
         this.selectedCodes.delete(compositeKey);
         this.openUnitKeys.delete(compositeKey);
+        this.notifyProgressChanged(compositeKey);
+        this.checkCodingJobCompletion(unitsData);
       }
       return null;
     }
@@ -557,24 +744,6 @@ export class ReplayCodingService {
       if (event.codingIssueOption) {
         normalizedCode.codingIssueOption = event.codingIssueOption.code;
       }
-      this.latestRequestedSelectionByKey.set(compositeKey, normalizedCode);
-
-      if (this.codingJobId) {
-        await this.saveCodingProgressIfSelectedCodePersistable(
-          compositeKey,
-          workspaceId,
-          this.codingJobId,
-          testPerson,
-          unitId,
-          event.variableId,
-          normalizedCode
-        );
-      }
-      if (!this.shouldApplySelectionMutation(compositeKey, revision, contextSnapshot)) {
-        return null;
-      }
-      this.selectedCodes.set(compositeKey, normalizedCode);
-      this.openUnitKeys.delete(compositeKey);
     } else if (event.codingIssueOption) {
       // Handle coding issue option-only case (legacy support)
       const codingIssueOption = event.codingIssueOption;
@@ -586,6 +755,9 @@ export class ReplayCodingService {
         description: codingIssueOption.description,
         codingIssueOption: codingIssueOption.code
       };
+    }
+
+    if (normalizedCode) {
       this.latestRequestedSelectionByKey.set(compositeKey, normalizedCode);
       if (this.codingJobId) {
         await this.saveCodingProgressIfSelectedCodePersistable(
@@ -603,6 +775,7 @@ export class ReplayCodingService {
       }
       this.selectedCodes.set(compositeKey, normalizedCode);
       this.openUnitKeys.delete(compositeKey);
+      this.notifyProgressChanged(compositeKey);
     }
 
     this.checkCodingJobCompletion(unitsData);
@@ -653,33 +826,37 @@ export class ReplayCodingService {
     this.isCodingJobCompleted = completedReplays === totalReplays;
   }
 
+  private notifyProgressChanged(key?: string): void {
+    if (key === undefined) {
+      this.progressIndex = undefined;
+    } else {
+      this.progressIndex?.update(key);
+    }
+    this.codingStateVersion.update(version => version + 1);
+  }
+
+  private progressFor(units: UnitsReplayUnit[]): ReplayProgressIndex {
+    this.codingStateVersion();
+    // Navigation replaces the wrapper and keeps the same ordered unit array.
+    if (this.progressIndex?.units !== units) {
+      this.progressIndex = new ReplayProgressIndex(
+        units,
+        unit => this.generateCompositeKey(unit.testPerson || '', unit.name || '', unit.variableId || ''),
+        key => this.isCompletedSelection(key, this.selectedCodes.get(key)),
+        key => this.openUnitKeys.has(key)
+      );
+    }
+    return this.progressIndex;
+  }
+
   getCompletedCount(unitsData: UnitsReplay | null): number {
-    if (!unitsData) return 0;
-    return unitsData.units.filter((unit: UnitsReplayUnit) => {
-      if (unit.variableId) {
-        const compositeKey = this.generateCompositeKey(
-          unit.testPerson || '',
-          unit.name || '',
-          unit.variableId
-        );
-        return this.isUnitCodedByCompositeKey(compositeKey);
-      }
-      return false;
-    }).length;
+    return unitsData ? this.progressFor(unitsData.units).completed : 0;
   }
 
   getOpenCount(unitsData: UnitsReplay | null = null): number {
-    if (!unitsData) return this.openUnitKeys.size;
-
-    return unitsData.units.filter((unit: UnitsReplayUnit) => {
-      if (!unit.variableId) return false;
-      const compositeKey = this.generateCompositeKey(
-        unit.testPerson || '',
-        unit.name || '',
-        unit.variableId
-      );
-      return this.openUnitKeys.has(compositeKey);
-    }).length;
+    if (unitsData) return this.progressFor(unitsData.units).open;
+    this.codingStateVersion();
+    return this.openUnitKeys.size;
   }
 
   getProgressPercentage(unitsData: UnitsReplay | null): number {
@@ -688,18 +865,21 @@ export class ReplayCodingService {
   }
 
   getPreSelectedCodeId(testPerson: string, unitId: string, variableId: string): number | null {
+    this.codingStateVersion();
     const compositeKey = this.generateCompositeKey(testPerson, unitId, variableId);
     const selectedCode = this.selectedCodes.get(compositeKey);
     return selectedCode ? selectedCode.id : null;
   }
 
   getPreSelectedCodingIssueOptionId(testPerson: string, unitId: string, variableId: string): number | null {
+    this.codingStateVersion();
     const compositeKey = this.generateCompositeKey(testPerson, unitId, variableId);
     const selectedCode = this.selectedCodes.get(compositeKey);
     return selectedCode && selectedCode.codingIssueOption ? selectedCode.codingIssueOption : null;
   }
 
   getNotes(testPerson: string, unitId: string, variableId: string): string {
+    this.codingStateVersion();
     const compositeKey = this.generateCompositeKey(testPerson, unitId, variableId);
     return this.notes.get(compositeKey) || '';
   }
@@ -711,6 +891,7 @@ export class ReplayCodingService {
     } else {
       this.notes.delete(compositeKey);
     }
+    this.notifyProgressChanged(compositeKey);
   }
 
   async saveNotes(
@@ -736,12 +917,14 @@ export class ReplayCodingService {
       return;
     }
 
-    await this.enqueueRowMutation(compositeKey, async () => {
-      try {
-        if (this.isCurrentCodingContext(contextSnapshot)) {
-          this.updateLocalNotes(testPerson, unitId, variableId, notes);
-        }
+    // Show the latest keystroke immediately. Earlier queued saves must never
+    // write their captured note text back over a newer local draft.
+    if (this.isCurrentCodingContext(contextSnapshot)) {
+      this.updateLocalNotes(testPerson, unitId, variableId, notes);
+    }
 
+    const noteMutation = this.enqueueRowMutation(compositeKey, async () => {
+      try {
         await firstValueFrom(
           this.codingJobBackendService.saveCodingNotes(workspaceId, jobId, {
             testPerson,
@@ -758,18 +941,17 @@ export class ReplayCodingService {
         if (this.isCurrentCodingContext(contextSnapshot)) {
           const saveErrorMessage = this.translate.instant('replay.failed-to-save-coding-notes');
           this.markSaveFailure(saveFailureKey, saveErrorMessage);
-          this.snackBar.open(
-            saveErrorMessage,
-            this.translate.instant('replay.close'),
-            {
-              duration: 5000,
-              panelClass: ['snackbar-error']
-            }
-          );
+          this.showSaveError(saveErrorMessage, error);
         }
         throw error;
       }
-    });
+    }, true);
+    await noteMutation;
+
+    // An older note save must not persist the latest local text before a newer
+    // queued note has reached the backend. The newest save will sync the code.
+    const latestNoteMutation = this.pendingNoteMutations.get(compositeKey);
+    if (latestNoteMutation && latestNoteMutation !== noteMutation) return;
 
     if (this.isCurrentCodingContext(contextSnapshot)) {
       await this.syncNewCodeNeededProgressAfterNotes(
@@ -799,7 +981,7 @@ export class ReplayCodingService {
       this.codingJobComment = comment;
       const commentRevision = this.nextCodingJobCommentRevision();
       await firstValueFrom(
-        this.codingJobBackendService.updateCodingJob(workspaceId, this.codingJobId, { comment }, ...this.authTokenArg)
+        this.codingJobBackendService.updateCodingJobComment(workspaceId, this.codingJobId, comment, ...this.authTokenArg)
       );
       this.markCodingJobCommentRevisionSaved(commentRevision);
     } catch (error) {
@@ -930,6 +1112,7 @@ export class ReplayCodingService {
   }
 
   isUnitSavePending(unit: UnitsReplayUnit): boolean {
+    this.codingStateVersion();
     if (!unit.variableId) return false;
 
     const compositeKey = this.generateCompositeKey(
@@ -942,6 +1125,7 @@ export class ReplayCodingService {
   }
 
   private isUnitCodedByCompositeKey(compositeKey: string): boolean {
+    this.codingStateVersion();
     return this.isCompletedSelection(compositeKey, this.selectedCodes.get(compositeKey));
   }
 
@@ -964,6 +1148,9 @@ export class ReplayCodingService {
     selectedCode: SavedCode
   ): Promise<void> {
     if (!this.isSelectedCodePersistable(compositeKey, selectedCode)) return;
+    // A new-code-needed choice requires a saved note. The pending note save
+    // persists this choice after it succeeds.
+    if (this.isNewCodeNeededSelection(selectedCode) && this.pendingNoteMutations.has(compositeKey)) return;
 
     await this.saveCodingProgress(
       workspaceId,
@@ -1012,6 +1199,7 @@ export class ReplayCodingService {
       this.selectedCodes.set(compositeKey, selectedCodeToSave);
       this.latestRequestedSelectionByKey.set(compositeKey, selectedCodeToSave);
     }
+    this.notifyProgressChanged(compositeKey);
     await this.saveCodingProgress(
       workspaceId,
       jobId,
@@ -1059,17 +1247,23 @@ export class ReplayCodingService {
     return -1;
   }
 
-  private enqueueRowMutation(key: string, operation: () => Promise<void>): Promise<void> {
+  private enqueueRowMutation(key: string, operation: () => Promise<void>, isNoteMutation = false): Promise<void> {
     const previous = this.rowMutationChains.get(key) ?? Promise.resolve();
     const next = previous.catch(() => undefined).then(operation);
     this.pendingRowMutations.add(next);
+    if (isNoteMutation) this.pendingNoteMutations.set(key, next);
     const tracked = next.catch(() => undefined).finally(() => {
       this.pendingRowMutations.delete(next);
+      if (this.pendingNoteMutations.get(key) === next) {
+        this.pendingNoteMutations.delete(key);
+      }
       if (this.rowMutationChains.get(key) === tracked) {
         this.rowMutationChains.delete(key);
+        this.codingStateVersion.update(version => version + 1);
       }
     });
     this.rowMutationChains.set(key, tracked);
+    this.codingStateVersion.update(version => version + 1);
     return next;
   }
 
@@ -1094,6 +1288,17 @@ export class ReplayCodingService {
     if (!this.hasSaveError) {
       this.lastSaveError = null;
     }
+  }
+
+  private showSaveError(message: string, error: unknown): void {
+    // The interceptor owns session/permission diagnostics. Preserve its hint
+    // while retaining the local draft and failed-save state for a later retry.
+    if (error instanceof AuthRequestCancelledError ||
+      (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403))) return;
+    this.snackBar.open(message, this.translate.instant('replay.close'), {
+      duration: 5000,
+      panelClass: ['snackbar-error']
+    });
   }
 
   private markSaveFailure(saveFailureKey: string, message: string): void {

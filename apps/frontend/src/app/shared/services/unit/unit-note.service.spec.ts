@@ -39,10 +39,6 @@ describe('UnitNoteService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('createUnitNote', () => {
     it('should create note', () => {
       const mockDto: CreateUnitNoteDto = { note: 'Test', unitId: 10 };

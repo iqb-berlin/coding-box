@@ -7,20 +7,20 @@ import { BookletTestletDto } from './booklet-testlet.dto';
 
 export class BookletInfoDto {
   @ApiProperty({ description: 'Booklet metadata' })
-    metadata!: BookletMetadataDto;
+  metadata!: BookletMetadataDto;
 
   @ApiProperty({ description: 'Booklet configuration', required: false })
-    config?: BookletConfigDto;
+  config?: BookletConfigDto;
 
   @ApiProperty({ description: 'List of units in the booklet', type: [BookletUnitDto] })
-    units!: BookletUnitDto[];
+  units!: BookletUnitDto[];
 
   @ApiProperty({ description: 'List of testlets in the booklet', type: [BookletTestletDto], required: false })
-    testlets?: BookletTestletDto[];
+  testlets?: BookletTestletDto[];
 
   @ApiProperty({ description: 'List of restrictions for the booklet', type: [BookletRestrictionDto] })
-    restrictions!: BookletRestrictionDto[];
+  restrictions!: BookletRestrictionDto[];
 
   @ApiProperty({ description: 'Raw XML of the booklet', required: false })
-    rawXml?: string;
+  rawXml?: string;
 }

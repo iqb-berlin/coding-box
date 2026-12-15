@@ -2,12 +2,15 @@ import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { Job } from 'bull';
+import { Job } from 'bullmq';
+import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
+import { WorkspaceFileMetadataService } from '../workspace/workspace-file-metadata.service';
+import FileUpload from '../../entities/file_upload.entity';
+import { getCodingStatisticsCacheKey } from './coding-statistics-cache-key.util';
 import { CodingStatisticsService } from './coding-statistics.service';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CacheService } from '../../../cache/cache.service';
 import { JobQueueService } from '../../../job-queue/job-queue.service';
-import { BullJobManagementService } from '../jobs/bull-job-management.service';
 import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { WorkspaceFilesService } from '../workspace/workspace-files.service';
@@ -17,7 +20,6 @@ describe('CodingStatisticsService', () => {
   let mockResponseRepository: jest.Mocked<Repository<ResponseEntity>>;
   let mockCacheService: jest.Mocked<CacheService>;
   let mockJobQueueService: jest.Mocked<JobQueueService>;
-  let mockBullJobManagementService: jest.Mocked<BullJobManagementService>;
   let mockWorkspaceCoreService: jest.Mocked<WorkspaceCoreService>;
   let mockWorkspaceExclusionService: jest.Mocked<WorkspaceExclusionService>;
   let mockWorkspaceFilesService: jest.Mocked<WorkspaceFilesService>;
@@ -43,6 +45,7 @@ describe('CodingStatisticsService', () => {
 
     mockJobQueueService = {
       getTestPersonCodingJob: jest.fn(),
+      getWorkspaceJob: jest.fn(),
       getCodingStatisticsJob: jest.fn(),
       getActiveCodingStatisticsJob: jest.fn().mockResolvedValue(undefined),
       addCodingStatisticsJob: jest.fn(),
@@ -51,10 +54,12 @@ describe('CodingStatisticsService', () => {
       assertNoDependencyConflicts: jest.fn().mockResolvedValue(undefined)
     } as unknown as jest.Mocked<JobQueueService>;
 
-    mockBullJobManagementService = {
-      mapJobStateToStatus: jest.fn(),
-      extractJobResult: jest.fn()
-    } as unknown as jest.Mocked<BullJobManagementService>;
+    mockJobQueueService.getWorkspaceJob.mockImplementation(async (workspaceId, queueName, jobId) => {
+      const job = await (queueName === 'test-person-coding' ?
+        mockJobQueueService.getTestPersonCodingJob(jobId) :
+        mockJobQueueService.getCodingStatisticsJob(jobId));
+      return job?.data?.workspaceId === workspaceId ? job as never : null;
+    });
 
     mockWorkspaceCoreService = {
       getIgnoredUnits: jest.fn()
@@ -84,12 +89,8 @@ describe('CodingStatisticsService', () => {
         },
         { provide: CacheService, useValue: mockCacheService },
         { provide: JobQueueService, useValue: mockJobQueueService },
-        {
-          provide: BullJobManagementService,
-          useValue: mockBullJobManagementService
-        },
         { provide: WorkspaceCoreService, useValue: mockWorkspaceCoreService },
-        { provide: WorkspaceFilesService, useValue: mockWorkspaceFilesService },
+        { provide: WORKSPACE_FILE_METADATA_READER, useValue: mockWorkspaceFilesService },
         {
           provide: WorkspaceExclusionService,
           useValue: mockWorkspaceExclusionService
@@ -102,6 +103,74 @@ describe('CodingStatisticsService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  it.each([
+    'timeout exceeded when trying to connect',
+    'Connection terminated due to connection timeout'
+  ])('retries a cold metadata refresh after %s without caching empty statistics', async message => {
+    const entries = new Map<string, unknown>();
+    mockCacheService.get.mockImplementation(async <T>(key: string) => (entries.get(key) as T | undefined) ?? null);
+    mockCacheService.set.mockImplementation(async (key, value) => {
+      entries.set(key, value);
+      return true;
+    });
+    const timeout = new Error(message);
+    mockFileUploadRepository.find.mockRejectedValueOnce(timeout).mockResolvedValueOnce([{
+      data: '<Unit><Metadata><Id>Unit1</Id></Metadata><BaseVariables><Variable alias="var1"/></BaseVariables></Unit>'
+    }]).mockResolvedValueOnce([]);
+    const metadata = new WorkspaceFileMetadataService(
+      mockFileUploadRepository as unknown as Repository<FileUpload>, mockCacheService, mockWorkspaceExclusionService
+    );
+    const statistics = new CodingStatisticsService(
+      mockResponseRepository, mockCacheService, mockJobQueueService, mockWorkspaceExclusionService, metadata
+    );
+    const key = getCodingStatisticsCacheKey(1, 'v1');
+    await expect(statistics.getCodingStatistics(1)).rejects.toBe(timeout);
+    expect(entries.has(key)).toBe(false);
+    expect(mockResponseRepository.query).not.toHaveBeenCalled();
+
+    mockResponseRepository.query.mockResolvedValue([{ statusValue: 5, isDerived: false, count: '7' }]);
+    const result = await statistics.getCodingStatistics(1);
+    expect(result.totalResponses).toBe(7);
+    expect(entries.get(key)).toEqual(result);
+  });
+
+  describe('Unit scope for the statistics query', () => {
+    it.each(['v1', 'v2', 'v3'] as const)('restricts %s to exact metadata unit names while retaining the pair filter', async version => {
+      mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([
+        ['Mixed.Case.xml', new Set(['one', 'two'])],
+        ['OTHER', new Set(['one'])]
+      ]));
+      mockWorkspaceExclusionService.resolveExclusionsForQueries.mockResolvedValue({
+        globalIgnoredUnits: ['IGNORED'],
+        ignoredBooklets: ['BOOKLET'],
+        testletIgnoredUnits: [{ bookletId: 'CONTEXT', unitId: 'HIDDEN' }]
+      });
+      mockResponseRepository.query.mockResolvedValue([]);
+
+      await service.getCodingStatistics(1, version, true);
+
+      const [sql, parameters] = mockResponseRepository.query.mock.calls[0];
+      expect(sql).toContain('unit.name = ANY($10::text[])');
+      expect(parameters?.[9]).toEqual(['Mixed.Case.xml', 'OTHER']);
+      expect(sql).toContain("(unit.name || E'\\u001F' || response.variableid) = ANY($4::text[])");
+      expect(parameters?.[3]).toEqual(['Mixed.Case.xml\u001Fone', 'Mixed.Case.xml\u001Ftwo', 'OTHER\u001Fone']);
+    });
+
+    it.each([
+      ['UNIT\u001FPART', 'variable'],
+      ['UNIT', 'part\u001Fvariable']
+    ])('preserves the legacy pair-key semantics for separator-bearing metadata', async (unitName, variableId) => {
+      mockWorkspaceFilesService.getUnitVariableMap.mockResolvedValue(new Map([[unitName, new Set([variableId])]]));
+      mockResponseRepository.query.mockResolvedValue([]);
+
+      await service.getCodingStatistics(1, 'v1', true);
+
+      const [sql, parameters] = mockResponseRepository.query.mock.calls[0];
+      expect(sql).not.toContain('unit.name = ANY(');
+      expect(parameters?.[3]).toEqual([`${unitName}\u001F${variableId}`]);
+    });
   });
 
   describe('Statistics calculation (v1, v2, v3)', () => {
@@ -397,7 +466,7 @@ describe('CodingStatisticsService', () => {
         .mockResolvedValue({ Unit1: ['var1'] });
     });
 
-    it.skip('should use COALESCE for v2 version query', async () => {
+    it('should use COALESCE for v2 version query', async () => {
       mockCacheService.get.mockResolvedValue(null);
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
       mockResponseRepository.query.mockResolvedValue([]);
@@ -410,7 +479,7 @@ describe('CodingStatisticsService', () => {
       expect(queryCall[0]).toContain('code_v2');
     });
 
-    it.skip('should use v3 effective status expression', async () => {
+    it('should use v3 effective status expression', async () => {
       mockCacheService.get.mockResolvedValue(null);
       mockWorkspaceCoreService.getIgnoredUnits.mockResolvedValue([]);
       mockResponseRepository.query.mockResolvedValue([]);
@@ -568,12 +637,17 @@ describe('CodingStatisticsService', () => {
 
     it('should read coding statistics job status only from the statistics queue', async () => {
       const mockAutoCodingJob: Partial<Job> = {
+        data: { workspaceId: 1 },
         getState: jest.fn().mockResolvedValue('completed'),
-        progress: jest.fn().mockReturnValue(100)
+        progress: 100,
+        updateProgress: jest.fn().mockReturnValue(100)
       };
       const mockStatisticsJob: Partial<Job> = {
+        returnvalue: { totalResponses: 12, statusCounts: { 5: 12 } },
+        data: { workspaceId: 1 },
         getState: jest.fn().mockResolvedValue('completed'),
-        progress: jest.fn().mockReturnValue(100)
+        progress: 100,
+        updateProgress: jest.fn().mockReturnValue(100)
       };
       const mockStatistics = { totalResponses: 12, statusCounts: { 5: 12 } };
 
@@ -583,44 +657,89 @@ describe('CodingStatisticsService', () => {
       mockJobQueueService.getCodingStatisticsJob.mockResolvedValue(
         mockStatisticsJob as Job
       );
-      mockBullJobManagementService.mapJobStateToStatus.mockReturnValue('completed');
-      mockBullJobManagementService.extractJobResult.mockReturnValue({
-        result: mockStatistics
-      });
 
-      const result = await service.getCodingStatisticsJobStatus('job-123');
+      const result = await service.getCodingStatisticsJobStatus('job-123', 1);
 
       expect(mockJobQueueService.getTestPersonCodingJob).not.toHaveBeenCalled();
       expect(mockJobQueueService.getCodingStatisticsJob).toHaveBeenCalledWith('job-123');
-      expect(mockBullJobManagementService.extractJobResult)
-        .toHaveBeenCalledWith(mockStatisticsJob, 'completed');
       expect(result?.result).toEqual(mockStatistics);
     });
 
     it('should cancel job successfully', async () => {
-      const mockJob: Partial<Job> = {
-        getState: jest.fn().mockResolvedValue('waiting')
-      };
-      mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(
-        mockJob as Job
-      );
-      mockJobQueueService.cancelTestPersonCodingJob.mockResolvedValue(true);
+      mockJobQueueService.cancelTestPersonCodingJob.mockResolvedValue(undefined);
 
-      const result = await service.cancelJob('job-123');
+      const result = await service.cancelJob('job-123', 1);
 
       expect(result.success).toBe(true);
     });
 
+    it('propagates a conflict when the worker claimed the job first', async () => {
+      const conflict = new ConflictException('Job is already active');
+      mockJobQueueService.cancelTestPersonCodingJob.mockRejectedValueOnce(conflict);
+
+      await expect(service.cancelJob('job-123', 1)).rejects.toBe(conflict);
+      expect(mockJobQueueService.cancelTestPersonCodingJob).toHaveBeenCalledWith('job-123', 1);
+    });
+
     it('should delete job successfully', async () => {
-      const mockJob: Partial<Job> = {};
+      const mockJob: Partial<Job> = { data: { workspaceId: 1 }, getState: jest.fn().mockResolvedValue('completed') };
       mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(
         mockJob as Job
       );
       mockJobQueueService.deleteTestPersonCodingJob.mockResolvedValue(true);
 
-      const result = await service.deleteJob('job-123');
+      const result = await service.deleteJob('job-123', 1);
 
       expect(result.success).toBe(true);
+    });
+  });
+
+  describe('Workspace job isolation', () => {
+    it('ignores a foreign auto-coding job and finds the owned statistics job with the same ID', async () => {
+      const foreignJob = {
+        data: { workspaceId: 2 },
+        getState: jest.fn(),
+        progress: 0,
+        updateProgress: jest.fn()
+      };
+      const readForeignProgress = jest.fn(() => 40);
+      Object.defineProperty(foreignJob, 'progress', { get: readForeignProgress });
+      const ownJob = {
+        returnvalue: { totalResponses: 12, statusCounts: {} },
+        data: { workspaceId: 1 },
+        getState: jest.fn().mockResolvedValue('completed'),
+        progress: 100,
+        updateProgress: jest.fn().mockReturnValue(100)
+      };
+      mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(foreignJob as never);
+      mockJobQueueService.getCodingStatisticsJob.mockResolvedValue(ownJob as never);
+
+      await expect(service.getJobStatus('17', 1)).resolves.toMatchObject({
+        status: 'completed', result: { totalResponses: 12 }
+      });
+      expect(foreignJob.getState).not.toHaveBeenCalled();
+      expect(readForeignProgress).not.toHaveBeenCalled();
+      expect(mockJobQueueService.getWorkspaceJob).toHaveBeenCalledWith(1, 'coding-statistics', '17');
+    });
+
+    it('does not disclose foreign statistics or mutate foreign auto-coding jobs', async () => {
+      const foreignJob = {
+        data: { workspaceId: 2 },
+        getState: jest.fn(),
+        progress: 0,
+        updateProgress: jest.fn()
+      };
+      const readForeignProgress = jest.fn(() => 40);
+      Object.defineProperty(foreignJob, 'progress', { get: readForeignProgress });
+      mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(foreignJob as never);
+      mockJobQueueService.getCodingStatisticsJob.mockResolvedValue(foreignJob as never);
+
+      await expect(service.getJobStatus('17', 1)).resolves.toBeNull();
+      await expect(service.getCodingStatisticsJobStatus('17', 1)).resolves.toBeNull();
+      await expect(service.deleteJob('17', 1)).rejects.toMatchObject({ status: 404 });
+      expect(foreignJob.getState).not.toHaveBeenCalled();
+      expect(readForeignProgress).not.toHaveBeenCalled();
+      expect(mockJobQueueService.deleteTestPersonCodingJob).not.toHaveBeenCalled();
     });
   });
 
@@ -975,21 +1094,27 @@ describe('CodingStatisticsService', () => {
   });
 
   describe('Error handling', () => {
-    it('should return empty statistics on query error', async () => {
+    it('propagates query failures instead of returning valid-looking empty statistics', async () => {
       mockCacheService.get.mockResolvedValue(null);
-      mockResponseRepository.query.mockRejectedValue(new Error('DB error'));
+      const failure = new Error('DB error');
+      mockResponseRepository.query.mockRejectedValue(failure);
 
-      const result = await service.getCodingStatistics(1);
+      await expect(service.getCodingStatistics(1)).rejects.toBe(failure);
+      expect(mockCacheService.set).not.toHaveBeenCalled();
+    });
 
-      expect(result.totalResponses).toBe(0);
-      expect(result.statusCounts).toEqual({});
+    it('does not confuse a failed queue read with a missing statistics job', async () => {
+      const failure = new Error('Redis unavailable');
+      mockJobQueueService.getWorkspaceJob.mockRejectedValue(failure);
+      await expect(service.getCodingStatisticsJobStatus('job-123', 1)).rejects.toBe(failure);
+      await expect(service.getJobStatus('job-123', 1)).rejects.toBe(failure);
     });
 
     it('should handle null job result', async () => {
       mockJobQueueService.getTestPersonCodingJob.mockResolvedValue(null);
       mockJobQueueService.getCodingStatisticsJob.mockResolvedValue(null);
 
-      const result = await service.getJobStatus('job-123');
+      const result = await service.getJobStatus('job-123', 1);
 
       expect(result).toBeNull();
     });

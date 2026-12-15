@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../../api-dto/coding/coding-coverage.dto';
 import { CodingProcessService } from '../coding/coding-process.service';
 import { CodingValidationService } from '../coding/coding-validation.service';
 import { DoubleCodingReviewQueryService } from '../coding/double-coding-review-query.service';
@@ -10,15 +11,18 @@ import { CodingJobOperationsService } from '../coding/coding-job-operations.serv
 import { CodebookGenerationService } from '../coding/codebook-generation.service';
 import { CodingResponseQueryService } from '../coding/coding-response-query.service';
 import { CodingStatisticsService } from '../coding/coding-statistics.service';
+import type { AggregatedExportOptions, VariableExportOptions } from '../coding/coding-export.types';
 import { CodingExportService } from '../coding/coding-export.service';
 import { VariableAnalysisReplayService } from '../test-results/variable-analysis-replay.service';
 import { WorkspaceTestResultsService } from '../test-results/workspace-test-results.service';
 import { ExportValidationResultsService } from '../validation/export-validation-results.service';
-import { ExternalCodingImportService, ExternalCodingImportBody } from '../coding/external-coding-import.service';
+import { ExternalCodingImportService } from '../coding/external-coding-import.service';
 import { BullJobManagementService } from '../jobs/bull-job-management.service';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingStatistics, CodingStatisticsWithJob } from '../shared';
 import { CodeBookContentSetting } from '../../../admin/code-book/codebook.interfaces';
+import type { ExternalCodingImportDto } from '../../../../../../../api-dto/coding/external-coding-import.dto';
+import type { ExternalCodingImportResultDto } from '../../../../../../../api-dto/coding/external-coding-import-result.dto';
 import { VariableAnalysisItemDto } from '../../../../../../../api-dto/coding/variable-analysis-item.dto';
 import { ExpectedCombinationDto } from '../../../../../../../api-dto/coding/expected-combination.dto';
 import { ValidateCodingCompletenessResponseDto } from '../../../../../../../api-dto/coding/validate-coding-completeness-response.dto';
@@ -172,42 +176,45 @@ export class WorkspaceCodingService {
   }
 
   async pauseJob(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{ success: boolean; message: string }> {
-    return this.bullJobManagementService.pauseJob(jobId);
+    return this.bullJobManagementService.pauseJob(jobId, workspaceId);
   }
 
   async resumeJob(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{ success: boolean; message: string }> {
-    return this.bullJobManagementService.resumeJob(jobId);
+    return this.bullJobManagementService.resumeJob(jobId, workspaceId);
   }
 
   async restartJob(
-    jobId: string
+    jobId: string,
+    workspaceId: number
   ): Promise<{ success: boolean; message: string; jobId?: string }> {
-    return this.bullJobManagementService.restartJob(jobId);
+    return this.bullJobManagementService.restartJob(jobId, workspaceId);
   }
 
   async getBullJobs(workspaceId: number): Promise<
-  {
-    jobId: string;
-    status:
+    {
+      jobId: string;
+      status:
     | 'pending'
     | 'processing'
     | 'completed'
     | 'failed'
     | 'cancelled'
     | 'paused';
-    progress: number;
-    result?: CodingStatistics;
-    error?: string;
-    workspaceId?: number;
-    createdAt?: Date;
-    groupNames?: string;
-    durationMs?: number;
-    completedAt?: Date;
-  }[]
+      progress: number;
+      result?: CodingStatistics;
+      error?: string;
+      workspaceId?: number;
+      createdAt?: Date;
+      groupNames?: string;
+      durationMs?: number;
+      completedAt?: Date;
+    }[]
   > {
     return this.bullJobManagementService.getBullJobs(workspaceId);
   }
@@ -222,11 +229,11 @@ export class WorkspaceCodingService {
     variableIdFilter?: string,
     derivationFilter?: string
   ): Promise<{
-      data: VariableAnalysisItemDto[];
-      total: number;
-      page: number;
-      limit: number;
-    }> {
+    data: VariableAnalysisItemDto[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
     return this.variableAnalysisReplayService.getVariableAnalysis(
       workspace_id,
       authToken,
@@ -275,7 +282,7 @@ export class WorkspaceCodingService {
       availableCases: number;
       uniqueCasesAfterAggregation: number;
     }[]
-    > {
+  > {
     return this.codingValidationService.getCodingIncompleteVariables(
       workspaceId,
       unitName
@@ -300,65 +307,32 @@ export class WorkspaceCodingService {
 
   async importExternalCodingWithProgress(
     workspaceId: number,
-    body: ExternalCodingImportBody,
-    progressCallback: (progress: number, message: string) => void
-  ): Promise<{
-      message: string;
-      processedRows: number;
-      updatedRows: number;
-      errors: string[];
-      affectedRows: Array<{
-        unitAlias: string;
-        variableId: string;
-        personCode?: string;
-        personLogin?: string;
-        personGroup?: string;
-        bookletName?: string;
-        originalCodedStatus: string;
-        originalCode: number | null;
-        originalScore: number | null;
-        updatedCodedStatus: string | null;
-        updatedCode: number | null;
-        updatedScore: number | null;
-      }>;
-    }> {
+    body: ExternalCodingImportDto,
+    progressCallback: (progress: number, message: string) => void,
+    requestedByUserId?: number
+  ): Promise<ExternalCodingImportResultDto> {
     await this.codingAnalysisService.invalidateCache(workspaceId);
     await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
     return this.externalCodingImportService.importExternalCodingWithProgress(
       workspaceId,
       body,
-      progressCallback
+      progressCallback,
+      requestedByUserId
     );
   }
 
   async importExternalCoding(
     workspaceId: number,
-    body: ExternalCodingImportBody
-  ): Promise<{
-      message: string;
-      processedRows: number;
-      updatedRows: number;
-      errors: string[];
-      affectedRows: Array<{
-        unitAlias: string;
-        variableId: string;
-        personCode?: string;
-        personLogin?: string;
-        personGroup?: string;
-        bookletName?: string;
-        originalCodedStatus: string;
-        originalCode: number | null;
-        originalScore: number | null;
-        updatedCodedStatus: string | null;
-        updatedCode: number | null;
-        updatedScore: number | null;
-      }>;
-    }> {
+    body: ExternalCodingImportDto,
+    requestedByUserId?: number
+  ): Promise<ExternalCodingImportResultDto> {
     await this.codingAnalysisService.invalidateCache(workspaceId);
     await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
     return this.externalCodingImportService.importExternalCoding(
       workspaceId,
-      body
+      body,
+      undefined,
+      requestedByUserId
     );
   }
 
@@ -369,11 +343,11 @@ export class WorkspaceCodingService {
     page: number = 1,
     limit: number = 100
   ): Promise<{
-      data: ResponseEntity[];
-      total: number;
-      page: number;
-      limit: number;
-    }> {
+    data: ResponseEntity[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
     return this.codingResponseQueryService.getResponsesByStatus(
       workspaceId,
       status,
@@ -424,7 +398,7 @@ export class WorkspaceCodingService {
       personGroup: string;
       replayUrl: string;
     }>
-    > {
+  > {
     return this.codingReplayService.generateReplayUrlsForItems(
       workspaceId,
       items,
@@ -436,14 +410,14 @@ export class WorkspaceCodingService {
     workspaceId: number,
     codingJobId: number
   ): Promise<{
-      success: boolean;
-      updatedResponsesCount: number;
-      skippedReviewCount: number;
-      skippedAlreadyCodedCount: number;
-      overwrittenExistingCount: number;
-      messageKey: string;
-      messageParams?: Record<string, unknown>;
-    }> {
+    success: boolean;
+    updatedResponsesCount: number;
+    skippedReviewCount: number;
+    skippedAlreadyCodedCount: number;
+    overwrittenExistingCount: number;
+    messageKey: string;
+    messageParams?: Record<string, unknown>;
+  }> {
     await this.codingAnalysisService.invalidateCache(workspaceId);
     await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
     return this.codingJobOperationsService.applyCodingResults(
@@ -477,13 +451,14 @@ export class WorkspaceCodingService {
       showScore?: boolean;
       allowComments?: boolean;
       suppressGeneralInstructions?: boolean;
-    }
+    },
+    actorUserId?: number
   ): Promise<{
-      success: boolean;
-      jobsCreated: number;
-      message: string;
-      distribution: Record<string, Record<string, number>>;
-      doubleCodingInfo: Record<
+    success: boolean;
+    jobsCreated: number;
+    message: string;
+    distribution: Record<string, Record<string, number>>;
+    doubleCodingInfo: Record<
       string,
       {
         totalCases: number;
@@ -491,46 +466,31 @@ export class WorkspaceCodingService {
         singleCodedCasesAssigned: number;
         doubleCodedCasesPerCoder: Record<string, number>;
       }
-      >;
-      jobs: {
-        coderId: number;
-        coderName: string;
-        variable: { unitName: string; variableId: string };
-        jobId: number;
-        jobName: string;
-        caseCount: number;
-      }[];
-    }> {
+    >;
+    jobs: {
+      coderId: number;
+      coderName: string;
+      variable: { unitName: string; variableId: string };
+      jobId: number;
+      jobName: string;
+      caseCount: number;
+    }[];
+  }> {
     return this.codingJobOperationsService.createDistributedCodingJobs(
       workspaceId,
-      request
+      request,
+      actorUserId
     );
   }
 
-  async exportCodingResultsAggregated(
-    workspaceId: number,
-    outputCommentsInsteadOfCodes = false
-  ): Promise<Buffer> {
-    return this.codingExportService.exportCodingResultsAggregated(
-      workspaceId,
-      outputCommentsInsteadOfCodes
-    );
+  async exportCodingResultsAggregated(options: AggregatedExportOptions): Promise<Buffer> {
+    return this.codingExportService.exportCodingResultsAggregated(options);
   }
 
-  async exportCodingResultsByVariable(
-    workspaceId: number,
-    includeModalValue = false,
-    includeDoubleCoded = false,
-    includeComments = false,
-    outputCommentsInsteadOfCodes = false
-  ): Promise<Buffer> {
-    return this.codingExportService.exportCodingResultsByVariable(
-      workspaceId,
-      includeModalValue,
-      includeDoubleCoded,
-      includeComments,
-      outputCommentsInsteadOfCodes
-    );
+  exportCodingResultsByVariable(options: Pick<VariableExportOptions,
+    'workspaceId' | 'includeModalValue' | 'includeDoubleCoded' | 'includeComments' | 'outputCommentsInsteadOfCodes'
+  >): Promise<Buffer> {
+    return this.codingExportService.exportCodingResultsByVariable(options);
   }
 
   async bulkApplyCodingResults(workspaceId: number): Promise<{
@@ -579,60 +539,11 @@ export class WorkspaceCodingService {
     return this.codingProgressService.getCodingProgressOverview(workspaceId);
   }
 
-  async getCaseCoverageOverview(workspaceId: number): Promise<{
-    totalCasesToCode: number;
-    statusTotalCasesToCode: number;
-    coveredSourceVariableCount: number;
-    coveredSourceResponseCount: number;
-    effectiveTotalCasesToCode: number;
-    casesInJobs: number;
-    effectiveCasesInJobs: number;
-    doubleCodedCases: number;
-    singleCodedCases: number;
-    unassignedCases: number;
-    effectiveUnassignedCases: number;
-    coveragePercentage: number;
-    rawCoveragePercentage: number;
-    aggregationActive: boolean;
-    aggregationThreshold: number | null;
-    aggregatedDuplicateCases: number;
-  }> {
+  async getCaseCoverageOverview(workspaceId: number): Promise<CaseCoverageOverviewDto> {
     return this.codingProgressService.getCaseCoverageOverview(workspaceId);
   }
 
-  async getVariableCoverageOverview(workspaceId: number): Promise<{
-    totalVariables: number;
-    statusTotalVariables: number;
-    coveredSourceVariableCount: number;
-    coveredSourceResponseCount: number;
-    coveredVariables: number;
-    coveredByDraft: number;
-    coveredByPendingReview: number;
-    coveredByApproved: number;
-    conflictedVariables: number;
-    missingVariables: number;
-    partiallyAbgedeckteVariablen: number;
-    fullyAbgedeckteVariablen: number;
-    coveragePercentage: number;
-    variableCaseCounts: {
-      unitName: string;
-      variableId: string;
-      caseCount: number;
-    }[];
-    coverageByStatus: {
-      draft: string[];
-      pending_review: string[];
-      approved: string[];
-      conflicted: Array<{
-        variableKey: string;
-        conflictingDefinitions: Array<{
-          id: number;
-          name?: string;
-          status: string;
-        }>;
-      }>;
-    };
-  }> {
+  async getVariableCoverageOverview(workspaceId: number): Promise<VariableCoverageOverviewDto> {
     return this.codingProgressService.getVariableCoverageOverview(workspaceId);
   }
 
@@ -668,26 +579,26 @@ export class WorkspaceCodingService {
     workspaceId: number,
     weightedMean: boolean = true
   ): Promise<{
-      coderPairs: Array<{
-        coder1Id: number;
-        coder1Name: string;
-        coder2Id: number;
-        coder2Name: string;
-        kappa: number | null;
-        agreement: number;
-        totalSharedResponses: number;
-        validPairs: number;
-        interpretation: string;
-      }>;
-      workspaceSummary: {
-        totalDoubleCodedResponses: number;
-        totalCoderPairs: number;
-        averageKappa: number | null;
-        variablesIncluded: number;
-        codersIncluded: number;
-        weightingMethod: 'weighted' | 'unweighted';
-      };
-    }> {
+    coderPairs: Array<{
+      coder1Id: number;
+      coder1Name: string;
+      coder2Id: number;
+      coder2Name: string;
+      kappa: number | null;
+      agreement: number;
+      totalSharedResponses: number;
+      validPairs: number;
+      interpretation: string;
+    }>;
+    workspaceSummary: {
+      totalDoubleCodedResponses: number;
+      totalCoderPairs: number;
+      averageKappa: number | null;
+      variablesIncluded: number;
+      codersIncluded: number;
+      weightingMethod: 'weighted' | 'unweighted';
+    };
+  }> {
     return this.doubleCodingReviewQueryService.getWorkspaceCohensKappaSummary(
       workspaceId,
       weightedMean
@@ -700,11 +611,11 @@ export class WorkspaceCodingService {
     unitFilters?: string[],
     variableFilters?: string[]
   ): Promise<{
-      affectedResponseCount: number;
-      deletedGeneratedResponseCount: number;
-      cascadeResetVersions: ('v2' | 'v3')[];
-      message: string;
-    }> {
+    affectedResponseCount: number;
+    deletedGeneratedResponseCount: number;
+    cascadeResetVersions: ('v2' | 'v3')[];
+    message: string;
+  }> {
     await this.codingAnalysisService.invalidateCache(workspaceId);
     await this.codingProgressService.invalidateAppliedResultsOverviewCache(workspaceId);
     return this.codingVersionService.resetCodingVersion(

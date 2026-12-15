@@ -9,6 +9,9 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   EntityManager, In, IsNull, Not, Repository
 } from 'typeorm';
+import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
+import { assertCodingReviewMutation } from '../shared/coding-ownership.policy';
 import { statusStringToNumber } from '../../utils/response-status-converter';
 import { ResponseEntity } from '../../entities/response.entity';
 import { CodingJobUnit } from '../../entities/coding-job-unit.entity';
@@ -32,7 +35,7 @@ import { CodingValidationService } from './coding-validation.service';
 import { CodingProgressService } from './coding-progress.service';
 import { CodingFreshnessService } from './coding-freshness.service';
 import { buildAggregationGroups } from './aggregation-metrics.util';
-import { lockWorkspaceTestResultsMutationInTransaction } from '../shared/workspace-test-results-lock.util';
+import { lockWorkspaceTestResultsMutationInTransaction, withWorkspaceTestResultsMutationTransaction } from '../shared/workspace-test-results-lock.util';
 import {
   DoubleCodedManagerDecisionDto,
   DoubleCodedResolutionDecisionDto,
@@ -84,10 +87,6 @@ type AggregationReconciliationResult = {
 export class DoubleCodingReviewDecisionService {
   private readonly logger = new Logger(DoubleCodingReviewDecisionService.name);
   private readonly allowedCodingIssueCodes = new Set([-3, -4]);
-  private readonly manualMissingIdsByIssueOptionId = new Map<number, string>([
-    [-3, 'mir'],
-    [-4, 'mci']
-  ]);
 
   constructor(
     @InjectRepository(ResponseEntity)
@@ -161,7 +160,8 @@ export class DoubleCodingReviewDecisionService {
     managerName: string,
     draft: SaveDoubleCodedReviewDraftDto
   ): Promise<DoubleCodedManagerDecisionDto> {
-    return this.responseRepository.manager.transaction(async entityManager => {
+    return withWorkspaceTestResultsMutationTransaction(this.responseRepository.manager, async entityManager => {
+      await assertCodingReviewMutation(entityManager, workspaceId, responseId, managerUserId);
       const sourceUnitId = this.normalizeExplicitReplayInteger(draft.sourceUnitId);
       if (sourceUnitId === undefined || sourceUnitId <= 0) {
         throw new BadRequestException('A valid review source unit is required');
@@ -253,7 +253,7 @@ export class DoubleCodingReviewDecisionService {
           }
         }
       ],
-      relations: ['response', 'coding_job', 'coding_job.codingJobCoders']
+      relations: { response: true, coding_job: { codingJobCoders: true } }
     });
     if (!sourceUnit || this.getDistinctCodingJobCoders(
       sourceUnit.coding_job?.codingJobCoders || []
@@ -268,13 +268,16 @@ export class DoubleCodingReviewDecisionService {
     responseId: number,
     managerUserId: number
   ): Promise<{ success: boolean }> {
-    const result = await this.reviewDecisionRepository.delete({
-      workspace_id: workspaceId,
-      response_id: responseId,
-      manager_user_id: managerUserId,
-      state: 'draft'
+    return withWorkspaceTestResultsMutationTransaction(this.reviewDecisionRepository.manager, async manager => {
+      await assertCodingReviewMutation(manager, workspaceId, responseId, managerUserId);
+      const result = await manager.getRepository(DoubleCodingReviewDecision).delete({
+        workspace_id: workspaceId,
+        response_id: responseId,
+        manager_user_id: managerUserId,
+        state: 'draft'
+      });
+      return { success: (result.affected || 0) > 0 };
     });
-    return { success: (result.affected || 0) > 0 };
   }
 
   async applyDoubleCodedResolutions(
@@ -282,13 +285,13 @@ export class DoubleCodingReviewDecisionService {
     decisions: DoubleCodedResolutionDecisionDto[],
     manager: { userId: number; name: string }
   ): Promise<{
-      success: boolean;
-      appliedCount: number;
-      failedCount: number;
-      skippedCount: number;
-      message: string;
-      results: DoubleCodedResolutionResultDto[];
-    }> {
+    success: boolean;
+    appliedCount: number;
+    failedCount: number;
+    skippedCount: number;
+    message: string;
+    results: DoubleCodedResolutionResultDto[];
+  }> {
     if (
       !manager ||
       !Number.isInteger(manager.userId) ||
@@ -303,7 +306,7 @@ export class DoubleCodingReviewDecisionService {
         `Applying ${decisions.length} double-coded resolutions in workspace ${workspaceId}`
       );
 
-      const application = await this.responseRepository.manager.transaction(
+      const application = await withWorkspaceTestResultsMutationTransaction(this.responseRepository.manager,
         async transactionalEntityManager => {
           await lockWorkspaceTestResultsMutationInTransaction(
             transactionalEntityManager,
@@ -332,14 +335,14 @@ export class DoubleCodingReviewDecisionService {
               if (result.status === 'skipped') skippedCount += 1;
             } catch (error) {
               this.logger.error(
-                `Error applying resolution for responseId ${decision.responseId}: ${error.message}`,
-                error.stack
+                `Error applying resolution for responseId ${decision.responseId}: ${getErrorMessage(error)}`,
+                getErrorStack(error)
               );
               failedCount += 1;
               results.push({
                 responseId: decision.responseId,
                 status: 'failed',
-                message: error.message
+                message: getErrorMessage(error)
               });
             }
           }
@@ -389,8 +392,8 @@ export class DoubleCodingReviewDecisionService {
       };
     } catch (error) {
       this.logger.error(
-        `Error applying double-coded resolutions: ${error.message}`,
-        error.stack
+        `Error applying double-coded resolutions: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       throw new Error(
         'Could not apply double-coded resolutions. Please check the database connection.'
@@ -471,8 +474,8 @@ export class DoubleCodingReviewDecisionService {
         }
       } catch (error) {
         this.logger.error(
-          `Could not reconcile aggregation siblings for responseId ${decision.response_id}: ${error.message}`,
-          error.stack
+          `Could not reconcile aggregation siblings for responseId ${decision.response_id}: ${getErrorMessage(error)}`,
+          getErrorStack(error)
         );
         result.failedCount += 1;
         result.items.push({
@@ -481,7 +484,7 @@ export class DoubleCodingReviewDecisionService {
           status: 'failed',
           siblingResponseIds: [],
           protectedPartialResponseIds: [],
-          reason: error.message
+          reason: getErrorMessage(error)
         });
       }
     };
@@ -491,7 +494,7 @@ export class DoubleCodingReviewDecisionService {
         await reconcileDecision(decision);
       }
     } else {
-      await this.responseRepository.manager.transaction(async entityManager => {
+      await withWorkspaceTestResultsMutationTransaction(this.responseRepository.manager, async entityManager => {
         await lockWorkspaceTestResultsMutationInTransaction(
           entityManager,
           workspaceId
@@ -630,10 +633,10 @@ export class DoubleCodingReviewDecisionService {
     workspaceId: number,
     decision: DoubleCodingReviewDecision
   ): Promise<{
-      sourceUnit: CodingJobUnit | null;
-      aggregationSettings: CodingJobAggregationSettings | null;
-      reason?: string;
-    }> {
+    sourceUnit: CodingJobUnit | null;
+    aggregationSettings: CodingJobAggregationSettings | null;
+    reason?: string;
+  }> {
     const decisionTime = decision.finalized_at || decision.updated_at;
     const sourceUnits = (await entityManager.find(CodingJobUnit, {
       where: [
@@ -649,7 +652,7 @@ export class DoubleCodingReviewDecisionService {
           }
         }
       ],
-      relations: ['response', 'coding_job', 'coding_job.codingJobCoders'],
+      relations: { response: true, coding_job: { codingJobCoders: true } },
       order: { id: 'ASC' }
     })).filter(unit => {
       const existedWhenDecisionWasApplied = !decisionTime || !unit.created_at ||
@@ -1040,7 +1043,7 @@ export class DoubleCodingReviewDecisionService {
         response_id: decision.responseId,
         coding_job_id: selectedJobId
       },
-      relations: ['response', 'coding_job']
+      relations: { response: true, coding_job: true }
     });
 
     if (!selectedCodingJobUnit) {
@@ -1192,7 +1195,7 @@ export class DoubleCodingReviewDecisionService {
       if (!this.allowedCodingIssueCodes.has(code)) {
         return undefined;
       }
-      const missingId = this.manualMissingIdsByIssueOptionId.get(code);
+      const missingId = manualMissingIdsByIssueOptionId.get(code);
       if (!missingId) {
         return undefined;
       }
@@ -1221,7 +1224,7 @@ export class DoubleCodingReviewDecisionService {
       };
     } catch (error) {
       this.logger.warn(
-        `Could not validate replay code ${code} for responseId ${sourceUnit.response_id}: ${error.message}`
+        `Could not validate replay code ${code} for responseId ${sourceUnit.response_id}: ${getErrorMessage(error)}`
       );
       return undefined;
     }

@@ -4,39 +4,39 @@ import {
 
 export class TestGroupsInfoDto {
   @IsString()
-    groupName!: string;
+  groupName!: string;
 
   @IsString()
-    groupLabel!: string;
+  groupLabel!: string;
 
   @IsInt()
-    bookletsStarted!: number;
-
-  @IsInt()
-  @Min(0)
-    numUnitsMin!: number;
+  bookletsStarted!: number;
 
   @IsInt()
   @Min(0)
-    numUnitsMax!: number;
+  numUnitsMin!: number;
 
   @IsInt()
   @Min(0)
-    numUnitsTotal!: number;
+  numUnitsMax!: number;
+
+  @IsInt()
+  @Min(0)
+  numUnitsTotal!: number;
 
   @IsNumber()
   @Min(0)
-    numUnitsAvg!: number;
+  numUnitsAvg!: number;
 
   @IsInt()
   @Min(0)
-    lastChange!: number;
+  lastChange!: number;
 
   @IsBoolean()
   @IsOptional()
-    existsInDatabase?: boolean;
+  existsInDatabase?: boolean;
 
   @IsBoolean()
   @IsOptional()
-    hasBookletLogs?: boolean;
+  hasBookletLogs?: boolean;
 }

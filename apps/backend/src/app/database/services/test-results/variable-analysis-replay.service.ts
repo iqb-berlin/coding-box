@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Like, QueryRunner, Repository } from 'typeorm';
+import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import FileUpload from '../../entities/file_upload.entity';
 import { ResponseEntity } from '../../entities/response.entity';
 import { VariableAnalysisItemDto } from '../../../../../../../api-dto/coding/variable-analysis-item.dto';
@@ -8,6 +9,7 @@ import { WorkspaceFilesService } from '../workspace/workspace-files.service';
 import { CodingListService } from '../coding/coding-list.service';
 import {
   applyResolvedExclusionsToQuery,
+  type ResolvedWorkspaceExclusions,
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
 import {
@@ -51,6 +53,33 @@ interface VariableAnalysisSampleInfoRow {
   bookletId: string;
 }
 
+type ReplaySample = Pick<VariableAnalysisSampleInfoRow, 'loginName' | 'loginCode' | 'loginGroup' | 'bookletId'>;
+
+interface ReplayContext {
+  workspaceId: number;
+  authToken: string;
+  serverUrl?: string;
+  totals: Map<string, number>;
+  samples: Map<string, ReplaySample>;
+  schemes: Map<string, CodingScheme>;
+}
+
+interface AnalysisScope {
+  workspaceId: number;
+  exclusions: ResolvedWorkspaceExclusions;
+  queryRunner?: QueryRunner;
+  unitId?: string;
+  variableId?: string;
+  variableIdRegex?: string | null;
+}
+
+type AnalysisPage = {
+  data: VariableAnalysisItemDto[];
+  total: number;
+  page: number;
+  limit: number;
+};
+
 @Injectable()
 export class VariableAnalysisReplayService {
   private readonly logger = new Logger(VariableAnalysisReplayService.name);
@@ -75,127 +104,38 @@ export class VariableAnalysisReplayService {
     variableIdFilter?: string,
     derivationFilter?: string,
     regexSearch?: boolean
-  ): Promise<{
-      data: VariableAnalysisItemDto[];
-      total: number;
-      page: number;
-      limit: number;
-    }> {
+  ): Promise<AnalysisPage> {
+    const startedAt = performance.now();
     try {
-      const runAnalysis = async (
-        queryRunner?: QueryRunner
-      ): Promise<{
-        data: VariableAnalysisItemDto[];
-        total: number;
-        page: number;
-        limit: number;
-      }> => {
-        this.logger.log(`Getting variable analysis for workspace ${workspace_id} (page ${page}, limit ${limit})`);
-        const startTime = Date.now();
+      const runAnalysis = async (queryRunner?: QueryRunner): Promise<AnalysisPage> => {
         const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspace_id);
-
-        this.logger.log('Getting unit variables mapping...');
-        const unitVariablesMap = await this.workspaceFilesService.getUnitVariableMap(workspace_id);
-        this.logger.log(`Retrieved unit variables map with ${unitVariablesMap.size} units`);
-
-        // Step 2: Pre-fetch all coding schemes for the workspace to get derivations and descriptions for the response
-        this.logger.log('Pre-fetching coding schemes for derivation info...');
-        const codingSchemes = await this.fileUploadRepository.find({
-          where: {
-            workspace_id,
-            file_type: 'Resource',
-            file_id: Like('%.VOCS')
-          }
-        });
-
-        const codingSchemeMap = new Map<string, CodingScheme>();
-        for (const scheme of codingSchemes) {
-          try {
-            const unitId = scheme.file_id.replace('.VOCS', '');
-            const parsedScheme = JSON.parse(scheme.data) as CodingScheme;
-            codingSchemeMap.set(unitId, parsedScheme);
-          } catch (error) {
-            this.logger.error(`Error parsing coding scheme ${scheme.file_id}: ${error.message}`, error.stack);
-          }
-        }
-        this.logger.log(`Pre-fetched ${codingSchemeMap.size} coding schemes in ${Date.now() - startTime}ms`);
-
-        const validVariablePairKeys = this.getValidVariablePairKeys(
-          unitVariablesMap,
-          codingSchemeMap,
-          derivationFilter
-        );
-
-        if (validVariablePairKeys.length === 0) {
+        const variables = await this.workspaceFilesService.getUnitVariableMap(workspace_id);
+        const schemes = await this.loadSchemes(workspace_id);
+        const keys = this.getValidVariablePairKeys(variables, schemes, derivationFilter);
+        if (!keys.length) {
           return {
-            data: [],
-            total: 0,
-            page,
-            limit
+            data: [], total: 0, page, limit
           };
         }
 
-        const countQuery = this.responseRepository.createQueryBuilder('response', queryRunner)
+        const scope: AnalysisScope = {
+          workspaceId: workspace_id,
+          queryRunner,
+          exclusions,
+          unitId: unitIdFilter,
+          variableId: regexSearch ? undefined : variableIdFilter,
+          variableIdRegex: regexSearch ? assertValidRegexSearchPattern(variableIdFilter, 'variableId') : null
+        };
+        const count = await this.analysisQuery(scope, keys)
           .select('COUNT(DISTINCT CONCAT(unit.name, CHR(31), response.variableid, CHR(31), response.code_v1))', 'count')
-          .leftJoin('response.unit', 'unit')
-          .leftJoin('unit.booklet', 'booklet')
-          .leftJoin('booklet.bookletinfo', 'bookletinfo')
-          .leftJoin('booklet.person', 'person')
-          .where('person.workspace_id = :workspace_id', { workspace_id });
-        applyResolvedExclusionsToQuery(countQuery, exclusions);
-        this.applyVisibleCodingResultScope(countQuery, 'variableAnalysisCount');
-        this.applyVariablePairFilter(countQuery, validVariablePairKeys, 'validVariablePairKeys');
-
-        if (unitIdFilter) {
-          countQuery.andWhere('unit.name LIKE :unitId', { unitId: `%${unitIdFilter}%` });
-        }
-
-        if (variableIdFilter) {
-          if (regexSearch) {
-            const variableIdRegex = assertValidRegexSearchPattern(variableIdFilter, 'variableId');
-            if (variableIdRegex) {
-              countQuery.andWhere('response.variableid ~ :variableIdRegex', { variableIdRegex });
-            }
-          } else {
-            countQuery.andWhere('response.variableid LIKE :variableId', { variableId: `%${variableIdFilter}%` });
-          }
-        }
-
-        const totalCountResult = await countQuery.getRawOne();
-        const totalCount = parseInt(totalCountResult?.count || '0', 10);
-        this.logger.log(`Total unique combinations: ${totalCount}`);
-
-        const aggregationQuery = this.responseRepository.createQueryBuilder('response', queryRunner)
+          .getRawOne();
+        const total = parseInt(count?.count || '0', 10);
+        const rows = await this.analysisQuery(scope, keys)
           .select('unit.name', 'unitId')
           .addSelect('response.variableid', 'variableId')
           .addSelect('response.code_v1', 'code_v1')
           .addSelect('COUNT(response.id)', 'occurrenceCount')
-          .addSelect('MAX(response.score_v1)', 'score_V1') // Use MAX as a sample score
-          .leftJoin('response.unit', 'unit')
-          .leftJoin('unit.booklet', 'booklet')
-          .leftJoin('booklet.person', 'person')
-          .leftJoin('booklet.bookletinfo', 'bookletinfo')
-          .where('person.workspace_id = :workspace_id', { workspace_id });
-        applyResolvedExclusionsToQuery(aggregationQuery, exclusions);
-        this.applyVisibleCodingResultScope(aggregationQuery, 'variableAnalysisAggregation');
-        this.applyVariablePairFilter(aggregationQuery, validVariablePairKeys, 'aggregationVariablePairKeys');
-
-        if (unitIdFilter) {
-          aggregationQuery.andWhere('unit.name LIKE :unitId', { unitId: `%${unitIdFilter}%` });
-        }
-
-        if (variableIdFilter) {
-          if (regexSearch) {
-            const aggregationVariableIdRegex = assertValidRegexSearchPattern(variableIdFilter, 'variableId');
-            if (aggregationVariableIdRegex) {
-              aggregationQuery.andWhere('response.variableid ~ :aggregationVariableIdRegex', { aggregationVariableIdRegex });
-            }
-          } else {
-            aggregationQuery.andWhere('response.variableid LIKE :variableId', { variableId: `%${variableIdFilter}%` });
-          }
-        }
-
-        aggregationQuery
+          .addSelect('MAX(response.score_v1)', 'score_V1')
           .groupBy('unit.name')
           .addGroupBy('response.variableid')
           .addGroupBy('response.code_v1')
@@ -203,191 +143,46 @@ export class VariableAnalysisReplayService {
           .addOrderBy('response.variableid', 'ASC')
           .addOrderBy('response.code_v1', 'ASC')
           .offset((page - 1) * limit)
-          .limit(limit);
-
-        const aggregatedResults = await aggregationQuery.getRawMany<VariableAnalysisAggregationRow>();
-        this.logger.log(`Retrieved ${aggregatedResults.length} aggregated combinations for page ${page}`);
-
-        if (aggregatedResults.length === 0) {
+          .limit(limit)
+          .getRawMany<VariableAnalysisAggregationRow>();
+        if (!rows.length) {
           return {
-            data: [],
-            total: totalCount,
-            page,
-            limit
+            data: [], total, page, limit
           };
         }
-        const unitVariableCounts = new Map<string, Map<string, number>>();
-        const unitVariableCombinations = this.getUniqueUnitVariablePairs(aggregatedResults);
-        const pageVariablePairKeys = unitVariableCombinations.map(combo => this.toVariablePairKey(combo.unitId, combo.variableId));
 
-        const totalCountsQuery = this.responseRepository.createQueryBuilder('response', queryRunner)
-          .select('unit.name', 'unitId')
-          .addSelect('response.variableid', 'variableId')
-          .addSelect('COUNT(response.id)', 'totalCount')
-          .leftJoin('response.unit', 'unit')
-          .leftJoin('unit.booklet', 'booklet')
-          .leftJoin('booklet.bookletinfo', 'bookletinfo')
-          .leftJoin('booklet.person', 'person')
-          .where('person.workspace_id = :workspace_id', { workspace_id });
-        applyResolvedExclusionsToQuery(totalCountsQuery, exclusions, { parameterPrefix: 'variableAnalysisTotals' });
-        this.applyVisibleCodingResultScope(totalCountsQuery, 'variableAnalysisTotalCounts');
-        this.applyVariablePairFilter(totalCountsQuery, pageVariablePairKeys, 'totalCountVariablePairKeys');
-
-        if (unitIdFilter) {
-          totalCountsQuery.andWhere('unit.name LIKE :unitId', { unitId: `%${unitIdFilter}%` });
-        }
-
-        if (variableIdFilter) {
-          if (regexSearch) {
-            const totalCountVariableIdRegex = assertValidRegexSearchPattern(variableIdFilter, 'variableId');
-            if (totalCountVariableIdRegex) {
-              totalCountsQuery.andWhere('response.variableid ~ :totalCountVariableIdRegex', { totalCountVariableIdRegex });
-            }
-          } else {
-            totalCountsQuery.andWhere('response.variableid LIKE :variableId', { variableId: `%${variableIdFilter}%` });
-          }
-        }
-
-        totalCountsQuery.groupBy('unit.name')
-          .addGroupBy('response.variableid');
-
-        const totalCountsResults = await totalCountsQuery.getRawMany();
-
-        for (const result of totalCountsResults) {
-          if (!unitVariableCounts.has(result.unitId)) {
-            unitVariableCounts.set(result.unitId, new Map<string, number>());
-          }
-          unitVariableCounts.get(result.unitId)?.set(result.variableId, parseInt(result.totalCount, 10));
-        }
-
-        const sampleInfoQuery = this.responseRepository.createQueryBuilder('response', queryRunner)
-          .select('unit.name', 'unitId')
-          .addSelect('response.variableid', 'variableId')
-          .addSelect('response.code_v1', 'code_v1')
-          .addSelect('person.login', 'loginName')
-          .addSelect('person.code', 'loginCode')
-          .addSelect('person.group', 'loginGroup')
-          .addSelect('bookletinfo.name', 'bookletId')
-          .leftJoin('response.unit', 'unit')
-          .leftJoin('unit.booklet', 'booklet')
-          .leftJoin('booklet.person', 'person')
-          .leftJoin('booklet.bookletinfo', 'bookletinfo')
-          .where('person.workspace_id = :workspace_id', { workspace_id });
-        applyResolvedExclusionsToQuery(sampleInfoQuery, exclusions, { parameterPrefix: 'variableAnalysisSample' });
-        this.applyVisibleCodingResultScope(sampleInfoQuery, 'variableAnalysisSample');
-        this.applyVariablePairFilter(sampleInfoQuery, pageVariablePairKeys, 'sampleVariablePairKeys');
-
-        sampleInfoQuery.groupBy('unit.name')
-          .addGroupBy('response.variableid')
-          .addGroupBy('response.code_v1')
-          .addGroupBy('person.login')
-          .addGroupBy('person.code')
-          .addGroupBy('person.group')
-          .addGroupBy('bookletinfo.name');
-
-        const sampleInfoResults = await sampleInfoQuery.getRawMany<VariableAnalysisSampleInfoRow>();
-
-        const sampleInfoMap = new Map<string, { loginName: string; loginCode: string; loginGroup: string; bookletId: string }>();
-        for (const result of sampleInfoResults) {
-          const key = this.toAggregationKey(result.unitId, result.variableId, result.code_v1);
-          if (sampleInfoMap.has(key)) {
-            continue;
-          }
-
-          sampleInfoMap.set(key, {
-            loginName: result.loginName || '',
-            loginCode: result.loginCode || '',
-            loginGroup: result.loginGroup || '',
-            bookletId: result.bookletId || ''
-          });
-        }
-
-        const result: VariableAnalysisItemDto[] = [];
-
-        // Pre-load variable page maps for all unique units
-        const uniqueUnitIds = new Set(unitVariableCombinations.map(item => item.unitId));
-        const variablePageMaps = new Map<string, Map<string, string>>();
-        for (const unitId of uniqueUnitIds) {
-          const pageMap = await this.codingListService.getVariablePageMap(unitId, workspace_id);
-          variablePageMaps.set(unitId, pageMap);
-        }
-
-        for (const item of aggregatedResults) {
-          const unitId = item.unitId;
-          const variableId = item.variableId;
-          const code = item.code_v1?.toString() ?? '';
-          const occurrenceCount = parseInt(item.occurrenceCount, 10);
-          const score = parseFloat(item.score_V1) || 0;
-
-          const variableTotalCount = unitVariableCounts.get(unitId)?.get(variableId) || 0;
-
-          const relativeOccurrence = variableTotalCount > 0 ? occurrenceCount / variableTotalCount : 0;
-
-          const variableCoding = this.getVariableCoding(codingSchemeMap, unitId, variableId);
-          const derivation = variableCoding?.sourceType || '';
-          const description = variableCoding?.label || '';
-
-          const sampleInfo = sampleInfoMap.get(this.toAggregationKey(unitId, variableId, code));
-          const loginName = sampleInfo?.loginName || '';
-          const loginCode = sampleInfo?.loginCode || '';
-          const loginGroup = sampleInfo?.loginGroup || '';
-          const bookletId = sampleInfo?.bookletId || '';
-
-          // Get variable page from VOUD data
-          const variablePage = variablePageMaps.get(unitId)?.get(variableId) || '0';
-          const replayUrl = generateReplayUrl({
-            serverUrl: serverUrl || '',
-            loginName,
-            loginCode,
-            loginGroup,
-            bookletId,
-            unitId,
-            variablePage,
-            variableAnchor: variableId,
-            authToken,
-            workspaceId: workspace_id
-          });
-
-          result.push({
-            replayUrl,
-            unitId,
-            variableId,
-            derivation,
-            code,
-            description,
-            score,
-            occurrenceCount,
-            totalCount: variableTotalCount,
-            relativeOccurrence
-          });
-        }
-
-        const endTime = Date.now();
-        this.logger.log(`Variable analysis completed in ${endTime - startTime}ms`);
-
+        const pairs = this.getUniqueUnitVariablePairs(rows);
+        const pageKeys = pairs.map(pair => this.toVariablePairKey(pair.unitId, pair.variableId));
+        const totals = await this.loadTotals(scope, pageKeys);
+        const samples = await this.loadReplaySamples(scope, pageKeys);
+        const data = await this.buildReplayItems(rows, {
+          workspaceId: workspace_id, authToken, serverUrl, totals, samples, schemes
+        });
         return {
-          data: result,
-          total: totalCount,
-          page,
-          limit
+          data, total, page, limit
         };
       };
 
-      if (regexSearch) {
-        return await withRegexSearchStatementTimeout(
-          this.responseRepository.manager.connection,
-          runAnalysis
-        );
-      }
-
-      return await runAnalysis();
+      const result = regexSearch ?
+        await withRegexSearchStatementTimeout(this.responseRepository.manager.dataSource, runAnalysis) :
+        await runAnalysis();
+      this.logger.log({
+        message: 'Variable analysis completed',
+        workspaceId: workspace_id,
+        page,
+        limit,
+        returned: result.data.length,
+        total: result.total,
+        durationMs: Math.round(performance.now() - startedAt)
+      });
+      return result;
     } catch (error) {
       const regexError = toRegexSearchException(error);
       if (regexError) {
         throw regexError;
       }
 
-      this.logger.error(`Error getting variable analysis: ${error.message}`, error.stack);
+      this.logger.error(`Error getting variable analysis: ${getErrorMessage(error)}`, getErrorStack(error));
       throw new Error('Could not retrieve variable analysis data. Please check the database connection or query.');
     }
   }
@@ -417,33 +212,162 @@ export class VariableAnalysisReplayService {
     return validVariablePairKeys;
   }
 
-  private applyVariablePairFilter(
-    queryBuilder: { andWhere: (condition: string, parameters?: Record<string, unknown>) => unknown },
-    variablePairKeys: string[],
-    parameterName: string
-  ): void {
-    if (variablePairKeys.length === 0) {
-      queryBuilder.andWhere('1 = 0');
-      return;
-    }
+  private async loadSchemes(workspace_id: number): Promise<Map<string, CodingScheme>> {
+    const codingSchemes = await this.fileUploadRepository.find({
+      where: {
+        workspace_id,
+        file_type: 'Resource',
+        file_id: Like('%.VOCS')
+      }
+    });
 
-    queryBuilder.andWhere(
-      `CONCAT(unit.name, CHR(31), response.variableid) IN (:...${parameterName})`,
-      { [parameterName]: variablePairKeys }
-    );
+    const codingSchemeMap = new Map<string, CodingScheme>();
+    for (const scheme of codingSchemes) {
+      try {
+        const unitId = scheme.file_id.replace('.VOCS', '');
+        const parsedScheme = JSON.parse(scheme.data) as CodingScheme;
+        codingSchemeMap.set(unitId, parsedScheme);
+      } catch (error) {
+        this.logger.error(`Error parsing coding scheme ${scheme.file_id}: ${getErrorMessage(error)}`, getErrorStack(error));
+      }
+    }
+    return codingSchemeMap;
   }
 
-  private applyVisibleCodingResultScope(
-    queryBuilder: { andWhere: (condition: string, parameters?: Record<string, unknown>) => unknown },
-    parameterPrefix: string
-  ): void {
-    queryBuilder.andWhere(`person.consider = :${parameterPrefix}Consider`, {
-      [`${parameterPrefix}Consider`]: true
-    });
-    queryBuilder.andWhere('response.status_v1 IS NOT NULL');
-    queryBuilder.andWhere(`response.status_v1 NOT IN (:...${parameterPrefix}IgnoredStatuses)`, {
-      [`${parameterPrefix}IgnoredStatuses`]: STATISTICS_IGNORED_STATUSES
-    });
+  private analysisQuery(scope: AnalysisScope, pairKeys: string[], purpose: 'results' | 'sample' = 'results') {
+    const query = this.responseRepository.createQueryBuilder('response', scope.queryRunner)
+      .leftJoin('response.unit', 'unit')
+      .leftJoin('unit.booklet', 'booklet')
+      .leftJoin('booklet.bookletinfo', 'bookletinfo')
+      .leftJoin('booklet.person', 'person')
+      .where('person.workspace_id = :workspace_id', { workspace_id: scope.workspaceId });
+    applyResolvedExclusionsToQuery(query, scope.exclusions);
+    query.andWhere('person.consider = :analysisConsider', { analysisConsider: true })
+      .andWhere('response.status_v1 IS NOT NULL')
+      .andWhere('response.status_v1 NOT IN (:...analysisIgnoredStatuses)', { analysisIgnoredStatuses: STATISTICS_IGNORED_STATUSES });
+    if (!pairKeys.length) return query.andWhere('1 = 0');
+    query.andWhere('CONCAT(unit.name, CHR(31), response.variableid) IN (:...pairKeys)', { pairKeys });
+
+    // Samples already use the exact pairs on the filtered page. Keep their lookup independent of text search.
+    if (purpose === 'sample') return query;
+    if (scope.unitId) query.andWhere('unit.name LIKE :unitId', { unitId: `%${scope.unitId}%` });
+    if (scope.variableIdRegex) {
+      query.andWhere('response.variableid ~ :variableIdRegex', { variableIdRegex: scope.variableIdRegex });
+    } else if (scope.variableId) {
+      query.andWhere('response.variableid LIKE :variableId', { variableId: `%${scope.variableId}%` });
+    }
+    return query;
+  }
+
+  private async loadTotals(scope: AnalysisScope, pageKeys: string[]): Promise<Map<string, number>> {
+    const rows = await this.analysisQuery(scope, pageKeys)
+      .select('unit.name', 'unitId')
+      .addSelect('response.variableid', 'variableId')
+      .addSelect('COUNT(response.id)', 'totalCount')
+      .groupBy('unit.name')
+      .addGroupBy('response.variableid')
+      .getRawMany<UnitVariablePair & { totalCount: string }>();
+    return new Map(rows.map(row => [this.toVariablePairKey(row.unitId, row.variableId), parseInt(row.totalCount, 10)]));
+  }
+
+  private async loadReplaySamples(scope: AnalysisScope, pageKeys: string[]) {
+    const sampleInfoResults = await this.analysisQuery(scope, pageKeys, 'sample')
+      .select('unit.name', 'unitId')
+      .addSelect('response.variableid', 'variableId')
+      .addSelect('response.code_v1', 'code_v1')
+      .addSelect('person.login', 'loginName')
+      .addSelect('person.code', 'loginCode')
+      .addSelect('person.group', 'loginGroup')
+      .addSelect('bookletinfo.name', 'bookletId')
+      .groupBy('unit.name')
+      .addGroupBy('response.variableid')
+      .addGroupBy('response.code_v1')
+      .addGroupBy('person.login')
+      .addGroupBy('person.code')
+      .addGroupBy('person.group')
+      .addGroupBy('bookletinfo.name')
+      .getRawMany<VariableAnalysisSampleInfoRow>();
+    const sampleInfoMap = new Map<string, ReplaySample>();
+    for (const result of sampleInfoResults) {
+      const key = this.toAggregationKey(result.unitId, result.variableId, result.code_v1);
+      if (sampleInfoMap.has(key)) {
+        continue;
+      }
+
+      sampleInfoMap.set(key, {
+        loginName: result.loginName || '',
+        loginCode: result.loginCode || '',
+        loginGroup: result.loginGroup || '',
+        bookletId: result.bookletId || ''
+      });
+    }
+
+    return sampleInfoMap;
+  }
+
+  private async buildReplayItems(
+    aggregatedResults: VariableAnalysisAggregationRow[],
+    context: ReplayContext
+  ): Promise<VariableAnalysisItemDto[]> {
+    const {
+      workspaceId, authToken, serverUrl, totals, samples, schemes
+    } = context;
+    const result: VariableAnalysisItemDto[] = [];
+
+    // Pre-load variable page maps for all unique units
+    const uniqueUnitIds = new Set(aggregatedResults.map(item => item.unitId));
+    const variablePageMaps = new Map<string, Map<string, string>>();
+    for (const unitId of uniqueUnitIds) {
+      const pageMap = await this.codingListService.getVariablePageMap(unitId, workspaceId);
+      variablePageMaps.set(unitId, pageMap);
+    }
+
+    for (const item of aggregatedResults) {
+      const unitId = item.unitId;
+      const variableId = item.variableId;
+      const code = item.code_v1?.toString() ?? '';
+      const occurrenceCount = parseInt(item.occurrenceCount, 10);
+      const score = parseFloat(item.score_V1) || 0;
+
+      const variableTotalCount = totals.get(this.toVariablePairKey(unitId, variableId)) || 0;
+
+      const relativeOccurrence = variableTotalCount > 0 ? occurrenceCount / variableTotalCount : 0;
+
+      const variableCoding = this.getVariableCoding(schemes, unitId, variableId);
+      const derivation = variableCoding?.sourceType || '';
+      const description = variableCoding?.label || '';
+
+      const sample = samples.get(this.toAggregationKey(unitId, variableId, code)) ?? {
+        loginName: '', loginCode: '', loginGroup: '', bookletId: ''
+      };
+
+      // Get variable page from VOUD data
+      const variablePage = variablePageMaps.get(unitId)?.get(variableId) || '0';
+      const replayUrl = generateReplayUrl({
+        serverUrl: serverUrl || '',
+        ...sample,
+        unitId,
+        variablePage,
+        variableAnchor: variableId,
+        authToken,
+        workspaceId
+      });
+
+      result.push({
+        replayUrl,
+        unitId,
+        variableId,
+        derivation,
+        code,
+        description,
+        score,
+        occurrenceCount,
+        totalCount: variableTotalCount,
+        relativeOccurrence
+      });
+    }
+
+    return result;
   }
 
   private getUniqueUnitVariablePairs(rows: VariableAnalysisAggregationRow[]): UnitVariablePair[] {

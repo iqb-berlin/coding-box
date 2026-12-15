@@ -6,8 +6,10 @@
   "prefix": "coding-box",
   "targets": {
     "build": {
-      "executor": "@angular-devkit/build-angular:browser",
-      "outputs": ["{options.outputPath}"],
+      "executor": "@angular/build:application",
+      "outputs": [
+        "{options.outputPath.base}"
+      ],
       "options": {
         "allowedCommonJsDependencies": [
           "xml2js",
@@ -20,26 +22,31 @@
           "@iqb/metadata",
           "@iqb/metadata-components"
         ],
-        "outputPath": "dist/apps/frontend",
+        "outputPath": {
+          "base": "dist/apps/frontend",
+          "browser": ""
+        },
         "index": "apps/frontend/src/index.html",
-        "main": "apps/frontend/src/main.ts",
-        "polyfills": "apps/frontend/src/polyfills.ts",
+        "polyfills": [],
         "tsConfig": "apps/frontend/tsconfig.app.json",
         "inlineStyleLanguage": "scss",
-        "assets": ["apps/frontend/src/assets"],
+        "assets": [
+          "apps/frontend/src/assets"
+        ],
         "styles": [
           "./node_modules/@angular/material/prebuilt-themes/purple-green.css",
           "apps/frontend/src/styles.scss"
         ],
-        "scripts": []
+        "scripts": [],
+        "browser": "apps/frontend/src/main.ts"
       },
       "configurations": {
         "production": {
           "budgets": [
             {
               "type": "initial",
-              "maximumWarning": "2mb",
-              "maximumError": "3mb"
+              "maximumWarning": "1.4mb",
+              "maximumError": "1.6mb"
             },
             {
               "type": "anyComponentStyle",
@@ -56,9 +63,7 @@
           "outputHashing": "all"
         },
         "development": {
-          "buildOptimizer": false,
           "optimization": false,
-          "vendorChunk": true,
           "extractLicenses": false,
           "sourceMap": true,
           "namedChunks": true
@@ -94,19 +99,43 @@
         "lintFilePatterns": [
           "apps/frontend/src/**/*.ts",
           "apps/frontend/src/**/*.html"
-        ]
+        ],
+        "maxWarnings": 0
       }
+    },
+    "prune-structure-baseline": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/quality/prune-structure-baseline.cjs frontend" }
     },
     "test": {
       "executor": "@nx/jest:jest",
-      "outputs": ["{workspaceRoot}/coverage/apps/frontend"],
+      "outputs": [
+        "{workspaceRoot}/coverage/apps/frontend"
+      ],
       "options": {
         "jestConfig": "apps/frontend/jest.config.ts",
-        "passWithNoTests": true
+        "passWithNoTests": false
+      },
+      "configurations": {
+        "ci": {
+          "ci": true,
+          "codeCoverage": true
+        }
       }
     },
     "e2e": {
       "executor": "@nx/cypress:cypress",
+      "outputs": ["{workspaceRoot}/coverage/cypress/browser"],
+      "inputs": [
+        "default",
+        "^production",
+        "frontendE2e",
+        "{workspaceRoot}/scripts/qa/hash-frontend-artifact.mjs",
+        {
+          "runtime": "node scripts/qa/hash-frontend-artifact.mjs"
+        }
+      ],
       "options": {
         "cypressConfig": "cypress.config.ts",
         "testingType": "e2e",
@@ -115,7 +144,51 @@
       "configurations": {
         "production": {
           "devServerTarget": "frontend:serve:production"
+        },
+        "ci": {
+          "devServerTarget": "frontend:serve-static"
         }
+      }
+    },
+    "component-test": {
+      "executor": "@nx/cypress:cypress",
+      "cache": true,
+      "inputs": [
+        "default",
+        "^production",
+        "frontendE2e"
+      ],
+      "outputs": [
+        "{workspaceRoot}/cypress/component-screenshots",
+        "{workspaceRoot}/cypress/component-videos",
+        "{workspaceRoot}/coverage/cypress/component"
+      ],
+      "options": {
+        "cypressConfig": "cypress.config.ts",
+        "testingType": "component",
+        "devServerTarget": "frontend:build",
+        "skipServe": true
+      }
+    },
+    "test-quality-gates": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test scripts/qa/frontend-quality-gates.test.mjs scripts/qa/functional-quality-gates.test.mjs scripts/qa/junit-reporter.test.cjs scripts/qa/structure-rules.test.cjs scripts/qa/translation-catalog.test.mjs scripts/qa/e2e-quality.test.mjs"
+      }
+    },
+    "test-dependency-patches": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test scripts/qa/dependency-patches.test.mjs"
+      }
+    },
+    "test-e2e-harness": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node --test scripts/e2e/replay/*.test.mjs"
       }
     },
     "e2e-replay-live": {
@@ -123,6 +196,11 @@
       "cache": false,
       "options": {
         "command": "node scripts/e2e/replay/run-replay-e2e.mjs"
+      },
+      "configurations": {
+        "production": {
+          "command": "node scripts/e2e/replay/run-replay-e2e.mjs --production"
+        }
       }
     },
     "e2e-replay-existing": {
@@ -130,6 +208,57 @@
       "cache": false,
       "options": {
         "command": "node scripts/e2e/replay/run-existing-replay-e2e.mjs"
+      }
+    },
+    "e2e-auth-live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/e2e/replay/run-replay-e2e.mjs --auth"
+      },
+      "configurations": {
+        "production": {
+          "command": "node scripts/e2e/replay/run-replay-e2e.mjs --auth --production"
+        }
+      }
+    },
+    "e2e-coverage": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/qa/e2e-report.mjs --plan" }
+    },
+    "e2e-report": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/qa/e2e-report.mjs" }
+    },
+    "test-e2e-quality": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node --test scripts/qa/e2e-quality.test.mjs" }
+    },
+    "serve-static": {
+      "executor": "@nx/web:file-server",
+      "continuous": true,
+      "cache": false,
+      "options": {
+        "staticFilePath": "dist/apps/frontend",
+        "watch": false,
+        "spa": true,
+        "host": "127.0.0.1",
+        "port": 4200
+      }
+    },
+    "e2e-workflows": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/e2e/replay/run-replay-e2e.mjs --workflows"
+      },
+      "configurations": {
+        "production": {
+          "command": "node scripts/e2e/replay/run-replay-e2e.mjs --workflows --production"
+        }
       }
     }
   }

@@ -1,10 +1,18 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import * as Autocoder from '@iqb/responses';
-import { Repository } from 'typeorm';
+import { VariableCodingData } from '@iqbspecs/coding-scheme';
+import { Any, In, Repository } from 'typeorm';
+import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
 import { CodingProcessService } from './coding-process.service';
+import { AutocoderBatchDataService } from './autocoder-batch-data.service';
+import { AutocoderEngineService } from './autocoder-engine.service';
+import { AutocoderDerivedService } from './autocoder-derived.service';
+import { AutocoderSchemeService } from './autocoder-scheme.service';
+import { AutocoderResponseService } from './autocoder-response.service';
+
 import { JobQueueService } from '../../../job-queue/job-queue.service';
-import { WorkspaceFilesService } from '../workspace/workspace-files.service';
+
 import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { ResponseManagementService } from '../test-results/response-management.service';
@@ -16,17 +24,22 @@ import Persons from '../../entities/persons.entity';
 import { Unit } from '../../entities/unit.entity';
 import { Booklet } from '../../entities/booklet.entity';
 import { ResponseEntity } from '../../entities/response.entity';
+import { RuntimeConfigService } from '../../../config/runtime-config.service';
 
 jest.mock('@iqb/responses', () => ({
   CodingSchemeFactory: {
     code: jest.fn().mockReturnValue([]),
     validate: jest.fn().mockReturnValue([]),
     getVariableDependencyTree: jest.fn().mockImplementation(
-      variableCodings => jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      variableCodings => jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       ).CodingSchemeFactory.getVariableDependencyTree(variableCodings)
     )
   }
+}));
+
+jest.mock('./generated/autocoder-compatibility-engine', () => ({
+  CodingSchemeFactory: jest.requireMock('@iqb/responses').CodingSchemeFactory
 }));
 
 jest.mock('cheerio', () => ({
@@ -39,6 +52,10 @@ jest.mock('cheerio', () => ({
 
 describe('CodingProcessService', () => {
   let service: CodingProcessService;
+  let engine: AutocoderEngineService;
+  let derived: AutocoderDerivedService;
+  let schemes: AutocoderSchemeService;
+  let responseService: AutocoderResponseService;
   let personsRepository: Repository<Persons>;
   let bookletRepository: Repository<Booklet>;
   let unitRepository: Repository<Unit>;
@@ -150,6 +167,9 @@ describe('CodingProcessService', () => {
     unit: undefined
   });
 
+  const solverReference = (variable: string): string => `\${${variable}}`;
+  const solverSum = (left: string, right: string): string => `${solverReference(left)} + ${solverReference(right)}`;
+
   const createMockFileUpload = (fileId: string, data: string) => ({
     file_id: fileId,
     data,
@@ -251,6 +271,12 @@ describe('CodingProcessService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         CodingProcessService,
+        AutocoderBatchDataService,
+        AutocoderEngineService,
+        AutocoderDerivedService,
+        AutocoderSchemeService,
+        AutocoderResponseService,
+
         {
           provide: WorkspaceExclusionService,
           useValue: mockWorkspaceExclusionService
@@ -264,7 +290,7 @@ describe('CodingProcessService', () => {
             query: jest.fn()
           }
         },
-        { provide: getRepositoryToken(Persons), useValue: { find: jest.fn() } },
+        { provide: getRepositoryToken(Persons), useValue: { find: jest.fn(), existsBy: jest.fn() } },
         { provide: getRepositoryToken(Unit), useValue: { createQueryBuilder: jest.fn().mockReturnValue(mockQueryBuilder) } },
         { provide: getRepositoryToken(Booklet), useValue: { find: jest.fn(), createQueryBuilder: jest.fn() } },
         {
@@ -274,7 +300,7 @@ describe('CodingProcessService', () => {
             query: jest.fn().mockResolvedValue([]),
             createQueryBuilder: jest.fn().mockImplementation(() => mockQueryBuilder),
             manager: {
-              connection: {
+              dataSource: {
                 createQueryRunner: jest.fn().mockReturnValue(mockQueryRunner)
               }
             }
@@ -282,23 +308,27 @@ describe('CodingProcessService', () => {
         },
         { provide: JobQueueService, useValue: mockJobQueueService },
         { provide: ResponseManagementService, useValue: mockResponseManagementService },
-        { provide: WorkspaceFilesService, useValue: mockWorkspaceFilesService },
+        { provide: WORKSPACE_FILE_METADATA_READER, useValue: mockWorkspaceFilesService },
         { provide: CodingReadinessService, useValue: mockCodingReadinessService },
         { provide: CodingStatisticsService, useValue: mockCodingStatisticsService },
-        { provide: WorkspaceCoreService, useValue: mockWorkspaceCoreService }
+        { provide: WorkspaceCoreService, useValue: mockWorkspaceCoreService },
+        {
+          provide: RuntimeConfigService,
+          useValue: { autocoderSchemaValidationMode: 'compatible' }
+        }
       ]
     }).compile();
 
     service = module.get<CodingProcessService>(CodingProcessService);
+    engine = module.get(AutocoderEngineService);
+    derived = module.get(AutocoderDerivedService);
+    schemes = module.get(AutocoderSchemeService);
+    responseService = module.get(AutocoderResponseService);
     personsRepository = module.get<Repository<Persons>>(getRepositoryToken(Persons));
     bookletRepository = module.get<Repository<Booklet>>(getRepositoryToken(Booklet));
     unitRepository = module.get<Repository<Unit>>(getRepositoryToken(Unit));
     responseRepository = module.get<Repository<ResponseEntity>>(getRepositoryToken(ResponseEntity));
     fileUploadRepository = module.get<Repository<FileUpload>>(getRepositoryToken(FileUpload));
-  });
-
-  it('should be defined', () => {
-    expect(service).toBeDefined();
   });
 
   describe('autocoder persistence session', () => {
@@ -342,6 +372,32 @@ describe('CodingProcessService', () => {
 
       expect(invalidateSpy).toHaveBeenCalledWith(7);
       expect(fileUploadRepository.query).not.toHaveBeenCalled();
+    });
+  });
+
+  it('rejects ambiguous legacy input and still accepts an unambiguous person ID', async () => {
+    jest.spyOn(personsRepository, 'existsBy').mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    await expect(service.codeTestPersons(7, '12', 1)).rejects.toThrow('Ambiguous testPersons');
+    expect(personsRepository.existsBy).toHaveBeenCalledWith({ workspace_id: 7, group: Any(['12']) });
+    expect(mockJobQueueService.addTestPersonCodingJob).not.toHaveBeenCalled();
+    await service.codeTestPersons(7, '12', 1);
+    expect(mockJobQueueService.addTestPersonCodingJob).toHaveBeenCalledWith(expect.objectContaining({ personIds: ['12'] }));
+  });
+
+  it('keeps numeric group names distinct from coinciding person IDs', async () => {
+    jest.spyOn(personsRepository, 'find').mockResolvedValue([{ id: 401 }, { id: 402 }] as Persons[]);
+    await service.startAutocoding(7, { groupNames: ['12', 'Group,A'] }, 1);
+    expect(personsRepository.find).toHaveBeenCalledWith({
+      where: { workspace_id: 7, group: In(['12', 'Group,A']), consider: true },
+      select: { id: true }
+    });
+    expect(mockJobQueueService.addTestPersonCodingJob).toHaveBeenLastCalledWith({
+      workspaceId: 7, personIds: ['401', '402'], groupNames: '12,Group,A', autoCoderRun: 1
+    });
+    await service.startAutocoding(7, { personIds: [12] }, 1);
+    expect(personsRepository.find).toHaveBeenCalledTimes(1);
+    expect(mockJobQueueService.addTestPersonCodingJob).toHaveBeenLastCalledWith({
+      workspaceId: 7, personIds: ['12'], groupNames: undefined, autoCoderRun: 1
     });
   });
 
@@ -485,8 +541,8 @@ describe('CodingProcessService', () => {
       ]
     ) => {
       const actualAutocoder = jest.requireActual<
-      typeof import('@iqb/responses')
-      >('@iqb/responses');
+      typeof import('./generated/autocoder-compatibility-engine')
+      >('./generated/autocoder-compatibility-engine');
       (Autocoder.CodingSchemeFactory.code as jest.Mock).mockImplementation(
         actualAutocoder.CodingSchemeFactory.code
       );
@@ -574,9 +630,21 @@ describe('CodingProcessService', () => {
     });
 
     it.each<[string, number]>([
+      ['startup', 1],
+      ['person loading', 2],
+      ['booklet loading', 3],
+      ['unit loading', 4],
+      ['unit mapping', 5],
+      ['response loading', 6],
+      ['readiness filtering', 7],
+      ['response mapping', 8],
+      ['test file loading', 9],
       ['coding scheme extraction', 10],
+      ['coding scheme mapping', 11],
       ['coding scheme loading', 12],
-      ['response processing', 14]
+      ['coding scheme parsing', 13],
+      ['response processing', 14],
+      ['response processing completion', 15]
     ])('does not open a transaction when cancelled during %s', async (
       _stage,
       pauseOnCheck
@@ -587,13 +655,10 @@ describe('CodingProcessService', () => {
 
       let cancellationChecks = 0;
       mockJobQueueService.getTestPersonCodingJob = jest.fn().mockImplementation(
-        async () => ({
-          data: { isPaused: false },
-          getState: jest.fn().mockImplementation(async () => {
-            cancellationChecks += 1;
-            return cancellationChecks >= pauseOnCheck ? 'paused' : 'active';
-          })
-        })
+        async () => {
+          cancellationChecks += 1;
+          return { data: { isPaused: cancellationChecks >= pauseOnCheck } };
+        }
       );
 
       await service.processTestPersonsBatch(
@@ -1069,6 +1134,89 @@ describe('CodingProcessService', () => {
       expect(result.statusCounts).toEqual({ CODING_COMPLETE: 2 });
     });
 
+    it('normalizes persisted string tuples before SUM_SCORE recalculation', async () => {
+      const sourceIds = [
+        'text-field-simple_1773134458511_1',
+        'text-field-simple_1773134990957_1',
+        'text-field-simple_1773134950754_1'
+      ];
+      const sourceResponses = sourceIds.map((sourceId, index) => {
+        const response = createMockResponse(
+          index + 1,
+          1,
+          `01${String.fromCharCode(97 + index)}`,
+          ['4', '2', '4'][index]
+        );
+        response.status_v1 = 5;
+        response.code_v1 = '1' as unknown as number;
+        response.score_v1 = '1' as unknown as number;
+        return response;
+      });
+      const derivedResponse = createMockResponse(4, 1, '01', '0111');
+      derivedResponse.is_autocoder_generated = true;
+      derivedResponse.status_v1 = 5;
+      derivedResponse.code_v1 = '1' as unknown as number;
+      derivedResponse.score_v1 = '1' as unknown as number;
+      derivedResponse.status_v3 = 5;
+      derivedResponse.code_v3 = '0' as unknown as number;
+      derivedResponse.score_v3 = '0' as unknown as number;
+      derivedResponse.autocoder_invalidated_version = 'v1';
+
+      configureDerivedSecondRun(
+        sourceResponses[0],
+        derivedResponse,
+        sourceResponses.slice(1),
+        [
+          ...sourceIds.map((id, index) => ({
+            id,
+            alias: `01${String.fromCharCode(97 + index)}`,
+            sourceType: 'BASE'
+          })),
+          {
+            id: 'd_1762782901519',
+            alias: '01',
+            sourceType: 'SUM_SCORE',
+            deriveSources: sourceIds,
+            codes: [
+              {
+                id: 1,
+                score: 1,
+                ruleSets: [{
+                  rules: [{ method: 'NUMERIC_MATCH', parameters: ['3'] }]
+                }]
+              },
+              { id: 0, type: 'RESIDUAL_AUTO', score: 0 }
+            ]
+          }
+        ]
+      );
+
+      const result = await service.processTestPersonsBatch(
+        workspaceId,
+        personIds,
+        2
+      );
+
+      expect(
+        (Autocoder.CodingSchemeFactory.code as jest.Mock).mock.calls[0][0]
+      ).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: sourceIds[0], code: 1, score: 1 })
+      ]));
+      expect(
+        mockResponseManagementService.updateResponsesInDatabase.mock.calls[0][1]
+      ).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 4,
+          value: '3',
+          autocoderInvalidatedVersion: null,
+          code_v3: 1,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 1
+        })
+      ]));
+      expect(result.statusCounts).toEqual({ CODING_COMPLETE: 4 });
+    });
+
     it('does not reinterpret an imported INVALID base response in run 2', async () => {
       const invalidBaseResponse = createMockResponse(1, 1, 'source', '');
       invalidBaseResponse.status_v1 = 7;
@@ -1104,7 +1252,7 @@ describe('CodingProcessService', () => {
       generatedResponse.is_autocoder_generated = true;
       generatedResponse.status_v1 = 7;
       const isLegacyGeneratedInvalidDerivedResponse = (
-        service as unknown as {
+        derived as unknown as {
           isLegacyGeneratedInvalidDerivedResponse: (
             response: ResponseEntity,
             inputStatus: number,
@@ -1113,7 +1261,7 @@ describe('CodingProcessService', () => {
             variableCodings: object[]
           ) => boolean;
         }
-      ).isLegacyGeneratedInvalidDerivedResponse.bind(service);
+      ).isLegacyGeneratedInvalidDerivedResponse.bind(derived);
 
       expect(isLegacyGeneratedInvalidDerivedResponse(
         generatedResponse,
@@ -1665,7 +1813,7 @@ describe('CodingProcessService', () => {
       ).not.toHaveBeenCalled();
     });
 
-    it('invalidates a complete manual v2 tuple when the derived value changed', async () => {
+    it('preserves a complete manual v2 tuple when recalculation is incomplete', async () => {
       const sourceResponse = createMockResponse(1, 1, 'source', 'source-value');
       sourceResponse.status_v2 = 5;
       sourceResponse.code_v2 = -98;
@@ -1679,7 +1827,7 @@ describe('CodingProcessService', () => {
       derivedResponse.code_v2 = 4;
       derivedResponse.score_v2 = 0;
       const warnSpy = jest.spyOn(
-        (service as unknown as {
+        (responseService as unknown as {
           logger: { warn: (message: string) => void };
         }).logger,
         'warn'
@@ -1698,26 +1846,24 @@ describe('CodingProcessService', () => {
       expect(codedResponses).toEqual(expect.arrayContaining([
         expect.objectContaining({
           id: 2,
-          value: '-98',
-          status: 3,
-          autocoderInvalidatedVersion: 'v2',
-          code_v3: null,
-          status_v3: 'CODING_INCOMPLETE',
-          score_v3: null
+          code_v3: 4,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 0
         })
       ]));
       const derivedUpdate = codedResponses.find(response => response.id === 2);
+      expect(derivedUpdate).not.toHaveProperty('value');
+      expect(derivedUpdate.autocoderInvalidatedVersion).toBeNull();
       expect(derivedUpdate).not.toHaveProperty('code_v2');
       expect(derivedUpdate).not.toHaveProperty('status_v2');
       expect(derivedUpdate).not.toHaveProperty('score_v2');
-      expect(result.statusCounts).toEqual({
-        CODING_COMPLETE: 1,
-        CODING_INCOMPLETE: 1
-      });
+      expect(result.statusCounts).toEqual({ CODING_COMPLETE: 2 });
       expect(warnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('recalculated derived value changed')
+        expect.stringContaining(
+          'independent recalculation did not produce a complete result'
+        )
       );
-      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledTimes(3);
+      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledTimes(2);
       expect(
         (Autocoder.CodingSchemeFactory.code as jest.Mock).mock.results[0].value
       ).toEqual(expect.arrayContaining([
@@ -1735,6 +1881,263 @@ describe('CodingProcessService', () => {
           id: 'derived-target',
           value: '-98',
           status: 'CODING_INCOMPLETE'
+        })
+      ]));
+    });
+
+    it('preserves a complete manual v2 tuple when recalculation has a derive error', async () => {
+      const sourceResponse = createMockResponse(1, 1, 'source', 'source-value');
+      sourceResponse.status_v2 = 4;
+      const derivedResponse = createMockResponse(2, 1, '_01', '1');
+      derivedResponse.is_autocoder_generated = true;
+      derivedResponse.status_v1 = 8;
+      derivedResponse.status_v2 = 5;
+      derivedResponse.code_v2 = 4;
+      derivedResponse.score_v2 = 0;
+
+      configureDerivedSecondRun(sourceResponse, derivedResponse);
+
+      const result = await service.processTestPersonsBatch(
+        workspaceId,
+        personIds,
+        2
+      );
+
+      const codedResponses =
+        mockResponseManagementService.updateResponsesInDatabase.mock.calls[0][1];
+      expect(codedResponses).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 2,
+          code_v3: 4,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 0
+        })
+      ]));
+      const derivedUpdate = codedResponses.find(response => response.id === 2);
+      expect(derivedUpdate).not.toHaveProperty('value');
+      expect(derivedUpdate.autocoderInvalidatedVersion).toBeNull();
+      expect(result.statusCounts).toEqual({
+        CODING_COMPLETE: 1,
+        DERIVE_ERROR: 1
+      });
+      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledTimes(2);
+    });
+
+    it('restores an invalidated v2 tuple when recalculation still has a derive error', async () => {
+      const sourceResponse = createMockResponse(1, 1, 'source', 'source-value');
+      sourceResponse.status_v2 = 4;
+      const derivedResponse = createMockResponse(2, 1, '_01', '1');
+      derivedResponse.is_autocoder_generated = true;
+      derivedResponse.status_v1 = 8;
+      derivedResponse.status_v2 = 5;
+      derivedResponse.code_v2 = 4;
+      derivedResponse.score_v2 = 0;
+      derivedResponse.autocoder_invalidated_version = 'v2';
+      derivedResponse.status_v3 = 4;
+      derivedResponse.code_v3 = null;
+      derivedResponse.score_v3 = null;
+
+      configureDerivedSecondRun(sourceResponse, derivedResponse);
+
+      const result = await service.processTestPersonsBatch(
+        workspaceId,
+        personIds,
+        2
+      );
+
+      const codedResponses =
+        mockResponseManagementService.updateResponsesInDatabase.mock.calls[0][1];
+      expect(codedResponses).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 2,
+          code_v3: 4,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 0,
+          autocoderInvalidatedVersion: null
+        })
+      ]));
+      expect(result.statusCounts).toEqual({
+        CODING_COMPLETE: 1,
+        DERIVE_ERROR: 1
+      });
+      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledTimes(2);
+    });
+
+    it('restores an invalidated v2 tuple when recalculation is still incomplete', async () => {
+      const sourceResponse = createMockResponse(1, 1, 'source', 'source-value');
+      sourceResponse.status_v2 = 5;
+      sourceResponse.code_v2 = -98;
+      sourceResponse.score_v2 = 0;
+      const derivedResponse = createMockResponse(2, 1, '_01', '1');
+      derivedResponse.is_autocoder_generated = true;
+      derivedResponse.status_v1 = 8;
+      derivedResponse.status_v2 = 5;
+      derivedResponse.code_v2 = 4;
+      derivedResponse.score_v2 = 0;
+      derivedResponse.autocoder_invalidated_version = 'v2';
+      derivedResponse.status_v3 = 8;
+      derivedResponse.code_v3 = null;
+      derivedResponse.score_v3 = null;
+
+      configureDerivedSecondRun(sourceResponse, derivedResponse);
+
+      const result = await service.processTestPersonsBatch(
+        workspaceId,
+        personIds,
+        2
+      );
+
+      const codedResponses =
+        mockResponseManagementService.updateResponsesInDatabase.mock.calls[0][1];
+      expect(codedResponses).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 2,
+          code_v3: 4,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 0,
+          autocoderInvalidatedVersion: null
+        })
+      ]));
+      expect(result.statusCounts).toEqual({ CODING_COMPLETE: 2 });
+      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledTimes(2);
+    });
+
+    it('restores an invalidated v2 tuple when recalculation is invalid', async () => {
+      const sourceResponse = createMockResponse(1, 1, 'source', '');
+      sourceResponse.status_v1 = 7;
+      sourceResponse.code_v1 = null;
+      sourceResponse.score_v1 = null;
+      const derivedResponse = createMockResponse(2, 1, '_01', '');
+      derivedResponse.is_autocoder_generated = true;
+      derivedResponse.status_v1 = 7;
+      derivedResponse.status_v2 = 5;
+      derivedResponse.code_v2 = 4;
+      derivedResponse.score_v2 = 0;
+      derivedResponse.autocoder_invalidated_version = 'v2';
+      derivedResponse.status_v3 = 7;
+      derivedResponse.code_v3 = null;
+      derivedResponse.score_v3 = null;
+
+      configureDerivedSecondRun(sourceResponse, derivedResponse);
+
+      const result = await service.processTestPersonsBatch(
+        workspaceId,
+        personIds,
+        2
+      );
+
+      const codedResponses =
+        mockResponseManagementService.updateResponsesInDatabase.mock.calls[0][1];
+      expect(codedResponses).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 1,
+          code_v3: null,
+          status_v3: 'INVALID',
+          score_v3: null
+        }),
+        expect.objectContaining({
+          id: 2,
+          code_v3: 4,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 0,
+          autocoderInvalidatedVersion: null
+        })
+      ]));
+      expect(result.statusCounts).toEqual({
+        INVALID: 1,
+        CODING_COMPLETE: 1
+      });
+      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not replace a preserved value during another authoritative recalculation', async () => {
+      const incompleteSource = createMockResponse(
+        1,
+        1,
+        'incomplete-source',
+        'source-value'
+      );
+      incompleteSource.status_v2 = 5;
+      incompleteSource.code_v2 = -98;
+      incompleteSource.score_v2 = 0;
+      const preservedResponse = createMockResponse(2, 1, 'A', '1');
+      preservedResponse.is_autocoder_generated = true;
+      preservedResponse.status_v1 = 8;
+      preservedResponse.status_v2 = 5;
+      preservedResponse.code_v2 = 4;
+      preservedResponse.score_v2 = 0;
+
+      const changedSource = createMockResponse(
+        3,
+        1,
+        'changed-source',
+        'source-value'
+      );
+      changedSource.status_v2 = 5;
+      changedSource.code_v2 = 2;
+      changedSource.score_v2 = 1;
+      const changedResponse = createMockResponse(4, 1, 'B', '1');
+      changedResponse.is_autocoder_generated = true;
+      changedResponse.status_v1 = 8;
+      changedResponse.status_v2 = 5;
+      changedResponse.code_v2 = 4;
+      changedResponse.score_v2 = 0;
+
+      configureDerivedSecondRun(
+        incompleteSource,
+        preservedResponse,
+        [changedSource, changedResponse],
+        [
+          { id: 'incomplete-source', sourceType: 'BASE' },
+          {
+            id: 'derived-a',
+            alias: 'A',
+            sourceType: 'CONCAT_CODE',
+            deriveSources: ['incomplete-source'],
+            codeModel: 'MANUAL_AND_RULES',
+            codes: [{
+              id: 4,
+              score: 0,
+              ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['1'] }] }]
+            }]
+          },
+          { id: 'changed-source', sourceType: 'BASE' },
+          {
+            id: 'derived-b',
+            alias: 'B',
+            sourceType: 'CONCAT_CODE',
+            deriveSources: ['changed-source'],
+            codeModel: 'MANUAL_AND_RULES',
+            codes: [{
+              id: 6,
+              score: 1,
+              ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['2'] }] }]
+            }]
+          }
+        ]
+      );
+
+      await service.processTestPersonsBatch(workspaceId, personIds, 2);
+
+      const codedResponses =
+        mockResponseManagementService.updateResponsesInDatabase.mock.calls[0][1];
+      const preservedUpdate = codedResponses.find(response => response.id === 2);
+      expect(preservedUpdate).toEqual(expect.objectContaining({
+        code_v3: 4,
+        status_v3: 'CODING_COMPLETE',
+        score_v3: 0,
+        autocoderInvalidatedVersion: null
+      }));
+      expect(preservedUpdate).not.toHaveProperty('value');
+      expect(preservedUpdate).not.toHaveProperty('status');
+      expect(codedResponses).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 4,
+          value: '2',
+          autocoderInvalidatedVersion: 'v2',
+          code_v3: 6,
+          status_v3: 'CODING_COMPLETE',
+          score_v3: 1
         })
       ]));
     });
@@ -2011,7 +2414,7 @@ describe('CodingProcessService', () => {
       derivedResponse.code_v2 = null;
       derivedResponse.score_v2 = null;
       const warnSpy = jest.spyOn(
-        (service as unknown as {
+        (responseService as unknown as {
           logger: { warn: (message: string) => void };
         }).logger,
         'warn'
@@ -2222,13 +2625,13 @@ describe('CodingProcessService', () => {
 
     it('should scope coding scheme cache entries by workspace', async () => {
       const getCodingSchemesWithCache = (
-        service as unknown as {
+        schemes as unknown as {
           getCodingSchemesWithCache: (
             workspaceId: number,
             codingSchemeRefs: string[]
           ) => Promise<Map<string, unknown>>;
         }
-      ).getCodingSchemesWithCache.bind(service);
+      ).getCodingSchemesWithCache.bind(schemes);
 
       (fileUploadRepository.find as jest.Mock)
         .mockReset()
@@ -2449,7 +2852,7 @@ describe('CodingProcessService', () => {
         ['05', '09']
       ]);
       const resolveResponse = (
-        service as unknown as {
+        responseService as unknown as {
           findExistingResponseForAutocoderResult: (
             responses: ResponseEntity[],
             codedResultId: string,
@@ -2457,7 +2860,7 @@ describe('CodingProcessService', () => {
             technicalIdFallbackByAlias: Map<string, string>
           ) => ResponseEntity | undefined;
         }
-      ).findExistingResponseForAutocoderResult.bind(service);
+      ).findExistingResponseForAutocoderResult.bind(responseService);
       const responses = [
         response02,
         response04,
@@ -2493,7 +2896,7 @@ describe('CodingProcessService', () => {
         ['02', 'TECHNICAL_04']
       ]);
       const resolveResponse = (
-        service as unknown as {
+        responseService as unknown as {
           findExistingResponseForAutocoderResult: (
             responses: ResponseEntity[],
             codedResultId: string,
@@ -2501,7 +2904,7 @@ describe('CodingProcessService', () => {
             technicalIdFallbackByAlias: Map<string, string>
           ) => ResponseEntity | undefined;
         }
-      ).findExistingResponseForAutocoderResult.bind(service);
+      ).findExistingResponseForAutocoderResult.bind(responseService);
 
       expect(resolveResponse(
         [importedTechnicalIdCollision],
@@ -2518,7 +2921,7 @@ describe('CodingProcessService', () => {
     });
 
     it('excludes technical IDs that are also another output alias', () => {
-      const serviceInternals = service as unknown as {
+      const serviceInternals = responseService as unknown as {
         createUnambiguousTechnicalIdFallbacks: (
           variableCodings: Array<{ id: string; alias?: string }>
         ) => Map<string, string>;
@@ -2644,7 +3047,7 @@ describe('CodingProcessService', () => {
 
     it('rejects multiple autocoder results for the same persistence target', () => {
       const assertUniqueTargets = (
-        service as unknown as {
+        responseService as unknown as {
           assertUniqueAutocoderPersistenceTargets: (
             responses: Array<{
               id: number;
@@ -2655,7 +3058,7 @@ describe('CodingProcessService', () => {
             }>
           ) => void;
         }
-      ).assertUniqueAutocoderPersistenceTargets.bind(service);
+      ).assertUniqueAutocoderPersistenceTargets.bind(responseService);
 
       expect(() => assertUniqueTargets([
         { id: 10 },
@@ -2679,9 +3082,102 @@ describe('CodingProcessService', () => {
       ])).toThrow('Autocoder produced multiple updates for generated:1:03:');
     });
 
+    it('preserves legacy pending selection and Code 0 through the real current engine', () => {
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
+      );
+      (Autocoder.CodingSchemeFactory.code as jest.Mock)
+        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+      const codeResponses = (
+        engine as unknown as {
+          codeAutocoderResponses: (
+            responses: Array<Record<string, unknown>>,
+            variableCodings: VariableCodingData[]
+          ) => Array<Record<string, unknown>>;
+        }
+      ).codeAutocoderResponses.bind(engine);
+      const input = {
+        id: 'public-alias',
+        subform: 'part-a',
+        status: 'CODE_SELECTION_PENDING',
+        value: 'A',
+        code: 0,
+        score: 0,
+        codes: [{ id: 0, parameter: 'legacy selection' }]
+      };
+      const result = codeResponses([input], [{
+        id: 'technical-id',
+        alias: 'public-alias',
+        sourceType: 'BASE',
+        codes: [{
+          id: 1,
+          type: 'FULL_CREDIT',
+          score: 1,
+          ruleSets: [{ rules: [{ method: 'MATCH', parameters: ['A'] }] }]
+        }]
+      }]);
+      expect(result).toEqual([input]);
+      expect(input.status).toBe('CODE_SELECTION_PENDING');
+      expect(input.codes).toEqual([{ id: 0, parameter: 'legacy selection' }]);
+    });
+
+    it.each([
+      ['ceil near zero', 1e-15, `ceil(${solverReference('A')})`, 'CODING_COMPLETE', 1, 1],
+      ['equality near zero', 1e-15, `${solverReference('A')} == 0 ? 1 : 0`, 'CODING_COMPLETE', 0, 0],
+      ['null branch', 1, `${solverReference('A')} > 0 ? null : ${solverReference('A')}`, 'DERIVE_ERROR', undefined, undefined]
+    ])('preserves legacy SOLVER %s through alias routing and coding', (
+      _name, value, expression, status, code, score
+    ) => {
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
+      );
+      (Autocoder.CodingSchemeFactory.code as jest.Mock)
+        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+      const codeResponses = (
+        engine as unknown as {
+          codeAutocoderResponses: (
+            responses: Array<Record<string, unknown>>,
+            variableCodings: VariableCodingData[]
+          ) => Array<Record<string, unknown>>;
+        }
+      ).codeAutocoderResponses.bind(engine);
+      const result = codeResponses([{
+        id: 'A', value, status: 'VALUE_CHANGED', subform: 'part-a'
+      }], [
+        {
+          id: 'source', alias: 'A', sourceType: 'BASE', codes: []
+        },
+        {
+          id: 'derived',
+          alias: 'D',
+          sourceType: 'SOLVER',
+          deriveSources: ['source'],
+          sourceParameters: { processing: [], solverExpression: String(expression) },
+          codes: [
+            {
+              id: 9, type: 'FULL_CREDIT', score: 9, ruleSets: [{ rules: [{ method: 'IS_NULL' }] }]
+            },
+            ...[0, 1].map(id => ({
+              id,
+              type: 'FULL_CREDIT' as const,
+              score: id,
+              ruleSets: [{ rules: [{ method: 'NUMERIC_MATCH' as const, parameters: [String(id)] }] }]
+            }))
+          ]
+        }
+      ]);
+      expect(result.find(response => response.id === 'D')).toEqual({
+        id: 'D',
+        value: status === 'DERIVE_ERROR' ? null : code,
+        status,
+        subform: 'part-a',
+        ...(code === undefined ? {} : { code, score })
+      });
+    });
+
     it('rejects genuinely duplicate output aliases before coding', () => {
       const createNamespace = (
-        service as unknown as {
+        engine as unknown as {
           createAutocoderNamespace: (
             variableCodings: Array<{
               id: string;
@@ -2690,13 +3186,202 @@ describe('CodingProcessService', () => {
             }>
           ) => unknown;
         }
-      ).createAutocoderNamespace.bind(service);
+      ).createAutocoderNamespace.bind(engine);
 
       expect(() => createNamespace([
         { id: 'technical-a', alias: 'DUPLICATE', sourceType: 'BASE' },
         { id: 'technical-b', alias: 'DUPLICATE', sourceType: 'BASE' }
       ])).toThrow('duplicate output alias "DUPLICATE"');
       expect(Autocoder.CodingSchemeFactory.code).not.toHaveBeenCalled();
+    });
+
+    it('rewrites solver alias references to the canonical technical namespace', () => {
+      const createNamespace = (
+        engine as unknown as {
+          createAutocoderNamespace: (
+            variableCodings: VariableCodingData[]
+          ) => { variableCodings: VariableCodingData[] };
+        }
+      ).createAutocoderNamespace.bind(engine);
+      const namespace = createNamespace([
+        {
+          id: 'text-field_1',
+          alias: '01a',
+          sourceType: 'BASE'
+        },
+        {
+          id: 'derived_1',
+          alias: '01',
+          sourceType: 'SOLVER',
+          deriveSources: ['text-field_1'],
+          sourceParameters: {
+            processing: [],
+            solverExpression: solverSum('01a: INC: 0', '01a[0]')
+          }
+        }
+      ]);
+
+      expect(namespace.variableCodings).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: 'derived_1',
+          alias: 'derived_1',
+          sourceParameters: expect.objectContaining({
+            solverExpression: solverSum(
+              'text-field_1: INC: 0',
+              'text-field_1[0]'
+            )
+          })
+        })
+      ]));
+    });
+
+    it('codes solver expressions after canonical namespace routing', () => {
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
+      );
+      (Autocoder.CodingSchemeFactory.code as jest.Mock)
+        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+      const codeResponses = (
+        engine as unknown as {
+          codeAutocoderResponses: (
+            responses: Array<Record<string, unknown>>,
+            variableCodings: VariableCodingData[]
+          ) => Array<Record<string, unknown>>;
+        }
+      ).codeAutocoderResponses.bind(engine);
+      const variableCodings: VariableCodingData[] = [
+        {
+          id: 'text-field_1',
+          alias: '01a',
+          sourceType: 'BASE'
+        },
+        {
+          id: 'derived_1',
+          alias: '01',
+          sourceType: 'SOLVER',
+          deriveSources: ['text-field_1'],
+          sourceParameters: {
+            processing: [],
+            solverExpression:
+              `${solverReference('01a')} == 9000 ? 1 : 0`
+          },
+          codes: [
+            {
+              id: 1,
+              score: 1,
+              ruleSets: [
+                {
+                  rules: [{ method: 'NUMERIC_MATCH', parameters: ['1'] }]
+                }
+              ]
+            }
+          ]
+        }
+      ];
+
+      expect(codeResponses([
+        {
+          id: '01a',
+          value: '9000',
+          status: 'INTENDED_INCOMPLETE',
+          code: 0,
+          score: 0
+        },
+        { id: '01', value: '', status: 'UNSET' }
+      ], variableCodings)).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          id: '01',
+          value: 1,
+          status: 'CODING_COMPLETE',
+          code: 1,
+          score: 1
+        })
+      ]));
+    });
+
+    it.each([
+      {
+        caseName: 'defers two persisted missing sources',
+        sourceTuples: [[-98, 0], [-98, 0]],
+        expected: {
+          value: null,
+          status: 'DERIVE_PENDING',
+          code: undefined,
+          score: undefined
+        }
+      },
+      {
+        caseName: 'codes two regular zero-score sources with the residual',
+        sourceTuples: [[0, 0], [0, 0]],
+        expected: {
+          value: 0,
+          status: 'CODING_COMPLETE',
+          code: 0,
+          score: 0
+        }
+      },
+      {
+        caseName: 'keeps a mixed valid and missing source numeric',
+        sourceTuples: [[1, 1], [-98, 0]],
+        expected: {
+          value: 1,
+          status: 'CODING_COMPLETE',
+          code: 0,
+          score: 0
+        }
+      }
+    ])('$caseName for SUM_SCORE', ({ sourceTuples, expected }) => {
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
+      );
+      (Autocoder.CodingSchemeFactory.code as jest.Mock)
+        .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
+      const codeResponses = (
+        engine as unknown as {
+          codeAutocoderResponses: (
+            responses: Array<Record<string, unknown>>,
+            variableCodings: VariableCodingData[]
+          ) => Array<Record<string, unknown>>;
+        }
+      ).codeAutocoderResponses.bind(engine);
+      const variableCodings: VariableCodingData[] = [
+        { id: '11a', sourceType: 'BASE' },
+        { id: '11b', sourceType: 'BASE' },
+        {
+          id: '11',
+          sourceType: 'SUM_SCORE',
+          deriveSources: ['11a', '11b'],
+          codes: [
+            {
+              id: 1,
+              type: 'FULL_CREDIT',
+              score: 1,
+              ruleSets: [{
+                rules: [{ method: 'NUMERIC_MATCH', parameters: ['2'] }]
+              }]
+            },
+            {
+              id: 0,
+              type: 'RESIDUAL_AUTO',
+              score: 0
+            }
+          ]
+        }
+      ];
+      const sourceResponses = sourceTuples.map(([code, score], index) => ({
+        id: index === 0 ? '11a' : '11b',
+        value: 'manual response',
+        status: 'CODING_COMPLETE',
+        code,
+        score
+      }));
+
+      const target = codeResponses([
+        ...sourceResponses,
+        { id: '11', value: null, status: 'DERIVE_PENDING' }
+      ], variableCodings).find(result => result.id === '11');
+
+      expect(target).toEqual(expect.objectContaining(expected));
     });
 
     it.each([
@@ -2753,10 +3438,10 @@ describe('CodingProcessService', () => {
       ]
     ])('rejects unsafe BASE_NO_VALUE shadowing with %s', (_case, codings) => {
       const createNamespace = (
-        service as unknown as {
+        engine as unknown as {
           createAutocoderNamespace: (variableCodings: object[]) => unknown;
         }
-      ).createAutocoderNamespace.bind(service);
+      ).createAutocoderNamespace.bind(engine);
 
       expect(() => createNamespace(codings)).toThrow(
         'duplicate output alias "01"'
@@ -2846,7 +3531,7 @@ describe('CodingProcessService', () => {
           'autocoder-generated)'
         );
         expect(Autocoder.CodingSchemeFactory.code).not.toHaveBeenCalled();
-        expect(responseRepository.manager.connection.createQueryRunner)
+        expect(responseRepository.manager.dataSource.createQueryRunner)
           .not.toHaveBeenCalled();
         expect(mockResponseManagementService.updateResponsesInDatabase)
           .not.toHaveBeenCalled();
@@ -2893,7 +3578,7 @@ describe('CodingProcessService', () => {
       'rejects $description',
       ({ storedIds, generatedIds = storedIds, expectedEvidence }) => {
         const codeResponses = (
-          service as unknown as {
+          engine as unknown as {
             codeAutocoderResponses: (
               responses: Array<{
                 id: string;
@@ -2913,7 +3598,7 @@ describe('CodingProcessService', () => {
               }>
             ) => unknown;
           }
-        ).codeAutocoderResponses.bind(service);
+        ).codeAutocoderResponses.bind(engine);
         const responses = storedIds.map(id => ({
           id,
           value: `${id}-value`,
@@ -2939,14 +3624,72 @@ describe('CodingProcessService', () => {
       }
     );
 
+    it('accepts a lone ambiguous generated UNSET placeholder', () => {
+      const codeResponses = (
+        engine as unknown as {
+          codeAutocoderResponses: (
+            responses: Array<{
+              id: string;
+              value: string;
+              status: 'UNSET';
+              subform?: string | null;
+              code?: number | null;
+              score?: number | null;
+            }>,
+            variableCodings: Array<{
+              id: string;
+              alias: string;
+              sourceType: string;
+            }>,
+            inputOrigins: Array<{
+              responseId: number;
+              storedVariableId: string;
+              isAutocoderGenerated: boolean;
+            }>
+          ) => unknown;
+        }
+      ).codeAutocoderResponses.bind(engine);
+      (Autocoder.CodingSchemeFactory.code as jest.Mock).mockReturnValueOnce([]);
+
+      expect(() => codeResponses([
+        {
+          id: '06',
+          value: '',
+          status: 'UNSET',
+          subform: null,
+          code: null,
+          score: null
+        }
+      ], [
+        {
+          id: 'radio-group-images_1',
+          alias: '06',
+          sourceType: 'BASE'
+        },
+        { id: '06', alias: '07', sourceType: 'BASE' },
+        { id: '07', alias: '08', sourceType: 'BASE' }
+      ], [{
+        responseId: 6235425,
+        storedVariableId: '06',
+        isAutocoderGenerated: true
+      }])).not.toThrow();
+      expect(Autocoder.CodingSchemeFactory.code).toHaveBeenCalledWith(
+        [expect.objectContaining({
+          id: 'radio-group-images_1',
+          subform: undefined
+        })],
+        expect.any(Array)
+      );
+    });
+
     it('keeps a real response status instead of an alias-chain placeholder', () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
         .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.code);
       const codeResponses = (
-        service as unknown as {
+        engine as unknown as {
           codeAutocoderResponses: (
             responses: Array<{
               id: string;
@@ -2968,7 +3711,7 @@ describe('CodingProcessService', () => {
             subform?: string;
           }>;
         }
-      ).codeAutocoderResponses.bind(service);
+      ).codeAutocoderResponses.bind(engine);
 
       const results = codeResponses([
         {
@@ -3012,8 +3755,8 @@ describe('CodingProcessService', () => {
     });
 
     it('accepts generated output aliases from a previous run', async () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.validate as jest.Mock)
         .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.validate);
@@ -3137,15 +3880,15 @@ describe('CodingProcessService', () => {
           expect.objectContaining({ id: '07', alias: '07' })
         ])
       );
-      expect(responseRepository.manager.connection.createQueryRunner)
+      expect(responseRepository.manager.dataSource.createQueryRunner)
         .not.toHaveBeenCalled();
       expect(mockResponseManagementService.updateResponsesInDatabase)
         .not.toHaveBeenCalled();
     });
 
     it('resolves the supported base-to-derived shadow without first-wins behavior', async () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.validate as jest.Mock)
         .mockImplementationOnce(actualAutocoder.CodingSchemeFactory.validate);
@@ -3226,15 +3969,15 @@ describe('CodingProcessService', () => {
         expect.objectContaining({ id: 379724 }),
         expect.objectContaining({ id: 379725 })
       ]));
-      expect(responseRepository.manager.connection.createQueryRunner)
+      expect(responseRepository.manager.dataSource.createQueryRunner)
         .not.toHaveBeenCalled();
       expect(mockResponseManagementService.updateResponsesInDatabase)
         .not.toHaveBeenCalled();
     });
 
     it('updates the existing MMB102 target through its BASE_NO_VALUE shadow', async () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
         .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
@@ -3337,20 +4080,20 @@ describe('CodingProcessService', () => {
       expect(plan.codedResponses.filter(response => (
         response.variableid === 'M0_XX00_CMCa'
       ))).toHaveLength(0);
-      expect(responseRepository.manager.connection.createQueryRunner)
+      expect(responseRepository.manager.dataSource.createQueryRunner)
         .not.toHaveBeenCalled();
       expect(mockResponseManagementService.updateResponsesInDatabase)
         .not.toHaveBeenCalled();
     });
 
     it('accepts a run-1-generated MMB102 target through its BASE_NO_VALUE shadow', () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
         .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
       const codeResponses = (
-        service as unknown as {
+        engine as unknown as {
           codeAutocoderResponses: (
             responses: object[],
             variableCodings: object[],
@@ -3362,7 +4105,7 @@ describe('CodingProcessService', () => {
             score?: number;
           }>;
         }
-      ).codeAutocoderResponses.bind(service);
+      ).codeAutocoderResponses.bind(engine);
       const variableCodings = [
         { id: '01a', sourceType: 'BASE' },
         {
@@ -3426,13 +4169,13 @@ describe('CodingProcessService', () => {
     });
 
     it('keeps partial MMB102 sources invalid without leaking the structural target', () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
         .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
       const codeResponses = (
-        service as unknown as {
+        engine as unknown as {
           codeAutocoderResponses: (
             responses: object[],
             variableCodings: object[]
@@ -3443,7 +4186,7 @@ describe('CodingProcessService', () => {
             score?: number;
           }>;
         }
-      ).codeAutocoderResponses.bind(service);
+      ).codeAutocoderResponses.bind(engine);
       const variableCodings = [
         ...['01a', '01b', '01c', '01d'].map(id => ({
           id,
@@ -3497,13 +4240,13 @@ describe('CodingProcessService', () => {
     });
 
     it('derives MZV005 item 02 only from its own source pair', () => {
-      const actualAutocoder = jest.requireActual<typeof import('@iqb/responses')>(
-        '@iqb/responses'
+      const actualAutocoder = jest.requireActual<typeof import('./generated/autocoder-compatibility-engine')>(
+        './generated/autocoder-compatibility-engine'
       );
       (Autocoder.CodingSchemeFactory.code as jest.Mock)
         .mockImplementation(actualAutocoder.CodingSchemeFactory.code);
       const codeResponses = (
-        service as unknown as {
+        engine as unknown as {
           codeAutocoderResponses: (
             responses: object[],
             variableCodings: object[]
@@ -3514,7 +4257,7 @@ describe('CodingProcessService', () => {
             code?: number;
           }>;
         }
-      ).codeAutocoderResponses.bind(service);
+      ).codeAutocoderResponses.bind(engine);
       const derivedCoding = (
         id: string,
         alias: string,
@@ -3588,7 +4331,7 @@ describe('CodingProcessService', () => {
       );
 
       expect(result?.statistics.totalResponses).toBe(2);
-      expect(responseRepository.manager.connection.createQueryRunner)
+      expect(responseRepository.manager.dataSource.createQueryRunner)
         .not.toHaveBeenCalled();
       expect(mockResponseManagementService.updateResponsesInDatabase)
         .not.toHaveBeenCalled();
@@ -3636,7 +4379,7 @@ describe('CodingProcessService', () => {
           mockUnits,
           preflightManager
         );
-      expect(responseRepository.manager.connection.createQueryRunner)
+      expect(responseRepository.manager.dataSource.createQueryRunner)
         .not.toHaveBeenCalled();
     });
 
@@ -3728,9 +4471,9 @@ describe('CodingProcessService', () => {
 
       await service.processTestPersonsBatch(workspaceId, personIds, autoCoderRun, progressCallback, jobId);
 
-      expect(progressCallback).toHaveBeenCalledWith(0);
-      // Validating just a few main points to ensure callback is called
-      expect(progressCallback).toHaveBeenCalledWith(100);
+      expect(progressCallback.mock.calls.map(([progress]) => progress)).toEqual([
+        0, 10, 20, 30, 40, 50, 60, 70, 80, 85, 90, 95, 100
+      ]);
     });
   });
 });

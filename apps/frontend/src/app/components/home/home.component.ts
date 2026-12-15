@@ -1,16 +1,16 @@
 import {
-  Component, OnInit, OnDestroy, inject
+  Component, OnInit, DestroyRef, inject, signal, ChangeDetectionStrategy
 } from '@angular/core';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatButtonModule } from '@angular/material/button';
-import { ReactiveFormsModule } from '@angular/forms';
-import { TranslateModule } from '@ngx-translate/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
-  Subscription, catchError, forkJoin, of
+  catchError, of
 } from 'rxjs';
-import { ActivatedRoute, Params, Router } from '@angular/router';
+import {
+  ActivatedRoute, NavigationStart, Params, Router
+} from '@angular/router';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { version } from '../../../../../../package.json';
+import { injectUiTranslator } from '../../shared/utils/ui-translator';
 import { AppService, AuthBootstrapStatus } from '../../core/services/app.service';
 import { AuthService } from '../../core/services/auth.service';
 import { AppInfoComponent } from '../app-info/app-info.component';
@@ -20,76 +20,76 @@ import { WorkspaceFullDto } from '../../../../../../api-dto/workspaces/workspace
 import { UserService } from '../../shared/services/user/user.service';
 import {
   AUTH_QUERY_PARAM_ACCESS_DENIED,
+  AUTH_QUERY_PARAM_LOGIN_REQUIRED,
   AUTH_QUERY_PARAM_AUTH_DATA_FAILED,
   AUTH_QUERY_PARAM_SESSION_EXPIRED
 } from '../../core/guards/auth-redirect';
 import {
-  getCurrentUserWorkspaceAccesses,
+  loadCurrentWorkspaceAccess,
   hasOnlyPersonalCodingAccess
 } from '../../shared/utils/workspace-access';
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-home',
   standalone: true,
   imports: [
-    MatFormFieldModule,
-    MatInputModule,
-    MatButtonModule,
-    ReactiveFormsModule,
-    TranslateModule,
     AppInfoComponent,
     UserWorkspacesAreaComponent
   ],
   templateUrl: './home.component.html',
   styleUrls: ['./home.component.scss']
 })
-export class HomeComponent implements OnInit, OnDestroy {
-  readonly appService: AppService = inject(AppService);
-  private route = inject(ActivatedRoute);
+export class HomeComponent implements OnInit {
+  private readonly uiTranslate = injectUiTranslator();
+
+  protected readonly appService: AppService = inject(AppService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly route = inject(ActivatedRoute);
   private router = inject(Router);
   private snackBar = inject(MatSnackBar);
   private userService = inject(UserService);
   private authService = inject(AuthService);
 
-  workspaces: WorkspaceFullDto[] = [];
-  authData = AppService.defaultAuthData;
-  authBootstrapStatus: AuthBootstrapStatus = 'checking';
+  readonly workspaces = signal<WorkspaceFullDto[]>([]);
+  protected readonly appVersion = version;
+  protected readonly authData = signal(AppService.defaultAuthData);
+  protected readonly authBootstrapStatus = signal<AuthBootstrapStatus>('checking');
   private isPersonalCodingJobsRedirectChecked = false;
   private authDataRefreshRequested = false;
+  private navigationStarted = false;
   private authDataFailedQueryParamActive = false;
   private authDataFailedMessageShown = false;
 
-  private authSubscription?: Subscription;
-  private authBootstrapSubscription?: Subscription;
-  private queryParamsSubscription?: Subscription;
-
   ngOnInit(): void {
-    this.authSubscription = this.appService.authData$.subscribe((authData: AuthDataDto) => {
+    this.router.events.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(event => {
+      if (event instanceof NavigationStart) this.navigationStarted = true;
+    });
+    this.appService.authData$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((authData: AuthDataDto) => {
       if (authData) {
-        this.authData = authData;
-        this.workspaces = authData.workspaces;
-        if (!this.isPersonalCodingJobsRedirectChecked && authData.userId > 0 && !authData.isAdmin) {
-          this.redirectPureCoderToPersonalCodingJobs(authData.userId);
-        }
+        this.authData.set(authData);
+        this.workspaces.set(authData.workspaces);
         if (authData.userId > 0) {
           this.resolveAuthDataFailedQueryParam();
         }
       }
     });
 
-    this.authBootstrapSubscription = this.appService.authBootstrapStatus$
+    this.appService.authBootstrapStatus$
+      .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(status => {
-        this.authBootstrapStatus = status;
+        this.authBootstrapStatus.set(status);
 
         if (status === 'ready' && !this.authDataRefreshRequested) {
           this.authDataRefreshRequested = true;
-          this.refreshHomeAuthDataIfNeeded();
+          this.refreshHomeAuthData();
         }
 
         this.resolveAuthDataFailedQueryParam();
       });
 
-    this.queryParamsSubscription = this.route.queryParams.subscribe(params => {
+    this.route.queryParams.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(params => {
       if (params.error) {
         this.showErrorMessage(params.error);
       }
@@ -101,31 +101,28 @@ export class HomeComponent implements OnInit, OnDestroy {
     });
   }
 
-  private refreshHomeAuthDataIfNeeded(): void {
-    if (this.authData.userId > 0) {
-      return;
-    }
-
-    this.appService.refreshAuthData();
+  private refreshHomeAuthData(): void {
+    // AppComponent finishes loading memberships before starting initial navigation.
+    // Later visits must refresh them, even if a previous home visit succeeded.
+    const navigation = this.router.currentNavigation() ?? this.router.lastSuccessfulNavigation();
+    const justLoaded = navigation?.previousNavigation === null && this.authData().userId > 0;
+    const ready = justLoaded ? of('updated') : this.appService.refreshAuthData();
+    ready.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      if (!this.navigationStarted && !this.isPersonalCodingJobsRedirectChecked &&
+        this.authData().userId > 0 &&
+        !this.authData().isAdmin) {
+        this.redirectPureCoderToPersonalCodingJobs();
+      }
+    });
   }
 
-  private redirectPureCoderToPersonalCodingJobs(userId: number): void {
+  private redirectPureCoderToPersonalCodingJobs(): void {
     this.isPersonalCodingJobsRedirectChecked = true;
-
-    if (!this.workspaces || this.workspaces.length === 0) {
-      return;
-    }
-
-    const workspaceIds = this.workspaces.map(workspace => workspace.id);
-    const observables = workspaceIds.map(workspaceId => this.userService.getUsers(workspaceId));
-
-    forkJoin(observables).pipe(catchError(() => of(null))).subscribe(responses => {
-      if (!responses) {
-        return;
-      }
-
-      const currentUserAccess = getCurrentUserWorkspaceAccesses(responses, userId);
-      if (hasOnlyPersonalCodingAccess(currentUserAccess)) {
+    loadCurrentWorkspaceAccess(this.authData(), this.userService).pipe(
+      catchError(() => of([])),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(access => {
+      if (!this.navigationStarted && hasOnlyPersonalCodingAccess(access)) {
         this.router.navigate(['/coding']);
       }
     });
@@ -140,20 +137,20 @@ export class HomeComponent implements OnInit, OnDestroy {
 
     switch (errorCode) {
       case 'token_missing':
-        message = 'Kein Authorisierungs-Token angegeben';
+        message = this.uiTranslate('ui-text.replay.token-missing');
         break;
       case 'token_expired':
-        message = 'Authentisierungs-Token ist abgelaufen';
+        message = this.uiTranslate('ui-text.home.token-expired');
         break;
       case 'token_invalid':
-        message = 'Authentisierungs-Token ist ungültig';
+        message = this.uiTranslate('ui-text.replay.invalid-auth-token');
         break;
       default:
-        message = 'Ein Fehler ist aufgetreten';
+        message = this.uiTranslate('ui-text.home.error');
         break;
     }
 
-    this.snackBar.open(message, 'Schließen', {
+    this.snackBar.open(message, this.uiTranslate('deferred-view.close'), {
       duration: 5000,
       panelClass: ['snackbar-error']
     });
@@ -164,6 +161,12 @@ export class HomeComponent implements OnInit, OnDestroy {
     const returnUrl = typeof params.returnUrl === 'string' ? params.returnUrl : undefined;
 
     switch (authReason) {
+      case AUTH_QUERY_PARAM_LOGIN_REQUIRED:
+        this.resetAuthDataFailedQueryParamState();
+        if (!this.authService.isLoggedIn()) {
+          this.appService.reAuthenticationReturnUrl = this.appService.normalizeInternalRoute(returnUrl);
+        }
+        break;
       case AUTH_QUERY_PARAM_SESSION_EXPIRED:
         this.resetAuthDataFailedQueryParamState();
         if (this.authService.isLoggedIn() === false) {
@@ -178,8 +181,8 @@ export class HomeComponent implements OnInit, OnDestroy {
       case AUTH_QUERY_PARAM_ACCESS_DENIED:
         this.resetAuthDataFailedQueryParamState();
         this.snackBar.open(
-          'Sie haben keinen Zugriff auf diesen Bereich.',
-          'Schließen',
+          this.uiTranslate('ui-text.home.access-denied'),
+          this.uiTranslate('deferred-view.close'),
           {
             duration: 5000,
             panelClass: ['snackbar-error']
@@ -197,16 +200,16 @@ export class HomeComponent implements OnInit, OnDestroy {
       return;
     }
 
-    if (this.authData.userId > 0 || this.authBootstrapStatus === 'ready') {
+    if (this.authData().userId > 0 || this.authBootstrapStatus() === 'ready') {
       this.clearAuthDataFailedQueryParams();
       return;
     }
 
-    if (this.authBootstrapStatus === 'auth-data-failed' && !this.authDataFailedMessageShown) {
+    if (this.authBootstrapStatus() === 'auth-data-failed' && !this.authDataFailedMessageShown) {
       this.authDataFailedMessageShown = true;
       this.snackBar.open(
-        'Ihre Anmeldung wurde erkannt, aber die Sitzungsdaten konnten nicht geladen werden. Bitte laden Sie die Seite neu oder melden Sie sich erneut an.',
-        'Schließen',
+        this.uiTranslate('ui-text.app.session-data-load-failed'),
+        this.uiTranslate('deferred-view.close'),
         {
           duration: 8000,
           panelClass: ['snackbar-error']
@@ -233,12 +236,4 @@ export class HomeComponent implements OnInit, OnDestroy {
     this.authDataFailedQueryParamActive = false;
     this.authDataFailedMessageShown = false;
   }
-
-  ngOnDestroy(): void {
-    this.authSubscription?.unsubscribe();
-    this.authBootstrapSubscription?.unsubscribe();
-    this.queryParamsSubscription?.unsubscribe();
-  }
-
-  protected readonly Number = Number;
 }

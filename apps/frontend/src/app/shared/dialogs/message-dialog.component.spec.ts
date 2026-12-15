@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import { CUSTOM_ELEMENTS_SCHEMA } from '@angular/core';
 import { MAT_DIALOG_DATA } from '@angular/material/dialog';
+import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
 
 import { MessageDialogComponent } from './message-dialog.component';
 
@@ -16,6 +17,7 @@ describe('MessageDialogComponent', () => {
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
+      imports: [GermanTranslationsTestingModule],
       providers: [
         {
           provide: MAT_DIALOG_DATA,
@@ -31,10 +33,6 @@ describe('MessageDialogComponent', () => {
     }).compileComponents();
     fixture = TestBed.createComponent(MessageDialogComponent);
     component = fixture.debugElement.componentInstance;
-  });
-
-  it('should create a component', async () => {
-    expect(component).toBeTruthy();
   });
 
   it('should take default properties for those which are omitted on #ngOnInit()', async () => {

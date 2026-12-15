@@ -8,19 +8,17 @@ import {
 @Entity()
 class Workspace {
   @PrimaryGeneratedColumn({ type: 'int' })
-    id: number = 0;
+  id: number = 0;
 
   @Index()
   @Column({ type: 'varchar' })
-    name: string = '';
+  name: string = '';
 
   @Column({
     type: 'jsonb',
-    array: false,
-    default: () => "'{}'",
-    nullable: false
+    nullable: true
   })
-    settings = {};
+  settings: object | null = {};
 }
 
 export default Workspace;

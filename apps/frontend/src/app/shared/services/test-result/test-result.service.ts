@@ -13,6 +13,7 @@ import {
   TestResultsDeleteRequestDto,
   TestResultsResponseCleanupRequestDto
 } from '../../../../../../../api-dto/test-results/test-results-deletion.dto';
+import type { QuickSearchResult, QuickSearchResultKind } from './quick-search-result';
 
 export interface TestResultsResponse {
   data: TestResultItem[];
@@ -131,8 +132,8 @@ export interface FlatResponseFrequencyItem {
 }
 
 export type FlatResponseFrequenciesResponse = Record<
-string,
-{ total: number; values: FlatResponseFrequencyItem[] }
+  string,
+  { total: number; values: FlatResponseFrequencyItem[] }
 >;
 
 export interface UnitLogRow {
@@ -184,37 +185,7 @@ export interface TestResultsOverviewResponse {
   sessionScreenCounts: Record<string, number>;
 }
 
-export type QuickSearchResultKind = 'person' | 'booklet' | 'unit' | 'response';
-
-export interface QuickSearchResultItem {
-  kind: QuickSearchResultKind;
-  id: number;
-  label: string;
-  secondaryLabel?: string;
-  personId?: number;
-  personLogin?: string;
-  personCode?: string;
-  personGroup?: string;
-  bookletId?: number;
-  bookletName?: string;
-  unitId?: number;
-  unitName?: string;
-  unitAlias?: string | null;
-  responseId?: number;
-  variableId?: string;
-  responseValue?: string;
-  responseStatus?: string;
-}
-
-export interface QuickSearchResult {
-  query: string;
-  limit: number;
-  persons: QuickSearchResultItem[];
-  booklets: QuickSearchResultItem[];
-  units: QuickSearchResultItem[];
-  responses: QuickSearchResultItem[];
-  totals: Record<QuickSearchResultKind, number>;
-}
+export type { QuickSearchResult, QuickSearchResultItem, QuickSearchResultKind } from './quick-search-result';
 
 @Injectable({
   providedIn: 'root'
@@ -268,9 +239,9 @@ export class TestResultService {
   ): Observable<TestResultsOverviewResponse | null> {
     return this.http
       .get<TestResultsOverviewResponse>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/overview`,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/overview`,
+        {}
+      )
       .pipe(catchError(() => of(null)));
   }
 
@@ -298,9 +269,9 @@ export class TestResultService {
 
     return this.http
       .get<LogAnomalyDashboardSummary>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-summary`,
-      { params }
-    );
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-summary`,
+        { params }
+      );
   }
 
   getLogAnomalyDetails(
@@ -329,9 +300,9 @@ export class TestResultService {
 
     return this.http
       .get<LogAnomalyDetailsResponse>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-details`,
-      { params }
-    );
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/log-anomaly-details`,
+        { params }
+      );
   }
 
   requestFlatResponseFilters(
@@ -349,34 +320,33 @@ export class TestResultService {
   quickSearch(
     workspaceId: number,
     query: string,
-    limit: number = 8
+    limit: number = 8,
+    kind?: QuickSearchResultKind
   ): Observable<QuickSearchResult> {
     const trimmedQuery = String(query || '').trim();
-    const params = new HttpParams()
-      .set('q', trimmedQuery)
-      .set('limit', String(limit));
-
-    return this.http
-      .get<QuickSearchResult>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/quick-search`,
-      { params }
-    )
-      .pipe(
-        catchError(() => of({
-          query: trimmedQuery,
-          limit,
-          persons: [],
-          booklets: [],
-          units: [],
-          responses: [],
-          totals: {
-            person: 0,
-            booklet: 0,
-            unit: 0,
-            response: 0
-          }
-        }))
-      );
+    const params = new HttpParams().set('q', trimmedQuery).set('limit', String(limit));
+    const scopedParams = kind ? params.set('kind', kind) : params;
+    const request = this.http
+      .get<QuickSearchResult>(`${this.serverUrl}admin/workspace/${workspaceId}/test-results/quick-search`, {
+        params: kind === 'response' ? scopedParams.set('responsePreview', 'true') : scopedParams
+      });
+    if (kind) return request;
+    return request.pipe(
+      catchError(() => of({
+        query: trimmedQuery,
+        limit,
+        persons: [],
+        booklets: [],
+        units: [],
+        responses: [],
+        totals: {
+          person: 0,
+          booklet: 0,
+          unit: 0,
+          response: 0
+        }
+      }))
+    );
   }
 
   previewDeleteTestResults(
@@ -385,10 +355,10 @@ export class TestResultService {
   ): Observable<TestResultsDeletePreviewDto | null> {
     return this.http
       .post<TestResultsDeletePreviewDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/delete-preview`,
-      request,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/delete-preview`,
+        request,
+        { context: suppressGlobalHttpErrorContext() }
+      )
       .pipe(
         catchError(() => of(null))
       );
@@ -400,10 +370,10 @@ export class TestResultService {
   ): Observable<ValidationTaskDto> {
     return this.http
       .post<ValidationTaskDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/delete-jobs`,
-      request,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/delete-jobs`,
+        request,
+        {}
+      )
       .pipe(
         tap(() => {
           this.invalidateCache(workspaceId);
@@ -418,10 +388,10 @@ export class TestResultService {
   ): Observable<TestResultsDeletePreviewDto | null> {
     return this.http
       .post<TestResultsDeletePreviewDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/responses/delete-preview`,
-      request,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/responses/delete-preview`,
+        request,
+        {}
+      )
       .pipe(
         catchError(() => of(null))
       );
@@ -433,10 +403,10 @@ export class TestResultService {
   ): Observable<ValidationTaskDto> {
     return this.http
       .post<ValidationTaskDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/responses/delete-jobs`,
-      request,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/responses/delete-jobs`,
+        request,
+        {}
+      )
       .pipe(
         tap(() => {
           this.invalidateCache(workspaceId);
@@ -451,10 +421,10 @@ export class TestResultService {
   ): Observable<TestResultsDeletePreviewDto | null> {
     return this.http
       .post<TestResultsDeletePreviewDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/logs/delete-preview`,
-      request,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/logs/delete-preview`,
+        request,
+        {}
+      )
       .pipe(
         catchError(() => of(null))
       );
@@ -466,10 +436,10 @@ export class TestResultService {
   ): Observable<ValidationTaskDto> {
     return this.http
       .post<ValidationTaskDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/logs/delete-jobs`,
-      request,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/logs/delete-jobs`,
+        request,
+        {}
+      )
       .pipe(
         tap(() => {
           this.invalidateCache(workspaceId);
@@ -484,10 +454,10 @@ export class TestResultService {
   ): Observable<FlatResponseFrequenciesResponse> {
     return this.http
       .post<FlatResponseFrequenciesResponse>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/flat-responses/frequencies`,
-      { combos },
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/flat-responses/frequencies`,
+        { combos },
+        {}
+      )
       .pipe(catchError(() => of({} as FlatResponseFrequenciesResponse)));
   }
 
@@ -654,9 +624,9 @@ export class TestResultService {
 
     return this.http
       .get<FlatResponseFilterOptionsResponse>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/test-results/flat-responses/filter-options`,
-      { params }
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/test-results/flat-responses/filter-options`,
+        { params }
+      )
       .pipe(
         catchError(() => of({
           codes: [],
@@ -681,9 +651,9 @@ export class TestResultService {
   getUnitLogs(workspaceId: number, unitId: number): Observable<UnitLogRow[]> {
     return this.http
       .get<UnitLogRow[]>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/units/${unitId}/logs`,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/units/${unitId}/logs`,
+        {}
+      )
       .pipe(catchError(() => of([])));
   }
 
@@ -693,9 +663,9 @@ export class TestResultService {
   ): Observable<BookletLogsForUnitResponse | null> {
     return this.http
       .get<BookletLogsForUnitResponse>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/units/${unitId}/booklet-logs`,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/units/${unitId}/booklet-logs`,
+        {}
+      )
       .pipe(catchError(() => of(null)));
   }
 
@@ -710,21 +680,21 @@ export class TestResultService {
     page?: number,
     limit?: number
   ): Observable<{
-      data: {
-        bookletId: number;
-        bookletName: string;
-        personId: number;
-        personLogin: string;
-        personCode: string;
-        personGroup: string;
-        units: {
-          unitId: number;
-          unitName: string;
-          unitAlias: string | null;
-        }[];
+    data: {
+      bookletId: number;
+      bookletName: string;
+      personId: number;
+      personLogin: string;
+      personCode: string;
+      personGroup: string;
+      units: {
+        unitId: number;
+        unitName: string;
+        unitAlias: string | null;
       }[];
-      total: number;
-    }> {
+    }[];
+    total: number;
+  }> {
     let params = new HttpParams().set('bookletName', bookletName);
 
     if (page !== undefined) {
@@ -752,8 +722,8 @@ export class TestResultService {
       }[];
       total: number;
     }>(`${this.serverUrl}admin/workspace/${workspaceId}/booklets/search`, {
-      params
-    })
+        params
+      })
       .pipe(
         catchError(() => of({ data: [], total: 0 }))
       );
@@ -765,34 +735,34 @@ export class TestResultService {
     page?: number,
     limit?: number
   ): Observable<{
-      data: {
+    data: {
+      unitId: number;
+      unitName: string;
+      unitAlias: string | null;
+      bookletId: number;
+      bookletName: string;
+      personId: number;
+      personLogin: string;
+      personCode: string;
+      personGroup: string;
+      tags: {
+        id: number;
         unitId: number;
-        unitName: string;
-        unitAlias: string | null;
-        bookletId: number;
-        bookletName: string;
-        personId: number;
-        personLogin: string;
-        personCode: string;
-        personGroup: string;
-        tags: {
-          id: number;
-          unitId: number;
-          tag: string;
-          color?: string;
-          createdAt: Date;
-        }[];
-        responses: {
-          variableId: string;
-          value: string;
-          status: string;
-          code?: number;
-          score?: number;
-          codedStatus?: string;
-        }[];
+        tag: string;
+        color?: string;
+        createdAt: Date;
       }[];
-      total: number;
-    }> {
+      responses: {
+        variableId: string;
+        value: string;
+        status: string;
+        code?: number;
+        score?: number;
+        codedStatus?: string;
+      }[];
+    }[];
+    total: number;
+  }> {
     let params = new HttpParams().set('unitName', unitName);
 
     if (page !== undefined) {
@@ -833,8 +803,8 @@ export class TestResultService {
       }[];
       total: number;
     }>(`${this.serverUrl}admin/workspace/${workspaceId}/units/search`, {
-      params
-    })
+        params
+      })
       .pipe(
         catchError(() => of({ data: [], total: 0 }))
       );
@@ -844,12 +814,12 @@ export class TestResultService {
     workspaceId: number,
     unitId: number
   ): Observable<{
-      success: boolean;
-      report: {
-        deletedUnit: number | null;
-        warnings: string[];
-      };
-    }> {
+    success: boolean;
+    report: {
+      deletedUnit: number | null;
+      warnings: string[];
+    };
+  }> {
     return this.http
       .delete<{
       success: boolean;
@@ -877,12 +847,12 @@ export class TestResultService {
     workspaceId: number,
     bookletId: number
   ): Observable<{
-      success: boolean;
-      report: {
-        deletedBooklet: number | null;
-        warnings: string[];
-      };
-    }> {
+    success: boolean;
+    report: {
+      deletedBooklet: number | null;
+      warnings: string[];
+    };
+  }> {
     return this.http
       .delete<{
       success: boolean;
@@ -891,9 +861,9 @@ export class TestResultService {
         warnings: string[];
       };
     }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/booklets/${bookletId}`,
-      {}
-    )
+        `${this.serverUrl}admin/workspace/${workspaceId}/booklets/${bookletId}`,
+        {}
+      )
       .pipe(
         tap(result => {
           if (result.success) {

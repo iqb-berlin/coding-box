@@ -1,10 +1,12 @@
 import { PassThrough } from 'stream';
-import { Job } from 'bull';
+import { Job } from 'bullmq';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { createMock } from '@golevelup/ts-jest';
 import { DataSource, Repository } from 'typeorm';
+import { createWorkspaceTestResultsService } from './workspace-test-results-test.factory';
+import { WorkspaceStatsCacheService } from '../workspace/workspace-stats-cache.service';
 import { WorkspaceTestResultsService } from './workspace-test-results.service';
 import { UploadResultsService } from './upload-results.service';
 import { PersonService } from './person.service';
@@ -85,12 +87,14 @@ const collectStream = async (
   return Buffer.concat(chunks).toString('utf8');
 };
 
+let fixtureDirectory: string;
+
 const tempCsvFile = (content: string, prefix: string): FileIo => {
   const filePath = path.join(
-    os.tmpdir(),
+    fixtureDirectory,
     `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}.csv`
   );
-  fs.writeFileSync(filePath, content);
+  fs.writeFileSync(filePath, content, { flag: 'wx', mode: 0o600 });
   return {
     buffer: Buffer.from(content),
     originalname: path.basename(filePath),
@@ -103,6 +107,10 @@ const tempCsvFile = (content: string, prefix: string): FileIo => {
 };
 
 describe('test results export/import roundtrip', () => {
+  beforeEach(() => {
+    fixtureDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'roundtrip-test-'));
+  });
+  afterEach(() => fs.rmSync(fixtureDirectory, { recursive: true, force: true }));
   const workspaceId = 1;
   let capturedResponsePersons: Person[] = [];
   let capturedLogPersons: Person[] = [];
@@ -161,7 +169,7 @@ describe('test results export/import roundtrip', () => {
       id: 50,
       ts: 111,
       key: 'BOOKLET',
-      parameter: 'started',
+      parameter: 'started-null',
       groupname: 'group-a',
       loginname: 'login-a',
       code: 'code-a',
@@ -277,8 +285,7 @@ describe('test results export/import roundtrip', () => {
       }))
     } as unknown as DataSource;
 
-    return new WorkspaceTestResultsService(
-      createMock<Repository<Persons>>(),
+    return createWorkspaceTestResultsService(createMock<Repository<Persons>>(),
       unitRepository,
       createMock<Repository<Booklet>>(),
       responseRepository,
@@ -295,7 +302,8 @@ describe('test results export/import roundtrip', () => {
       createMock<CodingValidationService>(),
       createMock<ResponseManagementService>(),
       createMock<WorkspaceCoreService>(),
-      createMock<WorkspaceExclusionService>()
+      createMock<WorkspaceExclusionService>(),
+      new WorkspaceStatsCacheService((createMock<CacheService>()) as never)
     );
   };
 
@@ -336,6 +344,9 @@ describe('test results export/import roundtrip', () => {
         invalidateWorkspaceStatsCache: jest.fn().mockResolvedValue(undefined)
       }),
       {
+        transaction: jest.fn(callback => callback({
+          getRepository: () => ({ create: entry => entry, save: async entry => entry })
+        })),
         createQueryRunner: jest.fn().mockReturnValue({
           connect: jest.fn().mockResolvedValue(undefined),
           query: jest.fn().mockResolvedValue([]),
@@ -357,7 +368,8 @@ describe('test results export/import roundtrip', () => {
     const file = tempCsvFile(fileContent, `roundtrip-${resultType}`);
     await service.processUpload(createMock<Job<TestResultsUploadJobData>>({
       id: `roundtrip-${resultType}`,
-      progress: jest.fn().mockResolvedValue(undefined),
+      progress: 0,
+      updateProgress: jest.fn().mockResolvedValue(undefined),
       data: {
         workspaceId,
         file,
@@ -409,6 +421,9 @@ describe('test results export/import roundtrip', () => {
     const logsCsv = await collectStream(stream => (
       exportService.exportTestLogsToStream(workspaceId, stream)
     ));
+    // The raw log format must retain literal null text without synthetic quote markers.
+    expect(logsCsv).toContain('BOOKLET : started-null');
+    expect(logsCsv).not.toContain('nullnull');
     expect(logsCsv).toContain('LOADCOMPLETE : {browserVersion:149.0,browserName:Firefox');
     await processCsv(uploadService, logsCsv, 'logs');
 
@@ -416,7 +431,7 @@ describe('test results export/import roundtrip', () => {
     const logUnit = logBooklet.units[0];
     expect(logBooklet.logs[0]).toMatchObject({
       key: 'BOOKLET',
-      parameter: 'started',
+      parameter: 'started-null',
       ts: '111'
     });
     expect(logUnit.id).toBe('unit-visible-id');

@@ -2,8 +2,8 @@ import { ApiProperty } from '@nestjs/swagger';
 
 export class TestGroupsInListDto {
   @ApiProperty()
-    test_group!: string;
+  test_group!: string;
 
   @ApiProperty()
-    created_at?: string;
+  created_at?: string;
 }

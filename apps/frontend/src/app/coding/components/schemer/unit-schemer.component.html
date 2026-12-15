@@ -1,4 +1,9 @@
 <div class="unit-schemer-container">
-  <div *ngIf="message" class="message">{{ message }}</div>
-  <iframe #hostingIframe class="schemer-iframe" title="Unit Schemer"></iframe>
+  @if (protocolError()) {
+    <div class="message" role="alert">{{ protocolError() }}</div>
+  }
+  @if (message()) {
+    <div class="message">{{ message() }}</div>
+  }
+  <iframe #hostingIframe class="schemer-iframe" [title]="'ui-text.unit-schemer.title' | translate"></iframe>
 </div>

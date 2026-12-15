@@ -1,9 +1,10 @@
-import { Job } from 'bull';
+import { Job } from 'bullmq';
 import AdmZip = require('adm-zip');
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { PassThrough, Readable } from 'stream';
+import { ItemMatrixDiagnosticsArchive } from '../../database/services/coding/item-matrix-diagnostics-archive';
 import {
   CodingExportOrchestratorService,
   CodingExportService,
@@ -15,6 +16,7 @@ import {
 import { WorkspaceTestResultsService } from '../../database/services/test-results';
 import { CacheService } from '../../cache/cache.service';
 import { ExportJobData, JobQueueService } from '../job-queue.service';
+import { ExportJobFileWriter } from './export-job-file-writer';
 import { ExportJobProcessor } from './export-job.processor';
 
 jest.mock('../../database/services/coding', () => ({
@@ -27,6 +29,15 @@ jest.mock('../../database/services/test-results', () => ({
 }));
 
 describe('ExportJobProcessor', () => {
+  let archiveDirectory: string;
+  beforeEach(() => {
+    archiveDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'diagnostics-processor-'));
+    jest.spyOn(ItemMatrixDiagnosticsArchive.prototype, 'getRootDirectory').mockReturnValue(archiveDirectory);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    fs.rmSync(archiveDirectory, { recursive: true, force: true });
+  });
   const noItemMatrixDiagnostics = {
     total: 0,
     sampleLimit: 20,
@@ -40,7 +51,8 @@ describe('ExportJobProcessor', () => {
       exportType: 'coding-list',
       ...data
     } as ExportJobData,
-    progress: jest.fn().mockResolvedValue(undefined)
+    progress: 0,
+    updateProgress: jest.fn().mockResolvedValue(undefined)
   }) as unknown as Job<ExportJobData>;
 
   const createProcessor = () => {
@@ -49,13 +61,13 @@ describe('ExportJobProcessor', () => {
       exportCodingListForJobAsExcelToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'xlsx')
       ),
       exportCodingListForJobAsJson: jest.fn(),
-      exportCodingResultsAggregatedToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'aggregated')
+      exportCodingResultsAggregatedToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'aggregated')
       ),
-      exportCodingResultsByCoderToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'by-coder')
+      exportCodingResultsByCoderToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'by-coder')
       ),
-      exportCodingResultsByVariableToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'by-variable')
+      exportCodingResultsByVariableToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'by-variable')
       ),
-      exportCodingTimesReportToFile: jest.fn((filePath: string) => fs.promises.writeFile(filePath, 'coding-times')
+      exportCodingTimesReportToFile: jest.fn(({ outputFilePath }: { outputFilePath: string }) => fs.promises.writeFile(outputFilePath, 'coding-times')
       ),
       exportCodingResultsByVariableCompactAsCsvStream: jest.fn()
     };
@@ -97,25 +109,36 @@ describe('ExportJobProcessor', () => {
       )
     };
 
-    const processor = new ExportJobProcessor(
+    const workspaceRepository = { existsBy: jest.fn().mockResolvedValue(true) };
+    const exportArtifactService = new ExportArtifactService(cacheService as unknown as CacheService, workspaceRepository as never);
+    const writeTestData = (content: string) => jest.fn(async (
+      _workspaceId: number, filePath: string, _filters: unknown, progress: (percentage: number) => Promise<void>
+    ) => {
+      await progress(50);
+      await fs.promises.writeFile(filePath, content);
+    });
+    const testResults = { exportTestResultsToFile: writeTestData('results'), exportTestLogsToFile: writeTestData('logs') };
+    const writer = new ExportJobFileWriter(
       codingExportService as unknown as CodingExportService,
       codingExportOrchestratorService as unknown as CodingExportOrchestratorService,
-      {} as WorkspaceTestResultsService,
-      cacheService as unknown as CacheService,
-      jobQueueService as unknown as JobQueueService,
+      testResults as unknown as WorkspaceTestResultsService,
       codingPsychometricExportService as unknown as CodingPsychometricExportService,
-      new ExportArtifactService(
-        cacheService as unknown as CacheService
-      )
+      exportArtifactService
+    );
+    const processor = new ExportJobProcessor(
+      writer, cacheService as unknown as CacheService, jobQueueService as unknown as JobQueueService, exportArtifactService
     );
 
     return {
       processor,
+      testResults,
       codingExportService,
       codingExportOrchestratorService,
       cacheService,
       jobQueueService,
-      codingPsychometricExportService
+      codingPsychometricExportService,
+      workspaceRepository,
+      exportArtifactService
     };
   };
 
@@ -203,7 +226,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(createJob({ format: 'excel' }));
+      const result = await processor.processWorkspaceJob(createJob({ format: 'excel' }));
       filePath = result.filePath;
       const leaseSetCall = cacheService.set.mock.calls.find(
         ([key]) => String(key).startsWith('export-working-lease:')
@@ -226,7 +249,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           format: 'excel',
           trainingRequired: true,
@@ -269,7 +292,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'results-by-version',
           version: 'v3',
@@ -347,10 +370,10 @@ describe('ExportJobProcessor', () => {
     );
 
     try {
-      const result = await processor.process(job);
+      const result = await processor.processWorkspaceJob(job);
       filePath = result.filePath;
 
-      expect(job.progress).toHaveBeenCalledWith(
+      expect(job.updateProgress).toHaveBeenCalledWith(
         expect.objectContaining({
           percentage: 55,
           phase: 'writing',
@@ -358,13 +381,13 @@ describe('ExportJobProcessor', () => {
           totalRows: 200
         })
       );
-      expect(job.progress).toHaveBeenCalledWith(
+      expect(job.updateProgress).toHaveBeenCalledWith(
         expect.objectContaining({
           percentage: 90,
           phase: 'finalizing'
         })
       );
-      expect(job.progress).toHaveBeenCalledWith(
+      expect(job.updateProgress).toHaveBeenCalledWith(
         expect.objectContaining({
           percentage: 100,
           phase: 'completed'
@@ -379,16 +402,16 @@ describe('ExportJobProcessor', () => {
     const { processor, codingExportService, cacheService } = createProcessor();
     let filePath: string | undefined;
     codingExportService.exportCodingResultsAggregatedToFile.mockImplementationOnce(
-      async (targetPath: string) => {
-        filePath = targetPath;
-        await fs.promises.writeFile(targetPath, 'partial export');
+      async ({ outputFilePath }) => {
+        filePath = outputFilePath;
+        await fs.promises.writeFile(outputFilePath, 'partial export');
         throw new Error('export exploded');
       }
     );
 
     try {
       await expect(
-        processor.process(
+        processor.processWorkspaceJob(
           createJob({
             exportType: 'aggregated'
           })
@@ -415,7 +438,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           format: 'json',
           trainingRequired: false
@@ -447,7 +470,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'results-by-version',
           missingsProfileId: 7,
@@ -500,7 +523,7 @@ describe('ExportJobProcessor', () => {
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true);
 
-    const processPromise = processor.process(
+    const processPromise = processor.processWorkspaceJob(
       createJob({
         exportType: 'results-by-version',
         version: 'v2',
@@ -555,7 +578,7 @@ describe('ExportJobProcessor', () => {
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true);
 
-    const processPromise = processor.process(
+    const processPromise = processor.processWorkspaceJob(
       createJob({
         exportType: 'results-by-version',
         version: 'v2',
@@ -600,7 +623,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'results-by-version',
           version: 'v2',
@@ -646,7 +669,7 @@ describe('ExportJobProcessor', () => {
     let workingFilePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'item-matrix',
           version: 'v2',
@@ -665,6 +688,7 @@ describe('ExportJobProcessor', () => {
       ).toHaveBeenCalledWith(expect.stringMatching(/\.csv$/), {
         workspaceId: 7,
         missingsProfileId: 4,
+        onDiagnostic: expect.any(Function),
         matrixValue: 'score',
         version: 'v2',
         notReachedScope: 'unit',
@@ -696,7 +720,22 @@ describe('ExportJobProcessor', () => {
       createProcessor();
     let rawMatrixPath: string | undefined;
     codingExportOrchestratorService.exportItemMatrixAsCsvToFile.mockImplementationOnce(
-      async (filePath: string) => {
+      async (filePath: string, options?: { onDiagnostic: (cell: object) => Promise<void> }) => {
+        for (const rowNumber of [2, 3]) {
+          await options!.onDiagnostic({
+            rowNumber,
+            columnNumber: 5,
+            personLogin: 'login',
+            personCode: 'code',
+            personGroup: 'group',
+            bookletId: 42,
+            bookletName: 'BOOKLET-1',
+            columnName: 'UNIT1_1',
+            unitId: 'UNIT1',
+            variableId: 'VAR1',
+            reasonCode: 'derived-result-missing'
+          });
+        }
         rawMatrixPath = filePath;
         await fs.promises.writeFile(filePath, '\uFEFFheader\r\nlogin;code;;;');
         return {
@@ -716,7 +755,7 @@ describe('ExportJobProcessor', () => {
     );
 
     await expect(
-      processor.process(
+      processor.processWorkspaceJob(
         createJob({
           exportType: 'item-matrix',
           version: 'v2',
@@ -744,7 +783,8 @@ describe('ExportJobProcessor', () => {
           'Itemdatensatz-UNVOLLSTAENDIG-' +
             `${new Date().toISOString().slice(0, 10)}.csv`,
           'README.txt',
-          'diagnose.csv'
+          'diagnose.csv',
+          'diagnose-gruppiert.csv'
         ].sort()
       );
       const matrixEntry = zip
@@ -759,7 +799,13 @@ describe('ExportJobProcessor', () => {
       const diagnosis = zip.readAsText('diagnose.csv');
       expect(diagnosis).toContain('derived-result-missing');
       expect(diagnosis).toContain('BOOKLET-1');
-      expect(diagnosis).not.toContain('login;code');
+      expect(diagnosis).toContain('"login";"code"');
+      expect(diagnosis.trim().split('\r\n')).toHaveLength(3);
+      const archive = new ItemMatrixDiagnosticsArchive();
+      const saved = await archive.list(7);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({ total: 2, jobId: 'job-1' });
+      expect(fs.readFileSync((await archive.getCsvPath(7, saved[0].archiveId))!, 'utf8')).toBe(diagnosis);
       expect(zip.readAsText('README.txt')).toContain(
         'UNVOLLSTÄNDIGER ITEMDATENSATZ'
       );
@@ -806,7 +852,7 @@ describe('ExportJobProcessor', () => {
     );
 
     await expect(
-      processor.process(
+      processor.processWorkspaceJob(
         createJob({
           exportType: 'item-matrix',
           format: 'csv',
@@ -861,7 +907,7 @@ describe('ExportJobProcessor', () => {
     );
 
     await expect(
-      processor.process(createJob({
+      processor.processWorkspaceJob(createJob({
         exportType: 'item-matrix',
         format: 'csv',
         matrixValue: 'score',
@@ -883,7 +929,6 @@ describe('ExportJobProcessor', () => {
     const {
       processor,
       codingExportOrchestratorService,
-      cacheService,
       jobQueueService
     } = createProcessor();
     const job = createJob({
@@ -914,17 +959,12 @@ describe('ExportJobProcessor', () => {
       }
     );
 
-    await expect(processor.process(job)).resolves.toMatchObject({
+    await expect(processor.processWorkspaceJob(job)).resolves.toMatchObject({
       fileName: '',
       filePath: ''
     });
     expect(rawMatrixPath && fs.existsSync(rawMatrixPath)).toBe(false);
-    expect(cacheService.delete).toHaveBeenCalledWith(
-      'item-matrix-incomplete-result:job-1'
-    );
-    expect(cacheService.delete).toHaveBeenCalledWith(
-      'item-matrix-diagnostics:job-1'
-    );
+    expect(await new ItemMatrixDiagnosticsArchive().list(7)).toEqual([]);
   });
 
   it('removes published incomplete artifacts when cancellation arrives during caching', async () => {
@@ -964,7 +1004,7 @@ describe('ExportJobProcessor', () => {
     });
 
     await expect(
-      processor.process(
+      processor.processWorkspaceJob(
         createJob({
           exportType: 'item-matrix',
           format: 'csv',
@@ -979,6 +1019,7 @@ describe('ExportJobProcessor', () => {
 
     expect(rawMatrixPath && fs.existsSync(rawMatrixPath)).toBe(false);
     expect(packagePath && fs.existsSync(packagePath)).toBe(false);
+    expect(await new ItemMatrixDiagnosticsArchive().list(7)).toEqual([]);
     expect(cacheService.delete).toHaveBeenCalledWith(
       'item-matrix-incomplete-result:job-1'
     );
@@ -992,7 +1033,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'item-matrix',
           version: 'v3',
@@ -1008,6 +1049,7 @@ describe('ExportJobProcessor', () => {
       ).toHaveBeenCalledWith(expect.stringMatching(/\.xlsx$/), {
         workspaceId: 7,
         missingsProfileId: 4,
+        onDiagnostic: expect.any(Function),
         matrixValue: 'code',
         version: 'v3',
         notReachedScope: 'unit',
@@ -1035,7 +1077,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'psychometrics',
           version: 'v3',
@@ -1083,7 +1125,7 @@ describe('ExportJobProcessor', () => {
     const { processor, codingPsychometricExportService } = createProcessor();
 
     await expect(
-      processor.process(
+      processor.processWorkspaceJob(
         createJob({
           exportType: 'psychometrics',
           partWholeCorrection: 'false' as never
@@ -1103,7 +1145,7 @@ describe('ExportJobProcessor', () => {
     const { processor, codingExportOrchestratorService } = createProcessor();
 
     await expect(
-      processor.process(
+      processor.processWorkspaceJob(
         createJob({
           exportType: 'item-matrix',
           version: 'v4' as never,
@@ -1130,7 +1172,7 @@ describe('ExportJobProcessor', () => {
     const { processor, codingExportOrchestratorService } = createProcessor();
 
     await expect(
-      processor.process(
+      processor.processWorkspaceJob(
         createJob({
           exportType: 'results-by-version',
           format: 'excel',
@@ -1154,7 +1196,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'detailed',
           outputCommentsInsteadOfCodes: true,
@@ -1204,7 +1246,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'aggregated',
           outputCommentsInsteadOfCodes: true,
@@ -1228,24 +1270,25 @@ describe('ExportJobProcessor', () => {
       expect(
         codingExportService.exportCodingResultsAggregatedToFile
       ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        true,
-        'new-row-per-variable',
-        true,
-        true,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example',
-        true
+        {
+          outputFilePath: expect.stringMatching(/\.xlsx$/),
+          workspaceId: 7,
+          outputCommentsInsteadOfCodes: true,
+          includeReplayUrl: true,
+          anonymizeCoders: true,
+          usePseudoCoders: true,
+          doubleCodingMethod: 'new-row-per-variable',
+          includeComments: true,
+          includeModalValue: true,
+          authToken: 'auth-token',
+          excludeAutoCoded: true,
+          checkCancellation: expect.any(Function),
+          jobDefinitionIds: [1],
+          coderTrainingIds: [2],
+          coderIds: [3],
+          serverUrl: 'http://app.example',
+          includeResponseValues: true
+        }
       );
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
@@ -1256,12 +1299,30 @@ describe('ExportJobProcessor', () => {
     }
   });
 
+  it.each([
+    ['test-results', 'exportTestResultsToFile', 'results'],
+    ['test-logs', 'exportTestLogsToFile', 'logs']
+  ] as const)('publishes the filtered %s file as CSV', async (exportType, method, content) => {
+    const { processor, testResults } = createProcessor();
+    const testResultFilters = { personIds: [9] };
+    const job = createJob({ exportType, testResultFilters });
+    const result = await processor.processWorkspaceJob(job);
+    try {
+      expect(testResults[method]).toHaveBeenCalledWith(7, expect.stringMatching(/\.csv$/), testResultFilters, expect.any(Function));
+      expect(job.updateProgress).toHaveBeenCalledWith({ percentage: 55, phase: 'writing' });
+      expect(result.fileName).toMatch(/\.csv$/);
+      expect(fs.readFileSync(result.filePath, 'utf8')).toBe(content);
+    } finally {
+      cleanup(result.filePath);
+    }
+  });
+
   it('writes by-coder Excel export jobs directly to the target file', async () => {
     const { processor, codingExportService } = createProcessor();
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'by-coder',
           outputCommentsInsteadOfCodes: true,
@@ -1280,22 +1341,21 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingResultsByCoderToFile
-      ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        false,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example'
-      );
+      ).toHaveBeenCalledWith({
+        outputFilePath: expect.stringMatching(/\.xlsx$/),
+        workspaceId: 7,
+        outputCommentsInsteadOfCodes: true,
+        includeReplayUrl: true,
+        anonymizeCoders: true,
+        usePseudoCoders: false,
+        authToken: 'auth-token',
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3],
+        serverUrl: 'http://app.example'
+      });
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         'by-coder'
@@ -1310,7 +1370,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'by-variable',
           includeModalValue: true,
@@ -1332,25 +1392,24 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingResultsByVariableToFile
-      ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        false,
-        true,
-        true,
-        true,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example'
-      );
+      ).toHaveBeenCalledWith({
+        outputFilePath: expect.stringMatching(/\.xlsx$/),
+        workspaceId: 7,
+        includeModalValue: true,
+        includeDoubleCoded: true,
+        includeComments: true,
+        outputCommentsInsteadOfCodes: false,
+        includeReplayUrl: true,
+        anonymizeCoders: true,
+        usePseudoCoders: true,
+        authToken: 'auth-token',
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3],
+        serverUrl: 'http://app.example'
+      });
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         'by-variable'
@@ -1365,7 +1424,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'coding-times',
           anonymizeCoders: true,
@@ -1380,17 +1439,17 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingTimesReportToFile
-      ).toHaveBeenCalledWith(
-        expect.stringMatching(/\.xlsx$/),
-        7,
-        true,
-        true,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3]
-      );
+      ).toHaveBeenCalledWith({
+        outputFilePath: expect.stringMatching(/\.xlsx$/),
+        workspaceId: 7,
+        anonymizeCoders: true,
+        usePseudoCoders: true,
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3]
+      });
       expect(result.fileName).toMatch(/\.xlsx$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         'coding-times'
@@ -1408,7 +1467,7 @@ describe('ExportJobProcessor', () => {
     let filePath: string | undefined;
 
     try {
-      const result = await processor.process(
+      const result = await processor.processWorkspaceJob(
         createJob({
           exportType: 'by-variable-compact',
           includeModalValue: true,
@@ -1430,24 +1489,23 @@ describe('ExportJobProcessor', () => {
 
       expect(
         codingExportService.exportCodingResultsByVariableCompactAsCsvStream
-      ).toHaveBeenCalledWith(
-        7,
-        true,
-        true,
-        true,
-        false,
-        true,
-        true,
-        true,
-        'auth-token',
-        undefined,
-        true,
-        expect.any(Function),
-        [1],
-        [2],
-        [3],
-        'http://app.example'
-      );
+      ).toHaveBeenCalledWith({
+        workspaceId: 7,
+        includeModalValue: true,
+        includeDoubleCoded: true,
+        includeComments: true,
+        outputCommentsInsteadOfCodes: false,
+        includeReplayUrl: true,
+        anonymizeCoders: true,
+        usePseudoCoders: true,
+        authToken: 'auth-token',
+        excludeAutoCoded: true,
+        checkCancellation: expect.any(Function),
+        jobDefinitionIds: [1],
+        coderTrainingIds: [2],
+        coderIds: [3],
+        serverUrl: 'http://app.example'
+      });
       expect(result.fileName).toMatch(/\.csv$/);
       expect(fs.readFileSync(filePath as string).toString('utf-8')).toBe(
         '\uFEFFcsv'
@@ -1463,7 +1521,7 @@ describe('ExportJobProcessor', () => {
       const { processor, codingExportOrchestratorService } = createProcessor();
 
       await expect(
-        processor.process(
+        processor.processWorkspaceJob(
           createJob({
             exportType: 'results-by-version',
             format: format as never,

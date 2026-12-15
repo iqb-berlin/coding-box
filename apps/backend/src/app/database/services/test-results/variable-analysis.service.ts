@@ -1,37 +1,44 @@
 import {
-  ConflictException,
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import * as ExcelJS from 'exceljs';
+import ExcelJS from 'exceljs';
 import * as fastCsv from 'fast-csv';
+import { isVariableAnalysisResult, VariableAnalysisResultStore } from '../../../job-queue/variable-analysis-result-store';
+import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
+import type { VariableFrequencyDto } from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+import {
+  matchesVariableCombo, variableAnalysisRows, variableComboKey
+} from '../../../../../../../api-dto/coding/variable-analysis-rows';
+import { VariableAnalysisPage } from './variable-analysis-page';
+import { normalizeVariableAnalysisSort, VariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
+import { requireJobId, numericJobProgress } from '../../../job-queue/job-queue.util';
 import {
   VariableAnalysisResultDto,
+  VariableAnalysisResultPageDto,
+  VariableAnalysisTableRowDto,
+  VARIABLE_ANALYSIS_COMPATIBLE_CODE_RESULT_VERSIONS,
+  VARIABLE_ANALYSIS_RESULT_VERSION,
   VariableCombo
 } from '../../../admin/variable-analysis/dto/variable-analysis-result.dto';
-import { VariableAnalysisResultPageDto } from '../../../admin/variable-analysis/dto/variable-analysis-result-page.dto';
-import { VariableAnalysisTableRowDto } from '../../../admin/variable-analysis/dto/variable-analysis-table-row.dto';
 import { statusNumberToString } from '../../utils/response-status-converter';
 import {
   JobQueueService,
   VariableAnalysisJobData,
-  VariableAnalysisJobResult,
   VariableAnalysisResultCacheManifest
 } from '../../../job-queue/job-queue.service';
-import { VariableFrequencyDto } from '../../../admin/variable-analysis/dto/variable-frequency.dto';
 import { VariableAnalysisJobDto } from '../../../admin/variable-analysis/dto/variable-analysis-job.dto';
 import { CacheService } from '../../../cache/cache.service';
+import {
+  VARIABLE_ANALYSIS_EXPORT_COLUMNS, VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS, VariableAnalysisExportCell, VariableAnalysisExportRow
+} from './variable-analysis-export-columns';
 
-interface NormalizedVariableAnalysisPaging {
+interface NormalizedVariableAnalysisPaging extends NormalizedVariableAnalysisFilter, VariableAnalysisSort {
   page: number;
   pageSize: number;
-  search: string;
-  onlyEmpty: boolean;
-  includeSchemaCodes: boolean;
-  sortBy: VariableAnalysisSortBy;
-  sortDirection: VariableAnalysisSortDirection;
 }
 
 interface VariableAnalysisResultOptions {
@@ -44,114 +51,43 @@ interface NormalizedVariableAnalysisFilter {
   includeSchemaCodes: boolean;
 }
 
-type VariableAnalysisSortDirection = 'asc' | 'desc';
-
-type VariableAnalysisSortBy =
-  | 'unitName'
-  | 'variableId'
-  | 'value'
-  | 'label'
-  | 'score'
-  | 'count'
-  | 'validOccurrenceCount'
-  | 'percentage'
-  | 'percentageTotal'
-  | 'percentageValid'
-  | 'totalCount'
-  | 'validCount'
-  | 'emptyCount'
-  | 'emptyPercentage'
-  | 'statusSummary';
-
-const VARIABLE_ANALYSIS_EXPORT_COLUMNS = [
-  { header: 'Unit-ID', key: 'unitId', width: 12 },
-  { header: 'Unit-Name', key: 'unitName', width: 24 },
-  { header: 'Variablen-ID', key: 'variableId', width: 22 },
-  { header: 'Wert', key: 'value', width: 36 },
-  { header: 'Label', key: 'label', width: 36 },
-  { header: 'Wert ist leer', key: 'isEmptyValue', width: 14 },
-  { header: 'Anzahl', key: 'count', width: 12 },
-  { header: 'Gültige Anzahl', key: 'validOccurrenceCount', width: 16 },
-  { header: 'Anteil gesamt (%)', key: 'percentageTotal', width: 18 },
-  { header: 'Anteil gültig (%)', key: 'percentageValid', width: 18 },
-  { header: 'Antworten gesamt', key: 'totalCount', width: 18 },
-  { header: 'Antworten gültig', key: 'validCount', width: 18 },
-  { header: 'Fehlend/ungültig', key: 'invalidCount', width: 18 },
-  { header: 'Leere Werte', key: 'emptyCount', width: 14 },
-  { header: 'Leere Werte (%)', key: 'emptyPercentage', width: 18 },
-  { header: 'Unterschiedliche Werte', key: 'distinctValueCount', width: 22 },
-  { header: 'Weitere Werte nicht enthalten', key: 'hiddenValueCount', width: 28 },
-  { header: 'Antwortstatus', key: 'statusSummary', width: 42 },
-  { header: 'Punktbiseriale Korrelation', key: 'pointBiserial', width: 26 },
-  { header: 'Code-PBC', key: 'codePbc', width: 14 },
-  { header: 'Kategorie-PBC', key: 'categoryPbc', width: 16 }
-] as const;
-
-type VariableAnalysisExportColumnKey =
-  typeof VARIABLE_ANALYSIS_EXPORT_COLUMNS[number]['key'];
-
-type VariableAnalysisExportCell = string | number;
-
-type VariableAnalysisExportRow = Record<
-VariableAnalysisExportColumnKey,
-VariableAnalysisExportCell
->;
-
 @Injectable()
 export class VariableAnalysisService {
   private readonly logger = new Logger(VariableAnalysisService.name);
+  private readonly results: VariableAnalysisResultStore;
   private readonly RESULT_CACHE_KEY_PREFIX = 'variable-analysis';
   private readonly DEFAULT_PAGE = 1;
   private readonly DEFAULT_PAGE_SIZE = 50;
   private readonly MAX_PAGE_SIZE = 200;
   private readonly MAX_SORTED_PAGE_WINDOW_ROWS = 100000;
-  private readonly DEFAULT_SORT_BY: VariableAnalysisSortBy = 'unitName';
-  private readonly DEFAULT_SORT_DIRECTION: VariableAnalysisSortDirection =
-    'asc';
-
-  private readonly SORTABLE_FIELDS = new Set<VariableAnalysisSortBy>([
-    'unitName',
-    'variableId',
-    'value',
-    'label',
-    'score',
-    'count',
-    'validOccurrenceCount',
-    'percentage',
-    'percentageTotal',
-    'percentageValid',
-    'totalCount',
-    'validCount',
-    'emptyCount',
-    'emptyPercentage',
-    'statusSummary'
-  ]);
 
   constructor(
     private jobQueueService: JobQueueService,
-    private cacheService: CacheService
-  ) {}
+    cacheService: CacheService
+  ) {
+    this.results = new VariableAnalysisResultStore(cacheService);
+  }
 
   async createAnalysisJob(
     workspaceId: number,
     unitId?: number,
-    variableId?: string
+    variableId?: string,
+    options: VariableAnalysisOptions = {}
   ): Promise<VariableAnalysisJobDto> {
-    const existingJobs = await this.getAnalysisJobs(workspaceId);
-    const hasActiveJob = existingJobs.some(
-      j => j.status === 'pending' || j.status === 'processing'
-    );
-
-    if (hasActiveJob) {
-      throw new ConflictException(
-        `A variable analysis job is already in progress for workspace ${workspaceId}`
-      );
+    if (options.analysisMode !== undefined && !['values', 'codes'].includes(options.analysisMode)) {
+      throw new BadRequestException('analysisMode must be values or codes');
     }
-
+    if (options.codingVersion !== undefined && !['v1', 'v2', 'v3'].includes(options.codingVersion)) {
+      throw new BadRequestException('codingVersion must be v1, v2 or v3');
+    }
+    const analysisMode = options.analysisMode ?? 'values';
+    const codingVersion = analysisMode === 'codes' ? options.codingVersion ?? 'v1' : undefined;
     const jobData: VariableAnalysisJobData = {
       workspaceId,
       unitId,
       variableId,
+      analysisMode,
+      codingVersion,
       cacheKey: this.createResultCacheKey(workspaceId)
     };
 
@@ -160,10 +96,12 @@ export class VariableAnalysisService {
 
     // Map Bull job to DTO
     return VariableAnalysisJobDto.fromJob({
-      id: job.id,
+      id: requireJobId(job),
       workspaceId,
       unitId,
       variableId,
+      analysisMode,
+      codingVersion,
       status: 'pending', // Initial status
       progress: 0,
       timestamp: Date.now()
@@ -172,37 +110,29 @@ export class VariableAnalysisService {
 
   async getAnalysisJob(
     jobId: number | string,
-    workspaceId?: number
+    workspaceId: number
   ): Promise<VariableAnalysisJobDto> {
     const job = await this.jobQueueService.getVariableAnalysisJob(
       jobId.toString()
     );
 
-    if (!job) {
-      if (workspaceId !== undefined) {
-        throw new NotFoundException(
-          `Job with ID ${jobId} not found in workspace ${workspaceId}`
-        );
-      } else {
-        throw new NotFoundException(`Job with ID ${jobId} not found`);
-      }
-    }
-
-    if (workspaceId !== undefined && job.data.workspaceId !== workspaceId) {
+    if (!job || !Number.isSafeInteger(workspaceId) || workspaceId < 1 || job.data.workspaceId !== workspaceId) {
       throw new NotFoundException(
         `Job with ID ${jobId} not found in workspace ${workspaceId}`
       );
     }
 
     const state = await job.getState();
-    const progress = await job.progress();
+    const progress = numericJobProgress(job);
 
     return VariableAnalysisJobDto.fromJob({
-      id: job.id,
+      id: requireJobId(job),
       workspaceId: job.data.workspaceId,
       unitId: job.data.unitId,
       variableId: job.data.variableId,
-      status: state === 'active' ? 'processing' : state, // Map 'active' to 'processing' to match previous enum if needed
+      analysisMode: job.data.analysisMode,
+      codingVersion: job.data.codingVersion,
+      status: state,
       progress,
       error: job.failedReason,
       timestamp: job.timestamp,
@@ -212,7 +142,7 @@ export class VariableAnalysisService {
 
   async getAnalysisResults(
     jobId: number | string,
-    workspaceId?: number,
+    workspaceId: number,
     options: VariableAnalysisResultOptions = {}
   ): Promise<VariableAnalysisResultDto> {
     const job = await this.getCompletedAnalysisJob(jobId, workspaceId);
@@ -225,28 +155,22 @@ export class VariableAnalysisService {
     if (cacheKey) {
       const cachedResult = await this.getCachedResult(cacheKey);
       if (cachedResult) {
-        return this.withSchemaCodeVisibility(
-          cachedResult,
-          includeSchemaCodes
-        );
+        return this.withSchemaCodeVisibility(cachedResult, includeSchemaCodes);
       }
 
-      throw new Error(`Job with ID ${jobId} has no cached results`);
+      throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
-    if (!this.isVariableAnalysisResult(job.returnvalue)) {
-      throw new Error(`Job with ID ${jobId} has no results`);
+    if (!isVariableAnalysisResult(job.returnvalue)) {
+      throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
-    return this.withSchemaCodeVisibility(
-      job.returnvalue as VariableAnalysisResultDto,
-      includeSchemaCodes
-    );
+    return this.withSchemaCodeVisibility(job.returnvalue, includeSchemaCodes);
   }
 
   async getAnalysisResultsPage(
     jobId: number | string,
-    workspaceId?: number,
+    workspaceId: number,
     options: {
       page?: number | string;
       pageSize?: number | string;
@@ -267,11 +191,11 @@ export class VariableAnalysisService {
         return cachedPage;
       }
 
-      throw new Error(`Job with ID ${jobId} has no cached results`);
+      throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
-    if (!this.isVariableAnalysisResult(job.returnvalue)) {
-      throw new Error(`Job with ID ${jobId} has no results`);
+    if (!isVariableAnalysisResult(job.returnvalue)) {
+      throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
     return this.getResultPage(
@@ -379,13 +303,15 @@ export class VariableAnalysisService {
     const dtos = await Promise.all(
       jobs.map(async job => {
         const state = await job.getState();
-        const progress = await job.progress();
+        const progress = numericJobProgress(job);
         return VariableAnalysisJobDto.fromJob({
-          id: job.id,
+          id: requireJobId(job),
           workspaceId: job.data.workspaceId,
           unitId: job.data.unitId,
           variableId: job.data.variableId,
-          status: state === 'active' ? 'processing' : state,
+          analysisMode: job.data.analysisMode,
+          codingVersion: job.data.codingVersion,
+          status: state,
           progress,
           error: job.failedReason,
           timestamp: job.timestamp,
@@ -404,8 +330,9 @@ export class VariableAnalysisService {
     const job = await this.jobQueueService.getVariableAnalysisJob(
       jobId.toString()
     );
+    if (!job || !Number.isSafeInteger(workspaceId) || workspaceId < 1 || job.data.workspaceId !== workspaceId) return false;
     const deleted = await this.jobQueueService.deleteVariableAnalysisJob(
-      jobId.toString()
+      jobId.toString(), workspaceId
     );
 
     if (deleted) {
@@ -419,7 +346,7 @@ export class VariableAnalysisService {
     workspaceId: number,
     jobId: string | number
   ): Promise<boolean> {
-    return this.jobQueueService.cancelVariableAnalysisJob(jobId.toString());
+    return this.jobQueueService.cancelVariableAnalysisJob(jobId.toString(), workspaceId);
   }
 
   async deleteAllJobs(workspaceId: number): Promise<void> {
@@ -436,31 +363,41 @@ export class VariableAnalysisService {
     return `${this.RESULT_CACHE_KEY_PREFIX}:${workspaceId}:${randomUUID()}`;
   }
 
-  private async getCompletedAnalysisJob(
-    jobId: number | string,
-    workspaceId?: number
-  ) {
-    const job = await this.jobQueueService.getVariableAnalysisJob(
-      jobId.toString()
-    );
-
-    if (!job) {
-      throw new NotFoundException(`Job with ID ${jobId} not found`);
-    }
-
-    if (workspaceId !== undefined && job.data.workspaceId !== workspaceId) {
-      throw new NotFoundException(
-        `Job with ID ${jobId} not found in workspace ${workspaceId}`
-      );
-    }
-
+  private async getCompletedAnalysisJob(jobId: number | string, workspaceId: number) {
+    const job = await this.loadAnalysisJobForWorkspace(jobId, workspaceId);
     const state = await job.getState();
     if (state !== 'completed') {
-      throw new Error(
+      throw new BadRequestException(
         `Job with ID ${jobId} is not completed (status: ${state})`
       );
     }
 
+    // BullMQ reads the state separately from the job snapshot.
+    const completedJob = job.returnvalue === null || job.returnvalue === undefined ?
+      await this.loadAnalysisJobForWorkspace(jobId, workspaceId) :
+      job;
+    const resultVersion: number | undefined = completedJob.returnvalue?.resultVersion;
+    const isCompatibleCodeResult = completedJob.data.analysisMode === 'codes' && VARIABLE_ANALYSIS_COMPATIBLE_CODE_RESULT_VERSIONS.some(version => version === resultVersion);
+    if (resultVersion !== VARIABLE_ANALYSIS_RESULT_VERSION && !isCompatibleCodeResult) {
+      throw new BadRequestException({
+        code: 'VARIABLE_ANALYSIS_OUTDATED',
+        message: 'Bitte starten Sie eine neue Antwortwertanalyse. Dieses Ergebnis wurde mit einer älteren Auswertung berechnet.'
+      });
+    }
+
+    return completedJob;
+  }
+
+  private async loadAnalysisJobForWorkspace(jobId: number | string, workspaceId: number) {
+    const job = await this.jobQueueService.getVariableAnalysisJob(jobId.toString());
+    if (!job) {
+      throw new NotFoundException(`Job with ID ${jobId} not found`);
+    }
+    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || job.data.workspaceId !== workspaceId) {
+      throw new NotFoundException(
+        `Job with ID ${jobId} not found in workspace ${workspaceId}`
+      );
+    }
     return job;
   }
 
@@ -472,93 +409,48 @@ export class VariableAnalysisService {
       return dataCacheKey;
     }
 
-    if (this.isVariableAnalysisJobResult(returnvalue)) {
+    if (
+      typeof returnvalue === 'object' &&
+      returnvalue !== null &&
+      'cacheKey' in returnvalue &&
+      typeof returnvalue.cacheKey === 'string'
+    ) {
       return returnvalue.cacheKey;
     }
 
     return undefined;
   }
 
-  private isVariableAnalysisJobResult(
-    value: unknown
-  ): value is VariableAnalysisJobResult {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      typeof (value as VariableAnalysisJobResult).cacheKey === 'string'
-    );
-  }
-
-  private isVariableAnalysisResult(
-    value: unknown
-  ): value is VariableAnalysisResultDto {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      Array.isArray((value as VariableAnalysisResultDto).variableCombos) &&
-      typeof (value as VariableAnalysisResultDto).frequencies === 'object' &&
-      typeof (value as VariableAnalysisResultDto).total === 'number'
-    );
-  }
-
-  private isChunkedResultManifest(
-    value: unknown
-  ): value is VariableAnalysisResultCacheManifest {
-    return (
-      typeof value === 'object' &&
-      value !== null &&
-      (value as VariableAnalysisResultCacheManifest).storage === 'chunked' &&
-      Number.isInteger(
-        (value as VariableAnalysisResultCacheManifest).variableComboChunks
-      ) &&
-      Number.isInteger(
-        (value as VariableAnalysisResultCacheManifest).frequencyChunks
-      )
-    );
-  }
-
   private async getCachedResult(
     cacheKey: string
   ): Promise<VariableAnalysisResultDto | null> {
-    const cachedValue = await this.cacheService.get<
-    VariableAnalysisResultDto | VariableAnalysisResultCacheManifest
-    >(cacheKey);
+    const cachedValue = await this.results.read(cacheKey);
 
     if (!cachedValue) {
       return null;
     }
 
-    if (this.isVariableAnalysisResult(cachedValue)) {
+    if (isVariableAnalysisResult(cachedValue)) {
       return cachedValue;
     }
 
-    if (this.isChunkedResultManifest(cachedValue)) {
-      throw new Error(
-        'Variable analysis result is stored in chunks; use the paginated results endpoint'
-      );
-    }
-
-    return null;
+    throw new BadRequestException(
+      'Variable analysis result is stored in chunks; use the paginated results endpoint'
+    );
   }
 
   private async getCachedResultPage(
     cacheKey: string,
     paging: NormalizedVariableAnalysisPaging
   ): Promise<VariableAnalysisResultPageDto | null> {
-    const cachedValue = await this.cacheService.get<
-    VariableAnalysisResultDto | VariableAnalysisResultCacheManifest
-    >(cacheKey);
+    const cachedValue = await this.results.read(cacheKey);
 
     if (!cachedValue) {
       return null;
     }
 
-    if (this.isVariableAnalysisResult(cachedValue)) {
+    if (isVariableAnalysisResult(cachedValue)) {
       return this.getResultPage(cachedValue, paging);
-    }
-
-    if (!this.isChunkedResultManifest(cachedValue)) {
-      return null;
     }
 
     return this.getChunkedResultPage(cacheKey, cachedValue, paging);
@@ -583,11 +475,11 @@ export class VariableAnalysisService {
         return cachedResult;
       }
 
-      throw new Error(`Job with ID ${jobId} has no cached results`);
+      throw new BadRequestException({ code: 'VARIABLE_ANALYSIS_EXPIRED', message: `Job with ID ${jobId} has no cached results` });
     }
 
-    if (!this.isVariableAnalysisResult(job.returnvalue)) {
-      throw new Error(`Job with ID ${jobId} has no results`);
+    if (!isVariableAnalysisResult(job.returnvalue)) {
+      throw new BadRequestException(`Job with ID ${jobId} has no results`);
     }
 
     return this.getFilteredResultForExport(
@@ -600,23 +492,44 @@ export class VariableAnalysisService {
     cacheKey: string,
     filter: NormalizedVariableAnalysisFilter
   ): Promise<VariableAnalysisResultDto | null> {
-    const cachedValue = await this.cacheService.get<
-    VariableAnalysisResultDto | VariableAnalysisResultCacheManifest
-    >(cacheKey);
+    const cachedValue = await this.results.read(cacheKey);
 
     if (!cachedValue) {
       return null;
     }
 
-    if (this.isVariableAnalysisResult(cachedValue)) {
+    if (isVariableAnalysisResult(cachedValue)) {
       return this.getFilteredResultForExport(cachedValue, filter);
     }
 
-    if (!this.isChunkedResultManifest(cachedValue)) {
-      return null;
-    }
-
     return this.getChunkedResultForExport(cacheKey, cachedValue, filter);
+  }
+
+  private async readMatchingCombos(
+    cacheKey: string,
+    manifest: VariableAnalysisResultCacheManifest,
+    filter: NormalizedVariableAnalysisFilter
+  ): Promise<Map<string, VariableCombo> | null> {
+    const matches = new Map<string, VariableCombo>();
+    const complete = await this.results.visitCombos(cacheKey, manifest, combo => {
+      if (matchesVariableCombo(combo, filter)) matches.set(variableComboKey(combo), combo);
+    });
+    return complete ? matches : null;
+  }
+
+  // Consume one block at a time. A missing block invalidates even a partially read result.
+  private async readVisibleFrequencies(
+    cacheKey: string,
+    manifest: VariableAnalysisResultCacheManifest,
+    matches: Map<string, VariableCombo>,
+    includeSchemaCodes: boolean,
+    consume: (combo: VariableCombo, rows: VariableFrequencyDto[]) => void
+  ): Promise<boolean> {
+    if (!matches.size) return true;
+    return this.results.visitFrequencies(cacheKey, manifest, ([key, values]) => {
+      const combo = matches.get(key);
+      if (combo) consume(combo, this.getVisibleFrequencyRows(values, includeSchemaCodes));
+    });
   }
 
   private async getChunkedResultForExport(
@@ -624,41 +537,15 @@ export class VariableAnalysisService {
     manifest: VariableAnalysisResultCacheManifest,
     filter: NormalizedVariableAnalysisFilter
   ): Promise<VariableAnalysisResultDto | null> {
-    const variableCombos: VariableCombo[] = [];
-
-    for (let index = 0; index < manifest.variableComboChunks; index += 1) {
-      const chunk = await this.cacheService.get<VariableCombo[]>(
-        this.getVariableComboChunkKey(cacheKey, index)
-      );
-      if (!chunk) {
-        return null;
-      }
-
-      chunk.forEach(combo => {
-        if (this.matchesFilter(combo, filter)) {
-          variableCombos.push(combo);
-        }
-      });
-    }
-
-    const selectedComboKeys = new Set(
-      variableCombos.map(combo => this.getComboKey(combo))
+    const matches = await this.readMatchingCombos(cacheKey, manifest, filter);
+    if (!matches) return null;
+    const frequencies: Record<string, VariableFrequencyDto[]> = {};
+    for (const key of matches.keys()) frequencies[key] = [];
+    const complete = await this.readVisibleFrequencies(
+      cacheKey, manifest, matches, filter.includeSchemaCodes, (combo, rows) => { frequencies[variableComboKey(combo)] = rows; }
     );
-    const frequencies = await this.getFrequenciesForCombos(
-      cacheKey,
-      manifest,
-      selectedComboKeys,
-      filter.includeSchemaCodes
-    );
-    if (!frequencies) {
-      return null;
-    }
-
-    return {
-      variableCombos,
-      frequencies,
-      total: variableCombos.length
-    };
+    if (!complete) return null;
+    return { variableCombos: Array.from(matches.values()), frequencies, total: matches.size };
   }
 
   private async getChunkedResultPage(
@@ -666,297 +553,36 @@ export class VariableAnalysisService {
     manifest: VariableAnalysisResultCacheManifest,
     paging: NormalizedVariableAnalysisPaging
   ): Promise<VariableAnalysisResultPageDto | null> {
-    const matchingComboByKey = new Map<string, VariableCombo>();
-    const maxPage = this.getMaxSortedPage(paging.pageSize);
-    const pageableRowLimit = maxPage * paging.pageSize;
-    const requestedPage = Math.min(paging.page, maxPage);
+    const matches = await this.readMatchingCombos(cacheKey, manifest, paging);
+    if (!matches) return null;
 
-    for (let index = 0; index < manifest.variableComboChunks; index += 1) {
-      const chunk = await this.cacheService.get<VariableCombo[]>(
-        this.getVariableComboChunkKey(cacheKey, index)
-      );
-      if (!chunk) {
-        return null;
-      }
-
-      for (const combo of chunk) {
-        if (this.matchesPagingFilter(combo, paging)) {
-          matchingComboByKey.set(this.getComboKey(combo), combo);
-        }
-      }
-    }
-
-    if (matchingComboByKey.size === 0) {
-      return {
-        variableCombos: [],
-        frequencies: {},
-        total: 0,
-        unfilteredTotal: manifest.total,
-        rows: [],
-        rowTotal: 0,
-        pageableRowTotal: 0,
-        maxPage,
-        page: this.DEFAULT_PAGE,
-        pageSize: paging.pageSize,
-        totalPages: 0
-      };
-    }
-
-    const candidateEndIndex = requestedPage * paging.pageSize;
-    const pageCandidates: VariableAnalysisTableRowDto[] = [];
-    let rowTotal = 0;
-
-    for (let index = 0; index < manifest.frequencyChunks; index += 1) {
-      const chunk = await this.cacheService.get<
-      Array<[string, VariableFrequencyDto[]]>
-      >(this.getFrequencyChunkKey(cacheKey, index));
-      if (!chunk) {
-        return null;
-      }
-
-      for (const [comboKey, frequencyRows] of chunk) {
-        const combo = matchingComboByKey.get(comboKey);
-        if (!combo) {
-          continue;
-        }
-
-        const visibleRows = this.getVisibleFrequencyRows(
-          frequencyRows,
-          paging.includeSchemaCodes
-        );
-        const tableRows = this.createTableRowsForCombo(combo, visibleRows);
-        rowTotal += tableRows.length;
-        tableRows.forEach(row => this.addPageCandidate(
-          pageCandidates,
-          row,
-          candidateEndIndex,
-          paging
-        ));
-      }
-    }
-
-    const pageableRowTotal = Math.min(rowTotal, pageableRowLimit);
-    const totalPages = Math.ceil(pageableRowTotal / paging.pageSize);
-    const page = totalPages === 0 ?
-      this.DEFAULT_PAGE :
-      Math.min(requestedPage, totalPages);
-    const startIndex = (page - 1) * paging.pageSize;
-    const pageEndIndex = page * paging.pageSize;
-    const pageRows = pageCandidates
-      .sort((a, b) => this.compareRows(a, b, paging))
-      .slice(startIndex, pageEndIndex);
-    const matchingCombos = Array.from(matchingComboByKey.values());
-
-    return {
-      variableCombos: this.getCombosForRows(matchingCombos, pageRows),
-      frequencies: this.getFrequenciesForRows(pageRows),
-      total: matchingComboByKey.size,
-      unfilteredTotal: manifest.total,
-      rows: pageRows,
-      rowTotal,
-      pageableRowTotal,
-      maxPage,
-      page,
-      pageSize: paging.pageSize,
-      totalPages
-    };
-  }
-
-  private getMaxSortedPage(pageSize: number): number {
-    return Math.max(
-      this.DEFAULT_PAGE,
-      Math.floor(this.MAX_SORTED_PAGE_WINDOW_ROWS / pageSize)
+    const page = new VariableAnalysisPage(paging, this.MAX_SORTED_PAGE_WINDOW_ROWS);
+    const complete = await this.readVisibleFrequencies(
+      cacheKey, manifest, matches, paging.includeSchemaCodes, (combo, visible) => page.add(this.createTableRowsForCombo(combo, visible))
     );
-  }
-
-  private addPageCandidate(
-    pageCandidates: VariableAnalysisTableRowDto[],
-    row: VariableAnalysisTableRowDto,
-    limit: number,
-    paging: NormalizedVariableAnalysisPaging
-  ): void {
-    if (limit <= 0) {
-      return;
-    }
-
-    if (pageCandidates.length < limit) {
-      pageCandidates.push(row);
-      this.siftUpWorstRow(pageCandidates, pageCandidates.length - 1, paging);
-      return;
-    }
-
-    if (this.compareRows(row, pageCandidates[0], paging) < 0) {
-      pageCandidates[0] = row;
-      this.siftDownWorstRow(pageCandidates, 0, paging);
-    }
-  }
-
-  private siftUpWorstRow(
-    rows: VariableAnalysisTableRowDto[],
-    index: number,
-    paging: NormalizedVariableAnalysisPaging
-  ): void {
-    let currentIndex = index;
-
-    while (currentIndex > 0) {
-      const parentIndex = Math.floor((currentIndex - 1) / 2);
-      if (!this.isWorseRow(rows[currentIndex], rows[parentIndex], paging)) {
-        return;
-      }
-
-      [rows[parentIndex], rows[currentIndex]] = [
-        rows[currentIndex],
-        rows[parentIndex]
-      ];
-      currentIndex = parentIndex;
-    }
-  }
-
-  private siftDownWorstRow(
-    rows: VariableAnalysisTableRowDto[],
-    index: number,
-    paging: NormalizedVariableAnalysisPaging
-  ): void {
-    let currentIndex = index;
-
-    while (currentIndex < rows.length) {
-      const leftIndex = currentIndex * 2 + 1;
-      const rightIndex = leftIndex + 1;
-      let worstIndex = currentIndex;
-
-      if (
-        leftIndex < rows.length &&
-        this.isWorseRow(rows[leftIndex], rows[worstIndex], paging)
-      ) {
-        worstIndex = leftIndex;
-      }
-
-      if (
-        rightIndex < rows.length &&
-        this.isWorseRow(rows[rightIndex], rows[worstIndex], paging)
-      ) {
-        worstIndex = rightIndex;
-      }
-
-      if (worstIndex === currentIndex) {
-        return;
-      }
-
-      [rows[currentIndex], rows[worstIndex]] = [
-        rows[worstIndex],
-        rows[currentIndex]
-      ];
-      currentIndex = worstIndex;
-    }
-  }
-
-  private isWorseRow(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto,
-    paging: NormalizedVariableAnalysisPaging
-  ): boolean {
-    return this.compareRows(a, b, paging) > 0;
-  }
-
-  private async getFrequenciesForCombos(
-    cacheKey: string,
-    manifest: VariableAnalysisResultCacheManifest,
-    selectedComboKeys: Set<string>,
-    includeSchemaCodes: boolean
-  ): Promise<Record<string, VariableFrequencyDto[]> | null> {
-    const frequencies: Record<string, VariableFrequencyDto[]> = {};
-    selectedComboKeys.forEach(comboKey => {
-      frequencies[comboKey] = [];
-    });
-
-    if (selectedComboKeys.size === 0) {
-      return frequencies;
-    }
-
-    for (let index = 0; index < manifest.frequencyChunks; index += 1) {
-      const chunk = await this.cacheService.get<
-      Array<[string, VariableFrequencyDto[]]>
-      >(this.getFrequencyChunkKey(cacheKey, index));
-      if (!chunk) {
-        return null;
-      }
-
-      for (const [key, values] of chunk) {
-        if (selectedComboKeys.has(key)) {
-          frequencies[key] = this.getVisibleFrequencyRows(
-            values,
-            includeSchemaCodes
-          );
-        }
-      }
-    }
-
-    return frequencies;
+    return complete ? page.finish(Array.from(matches.values()), manifest.total) : null;
   }
 
   private getResultPage(
     result: VariableAnalysisResultDto,
     paging: NormalizedVariableAnalysisPaging
   ): VariableAnalysisResultPageDto {
-    const filteredCombos = result.variableCombos.filter(combo => this.matchesPagingFilter(combo, paging)
-    );
-    const frequencies = this.getVisibleFrequenciesForCombos(
-      result,
-      filteredCombos,
-      paging.includeSchemaCodes
-    );
-
-    return this.getRowPageFromResult(
-      {
-        variableCombos: filteredCombos,
-        frequencies,
-        total: filteredCombos.length
-      },
-      paging,
-      {
-        unfilteredTotal: result.total,
-        unfilteredRowTotal: this.createTableRows(
-          result.variableCombos,
-          this.getVisibleFrequenciesForCombos(
-            result,
-            result.variableCombos,
-            paging.includeSchemaCodes
-          )
-        ).length
+    const page = new VariableAnalysisPage(paging);
+    const matches: VariableCombo[] = [];
+    let unfilteredRowTotal = 0;
+    for (const combo of result.variableCombos) {
+      const visible = this.getVisibleFrequencyRows(
+        result.frequencies[variableComboKey(combo)] ?? [],
+        paging.includeSchemaCodes
+      );
+      // A variable with no visible frequencies still contributes a placeholder.
+      unfilteredRowTotal += Math.max(1, visible.length);
+      if (matchesVariableCombo(combo, paging)) {
+        matches.push(combo);
+        page.add(this.createTableRowsForCombo(combo, visible));
       }
-    );
-  }
-
-  private getRowPageFromResult(
-    result: VariableAnalysisResultDto,
-    paging: NormalizedVariableAnalysisPaging,
-    totals: { unfilteredTotal: number; unfilteredRowTotal?: number }
-  ): VariableAnalysisResultPageDto {
-    const rows = this.sortRows(
-      this.createTableRows(result.variableCombos, result.frequencies),
-      paging
-    );
-    const startIndex = (paging.page - 1) * paging.pageSize;
-    const pageRows = rows.slice(startIndex, startIndex + paging.pageSize);
-    const variableCombos = this.getCombosForRows(
-      result.variableCombos,
-      pageRows
-    );
-    const frequencies = this.getFrequenciesForRows(pageRows);
-
-    return {
-      variableCombos,
-      frequencies,
-      total: result.variableCombos.length,
-      unfilteredTotal: totals.unfilteredTotal,
-      rows: pageRows,
-      rowTotal: rows.length,
-      pageableRowTotal: rows.length,
-      unfilteredRowTotal: totals.unfilteredRowTotal,
-      page: paging.page,
-      pageSize: paging.pageSize,
-      totalPages: Math.ceil(rows.length / paging.pageSize)
-    };
+    }
+    return page.finish(matches, result.total, unfilteredRowTotal);
   }
 
   private getVisibleFrequenciesForCombos(
@@ -967,7 +593,7 @@ export class VariableAnalysisService {
     const frequencies: Record<string, VariableFrequencyDto[]> = {};
 
     combos.forEach(combo => {
-      const comboKey = this.getComboKey(combo);
+      const comboKey = variableComboKey(combo);
       frequencies[comboKey] = this.getVisibleFrequencyRows(
         result.frequencies[comboKey] || [],
         includeSchemaCodes
@@ -977,275 +603,21 @@ export class VariableAnalysisService {
     return frequencies;
   }
 
-  private createTableRows(
-    combos: VariableCombo[],
-    frequencies: Record<string, VariableFrequencyDto[]>
-  ): VariableAnalysisTableRowDto[] {
-    return combos.flatMap(combo => this.createTableRowsForCombo(
-      combo,
-      frequencies[this.getComboKey(combo)] || []
-    ));
-  }
-
   private createTableRowsForCombo(
     combo: VariableCombo,
     rows: VariableFrequencyDto[]
   ): VariableAnalysisTableRowDto[] {
-    const totalCount = combo.totalCount ?? this.sumCounts(rows);
-    const validCount = combo.validCount ??
-      Math.max(0, totalCount - (combo.emptyCount ?? this.sumCounts(
-        rows.filter(frequency => frequency.value === '')
-      )));
-    const invalidCount = combo.invalidCount ??
-      Math.max(0, totalCount - validCount);
-    const emptyCount = combo.emptyCount ?? this.sumCounts(
-      rows.filter(frequency => frequency.value === '')
-    );
-    const emptyPercentage = combo.emptyPercentage ??
-      this.calculatePercentage(emptyCount, totalCount);
-    const distinctValueCount = combo.distinctValueCount ?? rows.length;
-    const displayedObservedValueCount = rows.filter(
-      frequency => !frequency.isSchemaOnly
-    ).length;
-    const hiddenValueCount = Math.max(
-      0,
-      distinctValueCount - displayedObservedValueCount
-    );
-    const statusSummary = this.formatStatusSummary(combo.statusCounts || []);
-
-    const toTableRow = (
-      row: VariableFrequencyDto
-    ): VariableAnalysisTableRowDto => {
-      const validOccurrenceCount = row.validOccurrenceCount ??
-        (row.value === '' ? 0 : row.count);
-      const percentageTotal = row.percentageTotal ??
-        row.percentage ??
-        this.calculatePercentage(row.count, totalCount);
-      const percentageValid = row.percentageValid ??
-        (validCount > 0 ?
-          this.calculatePercentage(validOccurrenceCount, validCount) :
-          null);
-
-      return {
-        unitId: combo.unitId,
-        unitName: combo.unitName,
-        variableId: combo.variableId,
-        sourceVariableId: combo.sourceVariableId,
-        variableAlias: combo.variableAlias,
-        selectionSource: combo.selectionSource,
-        sourceType: combo.sourceType,
-        isDerived: combo.isDerived,
-        hasCodingScheme: combo.hasCodingScheme,
-        value: row.value,
-        label: row.label,
-        score: row.score,
-        schemaOrder: row.schemaOrder,
-        isSchemaOnly: row.isSchemaOnly,
-        isSchemaSupplemental: row.isSchemaSupplemental,
-        count: row.count,
-        validOccurrenceCount,
-        percentage: percentageTotal,
-        percentageTotal,
-        percentageValid,
-        pointBiserial: row.pointBiserial,
-        codePbc: row.codePbc,
-        categoryPbc: row.categoryPbc,
-        totalCount,
-        validCount,
-        invalidCount,
-        emptyCount,
-        emptyPercentage,
-        distinctValueCount,
-        hiddenValueCount,
-        statusCounts: combo.statusCounts || [],
-        statusSummary
-      };
-    };
-
-    if (rows.length === 0) {
-      return [toTableRow({
-        unitId: combo.unitId,
-        unitName: combo.unitName,
-        variableId: combo.variableId,
-        value: '',
-        count: 0,
-        validOccurrenceCount: 0,
-        percentage: 0,
-        percentageTotal: 0,
-        percentageValid: validCount > 0 ? 0 : null,
-        isSchemaOnly: true
-      })];
-    }
-
-    return rows.map(toTableRow);
-  }
-
-  private sortRows(
-    rows: VariableAnalysisTableRowDto[],
-    paging: NormalizedVariableAnalysisPaging
-  ): VariableAnalysisTableRowDto[] {
-    return [...rows].sort((a, b) => this.compareRows(a, b, paging));
-  }
-
-  private compareRows(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto,
-    paging: NormalizedVariableAnalysisPaging
-  ): number {
-    return this.compareSortValues(
-      this.getSortValue(a, paging.sortBy),
-      this.getSortValue(b, paging.sortBy),
-      paging.sortDirection
-    ) || this.compareRowsByDefaultOrder(a, b);
-  }
-
-  private getSortValue(
-    row: VariableAnalysisTableRowDto,
-    sortBy: VariableAnalysisSortBy
-  ): string | number | null | undefined {
-    return row[sortBy];
-  }
-
-  private compareSortValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined,
-    direction: VariableAnalysisSortDirection
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-
-    const result = this.compareDefinedRowValues(a, b);
-    return direction === 'desc' ? -result : result;
-  }
-
-  private compareRowValues(
-    a: string | number | null | undefined,
-    b: string | number | null | undefined
-  ): number {
-    if (a === b) {
-      return 0;
-    }
-    if (a === null || a === undefined) {
-      return 1;
-    }
-    if (b === null || b === undefined) {
-      return -1;
-    }
-    return this.compareDefinedRowValues(a, b);
-  }
-
-  private compareDefinedRowValues(
-    a: string | number,
-    b: string | number
-  ): number {
-    if (typeof a === 'number' && typeof b === 'number') {
-      return a - b;
-    }
-    return String(a).localeCompare(String(b), 'de', {
-      numeric: true,
-      sensitivity: 'base'
-    });
-  }
-
-  private compareRowsByDefaultOrder(
-    a: VariableAnalysisTableRowDto,
-    b: VariableAnalysisTableRowDto
-  ): number {
-    return (
-      this.compareRowValues(a.unitName, b.unitName) ||
-      this.compareRowValues(a.unitId, b.unitId) ||
-      this.compareRowValues(a.variableId, b.variableId) ||
-      this.compareRowValues(a.schemaOrder, b.schemaOrder) ||
-      this.compareRowValues(a.value, b.value) ||
-      this.compareRowValues(a.label, b.label)
-    );
-  }
-
-  private getCombosForRows(
-    combos: VariableCombo[],
-    rows: VariableAnalysisTableRowDto[]
-  ): VariableCombo[] {
-    const comboByKey = new Map(
-      combos.map(combo => [this.getComboKey(combo), combo])
-    );
-    const seenKeys = new Set<string>();
-    const selectedCombos: VariableCombo[] = [];
-
-    rows.forEach(row => {
-      const comboKey = this.getComboKey(row);
-      if (seenKeys.has(comboKey)) {
-        return;
-      }
-      const combo = comboByKey.get(comboKey);
-      if (combo) {
-        selectedCombos.push(combo);
-        seenKeys.add(comboKey);
-      }
-    });
-
-    return selectedCombos;
-  }
-
-  private getFrequenciesForRows(
-    rows: VariableAnalysisTableRowDto[]
-  ): Record<string, VariableFrequencyDto[]> {
-    const frequencies: Record<string, VariableFrequencyDto[]> = {};
-
-    rows.forEach(row => {
-      const comboKey = this.getComboKey(row);
-      frequencies[comboKey] = frequencies[comboKey] || [];
-      frequencies[comboKey].push({
-        unitId: row.unitId,
-        unitName: row.unitName,
-        variableId: row.variableId,
-        value: row.value,
-        label: row.label,
-        score: row.score,
-        schemaOrder: row.schemaOrder,
-        isSchemaOnly: row.isSchemaOnly,
-        isSchemaSupplemental: row.isSchemaSupplemental,
-        count: row.count,
-        validOccurrenceCount: row.validOccurrenceCount,
-        percentage: row.percentage,
-        percentageTotal: row.percentageTotal,
-        percentageValid: row.percentageValid,
-        pointBiserial: row.pointBiserial,
-        codePbc: row.codePbc,
-        categoryPbc: row.categoryPbc
-      });
-    });
-
-    return frequencies;
+    return variableAnalysisRows(combo, rows, this.formatStatusSummary(combo.statusCounts ?? []));
   }
 
   private getFilteredResultForExport(
     result: VariableAnalysisResultDto,
     filter: NormalizedVariableAnalysisFilter
   ): VariableAnalysisResultDto {
-    const variableCombos = result.variableCombos.filter(combo => this.matchesFilter(combo, filter)
-    );
-    const selectedComboKeys = new Set(
-      variableCombos.map(combo => this.getComboKey(combo))
-    );
-    const frequencies: Record<string, VariableFrequencyDto[]> = {};
-
-    selectedComboKeys.forEach(comboKey => {
-      frequencies[comboKey] = this.getVisibleFrequencyRows(
-        result.frequencies[comboKey] || [],
-        filter.includeSchemaCodes
-      );
-    });
-
+    const variableCombos = result.variableCombos.filter(combo => matchesVariableCombo(combo, filter));
     return {
       variableCombos,
-      frequencies,
+      frequencies: this.getVisibleFrequenciesForCombos(result, variableCombos, filter.includeSchemaCodes),
       total: variableCombos.length
     };
   }
@@ -1253,94 +625,44 @@ export class VariableAnalysisService {
   private createExportRows(
     result: VariableAnalysisResultDto
   ): VariableAnalysisExportRow[] {
-    const rows: VariableAnalysisExportRow[] = [];
-
-    result.variableCombos.forEach(combo => {
-      const comboKey = this.getComboKey(combo);
-      const frequencies = result.frequencies[comboKey] || [];
-      const totalCount = combo.totalCount ?? this.sumCounts(frequencies);
-      const emptyCount = combo.emptyCount ?? this.sumCounts(
-        frequencies.filter(frequency => frequency.value === '')
-      );
-      const validCount = combo.validCount ??
-        Math.max(0, totalCount - emptyCount);
-      const invalidCount = combo.invalidCount ??
-        Math.max(0, totalCount - validCount);
-      const emptyPercentage = combo.emptyPercentage ??
-        this.calculatePercentage(emptyCount, totalCount);
-      const distinctValueCount =
-        combo.distinctValueCount ?? frequencies.length;
-      const displayedObservedValueCount = frequencies.filter(
-        frequency => !frequency.isSchemaOnly
-      ).length;
-      const hiddenValueCount = Math.max(
-        0,
-        distinctValueCount - displayedObservedValueCount
-      );
-      const statusSummary = this.formatStatusSummary(combo.statusCounts || []);
-
-      const visibleFrequencies: VariableFrequencyDto[] = frequencies.length > 0 ?
-        frequencies :
-        [{
-          unitId: combo.unitId,
-          unitName: combo.unitName,
-          variableId: combo.variableId,
-          value: '',
-          count: 0,
-          validOccurrenceCount: 0,
-          percentage: 0,
-          percentageTotal: 0,
-          percentageValid: validCount > 0 ? 0 : null,
-          isSchemaOnly: true
-        }];
-
-      visibleFrequencies.forEach(frequency => {
-        const validOccurrenceCount = frequency.validOccurrenceCount ??
-          (frequency.value === '' ? 0 : frequency.count);
-        const percentageTotal = frequency.percentageTotal ??
-          frequency.percentage ??
-          this.calculatePercentage(frequency.count, totalCount);
-        const percentageValid = frequency.percentageValid ??
-          (validCount > 0 ?
-            this.calculatePercentage(validOccurrenceCount, validCount) :
-            null);
-
-        rows.push({
-          unitId: combo.unitId,
-          unitName: combo.unitName,
-          variableId: combo.variableId,
-          value: frequency.value,
-          label: frequency.label || '',
-          isEmptyValue: frequency.value === '' ? 'ja' : 'nein',
-          count: frequency.count,
-          validOccurrenceCount,
-          percentageTotal: this.roundPercentage(percentageTotal),
-          percentageValid: percentageValid === null ?
-            '' :
-            this.roundPercentage(percentageValid),
-          totalCount,
-          validCount,
-          invalidCount,
-          emptyCount,
-          emptyPercentage: this.roundPercentage(emptyPercentage),
-          distinctValueCount,
-          hiddenValueCount,
-          statusSummary,
-          pointBiserial: this.formatOptionalMetric(frequency.pointBiserial),
-          codePbc: this.formatOptionalMetric(frequency.codePbc),
-          categoryPbc: this.formatOptionalMetric(frequency.categoryPbc)
-        });
-      });
+    return result.variableCombos.flatMap(combo => {
+      const frequencies = result.frequencies[variableComboKey(combo)] || [];
+      return this.createTableRowsForCombo(combo, frequencies).map(row => ({
+        unitId: row.unitId,
+        unitName: row.unitName,
+        variableId: row.variableId,
+        value: row.value,
+        position: row.position ?? '',
+        label: row.label || '',
+        analysisMode: row.analysisMode === 'codes' ? 'Codes' : 'Antwortwerte',
+        codingVersion: row.analysisMode === 'codes' ? row.codingVersion ?? 'v1' : '',
+        score: row.score ?? '',
+        isEmptyValue: row.isEmptyValue ? 'ja' : 'nein',
+        code: row.code ?? '',
+        isFromSchema: row.isFromSchema ? 'ja' : 'nein',
+        schemaMatch: row.schemaMatch ? VARIABLE_ANALYSIS_SCHEMA_MATCH_LABELS[row.schemaMatch] : '',
+        count: row.count,
+        validOccurrenceCount: row.validOccurrenceCount ?? 0,
+        percentageTotal: this.roundPercentage(row.percentageTotal ?? row.percentage),
+        percentageValid: row.percentageValid === null || row.percentageValid === undefined ?
+          '' : this.roundPercentage(row.percentageValid),
+        totalCount: row.totalCount,
+        validCount: row.validCount ?? 0,
+        invalidCount: row.invalidCount ?? 0,
+        emptyCount: row.emptyCount,
+        emptyPercentage: this.roundPercentage(row.emptyPercentage),
+        distinctValueCount: row.distinctValueCount,
+        hiddenValueCount: row.hiddenValueCount,
+        statusSummary: row.statusSummary
+      }));
     });
-
-    return rows;
   }
 
   private toCsvExportRow(
     row: VariableAnalysisExportRow
   ): Record<string, VariableAnalysisExportCell> {
     return VARIABLE_ANALYSIS_EXPORT_COLUMNS.reduce<
-    Record<string, VariableAnalysisExportCell>
+      Record<string, VariableAnalysisExportCell>
     >((csvRow, column) => {
       const value = row[column.key];
       csvRow[column.header] = typeof value === 'string' ?
@@ -1355,20 +677,8 @@ export class VariableAnalysisService {
     return /^\s*[=+\-@]/.test(normalized) ? `'${normalized}` : normalized;
   }
 
-  private sumCounts(frequencies: VariableFrequencyDto[]): number {
-    return frequencies.reduce((sum, frequency) => sum + frequency.count, 0);
-  }
-
-  private calculatePercentage(count: number, total: number): number {
-    return total > 0 ? (count / total) * 100 : 0;
-  }
-
   private roundPercentage(value: number): number {
     return Math.round(value * 10) / 10;
-  }
-
-  private formatOptionalMetric(value: number | null | undefined): number | string {
-    return value === null || value === undefined ? '' : value;
   }
 
   private formatStatusSummary(
@@ -1401,37 +711,12 @@ export class VariableAnalysisService {
       1,
       Math.min(requestedPageSize, this.MAX_PAGE_SIZE)
     );
-    const search = (options.search || '').trim().toLowerCase();
-    const onlyEmpty = this.normalizeBooleanOption(options.onlyEmpty);
-    const includeSchemaCodes = this.normalizeBooleanOption(
-      options.includeSchemaCodes
-    );
-    const sortBy = this.normalizeSortBy(options.sortBy);
-    const sortDirection = this.normalizeSortDirection(options.sortDirection);
-
     return {
       page,
       pageSize,
-      search,
-      onlyEmpty,
-      includeSchemaCodes,
-      sortBy,
-      sortDirection
+      ...this.normalizeFilterOptions(options),
+      ...normalizeVariableAnalysisSort(options.sortBy, options.sortDirection)
     };
-  }
-
-  private normalizeSortBy(sortBy?: string): VariableAnalysisSortBy {
-    return this.SORTABLE_FIELDS.has(sortBy as VariableAnalysisSortBy) ?
-      sortBy as VariableAnalysisSortBy :
-      this.DEFAULT_SORT_BY;
-  }
-
-  private normalizeSortDirection(
-    sortDirection?: string
-  ): VariableAnalysisSortDirection {
-    return sortDirection === 'desc' || sortDirection === 'asc' ?
-      sortDirection :
-      this.DEFAULT_SORT_DIRECTION;
   }
 
   private normalizeFilterOptions(options: {
@@ -1450,39 +735,6 @@ export class VariableAnalysisService {
 
   private normalizeBooleanOption(value?: boolean | string): boolean {
     return value === true || value === 'true';
-  }
-
-  private matchesPagingFilter(
-    combo: VariableCombo,
-    paging: NormalizedVariableAnalysisPaging
-  ): boolean {
-    return this.matchesFilter(combo, paging);
-  }
-
-  private matchesFilter(
-    combo: VariableCombo,
-    filter: NormalizedVariableAnalysisFilter
-  ): boolean {
-    if (filter.search) {
-      const unitName = combo.unitName.toLowerCase();
-      const variableId = combo.variableId.toLowerCase();
-      if (
-        !unitName.includes(filter.search) &&
-        !variableId.includes(filter.search)
-      ) {
-        return false;
-      }
-    }
-
-    if (filter.onlyEmpty && (combo.emptyCount || 0) <= 0) {
-      return false;
-    }
-
-    return true;
-  }
-
-  private getComboKey(combo: { unitId: number; variableId: string }): string {
-    return `${combo.unitId}:${combo.variableId}`;
   }
 
   private withSchemaCodeVisibility(
@@ -1507,7 +759,7 @@ export class VariableAnalysisService {
     includeSchemaCodes: boolean
   ): VariableFrequencyDto[] {
     if (!includeSchemaCodes) {
-      return rows.filter(row => !row.isSchemaSupplemental);
+      return rows.filter(row => !row.isSchemaSupplemental || row.count > 0);
     }
 
     return [...rows].sort((a, b) => {
@@ -1531,34 +783,6 @@ export class VariableAnalysisService {
     returnvalue?: unknown
   ): Promise<void> {
     const cacheKey = this.getResultCacheKey(returnvalue, dataCacheKey);
-    if (cacheKey) {
-      await this.deleteChunkedCachedResult(cacheKey);
-      await this.cacheService.delete(cacheKey);
-    }
-  }
-
-  private async deleteChunkedCachedResult(cacheKey: string): Promise<void> {
-    const cachedValue =
-      await this.cacheService.get<VariableAnalysisResultCacheManifest>(
-        cacheKey
-      );
-    if (!this.isChunkedResultManifest(cachedValue)) {
-      return;
-    }
-
-    await Promise.all([
-      ...Array.from({ length: cachedValue.variableComboChunks }, (_, index) => this.cacheService.delete(this.getVariableComboChunkKey(cacheKey, index))
-      ),
-      ...Array.from({ length: cachedValue.frequencyChunks }, (_, index) => this.cacheService.delete(this.getFrequencyChunkKey(cacheKey, index))
-      )
-    ]);
-  }
-
-  private getVariableComboChunkKey(cacheKey: string, index: number): string {
-    return `${cacheKey}:variable-combos:${index}`;
-  }
-
-  private getFrequencyChunkKey(cacheKey: string, index: number): string {
-    return `${cacheKey}:frequencies:${index}`;
+    if (cacheKey) await this.results.delete(cacheKey);
   }
 }

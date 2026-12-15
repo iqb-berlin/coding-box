@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRedis } from '@nestjs-modules/ioredis';
 import Redis from 'ioredis';
+import { getErrorMessage, getErrorStack } from '../utils/error.util';
 import { ValidationResultDto } from '../../../../../api-dto/coding/validation-result.dto';
 
 export const VALIDATION_CACHE_KEY_PREFIX = 'validation:v2';
@@ -18,8 +19,8 @@ export class CacheService {
       return Number.isFinite(parsed) ? parsed : fallback;
     } catch (error) {
       this.logger.error(
-        `Error getting number from cache: ${error.message}`,
-        error.stack
+        `Error getting number from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return fallback;
     }
@@ -30,8 +31,8 @@ export class CacheService {
       return await this.redis.incr(key);
     } catch (error) {
       this.logger.error(
-        `Error incrementing cache key: ${error.message}`,
-        error.stack
+        `Error incrementing cache key: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return 0;
     }
@@ -49,6 +50,12 @@ export class CacheService {
     return `flat_response_filter_options:${workspaceId}:v${cacheVersion}:thr${processingDurationThresholdMs}`;
   }
 
+  /** Read ownership/cleanup metadata without treating Redis failures as cache misses. */
+  async getStrict<T>(key: string): Promise<T | null> {
+    const value = await this.redis.get(key);
+    return value ? JSON.parse(value) as T : null;
+  }
+
   /**
    * Get a value from the cache
    * @param key The cache key
@@ -63,8 +70,54 @@ export class CacheService {
       return JSON.parse(cachedValue) as T;
     } catch (error) {
       this.logger.error(
-        `Error getting value from cache: ${error.message}`,
-        error.stack
+        `Error getting value from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
+      );
+      return null;
+    }
+  }
+
+  async getAndDelete<T>(key: string): Promise<T | null> {
+    try {
+      const cachedValue = await this.redis.eval(
+        'local value = redis.call("GET", KEYS[1]); if value then redis.call("DEL", KEYS[1]); end; return value',
+        1,
+        key
+      );
+      if (!cachedValue || typeof cachedValue !== 'string') {
+        return null;
+      }
+      return JSON.parse(cachedValue) as T;
+    } catch (error) {
+      this.logger.error(
+        `Error getting and deleting value from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
+      );
+      return null;
+    }
+  }
+
+  async getAndDeleteIfFieldMatches<T>(
+    key: string,
+    field: string,
+    expectedValue: string
+  ): Promise<T | null> {
+    try {
+      const cachedValue = await this.redis.eval(
+        'local value = redis.call("GET", KEYS[1]); if not value then return nil end; local ok, decoded = pcall(cjson.decode, value); if not ok or type(decoded) ~= "table" or decoded[ARGV[1]] ~= ARGV[2] then return nil end; redis.call("DEL", KEYS[1]); return value',
+        1,
+        key,
+        field,
+        expectedValue
+      );
+      if (!cachedValue || typeof cachedValue !== 'string') {
+        return null;
+      }
+      return JSON.parse(cachedValue) as T;
+    } catch (error) {
+      this.logger.error(
+        `Error getting and conditionally deleting value from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return null;
     }
@@ -92,11 +145,43 @@ export class CacheService {
       return true;
     } catch (error) {
       this.logger.error(
-        `Error setting value in cache: ${error.message}`,
-        error.stack
+        `Error setting value in cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return false;
     }
+  }
+
+  // Read results written by the previous response analysis worker during rollout.
+  async getListItems<T>(key: string, start: number, limit: number): Promise<T[]> {
+    if (limit <= 0) return [];
+    const values = await this.redis.lrange(key, start, start + limit - 1);
+    return values.map(value => JSON.parse(value) as T);
+  }
+
+  async acquireShortLock(key: string, owner: string, ttlSeconds: number): Promise<boolean> {
+    return (await this.redis.set(key, JSON.stringify({ owner }), 'EX', ttlSeconds, 'NX')) === 'OK';
+  }
+
+  async publishIfMarkerMatches<T>(
+    key: string, value: T, ttl: number, marker: { key: string; value: string }
+  ): Promise<boolean> {
+    const command = `
+      if redis.call('GET', KEYS[2]) ~= ARGV[1] then return 0 end
+      redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+      return 1`;
+    return (await this.redis.eval(
+      command, 2, key, marker.key, JSON.stringify(marker.value), JSON.stringify(value), ttl
+    )) === 1;
+  }
+
+  async deleteIfMarkerMatches(key: string, marker: string): Promise<void> {
+    await this.redis.eval(
+      'if redis.call("GET", KEYS[1]) == ARGV[1] then redis.call("DEL", KEYS[1]) end',
+      1,
+      key,
+      JSON.stringify(marker)
+    );
   }
 
   /**
@@ -110,8 +195,8 @@ export class CacheService {
       return true;
     } catch (error) {
       this.logger.error(
-        `Error deleting value from cache: ${error.message}`,
-        error.stack
+        `Error deleting value from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return false;
     }
@@ -128,8 +213,8 @@ export class CacheService {
       return exists === 1;
     } catch (error) {
       this.logger.error(
-        `Error checking if key exists in cache: ${error.message}`,
-        error.stack
+        `Error checking if key exists in cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return false;
     }
@@ -197,8 +282,8 @@ export class CacheService {
       return true;
     } catch (error) {
       this.logger.error(
-        `Error storing validation results in cache: ${error.message}`,
-        error.stack
+        `Error storing validation results in cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return false;
     }
@@ -216,18 +301,18 @@ export class CacheService {
     page: number,
     pageSize: number
   ): Promise<{
-      results: ValidationResultDto[];
-      metadata: {
-        total: number;
-        missing: number;
-        timestamp: number;
-        currentPage: number;
-        pageSize: number;
-        totalPages: number;
-        hasNextPage: boolean;
-        hasPreviousPage: boolean;
-      };
-    } | null> {
+    results: ValidationResultDto[];
+    metadata: {
+      total: number;
+      missing: number;
+      timestamp: number;
+      currentPage: number;
+      pageSize: number;
+      totalPages: number;
+      hasNextPage: boolean;
+      hasPreviousPage: boolean;
+    };
+  } | null> {
     try {
       const cachedData = await this.get<{
         results: ValidationResultDto[];
@@ -264,8 +349,8 @@ export class CacheService {
       };
     } catch (error) {
       this.logger.error(
-        `Error retrieving paginated validation results from cache: ${error.message}`,
-        error.stack
+        `Error retrieving paginated validation results from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return null;
     }
@@ -320,8 +405,8 @@ export class CacheService {
       };
     } catch (error) {
       this.logger.error(
-        `Error retrieving complete validation results from cache: ${error.message}`,
-        error.stack
+        `Error retrieving complete validation results from cache: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return null;
     }
@@ -347,8 +432,8 @@ export class CacheService {
       return true;
     } catch (error) {
       this.logger.error(
-        `Error deleting by pattern: ${error.message}`,
-        error.stack
+        `Error deleting by pattern: ${getErrorMessage(error)}`,
+        getErrorStack(error)
       );
       return false;
     }

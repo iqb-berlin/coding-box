@@ -1,13 +1,14 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
+import { suppressGlobalAndAuthRedirectHttpErrorContext } from '../interceptors/http-error-context';
 import { SERVER_URL } from '../../injection-tokens';
 import {
   ContentPoolConnectionTestRequest,
   ContentPoolConnectionTestResponse,
   ContentPoolSettings,
   ContentPoolSettingsUpdate
-} from '../../ws-admin/models/content-pool.model';
+} from '../../shared/models/content-pool.model';
 import { LegalNoticeDto, UpdateLegalNoticeDto } from '../../../../../../api-dto/legal-notice/legal-notice.dto';
 
 @Injectable({
@@ -19,7 +20,7 @@ export class SystemSettingsService {
   private readonly serverUrl = inject(SERVER_URL);
 
   private get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
   getContentPoolSettings(): Observable<ContentPoolSettings> {
@@ -57,7 +58,8 @@ export class SystemSettingsService {
 
   getLegalNotice(): Observable<LegalNoticeDto> {
     return this.http.get<LegalNoticeDto>(
-      `${this.serverUrl}legal-notice`
+      `${this.serverUrl}legal-notice`,
+      { context: suppressGlobalAndAuthRedirectHttpErrorContext() }
     );
   }
 

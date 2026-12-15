@@ -10,9 +10,12 @@ import {
   ValidationPipe,
   ParseIntPipe,
   Res,
-  Query
+  Query,
+  Req,
+  ParseBoolPipe
 } from '@nestjs/common';
 import {
+  ApiConflictResponse,
   ApiCreatedResponse,
   ApiOkResponse,
   ApiParam,
@@ -190,11 +193,13 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async createJobDefinition(
     @WorkspaceId() workspace_id: number,
-      @Body(new ValidationPipe({ transform: true, whitelist: true })) createDto: CreateJobDefinitionDto
+    @Body(new ValidationPipe({ transform: true, whitelist: true })) createDto: CreateJobDefinitionDto,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<JobDefinition> {
     return this.jobDefinitionService.createJobDefinition(
       createDto,
-      workspace_id
+      workspace_id,
+      ownershipRequest.user?.id
     );
   }
 
@@ -255,10 +260,10 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async getJobDefinitions(
     @WorkspaceId() workspace_id: number,
-      @Query('includePlannedUsage') includePlannedUsage?: string
+    @Query('includePlannedUsage', new ParseBoolPipe({ optional: true })) includePlannedUsage?: boolean
   ): Promise<JobDefinitionWithCreatedJobsCount[]> {
     return this.jobDefinitionService.getJobDefinitions(workspace_id, {
-      includePlannedUsage: includePlannedUsage === 'true'
+      includePlannedUsage: includePlannedUsage === true
     });
   }
 
@@ -312,7 +317,7 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async getJobDefinition(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number
+    @Param('id') id: number
   ): Promise<JobDefinition> {
     return this.jobDefinitionService.getJobDefinition(id, workspace_id);
   }
@@ -336,8 +341,8 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async exportJobDefinitionDistributionAsCsv(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number,
-      @Res() res: Response
+    @Param('id') id: number,
+    @Res() res: Response
   ): Promise<void> {
     const csvContent = await this.jobDefinitionService.exportDistributionSnapshotAsCsv(id, workspace_id);
     const exportDate = new Date().toISOString().slice(0, 10);
@@ -365,10 +370,11 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async updateJobDefinition(
     @WorkspaceId() workspace_id: number,
-      @Param('id', ParseIntPipe) id: number,
-      @Body(new ValidationPipe({ transform: true, whitelist: true })) updateDto: UpdateJobDefinitionDto
+    @Param('id', ParseIntPipe) id: number,
+    @Body(new ValidationPipe({ transform: true, whitelist: true })) updateDto: UpdateJobDefinitionDto,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<JobDefinition> {
-    return this.jobDefinitionService.updateJobDefinition(id, workspace_id, updateDto);
+    return this.jobDefinitionService.updateJobDefinition(id, workspace_id, updateDto, ownershipRequest.user?.id);
   }
 
   @Put(':workspace_id/coding/job-definitions/:id/approve')
@@ -386,10 +392,11 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async approveJobDefinition(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number,
-      @Body(new ValidationPipe({ transform: true, whitelist: true })) approveDto: ApproveJobDefinitionDto
+    @Param('id') id: number,
+    @Body(new ValidationPipe({ transform: true, whitelist: true })) approveDto: ApproveJobDefinitionDto,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<JobDefinition> {
-    return this.jobDefinitionService.approveJobDefinition(id, workspace_id, approveDto);
+    return this.jobDefinitionService.approveJobDefinition(id, workspace_id, approveDto, ownershipRequest.user?.id);
   }
 
   @Delete(':workspace_id/coding/job-definitions/:id')
@@ -410,9 +417,10 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async deleteJobDefinition(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number
+    @Param('id') id: number,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<{ success: boolean; message: string }> {
-    await this.jobDefinitionService.deleteJobDefinition(id, workspace_id);
+    await this.jobDefinitionService.deleteJobDefinition(id, workspace_id, ownershipRequest.user?.id);
     return { success: true, message: 'Job definition deleted successfully' };
   }
 
@@ -422,16 +430,17 @@ export class WorkspaceCodingJobDefinitionController {
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
   @ApiParam({ name: 'id', type: Number, description: 'Job definition ID' })
-  @ApiCreatedResponse({
-    description: 'Distributed coding jobs created successfully from job definition.'
-  })
+  @ApiCreatedResponse({ description: 'Distributed coding jobs created successfully from job definition.' })
+  @ApiConflictResponse({ description: 'Test results are being updated. Retry once the update completes.' })
   async createCodingJobFromDefinition(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number
+    @Param('id') id: number,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<Awaited<ReturnType<JobDefinitionService['createCodingJobFromDefinition']>>> {
     return this.jobDefinitionService.createCodingJobFromDefinition(
       id,
-      workspace_id
+      workspace_id,
+      ownershipRequest.user?.id
     );
   }
 
@@ -580,7 +589,7 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async previewCodingJobFromDefinition(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number
+    @Param('id') id: number
   ): Promise<Awaited<ReturnType<JobDefinitionService['previewCodingJobFromDefinition']>>> {
     return this.jobDefinitionService.previewCodingJobFromDefinition(
       id,
@@ -598,7 +607,7 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async previewJobDefinitionRefresh(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number
+    @Param('id') id: number
   ): Promise<JobDefinitionRefreshPreviewDto> {
     return this.jobDefinitionService.previewJobDefinitionRefresh(
       id,
@@ -621,8 +630,8 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async previewJobDefinitionUpdateRefresh(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number,
-      @Body(new ValidationPipe({ transform: true, whitelist: true })) updateDto: UpdateJobDefinitionDto
+    @Param('id') id: number,
+    @Body(new ValidationPipe({ transform: true, whitelist: true })) updateDto: UpdateJobDefinitionDto
   ): Promise<JobDefinitionRefreshPreviewDto> {
     return this.jobDefinitionService.previewJobDefinitionUpdateRefresh(
       id,
@@ -642,11 +651,13 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async applyJobDefinitionRefresh(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number
+    @Param('id') id: number,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<JobDefinitionRefreshApplyResultDto> {
     return this.jobDefinitionService.refreshCodingJobFromDefinition(
       id,
-      workspace_id
+      workspace_id,
+      ownershipRequest.user?.id
     );
   }
 
@@ -665,13 +676,15 @@ export class WorkspaceCodingJobDefinitionController {
   })
   async applyJobDefinitionUpdateRefresh(
     @WorkspaceId() workspace_id: number,
-      @Param('id') id: number,
-      @Body(new ValidationPipe({ transform: true, whitelist: true })) updateDto: UpdateJobDefinitionDto
+    @Param('id') id: number,
+    @Body(new ValidationPipe({ transform: true, whitelist: true })) updateDto: UpdateJobDefinitionDto,
+    @Req() ownershipRequest: { user?: { id?: number } }
   ): Promise<JobDefinitionRefreshApplyResultDto> {
     return this.jobDefinitionService.refreshCodingJobFromUpdatedDefinition(
       id,
       workspace_id,
-      updateDto
+      updateDto,
+      ownershipRequest.user?.id
     );
   }
 }

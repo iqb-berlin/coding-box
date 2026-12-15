@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ExecutionContext, UnauthorizedException } from '@nestjs/common';
+import { ExecutionContext, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AccessLevelGuard, RequireAccessLevel } from './access-level.guard';
 import { UsersService } from '../../database/services/users';
@@ -22,7 +22,8 @@ describe('AccessLevelGuard (Backend)', () => {
 
     const mockUsersService = {
       getUserIsAdmin: jest.fn(),
-      getUserAccessLevel: jest.fn()
+      getUserAccessLevel: jest.fn(),
+      findUserByIdentity: jest.fn()
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -45,15 +46,18 @@ describe('AccessLevelGuard (Backend)', () => {
   });
 
   const createMockExecutionContext = (
-    userId: number,
+    userId: number | string,
     workspaceId: string,
     requiredLevel?: number,
-    userOverrides: Record<string, unknown> = {}
+    userOptions: boolean | Record<string, unknown> = false
   ): ExecutionContext => {
+    const user = typeof userOptions === 'boolean' ?
+      { id: userId, isAdmin: userOptions } :
+      { id: userId, ...userOptions };
     const context = {
       switchToHttp: () => ({
         getRequest: () => ({
-          user: { id: userId, ...userOverrides },
+          user,
           params: { workspace_id: workspaceId }
         })
       }),
@@ -91,6 +95,18 @@ describe('AccessLevelGuard (Backend)', () => {
   });
 
   describe('Security Validation - System Admin Bypass', () => {
+    it('should allow access when JWT admin claim is true', async () => {
+      reflector.get.mockReturnValue(4);
+      const context = createMockExecutionContext('4fecd283-bd64-4930-aee8-07e58df323bf', '123', 4, true);
+
+      const result = await guard.canActivate(context);
+
+      expect(result).toBe(true);
+      expect(usersService.findUserByIdentity).not.toHaveBeenCalled();
+      expect(usersService.getUserIsAdmin).not.toHaveBeenCalled();
+      expect(usersService.getUserAccessLevel).not.toHaveBeenCalled();
+    });
+
     it('should allow system admin to access any workspace', async () => {
       reflector.get.mockReturnValue(4);
       usersService.getUserIsAdmin.mockResolvedValue(true);
@@ -119,14 +135,25 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserIsAdmin.mockResolvedValue(false);
     });
 
-    it('should allow access when user has exact required access level', async () => {
-      reflector.get.mockReturnValue(3);
-      usersService.getUserAccessLevel.mockResolvedValue(3);
-      const context = createMockExecutionContext(42, '123', 3);
+    it('should resolve DB user id from UUID identity', async () => {
+      reflector.get.mockReturnValue(2);
+      usersService.findUserByIdentity.mockResolvedValue({ id: 42 } as never);
+      usersService.getUserAccessLevel.mockResolvedValue(2);
+      const context = createMockExecutionContext('4fecd283-bd64-4930-aee8-07e58df323bf', '123', 2);
 
       const result = await guard.canActivate(context);
 
       expect(result).toBe(true);
+      expect(usersService.findUserByIdentity).toHaveBeenCalledWith('4fecd283-bd64-4930-aee8-07e58df323bf');
+      expect(usersService.getUserIsAdmin).toHaveBeenCalledWith(42);
+      expect(usersService.getUserAccessLevel).toHaveBeenCalledWith(42, 123);
+    });
+
+    it.each([0, 1, 2, 3, 4])('allows users with the exact required access level %i', async level => {
+      usersService.getUserAccessLevel.mockResolvedValue(level);
+      const context = createMockExecutionContext(42, '123', level);
+
+      await expect(guard.canActivate(context)).resolves.toBe(true);
       expect(usersService.getUserAccessLevel).toHaveBeenCalledWith(42, 123);
     });
 
@@ -145,50 +172,10 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(1);
       const context = createMockExecutionContext(42, '123', 3);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
       await expect(guard.canActivate(context)).rejects.toThrow(
         'Access level 3 required. Current user has level 1'
       );
-    });
-
-    it('should validate access level 0 (Guest)', async () => {
-      reflector.get.mockReturnValue(0);
-      usersService.getUserAccessLevel.mockResolvedValue(0);
-      const context = createMockExecutionContext(42, '123', 0);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-    });
-
-    it('should validate access level 1 (Coder)', async () => {
-      reflector.get.mockReturnValue(1);
-      usersService.getUserAccessLevel.mockResolvedValue(1);
-      const context = createMockExecutionContext(42, '123', 1);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-    });
-
-    it('should validate access level 2 (Coding Manager)', async () => {
-      reflector.get.mockReturnValue(2);
-      usersService.getUserAccessLevel.mockResolvedValue(2);
-      const context = createMockExecutionContext(42, '123', 2);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-    });
-
-    it('should validate access level 3 (Study Manager)', async () => {
-      reflector.get.mockReturnValue(3);
-      usersService.getUserAccessLevel.mockResolvedValue(3);
-      const context = createMockExecutionContext(42, '123', 3);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
     });
 
     it('should reject workspace API tokens without endpoint scope metadata', async () => {
@@ -209,16 +196,6 @@ describe('AccessLevelGuard (Backend)', () => {
       expect(usersService.getUserIsAdmin).not.toHaveBeenCalled();
       expect(usersService.getUserAccessLevel).not.toHaveBeenCalled();
     });
-
-    it('should validate access level 4 (Admin)', async () => {
-      reflector.get.mockReturnValue(4);
-      usersService.getUserAccessLevel.mockResolvedValue(4);
-      const context = createMockExecutionContext(42, '123', 4);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-    });
   });
 
   describe('Security Validation - User Not in Workspace', () => {
@@ -231,7 +208,7 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(null);
       const context = createMockExecutionContext(42, '123', 1);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
       await expect(guard.canActivate(context)).rejects.toThrow(
         'User does not have access to workspace 123'
       );
@@ -242,13 +219,13 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(null);
       const context = createMockExecutionContext(42, '456', 2);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
       await expect(guard.canActivate(context)).rejects.toThrow('workspace 456');
     });
   });
 
   describe('Security Validation - Request Structure', () => {
-    it('should deny access when user ID is missing', async () => {
+    it('should deny access when the request has no user', async () => {
       reflector.get.mockReturnValue(1);
       const context = {
         switchToHttp: () => ({
@@ -263,18 +240,13 @@ describe('AccessLevelGuard (Backend)', () => {
       await expect(guard.canActivate(context)).rejects.toThrow('User ID not found in request');
     });
 
-    it('should deny access when user object is missing', async () => {
+    it('should deny access when identity cannot be resolved', async () => {
       reflector.get.mockReturnValue(1);
-      const context = {
-        switchToHttp: () => ({
-          getRequest: () => ({
-            params: { workspace_id: '123' }
-          })
-        }),
-        getHandler: () => ({})
-      } as unknown as ExecutionContext;
+      usersService.findUserByIdentity.mockResolvedValue(null);
+      const context = createMockExecutionContext('missing-identity', '123', 1);
 
       await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow('User not found');
     });
 
     it('should deny access when workspace ID is missing', async () => {
@@ -435,7 +407,7 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(-1);
       const context = createMockExecutionContext(42, '123', 1);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
     });
 
     it('should handle very high user access level', async () => {
@@ -448,22 +420,12 @@ describe('AccessLevelGuard (Backend)', () => {
       expect(result).toBe(true);
     });
 
-    it('should handle zero access level requirement', async () => {
-      reflector.get.mockReturnValue(0);
-      usersService.getUserAccessLevel.mockResolvedValue(0);
-      const context = createMockExecutionContext(42, '123', 0);
-
-      const result = await guard.canActivate(context);
-
-      expect(result).toBe(true);
-    });
-
     it('should deny when user has level 0 but level 1 required', async () => {
       reflector.get.mockReturnValue(1);
       usersService.getUserAccessLevel.mockResolvedValue(0);
       const context = createMockExecutionContext(42, '123', 1);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
     });
   });
 
@@ -517,7 +479,7 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(1);
       const context = createMockExecutionContext(42, '123', 2);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
     });
 
     it('should not allow level 2 user to access level 3 resources', async () => {
@@ -525,7 +487,7 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(2);
       const context = createMockExecutionContext(42, '123', 3);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
     });
 
     it('should not allow level 3 user to access level 4 resources', async () => {
@@ -533,7 +495,7 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValue(3);
       const context = createMockExecutionContext(42, '123', 4);
 
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context)).rejects.toThrow(ForbiddenException);
     });
 
     it('should not cache access level between requests', async () => {
@@ -545,7 +507,7 @@ describe('AccessLevelGuard (Backend)', () => {
       usersService.getUserAccessLevel.mockResolvedValueOnce(1);
 
       await guard.canActivate(context1);
-      await expect(guard.canActivate(context2)).rejects.toThrow(UnauthorizedException);
+      await expect(guard.canActivate(context2)).rejects.toThrow(ForbiddenException);
 
       expect(usersService.getUserAccessLevel).toHaveBeenCalledTimes(2);
     });
@@ -575,75 +537,9 @@ describe('AccessLevelGuard (Backend)', () => {
     });
   });
 
-  describe('RequireAccessLevel Decorator', () => {
-    it('should create metadata with correct access level', () => {
-      const decorator = RequireAccessLevel(3);
-      expect(decorator).toBeDefined();
-    });
-
-    it('should work with level 0', () => {
-      const decorator = RequireAccessLevel(0);
-      expect(decorator).toBeDefined();
-    });
-
-    it('should work with level 4', () => {
-      const decorator = RequireAccessLevel(4);
-      expect(decorator).toBeDefined();
-    });
-  });
-
-  describe('Error Messages', () => {
-    beforeEach(() => {
-      usersService.getUserIsAdmin.mockResolvedValue(false);
-    });
-
-    it('should provide clear error message for insufficient access level', async () => {
-      reflector.get.mockReturnValue(3);
-      usersService.getUserAccessLevel.mockResolvedValue(1);
-      const context = createMockExecutionContext(42, '123', 3);
-
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
-      await expect(guard.canActivate(context)).rejects.toThrow('Access level 3 required. Current user has level 1');
-    });
-
-    it('should provide clear error message for missing workspace access', async () => {
-      reflector.get.mockReturnValue(2);
-      usersService.getUserAccessLevel.mockResolvedValue(null);
-      const context = createMockExecutionContext(42, '789', 2);
-
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
-      await expect(guard.canActivate(context)).rejects.toThrow('User does not have access to workspace 789');
-    });
-
-    it('should provide clear error message for missing user ID', async () => {
-      reflector.get.mockReturnValue(1);
-      const context = {
-        switchToHttp: () => ({
-          getRequest: () => ({
-            params: { workspace_id: '123' }
-          })
-        }),
-        getHandler: () => ({})
-      } as unknown as ExecutionContext;
-
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
-      await expect(guard.canActivate(context)).rejects.toThrow('User ID not found in request');
-    });
-
-    it('should provide clear error message for missing workspace ID', async () => {
-      reflector.get.mockReturnValue(1);
-      const context = {
-        switchToHttp: () => ({
-          getRequest: () => ({
-            user: { id: 42 },
-            params: {}
-          })
-        }),
-        getHandler: () => ({})
-      } as unknown as ExecutionContext;
-
-      await expect(guard.canActivate(context)).rejects.toThrow(UnauthorizedException);
-      await expect(guard.canActivate(context)).rejects.toThrow('Workspace ID not found in request');
-    });
+  it('stores the required access level as metadata', () => {
+    class Handler {}
+    RequireAccessLevel(3)(Handler);
+    expect(Reflect.getMetadata('accessLevel', Handler)).toBe(3);
   });
 });

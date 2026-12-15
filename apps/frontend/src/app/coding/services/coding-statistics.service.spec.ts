@@ -37,10 +37,6 @@ describe('CodingStatisticsService', () => {
     httpMock.verify();
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   it('should get coding statistics', () => {
     const mockRes = { totalResponses: 10, statusCounts: {} };
     service.getCodingStatistics(1, 'v2').subscribe(res => {

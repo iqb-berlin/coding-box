@@ -1,46 +1,20 @@
+import type { CaseCoverageOverviewDto, VariableCoverageOverviewDto } from '../../../../../../api-dto/coding/coding-coverage.dto';
 import type { ResponseAnalysisDto } from '../../../../../../api-dto/coding/response-analysis.dto';
 import type { CodingFreshnessSummaryDto } from '../../../../../../api-dto/coding/coding-freshness.dto';
 import type { ManualCodeAvailabilityWarningDto } from '../../../../../../api-dto/coding/manual-code-availability.dto';
 import type { ManualCodingScopeSummary } from './coding-job-backend.service';
-import type {
-  AppliedResultsOverview,
-  CaseCoverageOverview,
-  CodingProgressOverview
-} from './test-person-coding.service';
+import type { AppliedResultsOverview } from './coding-workspace-status';
+import type { CodingProgressOverview } from './test-person-coding.service';
 
-export interface ManualCodingVariableCoverageOverview {
-  totalVariables: number;
-  coveredVariables: number;
-  coveredByDraft: number;
-  coveredByPendingReview: number;
-  coveredByApproved: number;
-  conflictedVariables: number;
-  missingVariables: number;
-  partiallyAbgedeckteVariablen?: number;
-  fullyAbgedeckteVariablen?: number;
-  coveragePercentage: number;
-  variableCaseCounts: Array<{
-    unitName: string;
-    variableId: string;
-    caseCount: number;
-  }>;
-  coverageByStatus: {
-    draft: string[];
-    pending_review: string[];
-    approved: string[];
-    conflicted: Array<{
-      variableKey: string;
-      conflictingDefinitions: Array<{
-        id: number;
-        name?: string;
-        status: string;
-      }>;
-    }>;
-  };
-  statusTotalVariables?: number;
-  coveredSourceVariableCount?: number;
-  coveredSourceResponseCount?: number;
-}
+// Older planning snapshots can lack counters that current HTTP responses always supply.
+type SnapshotWithOptionalCounters<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+
+export type ManualCodingVariableCoverageOverview = SnapshotWithOptionalCounters<VariableCoverageOverviewDto,
+  'partiallyAbgedeckteVariablen' | 'fullyAbgedeckteVariablen' |
+  'statusTotalVariables' | 'coveredSourceVariableCount' | 'coveredSourceResponseCount'>;
+
+export type CaseCoverageOverview = SnapshotWithOptionalCounters<CaseCoverageOverviewDto,
+  'statusTotalCasesToCode' | 'responseAnalysisRawCases' | 'coveredSourceVariableCount' | 'coveredSourceResponseCount'>;
 
 export interface ManualCodingIncompleteVariable {
   unitName: string;

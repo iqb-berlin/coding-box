@@ -1,47 +1,39 @@
 import {
-  Component, OnInit, OnDestroy
+  ChangeDetectionStrategy,
+  computed,
+  DestroyRef,
+  Component,
+  OnInit,
+  signal,
+  inject
 } from '@angular/core';
-import { CommonModule, DatePipe } from '@angular/common';
-import { FormsModule } from '@angular/forms';
-import { MatDialog, MatDialogModule } from '@angular/material/dialog';
-import { MatCheckboxModule } from '@angular/material/checkbox';
-import { MatRadioModule } from '@angular/material/radio';
-import { MatSelectModule } from '@angular/material/select';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { CodebookExportComponent } from '@iqb/ngx-coding-components/codebook-export';
+import type { CodebookExportConfig, UnitSelectionItem } from '@iqb/ngx-coding-components/codebook-models';
+import { DatePipe } from '@angular/common';
+import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
-import { MatInputModule } from '@angular/material/input';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatOptionModule } from '@angular/material/core';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatDividerModule } from '@angular/material/divider';
-import { MatTableDataSource, MatTableModule } from '@angular/material/table';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { TranslateModule } from '@ngx-translate/core';
 import {
-  Subject, Subscription, interval
+  catchError, filter, of, take, takeUntil
 } from 'rxjs';
-import {
-  debounceTime, distinctUntilChanged, switchMap, takeUntil
-} from 'rxjs/operators';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
+import { CodebookExportJobFacade } from './codebook-export-job.facade';
 import {
   CodeBookContentSetting,
   CodebookTrainingRequirementFilter
 } from '../../../../../../../api-dto/coding/codebook-content-setting';
-import { CodingExportService } from '../../services/coding-export.service';
-import {
-  CodingJobBackendService,
-  JobDefinition
-} from '../../services/coding-job-backend.service';
+import { CodingJobBackendService, JobDefinition } from '../../services/coding-job-backend.service';
 import { VariableBundle } from '../../models/coding-job.model';
 import { MissingsProfileService } from '../../services/missings-profile.service';
 import { FileService } from '../../../shared/services/file/file.service';
 import { AppService } from '../../../core/services/app.service';
-import { ValidationStateService, ValidationProgress } from '../../services/validation-state.service';
 import { getJobDefinitionDisplayLabel } from '../../utils/job-definition-display.util';
-import { ValidateCodingCompletenessResponseDto } from '../../../../../../../api-dto/coding/validate-coding-completeness-response.dto';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import {
-  CodebookJobDefinitionOption,
   CodebookJobDefinitionPickerDialogComponent,
   CodebookJobDefinitionPickerDialogData
 } from './codebook-job-definition-picker-dialog.component';
@@ -53,61 +45,41 @@ interface CodebookUnitOption {
   unitAlias: string | null;
   unitData: string;
 }
-
 @Component({
-  selector: 'shared-export-coding-book',
+  selector: 'coding-box-export-coding-book',
+  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './export-coding-book.component.html',
   styleUrls: ['./export-coding-book.component.scss'],
   standalone: true,
   imports: [
-    CommonModule,
-    FormsModule,
+    CodebookExportComponent,
     MatDialogModule,
-    MatCheckboxModule,
-    MatRadioModule,
-    MatSelectModule,
     MatButtonModule,
-    MatInputModule,
-    MatFormFieldModule,
-    MatOptionModule,
     MatIconModule,
     MatTooltipModule,
-    MatDividerModule,
-    MatTableModule,
-    MatProgressSpinnerModule,
     MatProgressBarModule,
     TranslateModule
   ],
-  providers: [
-    DatePipe
-  ]
+  providers: [DatePipe, CodebookExportJobFacade]
 })
-export class ExportCodingBookComponent implements OnInit, OnDestroy {
-  unitList: number[] = [];
-  availableUnits: CodebookUnitOption[] = [];
+export class ExportCodingBookComponent implements OnInit {
+  readonly unitList = signal<number[]>([]);
+  readonly availableUnits = signal<CodebookUnitOption[]>([]);
+  readonly isLoading = signal(false);
+  readonly selectedMissingsProfile = signal<number>(0);
+  readonly missingsProfiles = signal<
+    {
+      id: number;
+      label: string;
+    }[]
+  >([{ id: 0, label: '' }]);
 
-  dataSource = new MatTableDataSource<CodebookUnitOption>([]);
-
-  filterValue = '';
-  filterTextChanged = new Subject<Event>();
-  isLoading = false;
-
-  selectedMissingsProfile: number = 0;
-  missingsProfiles: { id: number, label: string }[] = [{ id: 0, label: '' }];
-  selectedJobDefinitionId: number | null = null;
-  availableJobDefinitions: JobDefinition[] = [];
-  jobDefinitionOptions: CodebookJobDefinitionOption[] = [];
-  selectedJobDefinitionLabel = '';
-  selectedJobDefinitionSummary = '';
-  isLoadingJobDefinitions = false;
-  selectedVariableBundleIds: number[] = [];
-  availableVariableBundles: VariableBundle[] = [];
-  isLoadingVariableBundles = false;
-  workspaceChanges = false;
-
-  displayedColumns: string[] = ['select', 'unitName'];
-
-  contentOptions: CodeBookContentSetting = {
+  readonly selectedJobDefinitionId = signal<number | null>(null);
+  readonly availableJobDefinitions = signal<JobDefinition[]>([]);
+  readonly isLoadingJobDefinitions = signal(false);
+  readonly selectedVariableBundleIds = signal<number[]>([]);
+  readonly availableVariableBundles = signal<VariableBundle[]>([]);
+  private readonly draftOptions = signal<CodeBookContentSetting>({
     exportFormat: 'docx',
     missingsProfile: '',
     hasOnlyManualCoding: true,
@@ -121,118 +93,126 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
     trainingRequirement: 'all',
     jobDefinitionId: null,
     variableBundleIds: []
-  };
+  });
 
-  private destroy$ = new Subject<void>();
-  validationResults: ValidateCodingCompletenessResponseDto | null = null;
-  validationProgress: ValidationProgress | null = null;
-  isValidating = false;
-  validationCacheKey: string | null = null;
+  readonly contentOptions = computed(() => ({
+    ...this.draftOptions(),
+    jobDefinitionId: this.selectedJobDefinitionId(),
+    variableBundleIds: this.selectedVariableBundleIds()
+  }));
 
-  codebookJobId: string | null = null;
-  codebookJobStatus: 'idle' | 'pending' | 'processing' | 'completed' | 'failed' = 'idle';
-  codebookJobProgress = 0;
-  codebookJobError: string | null = null;
-  private codebookPollingSubscription: Subscription | null = null;
+  // Snapshot the defaults so catalog and filter updates preserve edits in the shared form.
+  protected readonly initialContentOptions = this.draftOptions();
+  private readonly job = inject(CodebookExportJobFacade);
+  readonly jobState = this.job.state;
+  protected readonly isExportBusy = this.job.busy;
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly codingJobBackendService = inject<CodingJobBackendService>(CodingJobBackendService);
+  private readonly missingsProfileService = inject<MissingsProfileService>(MissingsProfileService);
+  private readonly fileService = inject<FileService>(FileService);
+  private readonly appService = inject<AppService>(AppService);
+  private readonly datePipe = inject<DatePipe>(DatePipe);
+  private readonly uiTranslate = injectUiTranslator();
+  private readonly dialog = inject<MatDialog>(MatDialog);
+  private readonly dialogRef = inject<MatDialogRef<ExportCodingBookComponent>>(MatDialogRef);
+  private workspaceId = this.appService.selectedWorkspaceId;
+  private readonly closing$ = this.dialogRef.beforeClosed();
+  private closing = false;
 
-  constructor(
-    private exportService: CodingExportService,
-    private codingJobBackendService: CodingJobBackendService,
-    private missingsProfileService: MissingsProfileService,
-    private fileService: FileService,
-    private appService: AppService,
-    private datePipe: DatePipe,
-    private validationStateService: ValidationStateService,
-    private translateService: TranslateService,
-    private dialog: MatDialog
-  ) { }
+  protected readonly sharedUnits = computed<UnitSelectionItem[]>(() => this.availableUnits().map(unit => ({
+    unitId: unit.unitId,
+    key: this.formatUnitName(unit.unitKey),
+    unitName: this.formatUnitName(unit.unitName),
+    unitAlias: unit.unitAlias
+  })));
+
+  protected readonly sharedMissingsProfiles = computed(() => this.missingsProfiles().filter(profile => profile.id !== 0));
+  protected readonly jobDefinitionOptions = computed(() => this.availableJobDefinitions().map(jobDefinition => {
+    const label = this.getJobDefinitionLabel(jobDefinition);
+    const meta = this.getJobDefinitionMeta(jobDefinition);
+    const bundleSummary = this.getJobDefinitionBundleSummary(jobDefinition);
+    return {
+      id: jobDefinition.id ?? 0,
+      jobDefinition,
+      label,
+      meta,
+      bundleSummary,
+      summary: [meta, bundleSummary].filter(Boolean).join(' · ')
+    };
+  }));
+
+  private readonly selectedJobDefinitionOption = computed(() => this.jobDefinitionOptions().find(
+    option => option.id === this.selectedJobDefinitionId()
+  ));
+
+  protected readonly selectedJobDefinitionLabel = computed(() => this.selectedJobDefinitionOption()?.label ||
+    this.uiTranslate('coding.job-definition-all'));
+
+  protected readonly selectedJobDefinitionSummary = computed(() => this.selectedJobDefinitionOption()?.summary || '');
+
+  onSharedExport(config: CodebookExportConfig): void {
+    if (this.closing || this.isExportBusy()) return;
+    this.unitList.set([...config.selectedUnits]);
+    this.selectedMissingsProfile.set(config.missingsProfileId);
+    this.draftOptions.update(options => ({ ...options, ...config.contentOptions }));
+    this.exportCodingBook();
+  }
+
+  closeDialog(): void {
+    this.closing = true;
+    this.dialogRef.close(false);
+  }
 
   ngOnInit(): void {
-    this.updateSelectedJobDefinitionDisplay();
-    this.workspaceChanges = this.checkWorkspaceChanges();
+    this.workspaceId = this.appService.selectedWorkspaceId;
+    this.closing$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.closing = true;
+    });
+    this.appService.selectedWorkspaceId$.pipe(
+      filter(workspaceId => workspaceId !== this.workspaceId),
+      take(1),
+      takeUntil(this.closing$),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => this.closeDialog());
     this.loadMissingsProfiles();
     this.loadJobDefinitions();
     this.loadVariableBundles();
     this.loadUnitsWithFileIds();
-
-    this.filterTextChanged
-      .pipe(
-        debounceTime(300),
-        distinctUntilChanged()
-      )
-      .subscribe(event => {
-        this.applyFilter(event);
-      });
-
-    this.validationStateService.validationProgress$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(progress => this.handleValidationProgress(progress));
-
-    this.handleValidationProgress(this.validationStateService.getValidationProgress());
-
-    this.validationStateService.validationResults$
-      .pipe(takeUntil(this.destroy$))
-      .subscribe(results => this.handleValidationResults(results));
-
-    this.handleValidationResults(this.validationStateService.getValidationResults());
-  }
-
-  ngOnDestroy(): void {
-    this.destroy$.next();
-    this.destroy$.complete();
-    this.stopCodebookPolling();
-  }
-
-  applyFilter(event: Event): void {
-    const filterValue = (event.target as HTMLInputElement).value;
-    this.dataSource.filter = filterValue.trim().toLowerCase();
   }
 
   private loadUnitsWithFileIds(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
+    const workspaceId = this.workspaceId;
     if (workspaceId) {
-      this.isLoading = true;
-
-      this.fileService.getUnitsWithFileIds(workspaceId).subscribe({
-        next: units => {
-          if (units && units.length > 0) {
-            this.availableUnits = units.map((unit: { id: number; unitId: string; fileName: string; data: string }) => ({
-              unitId: unit.id,
-              unitKey: unit.unitId,
-              unitName: unit.fileName,
-              unitAlias: null,
-              unitData: unit.data
-            }));
-            this.dataSource.data = this.availableUnits;
-            this.dataSource.filterPredicate = (data, filter: string) => {
-              const formattedName = this.formatUnitName(data.unitName).toLowerCase();
-              return formattedName.includes(filter);
-            };
-
-            this.unitList = [];
-            this.applyQuickFilterUnitSelection();
+      this.isLoading.set(true);
+      this.fileService
+        .getUnitsWithFileIds(workspaceId)
+        .pipe(
+          takeUntilWorkspaceChanged(this.appService, workspaceId),
+          takeUntil(this.closing$),
+          takeUntilDestroyed(this.destroyRef)
+        )
+        .subscribe({
+          next: units => {
+            if (units && units.length > 0) {
+              this.availableUnits.set(
+                units.map((unit: { id: number; unitId: string; fileName: string; data: string }) => ({
+                  unitId: unit.id,
+                  unitKey: unit.unitId,
+                  unitName: unit.fileName,
+                  unitAlias: null,
+                  unitData: unit.data
+                }))
+              );
+              this.unitList.set([]);
+              this.applyQuickFilterUnitSelection();
+            }
+            this.isLoading.set(false);
+          },
+          error: () => {
+            this.isLoading.set(false);
           }
-          this.isLoading = false;
-        },
-        error: () => {
-          this.isLoading = false;
-        }
-      });
+        });
     }
-  }
-
-  toggleUnitSelection(unitId: number, isSelected: boolean): void {
-    if (isSelected) {
-      if (!this.unitList.includes(unitId)) {
-        this.unitList.push(unitId);
-      }
-    } else {
-      this.unitList = this.unitList.filter(id => id !== unitId);
-    }
-  }
-
-  isUnitSelected(unitId: number): boolean {
-    return this.unitList.includes(unitId);
   }
 
   formatUnitName(unitName: string): string {
@@ -242,56 +222,44 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
     return unitName;
   }
 
-  toggleAllUnits(isSelected: boolean): void {
-    if (isSelected) {
-      this.unitList = this.availableUnits.map(unit => unit.unitId);
-    } else {
-      this.unitList = [];
-    }
-  }
-
-  private checkWorkspaceChanges(): boolean {
-    return false;
-  }
-
-  onTrainingRequirementChange(
-    trainingRequirement: CodebookTrainingRequirementFilter
-  ): void {
-    this.contentOptions.trainingRequirement = trainingRequirement;
+  onTrainingRequirementChange(trainingRequirement: CodebookTrainingRequirementFilter): void {
+    this.draftOptions.update(current => ({ ...current, trainingRequirement }));
   }
 
   onJobDefinitionFilterChange(jobDefinitionId: number | null): void {
-    this.selectedJobDefinitionId = jobDefinitionId;
-    this.contentOptions.jobDefinitionId = jobDefinitionId;
-    this.updateSelectedJobDefinitionDisplay();
+    this.selectedJobDefinitionId.set(jobDefinitionId);
     this.applyQuickFilterUnitSelection();
   }
 
   onVariableBundleFilterChange(variableBundleIds: number[]): void {
-    this.selectedVariableBundleIds = Array.isArray(variableBundleIds) ?
-      variableBundleIds :
-      [];
-    this.contentOptions.variableBundleIds = this.selectedVariableBundleIds;
+    this.selectedVariableBundleIds.set(Array.isArray(variableBundleIds) ? variableBundleIds : []);
     this.applyQuickFilterUnitSelection();
   }
 
   openJobDefinitionPicker(): void {
-    if (this.isLoadingJobDefinitions) {
+    if (this.isLoadingJobDefinitions()) {
       return;
     }
-
     const dialogData: CodebookJobDefinitionPickerDialogData = {
-      options: this.jobDefinitionOptions,
-      selectedJobDefinitionId: this.selectedJobDefinitionId
+      options: this.jobDefinitionOptions(),
+      selectedJobDefinitionId: this.selectedJobDefinitionId()
     };
-
-    this.dialog.open(CodebookJobDefinitionPickerDialogComponent, {
+    const picker = this.dialog.open(CodebookJobDefinitionPickerDialogComponent, {
       width: '960px',
       maxWidth: '94vw',
       maxHeight: '88vh',
       autoFocus: false,
       data: dialogData
-    }).afterClosed().subscribe(jobDefinitionId => {
+    });
+    this.closing$.pipe(
+      takeUntil(picker.afterClosed()),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(() => picker.close());
+    picker.afterClosed().pipe(
+      takeUntil(this.closing$),
+      takeUntilWorkspaceChanged(this.appService, this.workspaceId),
+      takeUntilDestroyed(this.destroyRef)
+    ).subscribe(jobDefinitionId => {
       if (jobDefinitionId !== undefined) {
         this.onJobDefinitionFilterChange(jobDefinitionId);
       }
@@ -309,16 +277,24 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
     const coderCount = jobDefinition.assignedCoders?.length || 0;
     const caseOrderingMode = this.getJobDefinitionCaseOrderingLabel(jobDefinition);
     const maxCases = jobDefinition.maxCodingCases ?
-      ` · ${this.translateService.instant('coding.job-definition-max-cases', { count: jobDefinition.maxCodingCases })}` :
+      ` · ${this.uiTranslate('coding.job-definition-max-cases', {
+        count: jobDefinition.maxCodingCases
+      })}` :
       '';
-
     const scopeSummary = [
-      this.formatCount(variableCount, 'coding.job-definition-count-variable-one', 'coding.job-definition-count-variable-many'),
+      this.formatCount(
+        variableCount,
+        'coding.job-definition-count-variable-one',
+        'coding.job-definition-count-variable-many'
+      ),
       this.formatCount(unitCount, 'coding.job-definition-count-unit-one', 'coding.job-definition-count-unit-many'),
-      this.formatCount(bundleCount, 'coding.job-definition-count-bundle-one', 'coding.job-definition-count-bundle-many'),
+      this.formatCount(
+        bundleCount,
+        'coding.job-definition-count-bundle-one',
+        'coding.job-definition-count-bundle-many'
+      ),
       this.formatCount(coderCount, 'coding.job-definition-count-coder-one', 'coding.job-definition-count-coder-many')
     ].join(' · ');
-
     return `${scopeSummary} · ${caseOrderingMode}${maxCases}`;
   }
 
@@ -326,172 +302,134 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
     const bundleNames = (jobDefinition.assignedVariableBundles || [])
       .map(bundle => this.getHydratedVariableBundle(bundle.id)?.name || bundle.name)
       .filter((name): name is string => Boolean(name));
-
     if (bundleNames.length === 0) {
       return '';
     }
-
     const visibleNames = bundleNames.slice(0, 2).join(', ');
     const hiddenCount = bundleNames.length - 2;
     return hiddenCount > 0 ?
-      this.translateService.instant('coding.job-definition-bundles-more', { names: visibleNames, count: hiddenCount }) :
-      this.translateService.instant('coding.job-definition-bundles', { names: visibleNames });
+      this.uiTranslate('coding.job-definition-bundles-more', { names: visibleNames, count: hiddenCount }) :
+      this.uiTranslate('coding.job-definition-bundles', { names: visibleNames });
   }
 
   private loadJobDefinitions(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
+    const workspaceId = this.workspaceId;
     if (!workspaceId) {
       return;
     }
-
-    this.isLoadingJobDefinitions = true;
-    this.codingJobBackendService.getJobDefinitions(workspaceId).subscribe({
-      next: jobDefinitions => {
-        this.availableJobDefinitions = jobDefinitions
-          .filter(jobDefinition => jobDefinition.id !== undefined)
-          .sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
-        this.refreshJobDefinitionOptions();
-        this.isLoadingJobDefinitions = false;
-        this.applyQuickFilterUnitSelection();
-      },
-      error: () => {
-        this.availableJobDefinitions = [];
-        this.refreshJobDefinitionOptions();
-        this.isLoadingJobDefinitions = false;
-      }
-    });
+    this.isLoadingJobDefinitions.set(true);
+    this.codingJobBackendService
+      .getJobDefinitions(workspaceId)
+      .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
+        takeUntil(this.closing$),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        next: jobDefinitions => {
+          this.availableJobDefinitions.set(
+            jobDefinitions
+              .filter(jobDefinition => jobDefinition.id !== undefined)
+              .sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
+          );
+          this.isLoadingJobDefinitions.set(false);
+          this.applyQuickFilterUnitSelection();
+        },
+        error: () => {
+          this.availableJobDefinitions.set([]);
+          this.isLoadingJobDefinitions.set(false);
+        }
+      });
   }
 
   private loadVariableBundles(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
+    const workspaceId = this.workspaceId;
     if (!workspaceId) {
       return;
     }
-
-    this.isLoadingVariableBundles = true;
-    this.codingJobBackendService.getVariableBundles(workspaceId).subscribe({
-      next: variableBundles => {
-        this.availableVariableBundles = variableBundles
-          .filter(variableBundle => variableBundle.id !== undefined)
-          .sort((a, b) => a.name.localeCompare(b.name));
-        this.refreshJobDefinitionOptions();
-        this.isLoadingVariableBundles = false;
-        this.applyQuickFilterUnitSelection();
-      },
-      error: () => {
-        this.availableVariableBundles = [];
-        this.refreshJobDefinitionOptions();
-        this.isLoadingVariableBundles = false;
-      }
-    });
+    this.codingJobBackendService
+      .getVariableBundles(workspaceId)
+      .pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId),
+        takeUntil(this.closing$),
+        takeUntilDestroyed(this.destroyRef)
+      )
+      .subscribe({
+        next: variableBundles => {
+          this.availableVariableBundles.set(
+            variableBundles
+              .filter(variableBundle => variableBundle.id !== undefined)
+              .sort((a, b) => a.name.localeCompare(b.name))
+          );
+          this.applyQuickFilterUnitSelection();
+        },
+        error: () => {
+          this.availableVariableBundles.set([]);
+        }
+      });
   }
 
   private applyQuickFilterUnitSelection(): void {
-    if (this.availableUnits.length === 0) {
+    if (this.availableUnits().length === 0) {
       return;
     }
-
     const filterVariableSelections: Map<string, Set<string>>[] = [];
     const selectedJobDefinition = this.getSelectedJobDefinition();
     if (selectedJobDefinition) {
       filterVariableSelections.push(this.getJobDefinitionVariableSelections(selectedJobDefinition));
     }
-
-    if (this.selectedVariableBundleIds.length > 0) {
+    if (this.selectedVariableBundleIds().length > 0) {
       filterVariableSelections.push(this.getSelectedVariableBundleVariableSelections());
     }
-
     if (filterVariableSelections.length === 0) {
-      this.unitList = [];
+      this.unitList.set([]);
       return;
     }
-
     const variableSelections = this.intersectVariableSelectionMaps(filterVariableSelections);
     if (!this.hasVariableSelections(variableSelections)) {
-      this.unitList = [];
+      this.unitList.set([]);
       return;
     }
-
     const unitKeys = new Set(variableSelections.keys());
-    this.unitList = this.availableUnits
-      .filter(unit => (
-        unitKeys.has(this.normalizeUnitKey(unit.unitKey)) ||
-        unitKeys.has(this.normalizeUnitKey(unit.unitName))
-      ))
-      .map(unit => unit.unitId);
+    this.unitList.set(
+      this.availableUnits()
+        .filter(
+          unit => unitKeys.has(this.normalizeUnitKey(unit.unitKey)) || unitKeys.has(this.normalizeUnitKey(unit.unitName))
+        )
+        .map(unit => unit.unitId)
+    );
   }
 
   private getSelectedJobDefinition(): JobDefinition | undefined {
-    if (this.selectedJobDefinitionId === null) {
+    if (this.selectedJobDefinitionId() === null) {
       return undefined;
     }
-
-    return this.availableJobDefinitions.find(
-      jobDefinition => jobDefinition.id === this.selectedJobDefinitionId
-    );
-  }
-
-  private refreshJobDefinitionOptions(): void {
-    this.jobDefinitionOptions = this.availableJobDefinitions
-      .map(jobDefinition => {
-        const label = this.getJobDefinitionLabel(jobDefinition);
-        const meta = this.getJobDefinitionMeta(jobDefinition);
-        const bundleSummary = this.getJobDefinitionBundleSummary(jobDefinition);
-        const summary = [meta, bundleSummary].filter(Boolean).join(' · ');
-        return {
-          id: jobDefinition.id ?? 0,
-          jobDefinition,
-          label,
-          meta,
-          bundleSummary,
-          summary
-        };
-      });
-    this.updateSelectedJobDefinitionDisplay();
-  }
-
-  private updateSelectedJobDefinitionDisplay(): void {
-    const selectedOption = this.jobDefinitionOptions.find(
-      option => option.id === this.selectedJobDefinitionId
-    );
-    this.selectedJobDefinitionLabel = selectedOption?.label ||
-      this.translateService.instant('coding.job-definition-all');
-    this.selectedJobDefinitionSummary = selectedOption?.summary || '';
+    return this.availableJobDefinitions().find(jobDefinition => jobDefinition.id === this.selectedJobDefinitionId());
   }
 
   private getSelectedVariableBundles(): VariableBundle[] {
-    if (this.selectedVariableBundleIds.length === 0) {
+    if (this.selectedVariableBundleIds().length === 0) {
       return [];
     }
-
-    return this.availableVariableBundles.filter(variableBundle => (
-      this.selectedVariableBundleIds.includes(variableBundle.id)
-    ));
+    return this.availableVariableBundles().filter(variableBundle => this.selectedVariableBundleIds().includes(variableBundle.id)
+    );
   }
 
   private getSelectedVariableBundleVariableSelections(): Map<string, Set<string>> {
     const variableSelections = new Map<string, Set<string>>();
-    this.getSelectedVariableBundles()
-      .forEach(variableBundle => this.addVariableSelections(
-        variableSelections,
-        variableBundle.variables
-      ));
+    this.getSelectedVariableBundles().forEach(variableBundle => this.addVariableSelections(variableSelections, variableBundle.variables)
+    );
     return variableSelections;
   }
 
-  private intersectVariableSelectionMaps(
-    selectionMaps: Map<string, Set<string>>[]
-  ): Map<string, Set<string>> {
+  private intersectVariableSelectionMaps(selectionMaps: Map<string, Set<string>>[]): Map<string, Set<string>> {
     const [firstSelectionMap, ...otherSelectionMaps] = selectionMaps;
     if (!firstSelectionMap) {
       return new Map<string, Set<string>>();
     }
-
     const intersection = new Map(
-      [...firstSelectionMap.entries()]
-        .map(([unitKey, variableIds]) => [unitKey, new Set(variableIds)])
+      [...firstSelectionMap.entries()].map(([unitKey, variableIds]) => [unitKey, new Set(variableIds)])
     );
-
     otherSelectionMaps.forEach(selectionMap => {
       [...intersection.entries()].forEach(([unitKey, variableIds]) => {
         const nextVariableIds = selectionMap.get(unitKey);
@@ -499,7 +437,6 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
           intersection.delete(unitKey);
           return;
         }
-
         const intersectedVariableIds = new Set(
           [...variableIds].filter(variableId => nextVariableIds.has(variableId))
         );
@@ -507,28 +444,19 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
           intersection.delete(unitKey);
           return;
         }
-
         intersection.set(unitKey, intersectedVariableIds);
       });
     });
-
     return intersection;
   }
 
-  private getJobDefinitionVariableSelections(
-    jobDefinition: JobDefinition
-  ): Map<string, Set<string>> {
+  private getJobDefinitionVariableSelections(jobDefinition: JobDefinition): Map<string, Set<string>> {
     const variableSelections = new Map<string, Set<string>>();
     this.addVariableSelections(variableSelections, jobDefinition.assignedVariables || []);
-    (jobDefinition.assignedVariableBundles || [])
-      .forEach(bundle => {
-        const hydratedBundle = this.getHydratedVariableBundle(bundle.id);
-        this.addVariableSelections(
-          variableSelections,
-          hydratedBundle?.variables || []
-        );
-      });
-
+    (jobDefinition.assignedVariableBundles || []).forEach(bundle => {
+      const hydratedBundle = this.getHydratedVariableBundle(bundle.id);
+      this.addVariableSelections(variableSelections, hydratedBundle?.variables || []);
+    });
     return variableSelections;
   }
 
@@ -536,17 +464,17 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
     if (bundleId === undefined) {
       return undefined;
     }
-
-    return this.availableVariableBundles.find(
-      availableBundle => availableBundle.id === bundleId
-    );
+    return this.availableVariableBundles().find(availableBundle => availableBundle.id === bundleId);
   }
 
-  private getJobDefinitionVariables(jobDefinition: JobDefinition): Array<{ unitName?: string; variableId?: string }> {
+  private getJobDefinitionVariables(jobDefinition: JobDefinition): Array<{
+    unitName?: string;
+    variableId?: string;
+  }> {
     const directVariables = jobDefinition.assignedVariables || [];
-    const bundleVariables = (jobDefinition.assignedVariableBundles || [])
-      .flatMap(bundle => this.getHydratedVariableBundle(bundle.id)?.variables || bundle.variables || []);
-
+    const bundleVariables = (jobDefinition.assignedVariableBundles || []).flatMap(
+      bundle => this.getHydratedVariableBundle(bundle.id)?.variables || bundle.variables || []
+    );
     return [...directVariables, ...bundleVariables];
   }
 
@@ -556,7 +484,6 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
         .map(variable => `${this.normalizeUnitKey(variable.unitName)}:${variable.variableId || ''}`)
         .filter(variableKey => variableKey !== ':')
     );
-
     return variableKeys.size;
   }
 
@@ -566,47 +493,43 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
         .map(variable => this.normalizeUnitKey(variable.unitName))
         .filter(Boolean)
     );
-
     return unitKeys.size;
   }
 
   private getJobDefinitionStatusLabel(jobDefinition: JobDefinition): string {
     const status = jobDefinition.status || 'draft';
-    return this.translateService.instant(`coding-job-definition-dialog.status.definition.${status}`);
+    return this.uiTranslate(`coding-job-definition-dialog.status.definition.${status}`);
   }
 
   private getJobDefinitionCaseOrderingLabel(jobDefinition: JobDefinition): string {
     const caseOrderingMode = jobDefinition.caseOrderingMode || 'continuous';
-    return this.translateService.instant(`coding.job-definition-case-ordering-${caseOrderingMode}`);
+    return this.uiTranslate(`coding.job-definition-case-ordering-${caseOrderingMode}`);
   }
 
   private formatCount(count: number, singularKey: string, pluralKey: string): string {
-    return this.translateService.instant(count === 1 ? singularKey : pluralKey, { count });
+    return this.uiTranslate(count === 1 ? singularKey : pluralKey, { count });
   }
 
   private addVariableSelections(
     variableSelections: Map<string, Set<string>>,
-    variables: Array<{ unitName?: string; variableId?: string }>
+    variables: Array<{
+      unitName?: string;
+      variableId?: string;
+    }>
   ): void {
     variables.forEach(variable => {
       const unitKey = this.normalizeUnitKey(variable.unitName);
-      const variableId = this.normalizeVariableIdForUnit(
-        unitKey,
-        variable.variableId
-      );
+      const variableId = this.normalizeVariableIdForUnit(unitKey, variable.variableId);
       if (!unitKey || !variableId) {
         return;
       }
-
       const variableIds = variableSelections.get(unitKey) ?? new Set<string>();
       variableIds.add(variableId);
       variableSelections.set(unitKey, variableIds);
     });
   }
 
-  private hasVariableSelections(
-    variableSelections: Map<string, Set<string>>
-  ): boolean {
+  private hasVariableSelections(variableSelections: Map<string, Set<string>>): boolean {
     return [...variableSelections.values()].some(variableIds => variableIds.size > 0);
   }
 
@@ -617,177 +540,90 @@ export class ExportCodingBookComponent implements OnInit, OnDestroy {
       .toUpperCase();
   }
 
-  private normalizeVariableIdForUnit(
-    unitKey: string,
-    value: string | undefined
-  ): string {
+  private normalizeVariableIdForUnit(unitKey: string, value: string | undefined): string {
     const variableId = (value || '').trim();
     if (!unitKey || !variableId) {
       return '';
     }
-
-    const unit = this.availableUnits.find(availableUnit => (
-      this.normalizeUnitKey(availableUnit.unitKey) === unitKey ||
-      this.normalizeUnitKey(availableUnit.unitName) === unitKey
-    ));
+    const unit = this.availableUnits().find(
+      availableUnit => this.normalizeUnitKey(availableUnit.unitKey) === unitKey ||
+        this.normalizeUnitKey(availableUnit.unitName) === unitKey
+    );
     if (!unit?.unitData) {
       return variableId;
     }
-
     try {
       const scheme = JSON.parse(unit.unitData) as {
-        variableCodings?: Array<{ id?: string; alias?: string }>;
+        variableCodings?: Array<{
+          id?: string;
+          alias?: string;
+        }>;
       };
       const variableCodings = scheme.variableCodings || [];
-      const matchingVariableCoding = variableCodings
-        .find(variableCoding => variableCoding.alias?.trim() === variableId) ||
-        variableCodings
-          .find(variableCoding => variableCoding.id?.trim() === variableId);
-
-      return matchingVariableCoding?.alias?.trim() ||
-        matchingVariableCoding?.id?.trim() ||
-        variableId;
+      const matchingVariableCoding =
+        variableCodings.find(variableCoding => variableCoding.alias?.trim() === variableId) ||
+        variableCodings.find(variableCoding => variableCoding.id?.trim() === variableId);
+      return matchingVariableCoding?.alias?.trim() || matchingVariableCoding?.id?.trim() || variableId;
     } catch {
       return variableId;
     }
   }
 
-  private handleValidationResults(results: ValidateCodingCompletenessResponseDto | null): void {
-    this.validationResults = results;
-    if (results) {
-      this.validationCacheKey = results.cacheKey || null;
-    }
-  }
-
-  private handleValidationProgress(progress: ValidationProgress): void {
-    this.validationProgress = progress;
-    this.isValidating = progress.status === 'loading' || progress.status === 'processing';
-  }
-
   private loadMissingsProfiles(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
+    const workspaceId = this.workspaceId;
     if (workspaceId) {
-      this.missingsProfileService.getMissingsProfiles(workspaceId).subscribe({
-        next: profiles => {
-          this.missingsProfiles = [{ id: 0, label: '' }, ...profiles.map((profile: { label: string; id: number }) => ({ id: profile.id ?? 0, label: profile.label }))];
-          this.selectedMissingsProfile = 0;
-          this.contentOptions.missingsProfile = this.selectedMissingsProfile.toString();
-        },
-        error: () => {
-          // Error occurred while loading missings profiles
-        }
-      });
+      this.missingsProfileService
+        .getMissingsProfiles(workspaceId)
+        .pipe(
+          takeUntilWorkspaceChanged(this.appService, workspaceId),
+          takeUntil(this.closing$),
+          takeUntilDestroyed(this.destroyRef),
+          catchError(() => of([]))
+        )
+        .subscribe({
+          next: profiles => {
+            this.missingsProfiles.set([
+              { id: 0, label: '' },
+              ...profiles.map((profile: { label: string; id: number }) => ({
+                id: profile.id ?? 0,
+                label: profile.label
+              }))
+            ]);
+          }
+        });
     }
   }
 
   exportCodingBook(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
+    const workspaceId = this.workspaceId;
+    const units = this.unitList();
+    if (this.closing || this.isExportBusy() || !workspaceId || workspaceId !== this.appService.selectedWorkspaceId || units.length === 0) {
       return;
     }
-    if (this.unitList.length === 0) {
-      return;
-    }
 
-    this.contentOptions.missingsProfile = this.selectedMissingsProfile.toString();
-    this.contentOptions.jobDefinitionId = this.selectedJobDefinitionId;
-    this.contentOptions.variableBundleIds = this.selectedVariableBundleIds;
-    this.codebookJobStatus = 'pending';
-    this.codebookJobProgress = 0;
-    this.codebookJobError = null;
-    this.codebookJobId = null;
-
-    this.exportService.startCodebookJob(
-      workspaceId,
-      this.contentOptions.missingsProfile,
-      this.contentOptions,
-      this.unitList
-    ).subscribe({
-      next: response => {
-        this.codebookJobId = response.jobId;
-        this.startCodebookPolling(workspaceId, response.jobId);
-      },
-      error: () => {
-        this.codebookJobStatus = 'failed';
-        this.codebookJobError = 'Failed to start codebook generation job';
-      }
-    });
+    this.job.start(workspaceId, [...units], {
+      ...this.contentOptions(),
+      missingsProfile: this.selectedMissingsProfile().toString(),
+      variableBundleIds: [...this.selectedVariableBundleIds()]
+    }, (file, format) => this.saveFile(file, format));
   }
 
-  private startCodebookPolling(workspaceId: number, jobId: string): void {
-    this.stopCodebookPolling();
-
-    this.codebookPollingSubscription = interval(1500)
-      .pipe(
-        takeUntil(this.destroy$),
-        switchMap(() => this.exportService.getCodebookJobStatus(workspaceId, jobId))
-      )
-      .subscribe({
-        next: status => {
-          if (!status.status && status.error) {
-            this.codebookJobStatus = 'failed';
-            this.codebookJobError = status.error;
-            this.stopCodebookPolling();
-            return;
-          }
-
-          this.codebookJobProgress = status.progress || 0;
-
-          if (status.status === 'completed') {
-            this.codebookJobStatus = 'completed';
-            this.stopCodebookPolling();
-            this.downloadCodebookResult(workspaceId, jobId);
-          } else if (status.status === 'failed') {
-            this.codebookJobStatus = 'failed';
-            this.codebookJobError = status.error || 'Codebook generation failed';
-            this.stopCodebookPolling();
-          } else if (status.status === 'processing') {
-            this.codebookJobStatus = 'processing';
-          } else {
-            this.codebookJobStatus = 'pending';
-          }
-        },
-        error: () => {
-          this.codebookJobStatus = 'failed';
-          this.codebookJobError = 'Failed to get job status';
-          this.stopCodebookPolling();
-        }
-      });
-  }
-
-  private stopCodebookPolling(): void {
-    if (this.codebookPollingSubscription) {
-      this.codebookPollingSubscription.unsubscribe();
-      this.codebookPollingSubscription = null;
+  private saveFile(file: Blob, format: CodeBookContentSetting['exportFormat']): void {
+    const url = window.URL.createObjectURL(file);
+    const link = document.createElement('a');
+    const timestamp = this.datePipe.transform(new Date(), 'yyyyMMdd_HHmmss');
+    link.href = url;
+    link.download = `codebook_${timestamp}.${format.toLowerCase()}`;
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      window.URL.revokeObjectURL(url);
     }
   }
 
-  private downloadCodebookResult(workspaceId: number, jobId: string): void {
-    this.exportService.downloadCodebookFile(workspaceId, jobId).subscribe({
-      next: blob => {
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        const timestamp = this.datePipe.transform(new Date(), 'yyyyMMdd_HHmmss');
-        const fileExtension = this.contentOptions.exportFormat.toLowerCase();
-        a.href = url;
-        a.download = `codebook_${timestamp}.${fileExtension}`;
-        document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(url);
-        document.body.removeChild(a);
-      },
-      error: () => {
-        this.codebookJobStatus = 'failed';
-        this.codebookJobError = 'Failed to download codebook file';
-      }
-    });
-  }
-
-  resetCodebookJob(): void {
-    this.codebookJobId = null;
-    this.codebookJobStatus = 'idle';
-    this.codebookJobProgress = 0;
-    this.codebookJobError = null;
-    this.stopCodebookPolling();
+  protected resetCodebookJob(): void {
+    this.job.reset();
   }
 }

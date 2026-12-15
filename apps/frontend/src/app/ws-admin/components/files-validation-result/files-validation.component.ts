@@ -1,16 +1,16 @@
 import {
-  ChangeDetectionStrategy,
-  ChangeDetectorRef,
-  Component,
-  inject,
-  OnInit
+  ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal, computed
 } from '@angular/core';
-import { firstValueFrom, of, timer } from 'rxjs';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import {
+  firstValueFrom, from, Observable, of, Subject, timer
+} from 'rxjs';
 import {
   filter,
   finalize,
   switchMap,
   take,
+  takeUntil,
   tap
 } from 'rxjs/operators';
 import { MetadataResolver } from '@iqb/metadata-resolver';
@@ -33,6 +33,9 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { applyTestletExclusion } from './testlet-exclusion-policy';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
+import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
 import { WorkspaceService } from '../../../workspace/services/workspace.service';
 import { FileService } from '../../../shared/services/file/file.service';
 import { TestResultService } from '../../../shared/services/test-result/test-result.service';
@@ -55,112 +58,25 @@ import {
 import { MetadataDialogComponent } from '../../../shared/dialogs/metadata-dialog/metadata-dialog.component';
 import { base64ToUtf8 } from '../../../shared/utils/common-utils';
 import { BookletInfoDto } from '../../../../../../../api-dto/booklet-info/booklet-info.dto';
-import { BookletTestletDto } from '../../../../../../../api-dto/booklet-info/booklet-testlet.dto';
-import { BookletUnitDto } from '../../../../../../../api-dto/booklet-info/booklet-unit.dto';
 import { ValidationService } from '../../../shared/services/validation/validation.service';
 import { ValidationTaskDto } from '../../../models/validation-task.dto';
 import { ResourcePackagesDialogComponent } from '../resource-packages-dialog/resource-packages-dialog.component';
 
+import {
+  buildFilesValidationViewModel,
+  createEmptyValidationSummary,
+  ExpandedFilesLists,
+  FilteredTestTaker,
+  FilesValidation,
+  FilesValidationView,
+  isValidationUnitIgnored,
+  UNIT_FILE_CARDS, ValidationIgnoreContext, ValidationSummary
+} from './files-validation-view-model';
+
 const VALIDATION_REFRESH_POLL_INTERVAL_MS = 300;
 
-type FileStatus = {
-  filename: string;
-  exists: boolean;
-  schemaValid?: boolean;
-  schemaErrors?: string[];
-  schemaWarnings?: string[];
-  ignored?: boolean;
-  parents?: string[];
-};
-
-type TestletDto = {
-  id: string;
-  label?: string;
-  ignored?: boolean;
-};
-
-type DataValidation = {
-  complete: boolean;
-  missing: string[];
-  missingUnitsPerBooklet?: { booklet: string; missingUnits: string[] }[];
-  unitsWithoutPlayer?: string[];
-  missingRefsPerUnit?: { unit: string; missingRefs: string[] }[];
-  files: FileStatus[];
-  testlets?: TestletDto[];
-};
-
-type FilteredTestTaker = {
-  testTaker: string;
-  mode: string;
-  login: string;
-  consider?: boolean | null;
-};
-
-type FilesValidation = {
-  testTaker: string,
-  testTakerSchemaValid?: boolean;
-  testTakerSchemaErrors?: string[];
-  booklets: DataValidation;
-  units: DataValidation;
-  schemes: DataValidation;
-  schemer: DataValidation;
-  definitions: DataValidation;
-  player: DataValidation;
-  metadata: DataValidation;
-};
-
-interface ExpandedFilesLists {
-  booklets: boolean;
-  units: boolean;
-  schemes: boolean;
-  schemer: boolean;
-  definitions: boolean;
-  player: boolean;
-  metadata: boolean;
-}
-
-interface SectionSummary {
-  complete: number;
-  incomplete: number;
-  missingFiles: number;
-  missingFileNames: string[];
-}
-
-interface ValidationSummary {
-  totalTestTakers: number;
-  validTestTakerXmls: number;
-  invalidTestTakerXmls: number;
-  booklets: SectionSummary;
-  units: SectionSummary;
-  schemes: SectionSummary;
-  schemer: SectionSummary;
-  definitions: SectionSummary;
-  player: SectionSummary;
-  metadata: SectionSummary;
-}
-
-type ValidationSectionKey = keyof ExpandedFilesLists;
-
-interface MissingRelationInfo {
-  all: string[];
-  preview: string[];
-  remaining: number;
-}
-
-interface DerivedDataValidation extends DataValidation {
-  existingCount: number;
-  missingCount: number;
-  filteredMissingCount: number;
-  isCompleteForView: boolean;
-  relatedEntitiesByMissingFile: Record<string, MissingRelationInfo>;
-}
-
-type FilesValidationView = Omit<FilesValidation, ValidationSectionKey> & {
-  [K in ValidationSectionKey]: DerivedDataValidation;
-};
-
 @Component({
-  selector: 'files-validation-dialog',
+  selector: 'coding-box-files-validation-dialog',
   templateUrl: './files-validation.component.html',
   imports: [
     MatDialogModule,
@@ -180,9 +96,13 @@ type FilesValidationView = Omit<FilesValidation, ValidationSectionKey> & {
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export class FilesValidationDialogComponent implements OnInit {
+  private readonly uiTranslate = injectUiTranslator();
+
+  protected readonly onActionKeydown = activateOnKeyboard;
+
   dialogRef = inject<MatDialogRef<FilesValidationDialogComponent>>(MatDialogRef);
   private dialog = inject(MatDialog);
-  private cdr = inject(ChangeDetectorRef);
+  private readonly destroyRef = inject(DestroyRef);
 
   data = inject<{
     validationResults: FilesValidation[];
@@ -194,36 +114,51 @@ export class FilesValidationDialogComponent implements OnInit {
     workspaceId?: number;
   }>(MAT_DIALOG_DATA);
 
-  expandedFilesLists: Map<string, ExpandedFilesLists> = new Map();
+  readonly expandedFilesLists = signal<Map<string, ExpandedFilesLists>>(new Map());
 
-  filteredTestTakers: FilteredTestTaker[] = [];
-  duplicateTestTakers: DuplicateTestTaker[] = [];
-  unusedTestFiles: UnusedTestFile[] = [];
-  geogebra?: GeoGebraValidationResult;
-  replayCompatibilityWarnings: ReplayCompatibilityWarning[] = [];
-  validationResults: FilesValidationView[] = [];
+  protected readonly filteredTestTakers = signal<FilteredTestTaker[]>([]);
+  protected readonly duplicateTestTakers = signal<DuplicateTestTaker[]>([]);
+  readonly unusedTestFiles = signal<UnusedTestFile[]>([]);
+  protected readonly geogebra = signal<GeoGebraValidationResult | undefined>(undefined);
+  protected readonly replayCompatibilityWarnings = signal<ReplayCompatibilityWarning[]>([]);
+  protected readonly unitFileCards = UNIT_FILE_CARDS;
+  protected readonly validationResults = signal<FilesValidationView[]>([]);
 
-  selection = new SelectionModel<FilteredTestTaker>(true, []);
-  duplicateSelection = new Map<string, string>(); // Maps login to selected testTaker file
+  readonly selection = new SelectionModel<FilteredTestTaker>(true, []);
+  private readonly selectionChanges = toSignal(this.selection.changed, { initialValue: null });
+
+  // Read the selected collection lazily, once per render rather than once per batch item.
+  protected readonly selectedTestTakerCount = computed(() => {
+    this.selectionChanges();
+    return this.selection.selected.length;
+  });
+
+  readonly duplicateSelection = signal(new Map<string, string>()); // Maps login to selected testTaker file
 
   unusedFilesSelection = new SelectionModel<UnusedTestFile>(true, []);
-  allUnusedFilesSelected = false;
-  isDeletingUnusedFiles = false;
+  protected readonly allUnusedFilesSelected = signal(false);
+  protected readonly isDeletingUnusedFiles = signal(false);
 
-  modeGroups: { mode: string, count: number }[] = [];
+  protected readonly modeGroups = signal<{
+    mode: string;
+    count: number;
+  }[]>([]);
 
-  allSelected = false;
-  isResolvingDuplicates = false;
+  protected readonly allSelected = signal(false);
+  protected readonly isResolvingDuplicates = signal(false);
 
-  ignoredUnits = new Set<string>();
-  ignoredBooklets = new Set<string>();
-  ignoredTestlets: { bookletId: string; testletId: string }[] = [];
+  readonly ignoredUnits = signal(new Set<string>());
+  readonly ignoredBooklets = signal(new Set<string>());
+  readonly ignoredTestlets = signal<{
+    bookletId: string;
+    testletId: string;
+  }[]>([]);
 
-  bookletData: Map<string, BookletInfoDto> = new Map();
-  expandedBooklets: Set<string> = new Set();
-  loadingBooklets: Set<string> = new Set();
-  isApplyingTestletBulk = false;
-  selectedTabIndex = 0;
+  protected readonly bookletData = signal<Map<string, BookletInfoDto>>(new Map());
+  protected readonly expandedBooklets = signal<Set<string>>(new Set());
+  protected readonly loadingBooklets = signal<Set<string>>(new Set());
+  protected readonly isApplyingTestletBulk = signal(false);
+  protected readonly selectedTabIndex = signal(0);
 
   private workspaceService = inject(WorkspaceService);
   private fileService = inject(FileService);
@@ -232,183 +167,61 @@ export class FilesValidationDialogComponent implements OnInit {
   private validationService = inject(ValidationService);
   private translate = inject(TranslateService);
 
-  isExcluding = false;
-  excludingProgress = 0;
+  protected readonly isExcluding = signal(false);
+  protected readonly excludingProgress = signal(0);
 
-  isConsidering = false;
-  consideringProgress = 0;
-  isRefreshingValidation = false;
-  refreshValidationProgress = 0;
-  refreshValidationProgressMessage = '';
-  isInstallingCompatibleAspectPlayer = false;
+  protected readonly isConsidering = signal(false);
+  protected readonly consideringProgress = signal(0);
+  protected readonly isRefreshingValidation = signal(false);
+  protected readonly refreshValidationProgress = signal(0);
+  protected readonly refreshValidationProgressMessage = signal('');
+  protected readonly isInstallingCompatibleAspectPlayer = signal(false);
 
-  summary: ValidationSummary = {
-    totalTestTakers: 0,
-    validTestTakerXmls: 0,
-    invalidTestTakerXmls: 0,
-    booklets: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    },
-    units: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    },
-    schemes: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    },
-    schemer: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    },
-    definitions: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    },
-    player: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    },
-    metadata: {
-      complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-    }
-  };
+  readonly summary = signal<ValidationSummary>(createEmptyValidationSummary());
 
-  expandedSummaryLists: Set<string> = new Set();
-  private readonly relationPreviewLimit = 3;
+  readonly expandedSummaryLists = signal<Set<string>>(new Set());
 
-  toggleSummaryList(section: string): void {
-    if (this.expandedSummaryLists.has(section)) {
-      this.expandedSummaryLists.delete(section);
+  protected toggleSummaryList(section: string): void {
+    if (this.expandedSummaryLists().has(section)) {
+      this.expandedSummaryLists.update(value => {
+        const next = new Set(value);
+        next.delete(section);
+        return next;
+      });
     } else {
-      this.expandedSummaryLists.add(section);
+      this.expandedSummaryLists.update(value => {
+        const next = new Set(value);
+        next.add(section);
+        return next;
+      });
     }
   }
 
-  isSummaryListExpanded(section: string): boolean {
-    return this.expandedSummaryLists.has(section);
+  protected isSummaryListExpanded(section: string): boolean {
+    return this.expandedSummaryLists().has(section);
   }
 
-  private calculateSummary(): void {
-    if (!this.validationResults.length) {
-      this.summary = {
-        totalTestTakers: 0,
-        validTestTakerXmls: 0,
-        invalidTestTakerXmls: 0,
-        booklets: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        },
-        units: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        },
-        schemes: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        },
-        schemer: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        },
-        definitions: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        },
-        player: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        },
-        metadata: {
-          complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-        }
-      };
-      return;
-    }
-
-    const summaryData: ValidationSummary = {
-      totalTestTakers: this.validationResults.length,
-      validTestTakerXmls: 0,
-      invalidTestTakerXmls: 0,
-      booklets: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      },
-      units: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      },
-      schemes: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      },
-      schemer: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      },
-      definitions: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      },
-      player: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      },
-      metadata: {
-        complete: 0, incomplete: 0, missingFiles: 0, missingFileNames: []
-      }
+  private validationIgnoreContext(): ValidationIgnoreContext {
+    return {
+      ignoredUnits: this.ignoredUnits(),
+      ignoredBooklets: this.ignoredBooklets(),
+      ignoredTestlets: this.ignoredTestlets(),
+      bookletData: this.bookletData()
     };
-
-    const missingFilesSets = {
-      booklets: new Set<string>(),
-      units: new Set<string>(),
-      schemes: new Set<string>(),
-      schemer: new Set<string>(),
-      definitions: new Set<string>(),
-      player: new Set<string>(),
-      metadata: new Set<string>()
-    };
-
-    this.validationResults.forEach(val => {
-      if (val.testTakerSchemaValid === false) {
-        summaryData.invalidTestTakerXmls += 1;
-      } else {
-        summaryData.validTestTakerXmls += 1;
-      }
-
-      const updateSectionStats = (section: keyof typeof missingFilesSets, data: DerivedDataValidation) => {
-        if (data.isCompleteForView) {
-          summaryData[section].complete += 1;
-        } else {
-          summaryData[section].incomplete += 1;
-        }
-
-        if (data.files) {
-          data.files.forEach(f => {
-            if (!f.exists) {
-              if (section === 'units' && this.isUnitIgnored(f.filename)) {
-                return;
-              }
-              missingFilesSets[section].add(f.filename);
-            }
-          });
-        }
-      };
-
-      updateSectionStats('booklets', val.booklets);
-      updateSectionStats('units', val.units);
-      updateSectionStats('schemes', val.schemes);
-      updateSectionStats('schemer', val.schemer);
-      updateSectionStats('definitions', val.definitions);
-      updateSectionStats('player', val.player);
-      updateSectionStats('metadata', val.metadata);
-    });
-
-    // Sort missing files and assign to summary
-    (Object.keys(missingFilesSets) as (keyof typeof missingFilesSets)[]).forEach(section => {
-      summaryData[section].missingFileNames = Array.from(missingFilesSets[section]).sort();
-      summaryData[section].missingFiles = summaryData[section].missingFileNames.length;
-    });
-
-    this.summary = summaryData;
   }
 
   private rebuildValidationResults(): void {
-    const rawResults = this.data.validationResults || [];
-    this.validationResults = rawResults.map(result => this.createValidationView(result));
-    this.calculateSummary();
-    this.cdr.markForCheck();
+    const view = buildFilesValidationViewModel(this.data.validationResults || [], this.validationIgnoreContext());
+    this.validationResults.set(view.results);
+    this.summary.set(view.summary);
   }
 
   private resetExpandedFilesLists(results: FilesValidation[]): void {
-    const previous = new Map(this.expandedFilesLists);
-    this.expandedFilesLists.clear();
+    const previous = this.expandedFilesLists();
+    const next = new Map<string, ExpandedFilesLists>();
     results.forEach(val => {
       const prev = previous.get(val.testTaker);
-      this.expandedFilesLists.set(val.testTaker, {
+      next.set(val.testTaker, {
         booklets: prev?.booklets || false,
         units: prev?.units || false,
         schemes: prev?.schemes || false,
@@ -418,39 +231,44 @@ export class FilesValidationDialogComponent implements OnInit {
         metadata: prev?.metadata || false
       });
     });
+    this.expandedFilesLists.set(next);
+  }
+
+  private resetDuplicateSelection(): void {
+    const next = new Map<string, string>();
+    this.duplicateTestTakers().forEach(duplicate => {
+      if (duplicate.occurrences.length > 0) {
+        next.set(duplicate.login, duplicate.occurrences[0].testTaker);
+      }
+    });
+    this.duplicateSelection.set(next);
   }
 
   private updateModeGroups(): void {
     const modeMap = new Map<string, number>();
-    this.filteredTestTakers
+    this.filteredTestTakers()
       .filter(item => this.isKnownTestTaker(item))
       .forEach(item => {
         const count = modeMap.get(item.mode) || 0;
         modeMap.set(item.mode, count + 1);
       });
-    this.modeGroups = Array.from(modeMap.entries()).map(([mode, count]) => ({ mode, count }));
+    this.modeGroups.set(Array.from(modeMap.entries()).map(([mode, count]) => ({ mode, count })));
   }
 
   private applyValidationResultData(resultDto: FileValidationResultDto): void {
     const filteredResults = (resultDto.validationResults || []).filter(v => !!v?.testTaker) as FilesValidation[];
     this.data.validationResults = filteredResults;
-    this.filteredTestTakers = resultDto.filteredTestTakers || [];
-    this.duplicateTestTakers = resultDto.duplicateTestTakers || [];
-    this.unusedTestFiles = resultDto.unusedTestFiles || [];
-    this.geogebra = resultDto.geogebra;
-    this.replayCompatibilityWarnings = resultDto.replayCompatibilityWarnings || [];
+    this.filteredTestTakers.set(resultDto.filteredTestTakers || []);
+    this.duplicateTestTakers.set(resultDto.duplicateTestTakers || []);
+    this.unusedTestFiles.set(resultDto.unusedTestFiles || []);
+    this.geogebra.set(resultDto.geogebra);
+    this.replayCompatibilityWarnings.set(resultDto.replayCompatibilityWarnings || []);
 
     this.selection.clear();
-    this.allSelected = false;
+    this.allSelected.set(false);
     this.unusedFilesSelection.clear();
-    this.allUnusedFilesSelected = false;
-    this.duplicateSelection.clear();
-
-    this.duplicateTestTakers.forEach(duplicate => {
-      if (duplicate.occurrences.length > 0) {
-        this.duplicateSelection.set(duplicate.login, duplicate.occurrences[0].testTaker);
-      }
-    });
+    this.allUnusedFilesSelected.set(false);
+    this.resetDuplicateSelection();
 
     this.resetExpandedFilesLists(filteredResults);
     this.updateModeGroups();
@@ -458,35 +276,33 @@ export class FilesValidationDialogComponent implements OnInit {
   }
 
   private refreshValidationData(successMessage?: string): void {
-    if (!this.data.workspaceId || this.isRefreshingValidation) {
+    if (!this.data.workspaceId || this.isRefreshingValidation()) {
       return;
     }
 
     const workspaceId = this.data.workspaceId;
-    this.isRefreshingValidation = true;
-    this.refreshValidationProgress = 0;
-    this.refreshValidationProgressMessage = 'Testdateien werden auf Änderungen geprüft...';
-    this.cdr.markForCheck();
+    this.isRefreshingValidation.set(true);
+    this.refreshValidationProgress.set(0);
+    this.refreshValidationProgressMessage.set(this.uiTranslate('ui-text.files-validation.checking-changes'));
 
     this.validationService.createValidationTask(workspaceId, 'testFiles').pipe(
       switchMap(task => this.waitForValidationTask(workspaceId, task)),
       switchMap(task => {
         if (task.status === 'failed') {
-          throw new Error(task.error || 'Validierung fehlgeschlagen');
+          throw new Error(task.error || this.uiTranslate('ui-text.files-validation.validation-failed'));
         }
-        this.refreshValidationProgress = 100;
-        this.refreshValidationProgressMessage = task.progress_message || 'Validierungsergebnis wird geladen...';
-        this.cdr.markForCheck();
+        this.refreshValidationProgress.set(100);
+        this.refreshValidationProgressMessage.set(task.progress_message || this.uiTranslate('test-files.validation.loading-result'));
+
         return this.validationService.getValidationResults(workspaceId, task.id);
       }),
       finalize(() => {
-        this.isRefreshingValidation = false;
-        this.cdr.markForCheck();
+        this.isRefreshingValidation.set(false);
       })
-    ).subscribe({
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: response => {
         if (typeof response === 'boolean') {
-          this.snackBar.open('Validierungsergebnisse konnten nicht aktualisiert werden', 'OK', { duration: 3000 });
+          this.snackBar.open(this.uiTranslate('ui-text.files-validation.refresh-unavailable'), 'OK', { duration: 3000 });
           return;
         }
 
@@ -496,7 +312,7 @@ export class FilesValidationDialogComponent implements OnInit {
         }
       },
       error: () => {
-        this.snackBar.open('Fehler beim Aktualisieren der Validierungsergebnisse', 'OK', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.files-validation.refresh-failed'), 'OK', { duration: 3000 });
       }
     });
   }
@@ -520,21 +336,19 @@ export class FilesValidationDialogComponent implements OnInit {
 
   private updateRefreshValidationProgress(task: ValidationTaskDto): void {
     const progress = task.progress ?? 0;
-    this.refreshValidationProgress = Math.max(this.refreshValidationProgress, progress);
+    this.refreshValidationProgress.set(Math.max(this.refreshValidationProgress(), progress));
     if (task.progress_message) {
-      this.refreshValidationProgressMessage = `${this.refreshValidationProgress}% - ${task.progress_message}`;
+      this.refreshValidationProgressMessage.set(`${this.refreshValidationProgress()}% - ${task.progress_message}`);
     } else {
-      this.refreshValidationProgressMessage =
-        this.refreshValidationProgress >= 100 ?
-          'Validierungsergebnis wird geladen...' :
-          `Validierung wird durchgeführt (${this.refreshValidationProgress}%)...`;
+      this.refreshValidationProgressMessage.set(this.refreshValidationProgress() >= 100 ?
+        this.uiTranslate('test-files.validation.loading-result') :
+        this.uiTranslate('ui-text.files-validation.progress', { value1: this.refreshValidationProgress() }));
     }
-    this.cdr.markForCheck();
   }
 
-  openGeoGebraResourcePackagesDialog(): void {
+  protected openGeoGebraResourcePackagesDialog(): void {
     if (!this.data.workspaceId) {
-      this.snackBar.open('Fehler: Kein Workspace ausgewählt', 'OK', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.coding-management.no-workspace'), 'OK', { duration: 3000 });
       return;
     }
 
@@ -547,26 +361,24 @@ export class FilesValidationDialogComponent implements OnInit {
       }
     });
 
-    dialogRef.afterClosed().subscribe(result => {
+    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
       if (result === true) {
-        this.refreshValidationData('GeoGebra-Ressourcenpakete wurden aktualisiert.');
+        this.refreshValidationData(this.uiTranslate('ui-text.files-validation.geogebra-updated'));
       }
     });
   }
 
-  installCompatibleAspectPlayer(): void {
-    if (!this.data.workspaceId || this.isInstallingCompatibleAspectPlayer) {
+  protected installCompatibleAspectPlayer(): void {
+    if (!this.data.workspaceId || this.isInstallingCompatibleAspectPlayer()) {
       return;
     }
 
-    this.isInstallingCompatibleAspectPlayer = true;
-    this.cdr.markForCheck();
+    this.isInstallingCompatibleAspectPlayer.set(true);
 
     this.fileService.installCompatibleAspectPlayer(this.data.workspaceId)
       .pipe(finalize(() => {
-        this.isInstallingCompatibleAspectPlayer = false;
-        this.cdr.markForCheck();
-      }))
+        this.isInstallingCompatibleAspectPlayer.set(false);
+      })).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: () => {
           this.refreshValidationData(
@@ -583,98 +395,19 @@ export class FilesValidationDialogComponent implements OnInit {
       });
   }
 
-  private createValidationView(result: FilesValidation): FilesValidationView {
-    return {
-      ...result,
-      booklets: this.createDerivedValidation(result.booklets, 'booklets'),
-      units: this.createDerivedValidation(result.units, 'units'),
-      schemes: this.createDerivedValidation(result.schemes, 'schemes'),
-      schemer: this.createDerivedValidation(result.schemer, 'schemer'),
-      definitions: this.createDerivedValidation(result.definitions, 'definitions'),
-      player: this.createDerivedValidation(result.player, 'player'),
-      metadata: this.createDerivedValidation(result.metadata, 'metadata')
-    };
-  }
-
-  private createDerivedValidation(
-    data: DataValidation,
-    sectionType: ValidationSectionKey
-  ): DerivedDataValidation {
-    const existingCount = data.files.filter(file => file.exists).length;
-    const missingFiles = data.files.filter(file => !file.exists);
-    const missingCount = missingFiles.length;
-    const filteredMissingCount = sectionType === 'units' ?
-      missingFiles.filter(file => !this.isUnitIgnored(file.filename)).length :
-      missingCount;
-
-    return {
-      ...data,
-      existingCount,
-      missingCount,
-      filteredMissingCount,
-      isCompleteForView: this.computeSectionComplete(data, sectionType),
-      relatedEntitiesByMissingFile: this.createRelatedEntitiesByMissingFile(data, sectionType, missingFiles)
-    };
-  }
-
-  private createRelatedEntitiesByMissingFile(
-    data: DataValidation,
-    sectionType: ValidationSectionKey,
-    missingFiles: FileStatus[]
-  ): Record<string, MissingRelationInfo> {
-    if (sectionType === 'booklets') {
-      return {};
-    }
-
-    const relations: Record<string, MissingRelationInfo> = {};
-
-    missingFiles.forEach(file => {
-      const relatedEntities = sectionType === 'units' ?
-        this.findBookletsForMissingUnit(data, file.filename) :
-        this.findUnitsForMissingRef(data, file.filename);
-
-      if (relatedEntities.length > 0) {
-        relations[file.filename] = this.createMissingRelationInfo(relatedEntities);
-      }
-    });
-
-    return relations;
-  }
-
-  private createMissingRelationInfo(values: string[]): MissingRelationInfo {
-    const uniqueValues = Array.from(new Set(values));
-    return {
-      all: uniqueValues,
-      preview: uniqueValues.slice(0, this.relationPreviewLimit),
-      remaining: Math.max(0, uniqueValues.length - this.relationPreviewLimit)
-    };
-  }
-
-  private computeSectionComplete(data: DataValidation, sectionType: ValidationSectionKey): boolean {
-    if (data.complete || !data.missing || data.missing.length === 0) {
-      return true;
-    }
-
-    if (sectionType === 'units') {
-      return data.missing.every(unit => this.isUnitIgnored(unit));
-    }
-
-    return false;
-  }
-
   private isKnownTestTaker(item: FilteredTestTaker): boolean {
     return item.consider === true || item.consider === false;
   }
 
-  openAffectedUnitsDialog(title: string, units: string[], onSelect: (unitId: string) => void): void {
+  protected openAffectedUnitsDialog(title: string, units: string[], onSelect: (unitId: string) => void): void {
     if (!units || units.length === 0) {
       return;
     }
 
     const ref = this.dialog.open<
-    AffectedUnitsDialogComponent,
-    { title: string; units: string[] },
-    AffectedUnitsDialogResult
+      AffectedUnitsDialogComponent,
+      { title: string; units: string[] },
+      AffectedUnitsDialogResult
     >(AffectedUnitsDialogComponent, {
       width: '600px',
       maxWidth: '95vw',
@@ -684,7 +417,7 @@ export class FilesValidationDialogComponent implements OnInit {
       }
     });
 
-    ref.afterClosed().subscribe(result => {
+    ref.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(result => {
       if (result?.unitId) {
         onSelect(result.unitId);
       }
@@ -692,64 +425,45 @@ export class FilesValidationDialogComponent implements OnInit {
   }
 
   get knownFilteredTestTakers(): FilteredTestTaker[] {
-    return this.filteredTestTakers.filter(item => this.isKnownTestTaker(item));
+    return this.filteredTestTakers().filter(item => this.isKnownTestTaker(item));
   }
 
   get knownFilteredCount(): number {
     return this.knownFilteredTestTakers.length;
   }
 
-  get filteredTotalCount(): number {
-    return this.filteredTestTakers.length;
-  }
+  protected readonly filteredTotalCount = computed<number>(() => this.filteredTestTakers().length);
 
-  get filteredExcludedCount(): number {
-    return this.filteredTestTakers.filter(item => item.consider === false).length;
-  }
+  protected readonly filteredExcludedCount = computed<number>(() => this.filteredTestTakers().filter(item => item.consider === false).length);
 
   constructor() {
     if (this.data) {
       if (this.data.validationResults) {
-        this.data.validationResults.forEach((val: FilesValidation) => {
-          this.expandedFilesLists.set(val.testTaker, {
-            booklets: false,
-            units: false,
-            schemes: false,
-            schemer: false,
-            definitions: false,
-            player: false,
-            metadata: false
-          });
-        });
+        this.resetExpandedFilesLists(this.data.validationResults);
         this.rebuildValidationResults();
       }
 
       if (this.data.filteredTestTakers) {
-        this.filteredTestTakers = this.data.filteredTestTakers;
+        this.filteredTestTakers.set(this.data.filteredTestTakers);
         this.updateModeGroups();
       }
 
       if (this.data.duplicateTestTakers) {
-        this.duplicateTestTakers = this.data.duplicateTestTakers;
+        this.duplicateTestTakers.set(this.data.duplicateTestTakers);
 
-        // Initialize selection with the first occurrence for each duplicate
-        this.duplicateTestTakers.forEach(duplicate => {
-          if (duplicate.occurrences.length > 0) {
-            this.duplicateSelection.set(duplicate.login, duplicate.occurrences[0].testTaker);
-          }
-        });
+        this.resetDuplicateSelection();
       }
 
       if (this.data.unusedTestFiles) {
-        this.unusedTestFiles = this.data.unusedTestFiles;
+        this.unusedTestFiles.set(this.data.unusedTestFiles);
       }
 
       if (this.data.geogebra) {
-        this.geogebra = this.data.geogebra;
+        this.geogebra.set(this.data.geogebra);
       }
 
       if (this.data.replayCompatibilityWarnings) {
-        this.replayCompatibilityWarnings = this.data.replayCompatibilityWarnings;
+        this.replayCompatibilityWarnings.set(this.data.replayCompatibilityWarnings);
       }
     }
   }
@@ -762,60 +476,38 @@ export class FilesValidationDialogComponent implements OnInit {
 
   loadWorkspaceSettings(): void {
     if (!this.data.workspaceId) return;
-    this.workspaceService.getWorkspaceSettings(this.data.workspaceId).subscribe(settings => {
-      this.ignoredUnits = new Set((settings.ignoredUnits || []).map(u => u.toUpperCase()));
-      this.ignoredBooklets = new Set((settings.ignoredBooklets || []).map(b => b.toUpperCase()));
-      this.ignoredTestlets = (settings.ignoredTestlets || []).map(t => ({ bookletId: t.bookletId.toUpperCase(), testletId: t.testletId.toUpperCase() }));
+    this.workspaceService.getWorkspaceSettings(this.data.workspaceId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(settings => {
+      this.ignoredUnits.set(new Set((settings.ignoredUnits || []).map(u => u.toUpperCase())));
+      this.ignoredBooklets.set(new Set((settings.ignoredBooklets || []).map(b => b.toUpperCase())));
+      this.ignoredTestlets.set((settings.ignoredTestlets || []).map(t => ({ bookletId: t.bookletId.toUpperCase(), testletId: t.testletId.toUpperCase() })));
       this.rebuildValidationResults();
     });
   }
 
-  isUnitIgnored(unit: string, parents?: string[]): boolean {
-    if (!unit) return false;
-    const normalizedUnit = unit.toUpperCase();
-
-    // Direct unit ignore
-    if (this.ignoredUnits.has(normalizedUnit)) return true;
-
-    // Check parent exclusions if parents are provided
-    if (parents && parents.length > 0) {
-      return parents.some(bookletId => {
-        const normalizedBooklet = bookletId.toUpperCase();
-        if (this.ignoredBooklets.has(normalizedBooklet)) return true;
-
-        // Check testlets if we have booklet data loaded
-        const info = this.bookletData.get(normalizedBooklet);
-        if (info && info.testlets) {
-          return info.testlets.some((testlet: BookletTestletDto) => this.isTestletIgnored(normalizedBooklet, testlet.id) &&
-            (testlet.units || []).some((u: BookletUnitDto) => u.id.toUpperCase() === normalizedUnit));
-        }
-        return false;
-      });
-    }
-
-    return false;
+  protected isUnitIgnored(unit: string, parents?: string[]): boolean {
+    return isValidationUnitIgnored(unit, this.validationIgnoreContext(), parents);
   }
 
-  isBookletIgnored(booklet: string): boolean {
-    return !!booklet && this.ignoredBooklets.has(booklet.toUpperCase());
+  protected isBookletIgnored(booklet: string): boolean {
+    return !!booklet && this.ignoredBooklets().has(booklet.toUpperCase());
   }
 
-  isTestletIgnored(bookletId: string, testletId: string): boolean {
+  protected isTestletIgnored(bookletId: string, testletId: string): boolean {
     if (!bookletId || !testletId) return false;
     const normBooklet = bookletId.toUpperCase();
     const normTestlet = testletId.toUpperCase();
-    return this.ignoredTestlets.some(t => t.bookletId === normBooklet && t.testletId === normTestlet);
+    return this.ignoredTestlets().some(t => t.bookletId === normBooklet && t.testletId === normTestlet);
   }
 
-  hasIgnoredTestlets(bookletId: string): boolean {
+  protected hasIgnoredTestlets(bookletId: string): boolean {
     if (!bookletId) return false;
     const normBooklet = bookletId.toUpperCase();
-    return this.ignoredTestlets.some(t => t.bookletId === normBooklet);
+    return this.ignoredTestlets().some(t => t.bookletId === normBooklet);
   }
 
   private getExistingBookletIdsFromValidation(): string[] {
     const bookletIds = new Set<string>();
-    this.validationResults.forEach(result => {
+    this.validationResults().forEach(result => {
       result.booklets.files.forEach(file => {
         if (file.exists && file.filename) {
           bookletIds.add(file.filename.toUpperCase());
@@ -827,7 +519,7 @@ export class FilesValidationDialogComponent implements OnInit {
 
   private async ensureBookletData(bookletId: string): Promise<BookletInfoDto | null> {
     const normalizedBookletId = bookletId.toUpperCase();
-    const cached = this.bookletData.get(normalizedBookletId);
+    const cached = this.bookletData().get(normalizedBookletId);
     if (cached) {
       return cached;
     }
@@ -836,17 +528,28 @@ export class FilesValidationDialogComponent implements OnInit {
     }
 
     try {
-      this.loadingBooklets.add(normalizedBookletId);
+      this.loadingBooklets.update(value => {
+        const next = new Set(value);
+        next.add(normalizedBookletId);
+        return next;
+      });
       const info = await firstValueFrom(
         this.fileService.getBookletInfo(this.data.workspaceId, normalizedBookletId)
       );
-      this.bookletData.set(normalizedBookletId, info);
+      this.bookletData.update(value => {
+        const next = new Map(value);
+        next.set(normalizedBookletId, info);
+        return next;
+      });
       return info;
     } catch {
       return null;
     } finally {
-      this.loadingBooklets.delete(normalizedBookletId);
-      this.cdr.markForCheck();
+      this.loadingBooklets.update(value => {
+        const next = new Set(value);
+        next.delete(normalizedBookletId);
+        return next;
+      });
     }
   }
 
@@ -876,49 +579,25 @@ export class FilesValidationDialogComponent implements OnInit {
     bookletIds: string[],
     testletId: string,
     shouldIgnore: boolean
-  ): { nextIgnoredTestlets: { bookletId: string; testletId: string }[]; changedCount: number } {
-    const normalizedTestletId = testletId.toUpperCase();
-    const existingMap = new Map<string, { bookletId: string; testletId: string }>();
-    this.ignoredTestlets.forEach(entry => {
-      existingMap.set(`${entry.bookletId}|${entry.testletId}`, entry);
-    });
+  ): { nextIgnoredTestlets: { bookletId: string; testletId: string }[]; changedCount: number } { return applyTestletExclusion(this.ignoredTestlets(), bookletIds, testletId, shouldIgnore); }
 
-    let changedCount = 0;
-    bookletIds.forEach(bookletId => {
-      const normalizedBookletId = bookletId.toUpperCase();
-      const key = `${normalizedBookletId}|${normalizedTestletId}`;
-      const wasIgnored = existingMap.has(key);
-
-      if (shouldIgnore) {
-        existingMap.set(key, {
-          bookletId: normalizedBookletId,
-          testletId: normalizedTestletId
-        });
-      } else {
-        existingMap.delete(key);
-      }
-
-      const isIgnoredNow = existingMap.has(key);
-      if (wasIgnored !== isIgnoredNow) {
-        changedCount += 1;
-      }
-    });
-
-    return {
-      nextIgnoredTestlets: Array.from(existingMap.values()),
-      changedCount
-    };
-  }
-
-  toggleBookletExpand(bookletId: string): void {
+  protected toggleBookletExpand(bookletId: string): void {
     if (!bookletId) return;
     const normalized = bookletId.toUpperCase();
 
-    if (this.expandedBooklets.has(normalized)) {
-      this.expandedBooklets.delete(normalized);
+    if (this.expandedBooklets().has(normalized)) {
+      this.expandedBooklets.update(value => {
+        const next = new Set(value);
+        next.delete(normalized);
+        return next;
+      });
     } else {
-      this.expandedBooklets.add(normalized);
-      if (!this.bookletData.has(normalized) && !this.loadingBooklets.has(normalized)) {
+      this.expandedBooklets.update(value => {
+        const next = new Set(value);
+        next.add(normalized);
+        return next;
+      });
+      if (!this.bookletData().has(normalized) && !this.loadingBooklets().has(normalized)) {
         this.loadBookletData(normalized);
       }
     }
@@ -926,16 +605,30 @@ export class FilesValidationDialogComponent implements OnInit {
 
   private loadBookletData(bookletId: string): void {
     if (!this.data.workspaceId || !bookletId) return;
-    this.loadingBooklets.add(bookletId);
-    this.fileService.getBookletInfo(this.data.workspaceId, bookletId).subscribe({
+    this.loadingBooklets.update(value => {
+      const next = new Set(value);
+      next.add(bookletId);
+      return next;
+    });
+    this.fileService.getBookletInfo(this.data.workspaceId, bookletId).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: info => {
-        this.bookletData.set(bookletId, info);
-        this.loadingBooklets.delete(bookletId);
-        this.cdr.markForCheck();
+        this.bookletData.update(value => {
+          const next = new Map(value);
+          next.set(bookletId, info);
+          return next;
+        });
+        this.loadingBooklets.update(value => {
+          const next = new Set(value);
+          next.delete(bookletId);
+          return next;
+        });
       },
       error: () => {
-        this.loadingBooklets.delete(bookletId);
-        this.cdr.markForCheck();
+        this.loadingBooklets.update(value => {
+          const next = new Set(value);
+          next.delete(bookletId);
+          return next;
+        });
       }
     });
   }
@@ -943,82 +636,120 @@ export class FilesValidationDialogComponent implements OnInit {
   private saveCurrentWorkspaceSettings(onSuccess: (message: string) => void, onRevert: () => void): void {
     if (!this.data.workspaceId) return;
     const settings = {
-      ignoredUnits: Array.from(this.ignoredUnits),
-      ignoredBooklets: Array.from(this.ignoredBooklets),
-      ignoredTestlets: this.ignoredTestlets
+      ignoredUnits: Array.from(this.ignoredUnits()),
+      ignoredBooklets: Array.from(this.ignoredBooklets()),
+      ignoredTestlets: this.ignoredTestlets()
     };
-    this.workspaceService.saveWorkspaceSettings(this.data.workspaceId, settings).subscribe({
+    this.workspaceService.saveWorkspaceSettings(this.data.workspaceId, settings).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: success => {
         if (success) {
           if (this.data.workspaceId) {
             this.testResultService.invalidateCache(this.data.workspaceId);
           }
-          onSuccess('Einstellungen gespeichert');
-          this.refreshValidationData('Validierungsergebnisse wurden aktualisiert');
+          onSuccess(this.uiTranslate('ws-admin.workspace-settings-changed'));
+          this.refreshValidationData(this.uiTranslate('ui-text.files-validation.results-updated'));
         } else {
           onRevert();
-          this.snackBar.open('Fehler beim Speichern', 'OK', { duration: 3000 });
-          this.cdr.markForCheck();
+          this.snackBar.open(this.uiTranslate('ui-text.files-validation.save-failed'), 'OK', { duration: 3000 });
         }
       },
       error: () => {
         onRevert();
-        this.snackBar.open('Fehler beim Speichern', 'OK', { duration: 3000 });
-        this.cdr.markForCheck();
+        this.snackBar.open(this.uiTranslate('ui-text.files-validation.save-failed'), 'OK', { duration: 3000 });
       }
     });
   }
 
-  toggleUnitIgnore(unit: string): void {
+  protected toggleUnitIgnore(unit: string): void {
     if (!unit || !this.data.workspaceId) return;
     const normalized = unit.toUpperCase();
 
-    if (this.ignoredUnits.has(normalized)) {
-      this.ignoredUnits.delete(normalized);
-      this.saveCurrentWorkspaceSettings(() => this.snackBar.open('Aufgabe wiederhergestellt', 'OK', { duration: 3000 }), () => this.ignoredUnits.add(normalized));
+    if (this.ignoredUnits().has(normalized)) {
+      this.ignoredUnits.update(value => {
+        const next = new Set(value);
+        next.delete(normalized);
+        return next;
+      });
+      this.saveCurrentWorkspaceSettings(() => this.snackBar.open(this.uiTranslate('ui-text.files-validation.unit-restored'), 'OK', { duration: 3000 }), () => this.ignoredUnits.update(value => {
+        const next = new Set(value);
+        next.add(normalized);
+        return next;
+      }));
     } else {
-      this.ignoredUnits.add(normalized);
-      this.saveCurrentWorkspaceSettings(() => this.snackBar.open('Aufgabe ignoriert', 'OK', { duration: 3000 }), () => this.ignoredUnits.delete(normalized));
+      this.ignoredUnits.update(value => {
+        const next = new Set(value);
+        next.add(normalized);
+        return next;
+      });
+      this.saveCurrentWorkspaceSettings(() => this.snackBar.open(this.uiTranslate('ui-text.files-validation.unit-ignored'), 'OK', { duration: 3000 }), () => this.ignoredUnits.update(value => {
+        const next = new Set(value);
+        next.delete(normalized);
+        return next;
+      }));
     }
   }
 
-  toggleBookletIgnore(booklet: string): void {
+  protected toggleBookletIgnore(booklet: string): void {
     if (!booklet || !this.data.workspaceId) return;
     const normalized = booklet.toUpperCase();
 
-    if (this.ignoredBooklets.has(normalized)) {
-      this.ignoredBooklets.delete(normalized);
-      this.saveCurrentWorkspaceSettings(() => this.snackBar.open('Testheft wiederhergestellt', 'OK', { duration: 3000 }), () => this.ignoredBooklets.add(normalized));
+    if (this.ignoredBooklets().has(normalized)) {
+      this.ignoredBooklets.update(value => {
+        const next = new Set(value);
+        next.delete(normalized);
+        return next;
+      });
+      this.saveCurrentWorkspaceSettings(() => this.snackBar.open(this.uiTranslate('ui-text.files-validation.booklet-restored'), 'OK', { duration: 3000 }), () => this.ignoredBooklets.update(value => {
+        const next = new Set(value);
+        next.add(normalized);
+        return next;
+      }));
     } else {
-      this.ignoredBooklets.add(normalized);
-      this.saveCurrentWorkspaceSettings(() => this.snackBar.open('Testheft ignoriert', 'OK', { duration: 3000 }), () => this.ignoredBooklets.delete(normalized));
+      this.ignoredBooklets.update(value => {
+        const next = new Set(value);
+        next.add(normalized);
+        return next;
+      });
+      this.saveCurrentWorkspaceSettings(() => this.snackBar.open(this.uiTranslate('ui-text.files-validation.booklet-ignored'), 'OK', { duration: 3000 }), () => this.ignoredBooklets.update(value => {
+        const next = new Set(value);
+        next.delete(normalized);
+        return next;
+      }));
     }
   }
 
-  toggleTestletIgnore(bookletId: string, testletId: string): void {
+  protected toggleTestletIgnore(bookletId: string, testletId: string): void {
     if (!bookletId || !testletId || !this.data.workspaceId) return;
     const normBooklet = bookletId.toUpperCase();
     const normTestlet = testletId.toUpperCase();
 
-    const index = this.ignoredTestlets.findIndex(t => t.bookletId === normBooklet && t.testletId === normTestlet);
+    const index = this.ignoredTestlets().findIndex(t => t.bookletId === normBooklet && t.testletId === normTestlet);
 
     if (index >= 0) {
-      this.ignoredTestlets.splice(index, 1);
+      this.ignoredTestlets.update(value => {
+        const next = [...value];
+        next.splice(index, 1);
+        return next;
+      });
       this.saveCurrentWorkspaceSettings(
-        () => this.snackBar.open('Testlet wiederhergestellt', 'OK', { duration: 3000 }),
-        () => this.ignoredTestlets.push({ bookletId: normBooklet, testletId: normTestlet })
+        () => this.snackBar.open(this.uiTranslate('ui-text.files-validation.testlet-restored'), 'OK', { duration: 3000 }),
+        () => this.ignoredTestlets.update(value => [...value, { bookletId: normBooklet, testletId: normTestlet }])
       );
     } else {
-      this.ignoredTestlets.push({ bookletId: normBooklet, testletId: normTestlet });
+      this.ignoredTestlets.update(value => [...value, { bookletId: normBooklet, testletId: normTestlet }]);
       this.saveCurrentWorkspaceSettings(
-        () => this.snackBar.open('Testlet ignoriert', 'OK', { duration: 3000 }),
-        () => this.ignoredTestlets.splice(this.ignoredTestlets.findIndex(t => t.bookletId === normBooklet && t.testletId === normTestlet), 1)
+        () => this.snackBar.open(this.uiTranslate('ui-text.files-validation.testlet-ignored'), 'OK', { duration: 3000 }),
+        () => this.ignoredTestlets.update(value => {
+          const next = [...value];
+          next.splice(this.ignoredTestlets().findIndex(t => t.bookletId === normBooklet && t.testletId === normTestlet), 1);
+          return next;
+        })
       );
     }
   }
 
   async toggleTestletIgnoreForAllBooklets(bookletId: string, testletId: string): Promise<void> {
-    if (!bookletId || !testletId || !this.data.workspaceId || this.isApplyingTestletBulk) {
+    if (!bookletId || !testletId || !this.data.workspaceId || this.isApplyingTestletBulk()) {
       return;
     }
 
@@ -1026,17 +757,16 @@ export class FilesValidationDialogComponent implements OnInit {
     const normalizedTestletId = testletId.toUpperCase();
     const shouldIgnore = !this.isTestletIgnored(normalizedBookletId, normalizedTestletId);
 
-    this.isApplyingTestletBulk = true;
-    this.cdr.markForCheck();
+    this.isApplyingTestletBulk.set(true);
 
     try {
       const matchingBooklets = await this.findBookletsWithTestlet(normalizedTestletId);
       if (matchingBooklets.length === 0) {
-        this.snackBar.open('Keine passenden Testhefte mit diesem Testlet gefunden', 'OK', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.files-validation.no-matching-booklets'), 'OK', { duration: 3000 });
         return;
       }
 
-      const previousIgnoredTestlets = [...this.ignoredTestlets];
+      const previousIgnoredTestlets = [...this.ignoredTestlets()];
       const { nextIgnoredTestlets, changedCount } = this.applyTestletIgnoreToBooklets(
         matchingBooklets,
         normalizedTestletId,
@@ -1045,175 +775,139 @@ export class FilesValidationDialogComponent implements OnInit {
 
       if (changedCount === 0) {
         const unchangedMessage = shouldIgnore ?
-          'Testlet ist bereits in allen betroffenen Testheften ignoriert' :
-          'Testlet ist bereits in allen betroffenen Testheften wiederhergestellt';
+          this.uiTranslate('ui-text.files-validation.testlet-already-ignored') :
+          this.uiTranslate('ui-text.files-validation.testlet-already-restored');
         this.snackBar.open(unchangedMessage, 'OK', { duration: 3000 });
         return;
       }
 
-      this.ignoredTestlets = nextIgnoredTestlets;
+      this.ignoredTestlets.set(nextIgnoredTestlets);
       this.saveCurrentWorkspaceSettings(
         () => {
-          const bookletLabel = changedCount === 1 ? '1 Testheft' : `${changedCount} Testhefte`;
-          const actionLabel = shouldIgnore ? 'ignoriert' : 'wiederhergestellt';
-          this.snackBar.open(`Testlet in ${bookletLabel} ${actionLabel}`, 'OK', { duration: 3000 });
+          const bookletLabel = changedCount === 1 ? this.uiTranslate('ui-text.files-validation.one-booklet') : this.uiTranslate('ui-text.files-validation.booklet-count', { changedCount: changedCount });
+          const actionLabel = shouldIgnore ? this.uiTranslate('ui-text.files-validation.ignored') : this.uiTranslate('ui-text.files-validation.restored');
+          this.snackBar.open(this.uiTranslate('ui-text.files-validation.testlet-bulk-result', { bookletLabel: bookletLabel, actionLabel: actionLabel }), 'OK', { duration: 3000 });
         },
         () => {
-          this.ignoredTestlets = previousIgnoredTestlets;
-          this.cdr.markForCheck();
+          this.ignoredTestlets.set(previousIgnoredTestlets);
         }
       );
     } finally {
-      this.isApplyingTestletBulk = false;
-      this.cdr.markForCheck();
+      this.isApplyingTestletBulk.set(false);
     }
   }
 
-  filesDeleted = false;
+  readonly filesDeleted = signal(false);
 
-  toggleUnusedFilesSelection(file: UnusedTestFile): void {
+  protected toggleUnusedFilesSelection(file: UnusedTestFile): void {
     this.unusedFilesSelection.toggle(file);
     this.checkIfAllUnusedFilesSelected();
   }
 
-  toggleAllUnusedFilesSelection(): void {
-    if (this.allUnusedFilesSelected) {
+  protected toggleAllUnusedFilesSelection(): void {
+    if (this.allUnusedFilesSelected()) {
       this.unusedFilesSelection.clear();
-      this.allUnusedFilesSelected = false;
+      this.allUnusedFilesSelected.set(false);
     } else {
-      this.unusedFilesSelection.select(...this.unusedTestFiles);
-      this.allUnusedFilesSelected = true;
+      this.unusedFilesSelection.select(...this.unusedTestFiles());
+      this.allUnusedFilesSelected.set(true);
     }
   }
 
   checkIfAllUnusedFilesSelected(): void {
-    this.allUnusedFilesSelected = this.unusedTestFiles.length > 0 &&
-      this.unusedFilesSelection.selected.length === this.unusedTestFiles.length;
+    this.allUnusedFilesSelected.set(this.unusedTestFiles().length > 0 &&
+    this.unusedFilesSelection.selected.length === this.unusedTestFiles().length);
   }
 
   deleteSelectedUnusedFiles(): void {
-    if (!this.data.workspaceId || this.unusedFilesSelection.selected.length === 0 || this.isDeletingUnusedFiles) {
+    if (!this.data.workspaceId || this.unusedFilesSelection.selected.length === 0 || this.isDeletingUnusedFiles()) {
       return;
     }
 
-    this.isDeletingUnusedFiles = true;
+    this.isDeletingUnusedFiles.set(true);
     const idsToDelete = this.unusedFilesSelection.selected.map(f => f.id);
 
-    this.fileService.deleteFilesWithResult(this.data.workspaceId, idsToDelete)
+    this.fileService.deleteFilesWithResult(this.data.workspaceId, idsToDelete).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: result => {
-          this.isDeletingUnusedFiles = false;
+          this.isDeletingUnusedFiles.set(false);
           if (result.success) {
-            this.filesDeleted = true;
-            this.unusedTestFiles = this.unusedTestFiles.filter(f => !idsToDelete.includes(f.id));
+            this.filesDeleted.set(true);
+            this.unusedTestFiles.set(this.unusedTestFiles().filter(f => !idsToDelete.includes(f.id)));
             this.unusedFilesSelection.clear();
             this.checkIfAllUnusedFilesSelected();
-            this.refreshValidationData('Validierungsergebnisse wurden aktualisiert');
-            this.snackBar.open('Dateien erfolgreich gelöscht', 'OK', { duration: 3000 });
+            this.refreshValidationData(this.uiTranslate('ui-text.files-validation.results-updated'));
+            this.snackBar.open(this.uiTranslate('ui-text.files-validation.files-deleted'), 'OK', { duration: 3000 });
           } else {
             if (result.requestHandled) {
-              this.filesDeleted = true;
+              this.filesDeleted.set(true);
               this.unusedFilesSelection.clear();
               this.checkIfAllUnusedFilesSelected();
               this.refreshValidationData();
             }
-            this.snackBar.open('Fehler beim Löschen der Dateien', 'Fehler', { duration: 3000 });
+            this.snackBar.open(this.uiTranslate('ui-text.files-validation.files-delete-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
           }
         },
         error: () => {
-          this.isDeletingUnusedFiles = false;
-          this.snackBar.open('Fehler beim Löschen der Dateien', 'Fehler', { duration: 3000 });
+          this.isDeletingUnusedFiles.set(false);
+          this.snackBar.open(this.uiTranslate('ui-text.files-validation.files-delete-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
         }
       });
   }
 
-  close(): void {
-    this.dialogRef.close(this.filesDeleted);
-  }
-
-  private findBookletsForMissingUnit(data: DataValidation, unit: string): string[] {
-    if (!data.missingUnitsPerBooklet || data.missingUnitsPerBooklet.length === 0 || !unit) {
-      return [];
-    }
-    const normalizedUnit = unit.toUpperCase().trim();
-    return data.missingUnitsPerBooklet
-      .filter(entry => (entry.missingUnits || []).map(u => u.toUpperCase().trim()).includes(normalizedUnit))
-      .map(entry => entry.booklet);
-  }
-
-  private findUnitsForMissingRef(data: DataValidation, ref: string): string[] {
-    if (!data.missingRefsPerUnit || data.missingRefsPerUnit.length === 0 || !ref) {
-      return [];
-    }
-
-    const normalize = (value: string): { full: string; base: string; noExt: string } => {
-      const full = (value || '').trim().toUpperCase().replace(/\\/g, '/');
-      const base = full.includes('/') ? (full.split('/').pop() || full) : full;
-      const dot = base.lastIndexOf('.');
-      const noExt = dot > 0 ? base.substring(0, dot) : base;
-      return { full, base, noExt };
-    };
-
-    const target = normalize(ref);
-
-    const matches = (candidateRaw: string): boolean => {
-      const candidate = normalize(candidateRaw);
-      return (
-        candidate.full === target.full ||
-        candidate.base === target.base ||
-        candidate.noExt === target.noExt
-      );
-    };
-
-    return data.missingRefsPerUnit
-      .filter(entry => (entry.missingRefs || []).some(r => matches(r || '')))
-      .map(entry => entry.unit);
+  protected close(): void {
+    this.dialogRef.close(this.filesDeleted());
   }
 
   // Select which occurrence of a duplicate test taker to keep
-  selectDuplicateOccurrence(login: string, testTaker: string): void {
-    this.duplicateSelection.set(login, testTaker);
+  protected selectDuplicateOccurrence(login: string, testTaker: string): void {
+    this.duplicateSelection.update(value => {
+      const next = new Map(value);
+      next.set(login, testTaker);
+      return next;
+    });
   }
 
   // Get the selected occurrence for a duplicate test taker
-  getSelectedOccurrence(login: string): string | undefined {
-    return this.duplicateSelection.get(login);
+  protected getSelectedOccurrence(login: string): string | undefined {
+    return this.duplicateSelection().get(login);
   }
 
   // Resolve duplicate test takers by keeping only the selected occurrences
-  resolveDuplicateTestTakers(): void {
-    if (!this.data.workspaceId || this.duplicateTestTakers.length === 0 || this.isResolvingDuplicates) {
+  protected resolveDuplicateTestTakers(): void {
+    if (!this.data.workspaceId || this.duplicateTestTakers().length === 0 || this.isResolvingDuplicates()) {
       return;
     }
 
-    this.isResolvingDuplicates = true;
+    this.isResolvingDuplicates.set(true);
 
     // Create a map of login -> selected testTaker file
     const resolutionMap = new Map<string, string>();
-    this.duplicateTestTakers.forEach(duplicate => {
-      const selectedTestTaker = this.duplicateSelection.get(duplicate.login);
+    this.duplicateTestTakers().forEach(duplicate => {
+      const selectedTestTaker = this.duplicateSelection().get(duplicate.login);
       if (selectedTestTaker) {
         resolutionMap.set(duplicate.login, selectedTestTaker);
       }
     });
 
     // Call service to resolve duplicates
-    this.workspaceService.resolveDuplicateTestTakers(this.data.workspaceId, Object.fromEntries(resolutionMap))
+    this.workspaceService.resolveDuplicateTestTakers(this.data.workspaceId, Object.fromEntries(resolutionMap)).pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
         next: success => {
           if (success) {
             // Remove resolved duplicates from the list
-            this.duplicateTestTakers = [];
+            // Remove resolved duplicates from the list
+            this.duplicateTestTakers.set([]);
           }
-          this.isResolvingDuplicates = false;
+          this.isResolvingDuplicates.set(false);
         },
         error: () => {
-          this.isResolvingDuplicates = false;
+          this.isResolvingDuplicates.set(false);
         }
       });
   }
 
-  toggleSelection(testTaker: FilteredTestTaker): void {
+  protected toggleSelection(testTaker: FilteredTestTaker): void {
     if (!this.isKnownTestTaker(testTaker)) {
       return;
     }
@@ -1221,10 +915,10 @@ export class FilesValidationDialogComponent implements OnInit {
     this.checkIfAllSelected();
   }
 
-  toggleAllSelection(): void {
-    if (this.allSelected) {
+  protected toggleAllSelection(): void {
+    if (this.allSelected()) {
       this.selection.clear();
-      this.allSelected = false;
+      this.allSelected.set(false);
     } else {
       const selectable = this.knownFilteredTestTakers;
       if (selectable.length > 1000) {
@@ -1250,12 +944,12 @@ export class FilesValidationDialogComponent implements OnInit {
         this.selection.select(...selectable);
       }
 
-      this.allSelected = true;
+      this.allSelected.set(true);
     }
   }
 
-  toggleModeSelection(mode: string): void {
-    const testTakersWithMode = this.filteredTestTakers.filter(item => item.mode === mode && this.isKnownTestTaker(item));
+  protected toggleModeSelection(mode: string): void {
+    const testTakersWithMode = this.filteredTestTakers().filter(item => item.mode === mode && this.isKnownTestTaker(item));
 
     if (testTakersWithMode.length === 0) {
       return;
@@ -1303,23 +997,29 @@ export class FilesValidationDialogComponent implements OnInit {
   }
 
   checkIfAllSelected(): void {
-    this.allSelected = this.knownFilteredCount > 0 &&
-      this.selection.selected.length === this.knownFilteredCount;
+    this.allSelected.set(this.knownFilteredCount > 0 &&
+    this.selection.selected.length === this.knownFilteredCount);
   }
 
-  isModeSelected(mode: string): boolean {
-    return this.filteredTestTakers
+  protected isModeSelected(mode: string): boolean {
+    this.selectionChanges();
+    return this.filteredTestTakers()
       .filter(item => item.mode === mode && this.isKnownTestTaker(item))
       .every(item => this.selection.isSelected(item));
   }
 
-  markTestTakersAsConsidered(): void {
-    if (!this.data.workspaceId || this.selection.selected.length === 0 || this.isConsidering) {
+  protected isTestTakerSelected(testTaker: FilteredTestTaker): boolean {
+    this.selectionChanges();
+    return this.selection.isSelected(testTaker);
+  }
+
+  protected markTestTakersAsConsidered(): void {
+    if (!this.data.workspaceId || this.selection.selected.length === 0 || this.isConsidering()) {
       return;
     }
 
-    this.isConsidering = true;
-    this.consideringProgress = 0;
+    this.isConsidering.set(true);
+    this.consideringProgress.set(0);
 
     if (this.selection.selected.length > 500) {
       const batchSize = 500;
@@ -1331,35 +1031,35 @@ export class FilesValidationDialogComponent implements OnInit {
         const batchItems = selectedItems.slice(startIndex, endIndex);
         const batchLogins = batchItems.map(item => item.login);
 
-        this.workspaceService.markTestTakersAsConsidered(this.data.workspaceId!, batchLogins)
+        this.workspaceService.markTestTakersAsConsidered(this.data.workspaceId!, batchLogins).pipe(takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: success => {
               if (success) {
                 const loginSet = new Set(batchLogins);
-                this.filteredTestTakers = this.filteredTestTakers.map(item => (loginSet.has(item.login) ? {
+                this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
                   ...item,
                   consider: true
-                } : item));
+                } : item)));
 
                 this.testResultService.invalidateCache(this.data.workspaceId!);
 
-                this.consideringProgress = Math.round((endIndex / totalItems) * 100);
+                this.consideringProgress.set(Math.round((endIndex / totalItems) * 100));
 
                 if (endIndex < totalItems) {
                   setTimeout(() => processBatch(endIndex), 100);
                 } else {
                   this.selection.clear();
-                  this.isConsidering = false;
-                  this.consideringProgress = 0;
+                  this.isConsidering.set(false);
+                  this.consideringProgress.set(0);
                 }
               } else {
-                this.isConsidering = false;
-                this.consideringProgress = 0;
+                this.isConsidering.set(false);
+                this.consideringProgress.set(0);
               }
             },
             error: () => {
-              this.isConsidering = false;
-              this.consideringProgress = 0;
+              this.isConsidering.set(false);
+              this.consideringProgress.set(0);
             }
           });
       };
@@ -1367,39 +1067,39 @@ export class FilesValidationDialogComponent implements OnInit {
       processBatch(0);
     } else {
       const logins = this.selection.selected.map(item => item.login);
-      this.consideringProgress = 50;
+      this.consideringProgress.set(50);
 
-      this.workspaceService.markTestTakersAsConsidered(this.data.workspaceId!, logins)
+      this.workspaceService.markTestTakersAsConsidered(this.data.workspaceId!, logins).pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
           next: success => {
             if (success) {
               const loginSet = new Set(logins);
-              this.filteredTestTakers = this.filteredTestTakers.map(item => (loginSet.has(item.login) ? {
+              this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
                 ...item,
                 consider: true
-              } : item));
+              } : item)));
               this.selection.clear();
 
               this.testResultService.invalidateCache(this.data.workspaceId!);
             }
-            this.isConsidering = false;
-            this.consideringProgress = 0;
+            this.isConsidering.set(false);
+            this.consideringProgress.set(0);
           },
           error: () => {
-            this.isConsidering = false;
-            this.consideringProgress = 0;
+            this.isConsidering.set(false);
+            this.consideringProgress.set(0);
           }
         });
     }
   }
 
-  markTestTakersAsExcluded(): void {
-    if (!this.data.workspaceId || this.selection.selected.length === 0 || this.isExcluding) {
+  protected markTestTakersAsExcluded(): void {
+    if (!this.data.workspaceId || this.selection.selected.length === 0 || this.isExcluding()) {
       return;
     }
 
-    this.isExcluding = true;
-    this.excludingProgress = 0;
+    this.isExcluding.set(true);
+    this.excludingProgress.set(0);
 
     if (this.selection.selected.length > 500) {
       // Process in batches of 500 items
@@ -1414,20 +1114,21 @@ export class FilesValidationDialogComponent implements OnInit {
         const batchLogins = batchItems.map(item => item.login);
 
         // Call service to mark this batch as excluded
-        this.workspaceService.markTestTakersAsExcluded(this.data.workspaceId!, batchLogins)
+        this.workspaceService.markTestTakersAsExcluded(this.data.workspaceId!, batchLogins).pipe(takeUntilDestroyed(this.destroyRef))
           .subscribe({
             next: success => {
               if (success) {
                 const loginSet = new Set(batchLogins);
-                this.filteredTestTakers = this.filteredTestTakers.map(item => (loginSet.has(item.login) ? {
+                this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
                   ...item,
                   consider: false
-                } : item));
+                } : item)));
 
                 this.testResultService.invalidateCache(this.data.workspaceId!);
 
                 // Update progress
-                this.excludingProgress = Math.round((endIndex / totalItems) * 100);
+                // Update progress
+                this.excludingProgress.set(Math.round((endIndex / totalItems) * 100));
 
                 // If more batches remain, process the next batch
                 if (endIndex < totalItems) {
@@ -1436,17 +1137,17 @@ export class FilesValidationDialogComponent implements OnInit {
                 } else {
                   // All batches processed
                   this.selection.clear();
-                  this.isExcluding = false;
-                  this.excludingProgress = 0;
+                  this.isExcluding.set(false);
+                  this.excludingProgress.set(0);
                 }
               } else {
-                this.isExcluding = false;
-                this.excludingProgress = 0;
+                this.isExcluding.set(false);
+                this.excludingProgress.set(0);
               }
             },
             error: () => {
-              this.isExcluding = false;
-              this.excludingProgress = 0;
+              this.isExcluding.set(false);
+              this.excludingProgress.set(0);
             }
           });
       };
@@ -1458,46 +1159,50 @@ export class FilesValidationDialogComponent implements OnInit {
       const logins = this.selection.selected.map(item => item.login);
 
       // For smaller datasets, show 50% progress immediately and 100% when done
-      this.excludingProgress = 50;
+      // For smaller datasets, show 50% progress immediately and 100% when done
+      this.excludingProgress.set(50);
 
       // Call service to mark these test takers as excluded
-      this.workspaceService.markTestTakersAsExcluded(this.data.workspaceId!, logins)
+      this.workspaceService.markTestTakersAsExcluded(this.data.workspaceId!, logins).pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe({
           next: success => {
             if (success) {
               const loginSet = new Set(logins);
-              this.filteredTestTakers = this.filteredTestTakers.map(item => (loginSet.has(item.login) ? {
+              this.filteredTestTakers.set(this.filteredTestTakers().map(item => (loginSet.has(item.login) ? {
                 ...item,
                 consider: false
-              } : item));
+              } : item)));
               this.selection.clear();
 
               this.testResultService.invalidateCache(this.data.workspaceId!);
             }
-            this.isExcluding = false;
-            this.excludingProgress = 0;
+            this.isExcluding.set(false);
+            this.excludingProgress.set(0);
           },
           error: () => {
-            this.isExcluding = false;
-            this.excludingProgress = 0;
+            this.isExcluding.set(false);
+            this.excludingProgress.set(0);
           }
         });
     }
   }
 
   toggleFilesList(testTaker: string, section: keyof ExpandedFilesLists): void {
-    const sections = this.expandedFilesLists.get(testTaker);
-    if (sections) {
-      sections[section] = !sections[section];
-    }
+    this.expandedFilesLists.update(current => {
+      const sections = current.get(testTaker);
+      if (!sections) return current;
+      const next = new Map(current);
+      next.set(testTaker, { ...sections, [section]: !sections[section] });
+      return next;
+    });
   }
 
   isFilesListExpanded(testTaker: string, section: keyof ExpandedFilesLists): boolean {
-    const sections = this.expandedFilesLists.get(testTaker);
+    const sections = this.expandedFilesLists().get(testTaker);
     return sections ? sections[section] : false;
   }
 
-  trackByFn(index: number, item: FilteredTestTaker): string {
+  protected trackByFn(index: number, item: FilteredTestTaker): string {
     return `${item.testTaker}-${item.login}-${item.mode}`;
   }
 
@@ -1509,7 +1214,7 @@ export class FilesValidationDialogComponent implements OnInit {
     const normalizedBookletId = bookletId.toUpperCase();
 
     const loadingSnackBar = this.snackBar.open(
-      'Lade Testheft-Informationen...',
+      this.uiTranslate('test-results-table.loading-booklet'),
       '',
       { duration: 3000 }
     );
@@ -1517,6 +1222,10 @@ export class FilesValidationDialogComponent implements OnInit {
     this.fileService.getBookletInfo(
       this.data.workspaceId,
       normalizedBookletId
+    ).pipe(
+      takeUntil(this.dialogRef.beforeClosed()),
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => loadingSnackBar.dismiss())
     ).subscribe({
       next: (bookletInfo: unknown) => {
         loadingSnackBar.dismiss();
@@ -1537,8 +1246,8 @@ export class FilesValidationDialogComponent implements OnInit {
       error: () => {
         loadingSnackBar.dismiss();
         this.snackBar.open(
-          'Fehler beim Laden der Testheft-Informationen',
-          'Fehler',
+          this.uiTranslate('test-results-table.booklet-error'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
@@ -1551,7 +1260,7 @@ export class FilesValidationDialogComponent implements OnInit {
     }
 
     const loadingSnackBar = this.snackBar.open(
-      'Lade Aufgaben-Informationen...',
+      this.uiTranslate('test-results-table.loading-unit'),
       '',
       { duration: 3000 }
     );
@@ -1559,6 +1268,10 @@ export class FilesValidationDialogComponent implements OnInit {
     this.fileService.getUnitInfo(
       this.data.workspaceId,
       unitId
+    ).pipe(
+      takeUntil(this.dialogRef.beforeClosed()),
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => loadingSnackBar.dismiss())
     ).subscribe({
       next: (unitInfo: unknown) => {
         loadingSnackBar.dismiss();
@@ -1577,8 +1290,8 @@ export class FilesValidationDialogComponent implements OnInit {
       error: () => {
         loadingSnackBar.dismiss();
         this.snackBar.open(
-          'Fehler beim Laden der Aufgaben-Informationen',
-          'Fehler',
+          this.uiTranslate('test-results-table.unit-error'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
@@ -1591,7 +1304,7 @@ export class FilesValidationDialogComponent implements OnInit {
     }
 
     const loadingSnackBar = this.snackBar.open(
-      'Lade Ressourcendatei...',
+      this.uiTranslate('ui-text.files-validation.loading-resource'),
       '',
       { duration: 3000 }
     );
@@ -1599,14 +1312,18 @@ export class FilesValidationDialogComponent implements OnInit {
     this.fileService.getCodingSchemeFile(
       this.data.workspaceId,
       schemeId
+    ).pipe(
+      takeUntil(this.dialogRef.beforeClosed()),
+      takeUntilDestroyed(this.destroyRef),
+      finalize(() => loadingSnackBar.dismiss())
     ).subscribe({
       next: (fileDownload: { base64Data: string; filename: string } | null) => {
         loadingSnackBar.dismiss();
 
         if (!fileDownload) {
           this.snackBar.open(
-            'Ressourcendatei nicht gefunden.',
-            'Fehler',
+            this.uiTranslate('ui-text.files-validation.resource-missing'),
+            this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
             { duration: 3000 }
           );
           return;
@@ -1628,15 +1345,15 @@ export class FilesValidationDialogComponent implements OnInit {
       error: () => {
         loadingSnackBar.dismiss();
         this.snackBar.open(
-          'Fehler beim Laden der Ressourcendatei',
-          'Fehler',
+          this.uiTranslate('ui-text.files-validation.resource-load-failed'),
+          this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),
           { duration: 3000 }
         );
       }
     });
   }
 
-  openDefinitionFile(definitionRef: string): void {
+  protected openDefinitionFile(definitionRef: string): void {
     if (!this.data.workspaceId || !definitionRef) {
       return;
     }
@@ -1660,20 +1377,21 @@ export class FilesValidationDialogComponent implements OnInit {
     }
 
     this.fileService.getTestTakerContentXml(this.data.workspaceId, testTakerId)
+      .pipe(takeUntil(this.dialogRef.beforeClosed()), takeUntilDestroyed(this.destroyRef))
       .subscribe((xmlContent: string | null) => {
         if (xmlContent) {
           this.dialog.open(ContentDialogComponent, {
             width: '80%',
             data: {
-              title: `TestTakers XML: ${testTakerId}`,
+              title: this.uiTranslate('ui-text.files-validation.test-taker-xml-title', { testTakerId: testTakerId }),
               content: xmlContent,
               isXml: true
             }
           });
         } else {
           this.snackBar.open(
-            `Keine XML-Daten für TestTaker-Datei ${testTakerId} gefunden`,
-            'Schließen',
+            this.uiTranslate('ui-text.files-validation.test-taker-xml-missing', { testTakerId: testTakerId }),
+            this.uiTranslate('deferred-view.close'),
             { duration: 3000 }
           );
         }
@@ -1685,13 +1403,26 @@ export class FilesValidationDialogComponent implements OnInit {
       return;
     }
 
-    const loadingSnackBar = this.snackBar.open('Lade Metadaten...', '', { duration: 3000 });
+    const workspaceId = this.data.workspaceId;
+    const loadingSnackBar = this.snackBar.open(this.uiTranslate('ui-text.item-list-dialog.loading-metadata'), '', { duration: 3000 });
+    const canceled$ = new Subject<void>();
+    let canceled = false;
+    const cancel = () => {
+      canceled = true;
+      canceled$.next();
+      loadingSnackBar.dismiss();
+    };
+    const closingSubscription = this.dialogRef.beforeClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(cancel);
+    const unregisterDestroy = this.destroyRef.onDestroy(cancel);
+    const waitFor = <T>(source: Observable<T>) => firstValueFrom(
+      source.pipe(takeUntil(canceled$)), { defaultValue: undefined }
+    );
 
     try {
       // 1. Find file ID
-      const filesList = await firstValueFrom(
+      const filesList = await waitFor(
         this.fileService.getFilesList(
-          this.data.workspaceId,
+          workspaceId,
           1,
           20,
           'Resource',
@@ -1699,6 +1430,8 @@ export class FilesValidationDialogComponent implements OnInit {
           filename
         )
       );
+
+      if (canceled || !filesList) return;
 
       // eslint-disable-next-line no-console
       console.log('Metadata file search:', {
@@ -1721,18 +1454,19 @@ export class FilesValidationDialogComponent implements OnInit {
         }
 
         loadingSnackBar.dismiss();
-        this.snackBar.open(`Datei "${filename}" nicht gefunden.`, 'Fehler', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.files-validation.file-not-found', { filename: filename }), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
         return;
       }
 
       // 2. Download file content
-      const fileDownload = await firstValueFrom(
-        this.fileService.downloadFile(this.data.workspaceId, fileEntry.id)
+      const fileDownload = await waitFor(
+        this.fileService.downloadFile(workspaceId, fileEntry.id)
       );
 
+      if (canceled) return;
       if (!fileDownload) {
         loadingSnackBar.dismiss();
-        this.snackBar.open('Fehler beim Laden der Datei.', 'Fehler', { duration: 3000 });
+        this.snackBar.open(this.uiTranslate('ui-text.files-validation.file-load-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
         return;
       }
 
@@ -1745,13 +1479,14 @@ export class FilesValidationDialogComponent implements OnInit {
       const unitProfile = vomdData.profiles?.[0];
       if (!unitProfile) {
         loadingSnackBar.dismiss();
-        this.snackBar.open('Keine Metadaten-Profile in der Datei gefunden', 'Schließen', { duration: 5000 });
+        this.snackBar.open(this.uiTranslate('ui-text.item-list-dialog.no-profiles'), this.uiTranslate('deferred-view.close'), { duration: 5000 });
         return;
       }
 
       const resolver = new MetadataResolver();
       const unitProfileUrl = unitProfile.profileId;
-      const unitProfileWithVocabs = await resolver.loadProfileWithVocabularies(unitProfileUrl);
+      const unitProfileWithVocabs = await waitFor(from(resolver.loadProfileWithVocabularies(unitProfileUrl)));
+      if (canceled || !unitProfileWithVocabs) return;
 
       let itemProfileData = null;
       const firstItem = vomdData.items?.[0];
@@ -1759,7 +1494,8 @@ export class FilesValidationDialogComponent implements OnInit {
 
       if (itemProfile) {
         const itemProfileUrl = itemProfile.profileId;
-        const itemProfileWithVocabs = await resolver.loadProfileWithVocabularies(itemProfileUrl);
+        const itemProfileWithVocabs = await waitFor(from(resolver.loadProfileWithVocabularies(itemProfileUrl)));
+        if (canceled || !itemProfileWithVocabs) return;
         itemProfileData = itemProfileWithVocabs.profile;
       }
 
@@ -1781,10 +1517,16 @@ export class FilesValidationDialogComponent implements OnInit {
         }
       });
     } catch (error) {
+      if (canceled) return;
       // eslint-disable-next-line no-console
       console.error('Error opening metadata file:', error);
       loadingSnackBar.dismiss();
-      this.snackBar.open('Fehler beim Öffnen der Metadaten-Datei.', 'Fehler', { duration: 3000 });
+      this.snackBar.open(this.uiTranslate('ui-text.item-list-dialog.metadata-open-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), { duration: 3000 });
+    } finally {
+      closingSubscription.unsubscribe();
+      unregisterDestroy();
+      canceled$.complete();
+      loadingSnackBar.dismiss();
     }
   }
 }

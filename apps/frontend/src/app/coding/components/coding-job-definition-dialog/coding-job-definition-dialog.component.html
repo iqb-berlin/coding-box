@@ -75,11 +75,11 @@
         <mat-form-field appearance="fill" class="full-width">
           <mat-label>{{ 'coding-job-definition-dialog.form-fields.missings-profile-label' | translate }}</mat-label>
           <mat-select formControlName="missingsProfileId">
-            @for (profile of missingsProfiles; track profile.id) {
+            @for (profile of missingsProfiles(); track profile.id) {
             <mat-option [value]="profile.id">{{ profile.label }}</mat-option>
             }
           </mat-select>
-          @if (isLoadingMissingsProfiles) {
+          @if (isLoadingMissingsProfiles()) {
           <mat-hint>{{ 'coding-job-definition-dialog.form-fields.missings-profile-loading' | translate }}</mat-hint>
           }
         </mat-form-field>
@@ -91,7 +91,7 @@
             translate }}</p>
 
           <div class="double-coding-controls">
-            <mat-button-toggle-group [value]="doubleCodingMode" (change)="setDoubleCodingMode($event.value)">
+            <mat-button-toggle-group [value]="doubleCodingMode()" (change)="setDoubleCodingMode($event.value)">
               <mat-button-toggle value="absolute">{{ 'coding-job-definition-dialog.double-coding.modes.absolute' |
                 translate }}</mat-button-toggle>
               <mat-button-toggle value="percentage">{{ 'coding-job-definition-dialog.double-coding.modes.percentage' |
@@ -102,9 +102,9 @@
               <mat-label>{{ getDoubleCodingLabel() }}</mat-label>
               <input matInput type="number" [formControl]="currentDoubleCodingControl"
                 [placeholder]="getDoubleCodingPlaceholder()" min="0"
-                [max]="doubleCodingMode === 'percentage' ? 100 : null"
-                [step]="doubleCodingMode === 'percentage' ? 0.1 : 1">
-              @if (doubleCodingMode === 'percentage') {
+                [max]="doubleCodingMode() === 'percentage' ? 100 : null"
+                [step]="doubleCodingMode() === 'percentage' ? 0.1 : 1">
+              @if (doubleCodingMode() === 'percentage') {
               <mat-hint>{{ 'coding-job-definition-dialog.double-coding.percentage-hint' | translate }}</mat-hint>
               }
               @if (currentDoubleCodingControl.invalid && currentDoubleCodingControl.touched) {
@@ -189,14 +189,14 @@
         <div class="coding-job-count-info">
           <mat-icon class="info-icon">info</mat-icon>
           <span class="count-label">{{ 'coding-job-definition-dialog.job-count.label' | translate }}</span>
-          <span class="count-value">{{ getCodingJobCount() }}</span>
-          @if (getCodingJobCount() === 0) {
+          <span class="count-value">{{ workloadSummary().jobCount }}</span>
+          @if (workloadSummary().jobCount === 0) {
           <span class="count-description">{{ 'coding-job-definition-dialog.job-count.none' | translate }}</span>
           }
-          @if (getCodingJobCount() === 1) {
+          @if (workloadSummary().jobCount === 1) {
           <span class="count-description">{{ 'coding-job-definition-dialog.job-count.single' | translate }}</span>
           }
-          @if (getCodingJobCount() > 1) {
+          @if (workloadSummary().jobCount > 1) {
           <span class="count-description">{{ 'coding-job-definition-dialog.job-count.multiple' | translate }}</span>
           }
         </div>
@@ -204,450 +204,35 @@
       </div>
 
       <div class="form-section">
-        <div class="selection-summary-container">
-          <div class="selection-card">
-            <h4>{{ 'coding-job-definition-dialog.selection-summary.title' | translate }}</h4>
-            <div class="selection-counts">
-              <div class="count-item">
-                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.variables' | translate
-                  }}</span>
-                <span class="count-value">{{ selectedVariables.selected.length }}</span>
-              </div>
-              <div class="count-item">
-                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.variable-bundles' |
-                  translate }}</span>
-                <span class="count-value">{{ selectedVariableBundles.selected.length }}</span>
-              </div>
-              <div class="count-item">
-                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.coders' | translate
-                  }}</span>
-                <span class="count-value">{{ selectedCoders.selected.length }}</span>
-              </div>
-              <div class="count-item">
-                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.total-cases' | translate
-                  }}</span>
-                <span class="count-value">{{ getTotalCodingCases() }}</span>
-              </div>
-              <div class="count-item">
-                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.estimated-time' | translate
-                  }}</span>
-                <span class="count-value">{{ getFormattedTotalTime() }}</span>
-              </div>
-              @if (selectedCoders.selected.length > 0) {
-              <div class="count-item">
-                <span class="count-label">{{ 'coding-job-definition-dialog.selection-summary.time-per-coder' | translate
-                  }}</span>
-                <span class="count-value">{{ getFormattedTimePerCoder() }}</span>
-              </div>
-              }
-            </div>
-
-            @if (getUnavailableSelectedCodingCases() > 0 || getMaxCasesLimitReduction() > 0) {
-            <div class="selection-availability-note">
-              <mat-icon>info</mat-icon>
-              <span>
-                {{ getTotalCodingCases() }} Fälle werden in neue Jobs übernommen.
-                @if (getUnavailableSelectedCodingCases() > 0) {
-                {{ getUnavailableSelectedCodingCases() }} ausgewählte Fälle sind bereits verteilt oder durch eine andere Definition reserviert.
-                }
-                @if (getMaxCasesLimitReduction() > 0) {
-                {{ getMaxCasesLimitReduction() }} verfügbare Fälle werden durch die maximale Fallzahl begrenzt.
-                }
-              </span>
-            </div>
-            }
-
-            @if (selectedVariables.selected.length > 0 || selectedVariableBundles.selected.length > 0) {
-            <mat-expansion-panel class="selection-details">
-              <mat-expansion-panel-header>
-                <mat-panel-title>
-                  {{ 'coding-job-definition-dialog.selection-summary.details' | translate }}
-                </mat-panel-title>
-              </mat-expansion-panel-header>
-
-              @if (selectedVariables.selected.length > 0) {
-              <div class="selection-section">
-                <h5>Ausgewählte Variablen</h5>
-                <div class="chip-container">
-                  @for (variable of selectedVariables.selected.slice(0, 10); track variable.unitName +
-                  variable.variableId) {
-                  <span class="selection-chip">
-                    {{ variable.unitName }}: {{ variable.variableId }}
-                    @if (variable.includeDeriveError) {
-                    <span class="selection-chip-suffix">DERIVE_ERROR</span>
-                    }
-                  </span>
-                  }
-                  @if (selectedVariables.selected.length > 10) {
-                  <span class="more-chip">+{{ selectedVariables.selected.length - 10 }} weitere</span>
-                  }
-                </div>
-              </div>
-              }
-
-              @if (selectedVariableBundles.selected.length > 0) {
-              <div class="selection-section">
-                <h5>Ausgewählte Variablenbündel</h5>
-                <div class="chip-container">
-                  @for (bundle of selectedVariableBundles.selected.slice(0, 10); track bundle.id) {
-                  <span class="selection-chip">
-                    {{ bundle.name }} ({{ getVariableCount(bundle) }} Variablen)
-                  </span>
-                  }
-                  @if (selectedVariableBundles.selected.length > 10) {
-                  <span class="more-chip">+{{ selectedVariableBundles.selected.length - 10 }} weitere</span>
-                  }
-                </div>
-              </div>
-              }
-            </mat-expansion-panel>
-            }
-          </div>
-        </div>
+        <coding-box-job-distribution-preview [summary]="workloadSummary()" [variables]="selectedVariableValues()"
+          [bundles]="selectedVariableBundles.selected" [coderCount]="selectedCoders.selected.length" />
 
         <mat-tab-group>
-          <mat-tab label="Kodierer">
-            <div class="coders-tab-content">
-              <p class="section-description">Wählen Sie die Kodierer aus, die diesem Job zugewiesen werden sollen.</p>
-
-              @if (isLoadingAvailableCoders) {
-              <div class="loading-container">
-                <mat-spinner diameter="40"></mat-spinner>
-                <p class="loading-text">Lade verfügbare Kodierer...</p>
-              </div>
-              }
-
-              @if (!isLoadingAvailableCoders && availableCoders.length > 0) {
-              <div class="quick-selection-tools">
-                <button mat-stroked-button color="primary" type="button" (click)="masterCoderToggle()"
-                  class="select-all-button" [disabled]="isReadOnly">
-                  <mat-icon>{{ isAllCodersSelected() ? 'deselect' : 'select_all' }}</mat-icon>
-                  {{ isAllCodersSelected() ? 'Alle abwählen' : 'Alle auswählen' }}
-                </button>
-                <div class="selection-count">
-                  {{ selectedCoders.selected.length }} von {{ availableCoders.length }} Kodierern ausgewählt
-                </div>
-              </div>
-
-              <div class="coders-grid-container">
-                <div class="coders-grid">
-                  @for (coder of availableCoders; track coder.id) {
-                  <div class="coder-card" [class.selected]="selectedCoders.isSelected(coder)"
-                    [class.read-only]="isReadOnly"
-                    (click)="!isReadOnly && selectedCoders.toggle(coder)">
-                    <div class="coder-avatar">
-                      <mat-icon class="avatar-icon">person</mat-icon>
-                    </div>
-                    <div class="coder-details">
-                      <h3 class="coder-name">
-                        {{ coder.displayName || coder.name }}
-                      </h3>
-                      <p class="coder-username">{{ coder.name }}</p>
-                      @if (coder.email) {
-                      <p class="coder-email">{{ coder.email }}</p>
-                      }
-                      @if (data.mode === 'definition' && selectedCoders.isSelected(coder)) {
-                      <mat-form-field appearance="outline" class="coder-capacity-field"
-                        (click)="$event.stopPropagation()">
-                        <mat-label>Kapazität</mat-label>
-                        <input matInput type="number" min="10" max="300" step="10"
-                          [(ngModel)]="coder.capacityPercent" [ngModelOptions]="{standalone: true}"
-                          [disabled]="isReadOnly" (blur)="updateCoderCapacityPercent(coder, coder.capacityPercent)"
-                          matTooltip="100 % = normale Last">
-                        <span matSuffix>%</span>
-                      </mat-form-field>
-                      }
-                    </div>
-                  </div>
-                  }
-                </div>
-              </div>
-              }
-
-              @if (!isLoadingAvailableCoders && availableCoders.length === 0) {
-              <div class="empty-state">
-                <mat-icon class="empty-icon">person</mat-icon>
-                <h3>Keine Kodierer verfügbar</h3>
-                <p class="empty-text">Im Arbeitsbereich sind keine Kodierer verfügbar. Fügen Sie zuerst Benutzer zum
-                  Arbeitsbereich hinzu.</p>
-              </div>
-              }
-            </div>
+          <mat-tab [label]="'ws-admin.export-options.coders' | translate">
+            <coding-box-job-coder-capacity [coders]="availableCoders()" [selected]="selectedCoders.selected"
+              [loading]="isLoadingAvailableCoders()" [readOnly]="isReadOnly" [mode]="data.mode"
+              (coderToggled)="selectedCoders.toggle($event)" (toggleAll)="masterCoderToggle()"
+              (capacityChanged)="updateCoderCapacityPercent($event.coder, $event.value)" />
           </mat-tab>
 
-          <mat-tab label="Einzelne Variablen">
-            <div class="filter-container">
-              <div class="filter-row">
-                <mat-form-field class="filter-field">
-                  <mat-label>Aufgaben-ID Filter</mat-label>
-                  <input matInput [(ngModel)]="unitNameFilter" [ngModelOptions]="{standalone: true}"
-                    placeholder="Filter nach Aufgaben-ID">
-                  @if (unitNameFilter) {
-                  <button type="button" matSuffix mat-icon-button aria-label="Clear"
-                    (click)="unitNameFilter=''; applyFilter()">
-                    <mat-icon>close</mat-icon>
-                  </button>
-                  }
-                </mat-form-field>
-
-                <mat-form-field class="filter-field">
-                  <mat-label>Variablen-ID Filter</mat-label>
-                  <input matInput [(ngModel)]="variableIdFilter" [ngModelOptions]="{standalone: true}"
-                    placeholder="Filter nach Variablen-ID">
-                  @if (variableIdFilter) {
-                  <button type="button" matSuffix mat-icon-button aria-label="Clear"
-                    (click)="variableIdFilter=''; applyFilter()">
-                    <mat-icon>close</mat-icon>
-                  </button>
-                  }
-                </mat-form-field>
-
-                <button type="button" mat-raised-button color="primary" (click)="applyFilter()">
-                  <mat-icon>filter_list</mat-icon>
-                  Filter anwenden
-                </button>
-
-                <button type="button" mat-raised-button (click)="clearFilters()">
-                  <mat-icon>clear</mat-icon>
-                  Filter zurücksetzen
-                </button>
-
-              </div>
-
-              <div class="filter-row availability-filter-row">
-                <span class="filter-label">Schulungsaufwand:</span>
-                <mat-button-toggle-group [(ngModel)]="trainingRequiredFilter" [ngModelOptions]="{standalone: true}" (change)="applyFilter()">
-                  <mat-button-toggle value="all">Alle</mat-button-toggle>
-                  <mat-button-toggle value="true">Erhöht</mat-button-toggle>
-                  <mat-button-toggle value="false">Normal</mat-button-toggle>
-                </mat-button-toggle-group>
-              </div>
-
-              <div class="filter-row availability-filter-row">
-                <span class="filter-label">Verfügbarkeit:</span>
-                <mat-button-toggle-group [value]="availabilityFilter" (change)="onAvailabilityChange($event)">
-                  <mat-button-toggle value="all">Alle</mat-button-toggle>
-                  <mat-button-toggle value="full">Vollständig verfügbar</mat-button-toggle>
-                  <mat-button-toggle value="partial">Teilweise verfügbar</mat-button-toggle>
-                  <mat-button-toggle value="none">Nicht verfügbar</mat-button-toggle>
-                </mat-button-toggle-group>
-              </div>
-            </div>
-
-            @if (isLoadingVariableAnalysis) {
-            <div class="loading-container">
-              <mat-spinner diameter="40"></mat-spinner>
-              <p class="loading-text">Lade Variablen...</p>
-            </div>
-            }
-
-            @if (!isLoadingVariableAnalysis && manualCodingScopeSummary && manualCodingScopeSummary.coveredSourceResponseCount > 0) {
-            <div class="manual-scope-note">
-              <mat-icon>info</mat-icon>
-              <span>
-                {{ 'coding-job-definition-dialog.manual-scope-note' | translate:{
-                  responseCount: manualCodingScopeSummary.coveredSourceResponseCount,
-                  variableCount: manualCodingScopeSummary.coveredSourceVariableCount
-                } }}
-              </span>
-            </div>
-            }
-
-            @if (!isLoadingVariableAnalysis && variables.length > 0) {
-            <div class="quick-selection-tools">
-              <button mat-stroked-button color="primary" type="button" (click)="masterToggle()"
-                class="select-all-button" [disabled]="isReadOnly">
-                <mat-icon>{{ isAllSelected() ? 'deselect' : 'select_all' }}</mat-icon>
-                {{ isAllSelected() ? 'Alle abwählen' : 'Alle auswählen' }}
-              </button>
-              <div class="selection-count">
-                {{ selectedVariables.selected.length }} von {{ dataSource.data.length }} Variablen ausgewählt
-              </div>
-            </div>
-
-            <div class="variables-grid-container">
-              <div class="variables-grid">
-                @for (variable of dataSource.data; track variable.unitName + variable.variableId) {
-                <div class="variable-card" [class.selected]="selectedVariables.isSelected(variable)"
-                  [class.disabled]="isVariableDisabled(variable)" [class.read-only]="isReadOnly" [class.clickable]="!isReadOnly && !isVariableDisabled(variable)"
-                  (click)="!isReadOnly && !isVariableDisabled(variable) && selectedVariables.toggle(variable)">
-                  <div class="variable-card-header">
-                    <div class="variable-identifiers">
-                      <div class="variable-id-row">
-                        <span class="variable-id-text">{{ variable.unitName }}_{{ variable.variableId }}</span>
-                        @if (variable.availableCases !== undefined && variable.responseCount !== undefined) {
-                        <mat-chip class="availability-chip" [ngClass]="getAvailabilityClass(variable)">
-                          {{ getAvailabilityText(variable) }} verfügbar
-                        </mat-chip>
-                        } @else if (variable.responseCount != null) {
-                        <span class="response-count">({{ variable.responseCount }})</span>
-                        }
-
-                        @if (isVariableDisabled(variable)) {
-                        <mat-icon class="disabled-indicator" matTooltip="{{ getVariableDisabledReason(variable) }}"
-                          matTooltipPosition="above">block</mat-icon>
-                        }
-                      </div>
-	                      @if (variable.coderTrainingRequired || variable.isDerived) {
-	                      <div class="variable-badges">
-                        @if (variable.coderTrainingRequired) {
-                        <mat-chip class="training-required-chip" matTooltip="Erhöhter Schulungsaufwand" matTooltipPosition="above">
-                          <mat-icon>school</mat-icon>
-                          Schulungsaufwand
-                        </mat-chip>
-                        }
-                        @if (variable.isDerived) {
-                        <mat-chip class="derived-chip" matTooltip="Abgeleitete Variable" matTooltipPosition="above">
-                          <mat-icon class="derived-chip-icon">merge_type</mat-icon>
-                          Abgeleitet
-                        </mat-chip>
-                        }
-	                      </div>
-	                      }
-                        @if (data.mode === 'definition' && hasDeriveErrorResponses(variable)) {
-                        <div class="derive-error-option" (click)="$event.stopPropagation()">
-                          <mat-checkbox
-                            [checked]="isDeriveErrorIncluded(variable)"
-                            [disabled]="isReadOnly || isVariableDisabled(variable) || !selectedVariables.isSelected(variable)"
-                            (change)="setDeriveErrorIncluded(variable, $event.checked)">
-                            DERIVE_ERROR einbeziehen
-                          </mat-checkbox>
-                        </div>
-                        }
-	                    </div>
-	                  </div>
-                </div>
-                }
-              </div>
-            </div>
-            }
-
-            @if (!isLoadingVariableAnalysis && variables.length === 0) {
-            <div class="empty-state">
-              <mat-icon class="empty-icon">analytics</mat-icon>
-              <h3>Keine Variablen verfügbar</h3>
-              <p class="empty-text">Es wurden keine Variablen gefunden. Bitte überprüfen Sie Ihre Filter oder versuchen
-                Sie es später erneut.</p>
-            </div>
-            }
+          <mat-tab [label]="'ui-text.coding-job-definition-dialog.individual-variables' | translate">
+            <coding-box-job-variable-selection [rows]="variableSelectionRows()" [filters]="variableSelectionFilters()"
+              [totalVariables]="variables().length" [selectedCount]="selectedVariableValues().length"
+              [allSelected]="isAllSelected()" [loading]="isLoadingVariableAnalysis()" [readOnly]="isReadOnly"
+              [mode]="data.mode" [scopeSummary]="manualCodingScopeSummary()"
+              (filterChanged)="updateVariableSelectionFilters($event)" (availabilityChanged)="onAvailabilityChange({value: $event})"
+              (applyFilter)="applyFilter()" (clearFilters)="clearFilters()" (toggleAll)="masterToggle()"
+              (variableToggled)="selectedVariables().toggle($event)"
+              (deriveErrorChanged)="setDeriveErrorIncluded($event.variable, $event.included)" />
           </mat-tab>
-          <mat-tab label="Variablenbündel">
-            <div class="filter-container">
-              <div class="filter-row">
-                <mat-form-field class="filter-field">
-                  <mat-label>Name Filter</mat-label>
-                  <input matInput [(ngModel)]="bundleNameFilter" [ngModelOptions]="{standalone: true}"
-                    placeholder="Filter nach Namen">
-                  @if (bundleNameFilter) {
-                  <button type="button" matSuffix mat-icon-button aria-label="Clear"
-                    (click)="bundleNameFilter=''; applyBundleFilter()">
-                    <mat-icon>close</mat-icon>
-                  </button>
-                  }
-                </mat-form-field>
-
-                <button type="button" mat-raised-button color="primary" (click)="applyBundleFilter()">
-                  <mat-icon>filter_list</mat-icon>
-                  Filter anwenden
-                </button>
-
-                <button type="button" mat-raised-button (click)="clearBundleFilter()">
-                  <mat-icon>clear</mat-icon>
-                  Filter zurücksetzen
-                </button>
-              </div>
-            </div>
-
-
-            @if (isLoadingBundles) {
-            <div class="loading-container">
-              <mat-spinner diameter="40"></mat-spinner>
-              <p class="loading-text">Lade Variablenbündel...</p>
-            </div>
-            }
-
-            @if (!isLoadingBundles && variableBundles.length > 0) {
-            <div class="bundles-grid-container">
-              <div class="bundles-grid">
-                @for (bundle of bundlesDataSource.filteredData; track bundle.id) {
-                <div class="bundle-card" [class.selected]="selectedVariableBundles.isSelected(bundle)"
-                  [class.read-only]="isReadOnly"
-                  (click)="toggleBundleSelection(bundle)">
-                  <div class="bundle-card-header">
-                    <h3 class="bundle-name">
-                      {{ bundle.name }}
-                    </h3>
-                  </div>
-                  <div class="bundle-card-content">
-                    <p class="bundle-description">{{ bundle.description || 'Keine Beschreibung' }}</p>
-                    <div class="bundle-stats">
-                      <span class="variable-count">{{ getVariableCount(bundle) }} Variablen</span>
-                    </div>
-                    <div class="bundle-variables-preview">
-                      @if (getVariableCount(bundle) > 0) {
-                      <div class="variables-preview-header">Enthaltene Variablen:</div>
-                      <div class="variables-preview-list">
-                        @for (variable of getBundlePreviewVariables(bundle); track variable.unitName + variable.variableId) {
-                        <div class="variable-preview-item">
-                          {{ variable.unitName }}: {{ variable.variableId }}
-                          @if (selectedVariableBundles.isSelected(bundle) && data.mode === 'definition' && hasDeriveErrorResponses(variable)) {
-                          <mat-checkbox
-                            class="bundle-derive-error-checkbox"
-                            [checked]="isBundleVariableDeriveErrorIncluded(variable)"
-                            [disabled]="isReadOnly"
-                            (click)="$event.stopPropagation()"
-                            (change)="setBundleVariableDeriveErrorIncluded(bundle, variable, $event.checked)">
-                            DERIVE_ERROR
-                          </mat-checkbox>
-                          }
-                        </div>
-                        }
-                        @if (!selectedVariableBundles.isSelected(bundle) && getVariableCount(bundle) > 3) {
-                        <div class="variable-preview-more">
-                          +{{ getVariableCount(bundle) - 3 }} weitere
-                        </div>
-                        }
-                      </div>
-                      @if (selectedVariableBundles.isSelected(bundle) && data.mode === 'definition') {
-                      <div class="bundle-case-ordering-mode-section" (click)="$event.stopPropagation()">
-                        <mat-form-field appearance="fill" class="full-width">
-                          <mat-label>{{ 'coding-job-definition-dialog.case-ordering-mode.title' | translate
-                            }}</mat-label>
-                          <mat-select [value]="bundle.caseOrderingMode"
-                            [disabled]="isReadOnly"
-                            (selectionChange)="setBundleOrderingMode(bundle, $event.value)">
-                            <mat-option value="continuous">{{
-                              'coding-job-definition-dialog.case-ordering-mode.continuous' | translate }}</mat-option>
-                            <mat-option value="alternating">{{
-                              'coding-job-definition-dialog.case-ordering-mode.alternating' | translate }}</mat-option>
-                          </mat-select>
-                        </mat-form-field>
-                      </div>
-                      }
-                      }
-                      @if (getVariableCount(bundle) === 0) {
-                      <div class="variables-preview-empty">Keine Variablen enthalten</div>
-                      }
-                    </div>
-                  </div>
-                </div>
-                }
-              </div>
-            </div>
-
-            <div class="selection-summary">
-              <p>{{ selectedVariableBundles.selected.length }} Variablenbündel ausgewählt</p>
-            </div>
-            }
-
-            @if (!isLoadingBundles && variableBundles.length === 0) {
-            <div class="empty-state">
-              <mat-icon class="empty-icon">analytics</mat-icon>
-              <h3>Keine Variablenbündel verfügbar</h3>
-              <p class="empty-text">Es wurden keine Variablenbündel gefunden. Bitte erstellen Sie zuerst Variablenbündel
-                über die Variablenbündel-Verwaltung.</p>
-            </div>
-            }
+          <mat-tab [label]="'coding-management-manual.titles.variable-bundles' | translate">
+            <coding-box-job-bundle-selection [rows]="bundleSelectionRows()" [filter]="bundleNameFilter()"
+              [totalBundles]="variableBundles().length" [selectedCount]="selectedVariableBundles.selected.length"
+              [loading]="isLoadingBundles()" [readOnly]="isReadOnly" [mode]="data.mode"
+              (filterChanged)="bundleNameFilter.set($event)" (applyFilter)="applyBundleFilter()"
+              (clearFilter)="clearBundleFilter()" (bundleToggled)="toggleBundleSelection($event)"
+              (orderingChanged)="setBundleOrderingMode($event.bundle, $event.mode)"
+              (deriveErrorChanged)="setBundleVariableDeriveErrorIncluded($event.bundle, $event.variable, $event.included)" />
           </mat-tab>
         </mat-tab-group>
       </div>
@@ -655,26 +240,26 @@
   </div>
 
   <div class="dialog-actions">
-    <button mat-button (click)="onCancel()" [disabled]="isSaving">{{ isReadOnly ? 'Schließen' : 'Abbrechen' }}</button>
+    <button mat-button (click)="onCancel()" [disabled]="isSaving()">{{ isReadOnly ? ('deferred-view.close' | translate) : ('cancel' | translate) }}</button>
 
     @if (data.mode === 'definition' && !isReadOnly) {
     <button mat-raised-button color="primary" (click)="onSubmit()"
-      [disabled]="isSaving || codingJobForm.invalid || selectedCoders.selected.length === 0 || (selectedVariables.selected.length === 0 && selectedVariableBundles.selected.length === 0)">
-      {{ data.isEdit ? 'Definition speichern' : 'Definition erstellen' }}
+      [disabled]="isSubmitDisabled()">
+      {{ data.isEdit ? ('coding-job-definition-dialog.job-definition.save' | translate) : ('coding-job-definition-dialog.job-definition.create-btn' | translate) }}
     </button>
     @if (!data.isEdit) {
     <button mat-stroked-button color="primary" (click)="onSubmitForReview()"
-      [disabled]="isSaving || codingJobForm.invalid || selectedCoders.selected.length === 0 || (selectedVariables.selected.length === 0 && selectedVariableBundles.selected.length === 0)">
+      [disabled]="isSubmitDisabled()">
       <mat-icon>send</mat-icon>
-      Zur Prüfung einreichen
+      {{ 'coding-job-definition-dialog.job-definition.submit-for-review' | translate }}
     </button>
     }
     }
 
     @if (data.mode === 'job' && !isReadOnly) {
     <button mat-raised-button color="primary" (click)="onSubmit()"
-      [disabled]="isSaving || codingJobForm.invalid || (!data.isEdit && (selectedCoders.selected.length === 0 || (selectedVariables.selected.length === 0 && selectedVariableBundles.selected.length === 0)))">
-      {{ data.isEdit ? 'Job speichern' : 'Job erstellen' }}
+      [disabled]="isSubmitDisabled()">
+      {{ data.isEdit ? ('coding-job-definition-dialog.job.save' | translate) : ('coding-job-definition-dialog.job.create-btn' | translate) }}
     </button>
     }
   </div>

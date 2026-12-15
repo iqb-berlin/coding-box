@@ -16,7 +16,7 @@ import {
   ReplayCompatibilityWarning
 } from '../../../../../../../api-dto/files/file-validation-result.dto';
 import { WorkspaceXmlSchemaValidationService } from '../workspace/workspace-xml-schema-validation.service';
-// eslint-disable-next-line import/no-cycle
+
 import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import {
   normalizeExclusionBookletId,
@@ -25,7 +25,11 @@ import {
 } from '../workspace/workspace-exclusion.service';
 import { ResourcePackageService } from '../workspace/resource-package.service';
 import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/workspace-settings-dto';
-import codingSchemeSchema = require('../../../schemas/coding-scheme.schema.json');
+import codingSchemeSchema from '../../../schemas/coding-scheme.schema.json';
+
+const fileIdentitySelect = {
+  id: true, file_id: true, filename: true, file_type: true
+} as const;
 
 type FileStatus = {
   filename: string;
@@ -70,6 +74,16 @@ type UnitRefs = {
   hasGeoGebraVariable: boolean;
 };
 
+interface ValidationContext {
+  exclusions: WorkspaceSettingsDto;
+  bookletMap: Map<string, { unitIds: string[]; testlets: TestletDto[] }>;
+  unitMap: Map<string, UnitRefs>;
+  resourceIds: Set<string>;
+  resourceIdsArray: string[];
+  xmlSchemaResults: Map<string, SchemaValidationResult>;
+  codingSchemeResults: Map<string, SchemaValidationResult>;
+}
+
 type ValidationData = {
   testTaker: string;
   testTakerSchemaValid?: boolean;
@@ -89,7 +103,7 @@ type ValidationProgressReporter = (
 ) => void | Promise<void>;
 
 // Bump this whenever test-file validation semantics or result shape changes.
-export const TEST_FILES_VALIDATION_CACHE_VERSION = 5;
+export const TEST_FILES_VALIDATION_CACHE_VERSION = 6;
 
 type ParsedPlayerVersion = {
   id: string;
@@ -129,10 +143,10 @@ export class WorkspaceTestFilesValidationService {
   private createExclusionFingerprint(
     exclusions: WorkspaceSettingsDto | null | undefined
   ): {
-      ignoredUnits: string[];
-      ignoredBooklets: string[];
-      ignoredTestlets: { bookletId: string; testletId: string }[];
-    } {
+    ignoredUnits: string[];
+    ignoredBooklets: string[];
+    ignoredTestlets: { bookletId: string; testletId: string }[];
+  } {
     const uniqueSorted = (
       values: string[] | undefined,
       normalize: (value: string | null | undefined) => string
@@ -143,8 +157,8 @@ export class WorkspaceTestFilesValidationService {
     )).sort();
 
     const ignoredTestletsByKey = new Map<
-    string,
-    { bookletId: string; testletId: string }
+      string,
+      { bookletId: string; testletId: string }
     >();
     (exclusions?.ignoredTestlets || []).forEach(testlet => {
       const bookletId = normalizeExclusionBookletId(testlet.bookletId);
@@ -205,20 +219,14 @@ export class WorkspaceTestFilesValidationService {
     const [files, exclusions, persons] = await Promise.all([
       this.fileUploadRepository.find({
         where: { workspace_id: workspaceId },
-        select: [
-          'id',
-          'file_id',
-          'filename',
-          'file_type',
-          'file_size',
-          'created_at',
-          'data'
-        ]
+        select: {
+          ...fileIdentitySelect, file_size: true, created_at: true, data: true
+        }
       }),
       this.workspaceExclusionService.getExclusions(workspaceId),
       this.personsRepository.find({
         where: { workspace_id: workspaceId },
-        select: ['login', 'consider']
+        select: { login: true, consider: true }
       })
     ]);
 
@@ -290,247 +298,20 @@ export class WorkspaceTestFilesValidationService {
     onProgress?: ValidationProgressReporter
   ): Promise<FileValidationResultDto> {
     try {
-      this.logger.log(
-        `Starting batched test file validation for workspace ${workspaceId}`
-      );
-
-      await this.reportProgress(
-        onProgress,
-        3,
-        'Testdatei-Validierung wird vorbereitet...'
-      );
-
-      const exclusions =
-        await this.workspaceExclusionService.getExclusions(workspaceId);
-
-      await this.reportProgress(onProgress, 8, 'Ausschlüsse wurden geladen.');
-
-      await this.reportProgress(
-        onProgress,
-        12,
-        'Booklets und Testlets werden analysiert...'
-      );
-      const bookletMap = await this.preloadBookletToUnits(
-        workspaceId,
-        exclusions
-      );
-
-      await this.reportProgress(
-        onProgress,
-        22,
-        'Aufgabenreferenzen werden analysiert...'
-      );
-      const unitMap = await this.preloadUnitRefs(workspaceId);
-
-      await this.reportProgress(
-        onProgress,
-        30,
-        'Ressourcenreferenzen werden geladen...'
-      );
-      const resourceIds = await this.getAllResourceIds(workspaceId);
-
-      await this.reportProgress(
-        onProgress,
-        38,
-        'XML-Schemata werden validiert...'
-      );
-      const xmlSchemaResults =
-        await this.workspaceXmlSchemaValidationService.validateAllXmlSchemas(
-          workspaceId
-        );
-
-      await this.reportProgress(
-        onProgress,
-        48,
-        'Kodierschemata werden validiert...'
-      );
-      const codingSchemeResults = await this.validateAllCodingSchemes(
-        workspaceId
-      );
-
-      await this.reportProgress(
-        onProgress,
-        55,
-        'Validierungsdaten wurden vorbereitet.'
-      );
-
-      const summarizeSchemaResults = (
-        label: string,
-        results: Map<string, SchemaValidationResult>
-      ): void => {
-        const entries = Array.from(results.entries());
-        const ok = entries.filter(([, r]) => r.schemaValid).length;
-        const failed = entries.length - ok;
-        const warnings = entries.reduce(
-          (sum, [, r]) => sum + (r.warnings || []).length,
-          0
-        );
-        this.logger.log(
-          `${label} validation results for workspace ${workspaceId}: total=${entries.length}, ok=${ok}, failed=${failed}, warnings=${warnings}`
-        );
-        if (failed > 0) {
-          const maxFailedToLog = 20;
-          const failedPreview = entries
-            .filter(([, r]) => !r.schemaValid)
-            .slice(0, maxFailedToLog)
-            .map(([key, r]) => ({
-              key,
-              errors: (r.errors || []).slice(0, 5)
-            }));
-          this.logger.warn(
-            `${label} validation failed for workspace ${workspaceId}: ${JSON.stringify(failedPreview)}`
-          );
-          if (failed > maxFailedToLog) {
-            this.logger.warn(
-              `${label} validation: ${failed - maxFailedToLog} more failed file(s) not logged (preview limit reached).`
-            );
-          }
-        }
-        if (warnings > 0) {
-          const warningPreview = entries
-            .filter(([, r]) => (r.warnings || []).length > 0)
-            .slice(0, 20)
-            .map(([key, r]) => ({
-              key,
-              warnings: (r.warnings || []).slice(0, 5)
-            }));
-          this.logger.warn(
-            `${label} validation warnings for workspace ${workspaceId}: ${JSON.stringify(warningPreview)}`
-          );
-        }
-      };
-
-      summarizeSchemaResults('XSD schema', xmlSchemaResults);
-      summarizeSchemaResults(
-        'JSON schema (coding scheme)',
-        codingSchemeResults
-      );
-      const resourceIdsArray = Array.from(resourceIds);
-
-      const validationResults: ValidationData[] = [];
-
-      const usedTestTakerFileIds = new Set<string>();
-
-      let filteredTestTakers: FilteredTestTaker[] = [];
-      const loginOccurrences = new Map<
-      string,
-      { testTaker: string; mode: string }[]
-      >();
-      const modesNotToFilter = [
-        'run-hot-return',
-        'run-hot-restart',
-        'run-trial'
-      ];
-      const shouldFilterMode = (loginMode: string) => !modesNotToFilter.includes(loginMode);
-
-      const BATCH_SIZE = 20;
-      let offset = 0;
-      let processedTestTakers = 0;
-      let hasTestTakers = false;
-
-      let testTakersBatch = await this.fileUploadRepository.find({
-        where: {
-          workspace_id: workspaceId,
-          file_type: In(['TestTakers', 'Testtakers'])
-        },
-        skip: offset,
-        take: BATCH_SIZE
-      });
-
-      const totalTestTakers = await this.fileUploadRepository.count({
-        where: {
-          workspace_id: workspaceId,
-          file_type: In(['TestTakers', 'Testtakers'])
-        }
-      });
-
-      while (testTakersBatch.length > 0) {
-        hasTestTakers = true;
-
-        for (const testTaker of testTakersBatch) {
-          processedTestTakers += 1;
-          await this.reportProgress(
-            onProgress,
-            55 + Math.floor((processedTestTakers / totalTestTakers) * 25),
-            `TestTakers werden verarbeitet (${processedTestTakers}/${totalTestTakers})...`
-          );
-          if (testTaker.file_id) {
-            usedTestTakerFileIds.add(testTaker.file_id.toUpperCase());
-          }
-          const xmlDocument = cheerio.load(testTaker.data, { xml: true });
-          const groupElements = xmlDocument('Group');
-
-          for (let i = 0; i < groupElements.length; i++) {
-            const groupElement = groupElements[i];
-            const loginElements = xmlDocument(groupElement).find('Login');
-
-            for (let j = 0; j < loginElements.length; j++) {
-              const loginElement = loginElements[j];
-              const loginName = xmlDocument(loginElement).attr('name');
-              const loginMode = xmlDocument(loginElement).attr('mode');
-
-              if (loginMode && shouldFilterMode(loginMode) && loginName) {
-                filteredTestTakers.push({
-                  testTaker: testTaker.file_id,
-                  mode: loginMode,
-                  login: loginName
-                });
-
-                const occurrences = loginOccurrences.get(loginName) || [];
-                occurrences.push({
-                  testTaker: testTaker.file_id,
-                  mode: loginMode
-                });
-                loginOccurrences.set(loginName, occurrences);
-              }
-            }
-          }
-
-          const validationResult = this.processTestTakerWithCache(
-            testTaker,
-            bookletMap,
-            unitMap,
-            resourceIds,
-            resourceIdsArray,
-            xmlSchemaResults,
-            codingSchemeResults,
-            exclusions
-          );
-          if (validationResult) {
-            validationResults.push(validationResult);
-          }
-        }
-
-        offset += BATCH_SIZE;
-        testTakersBatch = await this.fileUploadRepository.find({
-          where: {
-            workspace_id: workspaceId,
-            file_type: In(['TestTakers', 'Testtakers'])
-          },
-          skip: offset,
-          take: BATCH_SIZE
-        });
-      }
-
-      if (!hasTestTakers) {
-        this.logger.warn(
-          `No TestTakers found in workspace with ID ${workspaceId}.`
-        );
-        await this.reportProgress(
-          onProgress,
-          100,
-          'Keine TestTakers-Dateien gefunden.'
-        );
+      const context = await this.prepareValidation(workspaceId, onProgress);
+      const batch = await this.validateTestTakers(workspaceId, context, onProgress);
+      if (!batch.hasTestTakers) {
+        this.logger.warn(`No TestTakers found in workspace with ID ${workspaceId}.`);
+        await this.reportProgress(onProgress, 100, 'Keine TestTakers-Dateien gefunden.');
         return {
           testTakersFound: false,
-          geogebra: await this.createGeoGebraValidationResult(
-            workspaceId,
-            []
-          ),
+          geogebra: await this.createGeoGebraValidationResult(workspaceId, []),
           validationResults: this.createEmptyValidationData()
         };
       }
 
+      const { unitMap, resourceIdsArray } = context;
+      const { validationResults, usedTestTakerFileIds, loginOccurrences } = batch;
       await this.reportProgress(
         onProgress,
         84,
@@ -560,27 +341,7 @@ export class WorkspaceTestFilesValidationService {
         'Doppelte TestTaker wurden geprüft.'
       );
 
-      if (filteredTestTakers.length > 0) {
-        await this.reportProgress(
-          onProgress,
-          90,
-          'Personenstatus für gefilterte TestTaker wird geladen...'
-        );
-        const uniqueLogins = Array.from(
-          new Set(filteredTestTakers.map(item => item.login))
-        );
-        const considerByLogin = await this.getPersonsConsiderStatus(
-          workspaceId,
-          uniqueLogins
-        );
-        filteredTestTakers = filteredTestTakers
-          .filter(item => considerByLogin.has(item.login))
-          .map(item => ({
-            ...item,
-            consider: considerByLogin.get(item.login)!
-          }));
-      }
-
+      const filteredTestTakers = await this.withPersonStatus(workspaceId, batch.filteredTestTakers, onProgress);
       const geogebra = await this.detectGeoGebraUsage(
         workspaceId,
         validationResults,
@@ -600,24 +361,6 @@ export class WorkspaceTestFilesValidationService {
         'Validierungsergebnis wird vorbereitet...'
       );
 
-      if (validationResults.length > 0) {
-        return {
-          testTakersFound: true,
-          filteredTestTakers:
-            filteredTestTakers.length > 0 ? filteredTestTakers : undefined,
-          duplicateTestTakers:
-            duplicateTestTakers.length > 0 ? duplicateTestTakers : undefined,
-          unusedTestFiles:
-            unusedTestFiles.length > 0 ? unusedTestFiles : undefined,
-          geogebra,
-          replayCompatibilityWarnings:
-            replayCompatibilityWarnings.length > 0 ?
-              replayCompatibilityWarnings :
-              undefined,
-          validationResults
-        };
-      }
-
       return {
         testTakersFound: true,
         filteredTestTakers:
@@ -631,7 +374,7 @@ export class WorkspaceTestFilesValidationService {
           replayCompatibilityWarnings.length > 0 ?
             replayCompatibilityWarnings :
             undefined,
-        validationResults: this.createEmptyValidationData()
+        validationResults: validationResults.length ? validationResults : this.createEmptyValidationData()
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -645,51 +388,168 @@ export class WorkspaceTestFilesValidationService {
     }
   }
 
-  private async getUnusedTestFilesFromValidationGraph(
-    workspaceId: number,
-    validationResults: ValidationData[],
-    usedTestTakerFileIds: Set<string>,
-    allResourceIds: string[]
-  ): Promise<
-    Array<{ id: number; fileId: string; filename: string; fileType: string }>
-    > {
-    const usedTokens = new Set<string>();
+  private async withPersonStatus(
+    workspaceId: number, entries: FilteredTestTaker[], onProgress?: ValidationProgressReporter
+  ): Promise<FilteredTestTaker[]> {
+    if (!entries.length) return [];
+    await this.reportProgress(onProgress, 90, 'Personenstatus für gefilterte TestTaker wird geladen...');
+    const logins = Array.from(new Set(entries.map(item => item.login)));
+    const considerByLogin = await this.getPersonsConsiderStatus(workspaceId, logins);
+    return entries
+      .filter(item => considerByLogin.has(item.login))
+      .map(item => ({ ...item, consider: considerByLogin.get(item.login)! }));
+  }
 
-    const addPlayerPatchTokens = (token: string | undefined | null): void => {
-      if (!token) {
-        return;
+  private async prepareValidation(workspaceId: number, onProgress?: ValidationProgressReporter): Promise<ValidationContext> {
+    this.logger.log(
+      `Starting batched test file validation for workspace ${workspaceId}`
+    );
+
+    await this.reportProgress(onProgress, 3, 'Testdatei-Validierung wird vorbereitet...');
+
+    const exclusions =
+      await this.workspaceExclusionService.getExclusions(workspaceId);
+
+    await this.reportProgress(onProgress, 8, 'Ausschlüsse wurden geladen.');
+
+    await this.reportProgress(onProgress, 12, 'Booklets und Testlets werden analysiert...');
+    const bookletMap = await this.preloadBookletToUnits(
+      workspaceId,
+      exclusions
+    );
+
+    await this.reportProgress(onProgress, 22, 'Aufgabenreferenzen werden analysiert...');
+    const unitMap = await this.preloadUnitRefs(workspaceId);
+
+    await this.reportProgress(onProgress, 30, 'Ressourcenreferenzen werden geladen...');
+    const resourceIds = await this.getAllResourceIds(workspaceId);
+
+    await this.reportProgress(onProgress, 38, 'XML-Schemata werden validiert...');
+    const xmlSchemaResults =
+      await this.workspaceXmlSchemaValidationService.validateAllXmlSchemas(
+        workspaceId
+      );
+
+    await this.reportProgress(onProgress, 48, 'Kodierschemata werden validiert...');
+    const codingSchemeResults = await this.validateAllCodingSchemes(
+      workspaceId
+    );
+
+    await this.reportProgress(onProgress, 55, 'Validierungsdaten wurden vorbereitet.');
+
+    this.summarizeSchemaResults(workspaceId, 'XSD schema', xmlSchemaResults);
+    this.summarizeSchemaResults(workspaceId, 'JSON schema (coding scheme)', codingSchemeResults);
+    return {
+      exclusions, bookletMap, unitMap, resourceIds, resourceIdsArray: Array.from(resourceIds), xmlSchemaResults, codingSchemeResults
+    };
+  }
+
+  private summarizeSchemaResults(workspaceId: number, label: string, results: Map<string, SchemaValidationResult>): void {
+    const entries = Array.from(results.entries());
+    const ok = entries.filter(([, r]) => r.schemaValid).length;
+    const failed = entries.length - ok;
+    const warnings = entries.reduce(
+      (sum, [, r]) => sum + (r.warnings || []).length,
+      0
+    );
+    this.logger.log(
+      `${label} validation results for workspace ${workspaceId}: total=${entries.length}, ok=${ok}, failed=${failed}, warnings=${warnings}`
+    );
+    if (failed > 0) {
+      const maxFailedToLog = 20;
+      const failedPreview = entries
+        .filter(([, r]) => !r.schemaValid)
+        .slice(0, maxFailedToLog)
+        .map(([key, r]) => ({
+          key,
+          errors: (r.errors || []).slice(0, 5)
+        }));
+      this.logger.warn(
+        `${label} validation failed for workspace ${workspaceId}: ${JSON.stringify(failedPreview)}`
+      );
+      if (failed > maxFailedToLog) {
+        this.logger.warn(
+          `${label} validation: ${failed - maxFailedToLog} more failed file(s) not logged (preview limit reached).`
+        );
       }
-      const normalizedToken = token.trim().toUpperCase().replace(/\\/g, '/');
-      if (!normalizedToken) {
-        return;
-      }
+    }
+    if (warnings > 0) {
+      const warningPreview = entries
+        .filter(([, r]) => (r.warnings || []).length > 0)
+        .slice(0, 20)
+        .map(([key, r]) => ({
+          key,
+          warnings: (r.warnings || []).slice(0, 5)
+        }));
+      this.logger.warn(
+        `${label} validation warnings for workspace ${workspaceId}: ${JSON.stringify(warningPreview)}`
+      );
+    }
+  }
 
-      const reg =
-        /^(\D+?)[@V-]?(\d+)\.(\d+)(?:\.(\d+))?(?:-\S+?)?(?:\.(\D{3,4}))?$/;
-      const match = normalizedToken.match(reg);
-      if (!match) {
-        return;
-      }
-
-      const module = match[1];
-      const major = match[2];
-      const minor = match[3];
-      const patch = match[4];
-
-      if (patch) {
-        return;
-      }
-
-      const prefix = `${module}-${major}.${minor}.`;
-      allResourceIds.forEach(id => {
-        if (
-          id &&
-          typeof id === 'string' &&
-          id.toUpperCase().startsWith(prefix)
-        ) {
-          usedTokens.add(id.toUpperCase());
+  private async validateTestTakers(workspaceId: number, context: ValidationContext, onProgress?: ValidationProgressReporter) {
+    const validationResults: ValidationData[] = [];
+    const usedTestTakerFileIds = new Set<string>();
+    const filteredTestTakers: FilteredTestTaker[] = [];
+    const loginOccurrences = new Map<string, { testTaker: string; mode: string }[]>();
+    const batchSize = 20;
+    const where = { workspace_id: workspaceId, file_type: In(['TestTakers', 'Testtakers']) };
+    const totalTestTakers = await this.fileUploadRepository.count({ where });
+    let processedTestTakers = 0;
+    for (let offset = 0; ; offset += batchSize) {
+      const files = await this.fileUploadRepository.find({ where, skip: offset, take: batchSize });
+      if (!files.length) break;
+      for (const testTaker of files) {
+        processedTestTakers += 1;
+        await this.reportProgress(
+          onProgress,
+          55 + Math.floor((processedTestTakers / totalTestTakers) * 25),
+          `TestTakers werden verarbeitet (${processedTestTakers}/${totalTestTakers})...`
+        );
+        if (testTaker.file_id) {
+          usedTestTakerFileIds.add(testTaker.file_id.toUpperCase());
         }
+        const xml = cheerio.load(testTaker.data, { xml: true });
+        for (const entry of this.filteredLogins(testTaker.file_id, xml)) {
+          filteredTestTakers.push(entry);
+          const occurrences = loginOccurrences.get(entry.login) ?? [];
+          occurrences.push({ testTaker: entry.testTaker, mode: entry.mode });
+          loginOccurrences.set(entry.login, occurrences);
+        }
+        const result = this.processTestTakerWithCache(testTaker, xml, context);
+        if (result) validationResults.push(result);
+      }
+    }
+    return {
+      hasTestTakers: processedTestTakers > 0, usedTestTakerFileIds, validationResults, filteredTestTakers, loginOccurrences
+    };
+  }
+
+  private filteredLogins(testTaker: string, xml: cheerio.CheerioAPI): FilteredTestTaker[] {
+    const entries: FilteredTestTaker[] = [];
+    const unfiltered = ['run-hot-return', 'run-hot-restart', 'run-trial'];
+    xml('Group').each((_, group) => {
+      xml(group).find('Login').each((__, loginElement) => {
+        const login = xml(loginElement).attr('name');
+        const mode = xml(loginElement).attr('mode');
+        if (mode && login && !unfiltered.includes(mode)) entries.push({ testTaker, login, mode });
       });
+    });
+    return entries;
+  }
+
+  private static collectUsedFileTokens(
+    validationResults: ValidationData[], usedTestTakerFileIds: Set<string>, allResourceIds: string[]
+  ): Set<string> {
+    const usedTokens = new Set(usedTestTakerFileIds);
+
+    const addPlayerPatchTokens = (token: string): void => {
+      const normalized = (token || '').trim().toUpperCase().replace(/\\/g, '/');
+      const prefix = WorkspaceTestFilesValidationService.playerPatchPrefix(normalized);
+      if (!prefix) return;
+      for (const id of allResourceIds) {
+        if (typeof id === 'string' && id.toUpperCase().startsWith(prefix)) usedTokens.add(id.toUpperCase());
+      }
     };
 
     const addToken = (token: string | undefined | null): void => {
@@ -725,8 +585,6 @@ export class WorkspaceTestFilesValidationService {
       usedTokens.add(`${upper}.JSON`);
     };
 
-    usedTestTakerFileIds.forEach(id => usedTokens.add(id));
-
     validationResults.forEach(result => {
       addToken(result.testTaker);
       result.booklets.files.forEach(f => addToken(f.filename));
@@ -744,9 +602,23 @@ export class WorkspaceTestFilesValidationService {
       result.metadata.files.forEach(f => addToken(f.filename));
     });
 
+    return usedTokens;
+  }
+
+  private async getUnusedTestFilesFromValidationGraph(
+    workspaceId: number,
+    validationResults: ValidationData[],
+    usedTestTakerFileIds: Set<string>,
+    allResourceIds: string[]
+  ): Promise<
+    Array<{ id: number; fileId: string; filename: string; fileType: string }>
+  > {
+    const usedTokens = WorkspaceTestFilesValidationService.collectUsedFileTokens(
+      validationResults, usedTestTakerFileIds, allResourceIds
+    );
     const allFiles = await this.fileUploadRepository.find({
       where: { workspace_id: workspaceId },
-      select: ['id', 'file_id', 'filename', 'file_type']
+      select: fileIdentitySelect
     });
 
     return allFiles
@@ -782,7 +654,7 @@ export class WorkspaceTestFilesValidationService {
           login: In(batch),
           consider: false
         },
-        select: ['login']
+        select: { login: true }
       });
       notConsideredLogins.push(...persons.map(p => p.login));
     }
@@ -803,7 +675,7 @@ export class WorkspaceTestFilesValidationService {
           workspace_id: workspaceId,
           login: In(batch)
         },
-        select: ['login', 'consider']
+        select: { login: true, consider: true }
       });
 
       persons.forEach(p => {
@@ -830,15 +702,15 @@ export class WorkspaceTestFilesValidationService {
     exclusions: WorkspaceSettingsDto
   ): Promise<Map<string, { unitIds: string[]; testlets: TestletDto[] }>> {
     const bookletMap = new Map<
-    string,
-    { unitIds: string[]; testlets: TestletDto[] }
+      string,
+      { unitIds: string[]; testlets: TestletDto[] }
     >();
     const BATCH_SIZE = 100;
     let offset = 0;
 
     let booklets = await this.fileUploadRepository.find({
       where: { workspace_id: workspaceId, file_type: 'Booklet' },
-      select: ['file_id', 'data'],
+      select: { file_id: true, data: true },
       skip: offset,
       take: BATCH_SIZE
     });
@@ -912,7 +784,7 @@ export class WorkspaceTestFilesValidationService {
       offset += BATCH_SIZE;
       booklets = await this.fileUploadRepository.find({
         where: { workspace_id: workspaceId, file_type: 'Booklet' },
-        select: ['file_id', 'data'],
+        select: { file_id: true, data: true },
         skip: offset,
         take: BATCH_SIZE
       });
@@ -929,7 +801,7 @@ export class WorkspaceTestFilesValidationService {
 
     let units = await this.fileUploadRepository.find({
       where: { workspace_id: workspaceId, file_type: 'Unit' },
-      select: ['file_id', 'data'],
+      select: { file_id: true, data: true },
       skip: offset,
       take: BATCH_SIZE
     });
@@ -1000,7 +872,7 @@ export class WorkspaceTestFilesValidationService {
       offset += BATCH_SIZE;
       units = await this.fileUploadRepository.find({
         where: { workspace_id: workspaceId, file_type: 'Unit' },
-        select: ['file_id', 'data'],
+        select: { file_id: true, data: true },
         skip: offset,
         take: BATCH_SIZE
       });
@@ -1062,11 +934,7 @@ export class WorkspaceTestFilesValidationService {
     unitMap: Map<string, UnitRefs>,
     onProgress?: ValidationProgressReporter
   ): Promise<GeoGebraValidationResult> {
-    await this.reportProgress(
-      onProgress,
-      92,
-      'GeoGebra-Aufgaben werden erkannt...'
-    );
+    await this.reportProgress(onProgress, 92, 'GeoGebra-Aufgaben werden erkannt...');
 
     const geogebraUnits = new Set<string>();
     const visibleUnitIds = new Set<string>();
@@ -1100,7 +968,7 @@ export class WorkspaceTestFilesValidationService {
           workspace_id: workspaceId,
           file_type: 'Resource'
         },
-        select: ['file_id', 'filename', 'data']
+        select: { file_id: true, filename: true, data: true }
       });
 
       definitionRefsByUnit.forEach((definitionRefs, unitId) => {
@@ -1119,11 +987,7 @@ export class WorkspaceTestFilesValidationService {
       });
     }
 
-    await this.reportProgress(
-      onProgress,
-      94,
-      'GeoGebra-Ressourcenpaket wird geprüft...'
-    );
+    await this.reportProgress(onProgress, 94, 'GeoGebra-Ressourcenpaket wird geprüft...');
 
     return this.createGeoGebraValidationResult(
       workspaceId,
@@ -1435,6 +1299,17 @@ export class WorkspaceTestFilesValidationService {
     return false;
   }
 
+  /** A reference without a patch level accepts any patch of its major and minor version. */
+  private static playerPatchPrefix(normalizedRef: string): string | null {
+    const reg =
+      /^(\D+?)[@V-]?(\d+)\.(\d+)(?:\.(\d+))?(?:-\S+?)?(?:\.(\D{3,4}))?$/;
+    const match = normalizedRef.match(reg);
+
+    if (!match || match[4]) return null;
+    const [, module, major, minor] = match;
+    return `${module}-${major}.${minor}.`;
+  }
+
   private static playerRefExists(
     ref: string,
     allResourceIds: string[]
@@ -1452,43 +1327,19 @@ export class WorkspaceTestFilesValidationService {
       return true;
     }
 
-    const reg =
-      /^(\D+?)[@V-]?(\d+)\.(\d+)(?:\.(\d+))?(?:-\S+?)?(?:\.(\D{3,4}))?$/;
-    const match = normalizedRef.match(reg);
-
-    if (!match) {
-      return false;
-    }
-
-    const module = match[1];
-    const major = match[2];
-    const minor = match[3];
-    const patch = match[4];
-
-    if (patch) {
-      return false;
-    }
-
-    const prefix = `${module}-${major}.${minor}.`;
+    const prefix = WorkspaceTestFilesValidationService.playerPatchPrefix(normalizedRef);
+    if (!prefix) return false;
     return allResourceIds.some(
       id => id && typeof id === 'string' && id.toUpperCase().startsWith(prefix)
     );
   }
 
   private processTestTakerWithCache(
-    testTaker: FileUpload,
-    bookletMap: Map<string, { unitIds: string[]; testlets: TestletDto[] }>,
-    unitMap: Map<string, UnitRefs>,
-    resourceIds: Set<string>,
-    resourceIdsArray: string[],
-    xmlSchemaResults: Map<string, { schemaValid: boolean; errors: string[] }>,
-    codingSchemeResults: Map<
-    string,
-    SchemaValidationResult
-    >,
-    exclusions: WorkspaceSettingsDto
+    testTaker: FileUpload, xmlDocument: cheerio.CheerioAPI, context: ValidationContext
   ): ValidationData | null {
-    const xmlDocument = cheerio.load(testTaker.data, { xml: true });
+    const {
+      bookletMap, unitMap, resourceIds, resourceIdsArray, xmlSchemaResults, codingSchemeResults, exclusions
+    } = context;
     const bookletTags = xmlDocument('Booklet');
 
     if (bookletTags.length === 0) return null;
@@ -1499,6 +1350,109 @@ export class WorkspaceTestFilesValidationService {
       if (bId) uniqueBooklets.add(bId);
     });
 
+    const { booklets, unitToBookletsMap, missingUnitsPerBooklet } = this.collectBooklets(
+      uniqueBooklets, bookletMap, unitMap, xmlSchemaResults, exclusions
+    );
+    const unitsWithRefs = new Map<string, UnitRefs>();
+    const missingUnits: string[] = [];
+    const unitFiles: FileStatus[] = [];
+    const unitsWithoutPlayer: string[] = [];
+    for (const [unitId, parents] of unitToBookletsMap) {
+      const refs = unitMap.get(unitId);
+      const ignored = this.workspaceExclusionService.isExcluded({ unitId }, exclusions);
+      const status: FileStatus = {
+        filename: unitId, exists: !!refs, ignored, parents: Array.from(parents)
+      };
+      this.addSchemaStatus(status, xmlSchemaResults.get(`Unit:${unitId}`));
+      unitFiles.push(status);
+      if (ignored) continue;
+      if (!refs) {
+        missingUnits.push(unitId);
+        continue;
+      }
+      if (!refs.hasPlayer) unitsWithoutPlayer.push(unitId);
+      unitsWithRefs.set(unitId, refs);
+    }
+
+    const testTakerId = (testTaker.file_id || testTaker.filename || '').toUpperCase();
+    const schema = xmlSchemaResults.get(`${testTaker.file_type}:${testTakerId}`);
+    const resource = (filename: string): FileStatus => ({ filename, exists: this.resourceExists(filename, resourceIds) });
+    const player = (filename: string): FileStatus => ({
+      filename,
+      exists: this.resourceExists(filename, resourceIds) ||
+        WorkspaceTestFilesValidationService.playerRefExists(filename, resourceIdsArray)
+    });
+    return {
+      testTaker: testTaker.file_id,
+      testTakerSchemaValid: schema?.schemaValid,
+      testTakerSchemaErrors: schema && !schema.schemaValid ? schema.errors : undefined,
+      booklets,
+      units: {
+        complete: booklets.complete && missingUnits.length === 0,
+        missing: missingUnits,
+        missingUnitsPerBooklet,
+        unitsWithoutPlayer,
+        files: unitFiles
+      },
+      schemes: this.validateUnitRefs(unitsWithRefs, refs => refs.codingSchemeRefs, filename => {
+        const status = resource(filename);
+        this.addSchemaStatus(status, codingSchemeResults.get(filename.toUpperCase()));
+        return status;
+      }),
+      schemer: this.validateUnitRefs(unitsWithRefs, refs => refs.schemerRefs, filename => {
+        const status = player(filename);
+        if (!status.exists && filename.startsWith('IQB-SCHEMER-1.1') &&
+            resourceIdsArray.some(id => id.toUpperCase().startsWith('IQB-SCHEMER-'))) {
+          status.exists = true;
+          status.schemaValid = false;
+          status.schemaErrors = ['IQB-SCHEMER-1.1 ist veraltet. Es wird die neueste verfügbare Schemer-Version verwendet.'];
+        }
+        return status;
+      }),
+      definitions: this.validateUnitRefs(unitsWithRefs, refs => refs.definitionRefs, resource),
+      player: this.validateUnitRefs(unitsWithRefs, refs => refs.playerRefs, player),
+      metadata: this.validateUnitRefs(unitsWithRefs, refs => refs.metadataRefs, resource)
+    };
+  }
+
+  private addSchemaStatus(status: FileStatus, schema?: SchemaValidationResult): void {
+    if (!schema) return;
+    status.schemaValid = schema.schemaValid;
+    if (schema.warnings?.length) status.schemaWarnings = schema.warnings;
+    if (!schema.schemaValid) status.schemaErrors = schema.errors;
+  }
+
+  /** Use the same resolution for the overall list and each affected unit. */
+  private validateUnitRefs(
+    units: Map<string, UnitRefs>,
+    select: (refs: UnitRefs) => string[],
+    resolve: (filename: string) => FileStatus
+  ): DataValidation {
+    const statuses = new Map<string, FileStatus>();
+    const missingRefsPerUnit: { unit: string; missingRefs: string[] }[] = [];
+    for (const [unit, refs] of units) {
+      const missingRefs: string[] = [];
+      for (const filename of select(refs)) {
+        const status = statuses.get(filename) ?? resolve(filename);
+        statuses.set(filename, status);
+        if (!status.exists) missingRefs.push(filename);
+      }
+      if (missingRefs.length) missingRefsPerUnit.push({ unit, missingRefs });
+    }
+    const files = Array.from(statuses.values());
+    const missing = files.filter(file => !file.exists).map(file => file.filename);
+    return {
+      complete: missing.length === 0, missing, missingRefsPerUnit, files
+    };
+  }
+
+  private collectBooklets(
+    uniqueBooklets: Set<string>,
+    bookletMap: Map<string, { unitIds: string[]; testlets: TestletDto[] }>,
+    unitMap: Map<string, UnitRefs>,
+    xmlSchemaResults: Map<string, SchemaValidationResult>,
+    exclusions: WorkspaceSettingsDto
+  ) {
     const missingBooklets: string[] = [];
     const bookletFiles: FileStatus[] = [];
     const allTestlets: TestletDto[] = [];
@@ -1520,12 +1474,7 @@ export class WorkspaceTestFilesValidationService {
       if (isBookletIgnored) {
         bookletStatus.ignored = true;
       }
-      if (schemaInfo) {
-        bookletStatus.schemaValid = schemaInfo.schemaValid;
-        if (!schemaInfo.schemaValid) {
-          bookletStatus.schemaErrors = schemaInfo.errors;
-        }
-      }
+      this.addSchemaStatus(bookletStatus, schemaInfo);
       bookletFiles.push(bookletStatus);
       if (isBookletIgnored) {
         continue;
@@ -1560,307 +1509,15 @@ export class WorkspaceTestFilesValidationService {
         }
       }
     }
-
-    const uniqueUnits = Array.from(unitToBookletsMap.keys());
-    const missingUnits: string[] = [];
-    const unitFiles: FileStatus[] = [];
-    const unitsWithoutPlayer: string[] = [];
-
-    const missingCodingSchemeRefsByUnit: {
-      unit: string;
-      missingRefs: string[];
-    }[] = [];
-    const missingDefinitionRefsByUnit: {
-      unit: string;
-      missingRefs: string[];
-    }[] = [];
-    const missingPlayerRefsByUnit: { unit: string; missingRefs: string[] }[] =
-      [];
-    const missingMetadataRefsByUnit: { unit: string; missingRefs: string[] }[] =
-      [];
-    const missingSchemerRefsByUnit: { unit: string; missingRefs: string[] }[] =
-      [];
-
-    const allCodingSchemeRefs = new Set<string>();
-    const allSchemerRefs = new Set<string>();
-    const allDefinitionRefs = new Set<string>();
-    const allPlayerRefs = new Set<string>();
-    const allMetadataRefs = new Set<string>();
-
-    for (const unitId of uniqueUnits) {
-      const exists = unitMap.has(unitId);
-      const isIgnored = this.workspaceExclusionService.isExcluded(
-        { unitId },
-        exclusions
-      );
-      const schemaKey = `Unit:${unitId}`;
-      const schemaInfo = xmlSchemaResults.get(schemaKey);
-      const status: FileStatus = {
-        filename: unitId,
-        exists,
-        ignored: isIgnored,
-        parents: Array.from(unitToBookletsMap.get(unitId) || [])
-      };
-      if (schemaInfo) {
-        status.schemaValid = schemaInfo.schemaValid;
-        if (!schemaInfo.schemaValid) {
-          status.schemaErrors = schemaInfo.errors;
-        }
-      }
-      unitFiles.push(status);
-
-      if (isIgnored) {
-        continue;
-      }
-
-      if (!exists) {
-        missingUnits.push(unitId);
-      } else {
-        const refs = unitMap.get(unitId);
-        if (refs && !refs.hasPlayer) unitsWithoutPlayer.push(unitId);
-
-        refs?.codingSchemeRefs.forEach(r => allCodingSchemeRefs.add(r));
-        refs?.schemerRefs.forEach(r => allSchemerRefs.add(r));
-        refs?.definitionRefs.forEach(r => allDefinitionRefs.add(r));
-        refs?.playerRefs.forEach(r => allPlayerRefs.add(r));
-        refs?.metadataRefs.forEach(r => allMetadataRefs.add(r));
-
-        const codingSchemeMissingForUnit = (
-          refs?.codingSchemeRefs || []
-        ).filter(r => !this.resourceExists(r, resourceIds));
-        if (codingSchemeMissingForUnit.length > 0) {
-          missingCodingSchemeRefsByUnit.push({
-            unit: unitId,
-            missingRefs: codingSchemeMissingForUnit
-          });
-        }
-
-        const schemerMissingForUnit = (refs?.schemerRefs || []).filter(r => {
-          if (this.resourceExists(r, resourceIds)) return false;
-          if (
-            WorkspaceTestFilesValidationService.playerRefExists(
-              r,
-              resourceIdsArray
-            )
-          ) return false;
-
-          if (r.startsWith('IQB-SCHEMER-1.1')) {
-            const hasFallback = resourceIdsArray.some(id => id.toUpperCase().startsWith('IQB-SCHEMER-')
-            );
-            if (hasFallback) return false;
-          }
-          return true;
-        });
-        if (schemerMissingForUnit.length > 0) {
-          missingSchemerRefsByUnit.push({
-            unit: unitId,
-            missingRefs: schemerMissingForUnit
-          });
-        }
-
-        const definitionMissingForUnit = (refs?.definitionRefs || []).filter(
-          r => !this.resourceExists(r, resourceIds)
-        );
-        if (definitionMissingForUnit.length > 0) {
-          missingDefinitionRefsByUnit.push({
-            unit: unitId,
-            missingRefs: definitionMissingForUnit
-          });
-        }
-
-        const playerMissingForUnit = (refs?.playerRefs || []).filter(r => {
-          if (this.resourceExists(r, resourceIds)) return false;
-          return !WorkspaceTestFilesValidationService.playerRefExists(
-            r,
-            resourceIdsArray
-          );
-        });
-        if (playerMissingForUnit.length > 0) {
-          missingPlayerRefsByUnit.push({
-            unit: unitId,
-            missingRefs: playerMissingForUnit
-          });
-        }
-
-        const metadataMissingForUnit = (refs?.metadataRefs || []).filter(
-          r => !this.resourceExists(r, resourceIds)
-        );
-        if (metadataMissingForUnit.length > 0) {
-          missingMetadataRefsByUnit.push({
-            unit: unitId,
-            missingRefs: metadataMissingForUnit
-          });
-        }
-      }
-    }
-
-    const missingCodingSchemeRefs = Array.from(allCodingSchemeRefs).filter(
-      r => !this.resourceExists(r, resourceIds)
-    );
-    const missingSchemerRefs = Array.from(allSchemerRefs).filter(r => {
-      if (this.resourceExists(r, resourceIds)) return false;
-      if (
-        WorkspaceTestFilesValidationService.playerRefExists(r, resourceIdsArray)
-      ) return false;
-
-      if (r.startsWith('IQB-SCHEMER-1.1')) {
-        const hasFallback = resourceIdsArray.some(id => id.toUpperCase().startsWith('IQB-SCHEMER-')
-        );
-        if (hasFallback) return false;
-      }
-
-      return true;
-    });
-    const missingDefinitionRefs = Array.from(allDefinitionRefs).filter(
-      r => !this.resourceExists(r, resourceIds)
-    );
-    const missingPlayerRefs = Array.from(allPlayerRefs).filter(r => {
-      if (this.resourceExists(r, resourceIds)) return false;
-      return !WorkspaceTestFilesValidationService.playerRefExists(
-        r,
-        resourceIdsArray
-      );
-    });
-    const missingMetadataRefs = Array.from(allMetadataRefs).filter(
-      r => !this.resourceExists(r, resourceIds)
-    );
-
-    const allBookletsExist = missingBooklets.length === 0;
-    const allUnitsExist = missingUnits.length === 0;
-
-    const unitComplete = allBookletsExist && allUnitsExist;
-
-    const schemeFiles: FileStatus[] = Array.from(allCodingSchemeRefs).map(
-      r => {
-        const filename = r;
-        const exists = this.resourceExists(r, resourceIds);
-        const status: FileStatus = { filename, exists };
-
-        const key = r.toUpperCase();
-        const schemaInfo = codingSchemeResults.get(key);
-        if (schemaInfo) {
-          status.schemaValid = schemaInfo.schemaValid;
-          if (schemaInfo.warnings?.length) {
-            status.schemaWarnings = schemaInfo.warnings;
-          }
-          if (!schemaInfo.schemaValid) {
-            status.schemaErrors = schemaInfo.errors;
-          }
-        }
-        return status;
-      }
-    );
-
     return {
-      testTaker: testTaker.file_id,
-      testTakerSchemaValid: (() => {
-        const testTakerId = (
-          testTaker.file_id ||
-          testTaker.filename ||
-          ''
-        ).toUpperCase();
-        const schemaKey = `${testTaker.file_type}:${testTakerId}`;
-        const schemaInfo = xmlSchemaResults.get(schemaKey);
-        return schemaInfo ? schemaInfo.schemaValid : undefined;
-      })(),
-      testTakerSchemaErrors: (() => {
-        const testTakerId = (
-          testTaker.file_id ||
-          testTaker.filename ||
-          ''
-        ).toUpperCase();
-        const schemaKey = `${testTaker.file_type}:${testTakerId}`;
-        const schemaInfo = xmlSchemaResults.get(schemaKey);
-        if (!schemaInfo || schemaInfo.schemaValid) {
-          return undefined;
-        }
-        return schemaInfo.errors;
-      })(),
       booklets: {
         complete: missingBooklets.length === 0,
         missing: missingBooklets,
         files: bookletFiles,
         testlets: allTestlets
       },
-      units: {
-        complete: unitComplete ? missingUnits.length === 0 : false,
-        missing: missingUnits,
-        missingUnitsPerBooklet,
-        unitsWithoutPlayer,
-        files: unitFiles
-      },
-      schemes: {
-        complete: missingCodingSchemeRefs.length === 0,
-        missing: missingCodingSchemeRefs,
-        missingRefsPerUnit: missingCodingSchemeRefsByUnit,
-        files: schemeFiles
-      },
-      schemer: {
-        complete: missingSchemerRefs.length === 0,
-        missing: missingSchemerRefs,
-        missingRefsPerUnit: missingSchemerRefsByUnit,
-        files: Array.from(allSchemerRefs).map(r => {
-          let exists =
-            this.resourceExists(r, resourceIds) ||
-            WorkspaceTestFilesValidationService.playerRefExists(
-              r,
-              resourceIdsArray
-            );
-          let schemaValid: boolean | undefined;
-          let schemaErrors: string[] | undefined;
-
-          if (!exists && r.startsWith('IQB-SCHEMER-1.1')) {
-            const hasFallback = resourceIdsArray.some(id => id.toUpperCase().startsWith('IQB-SCHEMER-')
-            );
-            if (hasFallback) {
-              exists = true;
-              schemaValid = false;
-              schemaErrors = [
-                'IQB-SCHEMER-1.1 ist veraltet. Es wird die neueste verfügbare Schemer-Version verwendet.'
-              ];
-            }
-          }
-
-          return {
-            filename: r,
-            exists,
-            schemaValid,
-            schemaErrors
-          };
-        })
-      },
-      definitions: {
-        complete: missingDefinitionRefs.length === 0,
-        missing: missingDefinitionRefs,
-        missingRefsPerUnit: missingDefinitionRefsByUnit,
-        files: Array.from(allDefinitionRefs).map(r => ({
-          filename: r,
-          exists: this.resourceExists(r, resourceIds)
-        }))
-      },
-      player: {
-        complete: missingPlayerRefs.length === 0,
-        missing: missingPlayerRefs,
-        missingRefsPerUnit: missingPlayerRefsByUnit,
-        files: Array.from(allPlayerRefs).map(r => ({
-          filename: r,
-          exists:
-            this.resourceExists(r, resourceIds) ||
-            WorkspaceTestFilesValidationService.playerRefExists(
-              r,
-              resourceIdsArray
-            )
-        }))
-      },
-      metadata: {
-        complete: missingMetadataRefs.length === 0,
-        missing: missingMetadataRefs,
-        missingRefsPerUnit: missingMetadataRefsByUnit,
-        files: Array.from(allMetadataRefs).map(r => ({
-          filename: r,
-          exists: this.resourceExists(r, resourceIds)
-        }))
-      }
+      unitToBookletsMap,
+      missingUnitsPerBooklet
     };
   }
 
@@ -1996,7 +1653,7 @@ export class WorkspaceTestFilesValidationService {
         file_type: 'Resource',
         file_id: ILike('%.VOCS')
       },
-      select: ['file_id', 'filename', 'data']
+      select: { file_id: true, filename: true, data: true }
     });
 
     if (codingSchemeFiles.length === 0) {

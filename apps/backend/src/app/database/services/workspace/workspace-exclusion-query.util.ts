@@ -1,4 +1,4 @@
-import { SelectQueryBuilder } from 'typeorm';
+import type { WhereExpressionBuilder } from 'typeorm';
 
 export type ResolvedWorkspaceExclusions = {
   globalIgnoredUnits: string[];
@@ -22,46 +22,47 @@ export const normalizeExclusionBookletId = (
   value: string | null | undefined
 ): string => String(value || '').trim().toUpperCase();
 
-const normalizedUnitSql = (expression: string): string => (
+export const normalizedUnitSql = (expression: string): string => (
   `REGEXP_REPLACE(UPPER(${expression}), '\\.XML$', '', 'i')`
 );
+
+/** Index the normalized exclusions once when filtering a full result set. */
+export function createExclusionMatcher(exclusions: ResolvedWorkspaceExclusions) {
+  const units = new Set(exclusions.globalIgnoredUnits.map(normalizeExclusionUnitId));
+  const booklets = new Set(exclusions.ignoredBooklets.map(normalizeExclusionBookletId));
+  const byBooklet = new Map<string, Set<string>>();
+  for (const { bookletId, unitId } of exclusions.testletIgnoredUnits) {
+    const key = normalizeExclusionBookletId(bookletId);
+    const ignored = byBooklet.get(key) ?? new Set<string>();
+    ignored.add(normalizeExclusionUnitId(unitId));
+    byBooklet.set(key, ignored);
+  }
+
+  return (bookletName?: string | null, unitName?: string | null): boolean => {
+    const unit = normalizeExclusionUnitId(unitName);
+    const booklet = normalizeExclusionBookletId(bookletName);
+    return Boolean((unit && units.has(unit)) || (booklet && booklets.has(booklet)) ||
+      (booklet && unit && byBooklet.get(booklet)?.has(unit)));
+  };
+}
 
 export function isExcludedByResolvedExclusions(
   exclusions: ResolvedWorkspaceExclusions,
   bookletName: string | null | undefined,
   unitName: string | null | undefined
 ): boolean {
-  const normalizedUnit = normalizeExclusionUnitId(unitName);
-  const normalizedBooklet = normalizeExclusionBookletId(bookletName);
-
-  if (
-    normalizedUnit &&
-    exclusions.globalIgnoredUnits.map(normalizeExclusionUnitId)
-      .includes(normalizedUnit)
-  ) {
-    return true;
-  }
-
-  if (
-    normalizedBooklet &&
-    exclusions.ignoredBooklets.map(normalizeExclusionBookletId)
-      .includes(normalizedBooklet)
-  ) {
-    return true;
-  }
-
-  if (normalizedBooklet && normalizedUnit) {
-    return exclusions.testletIgnoredUnits.some(t => (
-      normalizeExclusionBookletId(t.bookletId) === normalizedBooklet &&
-      normalizeExclusionUnitId(t.unitId) === normalizedUnit
-    ));
-  }
-
-  return false;
+  // One-off checks can short-circuit without allocating a complete index.
+  const unit = normalizeExclusionUnitId(unitName);
+  const booklet = normalizeExclusionBookletId(bookletName);
+  if (unit && exclusions.globalIgnoredUnits.some(id => normalizeExclusionUnitId(id) === unit)) return true;
+  if (booklet && exclusions.ignoredBooklets.some(id => normalizeExclusionBookletId(id) === booklet)) return true;
+  return !!booklet && !!unit && exclusions.testletIgnoredUnits.some(entry => (
+    normalizeExclusionBookletId(entry.bookletId) === booklet && normalizeExclusionUnitId(entry.unitId) === unit
+  ));
 }
 
-export function applyResolvedExclusionsToQuery<T>(
-  qb: SelectQueryBuilder<T>,
+export function applyResolvedExclusionsToQuery(
+  qb: Pick<WhereExpressionBuilder, 'andWhere'>,
   exclusions: ResolvedWorkspaceExclusions,
   options: ExclusionQueryOptions = {}
 ): void {

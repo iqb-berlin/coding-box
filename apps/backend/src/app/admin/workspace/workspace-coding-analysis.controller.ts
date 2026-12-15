@@ -1,22 +1,14 @@
 import {
-  Controller,
-  Get,
-  Post,
-  Body,
-  Query,
-  Res,
-  UseGuards
+  Controller, Get, Post, Query, Res, UseGuards,
+  ParseBoolPipe
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
 import {
-  ApiOkResponse,
-  ApiParam,
-  ApiQuery,
-  ApiBody,
-  ApiTags
+  ApiOkResponse, ApiParam, ApiQuery, ApiTags, type SchemaObject
 } from '@nestjs/swagger';
-import { Repository } from 'typeorm';
 import { Response } from 'express';
+import { RESPONSE_ANALYSIS_OCCURRENCE_PREVIEW_SIZE } from '../../../../../../api-dto/coding/response-analysis.dto';
+import type { RequestBody } from '../../../../../../api-dto/request-contracts';
+import { ValidatedBody } from '../../http/validated-body.decorator';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { WorkspaceId } from './workspace.decorator';
@@ -25,13 +17,40 @@ import { CodingValidationService, CodingAnalysisService, MissingsProfilesService
 import { VariableAnalysisReplayService } from '../../database/services/test-results';
 import { ExportValidationResultsService } from '../../database/services/validation';
 import { VariableAnalysisItemDto } from '../../../../../../api-dto/coding/variable-analysis-item.dto';
-import { ValidateCodingCompletenessRequestDto } from '../../../../../../api-dto/coding/validate-coding-completeness-request.dto';
 import { ValidateCodingCompletenessResponseDto } from '../../../../../../api-dto/coding/validate-coding-completeness-response.dto';
-import { ExportValidationResultsRequestDto } from '../../../../../../api-dto/coding/export-validation-results-request.dto';
 import { ManualCodeAvailabilityValidationDto } from '../../../../../../api-dto/coding/manual-code-availability.dto';
-import { ResponseMatchingFlag } from '../../database/services/coding/coding-job.service';
-import { Setting } from '../../database/entities/setting.entity';
-import { getWorkspaceRegexSearchEnabled } from '../../utils/regex-search.util';
+import { WorkspaceSettingsService } from '../../workspace/workspace-settings.service';
+
+const DUPLICATE_VALUE_GROUPS_SCHEMA: SchemaObject = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      unitName: { type: 'string' },
+      unitAlias: { type: 'string', nullable: true },
+      variableId: { type: 'string' },
+      normalizedValue: { type: 'string' },
+      originalValue: { type: 'string' },
+      occurrenceCount: {
+        type: 'number',
+        description: 'Total occurrences in the group when requesting an occurrence page'
+      },
+      occurrences: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            personLogin: { type: 'string' },
+            personCode: { type: 'string' },
+            bookletName: { type: 'string' },
+            responseId: { type: 'number' },
+            value: { type: 'string' }
+          }
+        }
+      }
+    }
+  }
+};
 
 @ApiTags('Admin Workspace Coding')
 @Controller('admin/workspace')
@@ -42,8 +61,7 @@ export class WorkspaceCodingAnalysisController {
     private codingValidationService: CodingValidationService,
     private codingAnalysisService: CodingAnalysisService,
     private missingsProfilesService: MissingsProfilesService,
-    @InjectRepository(Setting)
-    private readonly settingRepository: Repository<Setting>
+    private readonly workspaceSettings: WorkspaceSettingsService
   ) { }
 
   @Get(':workspace_id/coding/variable-analysis')
@@ -101,24 +119,24 @@ export class WorkspaceCodingAnalysisController {
   })
   async getVariableAnalysis(
     @WorkspaceId() workspace_id: number,
-      @Query('authToken') authToken: string,
-      @Query('serverUrl') serverUrl?: string,
-                   @Query('page') page: number = 1,
-                   @Query('limit') limit: number = 100,
-                   @Query('unitId') unitId?: string,
-                   @Query('variableId') variableId?: string,
-                   @Query('derivation') derivation?: string,
-                   @Query('regexSearch') regexSearch?: string
+    @Query('authToken') authToken: string,
+    @Query('serverUrl') serverUrl?: string,
+    @Query('page') page: number = 1,
+    @Query('limit') limit: number = 100,
+    @Query('unitId') unitId?: string,
+    @Query('variableId') variableId?: string,
+    @Query('derivation') derivation?: string,
+    @Query('regexSearch', new ParseBoolPipe({ optional: true })) regexSearch?: boolean
   ): Promise<{
-        data: VariableAnalysisItemDto[];
-        total: number;
-        page: number;
-        limit: number;
-      }> {
+    data: VariableAnalysisItemDto[];
+    total: number;
+    page: number;
+    limit: number;
+  }> {
     const validPage = Math.max(1, page);
     const validLimit = Math.min(Math.max(1, limit), 500); // Set maximum limit to 500
-    const effectiveRegexSearch = regexSearch === 'true' &&
-      await getWorkspaceRegexSearchEnabled(this.settingRepository, workspace_id);
+    const effectiveRegexSearch = regexSearch === true &&
+      await this.workspaceSettings.isRegexSearchEnabled(workspace_id);
 
     return this.variableAnalysisReplayService.getVariableAnalysis(
       workspace_id,
@@ -138,17 +156,14 @@ export class WorkspaceCodingAnalysisController {
   @RequireAccessLevel(2)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiBody({
-    description: 'Expected combinations to validate with optional pagination',
-    type: ValidateCodingCompletenessRequestDto
-  })
+
   @ApiOkResponse({
     description: 'Validation results with pagination support',
     type: ValidateCodingCompletenessResponseDto
   })
   async validateCodingCompleteness(
     @WorkspaceId() workspace_id: number,
-      @Body() request: ValidateCodingCompletenessRequestDto
+    @ValidatedBody('ValidateCodingCompletenessRequestDto') request: RequestBody<'ValidateCodingCompletenessRequestDto'>
   ): Promise<ValidateCodingCompletenessResponseDto> {
     // Extract and validate pagination parameters
     const page = Math.max(1, request.page || 1);
@@ -167,10 +182,7 @@ export class WorkspaceCodingAnalysisController {
   @RequireAccessLevel(2)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiBody({
-    description: 'Cache key to export validation results from Redis cache',
-    type: ExportValidationResultsRequestDto
-  })
+
   @ApiOkResponse({
     description: 'Validation results exported as Excel from cached data',
     content: {
@@ -184,8 +196,8 @@ export class WorkspaceCodingAnalysisController {
   })
   async validateAndExportCodingCompleteness(
     @WorkspaceId() workspace_id: number,
-      @Body() request: ExportValidationResultsRequestDto,
-      @Res() res: Response
+    @ValidatedBody('ExportValidationResultsRequestDto') request: RequestBody<'ExportValidationResultsRequestDto'>,
+    @Res() res: Response
   ): Promise<void> {
     const excelData =
       await this.exportValidationResultsService.exportValidationResultsAsExcel(
@@ -281,30 +293,25 @@ export class WorkspaceCodingAnalysisController {
   })
   async getCodingIncompleteVariables(
     @WorkspaceId() workspace_id: number,
-      @Query('unitName') unitName?: string,
-      @Query('trainingRequired') trainingRequired?: string,
-      @Query('includeDeriveErrorOnly') includeDeriveErrorOnly?: string,
-      @Query('excludeJobDefinitionId') excludeJobDefinitionId?: string
+    @Query('unitName') unitName?: string,
+    @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired?: boolean,
+    @Query('includeDeriveErrorOnly', new ParseBoolPipe({ optional: true })) includeDeriveErrorOnly?: boolean,
+    @Query('excludeJobDefinitionId') excludeJobDefinitionId?: string
   ): Promise<
-      {
-        unitName: string;
-        variableId: string;
-        responseCount: number;
-        deriveErrorResponseCount: number;
-        casesInJobs: number;
-        availableCases: number;
-        uniqueCasesAfterAggregation: number;
-        availableCasesWithDeriveError?: number;
-        uniqueCasesAfterAggregationWithDeriveError?: number;
-        isDerived: boolean;
-      }[]
-      > {
-    let trainingRequiredParam: boolean | undefined;
-    if (trainingRequired === 'true') {
-      trainingRequiredParam = true;
-    } else if (trainingRequired === 'false') {
-      trainingRequiredParam = false;
-    }
+    {
+      unitName: string;
+      variableId: string;
+      responseCount: number;
+      deriveErrorResponseCount: number;
+      casesInJobs: number;
+      availableCases: number;
+      uniqueCasesAfterAggregation: number;
+      availableCasesWithDeriveError?: number;
+      uniqueCasesAfterAggregationWithDeriveError?: number;
+      isDerived: boolean;
+    }[]
+  > {
+    const trainingRequiredParam = trainingRequired;
     const parsedExcludeJobDefinitionId = Number(excludeJobDefinitionId);
     const excludeJobDefinitionIdParam =
       Number.isInteger(parsedExcludeJobDefinitionId) &&
@@ -315,7 +322,7 @@ export class WorkspaceCodingAnalysisController {
       workspace_id,
       unitName,
       trainingRequiredParam,
-      includeDeriveErrorOnly === 'true',
+      includeDeriveErrorOnly === true,
       excludeJobDefinitionIdParam
     );
   }
@@ -366,15 +373,10 @@ export class WorkspaceCodingAnalysisController {
   })
   async getManualCodingScopeSummary(
     @WorkspaceId() workspace_id: number,
-      @Query('unitName') unitName?: string,
-      @Query('trainingRequired') trainingRequired?: string
+    @Query('unitName') unitName?: string,
+    @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired?: boolean
   ): Promise<Awaited<ReturnType<CodingValidationService['getManualCodingScopeSummary']>>> {
-    let trainingRequiredParam: boolean | undefined;
-    if (trainingRequired === 'true') {
-      trainingRequiredParam = true;
-    } else if (trainingRequired === 'false') {
-      trainingRequiredParam = false;
-    }
+    const trainingRequiredParam = trainingRequired;
     return this.codingValidationService.getManualCodingScopeSummary(
       workspace_id,
       unitName,
@@ -430,15 +432,10 @@ export class WorkspaceCodingAnalysisController {
   })
   async validateManualCodeAvailability(
     @WorkspaceId() workspace_id: number,
-      @Query('unitName') unitName?: string,
-      @Query('trainingRequired') trainingRequired?: string
+    @Query('unitName') unitName?: string,
+    @Query('trainingRequired', new ParseBoolPipe({ optional: true })) trainingRequired?: boolean
   ): Promise<ManualCodeAvailabilityValidationDto> {
-    let trainingRequiredParam: boolean | undefined;
-    if (trainingRequired === 'true') {
-      trainingRequiredParam = true;
-    } else if (trainingRequired === 'false') {
-      trainingRequiredParam = false;
-    }
+    const trainingRequiredParam = trainingRequired;
 
     return this.codingValidationService.validateManualCodeAvailability(
       workspace_id,
@@ -452,27 +449,7 @@ export class WorkspaceCodingAnalysisController {
   @RequireAccessLevel(2)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiBody({
-    description:
-      'List of manual coding variables to check for applied results',
-    schema: {
-      type: 'object',
-      properties: {
-        incompleteVariables: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              unitName: { type: 'string', description: 'Unit name' },
-              variableId: { type: 'string', description: 'Variable ID' }
-            }
-          },
-          description: 'List of variables with manual coding cases'
-        }
-      },
-      required: ['incompleteVariables']
-    }
-  })
+
   @ApiOkResponse({
     description: 'Count of applied results for manual coding variables.',
     schema: {
@@ -483,8 +460,8 @@ export class WorkspaceCodingAnalysisController {
   })
   async getAppliedResultsCount(
     @WorkspaceId() workspace_id: number,
-      @Body()
-                   body: { incompleteVariables: { unitName: string; variableId: string }[] }
+    @ValidatedBody('WorkspaceCodingAnalysisController_getAppliedResultsCount')
+                   body: RequestBody<'WorkspaceCodingAnalysisController_getAppliedResultsCount'>
   ): Promise<number> {
     return this.codingValidationService.getAppliedResultsCount(
       workspace_id,
@@ -549,6 +526,12 @@ export class WorkspaceCodingAnalysisController {
   @RequireAccessLevel(2)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
+  @ApiQuery({
+    name: 'occurrencesPage', required: false, type: Number, description: 'Occurrence page within each duplicate group'
+  })
+  @ApiQuery({
+    name: 'occurrencesLimit', required: false, type: Number, description: 'Occurrences per group (1 to 100). Omit for the full occurrence lists.'
+  })
   @ApiOkResponse({
     description:
       'Response analysis retrieved successfully. Identifies empty responses and duplicate values based on response matching settings.',
@@ -590,32 +573,7 @@ export class WorkspaceCodingAnalysisController {
               type: 'number',
               description: 'Total number of responses in duplicate groups'
             },
-            groups: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  unitName: { type: 'string' },
-                  unitAlias: { type: 'string', nullable: true },
-                  variableId: { type: 'string' },
-                  normalizedValue: { type: 'string' },
-                  originalValue: { type: 'string' },
-                  occurrences: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        personLogin: { type: 'string' },
-                        personCode: { type: 'string' },
-                        bookletName: { type: 'string' },
-                        responseId: { type: 'number' },
-                        value: { type: 'string' }
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            groups: DUPLICATE_VALUE_GROUPS_SCHEMA
           }
         },
         aggregationSummary: {
@@ -669,18 +627,20 @@ export class WorkspaceCodingAnalysisController {
     }
   })
   async getResponseAnalysis(
-  @WorkspaceId() workspace_id: number,
+    @WorkspaceId() workspace_id: number,
     @Query('threshold') threshold?: number,
     @Query('emptyPage') emptyPage?: number,
     @Query('emptyLimit') emptyLimit?: number,
     @Query('duplicatePage') duplicatePage?: number,
-    @Query('duplicateLimit') duplicateLimit?: number
+    @Query('duplicateLimit') duplicateLimit?: number,
+    @Query('occurrencesPage') occurrencesPage?: number,
+    @Query('occurrencesLimit') occurrencesLimit?: number
   ) {
     const validThreshold = this.normalizeIntegerParam(threshold, 2, 2, 100);
     const vEmptyPage = this.normalizeIntegerParam(emptyPage, 1, 1);
-    const vEmptyLimit = this.normalizeIntegerParam(emptyLimit, 50, 1);
+    const vEmptyLimit = this.normalizeIntegerParam(emptyLimit, 50, 1, 500);
     const vDuplicatePage = this.normalizeIntegerParam(duplicatePage, 1, 1);
-    const vDuplicateLimit = this.normalizeIntegerParam(duplicateLimit, 50, 1);
+    const vDuplicateLimit = this.normalizeIntegerParam(duplicateLimit, 50, 1, 500);
 
     return this.codingAnalysisService.getResponseAnalysis(
       workspace_id,
@@ -688,7 +648,11 @@ export class WorkspaceCodingAnalysisController {
       vEmptyPage,
       vEmptyLimit,
       vDuplicatePage,
-      vDuplicateLimit
+      vDuplicateLimit,
+      occurrencesLimit === undefined ? undefined : {
+        page: this.normalizeIntegerParam(occurrencesPage, 1, 1),
+        limit: this.normalizeIntegerParam(occurrencesLimit, RESPONSE_ANALYSIS_OCCURRENCE_PREVIEW_SIZE, 1, 100)
+      }
     );
   }
 
@@ -701,7 +665,7 @@ export class WorkspaceCodingAnalysisController {
     description: 'Current response aggregation settings.'
   })
   async getAggregationSettings(
-  @WorkspaceId() workspace_id: number
+    @WorkspaceId() workspace_id: number
   ) {
     return this.codingAnalysisService.getAggregationSettings(workspace_id);
   }
@@ -711,35 +675,13 @@ export class WorkspaceCodingAnalysisController {
   @RequireAccessLevel(2)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiBody({
-    description: 'Response aggregation settings',
-    schema: {
-      type: 'object',
-      properties: {
-        threshold: {
-          type: 'number',
-          description: 'Minimum number of duplicate occurrences to trigger aggregation',
-          example: 2,
-          minimum: 2,
-          maximum: 100
-        },
-        flags: {
-          type: 'array',
-          items: {
-            type: 'string',
-            enum: Object.values(ResponseMatchingFlag)
-          },
-          description: 'Response matching flags'
-        }
-      }
-    }
-  })
+
   @ApiOkResponse({
     description: 'Response aggregation settings saved.'
   })
   async saveAggregationSettings(
-  @WorkspaceId() workspace_id: number,
-                 @Body() body: { threshold?: number; flags?: ResponseMatchingFlag[] } = {}
+    @WorkspaceId() workspace_id: number,
+    @ValidatedBody('WorkspaceCodingAnalysisController_saveAggregationSettings', true) body: RequestBody<'WorkspaceCodingAnalysisController_saveAggregationSettings'> | undefined = {}
   ) {
     const threshold = this.normalizeIntegerParam(body.threshold, 2, 2, 100);
     return this.codingAnalysisService.saveAggregationSettings(
@@ -754,26 +696,7 @@ export class WorkspaceCodingAnalysisController {
   @RequireAccessLevel(2)
   @ApiTags('coding')
   @ApiParam({ name: 'workspace_id', type: Number })
-  @ApiBody({
-    description: 'Aggregation configuration with threshold and mode',
-    schema: {
-      type: 'object',
-      properties: {
-        threshold: {
-          type: 'number',
-          description: 'Minimum number of duplicate occurrences to trigger aggregation',
-          example: 2,
-          minimum: 2
-        },
-        aggregateMode: {
-          type: 'boolean',
-          description: 'Whether to enable aggregation',
-          example: true
-        }
-      },
-      required: ['threshold', 'aggregateMode']
-    }
-  })
+
   @ApiOkResponse({
     description: 'Duplicate aggregation applied successfully',
     schema: {
@@ -798,14 +721,14 @@ export class WorkspaceCodingAnalysisController {
   })
   async applyDuplicateAggregation(
     @WorkspaceId() workspace_id: number,
-      @Body() body: { threshold: number; aggregateMode: boolean }
+    @ValidatedBody('WorkspaceCodingAnalysisController_applyDuplicateAggregation') body: RequestBody<'WorkspaceCodingAnalysisController_applyDuplicateAggregation'>
   ): Promise<{
-        success: boolean;
-        aggregatedGroups: number;
-        aggregatedResponses: number;
-        uniqueCodingCases: number;
-        message: string;
-      }> {
+    success: boolean;
+    aggregatedGroups: number;
+    aggregatedResponses: number;
+    uniqueCodingCases: number;
+    message: string;
+  }> {
     return this.codingAnalysisService.applyDuplicateAggregation(
       workspace_id,
       body.threshold,
@@ -823,7 +746,7 @@ export class WorkspaceCodingAnalysisController {
   })
   async postTriggerResponseAnalysis(
     @WorkspaceId() workspace_id: number,
-                   @Body() body: { threshold?: number } = {}
+    @ValidatedBody('WorkspaceCodingAnalysisController_postTriggerResponseAnalysis', true) body: RequestBody<'WorkspaceCodingAnalysisController_postTriggerResponseAnalysis'> | undefined = {}
   ): Promise<void> {
     const threshold = body.threshold === undefined ?
       undefined :

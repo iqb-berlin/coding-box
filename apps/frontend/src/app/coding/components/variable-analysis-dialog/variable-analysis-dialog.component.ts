@@ -1,10 +1,11 @@
+import { TranslateService, TranslateModule } from '@ngx-translate/core';
+import { Subscription, finalize, Subject } from 'rxjs';
 import {
-  Component,
-  Inject,
-  OnInit,
-  ViewChild
+  computed,
+  ChangeDetectorRef, Component, inject, OnInit, viewChild, effect, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+
 import { FormsModule } from '@angular/forms';
 import { MAT_DIALOG_DATA, MatDialogModule, MatDialogRef } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
@@ -21,13 +22,13 @@ import { MatInputModule } from '@angular/material/input';
 import { MatSelectModule } from '@angular/material/select';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { TranslateModule } from '@ngx-translate/core';
-import { Subject } from 'rxjs';
-import { debounceTime, distinctUntilChanged } from 'rxjs/operators';
+import { debounceTime, takeUntil } from 'rxjs/operators';
+import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { CodingStatisticsService } from '../../services/coding-statistics.service';
 import { AppService } from '../../../core/services/app.service';
 import { VariableAnalysisItemDto } from '../../../../../../../api-dto/coding/variable-analysis-item.dto';
-import { WorkspaceSettingsService } from '../../../ws-admin/services/workspace-settings.service';
+import { WorkspaceSettingsService } from '../../../shared/services/workspace/workspace-settings.service';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { hasInvalidRegexFilter } from '../../../shared/utils/regex-filter.util';
 
 export interface VariableAnalysisDialogData {
@@ -42,28 +43,28 @@ export interface VariableAnalysisDialogData {
 
 function createVariableAnalysisPaginatorIntl(): MatPaginatorIntl {
   const paginatorIntl = new MatPaginatorIntl();
-
-  paginatorIntl.itemsPerPageLabel = 'Zeilen pro Seite:';
-  paginatorIntl.nextPageLabel = 'Nächste Seite';
-  paginatorIntl.previousPageLabel = 'Vorherige Seite';
-  paginatorIntl.firstPageLabel = 'Erste Seite';
-  paginatorIntl.lastPageLabel = 'Letzte Seite';
-
-  paginatorIntl.getRangeLabel = (page: number, pageSize: number, length: number): string => {
-    if (length === 0 || pageSize === 0) {
-      return '0 - 0 von 0 Verteilungszeilen';
-    }
-
-    const startIndex = page * pageSize + 1;
-    const endIndex = Math.min((page + 1) * pageSize, length);
-
-    return `${startIndex} - ${endIndex} von ${length} Verteilungszeilen`;
+  const translate = injectUiTranslator();
+  const service = inject(TranslateService);
+  const updateLabels = () => {
+    paginatorIntl.itemsPerPageLabel = translate('variable-analysis.distribution-rows-per-page');
+    paginatorIntl.nextPageLabel = translate('paginator.nextPageLabel');
+    paginatorIntl.previousPageLabel = translate('paginator.previousPageLabel');
+    paginatorIntl.firstPageLabel = translate('paginator.firstPageLabel');
+    paginatorIntl.lastPageLabel = translate('paginator.lastPageLabel');
+    paginatorIntl.changes.next();
   };
-
+  service.onLangChange.pipe(takeUntilDestroyed()).subscribe(updateLabels);
+  updateLabels();
+  paginatorIntl.getRangeLabel = (page, pageSize, length) => translate('variable-analysis.distribution-row-range', {
+    startIndex: length === 0 || pageSize === 0 ? 0 : page * pageSize + 1,
+    endIndex: length === 0 || pageSize === 0 ? 0 : Math.min((page + 1) * pageSize, length),
+    length: length === 0 || pageSize === 0 ? 0 : length
+  });
   return paginatorIntl;
 }
 
 @Component({
+  changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-variable-analysis-dialog',
   templateUrl: './variable-analysis-dialog.component.html',
   styleUrls: ['./variable-analysis-dialog.component.scss'],
@@ -72,7 +73,6 @@ function createVariableAnalysisPaginatorIntl(): MatPaginatorIntl {
     { provide: MatPaginatorIntl, useFactory: createVariableAnalysisPaginatorIntl }
   ],
   imports: [
-    CommonModule,
     FormsModule,
     MatDialogModule,
     MatButtonModule,
@@ -90,58 +90,71 @@ function createVariableAnalysisPaginatorIntl(): MatPaginatorIntl {
   ]
 })
 export class VariableAnalysisDialogComponent implements OnInit {
-  readonly distributionRowsTooltip =
-    'Eine Verteilungszeile entspricht einer Kombination aus Aufgaben-ID, Variablen-ID und Code.';
+  private readonly uiTranslate = injectUiTranslator();
 
-  readonly occurrenceCountTooltip =
-    'Wie oft dieser konkrete Code bei dieser Aufgabe und Variable vorkommt.';
+  dialogRef = inject<MatDialogRef<VariableAnalysisDialogComponent>>(MatDialogRef);
+  data = inject<VariableAnalysisDialogData>(MAT_DIALOG_DATA);
+  private statisticsService = inject(CodingStatisticsService);
+  private appService = inject(AppService);
+  private workspaceSettingsService = inject(WorkspaceSettingsService);
+  private snackBar = inject(MatSnackBar);
 
-  readonly totalCountTooltip =
-    'Alle Antworten zu dieser Aufgabe und Variable, unabhängig vom Code.';
+  private analysisRequest?: Subscription;
 
-  readonly relativeOccurrenceTooltip =
-    'Vorkommen dieses Codes geteilt durch die Antworten gesamt zu dieser Aufgabe und Variable.';
+  private readonly destroyRef = inject(DestroyRef);
+
+  private readonly changeDetectorRef = inject(ChangeDetectorRef);
+
+  private readonly localizedDistributionRowsTooltip = computed<string>(() => (this.uiTranslate('ui-text.variable-analysis-dialog.distribution-row-tooltip')));
+  protected get distributionRowsTooltip(): string { return this.localizedDistributionRowsTooltip(); }
+
+  private readonly localizedOccurrenceCountTooltip = computed<string>(() => (this.uiTranslate('ui-text.variable-analysis-dialog.occurrences-tooltip')));
+  protected get occurrenceCountTooltip(): string { return this.localizedOccurrenceCountTooltip(); }
+
+  private readonly localizedTotalCountTooltip = computed<string>(() => (this.uiTranslate('ui-text.variable-analysis-dialog.total-responses-tooltip')));
+  protected get totalCountTooltip(): string { return this.localizedTotalCountTooltip(); }
+
+  private readonly localizedRelativeOccurrenceTooltip = computed<string>(() => (this.uiTranslate('ui-text.variable-analysis-dialog.proportion-tooltip')));
+  protected get relativeOccurrenceTooltip(): string { return this.localizedRelativeOccurrenceTooltip(); }
 
   variableAnalysisData: VariableAnalysisItemDto[] = [];
-  variableAnalysisDataSource = new MatTableDataSource<VariableAnalysisItemDto>([]);
-  variableAnalysisColumns: string[] = [
+  protected variableAnalysisDataSource = new MatTableDataSource<VariableAnalysisItemDto>([]);
+  protected variableAnalysisColumns: string[] = [
     'replayUrl', 'unitId', 'variableId',
     'code', 'score', 'occurrenceCount',
     'totalCount', 'relativeOccurrence'
   ];
 
-  totalVariableAnalysisRecords = 0;
-  variableAnalysisPageIndex = 0;
-  variableAnalysisPageSize = 200;
-  variableAnalysisPageSizeOptions = [100, 200, 500];
+  protected totalVariableAnalysisRecords = 0;
+  protected variableAnalysisPageIndex = 0;
+  protected variableAnalysisPageSize = 200;
+  protected variableAnalysisPageSizeOptions = [100, 200, 500];
   unitIdFilter = '';
   variableIdFilter = '';
   enableRegexSearch = false;
   isLoadingVariableAnalysis = false;
   variableAnalysisFilterChanged = new Subject<void>();
 
-  @ViewChild(MatSort) sort!: MatSort;
+  readonly sort = viewChild(MatSort);
+  private readonly synchronizeSort = effect(() => {
+    this.variableAnalysisDataSource.sort = this.sort() ?? null;
+  });
 
-  @ViewChild(MatPaginator) paginator!: MatPaginator;
-
-  constructor(
-    public dialogRef: MatDialogRef<VariableAnalysisDialogComponent>,
-    @Inject(MAT_DIALOG_DATA) public data: VariableAnalysisDialogData,
-    private statisticsService: CodingStatisticsService,
-    private appService: AppService,
-    private workspaceSettingsService: WorkspaceSettingsService,
-    private snackBar: MatSnackBar
-  ) { }
+  readonly paginator = viewChild(MatPaginator);
 
   ngOnInit(): void {
-    this.workspaceSettingsService.getEnableRegexSearch(this.data.workspaceId).subscribe(enabled => {
+    this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(id => {
+      if (id !== this.data.workspaceId) this.dialogRef.close();
+    });
+    this.workspaceSettingsService.getEnableRegexSearch(this.data.workspaceId).pipe(takeUntil(this.dialogRef.beforeClosed()), takeUntilDestroyed(this.destroyRef)).subscribe(enabled => {
       this.enableRegexSearch = enabled;
+      this.changeDetectorRef.markForCheck();
     });
 
     this.variableAnalysisFilterChanged.pipe(
       debounceTime(500),
-      distinctUntilChanged()
-    ).subscribe(() => {
+      takeUntil(this.dialogRef.beforeClosed())
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.fetchVariableAnalysis(1, this.variableAnalysisPageSize);
     });
 
@@ -157,17 +170,21 @@ export class VariableAnalysisDialogComponent implements OnInit {
   }
 
   fetchVariableAnalysis(page: number = 1, limit: number = 100): void {
+    this.analysisRequest?.unsubscribe();
     if (this.isVariableIdRegexInvalid()) {
+      this.isLoadingVariableAnalysis = false;
+      this.changeDetectorRef.markForCheck();
       return;
     }
 
     const workspaceId = this.data.workspaceId;
     this.isLoadingVariableAnalysis = true;
+    this.changeDetectorRef.markForCheck();
 
     const unitId = this.unitIdFilter.trim() || undefined;
     const variableId = this.variableIdFilter.trim() || undefined;
 
-    this.statisticsService.getVariableAnalysis(
+    this.analysisRequest = this.statisticsService.getVariableAnalysis(
       workspaceId,
       page,
       limit,
@@ -175,7 +192,7 @@ export class VariableAnalysisDialogComponent implements OnInit {
       variableId,
       undefined,
       this.enableRegexSearch
-    )
+    ).pipe(takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntil(this.dialogRef.beforeClosed()), takeUntilDestroyed(this.destroyRef), finalize(() => { if (!this.destroyRef.destroyed) { this.isLoadingVariableAnalysis = false; this.changeDetectorRef.markForCheck(); } }))
       .subscribe({
         next: response => {
           this.variableAnalysisData = response.data;
@@ -184,17 +201,13 @@ export class VariableAnalysisDialogComponent implements OnInit {
           this.variableAnalysisPageIndex = response.page - 1; // MatPaginator uses 0-based index
           this.variableAnalysisPageSize = response.limit;
 
-          setTimeout(() => {
-            if (this.sort) {
-              this.variableAnalysisDataSource.sort = this.sort;
-            }
-          });
-
           this.isLoadingVariableAnalysis = false;
+          this.changeDetectorRef.markForCheck();
         },
         error: () => {
           this.isLoadingVariableAnalysis = false;
-          this.snackBar.open('Fehler beim Abrufen der Code-/Score-Verteilung', 'Schließen', {
+          this.changeDetectorRef.markForCheck();
+          this.snackBar.open(this.uiTranslate('ui-text.variable-analysis-dialog.load-failed'), this.uiTranslate('deferred-view.close'), {
             duration: 5000,
             panelClass: ['error-snackbar']
           });
@@ -202,19 +215,22 @@ export class VariableAnalysisDialogComponent implements OnInit {
       });
   }
 
-  onVariableAnalysisPaginatorChange(event: PageEvent): void {
+  protected onVariableAnalysisPaginatorChange(event: PageEvent): void {
     const page = event.pageIndex + 1; // Convert from 0-based to 1-based index
     const limit = event.pageSize;
     this.fetchVariableAnalysis(page, limit);
   }
 
-  clearVariableAnalysisFilters(): void {
+  protected clearVariableAnalysisFilters(): void {
     this.unitIdFilter = '';
     this.variableIdFilter = '';
     this.fetchVariableAnalysis(1, this.variableAnalysisPageSize);
   }
 
   onVariableAnalysisFilterChange(): void {
+    // Cancel the previous text's request before the debounce or regex validation.
+    this.analysisRequest?.unsubscribe();
+    this.isLoadingVariableAnalysis = false;
     if (this.isVariableIdRegexInvalid()) {
       return;
     }
@@ -222,11 +238,11 @@ export class VariableAnalysisDialogComponent implements OnInit {
     this.variableAnalysisFilterChanged.next();
   }
 
-  isVariableIdRegexInvalid(): boolean {
+  protected isVariableIdRegexInvalid(): boolean {
     return hasInvalidRegexFilter(this.variableIdFilter, this.enableRegexSearch);
   }
 
-  close(): void {
+  protected close(): void {
     this.dialogRef.close();
   }
 }

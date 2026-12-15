@@ -9,6 +9,7 @@ import {
   switchMap,
   tap
 } from 'rxjs';
+import type { CreateCoderTrainingRequest, UpdateCoderTrainingRequest } from '../../../../../../api-dto/request-contracts';
 import { SERVER_URL } from '../../injection-tokens';
 import { CoderTraining } from '../models/coder-training.model';
 import {
@@ -86,7 +87,7 @@ export class CodingTrainingBackendService {
   private coderTrainingsInFlight = new Map<number, Observable<CoderTraining[]>>();
 
   private get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
   private getWithinTrainingComparisonCacheKey(workspaceId: number, trainingId: number): string {
@@ -108,47 +109,10 @@ export class CodingTrainingBackendService {
 
   createCoderTrainingJobs(
     workspaceId: number,
-    selectedCoders: { id: number; name: string }[],
-    variableConfigs: {
-      variableId: string;
-      unitId: string;
-      sampleCount: number;
-      includeDeriveError?: boolean;
-    }[],
-    trainingLabel: string,
-    missingsProfileId?: number,
-    assignedVariables?: { unitName: string; variableId: string; sampleCount: number; includeDeriveError?: boolean }[],
-    assignedVariableBundles?: {
-      id: number;
-      name: string;
-      sampleCount?: number;
-      caseOrderingMode?: 'continuous' | 'alternating';
-      variables?: { unitName: string; variableId: string; sampleCount?: number; includeDeriveError?: boolean }[];
-    }[],
-    caseOrderingMode?: 'continuous' | 'alternating',
-    caseSelectionMode?: 'oldest_first' | 'newest_first' | 'random' | 'random_per_testgroup' | 'random_testgroups',
-    referenceTrainingIds?: number[],
-    referenceMode?: 'same' | 'different',
-    showScore?: boolean,
-    allowComments?: boolean,
-    suppressGeneralInstructions?: boolean
+    request: CreateCoderTrainingRequest
   ): Observable<CreateCoderTrainingJobsResponse> {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/coder-training-jobs`;
-    return this.http.post<CreateCoderTrainingJobsResponse>(url, {
-      trainingLabel,
-      selectedCoders,
-      variableConfigs,
-      missingsProfileId,
-      assignedVariables,
-      assignedVariableBundles,
-      caseOrderingMode,
-      caseSelectionMode,
-      referenceTrainingIds,
-      referenceMode,
-      showScore,
-      allowComments,
-      suppressGeneralInstructions
-    }, { headers: this.authHeader }).pipe(
+    return this.http.post<CreateCoderTrainingJobsResponse>(url, request, { headers: this.authHeader }).pipe(
       tap(response => {
         this.invalidateCoderTrainings(workspaceId);
         if (response.trainingId) {
@@ -205,42 +169,10 @@ export class CodingTrainingBackendService {
   updateCoderTraining(
     workspaceId: number,
     trainingId: number,
-    label: string,
-    selectedCoders: { id: number; name: string }[],
-    variableConfigs: { variableId: string; unitId: string; sampleCount: number; includeDeriveError?: boolean }[],
-    missingsProfileId?: number,
-    assignedVariables?: { unitName: string; variableId: string; sampleCount: number; includeDeriveError?: boolean }[],
-    assignedVariableBundles?: {
-      id: number;
-      name: string;
-      sampleCount?: number;
-      caseOrderingMode?: 'continuous' | 'alternating';
-      variables?: { unitName: string; variableId: string; sampleCount?: number; includeDeriveError?: boolean }[];
-    }[],
-    caseOrderingMode?: 'continuous' | 'alternating',
-    caseSelectionMode?: 'oldest_first' | 'newest_first' | 'random' | 'random_per_testgroup' | 'random_testgroups',
-    referenceTrainingIds?: number[],
-    referenceMode?: 'same' | 'different',
-    showScore?: boolean,
-    allowComments?: boolean,
-    suppressGeneralInstructions?: boolean
+    request: UpdateCoderTrainingRequest
   ): Observable<{ success: boolean; message: string; jobsCreated?: number }> {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/coder-trainings/${trainingId}`;
-    return this.http.put<{ success: boolean; message: string; jobsCreated?: number }>(url, {
-      label,
-      selectedCoders,
-      variableConfigs,
-      missingsProfileId,
-      assignedVariables,
-      assignedVariableBundles,
-      caseOrderingMode,
-      caseSelectionMode,
-      referenceTrainingIds,
-      referenceMode,
-      showScore,
-      allowComments,
-      suppressGeneralInstructions
-    }, { headers: this.authHeader }).pipe(
+    return this.http.put<{ success: boolean; message: string; jobsCreated?: number }>(url, request, { headers: this.authHeader }).pipe(
       tap(() => {
         this.invalidateCoderTrainings(workspaceId);
         this.invalidateWithinTrainingComparisonCache(workspaceId, trainingId);
@@ -395,14 +327,14 @@ export class CodingTrainingBackendService {
     score: number | null,
     notes?: string | null
   ): Observable<{
-      success: boolean;
-      code: number | null;
-      score: number | null;
-      notes: string | null;
-      source: 'manual' | 'auto_agreement' | null;
-      managerUserId: number | null;
-      managerName: string | null;
-    }> {
+    success: boolean;
+    code: number | null;
+    score: number | null;
+    notes: string | null;
+    source: 'manual' | 'auto_agreement' | null;
+    managerUserId: number | null;
+    managerName: string | null;
+  }> {
     const url = `${this.serverUrl}admin/workspace/${workspaceId}/coding/coder-trainings/${trainingId}/discussion-result`;
     return this.http.post<{
       success: boolean;

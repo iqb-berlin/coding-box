@@ -21,7 +21,8 @@
         "webpackConfig": "apps/backend/webpack.config.js",
         "outputPath": "dist/apps/backend",
         "main": "apps/backend/src/main.ts",
-        "tsConfig": "apps/backend/tsconfig.app.json",
+        "outputFileName": "main.mjs",
+        "tsConfig": "apps/backend/tsconfig.build.json",
         "generatePackageJson": true,
         "target": "node",
         "compiler": "tsc"
@@ -57,8 +58,13 @@
         ]
       }
     },
+    "prune-structure-baseline": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/quality/prune-structure-baseline.cjs backend" }
+    },
     "test": {
-      "executor": "@nx/jest:jest",
+      "executor": "nx:run-commands",
       "outputs": [
         "{workspaceRoot}/coverage/apps/backend"
       ],
@@ -67,11 +73,39 @@
         "^production",
         "{workspaceRoot}/jest.config.ts",
         "{workspaceRoot}/jest.preset.js",
-        "{workspaceRoot}/scripts/reference/variable-analysis-eatpreptba/**/*"
+        "{workspaceRoot}/docs/workspace-api-token-rights-de.md",
+        "{workspaceRoot}/docs/workspace-api-token-rights.md",
+        "{workspaceRoot}/scripts/qa/**/*",
+        "{workspaceRoot}/database/changelog/**/*",
+        "{workspaceRoot}/scripts/reference/variable-analysis-eatpreptba/**/*",
+        { "env": "BULLMQ_TEST_REDIS_HOST" },
+        { "env": "BULLMQ_TEST_REDIS_PORT" },
+        { "env": "KAPPA_QUERY_TEST_DATABASE_URL" },
+        { "env": "RESET_PREVIEW_TEST_DATABASE_URL" },
+        { "env": "RESET_PREVIEW_BENCHMARK" },
+        { "env": "RESET_PREVIEW_BENCHMARK_OUTPUT" },
+        { "env": "VARIABLE_ANALYSIS_TEST_DB_URL" },
+        { "env": "POSTGRES_INTEGRATION_TESTS" },
+        { "env": "POSTGRES_HOST" },
+        { "env": "POSTGRES_PORT" },
+        { "env": "POSTGRES_USER" },
+        { "env": "POSTGRES_PASSWORD" },
+        { "env": "POSTGRES_DB" },
+        { "env": "REDIS_HOST" },
+        { "env": "REDIS_PORT" },
+        { "env": "REDIS_PREFIX" },
+        { "env": "WORKSPACE_DELETION_TEST_DATABASE_URL" },
+        { "env": "PSQL_BIN" },
+        { "env": "KAPPA_QUERY_BENCHMARK" },
+        { "env": "KAPPA_QUERY_BENCHMARK_OUTPUT" }
       ],
       "options": {
-        "jestConfig": "apps/backend/jest.config.ts",
-        "passWithNoTests": true
+        "command": "node scripts/qa/run-backend-jest.mjs"
+      },
+      "configurations": {
+        "ci": {
+          "command": "node scripts/qa/run-backend-jest.mjs --configuration=ci"
+        }
       }
     },
     "docker-build": {
@@ -96,6 +130,140 @@
           "docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v $HOME/Library/Caches:/root/.cache/ aquasec/trivy:0.29.2 image --exit-code 1 --scanners vuln --ignore-unfixed --severity CRITICAL {args.registry}{args.registryProject}iqbberlin/coding-box-backend:{args.tag}"
         ]
       }
+    },
+    "verify-entity-metadata-esm": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "node --test scripts/quality/check-entity-metadata-esm.test.mjs",
+          "node scripts/quality/check-entity-metadata-esm.mjs"
+        ],
+        "parallel": false
+      }
+    },
+    "verify-runtime-package": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/qa/verify-backend-runtime-package.mjs"
+      },
+      "configurations": {
+        "smoke": {
+          "command": "node scripts/qa/verify-backend-runtime-package.mjs --smoke"
+        }
+      }
+    },
+    "verify-codebook-autocoder-live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/e2e/codebook/verify-live.mjs"
+      }
+    },
+    "typeorm-upgrade-inventory": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/quality/typeorm-upgrade-inventory.mjs" }
+    },
+    "database-diagnostics": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/qa/inspect-postgres.mjs" }
+    },
+    "typecheck": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "node --test scripts/quality/check-backend-strict.test.mjs",
+          "node scripts/quality/check-backend-strict.mjs",
+          "node scripts/quality/check-entity-metadata.cjs",
+          "node --test scripts/quality/check-entity-metadata-esm.test.mjs",
+          "node scripts/quality/check-entity-metadata-esm.mjs"
+        ],
+        "parallel": false
+      }
+    },
+    "verify-item-matrix-live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/e2e/item-matrix/verify-live.mjs"
+      }
+    },
+    "verify-hardening-live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/e2e/backend-hardening/verify-runtime.mjs"
+      }
+    },
+    "test-integration": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "commands": [
+          "node --test scripts/qa/run-backend-integration.test.mjs",
+          "node scripts/qa/run-backend-integration.mjs"
+        ],
+        "parallel": false
+      }
+    },
+    "verify-bullmq-live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node scripts/qa/run-bullmq-integration.mjs"
+      },
+      "configurations": {
+        "full": {
+          "command": "node scripts/qa/run-bullmq-integration.mjs --all"
+        }
+      }
+    },
+    "test-jest": {
+      "executor": "@nx/jest:jest",
+      "cache": false,
+      "options": {
+        "jestConfig": "apps/backend/jest.config.ts",
+        "passWithNoTests": false
+      },
+      "configurations": {
+        "ci": {
+          "ci": true,
+          "codeCoverage": true
+        }
+      }
+    },
+    "test-vitest": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": {
+        "command": "node tools/backend-vitest/run.mjs"
+      },
+      "configurations": {
+        "pilot": {
+          "command": "node tools/backend-vitest/run.mjs --scope=pilot"
+        },
+        "integration": {
+          "command": "node tools/backend-vitest/run.mjs --scope=integration"
+        },
+        "coverage": {
+          "command": "node tools/backend-vitest/run.mjs --coverage"
+        },
+        "typecheck": {
+          "command": "node tools/backend-vitest/run.mjs --typecheck-only"
+        },
+        "contracts": {
+          "command": "node tools/backend-vitest/run.mjs --scope=contracts"
+        }
+      }
+    },
+    "verify-testcenter-live": {
+      "executor": "nx:run-commands",
+      "cache": false,
+      "options": { "command": "node scripts/qa/verify-testcenter-live.cjs" }
     }
   }
 }

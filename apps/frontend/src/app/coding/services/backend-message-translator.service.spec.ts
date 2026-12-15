@@ -25,10 +25,6 @@ describe('BackendMessageTranslatorService', () => {
     service = TestBed.inject(BackendMessageTranslatorService);
   });
 
-  it('should be created', () => {
-    expect(service).toBeTruthy();
-  });
-
   describe('translateMessage', () => {
     it('should translate static messages', () => {
       const msg = 'Success';

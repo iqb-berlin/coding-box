@@ -1,14 +1,15 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import type { RequestBody } from '../request-contracts';
 
 export class LegalNoticeDto {
   @ApiProperty({ description: 'HTML content for the imprint/privacy dialog' })
-    html!: string;
+  html!: string;
 
   @ApiProperty({ description: 'Whether the content comes from the built-in default' })
-    isDefault!: boolean;
+  isDefault!: boolean;
+
+  @ApiPropertyOptional({ description: 'Operator-configured HTTPS imprint link' })
+  imprintUrl?: string;
 }
 
-export class UpdateLegalNoticeDto {
-  @ApiProperty({ description: 'HTML content for the imprint/privacy dialog' })
-    html!: string;
-}
+export type UpdateLegalNoticeDto = RequestBody<'UpdateLegalNoticeDto'>;

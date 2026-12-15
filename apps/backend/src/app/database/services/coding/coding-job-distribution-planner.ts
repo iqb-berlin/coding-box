@@ -1,3 +1,6 @@
+import type { NormalizedDistributionCoder } from './coding-job.types';
+import type { MarkedDistributionCase } from './distribution-case-selection';
+
 export type DistributionCoderLoad = {
   tasks: number;
   doubleTasks: number;
@@ -15,15 +18,97 @@ export type BalancedDoubleCodingPairQuotaPlan = {
   plannedPairCounts: Map<string, number>;
 };
 
+export interface AssignedDistributionCase extends MarkedDistributionCase {
+  assignedCoders: NormalizedDistributionCoder[];
+}
+
+export interface DistributionAllocation {
+  assignedCases: AssignedDistributionCase[];
+  coderLoads: Map<number, DistributionCoderLoad>;
+  pairCounts: Map<string, number>;
+}
+
+function addCoderLoad(loads: Map<number, DistributionCoderLoad>, coderId: number, tasks: number, doubleCoded: boolean): void {
+  const load = loads.get(coderId) ?? { tasks: 0, doubleTasks: 0 };
+  load.tasks += tasks;
+  if (doubleCoded) load.doubleTasks += tasks;
+  loads.set(coderId, load);
+}
+
+export function distributionHash(value: string): number {
+  let hash = 0;
+
+  for (let i = 0; i < value.length; i += 1) {
+    hash = (hash * 31 + value.charCodeAt(i)) % 4294967291;
+  }
+
+  return hash;
+}
+
 export class CodingJobDistributionPlanner {
-  stableHash(value: string): number {
-    let hash = 0;
+  assignCoders(
+    coders: NormalizedDistributionCoder[],
+    markedCases: MarkedDistributionCase[],
+    doubleCodingCounts: ReadonlyMap<string, number>,
+    seed: string
+  ): DistributionAllocation {
+    const coderLoads = new Map<number, DistributionCoderLoad>();
+    const pairCounts = new Map<string, number>();
+    const loadsByItem = new Map<string, Map<number, DistributionCoderLoad>>();
+    const pairsByItem = new Map<string, Map<string, number>>();
+    const combinations = markedCases.some(entry => entry.isDoubleCoded) ? this.getCoderCombinations(coders, 2) : [];
+    const quotas = this.getItemPairQuotas(coders, combinations, doubleCodingCounts, seed);
+    const assignedCases: AssignedDistributionCase[] = markedCases.map(entry => ({ ...entry, assignedCoders: [] }));
 
-    for (let i = 0; i < value.length; i += 1) {
-      hash = (hash * 31 + value.charCodeAt(i)) % 4294967291;
+    // Reserve double-coding pairs first, retaining the original order in the returned plan.
+    for (const doubleCoded of [true, false]) {
+      for (const entry of assignedCases) {
+        if (entry.isDoubleCoded !== doubleCoded) continue;
+        const { itemKey } = entry.item;
+        const itemLoads = loadsByItem.get(itemKey) ?? new Map<number, DistributionCoderLoad>();
+        const itemPairs = pairsByItem.get(itemKey) ?? new Map<string, number>();
+        const tasks = entry.caseGroup.responses.length;
+        const responseId = entry.caseGroup.representativeResponse.id;
+        if (doubleCoded) {
+          const itemQuotas = quotas.get(itemKey);
+          const eligible = itemQuotas ? combinations.filter(pair => {
+            const key = this.getPairKey(pair);
+            return (itemPairs.get(key) ?? 0) < (itemQuotas.get(key) ?? 0);
+          }) : combinations;
+          if (!eligible.length) throw new Error('No planned double-coding pair is available.');
+          entry.assignedCoders = this.chooseDoubleCodingCoders(eligible, itemLoads, coderLoads, itemPairs, pairCounts, seed, responseId, tasks);
+          const key = this.getPairKey(entry.assignedCoders);
+          itemPairs.set(key, (itemPairs.get(key) ?? 0) + 1);
+          pairCounts.set(key, (pairCounts.get(key) ?? 0) + 1);
+          pairsByItem.set(itemKey, itemPairs);
+        } else {
+          entry.assignedCoders = [this.chooseSingleCoder(coders, itemLoads, coderLoads, seed, responseId, tasks)];
+        }
+        for (const coder of entry.assignedCoders) {
+          addCoderLoad(itemLoads, coder.id, tasks, doubleCoded);
+          addCoderLoad(coderLoads, coder.id, tasks, doubleCoded);
+        }
+        loadsByItem.set(itemKey, itemLoads);
+      }
     }
+    return { assignedCases, coderLoads, pairCounts };
+  }
 
-    return hash;
+  private getItemPairQuotas(
+    coders: NormalizedDistributionCoder[], combinations: NormalizedDistributionCoder[][],
+    doubleCodingCounts: ReadonlyMap<string, number>, seed: string
+  ): Map<string, Map<string, number>> {
+    const quotas = new Map<string, Map<string, number>>();
+    if (!combinations.length || !coders.every(coder => coder.weight === coders[0].weight)) return quotas;
+    let coderAssignments = new Map(coders.map(coder => [coder.id, 0]));
+    let pairCounts = new Map<string, number>();
+    for (const [itemKey, count] of doubleCodingCounts) {
+      const plan = this.planBalancedDoubleCodingPairQuotas(coders, combinations, count, seed, itemKey, coderAssignments, pairCounts);
+      quotas.set(itemKey, plan.pairQuotas);
+      coderAssignments = plan.plannedCoderAssignments;
+      pairCounts = plan.plannedPairCounts;
+    }
+    return quotas;
   }
 
   chooseSingleCoder<T extends DistributionPlannerCoder>(
@@ -51,7 +136,7 @@ export class CodingJobDistributionPlanner {
           itemTasks: itemLoad.tasks,
           globalRatio: (load.tasks + taskCount) / coder.weight,
           globalTasks: load.tasks,
-          tie: this.stableHash(`${seed}:single:${responseId}:${coder.id}`)
+          tie: distributionHash(`${seed}:single:${responseId}:${coder.id}`)
         };
       })
       .reduce((best, candidate) => {
@@ -143,8 +228,8 @@ export class CodingJobDistributionPlanner {
     const plannedLoadRatio = (coder: T): number => (plannedCoderAssignments.get(coder.id) || 0) / coder.weight;
     const degreeOrder = [...coders].sort(
       (a, b) => plannedLoadRatio(a) - plannedLoadRatio(b) ||
-        this.stableHash(`${seed}:${itemKey}:pair-plan:coder:${a.id}`) -
-          this.stableHash(`${seed}:${itemKey}:pair-plan:coder:${b.id}`) ||
+        distributionHash(`${seed}:${itemKey}:pair-plan:coder:${a.id}`) -
+          distributionHash(`${seed}:${itemKey}:pair-plan:coder:${b.id}`) ||
         a.id - b.id
     );
     const higherDegreeCoderIds = new Set(
@@ -154,7 +239,7 @@ export class CodingJobDistributionPlanner {
       coder,
       degree:
         baseRemainingCoderDegree + (higherDegreeCoderIds.has(coder.id) ? 1 : 0),
-      tieBreaker: this.stableHash(
+      tieBreaker: distributionHash(
         `${seed}:${itemKey}:pair-plan:node:${coder.id}`
       )
     }));
@@ -186,8 +271,8 @@ export class CodingJobDistributionPlanner {
             b.degree - a.degree ||
             (plannedPairCounts.get(pairKeyA) || 0) -
               (plannedPairCounts.get(pairKeyB) || 0) ||
-            this.stableHash(`${seed}:${itemKey}:pair-plan:edge:${pairKeyA}`) -
-              this.stableHash(
+            distributionHash(`${seed}:${itemKey}:pair-plan:edge:${pairKeyA}`) -
+              distributionHash(
                 `${seed}:${itemKey}:pair-plan:edge:${pairKeyB}`
               ) ||
             a.coder.id - b.coder.id
@@ -274,7 +359,7 @@ export class CodingJobDistributionPlanner {
               (sum, value) => sum + value,
               0
             ),
-            tie: this.stableHash(`${seed}:double:${responseId}:${pairKey}`)
+            tie: distributionHash(`${seed}:double:${responseId}:${pairKey}`)
           }
         };
       })

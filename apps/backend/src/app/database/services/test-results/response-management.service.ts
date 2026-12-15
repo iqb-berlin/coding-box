@@ -1,13 +1,14 @@
 import { DataSource, QueryRunner } from 'typeorm';
 import {
-  forwardRef, Inject, Injectable, Logger, Optional
+  Inject, Injectable, Logger, Optional
 } from '@nestjs/common';
+import { CodingStatisticsService } from '../coding/coding-statistics.service';
+import { getErrorMessage } from '../../../utils/error.util';
 import { ResponseEntity } from '../../entities/response.entity';
 import { JournalService, CodedResponse } from '../shared';
-import type { RecordAuditJournalEventInput } from '../shared/journal.service';
 import { statusStringToNumber } from '../../utils/response-status-converter';
-// eslint-disable-next-line import/no-cycle
-import { WorkspaceTestResultsService } from './workspace-test-results.service';
+
+import { WorkspaceStatsCacheService } from '../workspace/workspace-stats-cache.service';
 import { CodingFreshnessService } from '../coding/coding-freshness.service';
 import {
   lockWorkspaceTestResultsMutationInTransaction,
@@ -34,8 +35,9 @@ export class ResponseManagementService {
   constructor(
     private readonly connection: DataSource,
     private readonly journalService: JournalService,
-    @Inject(forwardRef(() => WorkspaceTestResultsService))
-    private readonly workspaceTestResultsService: WorkspaceTestResultsService,
+    @Inject(WorkspaceStatsCacheService)
+    private readonly workspaceStatsCacheService: WorkspaceStatsCacheService,
+    private readonly codingStatisticsService: CodingStatisticsService,
     @Optional()
     private readonly codingFreshnessService?: CodingFreshnessService
   ) { }
@@ -60,7 +62,7 @@ export class ResponseManagementService {
       await queryRunner.commitTransaction();
       await queryRunner.release();
       if (workspaceId) {
-        await this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceId);
+        await this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId);
       }
     };
 
@@ -71,7 +73,7 @@ export class ResponseManagementService {
       } catch (rollbackError) {
         this.logger.error(
           'Fehler beim Rollback der Transaktion:',
-          rollbackError.message
+          getErrorMessage(rollbackError)
         );
       }
       await queryRunner.release();
@@ -219,6 +221,21 @@ export class ResponseManagementService {
                   is_autocoder_generated: response.isAutocoderGenerated === true
                 };
 
+                if (
+                  response.isAutocoderGenerated &&
+                  autocoderCleanup?.autoCoderRun === 2
+                ) {
+                  // Database defaults must not make a v3-only generated result
+                  // look as though it was coded in run 1.
+                  updateData.status_v1 = null;
+                  updateData.code_v1 = null;
+                  updateData.score_v1 = null;
+                  updateData.status_v2 = null;
+                  updateData.code_v2 = null;
+                  updateData.score_v2 = null;
+                  Object.assign(newEntity, updateData);
+                }
+
                 if (response.code_v1 !== undefined) newEntity.code_v1 = response.code_v1;
                 if (response.status_v1 !== undefined) newEntity.status_v1 = statusStringToNumber(response.status_v1);
                 if (response.score_v1 !== undefined) newEntity.score_v1 = response.score_v1;
@@ -281,7 +298,7 @@ export class ResponseManagementService {
           this.logger.error(
             `Fehler beim Aktualisieren von Batch #${index + 1} (Größe: ${batch.length
             }):`,
-            error.message
+            getErrorMessage(error)
           );
           throw error;
         }
@@ -318,7 +335,7 @@ export class ResponseManagementService {
 
       this.logger.error(
         'Fehler beim Aktualisieren der Responses:',
-        error.message
+        getErrorMessage(error)
       );
       await rollbackAndRelease();
       throw error;
@@ -770,8 +787,8 @@ export class ResponseManagementService {
             'RESULT_DELETED'
           );
           await Promise.all([
-            this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceId),
-            this.workspaceTestResultsService.invalidateCodingStatisticsCache(workspaceId)
+            this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId),
+            this.codingStatisticsService.invalidateCache(workspaceId)
           ]);
         }
         return result;
@@ -784,19 +801,18 @@ export class ResponseManagementService {
     responseId: number,
     userId: string
   ): Promise<{
-      success: boolean;
-      report: {
-        deletedResponse: number | null;
-        warnings: string[];
-      };
-    }> {
+    success: boolean;
+    report: {
+      deletedResponse: number | null;
+      warnings: string[];
+    };
+  }> {
     return withWorkspaceTestResultsMutationLock(this.connection, workspaceId, async () => {
       let affectedUnitId: number | null = null;
-      let auditEvent: RecordAuditJournalEventInput | null = null;
       return this.connection.transaction(async manager => {
         const report = {
-          deletedResponse: null,
-          warnings: []
+          deletedResponse: null as number | null,
+          warnings: [] as string[]
         };
 
         const response = await manager
@@ -833,7 +849,7 @@ export class ResponseManagementService {
         report.deletedResponse = responseId;
         affectedUnitId = response.unit.id;
 
-        auditEvent = {
+        await this.journalService.recordEvent({
           workspaceId,
           actorUserId: userId,
           eventType: 'RESPONSE_DELETED',
@@ -849,7 +865,7 @@ export class ResponseManagementService {
             bookletId: response.unit.booklet?.id,
             personId: response.unit.booklet?.person?.id
           }
-        };
+        }, manager);
 
         return { success: true, report };
       }).then(async result => {
@@ -860,31 +876,12 @@ export class ResponseManagementService {
             'RESULT_DELETED'
           );
           await Promise.all([
-            this.workspaceTestResultsService.invalidateWorkspaceStatsCache(workspaceId),
-            this.workspaceTestResultsService.invalidateCodingStatisticsCache(workspaceId)
+            this.workspaceStatsCacheService.invalidateWorkspaceStatsCache(workspaceId),
+            this.codingStatisticsService.invalidateCache(workspaceId)
           ]);
-          if (auditEvent) {
-            await this.tryRecordAuditEvent(
-              auditEvent,
-              'Failed to create journal entry for response deletion'
-            );
-          }
         }
         return result;
       });
     });
-  }
-
-  private async tryRecordAuditEvent(
-    event: RecordAuditJournalEventInput,
-    failureMessage: string
-  ): Promise<void> {
-    try {
-      await this.journalService.recordEvent(event);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const stack = error instanceof Error ? error.stack : undefined;
-      this.logger.error(`${failureMessage}: ${message}`, stack);
-    }
   }
 }

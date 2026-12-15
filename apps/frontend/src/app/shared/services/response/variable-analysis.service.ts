@@ -1,7 +1,13 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, inject, OnDestroy } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { EMPTY, Observable } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { Observable, Subscription } from 'rxjs';
+import { finalize } from 'rxjs/operators';
+import { suppressGlobalHttpErrorContext } from '../../../core/interceptors/http-error-context';
+import { VariableAnalysisOptions } from '../../../../../../../api-dto/coding/variable-analysis-options';
+import type {
+  VariableAnalysisResultDto as AnalysisResult, VariableAnalysisResultPageDto as AnalysisPage
+} from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+import type { VariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 import { SERVER_URL } from '../../../injection-tokens';
 import { VariableAnalysisJobDto } from '../../../models/variable-analysis-job.dto';
 import { CodingBackgroundJobsService } from '../../../coding/services/coding-background-jobs.service';
@@ -12,120 +18,17 @@ export interface JobCancelResult {
   message: string;
 }
 
-export interface VariableFrequencyDto {
-  unitId?: number;
-  unitName?: string;
-  variableId: string;
-  value: string;
-  label?: string;
-  score?: number;
-  schemaOrder?: number;
-  isSchemaOnly?: boolean;
-  isSchemaSupplemental?: boolean;
-  count: number;
-  validOccurrenceCount?: number;
-  percentage: number;
-  percentageTotal?: number;
-  percentageValid?: number | null;
-  pointBiserial?: number | null;
-  codePbc?: number | null;
-  categoryPbc?: number | null;
-}
+export type {
+  VariableAnalysisTableRowDto, VariableCombo, VariableFrequencyDto, VariableStatusCount
+} from '../../../../../../../api-dto/coding/variable-analysis-result.dto';
+export type { VariableAnalysisSortBy, VariableAnalysisSortDirection } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 
-export type VariableAnalysisSortBy =
-  | 'unitName'
-  | 'variableId'
-  | 'value'
-  | 'label'
-  | 'score'
-  | 'count'
-  | 'validOccurrenceCount'
-  | 'percentage'
-  | 'percentageTotal'
-  | 'percentageValid'
-  | 'totalCount'
-  | 'validCount'
-  | 'emptyCount'
-  | 'emptyPercentage'
-  | 'statusSummary';
+export type VariableAnalysisResultDto = AnalysisResult<number | string>;
+export type VariableAnalysisResultPageDto = AnalysisPage<number | string>;
 
-export type VariableAnalysisSortDirection = 'asc' | 'desc';
-
-export interface VariableCombo {
-  unitId: number;
-  unitName: string;
-  variableId: string;
-  sourceVariableId?: string;
-  variableAlias?: string;
-  selectionSource?: string;
-  sourceType?: string;
-  isDerived?: boolean;
-  hasCodingScheme?: boolean;
-  totalCount?: number;
-  validCount?: number;
-  invalidCount?: number;
-  emptyCount?: number;
-  emptyPercentage?: number;
-  distinctValueCount?: number;
-  statusCounts?: VariableStatusCount[];
-}
-
-export interface VariableStatusCount {
-  status: number | string;
-  count: number;
-  percentage: number;
-}
-
-export interface VariableAnalysisResultDto {
-  variableCombos: VariableCombo[];
-  frequencies: { [key: string]: VariableFrequencyDto[] };
-  total: number;
-}
-
-export interface VariableAnalysisTableRowDto extends VariableFrequencyDto {
-  unitId: number;
-  unitName: string;
-  variableId: string;
-  sourceVariableId?: string;
-  variableAlias?: string;
-  selectionSource?: string;
-  sourceType?: string;
-  isDerived?: boolean;
-  hasCodingScheme?: boolean;
-  totalCount: number;
-  validCount?: number;
-  invalidCount?: number;
-  emptyCount: number;
-  emptyPercentage: number;
-  distinctValueCount: number;
-  hiddenValueCount: number;
-  statusCounts?: VariableStatusCount[];
-  statusSummary: string;
-  pointBiserial?: number | null;
-  codePbc?: number | null;
-  categoryPbc?: number | null;
-}
-
-export interface VariableAnalysisResultPageDto extends VariableAnalysisResultDto {
-  unfilteredTotal: number;
-  rows?: VariableAnalysisTableRowDto[];
-  rowTotal?: number;
-  pageableRowTotal?: number;
-  unfilteredRowTotal?: number;
-  maxPage?: number;
+export interface VariableAnalysisResultPageOptions extends VariableAnalysisExportOptions, Partial<VariableAnalysisSort> {
   page: number;
   pageSize: number;
-  totalPages: number;
-}
-
-export interface VariableAnalysisResultPageOptions {
-  page: number;
-  pageSize: number;
-  search?: string;
-  onlyEmpty?: boolean;
-  includeSchemaCodes?: boolean;
-  sortBy?: VariableAnalysisSortBy;
-  sortDirection?: VariableAnalysisSortDirection;
 }
 
 export interface VariableAnalysisExportOptions {
@@ -137,12 +40,13 @@ export interface VariableAnalysisExportOptions {
 @Injectable({
   providedIn: 'root'
 })
-export class VariableAnalysisService {
+export class VariableAnalysisService implements OnDestroy {
   readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
   private codingBackgroundJobsService = inject(CodingBackgroundJobsService);
   private testPersonCodingService = inject(TestPersonCodingService);
   private variableAnalysisGuardPollTimers = new Map<number, ReturnType<typeof setTimeout>>();
+  private readonly variableAnalysisGuardRequests = new Map<number, Subscription>();
   private readonly variableAnalysisGuardJobId = 'variable-analysis-dialog';
   private readonly variableAnalysisGuardPollIntervalMs = 5000;
   private readonly activeJobStatuses = new Set<VariableAnalysisJobDto['status']>([
@@ -152,13 +56,14 @@ export class VariableAnalysisService {
   ]);
 
   get authHeader() {
-    return {};
+    return { Authorization: `Bearer ${localStorage.getItem('auth_token')}` };
   }
 
   createAnalysisJob(
     workspaceId: number,
     unitId?: number,
-    variableId?: string
+    variableId?: string,
+    options: VariableAnalysisOptions = {}
   ): Observable<VariableAnalysisJobDto> {
     let params = new HttpParams();
 
@@ -169,6 +74,9 @@ export class VariableAnalysisService {
     if (variableId) {
       params = params.set('variableId', variableId);
     }
+
+    if (options.analysisMode) params = params.set('analysisMode', options.analysisMode);
+    if (options.codingVersion) params = params.set('codingVersion', options.codingVersion);
 
     return this.http.post<VariableAnalysisJobDto>(
       `${this.serverUrl}admin/workspace/${workspaceId}/variable-analysis/jobs`,
@@ -187,9 +95,9 @@ export class VariableAnalysisService {
       {
         headers: this.authHeader,
         params: this.buildExportParams(options),
-        responseType: 'blob' as 'json'
+        responseType: 'blob'
       }
-    ) as unknown as Observable<Blob>;
+    );
   }
 
   exportAnalysisResultsAsXlsx(
@@ -202,9 +110,9 @@ export class VariableAnalysisService {
       {
         headers: this.authHeader,
         params: this.buildExportParams(options),
-        responseType: 'blob' as 'json'
+        responseType: 'blob'
       }
-    ) as unknown as Observable<Blob>;
+    );
   }
 
   getAnalysisJob(
@@ -261,7 +169,7 @@ export class VariableAnalysisService {
 
     return this.http.get<VariableAnalysisResultPageDto>(
       `${this.serverUrl}admin/workspace/${workspaceId}/variable-analysis/jobs/${jobId}/results/page`,
-      { headers: this.authHeader, params }
+      { headers: this.authHeader, params, context: suppressGlobalHttpErrorContext() }
     );
   }
 
@@ -304,7 +212,7 @@ export class VariableAnalysisService {
   }
 
   private scheduleVariableAnalysisGuardPoll(workspaceId: number): void {
-    if (this.variableAnalysisGuardPollTimers.has(workspaceId)) {
+    if (this.variableAnalysisGuardPollTimers.has(workspaceId) || this.variableAnalysisGuardRequests.has(workspaceId)) {
       return;
     }
 
@@ -316,33 +224,53 @@ export class VariableAnalysisService {
   }
 
   private pollVariableAnalysisGuard(workspaceId: number): void {
-    this.getAllJobs(workspaceId)
-      .pipe(catchError(() => {
-        this.scheduleVariableAnalysisGuardPoll(workspaceId);
-        return EMPTY;
-      }))
-      .subscribe(jobs => {
-        const hasActiveAnalysisJob = jobs.some(job => (
-          job.type === 'variable-analysis' &&
+    const request = new Subscription();
+    this.variableAnalysisGuardRequests.set(workspaceId, request);
+    const finishRequest = (): boolean => {
+      if (this.variableAnalysisGuardRequests.get(workspaceId) !== request) return false;
+      this.variableAnalysisGuardRequests.delete(workspaceId);
+      return true;
+    };
+    request.add(this.getAllJobs(workspaceId)
+      .pipe(finalize(() => { finishRequest(); }))
+      .subscribe({
+        next: jobs => {
+          if (!finishRequest()) return;
+          const hasActiveAnalysisJob = jobs.some(job => (
+            job.type === 'variable-analysis' &&
           this.activeJobStatuses.has(job.status)
-        ));
+          ));
 
-        if (hasActiveAnalysisJob) {
-          this.scheduleVariableAnalysisGuardPoll(workspaceId);
-          return;
+          if (hasActiveAnalysisJob) {
+            this.scheduleVariableAnalysisGuardPoll(workspaceId);
+            return;
+          }
+
+          this.testPersonCodingService.invalidateCodingStatusCache(workspaceId);
+          this.setVariableAnalysisGuardRunning(workspaceId, false);
+        },
+        error: () => {
+          if (finishRequest()) this.scheduleVariableAnalysisGuardPoll(workspaceId);
         }
-
-        this.testPersonCodingService.invalidateCodingStatusCache(workspaceId);
-        this.setVariableAnalysisGuardRunning(workspaceId, false);
-      });
+      }));
   }
 
   private clearVariableAnalysisGuardPolling(workspaceId: number): void {
+    const request = this.variableAnalysisGuardRequests.get(workspaceId);
+    this.variableAnalysisGuardRequests.delete(workspaceId);
+    request?.unsubscribe();
     const timeoutId = this.variableAnalysisGuardPollTimers.get(workspaceId);
     if (timeoutId) {
       clearTimeout(timeoutId);
       this.variableAnalysisGuardPollTimers.delete(workspaceId);
     }
+  }
+
+  ngOnDestroy(): void {
+    this.variableAnalysisGuardPollTimers.forEach(timeout => clearTimeout(timeout));
+    this.variableAnalysisGuardPollTimers.clear();
+    this.variableAnalysisGuardRequests.forEach(request => request.unsubscribe());
+    this.variableAnalysisGuardRequests.clear();
   }
 
   cancelJob(
