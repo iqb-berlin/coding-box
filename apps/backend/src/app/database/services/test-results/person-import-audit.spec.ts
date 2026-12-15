@@ -15,6 +15,7 @@ import { JournalEntry } from '../../entities/journal-entry.entity';
 
 describe('Import batch audit atomicity', () => {
   function fixture(options: { failAudit?: boolean; failResponseSave?: boolean; failLogSave?: boolean } = {}) {
+    const responseError = Object.assign(new Error('response transformation failed'), { code: 'WRITE_FAILED' });
     const person: Person = {
       workspace_id: 3,
       group: 'g',
@@ -85,7 +86,7 @@ describe('Import batch audit atomicity', () => {
     repositories.set(ResponseEntity, {
       createQueryBuilder: () => deleteQuery,
       save: async (entries: Array<{ value: string }>) => {
-        if (options.failResponseSave) throw new Error('response transformation failed');
+        if (options.failResponseSave) throw responseError;
         pending.responses.push(...entries.map(entry => entry.value));
         return entries.map((entry, index) => ({ ...entry, id: 100 + index }));
       }
@@ -108,14 +109,43 @@ describe('Import batch audit atomicity', () => {
         return entry;
       }
     });
-    const entities = [Persons, Booklet, Unit, UnitLastState, BookletInfo, ResponseEntity, ChunkEntity, BookletLog, Session, UnitLog];
-    const service = new PersonPersistenceService(...entities.map(entity => repositories.get(entity)) as ConstructorParameters<typeof PersonPersistenceService>);
-    return { service, person, state: () => committed };
+    // Audited imports may only use repositories obtained inside the transaction.
+    const transaction = jest.fn(manager.transaction.bind(manager));
+    const service = new PersonPersistenceService({ transaction } as unknown as EntityManager);
+    return {
+      service, person, state: () => committed, transaction, manager, responseError
+    };
   }
 
   const audit = {
     workspaceId: 3, actorUserId: 7, actorType: 'job' as const, jobId: 'upload-1', source: 'upload' as const
   };
+
+  it('rejects mixed workspaces before opening a batch transaction', async () => {
+    const f = fixture();
+    const input = [f.person, { ...f.person, workspace_id: 4 }];
+    await expect(f.service.processPersonBooklets(input, 3, 'replace', 'person', [], audit))
+      .rejects.toThrow('Import audit workspace does not match');
+    await expect(f.service.processPersonLogs(input, [], [], true, audit))
+      .rejects.toThrow('Import audit workspace does not match');
+    expect(f.transaction).not.toHaveBeenCalled();
+  });
+
+  it('uses one transaction per batch and does not reuse cached booklet IDs across batches', async () => {
+    const f = fixture();
+    const lookup = jest.spyOn(f.manager.getRepository(BookletInfo), 'findOne')
+      .mockResolvedValueOnce({ id: 4 } as BookletInfo)
+      .mockResolvedValueOnce({ id: 6 } as BookletInfo);
+    const booklets = jest.spyOn(f.manager.getRepository(Booklet), 'findOne');
+    const nested = jest.spyOn(f.manager, 'transaction');
+    for (const infoid of [4, 6]) {
+      await f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit);
+      expect(booklets).toHaveBeenLastCalledWith({ where: { personid: 1, infoid } });
+    }
+    expect(f.transaction).toHaveBeenCalledTimes(2);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(nested).not.toHaveBeenCalled();
+  });
 
   it('rolls back replacement deletions and inserts when the batch audit fails', async () => {
     const f = fixture({ failAudit: true });
@@ -126,7 +156,7 @@ describe('Import batch audit atomicity', () => {
   it('rolls back a replacement when response persistence fails before a database query', async () => {
     const f = fixture({ failResponseSave: true });
     await expect(f.service.processPersonBooklets([f.person], 3, 'replace', 'person', [], audit))
-      .rejects.toThrow('response transformation failed');
+      .rejects.toBe(f.responseError);
     expect(f.state()).toEqual({ responses: ['old-answer'], logs: ['old-log'], events: [] });
   });
 
