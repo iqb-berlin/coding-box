@@ -26,6 +26,7 @@ describePostgres('Coding job response selection in PostgreSQL', () => {
   let regular: number;
   let intended: number;
   let deriveError: number;
+  let incompleteV2: number;
 
   beforeAll(async () => {
     await fixture.open(serverUrl!);
@@ -49,11 +50,11 @@ describePostgres('Coding job response selection in PostgreSQL', () => {
       jobs, variables, bundles, units, responses, exclusions, new CodingAggregationPeerService(responses), query
     );
 
-    const insert = async (variable: string, login: string, status: number, completed = false) => {
+    const insert = async (variable: string, login: string, status: number, statusV2: number | null = null) => {
       const id = await fixture.response(workspaceId, 'Unit', variable, login);
       await responses.update(id, {
         status_v1: status,
-        status_v2: completed ? CODING_COMPLETE_STATUS : null
+        status_v2: statusV2
       });
       return id;
     };
@@ -61,7 +62,8 @@ describePostgres('Coding job response selection in PostgreSQL', () => {
     intended = await insert('V2', 'intended', INTENDED_INCOMPLETE_STATUS);
     deriveError = await insert('V1', 'derive-error', DERIVE_ERROR_STATUS);
     await insert('V2', 'other-error', DERIVE_ERROR_STATUS);
-    await insert('V1', 'completed', CODING_INCOMPLETE_STATUS, true);
+    await insert('V1', 'completed', CODING_INCOMPLETE_STATUS, CODING_COMPLETE_STATUS);
+    incompleteV2 = await insert('V3', 'incomplete-v2', INTENDED_INCOMPLETE_STATUS, CODING_INCOMPLETE_STATUS);
     const job = await fixture.job(workspaceId, workspace.profileId, 1);
     await fixture.result(job, regular, 'UNIT', 'V1');
     await fixture.result(job, intended, 'UNIT', 'V2');
@@ -80,6 +82,13 @@ describePostgres('Coding job response selection in PostgreSQL', () => {
     expect(full.map(row => row.id)).toEqual(expected);
     expect(slim.map(row => row.id)).toEqual(expected);
     expect(slim.map(row => row.statusV2)).toEqual(expected.map(() => null));
+  });
+
+  it('preserves a non-null V2 status distinct from V1 in slim responses', async () => {
+    const slim = await service.getSlimResponsesForVariables(workspaceId, [{ unitName: 'Unit', variableId: 'V3' }]);
+    expect(slim).toMatchObject([{
+      id: incompleteV2, statusV1: INTENDED_INCOMPLETE_STATUS, statusV2: CODING_INCOMPLETE_STATUS
+    }]);
   });
 
   it('matches assignments across unit-name case variants and excludes the other variable', async () => {
