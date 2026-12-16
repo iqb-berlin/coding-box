@@ -252,7 +252,7 @@
 
 .progress-summary {
   font-weight: 600;
-  color: #1976d2;
+  color: #1565c0;
   white-space: nowrap;
 }
 
@@ -387,7 +387,7 @@
 
 .unit-position .current-position {
   font-weight: 600;
-  color: #1976d2;
+  color: #1565c0;
 }
 
 .unit-position .total-units {

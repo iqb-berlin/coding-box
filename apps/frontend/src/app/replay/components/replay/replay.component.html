@@ -1,10 +1,11 @@
 @let pageValue = page();
 @let responsesValue = responses();
 @let unitsDataValue = unitsData();
-<div class="replay-container" [class.print-mode]="isPrintMode()" [class.booklet-mode]="isCodingMode() || isBookletReplayMode()"
+<main class="replay-container" [class.print-mode]="isPrintMode()" [class.booklet-mode]="isCodingMode() || isBookletReplayMode()"
   [class.resizing]="isResizing()"
   [codingBoxReplayPanelResize]="codePanelWidth()" #panelResize="replayPanelResize"
   (widthChanged)="codePanelWidth.set($event)" (resizingChanged)="isResizing.set($event)">
+  <h1 class="cdk-visually-hidden">{{ (isCodingMode() ? 'page-titles.manual' : 'page-titles.replay') | translate }}</h1>
   <coding-box-spinner [isLoaded]="isLoaded"></coding-box-spinner>
 
   @if (isCodingMode() || isBookletReplayMode()) {
@@ -117,4 +118,4 @@
   </div>
   }
 
-</div>
+</main>
