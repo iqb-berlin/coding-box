@@ -1,3 +1,5 @@
+import { scanAccessibility } from '../support/accessibility';
+
 describe('Kodierbox App E2E', () => {
   beforeEach(() => {
     cy.intercept('GET', '**/realms/coding-box/protocol/openid-connect/auth*', request => {
@@ -27,6 +29,7 @@ describe('Kodierbox App E2E', () => {
     cy.get('footer nav a').should('have.text', 'Impressum').and('have.attr', 'href', 'https://example.org/impressum');
     cy.contains('footer button', 'Datenschutz').click();
     cy.contains('mat-dialog-content', 'Datenschutz dieser Instanz').should('be.visible');
+    scanAccessibility('privacy');
     cy.contains('mat-dialog-actions button', 'Schließen').click();
     cy.get('mat-dialog-content').should('not.exist');
   });
@@ -37,6 +40,7 @@ describe('Kodierbox App E2E', () => {
     cy.contains('.login-description', 'Kodieraufträge verwalten und Ergebnisse auswerten').should('be.visible');
     cy.get('.app-header img').should('have.css', 'filter', 'brightness(0) invert(1)');
     cy.get('.reauthentication-hint').should('not.exist');
+    scanAccessibility('login');
   });
 
   it('fits the signed-out start page in small portrait and landscape viewports', () => {
@@ -112,6 +116,10 @@ describe('Workspace selection in short landscape windows', () => {
       cy.get('footer').should($footer => {
         expect($footer[0].getBoundingClientRect().bottom).to.be.at.most($footer[0].ownerDocument.documentElement.clientHeight);
       });
+      if (!withNotice) {
+        cy.get('.workspace-list a').should('have.length', 6);
+        scanAccessibility('workspaces');
+      }
       cy.get('input[type="search"]').type('vera');
       cy.get('.workspace-list a').should('have.length', 1).and('contain.text', 'VERA Deutsch').click();
       cy.location('hash').should('include', '/workspace-admin/13/');

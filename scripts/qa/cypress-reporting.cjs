@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { writeAccessibilityReport } = require('../../cypress/support/accessibility-report.cjs');
 
 const escapeXml = value => String(value ?? '')
   .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
@@ -66,7 +67,22 @@ function clearCypressReports(root, suite) {
 function registerCypressReporting(on, config, suite, afterRun = async () => {}) {
   const root = config.projectRoot || path.resolve(__dirname, '../..');
   const directory = path.join(root, 'coverage/cypress', suite);
-  on('before:run', () => clearCypressReports(root, suite));
+  const scans = new Map();
+  if (suite === 'browser') {
+    on('task', {
+      'accessibility:record'(scan) {
+        scans.set(scan.state, scan);
+        return null;
+      }
+    });
+  }
+  on('before:run', () => {
+    clearCypressReports(root, suite);
+    if (suite === 'browser') {
+      scans.clear();
+      for (const name of ['accessibility.json', 'accessibility.md']) fs.rmSync(path.join(directory, name), { force: true });
+    }
+  });
   on('after:run', async results => {
     let revision = null;
     let sourceDirty = null;
@@ -81,6 +97,7 @@ function registerCypressReporting(on, config, suite, afterRun = async () => {}) 
       fs.mkdirSync(directory, { recursive: true });
       fs.writeFileSync(path.join(directory, 'results.json'), JSON.stringify(report, null, 2) + '\n');
       fs.writeFileSync(path.join(directory, 'junit.xml'), renderJunit(report));
+      if (suite === 'browser') writeAccessibilityReport(directory, report, scans);
     };
     try { write(); } finally {
       try { await afterRun(); } catch (error) {

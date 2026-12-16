@@ -214,6 +214,24 @@ jobs:
       - uses: ./.github/actions/setup-cypress
       - run: npx --no-install nx run frontend:component-test --browser=electron
       - run: npx --no-install nx run frontend:e2e --configuration=ci --browser=electron
+      - name: Summarize accessibility findings
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: |
+          report=coverage/cypress/browser/accessibility.md
+          if [[ -f "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning::No accessibility report was produced."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          name: accessibility-report
+          path: coverage/cypress/browser/accessibility.*
+          if-no-files-found: warn
+          retention-days: 7
       - if: ${{ !cancelled() }}
         run: npx --no-install nx run frontend:e2e-report --suites=component,browser
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

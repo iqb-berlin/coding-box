@@ -68,6 +68,47 @@ test('reports survive cleanup failure and reject stale artifacts at the start of
   const saved = JSON.parse(fs.readFileSync(path.join(output, 'results.json')));
   assert.equal(saved.summary.errors, 1);
   assert.match(fs.readFileSync(path.join(output, 'junit.xml'), 'utf8'), /<error /);
+  assert.equal(fs.existsSync(path.join(output, 'accessibility.json')), false);
+  assert.equal(hooks.has('task'), false);
+});
+
+test('axe findings are advisory, distinguish incomplete checks and never carry over to another run', async t => {
+  const directory = fs.mkdtempSync(path.join(tmpdir(), 'cypress-axe-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const output = path.join(directory, 'coverage/cypress/browser');
+  const hooks = new Map();
+  registerCypressReporting((event, callback) => hooks.set(event, callback), { projectRoot: directory }, 'browser');
+  const record = hooks.get('task')['accessibility:record'];
+  const read = name => fs.readFileSync(path.join(output, name), 'utf8');
+  const scan = { state: 'login', axeVersion: '4.14.1', durationMs: 42, violations: [], incomplete: [] };
+  const rule = {
+    id: 'button-name', impact: 'critical', help: 'Name for <button>', tags: ['wcag2a'],
+    helpUrl: 'https://example.org/button-name', targets: ['html > body > button']
+  };
+  hooks.get('before:run')();
+  assert.equal(record(scan), null);
+  record({ ...scan, state: 'coding', violations: [rule], incomplete: [{ ...rule, id: 'color-contrast' }] });
+  await hooks.get('after:run')(result());
+
+  const saved = JSON.parse(read('accessibility.json'));
+  assert.equal(saved.durationMs, 84);
+  assert.equal(saved.scans.length, 2);
+  assert.deepEqual(saved.scans[0].violations, []);
+  assert.ok(saved.missing.includes('replay'));
+  assert.ok(!saved.missing.includes('login'));
+  const markdown = read('accessibility.md');
+  assert.match(markdown, /\*\*Befund\*\* .*button-name.*&lt;button&gt;/);
+  assert.match(markdown, /\*\*Manuell prüfen\*\* .*color-contrast/);
+  assert.doesNotMatch(markdown + read('accessibility.json'), /secret-do-not-publish/);
+  assert.equal(JSON.parse(read('results.json')).summary.passed, 1);
+  assert.doesNotMatch(read('junit.xml'), /<failure|button-name/);
+
+  hooks.get('before:run')();
+  for (const name of ['accessibility.json', 'accessibility.md']) assert.equal(fs.existsSync(path.join(output, name)), false);
+  await hooks.get('after:run')(result('failed'));
+  assert.equal(JSON.parse(read('accessibility.json')).scans.length, 0);
+  assert.match(read('accessibility.md'), /0 von .* Ansichten geprüft/);
+  assert.match(read('junit.xml'), /<failure/);
 });
 
 test('the checked-in catalog refers to unique active live tests and records external gaps', () => {
