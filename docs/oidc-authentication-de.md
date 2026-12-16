@@ -73,11 +73,14 @@ Die erlaubte Provider-Redirect-URI ist in diesem Beispiel exakt
 Rückkehrziel in der Anwendung, beispielsweise die Home-Seite oder den Kodierjob.
 
 Setzen Sie `SERVER_NAME` in der Produktion auf die Domain ohne `www.`.
-Die Traefik-Regeln der Kodierbox leiten `www.` vor der Anmeldung dauerhaft
-auf diese Domain um. Pfad und Abfrageparameter bleiben erhalten. So kann der
-Browser bei der Rückkehr auf den in `sessionStorage` gespeicherten Prüfwert
-zugreifen. Fehlt ein erlaubtes Rückkehrziel, zeigt die Startseite unter
+Traefik leitet Seitenaufrufe, `/api/auth/login` und `/api/auth/callback` von
+`www.` dauerhaft auf diese Domain um. Pfad und Abfrageparameter bleiben erhalten.
+So kann der Browser bei der Rückkehr auf den in `sessionStorage` gespeicherten
+Prüfwert zugreifen. Fehlt ein erlaubtes Rückkehrziel, zeigt die Startseite unter
 `/?error=authentication_failed` den Anmeldefehler an.
+
+Alle übrigen API-Aufrufe bleiben auf der jeweils aufgerufenen Domain. So
+behalten API-Clients auch über `www.` ihren `Authorization`-Header.
 
 **Entwicklungsbeispiel** für das Compose-Netz:
 

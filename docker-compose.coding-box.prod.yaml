@@ -13,7 +13,9 @@ services:
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.backend.entrypoints=websecure"
-      - "traefik.http.routers.backend.rule=Host(`${SERVER_NAME}`) && PathPrefix(`/api`)"
+      # Keep API clients on their original host. A cross-host redirect can drop Authorization.
+      - "traefik.http.routers.backend.rule=(Host(`${SERVER_NAME}`) || Host(`www.${SERVER_NAME}`)) && PathPrefix(`/api`)"
+      - "traefik.http.routers.backend.priority=20"
       - "traefik.http.routers.backend.tls=true"
       - "traefik.http.routers.backend.tls.certResolver=iqbresolver"
       - "traefik.http.routers.backend.tls.domains[0].main=${SERVER_NAME}"
@@ -92,7 +94,11 @@ services:
       - "traefik.enable=true"
       # Start login on the callback origin so the browser can reuse its sessionStorage verifier.
       - "traefik.http.routers.coding-box-www.entrypoints=websecure"
-      - "traefik.http.routers.coding-box-www.rule=Host(`www.${SERVER_NAME}`)"
+      - >-
+        traefik.http.routers.coding-box-www.rule=Host(`www.${SERVER_NAME}`) &&
+        (!PathPrefix(`/api`) || Path(`/api/auth/login`) || Path(`/api/auth/login/`) ||
+        Path(`/api/auth/callback`) || Path(`/api/auth/callback/`))
+      - "traefik.http.routers.coding-box-www.priority=30"
       - "traefik.http.routers.coding-box-www.tls=true"
       - "traefik.http.routers.coding-box-www.middlewares=security-headers,coding-box-canonical"
       - "traefik.http.routers.coding-box-www.service=noop@internal"
@@ -100,7 +106,8 @@ services:
       - "traefik.http.middlewares.coding-box-canonical.redirectregex.replacement=https://${SERVER_NAME}$${1}"
       - "traefik.http.middlewares.coding-box-canonical.redirectregex.permanent=true"
       - "traefik.http.routers.frontend.entrypoints=websecure"
-      - "traefik.http.routers.frontend.rule=Host(`${SERVER_NAME}`)"
+      - "traefik.http.routers.frontend.rule=Host(`${SERVER_NAME}`) || Host(`www.${SERVER_NAME}`)"
+      - "traefik.http.routers.frontend.priority=10"
       - "traefik.http.routers.frontend.tls=true"
       - "traefik.http.routers.frontend.tls.certResolver=iqbresolver"
       - "traefik.http.routers.frontend.tls.domains[0].main=${SERVER_NAME}"
@@ -110,6 +117,7 @@ services:
       # Keep the base router for API proxying and for installations without the error service.
       - "traefik.http.routers.frontend-pages.entrypoints=websecure"
       - "traefik.http.routers.frontend-pages.rule=Host(`${SERVER_NAME}`) && !PathPrefix(`/api`)"
+      - "traefik.http.routers.frontend-pages.priority=20"
       - "traefik.http.routers.frontend-pages.tls=true"
       - "traefik.http.routers.frontend-pages.middlewares=security-headers,coding-box-errors"
       - "traefik.http.routers.frontend-pages.service=frontend"

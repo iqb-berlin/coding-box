@@ -14,10 +14,17 @@ function label(service, key) {
 }
 
 const canonicalHost = 'Host(`${SERVER_NAME}`)';
+const wwwHost = 'Host(`www.${SERVER_NAME}`)';
+const apiMatcher = 'PathPrefix(`/api`)';
+
+function priority(service, router) {
+  const value = Number(label(service, `routers.${router}.priority`));
+  assert.ok(Number.isInteger(value) && value > 0, `Expected an explicit priority for ${router}`);
+  return value;
+}
 
 test('www redirects to the configured HTTPS host before login, preserving the path and query', () => {
   const router = 'routers.coding-box-www';
-  assert.equal(label('frontend', `${router}.rule`), 'Host(`www.${SERVER_NAME}`)');
   assert.equal(label('frontend', `${router}.entrypoints`), 'websecure');
   assert.equal(label('frontend', `${router}.tls`), 'true');
   assert.equal(label('frontend', `${router}.middlewares`), 'security-headers,coding-box-canonical');
@@ -28,23 +35,33 @@ test('www redirects to the configured HTTPS host before login, preserving the pa
   assert.equal(label('frontend', `${middleware}.permanent`), 'true');
   const pattern = new RegExp(label('frontend', `${middleware}.regex`));
   assert.equal(label('frontend', `${middleware}.replacement`), 'https://${SERVER_NAME}$${1}');
-  for (const suffix of ['/', '/?lang=de', '/api/auth/login?redirect_uri=https%3A%2F%2Fapp.example.test%2F&x=1']) {
+  for (const suffix of [
+    '/', '/?lang=de', '/api/auth/login?redirect_uri=https%3A%2F%2Fapp.example.test%2F&x=1', '/api/auth/callback?code=a&state=b'
+  ]) {
     const match = pattern.exec(`https://www.app.example.test${suffix}`);
     assert.equal(match?.[1], suffix);
   }
 });
 
+test('www API clients keep their Authorization header by avoiding redirects outside login and callback', () => {
+  const oidcPaths = ['/api/auth/login', '/api/auth/login/', '/api/auth/callback', '/api/auth/callback/'];
+  const oidcMatcher = oidcPaths.map(path => `Path(\`${path}\`)`).join(' || ');
+  assert.equal(label('frontend', 'routers.coding-box-www.rule'), `${wwwHost} && (!${apiMatcher} || ${oidcMatcher})`);
+  assert.equal(label('backend', 'routers.backend.rule'), `(${canonicalHost} || ${wwwHost}) && ${apiMatcher}`);
+  assert.equal(label('backend', 'routers.backend.service'), 'backend');
+  assert.equal(label('backend', 'routers.backend.middlewares'), 'security-headers');
+  assert.ok(priority('frontend', 'coding-box-www') > priority('backend', 'backend'));
+});
+
 test('API requests bypass the HTML error handler even when the backend router disappears', () => {
-  const backendRule = label('backend', 'routers.backend.rule');
-  const apiMatcher = 'PathPrefix(`/api`)';
-  assert.equal(backendRule, `${canonicalHost} && ${apiMatcher}`);
   const pageRule = label('frontend', 'routers.frontend-pages.rule');
   assert.equal(pageRule, `${canonicalHost} && !${apiMatcher}`);
 
   // The unfiltered host router can still forward API calls to the frontend's Nginx proxy.
-  const baseRule = label('frontend', 'routers.frontend.rule');
-  assert.equal(baseRule, canonicalHost);
-  assert.ok(pageRule.length > baseRule.length && backendRule.length > baseRule.length);
+  assert.equal(label('frontend', 'routers.frontend.rule'), `${canonicalHost} || ${wwwHost}`);
+  const fallback = priority('frontend', 'frontend');
+  assert.ok(priority('frontend', 'frontend-pages') > fallback);
+  assert.ok(priority('backend', 'backend') > fallback);
   assert.equal(label('frontend', 'routers.frontend.service'), 'frontend');
   assert.equal(label('frontend', 'routers.frontend.middlewares'), 'security-headers');
 });
