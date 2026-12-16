@@ -24,13 +24,14 @@ function createTestTlsConfig(t) {
   const certFile = join(directory, 'cert.pem');
   const keyFile = join(directory, 'key.pem');
   const configFile = join(directory, 'tls.yml');
-  execFileSync('openssl', [
+  const ca = execFileSync('openssl', [
     'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-sha256',
     '-subj', `/CN=${domain}`, '-addext', `subjectAltName=DNS:${domain},DNS:www.${domain}`,
-    '-keyout', keyFile, '-out', certFile
+    '-keyout', keyFile
   ], { stdio: 'pipe' });
+  writeFileSync(certFile, ca);
   writeFileSync(configFile, yaml.dump({ tls: { certificates: [{ certFile, keyFile }] } }));
-  return { configFile, ca: readFileSync(certFile) };
+  return { configFile, ca };
 }
 
 async function listen(t, handler) {
