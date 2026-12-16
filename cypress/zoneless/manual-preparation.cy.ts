@@ -144,6 +144,33 @@ describe('Zoneless manual preparation workflows', () => {
     });
   });
 
+  it('keeps keyboard focus below wrapped tabs with a long system notice', () => {
+    cy.viewport(320, 660);
+    setup(true, 3, 'Vergleichsarbeiten Mathematik und Deutsch – Jahrgang 3 – Schuljahr 2025/26');
+    cy.intercept('GET', '**/api/system-notifications/active', { body: [{
+      id: 1, type: 'maintenance', severity: 'critical', title: 'Wartungsfenster',
+      message: 'Auswertung wird aktuell neu berechnet. Die Eingabe von Kodierungen ist weiterhin möglich. '.repeat(4),
+      dismissible: false, updatedAt: '2026-12-01T10:00:00Z'
+    }] });
+    openManual();
+    cy.get('.notification-list').should('be.visible');
+    cy.get('.threshold-control input').should('be.enabled');
+    cy.document().then(doc => doc.fonts.ready);
+    const checkFocus = (selector: string) => cy.focused().should(([control]) => {
+      expect(control.matches(selector), selector).to.equal(true);
+      const rect = control.getBoundingClientRect();
+      const hit = control.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(control.contains(hit), 'focused control is not covered').to.equal(true);
+    });
+    cy.get('.manual-coding-tabs [role=tab][aria-selected=true]').focus();
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    checkFocus('.header-actions button').should('contain.text', 'Kodierungen importieren');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.focused().should('contain.text', 'Aktualisieren');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    checkFocus('.threshold-control input');
+  });
+
   it('shows the full duplicate count with five occurrence previews', () => {
     setup();
     let started = false;

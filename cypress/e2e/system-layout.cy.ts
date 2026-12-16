@@ -22,6 +22,19 @@ describe('Shared appearance of system administration and workspace', () => {
     cy.document().then(doc => doc.fonts.ready);
   }
 
+  it('shares the workspace layout with system administration and removes it on return home', () => {
+    cy.get('.app--home').should('not.have.class', 'app--workspace');
+    navigate('/admin/users');
+    cy.get('.app--workspace coding-box-admin .navigation').should('be.visible');
+    cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
+    cy.intercept('GET', '**/api/admin/workspace/token-policy', { body: { scopes: {} } });
+    cy.intercept('GET', '**/api/admin/workspace/5/journal*', { body: { data: [], total: 0 } });
+    navigate('/workspace-admin/5/settings');
+    cy.get('.app--workspace coding-box-ws-admin .navigation').should('be.visible');
+    cy.get('.app-brand a').click();
+    cy.get('.app--home').should('not.have.class', 'app--workspace');
+  });
+
   it('keeps the selected system tab in the visible part of the navigation after resizing', () => {
     navigate('/admin/settings');
     for (const width of [390, 320, 1366]) {

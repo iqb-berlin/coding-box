@@ -37,8 +37,8 @@
   border-radius: 0 0 8px 8px;
   box-shadow: var(--ws-shadow);
 
-  // Wrapped tabs and system notices can otherwise cover the entire scroll area.
-  @media (max-height: 40rem) {
+  // Wrapped rows can hide focused controls when notices reduce the scroll area.
+  @media (max-width: 40rem), (max-height: 40rem) {
     position: static;
   }
 }

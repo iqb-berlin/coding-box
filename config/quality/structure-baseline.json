@@ -796,7 +796,7 @@
     },
     "apps/frontend/src/app/coding/components/code-selector/code-selector.component.ts": {
       "file": {
-        "max-lines": 899
+        "max-lines": 897
       },
       "functions": {}
     },
@@ -905,7 +905,7 @@
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1237
+        "max-lines": 1236
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {

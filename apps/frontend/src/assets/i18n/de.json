@@ -1049,6 +1049,7 @@
       "title": "Kommentar zum Kodierjob",
       "label": "Kommentar",
       "placeholder": "Geben Sie einen Kommentar zu diesem Kodierjob ein...",
+      "save-failed": "Der Kommentar konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
       "save": "Speichern",
       "cancel": "Abbrechen"
     },

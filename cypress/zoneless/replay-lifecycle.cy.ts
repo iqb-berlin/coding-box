@@ -159,7 +159,7 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
   }
 
-  it('keeps focus in the pause dialog when the final save completes until the job resumes', () => {
+  function startFinalSave(): () => void {
     stubCodingSession(1);
     let release: () => void;
     let saving = false;
@@ -175,6 +175,11 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
     cy.press('1');
     cy.wrap(null).should(() => expect(saving).to.equal(true));
+    return () => release();
+  }
+
+  it('keeps focus in the pause dialog when the final save completes until the job resumes', () => {
+    const release = startFinalSave();
     cy.get('.pause-button').click();
     cy.get('.pause-dialog .resume-button').should('have.focus');
     cy.then(() => release());
@@ -191,6 +196,58 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.press(Cypress.Keyboard.Keys.SPACE);
     cy.get('.completion-dialog').should('not.exist');
     cy.get('@save.all').should('have.length', 1);
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('keeps Tab and Enter in the comment dialog when the last code finishes saving', () => {
+    const release = startFinalSave();
+    cy.get('.comment-button').click();
+    cy.get('coding-box-coding-job-comment-dialog textarea').type('Test');
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('coding-box-coding-job-comment-dialog textarea').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.contains('coding-box-coding-job-comment-dialog button', 'Abbrechen').should('have.focus');
+    cy.focused().type('{enter}');
+    cy.get('coding-box-coding-job-comment-dialog').should('not.exist');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('waits for the comment to be saved and allows a retry before showing completion', () => {
+    const release = startFinalSave();
+    cy.intercept('PUT', '**/coding-job/77/comment', { body: {} }).as('retry');
+    cy.intercept({ method: 'PUT', url: '**/coding-job/77/comment', times: 1 }, { statusCode: 500, body: {} }).as('failure');
+    cy.get('.comment-button').click();
+    cy.get('coding-box-coding-job-comment-dialog').as('comment');
+    cy.get('@comment').find('textarea').type('Test');
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('@comment').contains('button', 'Speichern').click();
+    cy.wait('@failure');
+    cy.get('@comment').find('[role=alert]').should('be.visible');
+    cy.get('@comment').find('textarea').should('have.value', 'Test');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('@comment').contains('button', 'Speichern').click();
+    cy.wait('@retry').its('request.body.comment').should('equal', 'Test');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('waits for case navigation to close before focusing completion', () => {
+    const release = startFinalSave();
+    cy.get('.navigate-button').click();
+    cy.get('coding-box-navigate-coding-cases-dialog').should('be.visible');
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('coding-box-navigate-coding-cases-dialog [mat-dialog-actions] button').focus();
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.completion-dialog .close-button').should('have.focus');
     cy.get('@submit.all').should('have.length', 0);
   });
 

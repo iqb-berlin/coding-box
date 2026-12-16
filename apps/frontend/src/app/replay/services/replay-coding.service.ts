@@ -423,7 +423,7 @@ export class ReplayCodingService implements OnDestroy {
     return true;
   }
 
-  private hasUnsavedCodingJobComment(): boolean {
+  hasUnsavedCodingJobComment(): boolean {
     return this.codingJobCommentRevision > this.savedCodingJobCommentRevision;
   }
 
