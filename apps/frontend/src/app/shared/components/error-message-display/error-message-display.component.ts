@@ -95,7 +95,9 @@ export class ErrorMessageDisplayComponent {
     this.retryingAuthentication.set(true);
     try {
       const token = await this.authService.getValidToken();
-      if (token && generation === this.authService.getSessionGeneration() && !refreshRecoveryPending) {
+      if (!token && refreshRecoveryPending && this.appService.needsReAuthentication) {
+        await this.router.navigateByUrl('/home', { replaceUrl: true });
+      } else if (token && generation === this.authService.getSessionGeneration() && !refreshRecoveryPending) {
         this.authenticationRestored.emit();
       }
     } catch {

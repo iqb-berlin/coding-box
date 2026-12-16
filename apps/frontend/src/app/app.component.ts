@@ -19,6 +19,7 @@ import { injectUiTranslator } from './shared/utils/ui-translator';
 import { AppService, standardLogo } from './core/services/app.service';
 import type { AuthExchangeResponse } from './core/services/auth.models';
 import { AuthService } from './core/services/auth.service';
+import { AuthRequestCancelledError } from './core/interceptors/auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from './core/interceptors/auth-refresh-unavailable.error';
 import { AuthSessionState } from './core/services/auth-session-state.service';
 
@@ -233,16 +234,6 @@ export class AppComponent implements OnInit, OnDestroy {
 
       if (authCode) {
         const tokenResponse = await firstValueFrom(this.authService.exchangeLoginCode(authCode));
-        this.authService.setToken(tokenResponse.access_token);
-
-        if (tokenResponse.id_token) {
-          this.authService.setIdToken(tokenResponse.id_token);
-        }
-
-        if (tokenResponse.refresh_token) {
-          this.authService.setRefreshToken(tokenResponse.refresh_token);
-        }
-
         const postLoginReturnUrl = this.getPostLoginReturnUrl();
         this.removeAuthCallbackParams(postLoginReturnUrl);
         return tokenResponse;
@@ -251,6 +242,10 @@ export class AppComponent implements OnInit, OnDestroy {
         this.removeAuthCallbackParams();
       }
     } catch (error) {
+      if (error instanceof AuthRequestCancelledError) {
+        this.removeAuthCallbackParams();
+        return undefined;
+      }
       let code: unknown;
       if (error instanceof HttpErrorResponse) {
         const unavailable = [0, 408, 429, 500, 502, 503, 504].includes(error.status);

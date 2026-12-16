@@ -24,7 +24,8 @@ describe('AuthService', () => {
   let service: AuthService;
   let httpMock: HttpTestingController;
   let appService: jest.Mocked<Pick<AppService, 'serverUrl' | 'reAuthenticationReturnUrl' | 'createLoginRedirectUri' | 'clearLoginFailure' | 'markExplicitLogoutInProgress' | 'clearAuthState' | 'requireReAuthentication' | 'addErrorMessage' | 'setBackendUnavailable'>>;
-  let locationMock: Pick<Location, 'href' | 'origin' | 'reload'>;
+  let locationMock: Pick<Location, 'href' | 'origin' | 'pathname' | 'reload'>;
+  let replaceState: jest.Mock;
   let storageMock: {
     getItem: jest.Mock;
     setItem: jest.Mock;
@@ -56,7 +57,9 @@ describe('AuthService', () => {
     storageMock.getItem.mockImplementation(key => tokens.get(key) ?? null);
     storageMock.setItem.mockImplementation((key, value) => tokens.set(key, value));
     storageMock.removeItem.mockImplementation(key => tokens.delete(key));
-    appService.clearAuthState.mockImplementation(() => tokens.clear());
+    appService.clearAuthState.mockImplementation(options => {
+      if (!options?.preserveStoredTokens) tokens.clear();
+    });
     appService.requireReAuthentication.mockImplementation(() => tokens.clear());
     return tokens;
   }
@@ -68,7 +71,10 @@ describe('AuthService', () => {
   }
 
   beforeEach(() => {
-    locationMock = { href: 'http://localhost/', origin: 'http://localhost', reload: jest.fn() };
+    locationMock = {
+      href: 'http://localhost/', origin: 'http://localhost', pathname: '/box/', reload: jest.fn()
+    };
+    replaceState = jest.fn();
 
     storageMock = {
       getItem: jest.fn().mockReturnValue(null),
@@ -122,7 +128,7 @@ describe('AuthService', () => {
         { provide: MatSnackBar, useValue: { open: jest.fn() } },
         { provide: SERVER_URL, useValue: appService.serverUrl },
         { provide: AppService, useValue: appService },
-        { provide: DOCUMENT, useValue: { location: locationMock } }
+        { provide: DOCUMENT, useValue: { location: locationMock, defaultView: { history: { replaceState } } } }
       ]
     });
 
@@ -191,6 +197,64 @@ describe('AuthService', () => {
     expect(locationMock.reload).not.toHaveBeenCalled();
   });
 
+  it.each(['/replay/person/UNIT?auth=workspace', '/print-view/UNIT'])('leaves an independent %s open on login elsewhere', async url => {
+    storeSession().set('auth_token', createToken(300));
+    Object.assign(appService, { authBootstrapStatus: 'ready' });
+    Object.assign(TestBed.inject(Router), { url });
+
+    await service.checkReturningSession();
+
+    expect(locationMock.reload).not.toHaveBeenCalled();
+    expect(appService.clearAuthState).not.toHaveBeenCalled();
+  });
+
+  it('keeps an independent replay open even if logout and login both occurred while suspended', async () => {
+    const tokens = storeSession();
+    tokens.set(EXPLICIT_LOGOUT_KEY, 'other-tab-logout');
+    tokens.set('auth_token', createToken(300));
+    Object.assign(appService, { authBootstrapStatus: 'ready' });
+    const router = TestBed.inject(Router);
+    Object.assign(router, { url: '/replay/person/UNIT?auth=workspace' });
+
+    await service.checkReturningSession();
+
+    expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+    expect(locationMock.reload).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(tokens.has('auth_token')).toBe(true);
+  });
+
+  it.each([
+    ['/coding?filter=open', '/coding?filter=open'],
+    ['//other.example', '/home'],
+    ['/home?returnUrl=/coding', '/home']
+  ])('adopts an initial login with a guarded return route for %s and no previous drafts', async (returnUrl, expected) => {
+    storeSession().set('auth_token', createToken(300));
+    Object.assign(appService, { authBootstrapStatus: 'ready', reAuthenticationReturnUrl: returnUrl });
+    Object.assign(TestBed.inject(Router), { url: '/home?auth=login-required' });
+
+    await service.checkReturningSession();
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', `/box/#${expected}`);
+    expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+    expect(locationMock.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['oidc-user-id', '/coding', 0],
+    ['different-user', '/home', 1]
+  ] as const)('only restores an expired workspace and its drafts for the same owner (%s)', async (user, route, clears) => {
+    storeSession().set('auth_token', createToken(300, user));
+    Object.assign(appService, { authBootstrapStatus: 'session-expired', needsReAuthentication: true });
+    TestBed.inject(SessionRecoveryService).setOwnerId('oidc-user-id');
+
+    await service.checkReturningSession();
+
+    expect(replaceState).toHaveBeenCalledWith(null, '', `/box/#${route}`);
+    expect(appService.clearAuthState).toHaveBeenCalledTimes(clears);
+    expect(locationMock.reload).toHaveBeenCalledTimes(1);
+  });
+
   it('updates profile fields for the verified subject without resetting workspace permissions', async () => {
     const tokens = storeSession();
     tokens.set('auth_token', createToken(300));
@@ -227,6 +291,32 @@ describe('AuthService', () => {
     await check;
     expect(tokens.get('refresh_token')).toBe('old-refresh-token');
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+  });
+
+  it('retries refresh instead of reusing a rejected token whose expiry is still in the future', async () => {
+    const tokens = storeSession();
+    tokens.set('auth_token', createToken(300));
+    TestBed.inject(AuthSessionState).establish({ sub: 'oidc-user-id' });
+    const recovered = jest.fn();
+    service.authenticationRecovered$.subscribe(recovered);
+    const check = service.checkReturningSession();
+    await flushPendingRequests();
+    httpMock.expectOne(`${appService.serverUrl}auth/validate`).flush({}, { status: 401, statusText: 'Unauthorized' });
+    await flushPendingRequests();
+    httpMock.expectOne(`${appService.serverUrl}auth/refresh`).flush({}, { status: 503, statusText: 'Unavailable' });
+    await check;
+    expect(service.hasValidToken()).toBe(false);
+    expect(service.refreshFailure()).toBeInstanceOf(AuthRefreshUnavailableError);
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+
+    const retry = service.getValidToken();
+    const renewed = createToken(600);
+    httpMock.expectOne(`${appService.serverUrl}auth/refresh`).flush({ access_token: renewed });
+
+    await expect(retry).resolves.toBe(renewed);
+    expect(service.refreshFailure()).toBeNull();
+    expect(recovered).toHaveBeenCalledTimes(1);
+    await expect(service.getValidToken()).resolves.toBe(renewed);
   });
 
   it('keeps the newest profile when validation responses arrive out of order', async () => {
@@ -273,7 +363,7 @@ describe('AuthService', () => {
     expect(appService.clearAuthState).toHaveBeenCalledWith({ clearReAuthentication: true });
   });
 
-  it('should exchange one-time login codes through the backend', () => {
+  it('stores the exchanged tokens even if public requests run during login', async () => {
     sessionStorageMock.getItem.mockReturnValue('V'.repeat(43));
     service.exchangeLoginCode('exchange-code').subscribe(response => {
       expect(response.access_token).toBe('access-token');
@@ -285,12 +375,47 @@ describe('AuthService', () => {
       code: 'exchange-code',
       browser_verifier: 'V'.repeat(43)
     });
+    await expect(service.getValidToken()).resolves.toBeUndefined();
     req.flush({
       access_token: 'access-token',
+      refresh_token: 'refresh-token',
+      id_token: 'id-token',
       token_type: 'Bearer',
       expires_in: 3600
     });
+    expect(storageMock.setItem).toHaveBeenCalledWith('auth_token', 'access-token');
+    expect(storageMock.setItem).toHaveBeenCalledWith('id_token', 'id-token');
+    expect(storageMock.setItem).toHaveBeenCalledWith('refresh_token', 'refresh-token');
     expect(sessionStorageMock.removeItem).toHaveBeenCalledWith('oidc_login_verifier');
+  });
+
+  it.each([200, 401])('ignores a late exchange (HTTP %s) before the logout event arrives', async status => {
+    const tokens = storeSession();
+    sessionStorageMock.getItem.mockReturnValue('V'.repeat(43));
+    const pending = firstValueFrom(service.exchangeLoginCode('old-code'));
+    tokens.clear();
+    tokens.set(EXPLICIT_LOGOUT_KEY, 'other-tab-logout');
+    httpMock.expectOne(`${appService.serverUrl}auth/exchange`).flush(
+      { access_token: 'late', refresh_token: 'late' }, { status, statusText: status === 200 ? 'OK' : 'Unauthorized' }
+    );
+
+    await expect(pending).rejects.toBeInstanceOf(AuthRequestCancelledError);
+    expect(storageMock.setItem).not.toHaveBeenCalled();
+    expect(appService.clearLoginFailure).not.toHaveBeenCalled();
+  });
+
+  it('does not overwrite a newer login when the previous exchange completes', async () => {
+    const tokens = storeSession();
+    const pending = firstValueFrom(service.exchangeLoginCode('old-code'));
+    const current = createToken(300, 'new-owner');
+    service.setToken(current);
+    service.setRefreshToken('current-refresh');
+
+    httpMock.expectOne(`${appService.serverUrl}auth/exchange`).flush({ access_token: 'late', refresh_token: 'late' });
+
+    await expect(pending).rejects.toBeInstanceOf(AuthRequestCancelledError);
+    expect(tokens.get('auth_token')).toBe(current);
+    expect(tokens.get('refresh_token')).toBe('current-refresh');
   });
 
   it('should refresh expired access tokens with the stored refresh token', async () => {

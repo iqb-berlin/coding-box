@@ -18,6 +18,7 @@ import { AuthRequestCancelledError } from '../interceptors/auth-request-cancelle
 import { AuthRefreshUnavailableError } from '../interceptors/auth-refresh-unavailable.error';
 import { SessionRecoveryService } from './session-recovery.service';
 import { AuthSessionState } from './auth-session-state.service';
+import { isReturnableRoute } from '../guards/auth-redirect';
 
 export const EXPLICIT_LOGOUT_KEY = 'coding-box-explicit-logout';
 
@@ -41,6 +42,7 @@ export class AuthService {
   private readonly loginVerifierKey = 'oidc_login_verifier';
   private sessionGeneration = 0;
   private validatingToken?: string;
+  private rejectedToken?: string;
   private switchingIdentity = false;
   private refreshInFlight?: {
     generation: number;
@@ -76,6 +78,7 @@ export class AuthService {
   async getValidToken(minValidity = 30): Promise<string | undefined> {
     const token = this.getToken();
     this.checkTokenOwner(token);
+    if (!token && !this.getRefreshToken()) return undefined;
     if (token && this.isTokenValid(token, Math.max(0, minValidity))) return token;
     const refreshed = await this.refreshAccessToken();
     this.checkTokenOwner(refreshed);
@@ -138,14 +141,27 @@ export class AuthService {
 
   exchangeLoginCode(code: string): Observable<AuthExchangeResponse> {
     const browserVerifier = globalThis.sessionStorage.getItem(this.loginVerifierKey);
+    const generation = this.sessionGeneration;
+    const logoutId = localStorage.getItem(EXPLICIT_LOGOUT_KEY);
+    const assertCurrent = () => {
+      // The response can arrive before the browser delivers another tab's storage event.
+      if (generation !== this.sessionGeneration || logoutId !== localStorage.getItem(EXPLICIT_LOGOUT_KEY) ||
+        browserVerifier !== sessionStorage.getItem(this.loginVerifierKey)) {
+        throw new AuthRequestCancelledError();
+      }
+    };
     return this.http.post<AuthExchangeResponse>(`${this.appService.serverUrl}auth/exchange`, {
       code,
       browser_verifier: browserVerifier
     }, {
       context: suppressGlobalAndAuthRedirectHttpErrorContext()
     }).pipe(
-      tap(() => {
+      tap({ next: assertCurrent, error: assertCurrent }),
+      tap(response => {
         globalThis.sessionStorage.removeItem(this.loginVerifierKey);
+        this.setToken(response.access_token);
+        if (response.id_token) this.setIdToken(response.id_token);
+        if (response.refresh_token) this.setRefreshToken(response.refresh_token);
         this.appService.clearLoginFailure();
       })
     );
@@ -160,6 +176,7 @@ export class AuthService {
 
   logout(): void {
     const refreshToken = this.getRefreshToken();
+    sessionStorage.removeItem(this.loginVerifierKey);
     this.invalidatePendingRefresh();
     this.appService.markExplicitLogoutInProgress();
     this.appService.clearAuthState({ clearReAuthentication: true });
@@ -206,19 +223,22 @@ export class AuthService {
   private consumeExternalLogout(): boolean {
     const logoutId = localStorage.getItem(EXPLICIT_LOGOUT_KEY);
     if (!logoutId || logoutId === sessionStorage.getItem(EXPLICIT_LOGOUT_KEY)) return false;
+    sessionStorage.removeItem(this.loginVerifierKey);
     sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, logoutId);
     return true;
   }
 
   handleRemovedCredentials(): void {
     if (this.consumeExternalLogout()) {
-      if (this.getToken() || this.getRefreshToken()) {
+      const standalone = !this.session.isLoggedIn() && this.appService.authBootstrapStatus === 'ready' && !this.isLoginPage();
+      if (!standalone && (this.getToken() || this.getRefreshToken())) {
         // Another login already completed while this tab was suspended.
         this.restartWithStoredCredentials();
         return;
       }
       this.invalidatePendingRefresh();
       this.appService.clearAuthState({ preserveStoredTokens: true });
+      if (standalone) return;
     } else if (this.session.isLoggedIn() && !this.getToken() && !this.getRefreshToken()) {
       this.invalidatePendingRefresh();
       this.appService.requireReAuthentication(this.router.url);
@@ -228,13 +248,30 @@ export class AuthService {
     this.router.navigateByUrl('/home', { replaceUrl: true });
   }
 
-  private restartWithStoredCredentials(recoveryRoute?: string): void {
+  private isLoginPage(): boolean {
+    return /^\/home(?:[?#]|$)/.test(this.router.url);
+  }
+
+  private adoptStoredLogin(): void {
+    if (!this.getToken()) return;
+    const status = this.appService.authBootstrapStatus;
+    if (status === 'session-expired') {
+      const recover = this.appService.needsReAuthentication && this.sessionRecovery.belongsTo(this.getLoggedUser()?.sub);
+      this.restartWithStoredCredentials(recover ? this.appService.reAuthenticationReturnUrl : undefined, recover);
+    } else if (status === 'ready' && this.isLoginPage()) {
+      // Only a login page is waiting for credentials. Standalone replay and print views stay open.
+      this.restartWithStoredCredentials(this.appService.reAuthenticationReturnUrl);
+    }
+  }
+
+  private restartWithStoredCredentials(returnUrl?: string, preserveDrafts = false): void {
     if (this.switchingIdentity) return;
     this.switchingIdentity = true;
     this.invalidatePendingRefresh();
-    if (!recoveryRoute) this.appService.clearAuthState({ preserveStoredTokens: true });
+    if (!preserveDrafts) this.appService.clearAuthState({ preserveStoredTokens: true });
+    const route = isReturnableRoute(returnUrl) ? returnUrl : '/home';
     // Recreate workspace-scoped services and run route guards with the current account.
-    this.document.defaultView?.history.replaceState(null, '', `${this.document.location.pathname}#${recoveryRoute ?? '/home'}`);
+    this.document.defaultView?.history.replaceState(null, '', `${this.document.location.pathname}#${route}`);
     this.document.location.reload();
   }
 
@@ -251,12 +288,7 @@ export class AuthService {
     this.handleRemovedCredentials();
     if (this.switchingIdentity) return;
     if (!this.session.isLoggedIn()) {
-      // The logout event may already have reached this tab before the next login.
-      const status = this.appService.authBootstrapStatus;
-      if ((status === 'ready' || status === 'session-expired') && this.getToken()) {
-        const recover = this.appService.needsReAuthentication && this.sessionRecovery.belongsTo(this.getLoggedUser()?.sub);
-        this.restartWithStoredCredentials(recover ? (this.appService.reAuthenticationReturnUrl || '/home') : undefined);
-      }
+      this.adoptStoredLogin();
       return;
     }
     const generation = this.sessionGeneration;
@@ -294,6 +326,8 @@ export class AuthService {
       });
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 401 && isCurrent()) {
+        // A temporary refresh failure must not make the rejected JWT usable again.
+        this.rejectedToken = token;
         this.checkTokenOwner(await this.refreshAccessToken());
       }
     } finally {
@@ -312,6 +346,7 @@ export class AuthService {
   }
 
   private storeAccessToken(token: string): void {
+    this.rejectedToken = undefined;
     localStorage.setItem(this.tokenKey, token);
     this.session.setCredentialsAvailable(true);
   }
@@ -411,11 +446,13 @@ export class AuthService {
 
   private invalidatePendingRefresh(): void {
     this.sessionGeneration += 1;
+    this.rejectedToken = undefined;
     this.refreshInFlight = undefined;
     this.refreshFailureState.set(null);
   }
 
   private isTokenValid(token: string, minValidity = 0): boolean {
+    if (token === this.rejectedToken) return false;
     try {
       const decoded = jwtDecode<DecodedToken>(token);
       const now = Date.now() / 1000;
