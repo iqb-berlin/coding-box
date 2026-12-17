@@ -10,6 +10,7 @@ describe('Backend OIDC callback', () => {
       body: { data: 'assets/images/IQB-LogoA.png?custom', alt: 'Instanzlogo', bodyBackground: '#123456' }
     });
     cy.intercept('GET', '**/api/system-notifications/active', { body: [] });
+    cy.intercept('POST', '**/api/auth/validate', { body: { sub: 'oidc-user' } });
     cy.intercept('GET', '**/api/admin/users/access/*', { body: [] });
     cy.intercept('POST', '**/api/auth/exchange', request => {
       expect(request.body).to.deep.equal({ code: 'login-code', browser_verifier: browserVerifier });
@@ -90,6 +91,7 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
   beforeEach(() => {
     cy.intercept('GET', '**/api/admin/logo/settings', { statusCode: 404, body: {} });
     cy.intercept('GET', '**/api/system-notifications/active', { body: [] });
+    cy.intercept('POST', '**/api/auth/validate', { body: { sub: 'oidc-user' } });
     cy.intercept('GET', '**/api/auth-data*', {
       body: { userId: 7, userName: 'OIDC User', isAdmin: true, workspaces: [{ id: 12, name: 'Recovered Workspace' }] }
     }).as('authData');

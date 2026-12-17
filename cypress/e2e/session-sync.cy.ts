@@ -32,7 +32,7 @@ describe('Account actions and session changes in other tabs', () => {
     cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity } });
   });
 
-  it('keeps an explicit logout in effect when a profile callback finishes late', () => {
+  function holdProfileCallback(): () => void {
     let entered = false;
     let proceed!: () => void;
     const gate = new Cypress.Promise<void>((resolve) => {
@@ -55,6 +55,28 @@ describe('Account actions and session changes in other tabs', () => {
       }
     });
     cy.wrap(null).should(() => expect(entered).to.eq(true));
+    return () => proceed();
+  }
+
+  it('keeps the newer login and drops the stale return route when a profile callback finishes late', () => {
+    const proceed = holdProfileCallback();
+    changeInSibling((store) => {
+      store.setItem('coding-box-login-revision', 'new-login');
+      login(store);
+      store.setItem('refresh_token', 'new-session');
+    });
+    cy.then(proceed);
+    cy.wait('@exchange');
+    cy.wait('@authData');
+    cy.location('search').should('eq', '');
+    cy.location('hash').should('eq', '#/home');
+    cy.window().should((win) => expect(win.localStorage.getItem('refresh_token')).to.eq('new-session'));
+    cy.get('.workspace-list').should('be.visible');
+    cy.get('mat-snack-bar-container, .auth-login-failed').should('not.exist');
+  });
+
+  it('keeps an explicit logout in effect when a profile callback finishes late', () => {
+    const proceed = holdProfileCallback();
     changeInSibling((store) => {
       store.removeItem('auth_token');
       store.removeItem('id_token');
@@ -76,6 +98,44 @@ describe('Account actions and session changes in other tabs', () => {
     });
     cy.get('.login-button').should('be.visible');
     cy.get('coding-box-user-menu, .auth-login-failed').should('not.exist');
+  });
+
+  it('resumes bootstrap when another tab recovers from a refresh outage', () => {
+    cy.intercept('POST', '**/api/auth/refresh', { statusCode: 503, body: { code: 'provider-unavailable' } });
+    cy.visit('/#/home', {
+      onBeforeLoad(win) {
+        win.localStorage.setItem('refresh_token', 'unavailable');
+      }
+    });
+    cy.get('.auth-refresh-unavailable').should('be.visible');
+    changeInSibling(login);
+    cy.wait('@authData');
+    cy.get('.workspace-list').should('be.visible');
+    cy.get('.auth-refresh-unavailable').should('not.exist');
+  });
+
+  it('removes the refresh warning in an open workspace when another tab renews the session', () => {
+    cy.visit('/#' + route, {
+      onBeforeLoad(win) {
+        login(win.localStorage);
+      }
+    });
+    cy.get('coding-box-my-coding-jobs').should('be.visible');
+    cy.intercept({ method: 'POST', url: '**/api/auth/validate', times: 1 }, { statusCode: 401 });
+    cy.intercept('POST', '**/api/auth/refresh', { statusCode: 503, body: { code: 'provider-unavailable' } });
+    cy.window().then((win) => {
+      win.dispatchEvent(new Event('focus'));
+    });
+    cy.get('.auth-refresh-unavailable').should('be.visible');
+    cy.intercept('POST', '**/api/auth/validate', { body: { sub: identity } }).as('validateRenewed');
+    changeInSibling((store) => {
+      store.setItem('auth_token', fixtureToken({ sub: identity, preferred_username: identity, jti: 'renewed' }));
+      store.setItem('refresh_token', 'renewed');
+    });
+    cy.wait('@validateRenewed');
+    cy.get('.auth-refresh-unavailable').should('not.exist');
+    cy.get('coding-box-my-coding-jobs').should('be.visible');
+    cy.location('hash').should('eq', '#' + route);
   });
 
   it('retries a rejected but locally unexpired token after a transient refresh failure', () => {

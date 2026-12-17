@@ -7,6 +7,8 @@ import {
   Observable, Subject, of, throwError
 } from 'rxjs';
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { TranslateLoader, TranslateService } from '@ngx-translate/core';
+import de from '../assets/i18n/de.json';
 import { GermanTranslationsTestingModule } from '../testing/german-translations';
 import { AppComponent } from './app.component';
 import { AppService } from './core/services/app.service';
@@ -183,6 +185,23 @@ describe('AppComponent', () => {
     expect(snackbar.open).toHaveBeenCalledWith(message, expect.any(String), expect.objectContaining({ duration: 6000 }));
   });
 
+  it('waits for the translation catalog before announcing an account change', async () => {
+    window.history.replaceState(null, '', '/?auth_code=delayed#/home');
+    const catalog = new Subject<typeof de>();
+    jest.spyOn(TestBed.inject(TranslateLoader), 'getTranslation').mockReturnValue(catalog.asObservable());
+    TestBed.inject(TranslateService).reloadLang('de');
+    authService.exchangeLoginCode.mockReturnValue(of({
+      access_token: 'access-token', accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' }
+    }));
+    const snackbar = TestBed.inject(MatSnackBar);
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    expect(snackbar.open).not.toHaveBeenCalled();
+    catalog.next(de);
+    catalog.complete();
+    expect(snackbar.open).toHaveBeenCalledTimes(1);
+    expect(snackbar.open).toHaveBeenCalledWith('Profildaten geändert.', 'Schließen', expect.any(Object));
+  });
+
   it('starts the direct replay route only after a delayed callback and auth-data bootstrap', async () => {
     window.history.replaceState(null, '', '/?auth_code=delayed#/replay/person/UNIT?workspaceId=1&codingJobId=100&mode=coding');
     const exchange = new Subject<unknown>();
@@ -193,6 +212,8 @@ describe('AppComponent', () => {
     const startup = component.ngOnInit();
 
     expect(router.initialNavigation).not.toHaveBeenCalled();
+    const notifications = TestBed.inject(SystemNotificationService);
+    expect(notifications.startPolling).not.toHaveBeenCalled();
     exchange.next({ access_token: 'new-token', refresh_token: 'new-refresh' });
     await new Promise<void>(resolve => { setTimeout(resolve, 0); });
     expect(appService.loadAuthenticatedUser).toHaveBeenCalledWith('oidc-user-id');
@@ -201,6 +222,7 @@ describe('AppComponent', () => {
     await startup;
 
     expect(router.initialNavigation).toHaveBeenCalledTimes(1);
+    expect(notifications.startPolling).toHaveBeenCalledTimes(1);
     expect(window.location.search).toBe('');
     expect(window.location.hash).toContain('/replay/person/UNIT?workspaceId=1&codingJobId=100&mode=coding');
   });
@@ -234,7 +256,7 @@ describe('AppComponent', () => {
     expect(appService.markLoginFailed).not.toHaveBeenCalled();
     expect(appService.loadAuthenticatedUser).not.toHaveBeenCalled();
     expect(window.location.search).toBe('');
-    expect(window.location.hash).toMatch(/^#\/home/);
+    expect(window.location.hash).toBe('#/home');
   });
 
   it('keeps failed login-code exchanges recoverable without an automatic redirect loop', async () => {

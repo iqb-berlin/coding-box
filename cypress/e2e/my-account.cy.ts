@@ -30,9 +30,6 @@ describe('My account in a workspace', () => {
   });
 
   it('returns from a profile update to the same workspace and shows the updated profile', () => {
-    cy.intercept('GET', '**/assets/i18n/de.json*', req => {
-      req.continue(response => response.setDelay(750));
-    });
     cy.intercept('GET', '**/api/auth/login?*', req => {
       const url = new URL(req.url);
       expect(url.searchParams.get('account_action')).to.equal('UPDATE_PROFILE');
@@ -115,6 +112,7 @@ describe('My account in a workspace', () => {
 describe('Login in a second browser document', () => {
   it('loads the workspace list in a tab that opened before login', () => {
     cy.stubWorkspace({ workspaceId: 12, identity: 'account-user' });
+    cy.intercept('POST', '**/api/auth/validate', { body: { sub: 'account-user' } });
     cy.visit('/#/home');
     cy.get('.login-button').should('be.visible');
     cy.window().then(win => {

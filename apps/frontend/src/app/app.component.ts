@@ -151,8 +151,9 @@ export class AppComponent implements OnInit, OnDestroy {
         if (this.appService.authBootstrapStatus === 'checking' || this.appService.authBootstrapStatus === 'backend-login-running') return;
         this.handleAuthenticationRestored().catch(() => undefined);
       });
-    this.systemNotifications.startPolling();
     const exchange = await this.handleAuthCallback();
+    // Polling uses the auth interceptor and must not refresh the previous session during an exchange.
+    this.systemNotifications.startPolling();
     let refreshUnavailable = false;
     const activeToken = await this.authService.getValidToken(0).catch(error => {
       if (!(error instanceof AuthRefreshUnavailableError)) throw error;
@@ -243,7 +244,7 @@ export class AppComponent implements OnInit, OnDestroy {
       }
     } catch (error) {
       if (error instanceof AuthRequestCancelledError) {
-        this.removeAuthCallbackParams();
+        this.removeAuthCallbackParams('/home');
         return undefined;
       }
       let code: unknown;

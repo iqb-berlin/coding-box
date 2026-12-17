@@ -32,6 +32,7 @@ describe('ErrorMessageDisplayComponent', () => {
   };
   let authService: {
     refreshFailure: WritableSignal<AuthRefreshUnavailableError | null>;
+    checkReturningSession: jest.Mock;
     login: jest.Mock; getValidToken: jest.Mock; getSessionGeneration: jest.Mock; getRefreshToken: jest.Mock;
   };
   let router: { url: string; events: Subject<RouterEvent>; navigateByUrl: jest.Mock };
@@ -56,6 +57,7 @@ describe('ErrorMessageDisplayComponent', () => {
     authService = {
       refreshFailure: signal<AuthRefreshUnavailableError | null>(null),
       login: jest.fn(),
+      checkReturningSession: jest.fn(),
       getSessionGeneration: jest.fn().mockReturnValue(0),
       getRefreshToken: jest.fn().mockReturnValue('refresh-token'),
       getValidToken: jest.fn().mockResolvedValue('token')
@@ -192,6 +194,18 @@ describe('ErrorMessageDisplayComponent', () => {
     expect(restored).not.toHaveBeenCalled();
     expect(fixture.nativeElement.querySelector('.auth-refresh-unavailable')).toBeNull();
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+  });
+
+  it('validates a token renewed elsewhere when retry runs before the storage event', async () => {
+    appService.needsReAuthentication = false;
+    authService.refreshFailure.set(new AuthRefreshUnavailableError());
+    const restored = jest.fn();
+    fixture.componentInstance.authenticationRestored.subscribe(restored);
+    fixture.detectChanges();
+    fixture.nativeElement.querySelector('.auth-refresh-unavailable button').click();
+    await fixture.whenStable();
+    expect(authService.checkReturningSession).toHaveBeenCalledTimes(1);
+    expect(restored).not.toHaveBeenCalled();
   });
 
   it('returns to login when the refresh retry confirms that the session expired', async () => {

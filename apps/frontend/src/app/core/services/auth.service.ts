@@ -1,4 +1,6 @@
-import { inject, Injectable, signal } from '@angular/core';
+import {
+  computed, inject, Injectable, signal
+} from '@angular/core';
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Router } from '@angular/router';
@@ -28,8 +30,8 @@ export const EXPLICIT_LOGOUT_KEY = 'coding-box-explicit-logout';
 export class AuthService {
   private readonly authenticationRecoveredSubject = new Subject<void>();
   readonly authenticationRecovered$ = this.authenticationRecoveredSubject.asObservable();
-  private readonly refreshFailureState = signal<AuthRefreshUnavailableError | null>(null);
-  readonly refreshFailure = this.refreshFailureState.asReadonly();
+  private readonly refreshFailureState = signal<{ error: AuthRefreshUnavailableError; token: string | null } | null>(null);
+  readonly refreshFailure = computed(() => this.refreshFailureState()?.error ?? null);
   private readonly http = inject(HttpClient);
   private readonly router = inject(Router);
   private readonly document = inject(DOCUMENT);
@@ -40,6 +42,7 @@ export class AuthService {
   private readonly idTokenKey = 'id_token';
   private readonly refreshTokenKey = 'refresh_token';
   private readonly loginVerifierKey = 'oidc_login_verifier';
+  private readonly loginRevisionKey = 'coding-box-login-revision';
   private sessionGeneration = 0;
   private validatingToken?: string;
   private rejectedToken?: string;
@@ -123,13 +126,15 @@ export class AuthService {
   async login(returnUrl?: string, accountAction?: AccountAction): Promise<void> {
     this.appService.clearLoginFailure();
     const redirectUri = this.appService.createLoginRedirectUri(returnUrl || this.appService.reAuthenticationReturnUrl);
+    const loginRevision = localStorage.getItem(this.loginRevisionKey) ?? '';
     const browserVerifier = this.encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
     const challengeDigest = await globalThis.crypto.subtle.digest(
       'SHA-256',
       new TextEncoder().encode(browserVerifier)
     );
     const browserChallenge = this.encodeBase64Url(new Uint8Array(challengeDigest));
-    globalThis.sessionStorage.setItem(this.loginVerifierKey, browserVerifier);
+    sessionStorage.setItem(this.loginVerifierKey, browserVerifier);
+    sessionStorage.setItem(this.loginRevisionKey, loginRevision);
 
     const params = new URLSearchParams({
       redirect_uri: redirectUri,
@@ -140,13 +145,14 @@ export class AuthService {
   }
 
   exchangeLoginCode(code: string): Observable<AuthExchangeResponse> {
-    const browserVerifier = globalThis.sessionStorage.getItem(this.loginVerifierKey);
-    const generation = this.sessionGeneration;
+    const browserVerifier = sessionStorage.getItem(this.loginVerifierKey);
+    // A successful login supersedes older callbacks in every tab. Refresh and expiry do not.
+    const loginRevision = sessionStorage.getItem(this.loginRevisionKey) ?? localStorage.getItem(this.loginRevisionKey) ?? '';
     const logoutId = localStorage.getItem(EXPLICIT_LOGOUT_KEY);
     const assertCurrent = () => {
       // The response can arrive before the browser delivers another tab's storage event.
-      if (generation !== this.sessionGeneration || logoutId !== localStorage.getItem(EXPLICIT_LOGOUT_KEY) ||
-        browserVerifier !== sessionStorage.getItem(this.loginVerifierKey)) {
+      if (loginRevision !== (localStorage.getItem(this.loginRevisionKey) ?? '') ||
+        logoutId !== localStorage.getItem(EXPLICIT_LOGOUT_KEY) || browserVerifier !== sessionStorage.getItem(this.loginVerifierKey)) {
         throw new AuthRequestCancelledError();
       }
     };
@@ -158,11 +164,15 @@ export class AuthService {
     }).pipe(
       tap({ next: assertCurrent, error: assertCurrent }),
       tap(response => {
-        globalThis.sessionStorage.removeItem(this.loginVerifierKey);
+        this.clearLoginAttempt();
         this.setToken(response.access_token);
         if (response.id_token) this.setIdToken(response.id_token);
+        else localStorage.removeItem(this.idTokenKey);
         if (response.refresh_token) this.setRefreshToken(response.refresh_token);
+        else localStorage.removeItem(this.refreshTokenKey);
         this.appService.clearLoginFailure();
+        // Expiry of the previous session must not suppress the new token on the auth-data request.
+        this.appService.setNeedsReAuthentication(false);
       })
     );
   }
@@ -176,7 +186,7 @@ export class AuthService {
 
   logout(): void {
     const refreshToken = this.getRefreshToken();
-    sessionStorage.removeItem(this.loginVerifierKey);
+    this.clearLoginAttempt();
     this.invalidatePendingRefresh();
     this.appService.markExplicitLogoutInProgress();
     this.appService.clearAuthState({ clearReAuthentication: true });
@@ -220,10 +230,15 @@ export class AuthService {
     return this.login(this.router.url, action);
   }
 
+  private clearLoginAttempt(): void {
+    sessionStorage.removeItem(this.loginVerifierKey);
+    sessionStorage.removeItem(this.loginRevisionKey);
+  }
+
   private consumeExternalLogout(): boolean {
     const logoutId = localStorage.getItem(EXPLICIT_LOGOUT_KEY);
     if (!logoutId || logoutId === sessionStorage.getItem(EXPLICIT_LOGOUT_KEY)) return false;
-    sessionStorage.removeItem(this.loginVerifierKey);
+    this.clearLoginAttempt();
     sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, logoutId);
     return true;
   }
@@ -253,9 +268,12 @@ export class AuthService {
   }
 
   private adoptStoredLogin(): void {
-    if (!this.getToken()) return;
+    const token = this.getToken();
+    if (!token) return;
     const status = this.appService.authBootstrapStatus;
-    if (status === 'session-expired') {
+    if (status === 'refresh-unavailable' && this.isTokenValid(token)) {
+      this.completeRefreshRecovery(token);
+    } else if (status === 'session-expired') {
       const recover = this.appService.needsReAuthentication && this.sessionRecovery.belongsTo(this.getLoggedUser()?.sub);
       this.restartWithStoredCredentials(recover ? this.appService.reAuthenticationReturnUrl : undefined, recover);
     } else if (status === 'ready' && this.isLoginPage()) {
@@ -324,6 +342,8 @@ export class AuthService {
         family_name: info.family_name,
         email: info.email
       });
+      // Only resume drafts after the server has confirmed the new token belongs to this user.
+      this.completeRefreshRecovery(token);
     } catch (error) {
       if (error instanceof HttpErrorResponse && error.status === 401 && isCurrent()) {
         // A temporary refresh failure must not make the rejected JWT usable again.
@@ -342,6 +362,8 @@ export class AuthService {
 
   setToken(token: string): void {
     this.invalidatePendingRefresh();
+    const revision = this.encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16)));
+    localStorage.setItem(this.loginRevisionKey, revision);
     this.storeAccessToken(token);
   }
 
@@ -368,6 +390,13 @@ export class AuthService {
     return this.isTokenValid(token);
   }
 
+  private completeRefreshRecovery(storedToken?: string): void {
+    const failure = this.refreshFailureState();
+    if (!failure || failure.token === storedToken) return;
+    this.refreshFailureState.set(null);
+    this.authenticationRecoveredSubject.next();
+  }
+
   private async refreshAccessToken(): Promise<string | undefined> {
     const refreshToken = this.getRefreshToken();
     if (!refreshToken) {
@@ -383,15 +412,15 @@ export class AuthService {
     }
 
     // AppService can also clear the stored session directly, without calling logout.
-    const isCurrentSession = () => generation === this.sessionGeneration && refreshToken === this.getRefreshToken();
+    const accessToken = this.getToken();
+    const isCurrentSession = () => generation === this.sessionGeneration &&
+      refreshToken === this.getRefreshToken() && accessToken === this.getToken();
     const refreshPromise: Promise<string | undefined> = firstValueFrom(this.refreshToken(refreshToken))
       .then(tokenResponse => {
         if (!isCurrentSession()) return undefined;
         if (typeof tokenResponse?.access_token !== 'string' || !tokenResponse.access_token.trim()) {
           throw new AuthRefreshUnavailableError();
         }
-        const recoveredFromFailure = this.refreshFailureState() !== null;
-        this.refreshFailureState.set(null);
         this.storeAccessToken(tokenResponse.access_token);
 
         if (tokenResponse.id_token) {
@@ -402,7 +431,7 @@ export class AuthService {
           this.setRefreshToken(tokenResponse.refresh_token);
         }
 
-        if (recoveredFromFailure) this.authenticationRecoveredSubject.next();
+        this.completeRefreshRecovery();
         return tokenResponse.access_token;
       })
       .catch((error: unknown) => {
@@ -419,7 +448,7 @@ export class AuthService {
           response?.status,
           typeof requestId === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(requestId) ? requestId : ''
         );
-        this.refreshFailureState.set(failure);
+        this.refreshFailureState.set({ error: failure, token: accessToken });
         this.sessionRecovery.captureRegisteredDrafts();
         throw failure;
       })
