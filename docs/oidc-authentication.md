@@ -71,6 +71,16 @@ The provider's allowed redirect URI in this example is exactly
 The login query parameter `redirect_uri` is different: it is an allowed return
 location inside the application, such as the home page or coding job.
 
+In production, set `SERVER_NAME` to the domain without `www.`. Traefik permanently
+redirects page requests, `/api/auth/login` and `/api/auth/callback` from `www.`
+to this domain, preserving the path and query string. This lets the browser
+retrieve the verifier from the same origin's `sessionStorage` on return. Without
+an allowed return URL, the home page at `/?error=authentication_failed` displays
+the login error.
+
+All other API requests stay on the original host so API clients using `www.`
+retain their `Authorization` header.
+
 **Development example** for the Compose network:
 
 ```dotenv
