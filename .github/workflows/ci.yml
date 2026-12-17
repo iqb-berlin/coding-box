@@ -188,6 +188,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/restore-dependencies
       - run: npx --no-install nx run frontend:test-quality-gates
+      - run: node --test scripts/tests/maintenance-routing.test.mjs
       - run: npx --no-install nx test frontend --configuration=ci --maxWorkers=2
       - run: npx --no-install nx run frontend:e2e-coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
