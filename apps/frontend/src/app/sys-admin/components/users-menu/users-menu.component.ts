@@ -29,7 +29,7 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-users-menu',
   templateUrl: './users-menu.component.html',
-  styleUrls: ['./users-menu.component.scss'],
+  styleUrls: ['../../../shared/styles/directory-menu.scss'],
   imports: [MatButton, MatTooltip, WrappedIconComponent, TranslateModule, WrappedIconComponent]
 })
 export class UsersMenuComponent {
@@ -137,7 +137,7 @@ export class UsersMenuComponent {
     } else {
       const dialogRef = this.editUserAccessRightsDialog.open(WorkspaceAccessRightsDialogComponent, {
         width: '600px',
-        minHeight: '600px',
+        minHeight: 'min(600px, 85dvh)',
         data: {
           selectedUser: this.selectedRows()
         }

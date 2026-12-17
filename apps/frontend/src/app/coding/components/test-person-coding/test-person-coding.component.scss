@@ -1,7 +1,11 @@
 // All styles consolidated into a single .test-person-coding-container
 
 .test-person-coding-container {
-  padding: 16px;
+  padding: var(--ws-gap) var(--ws-gutter);
+
+  mat-card-content {
+    padding-top: var(--ws-gap);
+  }
 
   .header-section {
     margin-bottom: 16px;
@@ -34,6 +38,7 @@
       width: 100%;
 
       .full-width {
+        margin-bottom: 8px;
         width: 100%;
       }
     }
@@ -48,8 +53,8 @@
     .autocoder-hint-box {
       margin-top: 8px;
       padding: 12px;
-      background-color: #e3f2fd;
-      border-left: 4px solid #2196f3;
+      background-color: var(--ws-tint);
+      border-left: 4px solid var(--primary);
       border-radius: 4px;
       color: rgba(0, 0, 0, 0.87);
 

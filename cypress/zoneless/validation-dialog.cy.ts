@@ -76,6 +76,29 @@ describe('Zoneless validation dialog in the browser', () => {
     cy.then(() => { expect(unexpectedRequests, 'all API calls have explicit fixtures').to.deep.equal([]); });
   });
 
+  it('keeps wide validation results scrollable independently of the dialog and paginator', () => {
+    cy.viewport(320, 844);
+    cy.get('coding-box-variables-validation-panel').as('panel');
+    cy.get('@panel').find('mat-expansion-panel-header').first().click();
+    cy.get('@panel').contains('button', 'Details anzeigen').click();
+    cy.get('@panel').find('coding-box-validation-data-table').within(() => {
+      cy.get('.validation-table-scroll').as('scrollArea').scrollIntoView();
+      cy.get('@scrollArea').should('be.visible').focus();
+      cy.get('@scrollArea').should('have.focus').scrollTo('right');
+      cy.get('@scrollArea').should($area => {
+        expect($area[0].scrollLeft).to.be.greaterThan(0);
+      });
+      cy.get('mat-paginator').should($paginator => {
+        const bounds = $paginator[0].getBoundingClientRect();
+        expect(bounds.left).to.be.at.least(0);
+        expect(bounds.right).to.be.at.most(320);
+      });
+    });
+    cy.get('coding-box-validation-dialog mat-dialog-content').should($content => {
+      expect($content[0].scrollWidth).to.be.at.most($content[0].clientWidth + 1);
+    });
+  });
+
   for (const selector of ['variables', 'variable-types', 'response-status']) {
     it(`opens delayed XML from ${selector} and resets the copy confirmation`, () => {
       cy.intercept('GET', '**/api/admin/workspace/5/unit/UNIT_ZL/content', {

@@ -1,21 +1,10 @@
 .dialog-container {
-  min-width: 900px;
+  min-width: 0;
   max-width: 1440px;
-  width: 94vw;
+  width: 100%;
   max-height: 94vh;
   display: flex;
   flex-direction: column;
-
-  @media (max-width: 960px) {
-    min-width: 0;
-    width: 94vw;
-  }
-}
-
-h2 {
-  margin: 0 0 16px 0;
-  color: #1976d2;
-  font-weight: 500;
 }
 
 .mat-mdc-dialog-content {
@@ -97,8 +86,8 @@ h2 {
     }
 
     .clear-filters-btn {
-      height: 56px;
-      border-radius: 28px;
+      min-height: 40px;
+      border-radius: 7px;
       padding: 0 20px;
       font-weight: 500;
       letter-spacing: 0.3px;
@@ -156,6 +145,7 @@ h2 {
 // Table styles
 .resource-packages-table {
   width: 100%;
+  min-width: 62rem;
 
   mat-header-cell, mat-cell {
     white-space: nowrap;
@@ -164,8 +154,8 @@ h2 {
 
   mat-header-cell {
     font-weight: 600;
-    color: #1976d2;
-    background-color: #f5f9ff;
+    color: var(--primary);
+    background-color: var(--ws-canvas);
     letter-spacing: 0.2px;
     font-size: 14px;
     border-bottom: 2px solid rgba(25, 118, 210, 0.1);
@@ -192,7 +182,7 @@ h2 {
     height: 54px;
 
     &:hover {
-      background-color: #e8f4ff;
+      background-color: var(--ws-canvas);
       cursor: default;
       transform: translateY(-1px);
       box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
@@ -206,7 +196,7 @@ h2 {
       background-color: #fafafa;
 
       &:hover {
-        background-color: #e8f4ff;
+        background-color: var(--ws-canvas);
       }
     }
   }
@@ -216,7 +206,7 @@ h2 {
     position: sticky;
     top: 0;
     z-index: 100;
-    background-color: #f5f9ff;
+    background-color: var(--ws-canvas);
   }
 }
 
@@ -258,7 +248,7 @@ h2 {
   gap: 10px;
 
   .file-icon {
-    color: #1976d2;
+    color: var(--primary);
     opacity: 0.8;
   }
 }
@@ -304,9 +294,9 @@ h2 {
 .upload-buttons {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 8px;
   justify-content: flex-start;
-  margin: 20px 0;
+  margin: 0 0 var(--ws-gap);
 
   a[mat-raised-button] {
     white-space: nowrap;
@@ -381,8 +371,9 @@ h2 {
   background-color: white;
   border-radius: 12px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-  padding: 24px;
-  margin-bottom: 24px;
+  padding: var(--ws-inset);
+  margin-bottom: var(--ws-gap);
+  box-sizing: border-box;
   width: 100%;
   transition: box-shadow 0.3s ease, transform 0.2s ease;
   border: 1px solid rgba(0, 0, 0, 0.03);

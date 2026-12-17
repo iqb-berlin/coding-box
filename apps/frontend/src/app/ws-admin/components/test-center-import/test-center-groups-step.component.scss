@@ -3,7 +3,7 @@
 :host { display: block; }
 
 .testgroups-section {
-  padding: 0 24px 24px;
+  padding: 0 0 var(--ws-inset);
   animation: fadeIn 0.3s ease-in-out;
 
   .section-header {
@@ -13,46 +13,33 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     .section-title {
       font-size: 18px;
       font-weight: 500;
-      color: #1976d2;
+      color: var(--primary);
       margin: 0;
       display: flex;
       align-items: center;
 
       mat-icon {
         margin-right: 8px;
-        color: #1976d2;
-      }
-    }
-
-    .back-button {
-      border-radius: 18px;
-      transition: all 0.2s ease;
-
-      &:hover {
-        background-color: rgba(25, 118, 210, 0.08);
-        transform: translateY(-1px);
-      }
-
-      mat-icon {
-        margin-right: 8px;
+        color: var(--primary);
       }
     }
   }
 
-	  .table-container {
+  .table-container {
     background-color: white;
-    border-radius: 12px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    overflow: hidden;
-    border: 1px solid rgba(0, 0, 0, 0.03);
+    border-radius: var(--ws-radius);
+    border: 1px solid var(--ws-line);
+    overflow: auto;
+    border: 1px solid var(--ws-line);
     margin-bottom: 16px;
     max-height: 400px;
-    overflow-y: auto;
 
     /* Custom scrollbar styling */
     &::-webkit-scrollbar {
@@ -87,7 +74,7 @@
     padding: 16px;
 
     mat-icon {
-      color: #1976d2;
+      color: var(--primary);
     }
   }
 
@@ -101,8 +88,8 @@
     }
 
     th {
-      background-color: #f5f9ff;
-      color: #1976d2;
+      background-color: var(--ws-canvas);
+      color: var(--primary);
       font-weight: 600;
       font-size: 14px;
       letter-spacing: 0.2px;
@@ -120,7 +107,7 @@
       transition: all 0.25s ease;
 
       &:hover {
-        background-color: #e8f4ff;
+        background-color: var(--ws-canvas);
         transform: translateY(-1px);
         box-shadow: 0 2px 5px rgba(0, 0, 0, 0.05);
       }
@@ -129,14 +116,14 @@
         background-color: #fafafa;
 
         &:hover {
-          background-color: #e8f4ff;
+          background-color: var(--ws-canvas);
         }
       }
     }
 
     .count-badge {
-      background-color: #e3f2fd;
-      color: #1976d2;
+      background-color: var(--ws-canvas);
+      color: var(--primary);
       padding: 4px 10px;
       border-radius: 12px;
       font-size: 12px;
@@ -190,11 +177,11 @@
       }
 
       &.logs {
-        background-color: #e3f2fd;
-        color: #1976d2;
+        background-color: var(--ws-canvas);
+        color: var(--primary);
 
         mat-icon {
-          color: #1976d2;
+          color: var(--primary);
           font-size: 16px;
           height: 16px;
           width: 16px;
@@ -213,7 +200,7 @@
     border: 1px solid rgba(25, 118, 210, 0.1);
 
     mat-icon {
-      color: #1976d2;
+      color: var(--primary);
     }
 
     span {
@@ -224,7 +211,5 @@
   }
 }
 
-@media (max-width: 768px) { .testgroups-section { padding: 0 16px 16px; } }
-@media (max-width: 480px) { .testgroups-section { padding: 0 12px 12px; } }
 @media (max-width: 768px) { .testgroups-table th, .testgroups-table td { padding: 12px; font-size: 13px; } }
 @media (max-width: 480px) { .testgroups-table th, .testgroups-table td { padding: 10px 8px; font-size: 12px; } }

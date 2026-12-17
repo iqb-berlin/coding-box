@@ -1,5 +1,5 @@
 import {
-  Component, DestroyRef, inject, linkedSignal,
+  Component, DestroyRef, inject, input, linkedSignal,
   computed, ChangeDetectionStrategy
 } from '@angular/core';
 
@@ -61,6 +61,7 @@ export class ExportToastComponent {
     psychometrics: 'export-toast.types.psychometrics'
   };
 
+  readonly workspaceLayout = input(false);
   readonly jobs = toSignal(this.exportJobService.jobs$, { requireSync: true });
   readonly hasJobs = computed<boolean>(() => this.jobs().length > 0);
 

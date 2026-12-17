@@ -6,6 +6,7 @@
 <div class="fx-column-start-stretch fx-gap-10 coding-container">
   <mat-tab-group
     class="manual-coding-tabs"
+    [disablePagination]="true"
     [selectedIndex]="selectedManualTabIndex()"
     (selectedIndexChange)="onManualTabChanged($event)"
   >
@@ -820,8 +821,10 @@
 
     <!-- Coder Training Component -->
     @if (training.visible()) {
-      <div class="coder-training-overlay">
-        <div class="coder-training-modal">
+      <div class="coder-training-overlay" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+        <div class="coder-training-modal" role="dialog" aria-modal="true"
+          [attr.aria-label]="'coding.trainings.title' | translate"
+          tabindex="-1" cdkFocusInitial>
           @defer (on immediate) {
             <coding-box-coder-training
               [editTraining]="editTrainingValue"

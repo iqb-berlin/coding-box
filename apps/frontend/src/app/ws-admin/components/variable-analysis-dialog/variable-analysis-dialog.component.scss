@@ -2,10 +2,16 @@
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  padding: 16px;
-  max-height: 80vh;
+  padding: 0;
+  max-height: min(90dvh, 100%);
+  height: 100%;
   min-width: 0;
   width: 100%;
+}
+
+mat-tab-group {
+  flex: 1;
+  min-height: 0;
 }
 
 .dialog-title {
@@ -18,7 +24,8 @@
 .dialog-content {
   flex: 1;
   overflow-y: auto;
-  margin: 16px 0;
+  margin: 0;
+  padding: var(--ws-inset);
 }
 
 .loading-container {
@@ -68,7 +75,7 @@
 
   .search-field {
     flex: 1 1 320px;
-    min-width: 260px;
+    min-width: 0;
   }
 }
 
@@ -297,7 +304,7 @@
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 16px;
+  flex-shrink: 0;
 }
 
 .status-badge {

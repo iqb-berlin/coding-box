@@ -1,0 +1,196 @@
+@use '@angular/material' as mat;
+
+@mixin layout {
+  @include mat.dialog-overrides((
+    container-shape: 12px,
+    headline-padding: 14px var(--ws-inset),
+    content-padding: var(--ws-inset),
+    with-actions-content-padding: var(--ws-inset),
+    actions-padding: 10px var(--ws-inset),
+    subhead-color: var(--ws-ink),
+    subhead-size: 1.125rem,
+    subhead-line-height: 1.4,
+    subhead-tracking: normal,
+    supporting-text-color: var(--ws-ink),
+    supporting-text-size: 0.9375rem,
+    supporting-text-tracking: normal,
+  ));
+  @include mat.menu-overrides((
+    container-shape: var(--ws-radius),
+    item-label-text-color: var(--ws-ink),
+    item-label-text-size: 0.9375rem,
+    item-label-text-tracking: normal,
+    divider-color: var(--ws-line),
+  ));
+
+  .mat-mdc-dialog-container {
+    // Let long labels grow while preserving the touch target and icon alignment.
+    .mdc-button {
+      max-inline-size: 100%;
+      height: auto;
+      min-height: 36px;
+      padding-block: 6px;
+      line-height: 1.35;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    mat-icon {
+      flex-shrink: 0;
+      overflow-wrap: normal;
+    }
+
+    :is(.mat-mdc-dialog-title, .dialog-header) > h2 {
+      margin: 0;
+      color: var(--ws-ink);
+      font-size: 1.125rem;
+      line-height: 1.4;
+    }
+
+    .dialog-header .mat-mdc-dialog-title,
+    .mat-mdc-dialog-title > .dialog-header {
+      padding: 0;
+      margin: 0;
+      border: 0;
+    }
+
+    :is(.mat-mdc-dialog-content, .dialog-content) > p:first-child {
+      margin-block-start: 0;
+    }
+  }
+
+  .mat-mdc-dialog-title::before {
+    display: none;
+  }
+
+  .mat-mdc-dialog-title,
+  .dialog-header,
+  :is(.dialog-container, .bulk-dialog-container) > .dialog-title {
+    padding: 14px var(--ws-inset);
+    margin: 0;
+    border-bottom: 1px solid var(--ws-line);
+    background-color: #f5fafa;
+  }
+
+  .mat-mdc-dialog-title,
+  .dialog-title {
+    color: var(--ws-ink);
+    font-size: 1.125rem;
+    line-height: 1.4;
+    font-weight: 500;
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .mat-mdc-dialog-container :is(.dialog-container, .bulk-dialog-container) {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .mat-mdc-dialog-title + .mat-mdc-dialog-content {
+    padding-top: var(--ws-inset);
+  }
+
+  .mat-mdc-dialog-container .mat-mdc-dialog-content,
+  .dialog-content {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+
+  :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions) {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px var(--ws-inset);
+    border-top: 1px solid var(--ws-line);
+    background-color: #f8fbfb;
+
+    > button {
+      margin: 0;
+    }
+  }
+
+  .mat-mdc-option,
+  .mat-mdc-menu-item {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
+  // The shared codebook component wraps the Material title, scrolling content and actions.
+  ngx-codebook-export {
+    height: 100%;
+    min-height: 0;
+
+    > .fx-column-start-stretch {
+      height: 100%;
+    }
+
+    mat-dialog-content {
+      max-height: none;
+    }
+
+    // Stack the columns before the library's minimum widths exceed the 80vw dialog.
+    @media (max-width: 56rem) {
+      .fx-row-space-between-stretch {
+        flex-direction: column;
+
+        > .fx-column-start-stretch,
+        > .settings {
+          min-width: 0;
+          margin-inline-start: 0;
+        }
+      }
+
+      .mat-column-select {
+        flex-basis: 52px;
+      }
+
+      :is(mat-header-cell, mat-cell) {
+        box-sizing: border-box;
+        padding-inline: 6px;
+      }
+    }
+  }
+
+  // Bound fixed-size dialogs in landscape as well as on narrow screens.
+  .cdk-overlay-pane.mat-mdc-dialog-panel {
+    max-height: calc(100dvh - 16px);
+  }
+
+  @media (max-width: 40rem) {
+    // Desktop dialogs can specify fixed pixel widths via MatDialogConfig.
+    .cdk-overlay-pane.mat-mdc-dialog-panel {
+      max-width: calc(100vw - 16px) !important;
+      min-width: 0 !important;
+      max-height: calc(100dvh - 16px) !important;
+    }
+
+    .cdk-overlay-pane.mat-mdc-dialog-panel:has(ngx-codebook-export) {
+      width: calc(100vw - 16px) !important;
+    }
+
+    .mat-mdc-dialog-container {
+      :is(coding-box-job-variable-selection, coding-box-job-bundle-selection, coding-box-variable-bundle-dialog) .filter-field {
+        flex: 1 1 12rem;
+        min-width: 0;
+      }
+
+      .quick-selection-tools {
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .mat-expansion-panel-body {
+        padding-inline: 10px;
+      }
+    }
+
+    :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions, .selection-actions) {
+      flex-wrap: wrap;
+
+      > button:not(.mat-mdc-icon-button) {
+        min-height: 40px;
+      }
+    }
+  }
+}

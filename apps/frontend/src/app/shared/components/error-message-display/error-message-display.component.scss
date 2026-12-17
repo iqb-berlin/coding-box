@@ -1,3 +1,47 @@
+.backend-outage {
+  position: relative;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 12px;
+  padding: 12px 20px;
+  background: #fff3cd;
+  border-bottom: 2px solid #ff9800;
+  color: #664d03;
+
+  .error-text {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  summary {
+    cursor: pointer;
+    font-size: 13px;
+    text-decoration: underline;
+  }
+
+  button {
+    align-self: center;
+    flex-shrink: 0;
+    color: inherit;
+  }
+
+  @media (max-width: 600px) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+
+    .error-text {
+      flex-basis: calc(100% - 32px);
+    }
+
+    button {
+      margin-left: 32px;
+    }
+  }
+}
+
 .error-messages-container {
   position: fixed;
   right: 20px;

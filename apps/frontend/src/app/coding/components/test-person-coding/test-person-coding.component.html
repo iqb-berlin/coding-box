@@ -6,7 +6,7 @@
     <mat-card-content>
       <div class="form-container">
         <div class="group-selection-container">
-          <mat-form-field appearance="outline" class="full-width">
+          <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
             <mat-label>{{ 'test-person-coding.select-groups-label' | translate }}</mat-label>
             <mat-select multiple [(ngModel)]="selectedGroups">
               @if (groupsLoading()) {
@@ -34,7 +34,7 @@
         </div>
 
         <div class="autocoder-run-selection">
-          <mat-radio-group [(ngModel)]="autoCoderRun" class="autocoder-radio-group">
+          <mat-radio-group color="primary" [(ngModel)]="autoCoderRun" class="autocoder-radio-group">
             <mat-radio-button [value]="1">{{ 'test-person-coding.autocoder-run-selection.run-1' | translate }}</mat-radio-button>
             <mat-radio-button [value]="2">{{ 'test-person-coding.autocoder-run-selection.run-2' | translate }}</mat-radio-button>
           </mat-radio-group>

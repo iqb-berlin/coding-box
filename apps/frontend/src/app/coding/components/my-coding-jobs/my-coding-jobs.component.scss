@@ -1,32 +1,28 @@
-.page-body {
-  height: 100%;
+:host {
+  display: block;
+  padding: var(--ws-gap) var(--ws-gutter);
 }
 
 .admin-background {
-  box-shadow: 5px 10px 20px black;
-  background-color: white;
-  padding: 25px;
-  margin: 0;
-  height: 100%;
-  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  padding: var(--ws-inset);
+  background: white;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius);
+  box-shadow: var(--ws-shadow);
 }
 
 .page-title {
-  font-size: 28px;
+  color: var(--ws-ink);
+  font-size: 1.125rem;
   font-weight: 500;
-  margin: 0 0 8px 0;
-  color: #333;
-  flex: 0 0 auto;
+  margin: 0 0 4px;
 }
 
 .subtitle {
-  font-size: 16px;
-  color: #666;
-  margin: 0 0 20px 0;
-  flex: 0 0 auto;
+  color: var(--ws-muted);
+  margin: 0 0 var(--ws-gap);
 }
 
 .stats-row {
@@ -41,26 +37,27 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 16px 20px;
+  padding: 12px;
   background-color: #f8f9fa;
   border-radius: 8px;
   border: 1px solid #e0e0e0;
   flex: 1;
-  min-width: 250px;
+  min-width: min(100%, 220px);
+  box-sizing: border-box;
 
   mat-icon {
-    color: #2196f3;
+    color: var(--primary);
     font-size: 24px;
     height: 24px;
     width: 24px;
   }
 
   .total-progress-text {
-    font-size: 16px;
+    font-size: 14px;
     color: #333;
 
     strong {
-      color: #2196f3;
+      color: var(--primary);
       font-weight: 600;
     }
   }
@@ -86,87 +83,32 @@
   gap: 4px;
 }
 
-.filter-section {
-  margin-bottom: 16px;
-}
-
 .filter-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-
-.filter-field {
-  min-width: 160px;
-  flex: 1;
-}
-
-.action-container {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 12px;
-}
-
-.action-button {
-  padding: 0 24px;
-  height: 48px;
-  font-size: 16px;
-}
-
-/* Responsive styles */
-@media (max-width: 1200px) {
-  .filter-row {
-    gap: 12px;
-  }
-
-  .filter-field {
-    min-width: 160px;
-  }
-}
-
-@media (max-width: 1024px) {
-  .filter-row {
-    flex-wrap: wrap;
-  }
-}
-
-@media (max-width: 768px) {
-  .filter-row {
-    gap: 12px;
-  }
-
-  .filter-field {
-    min-width: 140px;
-  }
-}
-
-@media (max-width: 576px) {
-  .filter-row {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .filter-field {
-    width: 100%;
-    min-width: auto;
-  }
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 12px;
+  margin-bottom: var(--ws-gap);
 }
 
 .table-container {
-  flex: 1;
   overflow: auto;
-  position: relative;
+  max-height: max(16rem, 55dvh);
+  border: 1px solid var(--ws-line);
+  border-radius: 8px;
 }
 
 .coding-jobs-table {
-  width: 100%;
-  min-width: 800px;
-  /* Ensures table doesn't get too narrow */
+  min-width: 72rem;
+}
+
+.mat-column-name,
+.mat-column-description {
+  flex-grow: 1.4;
 }
 
 .cell-content {
   padding: 8px 0;
+  overflow-wrap: anywhere;
   display: block;
 }
 
@@ -175,98 +117,24 @@
   font-size: 14px;
 }
 
-.action-section {
-  display: flex;
-  justify-content: flex-end;
-  padding: 16px 0 0;
-  margin-top: 10px;
-}
-
-.action-button {
-  padding: 0 24px;
-  height: 48px;
-  font-size: 16px;
-}
-
-.no-data-message {
-  flex: 1 1 auto;
-  min-height: 220px;
-  padding: 24px 32px;
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 16px;
-
-  mat-icon {
-    font-size: 48px;
-    height: 48px;
-    width: 48px;
-    color: #9e9e9e;
-  }
-
-  p {
-    font-size: 18px;
-    color: #666;
-    margin: 0;
-  }
-}
-
+.no-data-message,
 .loading-container {
+  min-height: 140px;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
-  gap: 24px;
-  margin-top: 20px;
-
-  p {
-    font-size: 18px;
-    color: #666;
-  }
-}
-
-.unauthorized-message {
-  margin: 40px auto;
-  padding: 20px;
   text-align: center;
-  max-width: 600px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-
-  mat-icon {
-    font-size: 48px;
-    height: 48px;
-    width: 48px;
-    color: #f44336;
-  }
-
-  h3 {
-    font-size: 24px;
-    margin: 0;
-    color: #333;
-  }
+  gap: 12px;
 
   p {
-    font-size: 16px;
-    color: #666;
-    margin: 0 0 16px 0;
-    max-width: 450px;
-    line-height: 1.5;
-  }
-
-  a {
-    margin-top: 8px;
+    margin: 0;
   }
 }
 
 /* Status badges */
 .status-badge {
-  padding: 6px 12px;
+  padding: 4px 8px;
   border-radius: 16px;
   font-size: 14px;
   font-weight: 500;
@@ -293,7 +161,7 @@
 
 .status-pending {
   background-color: rgba(255, 152, 0, 0.1);
-  color: #ef6c00;
+  color: #944506;
   border: 1px solid rgba(255, 152, 0, 0.2);
 }
 
@@ -311,59 +179,16 @@
 
 .status-review {
   background-color: rgba(255, 193, 7, 0.1);
-  color: #f57f17;
+  color: #865100;
   border: 1px solid rgba(255, 193, 7, 0.2);
 }
 
-/* Table styling */
-mat-header-row {
-  background-color: #f8f9fa;
-  border-bottom: 2px solid #e0e0e0;
-  min-height: 56px;
-}
-
-mat-row {
-  min-height: 52px;
-  transition: background-color 0.2s ease;
-}
-
 mat-row:hover {
-  background-color: rgba(0, 0, 0, 0.02);
+  background: var(--ws-canvas);
   cursor: pointer;
 }
 
-mat-row.selected {
-  background-color: rgba(33, 150, 243, 0.05);
-}
-
-mat-header-cell {
-  color: #424242;
-  font-size: 14px;
-  font-weight: 500;
-}
-
-mat-cell {
-  font-size: 15px;
-  color: #333;
-}
-
-/* Responsive adjustments */
-@media (max-width: 1200px) {
-  .content-wrapper {
-    padding: 16px 24px;
-  }
-}
-
-@media (max-width: 768px) {
-  .header-section {
-    padding: 16px 24px;
-  }
-
-  .content-wrapper {
-    padding: 16px;
-  }
-
-  .page-title {
-    font-size: 24px;
-  }
+mat-cell, mat-header-cell {
+  padding-inline: 10px;
+  overflow-wrap: anywhere;
 }

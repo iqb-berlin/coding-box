@@ -8,8 +8,8 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 10px;
-  padding: clamp(10px, 2vw, 24px);
+  gap: var(--ws-gap);
+  padding: var(--ws-gap) var(--ws-gutter);
   width: 100%;
   max-width: none;
   height: auto;
@@ -72,6 +72,7 @@
 }
 
 .coding-freshness-copy {
+  overflow-wrap: anywhere;
   min-width: 0;
 }
 
@@ -155,7 +156,7 @@
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 20px;
+  gap: var(--ws-gap);
   width: 100%;
   min-width: 0;
 }
@@ -280,81 +281,25 @@
 }
 
 .action-buttons-toolbar {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  align-items: stretch;
-  gap: 12px;
-  margin: 20px 0 10px;
-  width: 100%;
-  min-width: 0;
-
-  a[mat-raised-button],
-  button[mat-raised-button] {
-    width: 100%;
-    min-width: 0;
-    min-height: 44px;
-    height: auto;
-    line-height: 1.2;
-    white-space: normal;
-    overflow: hidden;
-    padding: 8px 14px;
-    border-radius: 8px;
-    font-weight: 500;
-    letter-spacing: 0;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
-    transition: all 0.2s ease;
-    justify-content: center;
-    text-align: center;
-
-    &:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-    }
-
-    &:active {
-      transform: translateY(0);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
-    }
-
-    &[disabled] {
-      opacity: 0.7;
-      box-shadow: none;
-
-      &:hover {
-        transform: none;
-      }
-    }
-
-    mat-icon {
-      flex: 0 0 auto;
-      margin-right: 10px;
-      font-size: 20px;
-      height: 20px;
-      width: 20px;
-      vertical-align: middle;
-    }
-  }
-
-  .progress-button {
+  .coding-list-progress,
+  .coding-list-progress span {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 0 24px 0 16px;
-    min-height: 44px;
-    height: auto;
-    border-radius: 8px;
-    background-color: #1976d2 !important; // Primary blue background
-    color: white !important; // White text
-    font-weight: 500;
-    transition: all 0.3s ease;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
-    opacity: 1 !important; // Override disabled opacity
+    gap: 8px;
+  }
 
-    .inline-spinner {
-      margin-right: 0;
+  .coding-list-progress {
+    padding-inline-start: 12px;
+    color: #234955;
+  }
 
-      ::ng-deep circle {
-        stroke: white !important; // White spinner
+  @container (max-width: 36rem) {
+    .coding-list-progress {
+      width: 100%;
+      justify-content: space-between;
+
+      & + button::before {
+        display: none;
       }
     }
   }
@@ -1046,12 +991,6 @@
     padding: 10px;
   }
 
-  .action-buttons-toolbar {
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
-    margin-top: 10px;
-  }
-
   .action-card,
   .data-card,
   .statistics-card {
@@ -1073,10 +1012,6 @@
 }
 
 @media (max-width: 576px) {
-  .action-buttons-toolbar {
-    grid-template-columns: 1fr;
-  }
-
   .bar-chart-container {
     align-items: stretch;
     flex-direction: column;

@@ -1,0 +1,17 @@
+.container {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px;
+  border-bottom: 1px solid var(--ws-line);
+}
+
+button[mat-button] {
+  min-width: 44px;
+  min-height: 40px;
+  padding-inline: 10px;
+
+  &:enabled {
+    color: var(--primary);
+  }
+}

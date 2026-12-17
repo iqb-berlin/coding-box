@@ -4,6 +4,7 @@
 
 .selection-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin: 8px 0 12px;
@@ -19,6 +20,7 @@
 }
 
 cdk-virtual-scroll-viewport {
+  box-sizing: border-box;
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 8px;
 }

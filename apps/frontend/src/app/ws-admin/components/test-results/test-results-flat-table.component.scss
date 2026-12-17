@@ -16,6 +16,13 @@
   min-width: 0;
 }
 
+.data-card {
+  padding: var(--ws-inset);
+  background: white;
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius);
+}
+
 .flat-filter-bar {
   display: flex;
   flex-wrap: wrap;

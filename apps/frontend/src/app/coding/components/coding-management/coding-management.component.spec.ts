@@ -77,6 +77,7 @@ describe('CodingManagementComponent', () => {
       downloadCodingResults: jest.fn().mockReturnValue(Promise.resolve()),
       hasGeogebraResponses: jest.fn().mockReturnValue(of(false)),
       downloadCodingList: jest.fn(),
+      cancelCodingListDownload: jest.fn(),
       checkActiveResetJob: jest.fn(),
       cancelViewBoundStatisticsFetches: jest.fn()
     };
@@ -273,7 +274,8 @@ describe('CodingManagementComponent', () => {
           close: 'Schließen'
         },
         descriptions: {
-          'no-results': 'Keine Ergebnisse für {{status}}'
+          'no-results': 'Keine Ergebnisse für {{status}}',
+          'coding-list-progress': 'Kodierliste wird erstellt... {{progress}}%'
         },
         statistics: {
           'uncoded-responses-title': 'Unkodierte Antworten'
@@ -320,6 +322,21 @@ describe('CodingManagementComponent', () => {
     expect(icons).toEqual(['list', 'book', 'list_alt', 'analytics', 'list_alt']);
     expect(icons).not.toContain('auto_fix_high');
     expect(icons).not.toContain('keyboard');
+  });
+
+  it('keeps the coding list cancellable while reporting progress in the toolbar', () => {
+    const toolbar = fixture.nativeElement.querySelector('.action-buttons-toolbar') as HTMLElement;
+    mockCodingManagementService.codingListDownloadProgress$?.next(35);
+    fixture.detectChanges();
+
+    expect(toolbar.querySelector('[role="status"]')?.textContent).toContain('35%');
+    toolbar.querySelector<HTMLButtonElement>('.coding-list-progress button')?.click();
+    expect(mockCodingManagementService.cancelCodingListDownload).toHaveBeenCalledTimes(1);
+
+    mockCodingManagementService.codingListDownloadProgress$?.next(null);
+    fixture.detectChanges();
+    expect(toolbar.querySelector('[role="status"]')).toBeNull();
+    expect(toolbar.querySelector('.tool-group button mat-icon')?.textContent).toBe('list');
   });
 
   describe('Component Initialization', () => {

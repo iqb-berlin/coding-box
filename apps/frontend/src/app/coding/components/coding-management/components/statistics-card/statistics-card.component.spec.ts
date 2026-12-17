@@ -25,7 +25,9 @@ describe('StatisticsCardComponent', () => {
     fixture.componentRef.setInput('isLoading', false);
     fixture.detectChanges();
 
-    component.onLoadStatistics();
+    const button: HTMLButtonElement = fixture.nativeElement.querySelector('button.statistics-load-button');
+    expect(button.textContent).toContain('coding-management.tooltips.load-statistics');
+    button.click();
     expect(component.loadStatistics.emit).toHaveBeenCalled();
   });
 

@@ -40,32 +40,32 @@ export type OverallValidationStatus = 'not-run' | 'running' | 'success' | 'faile
 
     .validation-running {
       background-color: rgba(33, 150, 243, 0.1);
-      color: #2196F3;
-      border: 1px solid #2196F3;
+      color: var(--primary);
+      border: 1px solid var(--primary);
     }
 
     .validation-failed {
       background-color: rgba(244, 67, 54, 0.1);
-      color: #F44336;
-      border: 1px solid #F44336;
+      color: #932521;
+      border: 1px solid #932521;
     }
 
     .validation-success {
       background-color: rgba(76, 175, 80, 0.1);
-      color: #4CAF50;
-      border: 1px solid #4CAF50;
+      color: #236630;
+      border: 1px solid #236630;
     }
 
     .validation-not-run {
       background-color: rgba(158, 158, 158, 0.1);
-      color: #9E9E9E;
-      border: 1px solid #9E9E9E;
+      color: var(--ws-muted);
+      border: 1px solid var(--ws-muted);
     }
 
     .validation-partial {
       background-color: rgba(255, 152, 0, 0.1);
-      color: #FF9800;
-      border: 1px solid #FF9800;
+      color: #8c4700;
+      border: 1px solid #8c4700;
     }
 
     .validation-result mat-icon {

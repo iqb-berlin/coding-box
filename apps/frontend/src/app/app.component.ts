@@ -69,10 +69,13 @@ export class AppComponent implements OnInit, OnDestroy {
   readonly errorMessage = signal('');
   readonly authData = toSignal(this.appService.authData$, { initialValue: AppService.defaultAuthData });
   private readonly navigationEnd = toSignal(this.router.events.pipe(filter(event => event instanceof NavigationEnd)));
-  protected readonly homeLayout = computed(() => {
+  private readonly layout = computed(() => {
     this.navigationEnd();
-    return this.router.routerState.root.firstChild?.snapshot.data.homeLayout === true;
+    return this.router.routerState.root.firstChild?.snapshot.data;
   });
+
+  protected readonly homeLayout = computed(() => this.layout()?.homeLayout === true);
+  protected readonly workspaceLayout = computed(() => this.layout()?.workspaceLayout === true);
 
   protected readonly appBackground = computed(() => {
     this.navigationEnd();

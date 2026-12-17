@@ -90,7 +90,7 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     h1 {
       margin: 0;
       font-size: 24px;
-      color: #1976d2;
+      color: var(--primary);
     }
 
     .header-info {
@@ -101,8 +101,8 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     }
 
     .note-count {
-      background-color: #e3f2fd;
-      color: #1976d2;
+      background-color: var(--ws-canvas);
+      color: var(--primary);
       padding: 4px 8px;
       border-radius: 16px;
       font-size: 14px;

@@ -117,102 +117,105 @@ export interface ImportComparisonData {
                 <mat-option value="500">500</mat-option>
               </mat-select>
             </mat-form-field>
-            <table mat-table [dataSource]="dataSource" class="comparison-table">
-              <!-- Unit Alias Column -->
-              <ng-container matColumnDef="unitAlias">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.unit-alias' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.unitAlias}}</td>
-              </ng-container>
-              <!-- Variable ID Column -->
-              <ng-container matColumnDef="variableId">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.filters.variable-id' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.variableId}}</td>
-              </ng-container>
-              <!-- Person Login Column -->
-              <ng-container matColumnDef="personLogin">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-login' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.personLogin || '-'}}</td>
-              </ng-container>
-              <!-- Person Code Column -->
-              <ng-container matColumnDef="personCode">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-code' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.personCode || '-'}}</td>
-              </ng-container>
-              <!-- Person Group Column -->
-              <ng-container matColumnDef="personGroup">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-group' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.personGroup || '-'}}</td>
-              </ng-container>
-              <!-- Booklet Name Column -->
-              <ng-container matColumnDef="bookletName">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.booklet-name' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.bookletName || '-'}}</td>
-              </ng-container>
-              <!-- Import Action Column -->
-              <ng-container matColumnDef="importAction">
-                <th mat-header-cell *matHeaderCellDef>{{ 'ui-text.test-results.import' | translate }}</th>
-                <td mat-cell *matCellDef="let row">
-                  <span class="action-chip"
-                    [class.action-update]="row.importAction === 'update' || !row.importAction"
-                    [class.action-skip]="row.importAction === 'skip'"
-                    [class.action-unchanged]="row.importAction === 'unchanged'">
-                    {{getActionLabel(row)}}
-                  </span>
-                  @if (row.actionReason) {
-                    <span class="action-reason">
-                      {{row.actionReason}}
+            <div class="comparison-scroll" tabindex="0" role="region"
+              [attr.aria-label]="'coding-management-manual.titles.comparison-table' | translate">
+              <table mat-table [dataSource]="dataSource" class="comparison-table">
+                <!-- Unit Alias Column -->
+                <ng-container matColumnDef="unitAlias">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.unit-alias' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.unitAlias}}</td>
+                </ng-container>
+                <!-- Variable ID Column -->
+                <ng-container matColumnDef="variableId">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.filters.variable-id' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.variableId}}</td>
+                </ng-container>
+                <!-- Person Login Column -->
+                <ng-container matColumnDef="personLogin">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-login' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.personLogin || '-'}}</td>
+                </ng-container>
+                <!-- Person Code Column -->
+                <ng-container matColumnDef="personCode">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-code' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.personCode || '-'}}</td>
+                </ng-container>
+                <!-- Person Group Column -->
+                <ng-container matColumnDef="personGroup">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management.columns.person-group' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.personGroup || '-'}}</td>
+                </ng-container>
+                <!-- Booklet Name Column -->
+                <ng-container matColumnDef="bookletName">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.booklet-name' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.bookletName || '-'}}</td>
+                </ng-container>
+                <!-- Import Action Column -->
+                <ng-container matColumnDef="importAction">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'ui-text.test-results.import' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">
+                    <span class="action-chip"
+                      [class.action-update]="row.importAction === 'update' || !row.importAction"
+                      [class.action-skip]="row.importAction === 'skip'"
+                      [class.action-unchanged]="row.importAction === 'unchanged'">
+                      {{getActionLabel(row)}}
                     </span>
-                  }
-                </td>
-              </ng-container>
-              <!-- Original Status Column -->
-              <ng-container matColumnDef="originalStatus">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-status' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.originalCodedStatus}}</td>
-              </ng-container>
-              <!-- Original Code Column -->
-              <ng-container matColumnDef="originalCode">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-code' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.originalCode ?? '-'}}</td>
-              </ng-container>
-              <!-- Original Score Column -->
-              <ng-container matColumnDef="originalScore">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-score' | translate }}</th>
-                <td mat-cell *matCellDef="let row">{{row.originalScore ?? '-'}}</td>
-              </ng-container>
-              <!-- Updated Status Column -->
-              <ng-container matColumnDef="updatedStatus">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-status' | translate }}</th>
-                <td mat-cell *matCellDef="let row"
-                  [class.updated-value]="row.updatedCodedStatus !== row.originalCodedStatus"
-                  [class.matched-row]="row.importAction !== 'skip'">
-                  {{row.updatedCodedStatus || '-'}}
-                </td>
-              </ng-container>
-              <!-- Updated Code Column -->
-              <ng-container matColumnDef="updatedCode">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-code' | translate }}</th>
-                <td mat-cell *matCellDef="let row"
-                  [class.updated-value]="row.updatedCode !== row.originalCode"
-                  [class.matched-row]="row.importAction !== 'skip'">
-                  {{row.updatedCode ?? '-'}}
-                </td>
-              </ng-container>
-              <!-- Updated Score Column -->
-              <ng-container matColumnDef="updatedScore">
-                <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-score' | translate }}</th>
-                <td mat-cell *matCellDef="let row"
-                  [class.updated-value]="row.updatedScore !== row.originalScore"
-                  [class.matched-row]="row.importAction !== 'skip'">
-                  {{row.updatedScore ?? '-'}}
-                </td>
-              </ng-container>
-              <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-              <tr mat-row *matRowDef="let row; columns: displayedColumns;"
-                [class.matched-row]="row.importAction !== 'skip'"
-                [class.skipped-row]="row.importAction === 'skip'"
-              [class.unchanged-row]="row.importAction === 'unchanged'"></tr>
-            </table>
+                    @if (row.actionReason) {
+                      <span class="action-reason">
+                        {{row.actionReason}}
+                      </span>
+                    }
+                  </td>
+                </ng-container>
+                <!-- Original Status Column -->
+                <ng-container matColumnDef="originalStatus">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-status' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.originalCodedStatus}}</td>
+                </ng-container>
+                <!-- Original Code Column -->
+                <ng-container matColumnDef="originalCode">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-code' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.originalCode ?? '-'}}</td>
+                </ng-container>
+                <!-- Original Score Column -->
+                <ng-container matColumnDef="originalScore">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.original-score' | translate }}</th>
+                  <td mat-cell *matCellDef="let row">{{row.originalScore ?? '-'}}</td>
+                </ng-container>
+                <!-- Updated Status Column -->
+                <ng-container matColumnDef="updatedStatus">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-status' | translate }}</th>
+                  <td mat-cell *matCellDef="let row"
+                    [class.updated-value]="row.updatedCodedStatus !== row.originalCodedStatus"
+                    [class.matched-row]="row.importAction !== 'skip'">
+                    {{row.updatedCodedStatus || '-'}}
+                  </td>
+                </ng-container>
+                <!-- Updated Code Column -->
+                <ng-container matColumnDef="updatedCode">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-code' | translate }}</th>
+                  <td mat-cell *matCellDef="let row"
+                    [class.updated-value]="row.updatedCode !== row.originalCode"
+                    [class.matched-row]="row.importAction !== 'skip'">
+                    {{row.updatedCode ?? '-'}}
+                  </td>
+                </ng-container>
+                <!-- Updated Score Column -->
+                <ng-container matColumnDef="updatedScore">
+                  <th mat-header-cell *matHeaderCellDef>{{ 'coding-management-manual.table.headers.updated-score' | translate }}</th>
+                  <td mat-cell *matCellDef="let row"
+                    [class.updated-value]="row.updatedScore !== row.originalScore"
+                    [class.matched-row]="row.importAction !== 'skip'">
+                    {{row.updatedScore ?? '-'}}
+                  </td>
+                </ng-container>
+                <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+                <tr mat-row *matRowDef="let row; columns: displayedColumns;"
+                  [class.matched-row]="row.importAction !== 'skip'"
+                  [class.skipped-row]="row.importAction === 'skip'"
+                [class.unchanged-row]="row.importAction === 'unchanged'"></tr>
+              </table>
+            </div>
             <mat-paginator
               [length]="data.affectedRows.length"
               [pageSize]="pageSize"
@@ -274,14 +277,18 @@ export interface ImportComparisonData {
     `,
   styles: [`
     .import-comparison-dialog {
-      min-width: 90vw;
-      max-width: 95vw;
-      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+      min-width: 0;
+      max-width: 100%;
     }
 
     .dialog-content {
-      padding: 20px;
-      max-height: 70vh;
+      flex: 1;
+      min-height: 0;
+      padding: var(--ws-inset);
+      max-height: none;
       overflow-y: auto;
     }
 
@@ -331,7 +338,7 @@ export interface ImportComparisonData {
     }
 
     .preview-notice .warning-icon {
-      color: #1976d2;
+      color: var(--primary);
       font-size: 18px;
     }
 
@@ -350,23 +357,22 @@ export interface ImportComparisonData {
       margin-bottom: 16px;
     }
 
+    .comparison-scroll {
+      overflow-x: auto;
+      overflow-wrap: normal;
+    }
+
     .comparison-table {
       width: 100%;
-      overflow-x: auto;
     }
 
-    .comparison-table mat-header-cell {
-      font-weight: 600;
-      min-width: 120px;
-    }
-
-    .comparison-table mat-cell {
-      min-width: 120px;
+    .comparison-table th {
+      min-width: 7rem;
     }
 
     .updated-value {
       font-weight: 600;
-      color: #1976d2;
+      color: var(--primary);
       background-color: #e3f2fd;
       padding: 4px 8px;
       border-radius: 4px;

@@ -6,7 +6,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatButton } from '@angular/material/button';
 import {
-  MatDialogContent,
+  MatDialogTitle, MatDialogContent,
   MatDialogActions,
   MatDialogClose,
   MAT_DIALOG_DATA,
@@ -68,7 +68,7 @@ export interface ImportFormValues {
     TestCenterGroupsStepComponent,
     TestCenterOptionsStepComponent,
     TestCenterLoginStepComponent,
-    MatDialogContent,
+    MatDialogTitle, MatDialogContent,
     MatDialogActions,
     MatButton,
     MatDialogClose,

@@ -1,11 +1,12 @@
+<h2 mat-dialog-title>{{ 'ui-text.test-center-import.title' | translate }}</h2>
 <mat-dialog-content class="dialog-content">
-  <div class="dialog-header">
-    <h2 class="dialog-title">{{ 'ui-text.test-center-import.title' | translate }}</h2>
-    <p class="dialog-description">
-      @if (data.importType === 'testFiles') { {{ 'ui-text.test-center-import.files-description' | translate }} } @else if (data.importType ===
-      'testResults') { {{ 'ui-text.test-center-import.results-description' | translate }} } @else { {{ 'ui-text.test-center-import.description' | translate }} }
-    </p>
-  </div>
+  <p class="dialog-description">
+    @switch (data.importType) {
+      @case ('testFiles') { {{ 'ui-text.test-center-import.files-description' | translate }} }
+      @case ('testResults') { {{ 'ui-text.test-center-import.results-description' | translate }} }
+      @default { {{ 'ui-text.test-center-import.description' | translate }} }
+    }
+  </p>
 
   @if(!authenticated()) {
   <coding-box-test-center-login-step [form]="loginForm" [testCenters]="testCenters"

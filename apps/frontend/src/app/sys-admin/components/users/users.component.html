@@ -1,18 +1,15 @@
-<div class="admin-tab-content">
-  <div class="users-content fx-column-start-stretch">
-  <coding-box-users-menu [selectedUser]="selectedUsers()"
-                          [selectedRows]="selectedRows()"
-                          [checkedRows]="selectedRows()"
-                          (userAdded)="addUser($event)"
-                         (userEdited)="editUser($event)"
-                         (usersDeleted)="deleteUsers($event)"
-                         (setUserWorkspaceAccessRights) ="setUserWorkspaceAccessRight($event)">
+<div class="directory">
+  <coding-box-users-menu
+    [selectedUser]="selectedUsers()"
+    [selectedRows]="selectedRows()"
+    [checkedRows]="selectedRows()"
+    (userAdded)="addUser($event)"
+    (userEdited)="editUser($event)"
+    (usersDeleted)="deleteUsers($event)"
+    (setUserWorkspaceAccessRights)="setUserWorkspaceAccessRight($event)">
   </coding-box-users-menu>
-    <div class="users-list">
-      <coding-box-users-selection class="fx-flex-row-50 object-list"
-                                  (userSelectionChanged)="userSelectionChanged($event)"
-                                  [selectedUserIds]="selectedUsers()"
-                                  [refreshVersion]="usersRefreshVersion()"></coding-box-users-selection>
-    </div>
-  </div>
+  <coding-box-users-selection
+    (userSelectionChanged)="userSelectionChanged($event)"
+    [selectedUserIds]="selectedUsers()"
+    [refreshVersion]="usersRefreshVersion()" />
 </div>

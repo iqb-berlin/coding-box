@@ -10,14 +10,14 @@
 
   [mat-dialog-title] {
     margin: 0;
-    padding: 16px 24px 8px 24px;
+    padding: 14px var(--ws-inset);
 
     .dialog-header {
-      margin-bottom: 12px;
+      margin: 0;
 
       h2 {
         margin: 0 0 4px 0;
-        color: #3f51b5;
+        color: var(--primary);
         line-height: 1.2;
         font-size: 1.25rem;
       }
@@ -37,7 +37,7 @@
 }
 
 .comparison-container {
-  padding: 0 24px;
+  padding: 0 var(--ws-inset);
   max-width: 100%;
   width: 100%;
   box-sizing: border-box;

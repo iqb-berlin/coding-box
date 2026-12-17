@@ -57,10 +57,8 @@ export interface ExportSelectionDialogResult {
                       (change)="toggle(jobValue(def))">
                       {{ getDefinitionLabel(def) }} {{ def.status ? '(' + def.status + ')' : '' }}
                     </mat-checkbox>
+                    <span class="definition-summary">{{ getDefinitionSummary(def) }}</span>
                   </mat-panel-title>
-                  <mat-panel-description>
-                    {{ getDefinitionSummary(def) }}
-                  </mat-panel-description>
                 </mat-expansion-panel-header>
 
                 <div class="details">
@@ -82,7 +80,7 @@ export interface ExportSelectionDialogResult {
               </mat-expansion-panel>
               }
 
-              @if (!data.jobDefinitions?.length) {
+              @if (!data.jobDefinitions.length) {
                 <div class="empty">{{ 'ui-text.export-selection-dialog.no-definitions' | translate }}</div>
               }
             </div>
@@ -101,7 +99,7 @@ export interface ExportSelectionDialogResult {
                 </mat-checkbox>
               </div>
               }
-              @if (!data.coderTrainings?.length) {
+              @if (!data.coderTrainings.length) {
                 <div class="empty">{{ 'ui-text.export-selection-dialog.no-trainings' | translate }}</div>
               }
             </div>
@@ -121,7 +119,7 @@ export interface ExportSelectionDialogResult {
   styles: [`
     .dialog-content {
       width: min(1100px, 92vw);
-      max-width: 92vw;
+      max-width: 100%;
       max-height: 70vh;
       overflow: auto;
     }
@@ -137,7 +135,26 @@ export interface ExportSelectionDialogResult {
     }
 
     .definition-panel {
-      border: 1px solid rgba(0, 0, 0, 0.08);
+      border: 1px solid var(--ws-line);
+    }
+
+    mat-expansion-panel-header {
+      height: auto;
+      min-height: 48px;
+      padding: 8px var(--ws-inset);
+    }
+
+    mat-panel-title {
+      display: grid;
+      gap: 4px;
+      min-width: 0;
+      margin-inline-end: 8px;
+    }
+
+    .definition-summary {
+      padding-inline-start: 40px;
+      font-size: 0.875rem;
+      color: var(--ws-muted);
     }
 
     .details {
@@ -149,7 +166,7 @@ export interface ExportSelectionDialogResult {
 
     .details-row {
       display: grid;
-      grid-template-columns: 160px 1fr;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
       gap: 12px;
       align-items: start;
     }

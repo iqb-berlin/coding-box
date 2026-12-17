@@ -11,7 +11,7 @@
 }
 
 .dialog-header > mat-icon {
-  color: #1976d2;
+  color: var(--primary);
   flex: 0 0 auto;
   font-size: 28px;
   height: 28px;
@@ -125,7 +125,7 @@ h3 {
 }
 
 .stat-item strong {
-  color: #1976d2;
+  color: var(--primary);
   display: block;
   font-size: 1.35rem;
   line-height: 1.1;

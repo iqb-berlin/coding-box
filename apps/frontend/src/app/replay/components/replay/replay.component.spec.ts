@@ -3,11 +3,12 @@ import { WritableSignal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { TranslateModule } from '@ngx-translate/core';
 import {
-  BehaviorSubject, finalize, of, Subject, throwError
+  BehaviorSubject, finalize, firstValueFrom, of, Subject, throwError
 } from 'rxjs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideHttpClient, HttpErrorResponse } from '@angular/common/http';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import * as jwtDecodeModule from 'jwt-decode';
 import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
@@ -28,6 +29,7 @@ import { utf8ToBase64 } from '../../../shared/utils/common-utils';
 import { CodingScheme } from '../../../models/coding-interfaces';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
+import { CodingJobCommentDialogComponent } from '../../../coding/components/coding-job-comment-dialog/coding-job-comment-dialog.component';
 import { CodeSelectorComponent } from '../../../coding/components/code-selector/code-selector.component';
 import {
   CODING_JOB_WORKSPACE_TOKEN_SCOPES,
@@ -3176,6 +3178,36 @@ describe('ReplayComponent', () => {
       ]
     };
 
+    it.each(['pausing', 'paused', 'completed'])('ignores replay shortcuts while the job is %s', state => {
+      component.isCodingMode.set(true);
+      component.testPerson.set('person');
+      component.codingService.currentVariableId = 'V1';
+      component.codingService.codingScheme = digitShortcutCodingScheme;
+      const key = component.codingService.generateCompositeKey('person', 'UNIT', 'V1');
+      component.codingService.selectedCodes.set(key, { id: 2, label: 'coded' });
+      fixture.debugElement.injector.get(ReplayRouteSessionService).unitsData.set({
+        id: 123,
+        name: 'job',
+        currentUnitIndex: 0,
+        units: [1, 2].map(id => ({
+          id, name: 'UNIT', alias: null, bookletId: 0, variableId: `V${id}`
+        }))
+      });
+      component.codingService.isPausingJob = state === 'pausing';
+      component.codingService.isCodingJobPaused = state === 'paused';
+      component.codingService.isCodingJobCompleted = state === 'completed';
+      const navigate = jest.spyOn(component, 'handleUnitChanged').mockResolvedValue();
+      const select = jest.spyOn(component, 'onCodeSelected').mockResolvedValue();
+
+      for (const shortcut of ['Enter', 'ArrowRight', '2']) {
+        const event = new KeyboardEvent('keydown', { key: shortcut, cancelable: true });
+        component.onKeyDown(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(navigate).not.toHaveBeenCalled();
+      expect(select).not.toHaveBeenCalled();
+    });
+
     it('should ignore shortcuts when an input is focused', () => {
       const input = document.createElement('input');
       document.body.appendChild(input);
@@ -3497,7 +3529,78 @@ describe('ReplayComponent', () => {
     });
   });
 
+  it.each([
+    { comment: 'discarded draft', capture: 'after cancel' },
+    { comment: '', capture: 'after cancel' },
+    { comment: 'discarded draft', capture: 'during save' },
+    { comment: '', capture: 'during save' }
+  ])('does not retry a cancelled job comment "$comment" captured $capture', async ({ comment, capture }) => {
+    component.workspaceId.set(42);
+    component.codingService.codingJobId = 123;
+    component.codingService.codingJobComment = 'original';
+    component.isCodingMode.set(true);
+    const recovery = TestBed.inject(SessionRecoveryService);
+    const pending = new Subject<CodingJob>();
+    const update = codingJobBackendServiceMock.updateCodingJobComment;
+    update.mockReturnValueOnce(pending.asObservable());
+
+    (component as unknown as { openCommentDialog(): void }).openCommentDialog();
+    await fixture.whenStable();
+    const dialog = TestBed.inject(MatDialog).openDialogs[0];
+    const root = document.querySelector('coding-box-coding-job-comment-dialog')!;
+    const input = root.querySelector('textarea')!;
+    expect(input.value).toBe('original');
+    input.value = comment;
+    input.dispatchEvent(new Event('input'));
+    const [cancel, save] = Array.from(root.querySelectorAll('button'));
+    save.click();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][2]).toBe(comment);
+    if (capture === 'during save') recovery.captureRegisteredDrafts();
+    pending.error(new HttpErrorResponse({ status: 500 }));
+    await fixture.whenStable();
+    expect(root.querySelector('[role=alert]')).not.toBeNull();
+    expect(input.value).toBe(comment);
+    expect(cancel.disabled).toBe(false);
+    const closed = firstValueFrom(dialog.afterClosed());
+    cancel.click();
+    await closed;
+
+    if (capture === 'after cancel') recovery.captureRegisteredDrafts();
+    expect(recovery.peekDraft('replay-active-coding-state')).toBeTruthy();
+    await (component as unknown as { restoreReplayAfterReAuthentication(): Promise<void> })
+      .restoreReplayAfterReAuthentication();
+    expect(recovery.peekDraft('replay-active-coding-state')).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(component.codingService.codingJobComment).toBe('original');
+    expect(component.codingService.hasUnsavedCodingJobComment()).toBe(false);
+  });
+
   describe('Submit Coding Job', () => {
+    it('defers completion and blocks submission until the last Material dialog closes', async () => {
+      const dialog = TestBed.inject(MatDialog);
+      const submit = jest.spyOn(component.codingService, 'submitCodingJob').mockResolvedValue();
+      component.workspaceId.set(42);
+      component.codingService.codingJobId = 123;
+      const first = dialog.open(CodingJobCommentDialogComponent, { data: { comment: '' } });
+      const second = dialog.open(CodingJobCommentDialogComponent, { data: { comment: '' } });
+      component.codingService.isCodingJobCompleted = true;
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('.completion-dialog')).toBeNull();
+      const secondClosed = firstValueFrom(second.afterClosed());
+      second.close();
+      await secondClosed;
+      await fixture.whenStable();
+      await component.submitCodingJob();
+      expect(submit).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.querySelector('.completion-dialog')).toBeNull();
+      const firstClosed = firstValueFrom(first.afterClosed());
+      first.close();
+      await firstClosed;
+      await fixture.whenStable();
+      expect(fixture.nativeElement.querySelector('.completion-dialog')).not.toBeNull();
+    });
+
     it('flushes pending row saves instead of saving all progress again before submit', async () => {
       const saveAllSpy = jest.spyOn(component.codingService, 'saveAllCodingProgress').mockResolvedValue();
       const flushSpy = jest.spyOn(component.codingService, 'flushPendingRowMutations').mockResolvedValue();

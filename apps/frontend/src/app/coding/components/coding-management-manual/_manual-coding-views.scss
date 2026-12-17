@@ -4,27 +4,20 @@
   .statistics-card {
     background-color: white;
     border-radius: 8px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
-    padding: clamp(12px, 2vw, 24px);
-    margin-bottom: 24px;
+    box-shadow: var(--ws-shadow);
+    padding: var(--ws-inset);
+    margin-bottom: 0;
     width: 100%;
     max-width: 100%;
     box-sizing: border-box;
     overflow: hidden;
-    transition:
-      box-shadow 0.3s ease,
-      transform 0.2s ease;
-    border: 1px solid rgba(0, 0, 0, 0.03);
-    min-width: 0; // Allow shrinking in flex containers
-
-    &:hover {
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.1);
-    }
+    border: 1px solid var(--ws-line);
+    min-width: 0;
 
     .section-title {
-      font-size: 22px;
+      font-size: 1.125rem;
       font-weight: 500;
-      color: #1976d2;
+      color: var(--primary);
       margin: 0 0 10px 0;
       letter-spacing: 0;
       overflow-wrap: anywhere;
@@ -48,7 +41,7 @@
 }
 
 @mixin content {
-  margin: 20px 0;
+  margin: var(--ws-gap) 0;
   max-width: 100%;
   width: 100%;
   min-width: 0;
@@ -57,12 +50,12 @@
     margin-bottom: 30px;
 
     .statistics-card {
-      background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%);
+      background: var(--ws-canvas);
       border: 1px solid rgba(25, 118, 210, 0.2);
       box-shadow: 0 2px 8px rgba(25, 118, 210, 0.1);
 
       .section-title {
-        color: #1976d2;
+        color: var(--primary);
       }
 
       .coverage-stats {
@@ -72,7 +65,7 @@
         margin-bottom: 20px;
 
         @media (max-width: 600px) {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
         }
 
         .stat-item {
@@ -229,7 +222,7 @@
         line-height: 1.4;
 
         mat-icon {
-          color: #1976d2;
+          color: var(--primary);
           font-size: 18px;
           height: 18px;
           width: 18px;
@@ -244,7 +237,7 @@
         margin-bottom: 20px;
 
         @media (max-width: 600px) {
-          grid-template-columns: 1fr;
+          grid-template-columns: minmax(0, 1fr);
         }
 
         .stat-item {
@@ -288,7 +281,7 @@
             }
 
             &.percentage {
-              color: #1976d2;
+              color: var(--primary);
             }
           }
 
@@ -484,7 +477,7 @@
   h3 {
     font-size: 18px;
     font-weight: 500;
-    color: #1976d2;
+    color: var(--primary);
     margin: 0 0 15px 0;
   }
 }
@@ -572,10 +565,10 @@
 
   .progress-info {
     background-color: #e3f2fd;
-    border-left-color: #1976d2;
+    border-left-color: var(--primary);
 
     .info-alert-icon {
-      color: #1976d2;
+      color: var(--primary);
     }
   }
 
@@ -715,12 +708,12 @@
     grid-template-columns: minmax(280px, 0.9fr) minmax(320px, 1.1fr);
     gap: 20px;
     width: 100%;
-    margin: 24px 0;
+    margin: var(--ws-gap) 0;
     align-items: start;
     min-width: 0;
 
     @media (max-width: 1200px) {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 
@@ -739,7 +732,7 @@
       gap: 8px;
       font-size: 16px;
       font-weight: 600;
-      color: #1976d2;
+      color: var(--primary);
       margin: 0 0 8px 0;
       flex-wrap: wrap;
       min-width: 0;
@@ -771,7 +764,7 @@
 
       mat-icon {
         flex: 0 0 auto;
-        color: #1976d2;
+        color: var(--primary);
         font-size: 20px;
         height: 20px;
         width: 20px;
@@ -831,7 +824,7 @@
       gap: 8px;
       font-size: 16px;
       font-weight: 600;
-      color: #1976d2;
+      color: var(--primary);
       margin: 0 0 8px 0;
       flex-wrap: wrap;
       min-width: 0;
@@ -945,7 +938,7 @@
                 align-items: center;
                 gap: 4px;
                 padding: 2px 8px;
-                background: linear-gradient(135deg, #e3f2fd 0%, #bbdefb 100%);
+                background: var(--ws-canvas);
                 border: 1px solid rgba(25, 118, 210, 0.3);
                 border-radius: 12px;
                 color: #1565c0;
@@ -1128,7 +1121,7 @@
             min-width: 0;
 
             strong {
-              color: #1976d2;
+              color: var(--primary);
             }
 
             .duplicate-value {
@@ -1263,7 +1256,7 @@
 
         .loading-text {
           font-size: 14px;
-          color: #1976d2;
+          color: var(--primary);
           font-weight: 500;
           text-align: center;
         }
@@ -1369,7 +1362,7 @@
       gap: 12px;
 
       @media (max-width: 600px) {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
       }
 
       .status-item {

@@ -48,9 +48,23 @@
   --app-header-icon-button-width: 44px;
 }
 
-.app-header > a {
+.app-brand {
   display: flex;
+  align-items: center;
   justify-self: start;
+
+  a {
+    display: flex;
+  }
+}
+
+.app-product {
+  margin-inline-start: 0.875rem;
+  padding-inline-start: 1rem;
+  border-inline-start: 1px solid rgb(255 255 255 / 35%);
+  font-size: 1rem;
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 .app-header img {
@@ -76,15 +90,49 @@
   min-inline-size: var(--app-header-icon-button-width);
 }
 
+.workspace-header {
+  grid-template-columns: minmax(15rem, 1fr) minmax(0, auto) minmax(15rem, 1fr);
+}
+
+.app--workspace .app-header img.standard-logo {
+  filter: brightness(0) invert(1);
+}
+
 .workspace-name {
-  margin-inline-end: 0.5rem;
+  margin: 0;
+  font-size: clamp(1.05rem, 1.4vw, 1.25rem);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+@media (max-width: 75rem) {
+  .workspace-header {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+}
+
+@media (max-width: 60rem) {
+  .workspace-header {
+    grid-template-columns: 1fr auto;
+    row-gap: 0.25rem;
+    padding-bottom: 0.875rem;
+  }
+
+  .workspace-name {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    font-size: 1rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 @media (max-width: 600px) {
-  .app-header {
+  .app-header:not(.workspace-header) {
     grid-template-columns: auto minmax(0, 1fr) auto auto;
     gap: 0.5rem;
   }
@@ -93,14 +141,8 @@
     justify-self: center;
   }
 
-  .admin-section {
+  .app-header:not(.workspace-header) .admin-section {
     display: contents;
-  }
-
-  .workspace-name {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    text-align: end;
   }
 }
 
@@ -133,4 +175,21 @@
   display: flex;
   justify-content: center;
   align-items: center;
+}
+
+.app--workspace {
+  height: 100dvh;
+
+  .app-header {
+    flex: none;
+  }
+
+  .app-main {
+    background: var(--ws-canvas);
+  }
+
+  .workspace-name {
+    max-block-size: 4.05em;
+    overflow-y: auto;
+  }
 }

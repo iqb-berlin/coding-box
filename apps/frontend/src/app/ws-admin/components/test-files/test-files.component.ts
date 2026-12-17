@@ -45,11 +45,10 @@ import {
   takeUntil
 } from 'rxjs/operators';
 import {
-  MatPaginator,
-  MatPaginatorIntl,
-  PageEvent
+  MatPaginator, MatPaginatorIntl, PageEvent
 } from '@angular/material/paginator';
 import { MetadataResolver } from '@iqb/metadata-resolver';
+import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import { FileValidationProgressFacade, ValidationProgressStep } from './file-validation-progress.facade';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { FilesValidationDialogComponent } from '../files-validation-result/files-validation.component';
@@ -57,6 +56,7 @@ import { TestCenterImportComponent } from '../test-center-import/test-center-imp
 import { openWorkspaceProcessOverview } from '../process-overview/process-overview.component';
 import { ResourcePackagesDialogComponent } from '../resource-packages-dialog/resource-packages-dialog.component';
 import { SchemeEditorDialogComponent } from '../../../coding/components/scheme-editor-dialog/scheme-editor-dialog.component';
+import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
 import { AppService } from '../../../core/services/app.service';
 import { FileService } from '../../../shared/services/file/file.service';
 import { FileBackendService } from '../../../shared/services/file/file-backend.service';
@@ -117,6 +117,7 @@ type TrackedUpload = { workspaceId: number };
   styleUrls: ['./test-files.component.scss'],
   providers: [FileValidationProgressFacade, { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [
+    WorkspaceActionsComponent,
     TranslateModule,
     DatePipe,
     HasSelectionValuePipe,
@@ -325,9 +326,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
       .pipe(
         takeUntil(this.appService.selectedWorkspaceId$.pipe(filter(id => id !== workspaceId))),
         takeUntilDestroyed(this.destroyRef),
-        finalize(() => {
-          this.isLoading.set(false);
-        })
+        finalize(() => this.isLoading.set(false))
       )
       .subscribe({
         next: response => {
@@ -336,7 +335,8 @@ export class TestFilesComponent implements OnInit, OnDestroy {
           this.limit.set(response.limit);
           this.updateTable(response);
         },
-        error: () => {
+        error: error => {
+          if (wasReportedAsBackendOutage(error)) return;
           this.snackBar.open(
             this.uiTranslate('ui-text.test-files.list-load-failed'),
             this.translate.instant('error.error_title'),
@@ -832,7 +832,7 @@ export class TestFilesComponent implements OnInit, OnDestroy {
     const dialogRef = this.dialog.open(TestCenterImportComponent, {
       width: '1000px',
       maxWidth: '95vw',
-      minHeight: '800px',
+      minHeight: 'min(800px, 85dvh)',
       data: {
         importType: 'testFiles'
       }

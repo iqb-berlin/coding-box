@@ -20,14 +20,14 @@
   gap: 10px;
   margin-bottom: 16px;
   padding: 12px 14px;
-  border-left: 4px solid #1976d2;
+  border-left: 4px solid var(--primary);
   border-radius: 4px;
-  background-color: #e3f2fd;
+  background-color: var(--ws-canvas);
   color: rgba(0, 0, 0, 0.87);
   line-height: 1.4;
 
   mat-icon {
-    color: #1976d2;
+    color: var(--primary);
     flex: 0 0 auto;
   }
 }
@@ -37,7 +37,7 @@
 
   .variables-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
     gap: 10px;
 
     .variable-card {
@@ -57,7 +57,7 @@
 
       &.selected {
         border-color: #1976d2;
-        background-color: #e3f2fd;
+        background-color: var(--ws-canvas);
       }
 
       &.disabled {

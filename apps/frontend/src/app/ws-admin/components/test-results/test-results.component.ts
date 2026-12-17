@@ -28,10 +28,8 @@ import { MatCheckbox } from '@angular/material/checkbox';
 import { MatDialog } from '@angular/material/dialog';
 import { MatDivider } from '@angular/material/divider';
 import {
-  MatAccordion,
-  MatExpansionPanel,
-  MatExpansionPanelHeader,
-  MatExpansionPanelTitle
+  MatAccordion, MatExpansionPanel,
+  MatExpansionPanelHeader, MatExpansionPanelTitle
 } from '@angular/material/expansion';
 import { MatIcon } from '@angular/material/icon';
 import { MatInput } from '@angular/material/input';
@@ -54,6 +52,7 @@ import {
   debounceTime, finalize,
   Subject, Subscription
 } from 'rxjs';
+import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import {
   calculateBookletProcessingTime, isBookletComplete, hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime
 } from './booklet-result-status';
@@ -144,6 +143,7 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
   imports: [
+    WorkspaceActionsComponent,
     TestResultsOverviewComponent,
     CommonModule,
     FormsModule,

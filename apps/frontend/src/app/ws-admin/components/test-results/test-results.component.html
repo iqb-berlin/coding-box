@@ -4,96 +4,88 @@
 @let overviewValue = overview();
 @let logAnomalySummaryValue = logAnomalySummary();
 <div class="fx-column-start-start fx-gap-10 container">
-  <div>
-    <div class="fx-row-center-center-stretch fx-gap-20 action-bar">
-      <button
-        mat-raised-button
-        color="primary"
-        (click)="openImportDialog()"
-        class="action-button"
-      >
-        <mat-icon>upload</mat-icon>
-        <span>{{ 'ui-text.test-results.import' | translate }}</span>
-      </button>
-
-      <button
-        mat-raised-button
-        color="primary"
-        (click)="openExportDialog()"
-        class="action-button"
-      >
-        @if (!isExporting()) {
-        <mat-icon>download</mat-icon>
-        } @if (isExporting()) {
-        <mat-spinner
-          diameter="20"
-          style="display: inline-block; margin-right: 8px"
-        ></mat-spinner>
-        }
-        <span>{{ 'workspace.export' | translate }}</span>
-      </button>
-
-      <button
-        mat-raised-button
-        color="primary"
-        (click)="openValidationDialog()"
-        class="action-button"
-      >
-        @if (isAnyValidationRunning()) {
-        <mat-icon class="rotating-icon">sync</mat-icon>
-        } @if (!isAnyValidationRunning()) {
-        <mat-icon>rule</mat-icon>
-        } <span>{{ 'workspace.validate' | translate }}</span> @if (isAnyValidationRunning()) {
-        <span class="validation-status-text">{{ 'ui-text.test-results.running' | translate }}</span>
-        }
-      </button>
-
-      <button
-        mat-raised-button
-        color="primary"
-        (click)="openTestResultsSearchDialog()"
-        class="action-button"
-      >
-        <mat-icon>search</mat-icon>
-        <span>{{ 'ui-text.test-results.quick-search' | translate }}</span>
-      </button>
-
-      <button
-        mat-raised-button
-        color="primary"
-        (click)="openVariableAnalysisDialog()"
-        class="action-button"
-      >
-        <mat-icon>analytics</mat-icon>
-        <span>{{ 'ui-text.test-results.response-analysis' | translate }}</span>
-      </button>
-
-      <button
-        mat-stroked-button
-        color="primary"
-        [disabled]="isDeleteJobRunning()"
-        (click)="openResponseCleanupDialog()"
-        class="action-button maintenance-action"
-      >
-        <mat-icon>cleaning_services</mat-icon>
-        <span>{{ 'access-matrix.feature.clean-responses' | translate }}</span>
-      </button>
-
-      <button
-        mat-stroked-button
-        color="primary"
-        (click)="setTableView(!isTableView())"
-        class="action-button"
-      >
-        <mat-icon>table_chart</mat-icon>
-        @if (!isTableView()) {
-        <span>{{ 'ui-text.test-results.table-view' | translate }}</span>
-        } @else {
-        <span>{{ 'ui-text.test-results.result-browser' | translate }}</span>
-        }
-      </button>
-    </div>
-  </div>
+  <coding-box-workspace-actions class="action-bar" [attr.aria-label]="'ws-admin.test-results' | translate">
+    <button primaryAction
+      mat-flat-button
+      color="primary"
+      (click)="openImportDialog()"
+      class="action-button"
+    >
+      <mat-icon>upload</mat-icon>
+      <span>{{ 'ui-text.test-results.import' | translate }}</span>
+    </button>
+    <button primaryAction
+      mat-stroked-button
+      color="primary"
+      (click)="openExportDialog()"
+      class="action-button"
+    >
+      @if (!isExporting()) {
+      <mat-icon>download</mat-icon>
+      } @if (isExporting()) {
+      <mat-spinner
+        diameter="20"
+        style="display: inline-block; margin-right: 8px"
+      ></mat-spinner>
+      }
+      <span>{{ 'workspace.export' | translate }}</span>
+    </button>
+    <button listAction
+      mat-button
+      color="primary"
+      (click)="openValidationDialog()"
+      class="action-button"
+    >
+      @if (isAnyValidationRunning()) {
+      <mat-icon class="rotating-icon">sync</mat-icon>
+      } @if (!isAnyValidationRunning()) {
+      <mat-icon>rule</mat-icon>
+      } <span>{{ 'workspace.validate' | translate }}</span> @if (isAnyValidationRunning()) {
+      <span class="validation-status-text">{{ 'ui-text.test-results.running' | translate }}</span>
+      }
+    </button>
+    <button listAction
+      mat-button
+      color="primary"
+      (click)="openTestResultsSearchDialog()"
+      class="action-button"
+    >
+      <mat-icon>search</mat-icon>
+      <span>{{ 'ui-text.test-results.quick-search' | translate }}</span>
+    </button>
+    <button listAction
+      mat-button
+      color="primary"
+      (click)="openVariableAnalysisDialog()"
+      class="action-button"
+    >
+      <mat-icon>analytics</mat-icon>
+      <span>{{ 'ui-text.test-results.response-analysis' | translate }}</span>
+    </button>
+    <button detailAction
+      mat-button
+      color="primary"
+      [disabled]="isDeleteJobRunning()"
+      (click)="openResponseCleanupDialog()"
+      class="action-button maintenance-action"
+    >
+      <mat-icon>cleaning_services</mat-icon>
+      <span>{{ 'access-matrix.feature.clean-responses' | translate }}</span>
+    </button>
+    <button detailAction
+      mat-button
+      color="primary"
+      (click)="setTableView(!isTableView())"
+      class="action-button"
+    >
+      <mat-icon>table_chart</mat-icon>
+      @if (!isTableView()) {
+      <span>{{ 'ui-text.test-results.table-view' | translate }}</span>
+      } @else {
+      <span>{{ 'ui-text.test-results.result-browser' | translate }}</span>
+      }
+    </button>
+  </coding-box-workspace-actions>
 
   @if (hasCodingFreshnessWarning()) {
   <div class="coding-freshness-banner">

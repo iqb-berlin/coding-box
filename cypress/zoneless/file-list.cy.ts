@@ -107,7 +107,8 @@ describe('Zoneless file list', () => {
     }).as('retryFiles');
     cy.get('.clear-filters-btn').click();
     cy.wait('@retryFiles').its('response.statusCode').should('equal', 500);
-    cy.get('mat-snack-bar-container').should('contain.text', 'Fehler beim Laden der Dateiliste');
+    cy.get('.backend-outage').should('be.visible');
+    cy.get('mat-snack-bar-container, .other-error').should('not.exist');
     cy.get('coding-box-test-files .busy-overlay').should('not.exist');
     cy.get('.clear-filters-btn').click();
     cy.wait('@retryFiles').its('response.statusCode').should('equal', 200);
@@ -255,7 +256,8 @@ describe('Zoneless file list', () => {
     cy.window().then(win => { win.location.hash = '/workspace-admin/5/test-files'; });
     cy.wait('@files');
     cy.wait('@poolRetry').its('response.statusCode').should('equal', 500);
-    cy.get('coding-box-error-message-display .other-error').should('be.visible');
+    cy.get('coding-box-error-message-display .backend-outage').should('be.visible');
+    cy.get('coding-box-error-message-display .other-error').should('not.exist');
     cy.get('coding-box-test-files').should('not.contain.text', 'ACP aus Content Pool');
     cy.window().then(win => { win.location.hash = '/'; });
     cy.get('coding-box-home').should('be.visible');

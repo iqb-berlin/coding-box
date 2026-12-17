@@ -25,7 +25,7 @@
     h3 {
       font-size: 18px;
       font-weight: 500;
-      color: #1976d2;
+      color: var(--primary);
       margin: 0;
       min-width: 0;
       overflow-wrap: anywhere;
@@ -35,6 +35,7 @@
       display: flex;
       align-items: center;
       gap: 6px;
+      padding-right: 8px;
       min-width: 0;
     }
 
@@ -48,7 +49,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #1976d2;
+        color: var(--primary);
         font-size: 20px;
       }
     }
@@ -149,7 +150,7 @@
     }
 
     strong {
-      color: #1976d2;
+      color: var(--primary);
       font-size: 18px;
       line-height: 1;
     }
@@ -174,7 +175,7 @@
 
     mat-spinner {
       ::ng-deep circle {
-        stroke: #1976d2;
+        stroke: var(--primary);
       }
     }
   }
@@ -219,7 +220,7 @@
       .variables-count {
         font-size: 0.78rem;
         font-weight: 600;
-        color: #1976d2;
+        color: var(--primary);
         margin-bottom: 8px;
       }
 

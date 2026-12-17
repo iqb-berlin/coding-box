@@ -1,5 +1,5 @@
 @if (isLoading()) {
-<div class="loading-container">
+<div class="loading-container" role="status">
     <mat-spinner diameter="40"></mat-spinner>
     <p class="loading-text">{{ 'coding-management.loading.processing-data' | translate }}</p>
 </div>
@@ -136,7 +136,7 @@
 }
 
 @if (!isLoading() && data().length === 0) {
-<div class="empty-state">
+<div class="empty-state" role="status">
     <mat-icon class="empty-icon">code</mat-icon>
     <h3>{{ 'coding-management.descriptions.no-data' | translate }}</h3>
 </div>

@@ -23,7 +23,7 @@ import { UserAccessRightsDialogComponent } from '../user-access-rights-dialog/us
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-workspaces-menu',
   templateUrl: './workspaces-menu.component.html',
-  styleUrls: ['./workspaces-menu.component.scss'],
+  styleUrls: ['../../../shared/styles/directory-menu.scss'],
   imports: [MatButton, MatTooltip, WrappedIconComponent, TranslateModule]
 })
 export class WorkspacesMenuComponent {
@@ -117,7 +117,7 @@ export class WorkspacesMenuComponent {
   protected editUserAccessRightsToWorkspace(): void {
     const dialogRef = this.UserAccessRightsToWorkspaceDialog.open(UserAccessRightsDialogComponent, {
       width: '600px',
-      minHeight: '600px',
+      minHeight: 'min(600px, 85dvh)',
       data: {
         selectedWorkspace: this.selectedWorkspaces()
       }

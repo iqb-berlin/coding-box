@@ -1,7 +1,8 @@
+import { CdkTrapFocus } from '@angular/cdk/a11y';
 import {
   Component, OnChanges, OnDestroy, OnInit, SimpleChanges, HostListener, inject, input, signal, computed, viewChild, ChangeDetectionStrategy, DestroyRef
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatButtonModule } from '@angular/material/button';
@@ -12,11 +13,12 @@ import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { ActivatedRoute, Params, Router } from '@angular/router';
 import {
-  of, Subject, Subscription, catchError, debounceTime
+  of, Subject, Subscription, catchError, debounceTime, map, merge
 } from 'rxjs';
 import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
+import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
 import { replayKeyboardAction } from './replay-keyboard-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
@@ -33,7 +35,7 @@ import { validateToken, isTestperson } from '../../utils/token-utils';
 import { ReviewCodeSelection, UnitsReplay, UnitsReplayUnit } from '../../services/units-replay.service';
 import { UnitsReplayComponent } from '../units-replay/units-replay.component';
 import { CodeSelectorComponent } from '../../../coding/components/code-selector/code-selector.component';
-import { CodingJobCommentDialogComponent } from '../../../coding/components/coding-job-comment-dialog/coding-job-comment-dialog.component';
+import { CodingJobCommentDialogComponent, CodingJobCommentDialogData } from '../../../coding/components/coding-job-comment-dialog/coding-job-comment-dialog.component';
 import { NavigateCodingCasesDialogComponent, NavigateCodingCasesDialogData } from '../navigate-coding-cases-dialog/navigate-coding-cases-dialog.component';
 import { ReplayCodingService } from '../../services/replay-coding.service';
 import { hasManualInstruction } from '../../../coding/utils/manual-coding.util';
@@ -80,9 +82,8 @@ interface PendingReplayNotesCommit {
   providers: [ReplayCodingService, ReplaySessionLoaderService, ReplayAuthSessionService, ReplayRecoveryService, ReplayPayloadFacade, ReplayRouteSessionService, ReplayAnchorHighlightService],
   selector: 'coding-box-replay',
   imports: [
-    MatFormFieldModule,
-    MatInputModule,
-    MatButtonModule,
+    CdkTrapFocus,
+    MatFormFieldModule, MatInputModule, MatButtonModule,
     MatDialogModule,
     MatIconModule,
     MatTooltipModule,
@@ -111,7 +112,12 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   private router = inject(Router);
   private errorSnackBar = inject(MatSnackBar);
   private pageErrorSnackBar = inject(MatSnackBar);
-  private dialog = inject(MatDialog);
+  private readonly dialog = inject(MatDialog);
+  private readonly materialDialogOpen = toSignal(
+    merge(this.dialog.afterOpened, this.dialog.afterAllClosed).pipe(map(() => this.dialog.openDialogs.length > 0)),
+    { initialValue: this.dialog.openDialogs.length > 0 }
+  );
+
   private translateService = inject(TranslateService);
   codingService = inject(ReplayCodingService);
   private readonly routeSession = inject(ReplayRouteSessionService);
@@ -132,6 +138,18 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   readonly isBookletReplayMode = signal<boolean>(false); // for replays without coding features
   readonly isReviewMode = signal<boolean>(false);
   readonly isCodingIssueReviewMode = signal<boolean>(false);
+
+  protected readonly codingDialog = computed<'pause' | 'completion' | null>(() => {
+    // A delayed final save must not move focus out of another dialog.
+    if (this.isBookletReplayMode() || this.materialDialogOpen()) return null;
+    if (this.codingService.isCodingJobPaused) return 'pause';
+    if (this.codingService.isPausingJob || this.isReviewMode() || this.codingService.isCompletedJobReview) return null;
+    return this.codingService.isCodingJobCompleted ? 'completion' : null;
+  });
+
+  protected readonly codingControlsBlocked = computed(() => this.codingService.isPausingJob || !!this.codingDialog());
+  protected readonly shortcutsDisabled = computed(() => this.codingControlsBlocked() || this.materialDialogOpen());
+
   readonly currentUnitIndex = signal<number>(0);
   readonly totalUnits = signal<number>(0);
   private readonly replayAuth = inject(ReplayAuthSessionService);
@@ -704,20 +722,18 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private catchError(error: HttpErrorResponse): void {
-    let messageKey: keyof ErrorMessages;
+    const messages = this.getErrorMessages();
+    let messageKey = error.message as keyof ErrorMessages;
 
     if (error.status === 401) {
-      messageKey = '401' as keyof ErrorMessages;
+      messageKey = 401;
     } else if (error.status === 404 && this.unitId() && this.testPerson()) {
-      messageKey = 'ResponsesError' as keyof ErrorMessages;
-    } else {
-      messageKey = error.message as keyof ErrorMessages;
+      messageKey = 'ResponsesError';
     }
 
     const message = error.status === 403 ? this.translateService.instant('error-forbidden') :
-      this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
-    // The interceptor owns session and permission feedback for these responses.
-    if (error.status !== 401 && error.status !== 403) {
+      messages[messageKey] || messages.unknown;
+    if (error.status !== 401 && error.status !== 403 && !wasReportedAsBackendOutage(error)) {
       this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
     }
     this.storeErrorInStatistics(message);
@@ -1219,7 +1235,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   async submitCodingJob(): Promise<void> {
-    if (this.isReviewMode()) return;
+    if (this.isReviewMode() || this.materialDialogOpen()) return;
     if (this.isCodingInteractionBlockedByReAuthentication()) {
       this.errorSnackBar.open(
         this.translateService.instant('replay.reauthentication-required'),
@@ -1229,22 +1245,15 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       return;
     }
 
-    if (this.codingService.codingJobId) {
-      if (this.codingService.hasSaveError) {
-        await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
-        return;
-      }
+    if (!this.codingService.codingJobId) return;
+    if (!this.codingService.hasSaveError) {
       try {
         await this.codingService.flushPendingRowMutations();
       } catch {
         return;
       }
-      if (this.codingService.hasSaveError) {
-        await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
-        return;
-      }
-      await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
     }
+    await this.codingService.submitCodingJob(this.workspaceId(), this.codingService.codingJobId);
   }
 
   protected dismissCompletionOverlay(): void {
@@ -1255,39 +1264,25 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   protected openCommentDialog(): void {
     if (this.isCodingReadOnly()) return;
 
-    const dialogRef = this.dialog.open(CodingJobCommentDialogComponent, {
+    this.dialog.open<CodingJobCommentDialogComponent, CodingJobCommentDialogData>(CodingJobCommentDialogComponent, {
       width: '500px',
-      data: { comment: this.codingService.codingJobComment }
-    });
-
-    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(async (result: string) => {
-      if (result !== undefined && result !== this.codingService.codingJobComment) {
-        await this.codingService.saveCodingJobComment(this.workspaceId(), result);
+      data: {
+        comment: this.codingService.codingJobComment,
+        save: comment => this.replayRecovery.saveDialogComment(this.workspaceId(), comment)
       }
     });
   }
 
   protected openNavigateDialog(): void {
-    const unitsDataSnapshot = this.unitsData();
+    const unitsData = this.unitsData();
+    if (!unitsData || this.isCodingInteractionBlockedByReAuthentication()) return;
 
-    if (!unitsDataSnapshot || this.isCodingInteractionBlockedByReAuthentication()) return;
-
-    const dialogData: NavigateCodingCasesDialogData = {
-      unitsData: unitsDataSnapshot,
-      codingService: this.codingService,
-      testPerson: this.testPerson()
-    };
-
-    const dialogRef = this.dialog.open(NavigateCodingCasesDialogComponent, {
+    this.dialog.open<NavigateCodingCasesDialogComponent, NavigateCodingCasesDialogData, UnitsReplayUnit>(NavigateCodingCasesDialogComponent, {
       width: '1200px',
       height: '80vh',
-      data: dialogData
-    });
-
-    dialogRef.afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((selectedUnit: UnitsReplayUnit | undefined) => {
-      if (selectedUnit) {
-        this.handleUnitChanged(selectedUnit);
-      }
+      data: { unitsData, codingService: this.codingService, testPerson: this.testPerson() }
+    }).afterClosed().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(selectedUnit => {
+      if (selectedUnit) this.handleUnitChanged(selectedUnit);
     });
   }
 
@@ -1302,17 +1297,17 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   onKeyDown(event: Event): void {
+    if (this.shortcutsDisabled()) return;
     const keyboardEvent = event as KeyboardEvent;
     const activeElement = document.activeElement as HTMLElement | null;
-    const inputFocused = !!activeElement && ['INPUT', 'TEXTAREA'].includes(activeElement.tagName);
+    const inputFocused = activeElement?.matches('input, textarea') === true;
     const units = this.unitsData();
     const currentUnit = units?.units[units.currentUnitIndex];
     const variableId = currentUnit?.variableId || this.codingService.currentVariableId;
     const navigationKey = ['Enter', 'ArrowRight'].includes(keyboardEvent.key);
     const authenticationBlocked = this.isCodingInteractionBlockedByReAuthentication();
     const codingMode = this.isCodingMode() && !!units;
-    const hasSelection = !inputFocused && !authenticationBlocked && codingMode && !!units && navigationKey &&
-      !this.codingService.hasSaveError && (keyboardEvent.key !== 'Enter' || !!variableId) &&
+    const hasSelection = codingMode && navigationKey &&
       this.codingService.selectedCodes.has(this.codingService.generateCompositeKey(
         this.testPerson(), currentUnit?.name || this.unitId(), variableId
       ));

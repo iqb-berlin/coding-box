@@ -37,7 +37,7 @@ import { SearchFilterComponent } from '../../../shared/search-filter/search-filt
   providers: [UserDirectoryFacade],
   selector: 'coding-box-users-selection',
   templateUrl: './users-selection.component.html',
-  styleUrls: ['./users-selection.component.scss'],
+  styleUrls: ['../../../shared/styles/directory-selection.scss'],
   imports: [UserDirectoryStatusComponent, MatTable, MatSort, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCheckbox, MatCellDef, MatCell, MatSortHeader, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, FormsModule, TranslateModule, HasSelectionValuePipe, IsSelectedPipe, IsAllSelectedPipe, SearchFilterComponent]
 })
 export class UsersSelectionComponent implements OnInit, OnChanges {

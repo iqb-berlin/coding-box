@@ -1,51 +1,15 @@
 @use './test-center-feedback-styles' as feedback;
 @include feedback.feedback;
-// Dialog content styles
+
+// Use the space between the fixed title and actions for the scrollable steps.
 .dialog-content {
-  max-height: 80vh;
-  overflow-y: auto;
-  padding: 0;
-
-  /* Custom scrollbar styling */
-  &::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-
-  &::-webkit-scrollbar-track {
-    background: #f1f1f1;
-    border-radius: 4px;
-  }
-
-  &::-webkit-scrollbar-thumb {
-    background: #c1d5e8;
-    border-radius: 4px;
-  }
-
-  &::-webkit-scrollbar-thumb:hover {
-    background: #a3c0e0;
-  }
+  max-height: none;
 }
 
-// Dialog header styles
-.dialog-header {
-  padding: 24px 24px 0;
-  margin-bottom: 24px;
-
-  .dialog-title {
-    font-size: 24px;
-    font-weight: 500;
-    color: #1976d2;
-    margin: 0 0 8px 0;
-    letter-spacing: -0.3px;
-  }
-
-  .dialog-description {
-    font-size: 16px;
-    color: #666;
-    margin: 0;
-    line-height: 1.5;
-  }
+.dialog-description {
+  margin: 0 0 var(--ws-inset);
+  color: var(--ws-muted);
+  line-height: 1.5;
 }
 
 // Session info styles
@@ -53,11 +17,11 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 16px 24px;
-  background-color: #f0f7ff;
+  padding: var(--ws-gap);
+  background-color: var(--ws-tint);
   border-radius: 8px;
-  margin: 0 24px 24px;
-  border: 1px solid rgba(25, 118, 210, 0.1);
+  margin-bottom: var(--ws-inset);
+  border: 1px solid var(--ws-line);
 
   .user-info {
     display: flex;
@@ -65,7 +29,7 @@
     gap: 12px;
 
     mat-icon {
-      color: #1976d2;
+      color: var(--primary);
       font-size: 24px;
       height: 24px;
       width: 24px;
@@ -74,22 +38,8 @@
     h3 {
       font-size: 16px;
       font-weight: 500;
-      color: #333;
+      color: var(--ws-ink);
       margin: 0;
-    }
-  }
-
-  button {
-    border-radius: 18px;
-    transition: all 0.2s ease;
-
-    &:hover {
-      background-color: rgba(25, 118, 210, 0.08);
-      transform: translateY(-1px);
-    }
-
-    mat-icon {
-      margin-right: 8px;
     }
   }
 }
@@ -178,7 +128,6 @@
     gap: 12px;
 
     button {
-      border-radius: 18px;
       padding: 4px 16px;
       transition: all 0.2s ease;
 
@@ -213,83 +162,9 @@
   }
 }
 
-// Dialog actions styles
-mat-dialog-actions {
-  padding: 16px 24px;
-  border-top: 1px solid rgba(0, 0, 0, 0.05);
 
-  button {
-    border-radius: 22px;
-    padding: 0 20px;
-    height: 44px;
-    font-weight: 500;
-    letter-spacing: 0.3px;
-    transition: all 0.2s ease;
-
-    &:not(:last-child) {
-      margin-right: 12px;
-    }
-
-    &:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-    }
-
-    &:active {
-      transform: translateY(0);
-      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1);
-    }
-
-    &[disabled] {
-      opacity: 0.7;
-      box-shadow: none;
-
-      &:hover {
-        transform: none;
-      }
-    }
-
-    mat-icon {
-      margin-right: 8px;
-    }
-  }
-}
-
-// Utility classes
-.fx-flex-row-fix-70 {
-  flex: 1 1 70px;
-  box-sizing: border-box;
-  max-width: 70px;
-  min-width: 70px;
-}
-
-.secondary-cell {
-  color: #757575;
-  font-size: 13px;
-}
-
-// Responsive adjustments
 @media (max-width: 768px) {
-  .dialog-content {
-    max-height: 85vh;
-  }
-
-  .dialog-header {
-    padding: 16px 16px 0;
-    margin-bottom: 16px;
-
-    .dialog-title {
-      font-size: 20px;
-    }
-
-    .dialog-description {
-      font-size: 14px;
-    }
-  }
-
   .session-info {
-    margin: 0 16px 16px;
-    padding: 12px 16px;
     flex-direction: column;
     gap: 12px;
     align-items: flex-start;
@@ -298,19 +173,4 @@ mat-dialog-actions {
       align-self: flex-end;
     }
   }
-
-  mat-dialog-actions {
-    padding: 12px 16px;
-  }
-}
-
-@media (max-width: 480px) {
-  .dialog-header {
-    padding: 12px 12px 0;
-
-    .dialog-title {
-      font-size: 18px;
-    }
-  }
-
 }

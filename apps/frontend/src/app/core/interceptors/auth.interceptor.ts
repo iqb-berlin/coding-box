@@ -28,6 +28,7 @@ import {
   SUPPRESS_GLOBAL_HTTP_ERROR
 } from './http-error-context';
 import { AppService } from '../services/app.service';
+import { BackendOutageService } from '../services/backend-outage.service';
 import { AuthService } from '../services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
 
@@ -52,6 +53,7 @@ export const authInterceptor: HttpInterceptorFn = (
   const appService = inject(AppService);
   const authService = inject(AuthService);
   const snackBar = inject(MatSnackBar);
+  const backendOutage = inject(BackendOutageService);
   const injector = inject(Injector);
   // The translation loader also uses HttpClient while TranslateService is constructed.
   const translate = (key: string): string => injector.get(TranslateService).instant(key);
@@ -100,17 +102,11 @@ export const authInterceptor: HttpInterceptorFn = (
                   return;
                 }
 
-                if ((error.status === 500 || error.status === 999) &&
-                  !req.context.get(SUPPRESS_GLOBAL_HTTP_ERROR)) {
-                  appService.setBackendUnavailable(true);
-                  snackBar.open(
-                    translate('errors.backend-unavailable'),
-                    translate('common.close'),
-                    {
-                      duration: 0,
-                      panelClass: ['error-snackbar']
-                    }
-                  );
+                if (!suppressGlobalErrorMessage && !providerFailureCode && isBackendOutage(req, serverUrl, httpErrorInfo)) {
+                  suppressGlobalErrorMessage = true;
+                  if (!appService.errorMessagesDisabled) {
+                    backendOutage.report(error, httpErrorInfo);
+                  }
                 } else if (shouldHandleAuthErrorGlobally(req, error.status)) {
                   suppressGlobalErrorMessage = true;
                   const errorMessage = error.error?.message || error.message || '';
@@ -150,6 +146,11 @@ export const authInterceptor: HttpInterceptorFn = (
       })
     );
 };
+
+function isBackendOutage(req: HttpRequest<unknown>, serverUrl: string, error: AppHttpError): boolean {
+  return isBackendRequest(req.url, serverUrl) &&
+    (error.isBackendConnectivityError || error.status === 500 || error.status === 999);
+}
 
 function isStaleSessionAuthError(
   req: HttpRequest<unknown>, modifiedReq: HttpRequest<unknown>, status: number, serverUrl: string, session: AuthResponseSession

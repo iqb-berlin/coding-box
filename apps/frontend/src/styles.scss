@@ -1,3 +1,4 @@
+@use './styles/workspace';
 @use '@angular/material' as mat;
 @include mat.elevation-classes();
 @include mat.app-background();
@@ -13,6 +14,7 @@ $iqb-app-theme: mat.m2-define-light-theme((color: (primary: $iqb-primary,
       typography: mat.m2-define-typography-config(),
       density: 0));
 @include mat.all-component-themes($iqb-app-theme);
+@include workspace.theme();
 
 
 html,

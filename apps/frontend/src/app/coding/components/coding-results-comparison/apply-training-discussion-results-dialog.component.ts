@@ -141,7 +141,7 @@ export interface ApplyTrainingDiscussionResultsDialogResult {
 
     .summary-grid {
       display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
       gap: 8px;
       margin: 16px 0;
     }

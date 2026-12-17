@@ -143,7 +143,7 @@ export type SessionDistributionsDialogData = {
         gap: 8px;
         font-size: 13px;
         font-weight: 700;
-        color: #1976d2;
+        color: var(--primary);
         margin-bottom: 10px;
       }
 
@@ -186,7 +186,7 @@ export type SessionDistributionsDialogData = {
       .dist-value {
         font-size: 12px;
         font-weight: 700;
-        color: #1976d2;
+        color: var(--primary);
         white-space: nowrap;
       }
 

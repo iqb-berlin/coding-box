@@ -1,18 +1,18 @@
 <div class="page-body">
   <div class="admin-background">
-    <h1 class="page-title">{{ 'coding.my-coding-jobs.title' | translate }}</h1>
+    <h2 class="page-title">{{ 'coding.my-coding-jobs.title' | translate }}</h2>
     <p class="subtitle">{{ 'coding.my-coding-jobs.subtitle' | translate }}</p>
 
     @if (isLoading()) {
-      <div class="loading-container">
-        <mat-spinner></mat-spinner>
+      <div class="loading-container" role="status">
+        <mat-spinner diameter="36"></mat-spinner>
         <p>{{ 'coding.my-coding-jobs.loading-jobs' | translate }}</p>
       </div>
     }
 
     @if (!isLoading() && isAuthorized()) {
       <div class="fx-row-center-center-stretch fx-gap-16 filter-row">
-        <mat-form-field appearance="outline" class="filter-field">
+        <mat-form-field appearance="outline" class="filter-field" subscriptSizing="dynamic">
           <mat-label>{{ 'admin.workspaces' | translate }}</mat-label>
           <mat-select multiple [(value)]="selectedWorkspaceIds" (selectionChange)="onWorkspaceFilterChange()">
             <mat-select-trigger>
@@ -32,7 +32,7 @@
             }
           </mat-select>
         </mat-form-field>
-        <mat-form-field appearance="outline" class="filter-field">
+        <mat-form-field appearance="outline" class="filter-field" subscriptSizing="dynamic">
           <mat-label>{{ 'coding.my-coding-jobs.filter-job-name' | translate }}</mat-label>
           <input
             matInput
@@ -42,7 +42,7 @@
             />
         </mat-form-field>
 
-        <mat-form-field appearance="outline" class="filter-field">
+        <mat-form-field appearance="outline" class="filter-field" subscriptSizing="dynamic">
           <mat-label>{{ 'coding.my-coding-jobs.filter-status' | translate }}</mat-label>
           <mat-select [(value)]="selectedStatus" (selectionChange)="onStatusFilterChange()">
             <mat-option [value]="null">{{ 'coding.my-coding-jobs.filter-all-statuses' | translate }}</mat-option>
@@ -91,7 +91,7 @@
 
       @if (jobsTotal() > 0) {
         <div class="flex-container">
-          <div class="table-container">
+          <div class="table-container" tabindex="0" role="region" [attr.aria-label]="'coding.my-coding-jobs.title' | translate">
             <mat-table [dataSource]="dataSource" class="coding-jobs-table">
               <mat-header-row *matHeaderRowDef="displayedColumns; sticky: true"></mat-header-row>
               <mat-row *matRowDef="let row; columns: displayedColumns;" (click)="selectRow(row)"
@@ -194,7 +194,7 @@
       }
 
       @if (jobsTotal() === 0) {
-        <div class="no-data-message">
+        <div class="no-data-message" role="status">
           <mat-icon>assignment</mat-icon>
           <p>{{ 'coding.my-coding-jobs.no-jobs-assigned' | translate }}</p>
         </div>

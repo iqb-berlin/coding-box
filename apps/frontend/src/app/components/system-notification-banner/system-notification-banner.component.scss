@@ -2,3 +2,14 @@
   display: block;
   flex: 0 0 auto;
 }
+
+.notification-list {
+  display: contents;
+}
+
+:host-context(.app--workspace) .notification-list {
+  display: block;
+  max-block-size: clamp(5rem, 100dvh - 16rem, 40dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

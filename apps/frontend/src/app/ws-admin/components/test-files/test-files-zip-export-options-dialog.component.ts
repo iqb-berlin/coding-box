@@ -43,7 +43,7 @@ export type TestFilesZipExportOptionsDialogData = {
       </div>
 
       <div class="list-container">
-        <mat-selection-list
+        <mat-selection-list color="primary"
           #fileTypesList
           (selectionChange)="onSelectionChange()"
         >
@@ -64,15 +64,17 @@ export type TestFilesZipExportOptionsDialogData = {
   styles: [
     `
       .list-container {
-        height: 380px;
+        max-height: min(380px, 42dvh);
         overflow-y: auto;
-        border: 1px solid #ccc;
+        border: 1px solid var(--ws-line);
+        border-radius: 8px;
         margin-top: 10px;
       }
 
       .selection-actions {
         display: flex;
-        gap: 10px;
+        flex-wrap: wrap;
+        gap: 8px;
         margin-top: 10px;
         margin-bottom: 5px;
       }

@@ -50,7 +50,11 @@ import {
   providers: [UserDirectoryFacade],
   selector: 'coding-box-ws-users',
   templateUrl: './ws-users.component.html',
-  styleUrls: ['./ws-users.component.scss'],
+  styleUrls: [
+    '../../../shared/styles/directory.scss',
+    '../../../shared/styles/directory-menu.scss',
+    '../../../shared/styles/directory-selection.scss'
+  ],
   imports: [UserDirectoryStatusComponent, MatTable, MatSort, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCheckbox, MatCellDef, MatCell, MatSortHeader, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, MatButton, MatTooltip, WrappedIconComponent, FormsModule, TranslateModule, HasSelectionValuePipe, IsSelectedPipe, IsAllSelectedPipe, SearchFilterComponent]
 })
 export class WsUsersComponent implements OnInit {
@@ -75,16 +79,12 @@ export class WsUsersComponent implements OnInit {
   private deleteConfirmDialog = inject(MatDialog);
   private translateService = inject(TranslateService);
 
-  selectedUsers: number[] = [];
   readonly userObjectsDatasource = signal(new MatTableDataSource<UserFullDto>());
   protected displayedUserColumns = ['selectCheckbox', 'name', 'displayName'];
   tableSelectionRow = new SelectionModel<UserFullDto>(false, []);
   tableSelectionCheckboxes = new SelectionModel<UserFullDto>(true, []);
   userWorkspaces: WorkspaceInListDto[] = [];
   filteredUserWorkspaces: WorkspaceInListDto[] = [];
-  protected selectedUser: number[] = [];
-  selectedRows!: UserFullDto[];
-  checkedRows!: UserFullDto[];
   readonly sort = viewChild(MatSort);
   private readonly synchronizeSort = effect(() => {
     this.userObjectsDatasource().sort = this.sort() ?? null;
@@ -163,10 +163,7 @@ export class WsUsersComponent implements OnInit {
   }
 
   editUser(): void {
-    let selectedRows = this.selectedRows;
-    if (!selectedRows.length) {
-      selectedRows = this.checkedRows;
-    }
+    const selectedRows = this.tableSelectionCheckboxes.selected;
     if (!selectedRows.length) {
       this.messageDialog.open(MessageDialogComponent, {
         width: '400px',
@@ -188,10 +185,7 @@ export class WsUsersComponent implements OnInit {
   }
 
   deleteUsers(): void {
-    let selectedRows = this.selectedRows;
-    if (!selectedRows.length) {
-      selectedRows = this.checkedRows;
-    }
+    const selectedRows = this.tableSelectionCheckboxes.selected;
     if (!selectedRows.length) {
       this.messageDialog.open(MessageDialogComponent, {
         width: '400px',
@@ -224,10 +218,7 @@ export class WsUsersComponent implements OnInit {
   }
 
   setUserWorkspaceAccessRight(): void {
-    let selectedRows = this.selectedRows;
-    if (!selectedRows.length) {
-      selectedRows = this.checkedRows;
-    }
+    const selectedRows = this.tableSelectionCheckboxes.selected;
     if (!selectedRows.length) {
       this.messageDialog.open(MessageDialogComponent, {
         width: '400px',
@@ -240,9 +231,9 @@ export class WsUsersComponent implements OnInit {
     } else {
       this.editUserWorkspaceAccessRightDialog.open(WorkspaceAccessRightsDialogComponent, {
         width: '600px',
-        minHeight: '600px',
+        minHeight: 'min(600px, 85dvh)',
         data: {
-          selectedUser: this.selectedRows
+          selectedUser: selectedRows
         }
       });
       // dialogRef.afterClosed().subscribe((result: number[]) => {

@@ -18,8 +18,8 @@
 }
 
 .code-row.selected {
-  background-color: #e3f2fd;
-  border-color: #2196f3;
+  background-color: var(--ws-tint);
+  border-color: var(--primary);
   font-weight: 500;
 }
 
@@ -42,7 +42,7 @@
 
 .code-row.selected.has-review-code-selection,
 .code-row.selected.read-only.has-review-code-selection:hover {
-  border-color: #2196f3;
+  border-color: var(--primary);
 }
 
 .general-instruction-row {
@@ -56,7 +56,7 @@
 
 .code-row.selected .code-id {
   font-weight: 700;
-  color: #1976d2;
+  color: var(--primary);
 }
 
 .code-row.legacy-code-row {
@@ -87,7 +87,7 @@
 }
 
 .code-row.selected .uncertain-text {
-  color: #1976d2;
+  color: var(--primary);
   font-weight: 600;
 }
 
@@ -180,7 +180,7 @@
   font-style: italic;
 }
 
-::ng-deep .mat-mdc-divider {
+:host ::ng-deep .mat-mdc-divider {
   margin: 16px 0;
 }
 
@@ -219,15 +219,15 @@
   line-height: 1.25;
 }
 
-::ng-deep .notes-field .mat-mdc-form-field .mat-mdc-text-field-wrapper {
+:host ::ng-deep .notes-field .mat-mdc-form-field .mat-mdc-text-field-wrapper {
   width: 100%;
 }
 
-::ng-deep .notes-field .mat-mdc-text-field-wrapper .mat-mdc-form-field-flex {
+:host ::ng-deep .notes-field .mat-mdc-text-field-wrapper .mat-mdc-form-field-flex {
   width: 100%;
 }
 
-::ng-deep .notes-field textarea {
+:host ::ng-deep .notes-field textarea {
   width: 100%;
   box-sizing: border-box;
   max-height: 80px;
@@ -252,7 +252,7 @@
 
 .progress-summary {
   font-weight: 600;
-  color: #1976d2;
+  color: var(--primary);
   white-space: nowrap;
 }
 
@@ -280,6 +280,7 @@
 
 .nav-controls {
   display: flex;
+  padding-inline: 8px;
   align-items: center;
   justify-content: center;
   gap: 0;
@@ -387,7 +388,7 @@
 
 .unit-position .current-position {
   font-weight: 600;
-  color: #1976d2;
+  color: var(--primary);
 }
 
 .unit-position .total-units {
@@ -435,12 +436,12 @@
 }
 
 .bundle-variable-chip:hover:not(:disabled) {
-  border-color: #1976d2;
+  border-color: var(--primary);
   background: rgba(25, 118, 210, 0.06);
 }
 
 .bundle-variable-chip.active {
-  border-color: #1976d2;
+  border-color: var(--primary);
   background: rgba(25, 118, 210, 0.12);
   color: #0d47a1;
   font-weight: 600;
@@ -567,7 +568,7 @@
 
 .variable-panel-item.active {
   background: rgba(25, 118, 210, 0.1);
-  border-left-color: #1976d2;
+  border-left-color: var(--primary);
 }
 
 .variable-panel-item.disabled {
@@ -625,7 +626,7 @@
 
 .variable-panel-bar-fill {
   height: 100%;
-  background: #1976d2;
+  background: var(--primary);
   border-radius: 3px;
   transition: width 0.3s ease;
 }
