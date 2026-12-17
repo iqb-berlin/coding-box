@@ -70,6 +70,25 @@ export class ReplayRecoveryService {
     };
   }
 
+  async saveDialogComment(workspaceId: number, comment: string): Promise<void> {
+    if (comment === this.coding.codingJobComment && !this.coding.hasUnsavedCodingJobComment()) return;
+    const jobId = this.coding.codingJobId;
+    const generation = this.generation;
+    try {
+      await this.coding.saveCodingJobComment(workspaceId, comment, { throwOnError: true, rollbackOnError: true });
+    } catch (error) {
+      // Session expiry can capture the pending request before its failure reaches the dialog.
+      const draft = this.storage.peekDraft<ReplayRecoveryDraft>(this.key);
+      if (generation === this.generation && jobId === this.coding.codingJobId && draft?.workspaceId === workspaceId &&
+        draft.codingJobId === jobId && draft.coding.codingJobCommentChanged && draft.coding.codingJobComment === comment) {
+        draft.coding.codingJobComment = this.coding.codingJobComment;
+        draft.coding.codingJobCommentChanged = this.coding.hasUnsavedCodingJobComment();
+        this.storage.saveDraft(this.key, draft);
+      }
+      throw error;
+    }
+  }
+
   async restore(
     context: ReplayRecoveryContext,
     applyLocation: (draft: ReplayRecoveryDraft) => UnitsReplay | null

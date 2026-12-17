@@ -1269,11 +1269,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       width: '500px',
       data: {
         comment: this.codingService.codingJobComment,
-        save: async comment => {
-          if (comment !== this.codingService.codingJobComment || this.codingService.hasUnsavedCodingJobComment()) {
-            await this.codingService.saveCodingJobComment(this.workspaceId(), comment, { throwOnError: true });
-          }
-        }
+        save: comment => this.replayRecovery.saveDialogComment(this.workspaceId(), comment)
       }
     });
   }

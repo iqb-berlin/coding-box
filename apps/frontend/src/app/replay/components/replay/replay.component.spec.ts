@@ -3529,6 +3529,53 @@ describe('ReplayComponent', () => {
     });
   });
 
+  it.each([
+    { comment: 'discarded draft', capture: 'after cancel' },
+    { comment: '', capture: 'after cancel' },
+    { comment: 'discarded draft', capture: 'during save' },
+    { comment: '', capture: 'during save' }
+  ])('does not retry a cancelled job comment "$comment" captured $capture', async ({ comment, capture }) => {
+    component.workspaceId.set(42);
+    component.codingService.codingJobId = 123;
+    component.codingService.codingJobComment = 'original';
+    component.isCodingMode.set(true);
+    const recovery = TestBed.inject(SessionRecoveryService);
+    const pending = new Subject<CodingJob>();
+    const update = codingJobBackendServiceMock.updateCodingJobComment;
+    update.mockReturnValueOnce(pending.asObservable());
+
+    (component as unknown as { openCommentDialog(): void }).openCommentDialog();
+    await fixture.whenStable();
+    const dialog = TestBed.inject(MatDialog).openDialogs[0];
+    const root = document.querySelector('coding-box-coding-job-comment-dialog')!;
+    const input = root.querySelector('textarea')!;
+    expect(input.value).toBe('original');
+    input.value = comment;
+    input.dispatchEvent(new Event('input'));
+    const [cancel, save] = Array.from(root.querySelectorAll('button'));
+    save.click();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][2]).toBe(comment);
+    if (capture === 'during save') recovery.captureRegisteredDrafts();
+    pending.error(new HttpErrorResponse({ status: 500 }));
+    await fixture.whenStable();
+    expect(root.querySelector('[role=alert]')).not.toBeNull();
+    expect(input.value).toBe(comment);
+    expect(cancel.disabled).toBe(false);
+    const closed = firstValueFrom(dialog.afterClosed());
+    cancel.click();
+    await closed;
+
+    if (capture === 'after cancel') recovery.captureRegisteredDrafts();
+    expect(recovery.peekDraft('replay-active-coding-state')).toBeTruthy();
+    await (component as unknown as { restoreReplayAfterReAuthentication(): Promise<void> })
+      .restoreReplayAfterReAuthentication();
+    expect(recovery.peekDraft('replay-active-coding-state')).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(component.codingService.codingJobComment).toBe('original');
+    expect(component.codingService.hasUnsavedCodingJobComment()).toBe(false);
+  });
+
   describe('Submit Coding Job', () => {
     it('defers completion and blocks submission until the last Material dialog closes', async () => {
       const dialog = TestBed.inject(MatDialog);
