@@ -9,8 +9,6 @@
 @include views.loading;
 @include views.animations;
 
-:host-context(.statistics-card) {
-  @include views.information;
-}
+@include views.tab;
 
 @include views.preparation;

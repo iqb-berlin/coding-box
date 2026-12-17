@@ -6,6 +6,7 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
   BehaviorSubject, Observable, of, Subject
 } from 'rxjs';
+import { TrainingReliabilityFacade } from './training-reliability.facade';
 import applicationTranslations from '../../../../assets/i18n/de.json';
 import { CodingResultsComparisonComponent } from './coding-results-comparison.component';
 import { TrainingDiscussionEditorFacade } from './training-discussion-editor.facade';
@@ -265,7 +266,7 @@ describe('Coding comparison without Zone', () => {
     kappaResponse.error(new Error('Kappa unavailable'));
     await fixture.whenStable();
 
-    expect(c.isLoadingKappa()).toBe(false);
+    expect(fixture.debugElement.injector.get(TrainingReliabilityFacade).isLoading()).toBe(false);
     expect(c.kappaStatistics()).toBeNull();
     expect(fixture.nativeElement.textContent).not.toContain('Berechne Interrater-Reliabilität');
     expect(snackBar.open).toHaveBeenCalledWith('Fehler beim Laden der Interrater-Reliabilität', 'Schließen', { duration: 3000 });

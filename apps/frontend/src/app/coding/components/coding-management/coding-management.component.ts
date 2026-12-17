@@ -76,25 +76,7 @@ import {
 } from '../../../models/coding-interfaces';
 import { ItemListDialogComponent } from '../../../shared/dialogs/item-list-dialog/item-list-dialog.component';
 import { ReviewListDialogComponent } from './components/review-list-dialog/review-list-dialog.component';
-import {
-  CodingFreshnessState,
-  CodingFreshnessSummaryItemDto
-} from '../../../../../../../api-dto/coding/coding-freshness.dto';
-import {
-  CODING_FRESHNESS_TASK_RESULT_HELP_KEY,
-  getCodingFreshnessAffectedResponseCount,
-  getCodingFreshnessAffectedTaskResultCount,
-  getCodingFreshnessAttentionTitle,
-  getCodingFreshnessAutoCodingWarnings,
-  getCodingFreshnessAutoCodingButtonLabel,
-  getCodingFreshnessChipLabel,
-  getCodingFreshnessManualReviewGuidanceText,
-  getCodingFreshnessManualReviewWarnings,
-  getCodingFreshnessStateLabel,
-  getCodingFreshnessSummaryText,
-  getCodingFreshnessVersionLabel,
-  hasOnlyManualCodingFreshnessWarnings
-} from '../../../shared/utils/coding-freshness-text.util';
+import { CodingStatusPanelComponent } from './coding-status-panel.component';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -113,7 +95,8 @@ import {
     StatisticsCardComponent,
     ResponseFiltersComponent,
     ResponseTableComponent,
-    MatProgressSpinnerModule
+    MatProgressSpinnerModule,
+    CodingStatusPanelComponent
   ],
   providers: [CodingStatusDataFacade, CodingFreshnessPollingFacade],
   styleUrls: ['./coding-management.component.scss']
@@ -182,22 +165,12 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   readonly sortDirection = signal<CodingResponseSortDirection | ''>('');
 
   readonly selectedStatisticsVersion = signal<'v1' | 'v2' | 'v3'>('v1');
-  readonly codingFreshnessSummary = this.statusData.codingFreshnessSummary;
-  readonly codingFreshnessScope = this.statusData.codingFreshnessScope;
-  readonly isLoadingCodingFreshness = this.statusData.isLoadingCodingFreshness;
-  readonly autocodingReadiness = this.statusData.autocodingReadiness;
-  protected readonly isLoadingAutocodingReadiness = this.statusData.isLoadingAutocodingReadiness;
-  readonly autocodingReadinessLoadFailed = this.statusData.autocodingReadinessLoadFailed;
-  readonly manualAppliedResultsOverview = this.statusData.manualAppliedResultsOverview;
-  protected readonly isLoadingManualAppliedResultsOverview = this.statusData.isLoadingManualAppliedResultsOverview;
-  readonly manualAppliedResultsOverviewLoadFailed = this.statusData.manualAppliedResultsOverviewLoadFailed;
   readonly evaluationMode = signal(false);
   protected readonly enableRegexSearch = signal(false);
   readonly autoRefreshManualCodingJobs = signal(true);
   readonly hasLoadedFullCodingStatusOverview = this.statusData.hasLoadedFullCodingStatusOverview;
   protected readonly isStartingFreshnessCoding = signal(false);
   readonly activeFreshnessJobId = computed(() => this.freshnessPolling.jobId);
-  readonly activeFreshnessJobProgress = this.freshnessPolling.progress;
 
   readonly filterParams = signal<FilterParams>({
     value: '',
@@ -829,234 +802,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
     });
   }
 
-  readonly codingFreshnessWarnings = this.statusData.warnings;
-  readonly hasCodingFreshnessWarnings = this.statusData.hasWarnings;
-  readonly codingFreshnessChipWarnings = this.statusData.chipWarnings;
-
-  protected readonly hasImportedResultsWithoutCoding = computed<boolean>(() => this.statisticsLoaded() &&
-      !this.hasCodingFreshnessWarnings() &&
-      (this.codingFreshnessSummary()?.currentRevision || 0) > 0 &&
-      (this.codingFreshnessSummary()?.items || []).length === 0 &&
-      (this.codingStatistics().totalResponses || 0) === 0);
-
-  protected readonly isAutocodingReadinessBlocked = computed<boolean>(() => this.autocodingReadiness()?.readiness === 'BLOCKED');
-
-  readonly hasAutocodingReadinessLoadFailed = computed<boolean>(() => this.autocodingReadinessLoadFailed());
-
-  get hasCodingFreshnessAttention(): boolean {
-    return this.isCodingStatusOverviewPendingManualRefresh ||
-      this.hasAutocodingReadinessLoadFailed() ||
-      this.isAutocodingReadinessBlocked() ||
-      this.hasCodingFreshnessWarnings() ||
-      this.hasImportedResultsWithoutCoding();
-  }
-
-  readonly isFullCodingStatusCheckLoading = computed<boolean>(() => this.isLoadingAutocodingReadiness());
-
-  get isCodingStatusOverviewPendingManualRefresh(): boolean {
-    return !this.hasLoadedFullCodingStatusOverview() &&
-      this.shouldShowManualCodingStatusRefresh() &&
-      !this.hasAutocodingReadinessLoadFailed() &&
-      !this.isAutocodingReadinessBlocked() &&
-      !this.hasCodingFreshnessWarnings() &&
-      !this.hasImportedResultsWithoutCoding();
-  }
-
-  readonly autoCodingFreshnessWarnings = computed<CodingFreshnessSummaryItemDto[]>(() => getCodingFreshnessAutoCodingWarnings(this.codingFreshnessWarnings()));
-
-  readonly manualCodingFreshnessWarnings = computed<CodingFreshnessSummaryItemDto[]>(() => getCodingFreshnessManualReviewWarnings(this.codingFreshnessWarnings()));
-
-  readonly hasManualCodingFreshnessAction = computed<boolean>(() => this.manualCodingFreshnessWarnings().length > 0 ||
-      this.shouldShowSecondAutocodingWaitingState());
-
-  readonly hasOnlyManualCodingFreshnessWarnings = computed<boolean>(() => hasOnlyManualCodingFreshnessWarnings(this.codingFreshnessWarnings()));
-
-  readonly codingFreshnessAffectedUnits = computed<number>(() => getCodingFreshnessAffectedTaskResultCount(this.codingFreshnessWarnings()));
-
-  readonly codingFreshnessAffectedResponses = computed<number>(() => getCodingFreshnessAffectedResponseCount(this.codingFreshnessWarnings()));
-
-  get codingFreshnessSummaryText(): string {
-    if (this.shouldShowSecondAutocodingWaitingState()) {
-      if (this.manualAppliedResultsOverviewLoadFailed()) {
-        return this.translateService.instant(
-          'coding-management.readiness.manual-results-overview-load-failed'
-        );
-      }
-
-      const remaining = this.manualAppliedResultsOverview()?.remainingResponses || 0;
-      const remainingText = remaining > 0 ?
-        this.translateService.instant(
-          'coding-management.readiness.second-autocoding-waits-remaining',
-          { count: remaining }
-        ) :
-        '';
-
-      return this.translateService.instant(
-        'coding-management.readiness.second-autocoding-waits-summary',
-        { remaining: remainingText }
-      );
-    }
-
-    return getCodingFreshnessSummaryText(this.uiTranslate, this.codingFreshnessWarnings());
-  }
-
-  protected get codingFreshnessExplanationText(): string {
-    if (this.shouldShowSecondAutocodingWaitingState()) {
-      return this.translateService.instant(
-        'coding-management.readiness.second-autocoding-waits-help',
-        { taskResultHelp: this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY) }
-      );
-    }
-
-    return this.uiTranslate(CODING_FRESHNESS_TASK_RESULT_HELP_KEY);
-  }
-
-  get codingFreshnessPanelTitle(): string {
-    if (this.isCodingStatusOverviewPendingManualRefresh) {
-      return this.translateService.instant('coding-management.readiness.title-not-checked');
-    }
-
-    if (this.hasAutocodingReadinessLoadFailed()) {
-      return this.translateService.instant('coding-management.readiness.title-load-failed');
-    }
-
-    if (this.isAutocodingReadinessBlocked()) {
-      return this.translateService.instant('coding-management.readiness.title-blocked');
-    }
-
-    if (this.hasImportedResultsWithoutCoding()) {
-      return this.translateService.instant('coding-management.readiness.title-not-started');
-    }
-
-    if (this.shouldShowSecondAutocodingWaitingState()) {
-      return this.translateService.instant('coding-management.readiness.title-manual-coding-open');
-    }
-
-    return getCodingFreshnessAttentionTitle(this.uiTranslate, this.codingFreshnessWarnings());
-  }
-
-  get autocodingReadinessSummaryText(): string {
-    const autocodingReadinessValue = this.autocodingReadiness();
-
-    if (!autocodingReadinessValue) {
-      return '';
-    }
-
-    return this.translateService.instant(
-      'coding-management.readiness.summary',
-      {
-        rawResponsesTotal: autocodingReadinessValue.rawResponsesTotal,
-        rawResponsesWithRelevantStatus: autocodingReadinessValue.rawResponsesWithRelevantStatus,
-        codeableResponses: autocodingReadinessValue.codeableResponses
-      }
-    );
-  }
-
-  get autocodingReadinessDetailsText(): string {
-    const autocodingReadinessValue = this.autocodingReadiness();
-
-    if (!autocodingReadinessValue) {
-      return '';
-    }
-
-    return [
-      this.translateService.instant(
-        'coding-management.readiness.details-result-units',
-        { count: autocodingReadinessValue.resultUnitKeysTotal }
-      ),
-      this.translateService.instant(
-        'coding-management.readiness.details-unit-files',
-        { count: autocodingReadinessValue.matchedUnitFiles }
-      ),
-      this.translateService.instant(
-        'coding-management.readiness.details-coding-schemes',
-        { count: autocodingReadinessValue.matchedCodingSchemes }
-      ),
-      this.translateService.instant(
-        'coding-management.readiness.details-valid-responses',
-        { count: autocodingReadinessValue.validResponses }
-      )
-    ].join(' · ');
-  }
-
-  get autocodingReadinessMissingUnitPreview(): string {
-    return this.formatPreview(this.autocodingReadiness()?.missingUnitFiles || [], 5);
-  }
-
-  protected get autocodingReadinessMissingCodingSchemePreview(): string {
-    return this.formatPreview(this.autocodingReadiness()?.missingCodingSchemes || [], 5);
-  }
-
-  get autocodingReadinessInvalidCodingSchemePreview(): string {
-    return this.formatPreview(this.autocodingReadiness()?.invalidCodingSchemes || [], 5);
-  }
-
-  get autocodingReadinessInvalidVariablePreview(): string {
-    const samples = this.autocodingReadiness()?.invalidVariableSamples || [];
-    if (samples.length === 0) {
-      return '';
-    }
-
-    const visible = samples.slice(0, 3)
-      .map(sample => {
-        const variablePreview = this.formatPreview(sample.sampleVariableIds, 4);
-        return `${sample.unitName}: ${variablePreview}`;
-      })
-      .join(' · ');
-    const hidden = samples.length - 3;
-
-    return hidden > 0 ?
-      `${visible} · ${this.translateService.instant(
-        'coding-management.readiness.additional-items',
-        { count: hidden }
-      )}` :
-      visible;
-  }
-
-  protected readonly manualCodingFreshnessGuidanceText = computed<string>(() => getCodingFreshnessManualReviewGuidanceText(this.uiTranslate, this.codingFreshnessWarnings()));
-
-  protected readonly codingFreshnessGroupPreview = computed<string>(() => {
-    const groupNames = this.codingFreshnessScope()?.groupNames || [];
-    if (groupNames.length === 0) {
-      return '';
-    }
-    const visible = groupNames.slice(0, 4).join(', ');
-    const hidden = groupNames.length - 4;
-    return hidden > 0 ? `${visible} +${hidden}` : visible;
-  });
-
-  hasFreshnessAutoCodingWork(version: 'v1' | 'v3'): boolean {
-    return this.autoCodingFreshnessWarnings().some(item => item.version === version);
-  }
-
-  getFreshnessVersionLabel(version: 'v1' | 'v2' | 'v3'): string {
-    return getCodingFreshnessVersionLabel(this.uiTranslate, version);
-  }
-
-  getFreshnessStateLabel(state: CodingFreshnessState): string {
-    return getCodingFreshnessStateLabel(this.uiTranslate, state);
-  }
-
-  getFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string {
-    if (item.version === 'v3' && this.isSecondAutocodingWaitingForManualCoding()) {
-      const count = getCodingFreshnessAffectedTaskResultCount([item]);
-      const countLabel = `${count} ${count === 1 ? this.uiTranslate('ui-text.coding-management.task-result-singular') : this.uiTranslate('ui-text.coding-management.task-result-plural')}`;
-      return this.translateService.instant(
-        'coding-management.readiness.second-autocoding-waits-chip',
-        {
-          version: getCodingFreshnessVersionLabel(this.uiTranslate, item.version),
-          count: countLabel
-        }
-      );
-    }
-
-    return getCodingFreshnessChipLabel(this.uiTranslate, item);
-  }
-
-  protected getFreshnessAutoCodingButtonLabel(version: 'v1' | 'v3'): string {
-    return getCodingFreshnessAutoCodingButtonLabel(this.uiTranslate, this.autoCodingFreshnessWarnings(), version);
-  }
-
   private startFreshnessJobPolling(
     jobId: string,
     workspaceId = this.freshnessPolling.workspaceId || this.appService.selectedWorkspaceId
@@ -1078,7 +823,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
   }
 
   private readonly isSecondAutocodingWaitingForManualCoding = this.statusData.isSecondAutocodingWaiting;
-  private readonly shouldShowSecondAutocodingWaitingState = this.statusData.shouldShowSecondAutocodingWaiting;
 
   private stopFreshnessJobPolling(): void {
     this.freshnessPolling.stop();
@@ -1399,17 +1143,6 @@ export class CodingManagementComponent implements OnInit, OnDestroy {
         return typeof value === 'string' ? value.trim() !== '' : value === true;
       }
     );
-  }
-
-  private formatPreview(values: string[], maxItems: number): string {
-    if (values.length === 0) {
-      return '';
-    }
-
-    const visible = values.slice(0, maxItems).join(', ');
-    const hidden = values.length - maxItems;
-
-    return hidden > 0 ? `${visible} +${hidden}` : visible;
   }
 
   protected openItemListDialog(): void {

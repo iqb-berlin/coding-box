@@ -1,3 +1,4 @@
+import { By } from '@angular/platform-browser';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
@@ -13,6 +14,8 @@ import {
   throwError
 } from 'rxjs';
 import { PageEvent } from '@angular/material/paginator';
+import { CodingStatusDataFacade } from './services/coding-status-data.facade';
+import { CodingStatusPanelComponent } from './coding-status-panel.component';
 import { GermanTranslationsTestingModule, translateGerman } from '../../../../testing/german-translations';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
 import { CodingManagementComponent } from './coding-management.component';
@@ -42,6 +45,14 @@ import {
 describe('CodingManagementComponent', () => {
   let component: CodingManagementComponent;
   let fixture: ComponentFixture<CodingManagementComponent>;
+
+  const statusData = (view = fixture) => view.debugElement.injector.get(CodingStatusDataFacade);
+
+  function statusPanel(view = fixture): CodingStatusPanelComponent {
+    view.detectChanges();
+    return view.debugElement.query(By.directive(CodingStatusPanelComponent)).componentInstance;
+  }
+
   let mockCodingManagementService: jest.Mocked<Partial<CodingManagementService>>;
   let mockUiService: jest.Mocked<Partial<CodingManagementUiService>>;
   let mockDialog: jest.Mocked<Partial<MatDialog>>;
@@ -388,12 +399,11 @@ describe('CodingManagementComponent', () => {
         .mockReturnValueOnce(codingFreshnessSubject.asObservable());
 
       const isolatedFixture = TestBed.createComponent(CodingManagementComponent);
-      const isolatedComponent = isolatedFixture.componentInstance;
       isolatedFixture.detectChanges();
 
       const text = isolatedFixture.nativeElement.textContent;
-      expect(isolatedComponent.isLoadingCodingFreshness()).toBe(true);
-      expect(isolatedComponent.isFullCodingStatusCheckLoading()).toBe(false);
+      expect(statusData(isolatedFixture).isLoadingCodingFreshness()).toBe(true);
+      expect(statusData(isolatedFixture).isLoadingAutocodingReadiness()).toBe(false);
       expect(text).toContain('Der vollständige Kodierstand wurde noch nicht geprüft');
       expect(text).not.toContain('Zustand wird geprüft');
       expect(isolatedFixture.nativeElement.querySelector('.coding-freshness-state-spinner')).toBeNull();
@@ -461,9 +471,9 @@ describe('CodingManagementComponent', () => {
       expect(isolatedComponent.autoRefreshManualCodingJobs()).toBe(false);
       expect(mockTestPersonCodingService.getCachedCodingStatusOverview).toHaveBeenCalledWith(1, 1);
       expect(mockTestPersonCodingService.getCachedAutocodingReadiness).not.toHaveBeenCalled();
-      expect(isolatedComponent.autocodingReadiness()?.readiness).toBe('READY');
+      expect(statusData(isolatedFixture).autocodingReadiness()?.readiness).toBe('READY');
       expect(isolatedComponent.hasLoadedFullCodingStatusOverview()).toBe(true);
-      expect(isolatedComponent.isCodingStatusOverviewPendingManualRefresh).toBe(false);
+      expect(statusPanel(isolatedFixture).isCodingStatusOverviewPendingManualRefresh).toBe(false);
 
       isolatedFixture.destroy();
     });
@@ -499,22 +509,22 @@ describe('CodingManagementComponent', () => {
       expect(mockTestPersonCodingService.getCachedCodingStatusOverview).toHaveBeenCalledWith(1, 1);
       expect(mockTestPersonCodingService.getCachedAutocodingReadiness).toHaveBeenCalledWith(1, 1);
       expect(mockTestPersonCodingService.getAutocodingReadiness).not.toHaveBeenCalled();
-      expect(isolatedComponent.autocodingReadiness()?.readiness).toBe('READY');
+      expect(statusData(isolatedFixture).autocodingReadiness()?.readiness).toBe('READY');
       expect(isolatedComponent.shouldShowManualCodingStatusRefresh()).toBe(true);
-      expect(isolatedComponent.isCodingStatusOverviewPendingManualRefresh).toBe(true);
+      expect(statusPanel(isolatedFixture).isCodingStatusOverviewPendingManualRefresh).toBe(true);
 
       isolatedFixture.destroy();
     });
 
     it('should keep the manual full status refresh available after the initial light load', () => {
       expect(component.shouldShowManualCodingStatusRefresh()).toBe(true);
-      expect(component.isCodingStatusOverviewPendingManualRefresh).toBe(true);
+      expect(statusPanel().isCodingStatusOverviewPendingManualRefresh).toBe(true);
 
       component.refreshCodingStatusOverview();
 
       expect(mockTestPersonCodingService.getAutocodingReadiness).toHaveBeenCalledWith(1, 1, true);
       expect(component.shouldShowManualCodingStatusRefresh()).toBe(false);
-      expect(component.isCodingStatusOverviewPendingManualRefresh).toBe(false);
+      expect(statusPanel().isCodingStatusOverviewPendingManualRefresh).toBe(false);
     });
 
     it('should load manual applied results on init when second auto-coding freshness is open', () => {
@@ -561,7 +571,7 @@ describe('CodingManagementComponent', () => {
       component.refreshCodingStatusOverview();
       fixture.detectChanges();
 
-      expect(component.isFullCodingStatusCheckLoading()).toBe(true);
+      expect(statusData().isLoadingAutocodingReadiness()).toBe(true);
       expect(fixture.nativeElement.textContent).toContain('Zustand wird geprüft');
       expect(fixture.nativeElement.querySelector('.coding-freshness-state-spinner')).not.toBeNull();
 
@@ -865,7 +875,7 @@ describe('CodingManagementComponent', () => {
 
   describe('Autocoding Readiness', () => {
     it('should treat blocked readiness as coding attention with diagnostic text', () => {
-      component.autocodingReadiness.set({
+      statusData().autocodingReadiness.set({
         workspaceId: 1,
         autoCoderRun: 1,
         readiness: 'BLOCKED',
@@ -890,13 +900,13 @@ describe('CodingManagementComponent', () => {
         }]
       });
 
-      expect(component.hasCodingFreshnessAttention).toBe(true);
-      expect(component.codingFreshnessPanelTitle).toBe('Auto-Coding 1 nicht möglich');
-      expect(component.autocodingReadinessSummaryText).toContain('18787 Rohantworten vorhanden');
-      expect(component.autocodingReadinessDetailsText).toContain('0 Antworten mit passender Kodier-Variable');
-      expect(component.autocodingReadinessMissingUnitPreview).toBe('UNIT_A, UNIT_B, UNIT_C, UNIT_D, UNIT_E +1');
-      expect(component.autocodingReadinessInvalidCodingSchemePreview).toBe('SCHEME_B');
-      expect(component.autocodingReadinessInvalidVariablePreview).toBe('UNIT_A: VAR_A, VAR_B, VAR_C, VAR_D +1');
+      expect(statusPanel().hasCodingFreshnessAttention).toBe(true);
+      expect(statusPanel().codingFreshnessPanelTitle).toBe('Auto-Coding 1 nicht möglich');
+      expect(statusPanel().autocodingReadinessSummaryText).toContain('18787 Rohantworten vorhanden');
+      expect(statusPanel().autocodingReadinessDetailsText).toContain('0 Antworten mit passender Kodier-Variable');
+      expect(statusPanel().autocodingReadinessMissingUnitPreview).toBe('UNIT_A, UNIT_B, UNIT_C, UNIT_D, UNIT_E +1');
+      expect(statusPanel().autocodingReadinessInvalidCodingSchemePreview).toBe('SCHEME_B');
+      expect(statusPanel().autocodingReadinessInvalidVariablePreview).toBe('UNIT_A: VAR_A, VAR_B, VAR_C, VAR_D +1');
     });
 
     it('should expose readiness load failures as attention', () => {
@@ -905,9 +915,9 @@ describe('CodingManagementComponent', () => {
 
       component.loadAutocodingReadiness();
 
-      expect(component.hasAutocodingReadinessLoadFailed()).toBe(true);
-      expect(component.hasCodingFreshnessAttention).toBe(true);
-      expect(component.codingFreshnessPanelTitle).toBe('Auto-Coding-Prüfung nicht verfügbar');
+      expect(statusData().autocodingReadinessLoadFailed()).toBe(true);
+      expect(statusPanel().hasCodingFreshnessAttention).toBe(true);
+      expect(statusPanel().codingFreshnessPanelTitle).toBe('Auto-Coding-Prüfung nicht verfügbar');
     });
 
     it('should force-refresh autocoding readiness when requested', () => {
@@ -922,9 +932,9 @@ describe('CodingManagementComponent', () => {
       component.autoRefreshManualCodingJobs.set(false);
       component.hasLoadedFullCodingStatusOverview.set(false);
 
-      expect(component.isCodingStatusOverviewPendingManualRefresh).toBe(true);
-      expect(component.hasCodingFreshnessAttention).toBe(true);
-      expect(component.codingFreshnessPanelTitle).toBe('Kodierstand nicht automatisch geprüft');
+      expect(statusPanel().isCodingStatusOverviewPendingManualRefresh).toBe(true);
+      expect(statusPanel().hasCodingFreshnessAttention).toBe(true);
+      expect(statusPanel().codingFreshnessPanelTitle).toBe('Kodierstand nicht automatisch geprüft');
 
       fixture.detectChanges();
       const freshnessPanel = fixture.nativeElement.querySelector(
@@ -936,7 +946,7 @@ describe('CodingManagementComponent', () => {
     });
 
     it('should keep second auto-coding waiting while manual coding results are still open', () => {
-      component.codingFreshnessSummary.set({
+      statusData().codingFreshnessSummary.set({
         workspaceId: 1,
         currentRevision: 2,
         items: [
@@ -948,7 +958,7 @@ describe('CodingManagementComponent', () => {
           }
         ]
       });
-      component.manualAppliedResultsOverview.set({
+      statusData().manualAppliedResultsOverview.set({
         totalIncompleteResponses: 671,
         appliedResponses: 210,
         remainingResponses: 461,
@@ -961,14 +971,14 @@ describe('CodingManagementComponent', () => {
         aggregatedDuplicateCases: 0
       });
 
-      expect(component.hasCodingFreshnessWarnings()).toBe(true);
-      expect(component.codingFreshnessPanelTitle).toBe('Manuelle Kodierung abschließen');
-      expect(component.codingFreshnessSummaryText).toContain('Auto-Coding 2 ist der nächste Schritt');
-      expect(component.codingFreshnessSummaryText).toContain('461 manuelle Kodierergebnisse offen');
-      expect(component.hasFreshnessAutoCodingWork('v3')).toBe(false);
-      expect(component.hasManualCodingFreshnessAction()).toBe(true);
-      expect(component.codingFreshnessChipWarnings()).toHaveLength(1);
-      expect(component.getFreshnessChipLabel(component.codingFreshnessChipWarnings()[0])).toBe(
+      expect(statusPanel().hasCodingFreshnessWarnings()).toBe(true);
+      expect(statusPanel().codingFreshnessPanelTitle).toBe('Manuelle Kodierung abschließen');
+      expect(statusPanel().codingFreshnessSummaryText).toContain('Auto-Coding 2 ist der nächste Schritt');
+      expect(statusPanel().codingFreshnessSummaryText).toContain('461 manuelle Kodierergebnisse offen');
+      expect(statusPanel().hasFreshnessAutoCodingWork('v3')).toBe(false);
+      expect(statusPanel().hasManualCodingFreshnessAction()).toBe(true);
+      expect(statusPanel().codingFreshnessChipWarnings()).toHaveLength(1);
+      expect(statusPanel().getFreshnessChipLabel(statusPanel().codingFreshnessChipWarnings()[0])).toBe(
         'Auto-Coding 2: 671 Aufgabenbearbeitungen wartet'
       );
 
@@ -990,7 +1000,7 @@ describe('CodingManagementComponent', () => {
     });
 
     it('should keep earlier coding freshness warnings visible while second auto-coding waits', () => {
-      component.codingFreshnessSummary.set({
+      statusData().codingFreshnessSummary.set({
         workspaceId: 1,
         currentRevision: 2,
         items: [
@@ -1008,7 +1018,7 @@ describe('CodingManagementComponent', () => {
           }
         ]
       });
-      component.manualAppliedResultsOverview.set({
+      statusData().manualAppliedResultsOverview.set({
         totalIncompleteResponses: 671,
         appliedResponses: 210,
         remainingResponses: 461,
@@ -1021,20 +1031,20 @@ describe('CodingManagementComponent', () => {
         aggregatedDuplicateCases: 0
       });
 
-      expect(component.codingFreshnessPanelTitle).toBe('Auto-Coding starten');
-      expect(component.codingFreshnessSummaryText).toBe(
+      expect(statusPanel().codingFreshnessPanelTitle).toBe('Auto-Coding starten');
+      expect(statusPanel().codingFreshnessSummaryText).toBe(
         '10 Aufgabenbearbeitungen benötigen Auto-Coding 1. ' +
         'Dabei werden 50 Antwortwerte berücksichtigt.'
       );
-      expect(component.hasFreshnessAutoCodingWork('v1')).toBe(true);
-      expect(component.hasFreshnessAutoCodingWork('v3')).toBe(false);
-      expect(component.codingFreshnessChipWarnings()).toEqual([
+      expect(statusPanel().hasFreshnessAutoCodingWork('v1')).toBe(true);
+      expect(statusPanel().hasFreshnessAutoCodingWork('v3')).toBe(false);
+      expect(statusPanel().codingFreshnessChipWarnings()).toEqual([
         expect.objectContaining({ version: 'v1' })
       ]);
     });
 
     it('should expose second auto-coding work after manual coding results are complete', () => {
-      component.codingFreshnessSummary.set({
+      statusData().codingFreshnessSummary.set({
         workspaceId: 1,
         currentRevision: 2,
         items: [
@@ -1046,7 +1056,7 @@ describe('CodingManagementComponent', () => {
           }
         ]
       });
-      component.manualAppliedResultsOverview.set({
+      statusData().manualAppliedResultsOverview.set({
         totalIncompleteResponses: 671,
         appliedResponses: 671,
         remainingResponses: 0,
@@ -1059,16 +1069,16 @@ describe('CodingManagementComponent', () => {
         aggregatedDuplicateCases: 0
       });
 
-      expect(component.hasCodingFreshnessWarnings()).toBe(true);
-      expect(component.hasFreshnessAutoCodingWork('v3')).toBe(true);
-      expect(component.codingFreshnessSummaryText).toBe(
+      expect(statusPanel().hasCodingFreshnessWarnings()).toBe(true);
+      expect(statusPanel().hasFreshnessAutoCodingWork('v3')).toBe(true);
+      expect(statusPanel().codingFreshnessSummaryText).toBe(
         '671 Aufgabenbearbeitungen benötigen Auto-Coding 2. ' +
         'Dabei werden 5098 Antwortwerte berücksichtigt.'
       );
     });
 
     it('should keep second auto-coding blocked when manual result overview cannot be loaded', () => {
-      component.codingFreshnessSummary.set({
+      statusData().codingFreshnessSummary.set({
         workspaceId: 1,
         currentRevision: 2,
         items: [
@@ -1084,14 +1094,14 @@ describe('CodingManagementComponent', () => {
 
       component.loadManualAppliedResultsOverview();
 
-      expect(component.manualAppliedResultsOverview()).toBeNull();
-      expect(component.manualAppliedResultsOverviewLoadFailed()).toBe(true);
-      expect(component.hasFreshnessAutoCodingWork('v3')).toBe(false);
-      expect(component.codingFreshnessSummaryText).toContain('konnte nicht geprüft werden');
+      expect(statusData().manualAppliedResultsOverview()).toBeNull();
+      expect(statusData().manualAppliedResultsOverviewLoadFailed()).toBe(true);
+      expect(statusPanel().hasFreshnessAutoCodingWork('v3')).toBe(false);
+      expect(statusPanel().codingFreshnessSummaryText).toContain('konnte nicht geprüft werden');
     });
 
     it('should not start second auto-coding while manual coding results are still open', () => {
-      component.codingFreshnessSummary.set({
+      statusData().codingFreshnessSummary.set({
         workspaceId: 1,
         currentRevision: 2,
         items: [
@@ -1103,7 +1113,7 @@ describe('CodingManagementComponent', () => {
           }
         ]
       });
-      component.manualAppliedResultsOverview.set({
+      statusData().manualAppliedResultsOverview.set({
         totalIncompleteResponses: 671,
         appliedResponses: 210,
         remainingResponses: 461,
@@ -1130,7 +1140,7 @@ describe('CodingManagementComponent', () => {
     it('should show a start indicator while the freshness coding request is pending', () => {
       const startRequest$ = new Subject<never>();
       (mockTestPersonCodingService.startFreshnessCoding as jest.Mock).mockReturnValueOnce(startRequest$);
-      component.codingFreshnessSummary.set({
+      statusData().codingFreshnessSummary.set({
         workspaceId: 1,
         currentRevision: 2,
         items: [
@@ -1493,12 +1503,12 @@ describe('CodingManagementComponent', () => {
       autoCodingCompletedSubject.next({ jobId: 'other-job' });
 
       expect(component.activeFreshnessJobId()).toBe('freshness-job-1');
-      expect(component.activeFreshnessJobProgress()).toBe(42);
+      expect(statusPanel().activeFreshnessJobProgress()).toBe(42);
 
       autoCodingCompletedSubject.next({ jobId: 'freshness-job-1' });
 
       expect(component.activeFreshnessJobId()).toBeNull();
-      expect(component.activeFreshnessJobProgress()).toBeNull();
+      expect(statusPanel().activeFreshnessJobProgress()).toBeNull();
     });
   });
 

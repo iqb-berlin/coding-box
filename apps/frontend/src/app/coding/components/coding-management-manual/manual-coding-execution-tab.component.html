@@ -1,0 +1,194 @@
+@if (active()) {
+  <coding-box-manual-coding-execution-view />
+}
+
+<div [hidden]="!active()" id="manual-execution" class="coding-jobs-container manual-section-block">
+  <h3 class="manual-section-title">
+    {{ 'coding.trainings.table.jobs' | translate }}
+    <button
+      mat-icon-button
+      (click)="showCodingJobsInfo.set(!showCodingJobsInfo())"
+      [matTooltip]="'coding-management-manual.coding-jobs.info-tooltip' | translate"
+      [attr.aria-label]="'coding-management-manual.coding-jobs.info-tooltip' | translate"
+      class="section-info-button"
+    >
+      <mat-icon class="section-info-icon">info</mat-icon>
+    </button>
+  </h3>
+  @if (showCodingJobsInfo()) {
+    <div class="info-alert coding-jobs-info">
+      <mat-icon class="info-alert-icon">assignment</mat-icon>
+      <div class="info-alert-content">
+        <strong>{{ 'coding-management-manual.coding-jobs.info-title' | translate }}</strong>
+        <span>{{ 'coding-management-manual.coding-jobs.info-desc' | translate }}</span>
+      </div>
+    </div>
+  }
+  <div class="manual-tab-actions">
+    <button
+      mat-stroked-button
+      color="primary"
+      type="button"
+      [disabled]="isStartingManualExport() || isLoadingCodersForExport()"
+      (click)="openExecutionExport()"
+    >
+      <mat-icon>download</mat-icon>
+      {{ 'workspace.export' | translate }}
+    </button>
+    @if (canManageManualCodingJobs()) {
+      <button mat-stroked-button color="primary" type="button" (click)="openExecutionTransferCases()">
+        <mat-icon>swap_horiz</mat-icon>
+        {{ 'ui-text.coding-jobs.transfer-cases' | translate }}
+      </button>
+    }
+    <button mat-stroked-button color="primary" type="button" (click)="openExecutionReliability()">
+      <mat-icon>analytics</mat-icon>
+      {{ 'coding.trainings.compare.reliability-title' | translate }}
+    </button>
+    <button mat-stroked-button color="primary" type="button" (click)="reviewRequested.emit()">
+      <mat-icon>compare</mat-icon>
+      {{ 'ui-text.coding-jobs.double-coding-review' | translate }}
+    </button>
+    @if (showRefresh()) {
+      <button
+        mat-stroked-button
+        color="primary"
+        type="button"
+        (click)="refreshRequested.emit()"
+        [attr.aria-label]="'coding-management-manual.buttons.refresh-execution-aria' | translate"
+      >
+        <mat-icon>refresh</mat-icon>
+        {{ 'coding-management-manual.buttons.refresh' | translate }}
+      </button>
+    }
+  </div>
+  @if (showLoadHint()) {
+    <div class="info-alert manual-refresh-hint">
+      <mat-icon class="info-alert-icon">refresh</mat-icon>
+      <div class="info-alert-content">
+        <strong>{{ 'coding-management-manual.manual-load-hint.title' | translate }}</strong>
+        <span>{{ 'coding-management-manual.manual-load-hint.execution' | translate }}</span>
+      </div>
+    </div>
+  }
+  @if (renderData()) {
+    @defer (on immediate) {
+      <coding-box-coding-jobs
+        #productiveCodingJobs
+        [jobScope]="'productive'"
+        [showTrainingFilter]="false"
+        [showComparisonActions]="false"
+        [showTransferAction]="false"
+        [showApplyActions]="false"
+        [showRefreshAction]="showRefresh()"
+        [autoReloadOnFocus]="false"
+        (jobsChanged)="jobsChanged.emit()"
+      ></coding-box-coding-jobs>
+    } @loading (after 100ms) {
+      <p role="status">{{ 'deferred-view.loading' | translate }}</p>
+    } @error {
+      <p role="alert">{{ 'deferred-view.error' | translate }}</p>
+    }
+  }
+</div>
+
+@let caseCoverageOverviewValue = caseCoverageOverview();
+@if (active() && caseCoverageOverviewValue) {
+  <div class="case-coverage-section statistics-section" [class.blurred-content]="isLoadingCaseCoverage()">
+    <div class="statistics-card">
+      <h2 class="section-title section-title-with-action">
+        {{ 'ui-text.coding-management-manual.cases-in-jobs' | translate }}
+        <button
+          mat-icon-button
+          (click)="showCaseCoverageInfo.set(!showCaseCoverageInfo())"
+          [matTooltip]="'coding-management-manual.case-coverage.info-tooltip' | translate"
+          [attr.aria-label]="'coding-management-manual.case-coverage.info-tooltip' | translate"
+          class="section-info-button"
+        >
+          <mat-icon class="section-info-icon">info</mat-icon>
+        </button>
+      </h2>
+      @if (showCaseCoverageInfo()) {
+        <div class="info-alert case-coverage-info">
+          <mat-icon class="info-alert-icon">info_outline</mat-icon>
+          <div class="info-alert-content">
+            <strong>{{ 'coding-management-manual.case-coverage.info-total-title' | translate }}</strong>
+            <span class="info-alert-text-spaced">{{
+              'coding-management-manual.case-coverage.info-total-desc' | translate
+            }}</span>
+            <strong>{{ 'coding-management-manual.case-coverage.info-assigned-title' | translate }}</strong>
+            <span>{{ 'coding-management-manual.case-coverage.info-assigned-desc' | translate }}</span>
+          </div>
+        </div>
+      }
+      <div class="coverage-stats">
+        <div class="stat-item">
+          <span class="stat-label">{{
+            'ui-text.coding-management-manual.total-effective-cases' | translate
+          }}</span>
+          <span class="stat-value">{{ caseCoverageOverviewValue.effectiveTotalCasesToCode }}</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-label">{{
+            'ui-text.coding-management-manual.work-cases-in-jobs' | translate
+          }}</span>
+          <span class="stat-value covered">{{ caseCoverageOverviewValue.effectiveCasesInJobs }}</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-label">{{
+            'ui-text.coding-management-manual.double-coded-cases' | translate
+          }}</span>
+          <span class="stat-value">{{ caseCoverageOverviewValue.doubleCodedCases }}</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-label">{{
+            'ui-text.coding-management-manual.single-coded-cases' | translate
+          }}</span>
+          <span class="stat-value">{{ effectiveSingleCodedCases() }}</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-label">{{
+            'ui-text.coding-management-manual.unassigned-work-cases' | translate
+          }}</span>
+          <span class="stat-value missing">{{ caseCoverageOverviewValue.effectiveUnassignedCases }}</span>
+        </div>
+        <div class="stat-item">
+          <span class="stat-label">{{ 'ui-text.coding-management-manual.coverage-rate' | translate }}</span>
+          <span class="stat-value percentage"
+            >{{ caseCoverageOverviewValue.coveragePercentage | number: '1.1-1' }}%</span
+          >
+        </div>
+      </div>
+      @if (caseCoverageOverviewValue.aggregationActive) {
+        <div class="aggregation-note">
+          <mat-icon>filter_alt</mat-icon>
+          <span>
+            {{
+              'coding-management-manual.coding-progress.aggregation-note'
+                | translate
+                  : {
+                      rawCases: caseCoverageOverviewValue.totalCasesToCode,
+                      effectiveCases: caseCoverageOverviewValue.effectiveTotalCasesToCode,
+                      threshold: caseCoverageOverviewValue.aggregationThreshold,
+                      collapsedCases: caseCoverageOverviewValue.aggregatedDuplicateCases
+                    }
+            }}
+          </span>
+        </div>
+      }
+      <div class="coverage-bar">
+        <div class="coverage-fill" [style.width.%]="caseCoverageOverviewValue.coveragePercentage"></div>
+      </div>
+    </div>
+    @if (isLoadingCaseCoverage()) {
+      <div class="loading-overlay">
+        <div class="loading-content">
+          <mat-spinner diameter="40"></mat-spinner>
+          <div class="loading-text">
+            {{ 'coding-management-manual.loading.case-coverage' | translate }}
+          </div>
+        </div>
+      </div>
+    }
+  </div>
+}

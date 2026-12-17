@@ -18,8 +18,6 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
-import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { MatTooltipModule } from '@angular/material/tooltip';
 import { FormsModule } from '@angular/forms';
 import { CommonModule } from '@angular/common';
 import { SelectionModel } from '@angular/cdk/collections';
@@ -29,9 +27,9 @@ import {
   debounceTime, distinctUntilChanged, filter as filterWorkspace, Subject, take, takeUntil
 } from 'rxjs';
 import { TrainingComparisonCoders } from './training-comparison-coders';
+import { TrainingReliabilityPanelComponent } from './training-reliability-panel.component';
 import { ComparisonWarning, trainingComparisonWarnings } from './training-comparison-warnings';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
-import { variableKey } from '../../utils/variable-key.util';
 import { TrainingDiscussionRecovery, TrainingDiscussionRecoveryDraft } from './training-discussion-recovery.service';
 import { mapDiscussionCodeForDisplay } from './training-discussion-values';
 import { TrainingDiscussionEditorFacade, DiscussionEditContext } from './training-discussion-editor.facade';
@@ -45,16 +43,11 @@ import {
 } from './comparison-view.models';
 import { TrainingComparisonSelectionComponent } from './training-comparison-selection.component';
 import { TrainingComparisonTableComponent, ComparisonTableRow } from './training-comparison-table.component';
-import { VariableKappaSummary } from './training-reliability';
 import { TrainingReliabilityFacade, TrainingReliabilityContext } from './training-reliability.facade';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
-import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
 import { reviewCodeSelections as buildReviewCodeSelections, findReplayRow } from './training-comparison-replay';
 import { PostMessage, PostMessageService } from '../../../core/services/post-message.service';
 import { CodingTrainingBackendService } from '../../services/coding-training-backend.service';
-import type {
-  TrainingKappaVariableDto as KappaVariable
-} from '../../../../../../../api-dto/coding/training-kappa-statistics.dto';
 import { CoderTraining } from '../../models/coder-training.model';
 import { CodingStatisticsService } from '../../services/coding-statistics.service';
 import { AppService } from '../../../core/services/app.service';
@@ -162,14 +155,11 @@ const TABLE_FILTER_DEBOUNCE_MS = 400;
     MatInputModule,
     MatRadioModule,
     MatSelectModule,
-    MatSlideToggleModule,
-    MatTooltipModule
+    TrainingReliabilityPanelComponent
   ]
 })
 export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
   private readonly uiTranslate = injectUiTranslator();
-
-  protected readonly variableKey = variableKey;
 
   readonly permissions = inject(CodingPermissionsService);
 
@@ -182,8 +172,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
   protected dialogRef = inject<MatDialogRef<CodingResultsComparisonComponent>>(MatDialogRef);
   data = inject<CodingResultsComparisonDialogData>(MAT_DIALOG_DATA);
   private paginatorIntl = inject(MatPaginatorIntl);
-
-  protected readonly onActionKeydown = activateOnKeyboard;
 
   private codingTrainingBackendService = inject(CodingTrainingBackendService);
   private translate = inject(TranslateService);
@@ -206,7 +194,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
   private readonly comparisons = inject(TrainingComparisonDataFacade);
   readonly isLoading = this.comparisons.isLoading;
   private readonly reliability = inject(TrainingReliabilityFacade);
-  readonly isLoadingKappa = this.reliability.isLoading;
   private readonly discussionApply = inject(TrainingDiscussionApplyFacade);
   protected readonly isApplyingDiscussionResults = this.discussionApply.isApplyingDiscussionResults;
   dataSource = new MatTableDataSource<TrainingComparison | WithinTrainingComparison>([]);
@@ -314,9 +301,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
   readonly useWeightedMean = this.reliability.useWeightedMean;
   readonly useCodeLevel = this.reliability.useCodeLevel; // true = code level, false = score level
   readonly isExportingReliability = this.reliability.isExporting;
-
-  readonly originalKappaStatistics = this.reliability.originalStatistics;
-  readonly variableKappaSummaries = this.reliability.variableKappaSummaries;
 
   readonly codingIssueLabelMap: Record<number, string> = {
     [-1]: 'coding.trainings.compare.issue-uncertain',
@@ -663,10 +647,6 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
       this.hasActiveFilters() &&
       this.totalItems === 0
     );
-  }
-
-  protected hasKappaNoDoubleCodingState(): boolean {
-    return this.kappaStatistics()?.workspaceSummary.totalDoubleCodedResponses === 0;
   }
 
   protected getSelectedWithinTraining(): CoderTraining | undefined {
@@ -1408,63 +1388,11 @@ export class CodingResultsComparisonComponent implements OnInit, OnDestroy {
     window.URL.revokeObjectURL(url);
   }
 
-  setWeightingMethod(weighted: boolean): void {
-    this.reliability.setWeightingMethod(weighted);
-  }
-
-  setCalculationLevel(codeLevel: boolean): void {
-    this.reliability.setCalculationLevel(codeLevel);
-  }
-
-  private buildVariableSummaryKey(unitName: string, variableId: string): string {
-    return `${unitName}::${variableId}`;
-  }
-
-  protected getVariableSummary(variable: Pick<KappaVariable, 'unitName' | 'variableId'>): VariableKappaSummary | undefined {
-    const key = this.buildVariableSummaryKey(variable.unitName, variable.variableId);
-    return this.variableKappaSummaries().find(summary => summary.key === key);
-  }
-
-  protected getVariableLabel(variable: Pick<KappaVariable, 'unitName' | 'variableId'>): string {
-    return `${variable.unitName} - ${variable.variableId}`;
-  }
-
-  protected getKappaCellClass(kappa: number | null): string {
-    if (kappa === null) {
-      return 'kappa-na';
-    }
-    if (kappa < 0.4) {
-      return 'kappa-low';
-    }
-    if (kappa < 0.6) {
-      return 'kappa-fair';
-    }
-    if (kappa < 0.81) {
-      return 'kappa-moderate';
-    }
-    if (kappa <= 0.95) {
-      return 'kappa-good';
-    }
-    return 'kappa-perfect';
-  }
-
   private resetKappaState(): void {
     this.reliability.resetStatistics();
   }
 
-  protected toggleKappaStatistics(): void {
-    this.showKappaStatistics.set(!this.showKappaStatistics());
-    if (this.showKappaStatistics() && !this.kappaStatistics()) {
-      this.loadKappaStatistics();
-    }
-  }
-
-  protected toggleWeightingMethod(): void {
-    this.reliability.reset();
-    this.loadKappaStatistics();
-  }
-
-  protected toggleCalculationLevel(): void {
+  reloadReliability(): void {
     this.reliability.reset();
     this.loadKappaStatistics();
   }

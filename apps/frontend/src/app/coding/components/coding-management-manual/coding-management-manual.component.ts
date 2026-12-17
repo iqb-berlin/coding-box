@@ -1,5 +1,4 @@
-import { CdkTrapFocus } from '@angular/cdk/a11y';
-import { CommonModule, DOCUMENT } from '@angular/common';
+import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -11,16 +10,9 @@ import {
   viewChild
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { FormsModule } from '@angular/forms';
-import { MatAnchor, MatButton, MatIconButton } from '@angular/material/button';
-import { MatCheckboxModule } from '@angular/material/checkbox';
-import { MatDialogModule } from '@angular/material/dialog';
-import { MatFormFieldModule } from '@angular/material/form-field';
+import { MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
-import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -30,10 +22,12 @@ import {
 } from 'rxjs';
 import { completionReadinessTitle } from './manual-completion-readiness';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
-import { variableKey } from '../../utils/variable-key.util';
 import { ManualCodingPreparationViewComponent } from './manual-coding-preparation-view.component';
 import { ManualCodingPlanningViewComponent } from './manual-coding-planning-view.component';
-import { ManualCodingExecutionViewComponent } from './manual-coding-execution-view.component';
+import { ManualCodingExecutionTabComponent } from './manual-coding-execution-tab.component';
+import { ManualCodingStatusPanelComponent } from './manual-coding-status-panel.component';
+import { ManualCodingTrainingEditorComponent } from './manual-coding-training-editor.component';
+import { ManualCodingTrainingTabComponent } from './manual-coding-training-tab.component';
 import { ManualCodingCompletionViewComponent } from './manual-coding-completion-view.component';
 import { ManualCodingViewState } from './manual-coding-view-state.service';
 import { ManualCodingCompletionFacade } from './manual-coding-completion.facade';
@@ -41,12 +35,6 @@ import { CodingJobsReloadScope, ManualCodingJobsRefreshFacade } from './manual-c
 import { ManualCodingTabLoader } from './manual-coding-tab-loader';
 import { ManualCodingRefreshWorkflowFacade, ManualCodingTabLoadOptions } from './manual-coding-refresh-workflow.facade';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
-import { CoderTraining } from '../../models/coder-training.model';
-import { CoderTrainingComponent } from '../coder-training/coder-training.component';
-import { CoderTrainingsListComponent } from '../coder-trainings-list/coder-trainings-list.component';
-import { CodingJobDefinitionsComponent } from '../coding-job-definitions/coding-job-definitions.component';
-import { CodingJobsComponent } from '../coding-jobs/coding-jobs.component';
-import { VariableBundleManagerComponent } from '../variable-bundle-manager/variable-bundle-manager.component';
 import { ManualCodingAggregationFacade } from './manual-coding-aggregation.facade';
 import { ManualCodingAnalysisFacade } from './manual-coding-analysis.facade';
 import { ManualCodingExportWorkflowFacade } from './manual-coding-export-workflow.facade';
@@ -70,15 +58,7 @@ import { TestPersonCodingService } from '../../services/test-person-coding.servi
 import { AppService } from '../../../core/services/app.service';
 
 import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
-import { CodingFreshnessSummaryItemDto } from '../../../../../../../api-dto/coding/coding-freshness.dto';
 import { UserBackendService } from '../../../shared/services/user/user-backend.service';
-import { manualCodingFreshnessPanel } from './manual-coding-freshness-panel';
-import {
-  getCodingFreshnessAutoCodingWarnings,
-  getCodingFreshnessChipLabel,
-  getCodingFreshnessManualReviewWarnings,
-  isCodingFreshnessOpenWarning
-} from '../../../shared/utils/coding-freshness-text.util';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -105,38 +85,23 @@ import {
     ManualCodingViewState
   ],
   imports: [
-    CdkTrapFocus,
     ManualCodingPreparationViewComponent,
     ManualCodingPlanningViewComponent,
-    ManualCodingExecutionViewComponent,
+    ManualCodingExecutionTabComponent,
+    ManualCodingTrainingTabComponent,
+    ManualCodingTrainingEditorComponent,
+    ManualCodingStatusPanelComponent,
     ManualCodingCompletionViewComponent,
     TranslateModule,
-    MatAnchor,
-    CodingJobsComponent,
-    CodingJobDefinitionsComponent,
-    CoderTrainingsListComponent,
     MatIcon,
     MatButton,
-    MatIconButton,
     MatProgressBarModule,
-    MatProgressSpinnerModule,
-    MatDialogModule,
     MatTooltipModule,
-    VariableBundleManagerComponent,
-    CoderTrainingComponent,
-    CommonModule,
-    FormsModule,
-    MatCheckboxModule,
-    MatSlideToggleModule,
-    MatFormFieldModule,
-    MatInputModule,
     MatTabsModule
   ]
 })
 export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private readonly uiTranslate = injectUiTranslator();
-
-  protected readonly variableKey = variableKey;
 
   private readonly destroyRef = inject(DestroyRef);
   protected readonly training = inject(ManualCodingTrainingFacade);
@@ -151,18 +116,18 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private readonly analysis = inject(ManualCodingAnalysisFacade);
   private readonly planningData = inject(ManualCodingPlanningFacade);
   private readonly exportScope = inject(ManualCodingExportScopeFacade);
-  private readonly exports = inject(ManualCodingExportFacade);
-  private readonly exportWorkflow = inject(ManualCodingExportWorkflowFacade);
   private readonly jobsRefresh = inject(ManualCodingJobsRefreshFacade);
   private readonly refreshWorkflow = inject(ManualCodingRefreshWorkflowFacade);
 
-  readonly productiveCodingJobsComponent = viewChild<CodingJobsComponent>('productiveCodingJobs');
+  private readonly executionTab = viewChild(ManualCodingExecutionTabComponent);
+  private readonly trainingTab = viewChild(ManualCodingTrainingTabComponent);
+  private readonly planningTab = viewChild(ManualCodingPlanningViewComponent);
 
-  readonly trainingCodingJobsComponent = viewChild<CodingJobsComponent>('trainingCodingJobs');
-
-  readonly codingJobDefinitionsComponent = viewChild<CodingJobDefinitionsComponent>('jobDefinitions');
-
-  readonly coderTrainingsListComponent = viewChild<CoderTrainingsListComponent>('coderTrainings');
+  readonly productiveCodingJobsComponent = computed(() => this.executionTab()?.jobs());
+  readonly trainingCodingJobsComponent = computed(() => this.trainingTab()?.jobs());
+  readonly coderTrainingsListComponent = computed(() => this.trainingTab()?.trainings());
+  readonly codingJobDefinitionsComponent = computed(() => this.planningTab()?.definitions());
+  protected readonly renderedJobDefinitions = computed(() => this.codingJobDefinitionsComponent()?.jobDefinitions());
 
   private testPersonCodingService = inject(TestPersonCodingService);
 
@@ -242,11 +207,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly showProgressInfo = this.viewState.showProgressInfo;
   protected readonly showTotalDetails = this.viewState.showTotalDetails;
   protected readonly showVariableCoverageInfo = this.viewState.showVariableCoverageInfo;
-  protected readonly showCaseCoverageInfo = this.viewState.showCaseCoverageInfo;
   protected readonly showAppliedResultsInfo = this.viewState.showAppliedResultsInfo;
-  protected readonly showVariableBundlesInfo = this.viewState.showVariableBundlesInfo;
-  protected readonly showCoderTrainingsInfo = this.viewState.showCoderTrainingsInfo;
-  protected readonly showCodingJobsInfo = this.viewState.showCodingJobsInfo;
 
   // Duplicate aggregation state
   readonly duplicateAggregationThreshold = this.settings.duplicateAggregationThreshold;
@@ -278,7 +239,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   readonly completedJobsReadyForApply = this.statistics.completedJobsReadyForApply;
   readonly completedJobsBlockedForReview = this.statistics.completedJobsBlockedForReview;
-  readonly codingFreshnessSummary = this.statistics.codingFreshnessSummary;
   private get manualFreshnessJobSummary(): ManualFreshnessJobSummary | null { return this.statistics.manualFreshnessJobSummary; }
   private get openDoubleCodingConflictCount(): number { return this.statistics.openDoubleCodingConflictCount; }
 
@@ -290,9 +250,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   protected readonly isApplyingCodingResults = this.completion.isApplyingCodingResults;
   protected readonly emptyResponseMissing = this.settings.emptyResponseMissing;
 
-  readonly coders = this.exportScope.coders;
-  readonly isStartingManualExport = this.exports.isStarting;
-  protected readonly isLoadingCodersForExport = this.exportScope.isLoadingCodersForExport;
   private readonly manualFreshnessFocusParam = 'manual-freshness';
   private pendingManualFreshnessFocus = false;
   private manualFreshnessPlanningRequested = false;
@@ -520,46 +477,11 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     if (event.target instanceof HTMLInputElement) this.importFacade.selectFile(event.target);
   }
 
-  openTrainingComparison(): void {
-    this.review.compare(this.coderTrainingsListComponent(), 'between-trainings');
-  }
-
-  openTrainingDiscussion(): void {
-    this.review.compare(this.coderTrainingsListComponent(), 'within-training');
-  }
-
-  openTrainingReliability(): void {
-    this.review.trainingReliability(this.getAvailableCoderTrainings());
-  }
-
-  openExecutionTransferCases(): void {
-    this.review.transfer(this.productiveCodingJobsComponent(), this.canManageManualCodingJobs());
-  }
-
-  openExecutionReliability(): void {
-    this.review.executionReliability(this.codingJobDefinitionsComponent()?.jobDefinitions());
-  }
-
   protected openExecutionDoubleCodedReview(): void {
     this.review.reviewApplied(this.canApplyManualCodingResults()).subscribe(() => {
       this.refreshAllStatistics();
       this.refreshCodingJobsAfterDataChange('productive');
     });
-  }
-
-  protected openTrainingExport(): void {
-    this.exportWorkflow.openTrainingExport(this.getAvailableCoderTrainings());
-  }
-
-  openExecutionExport(): void {
-    this.exportWorkflow.openExecutionExport(this.codingJobDefinitionsComponent()?.jobDefinitions());
-  }
-
-  private getAvailableCoderTrainings(): CoderTraining[] {
-    const coderTrainingsListComponent = this.coderTrainingsListComponent();
-    return coderTrainingsListComponent?.originalData().length ?
-      coderTrainingsListComponent.originalData() :
-      coderTrainingsListComponent?.coderTrainings() ?? [];
   }
 
   /**
@@ -634,15 +556,9 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       this.shouldWaitForPlanningDataBundle();
   }
 
-  protected readonly getOpenCodingCases = this.summary.getOpenCodingCases;
-
   readonly getAvailableCasesForNewJobs = this.summary.getAvailableCasesForNewJobs;
 
   readonly getUnavailableCasesForNewJobs = this.summary.getUnavailableCasesForNewJobs;
-
-  protected readonly getVariableCoveragePercentage = this.summary.getVariableCoveragePercentage;
-
-  protected readonly getAppliedResultsPercentage = this.summary.getAppliedResultsPercentage;
 
   readonly getCurrentRawManualResponses = this.summary.getCurrentRawManualResponses;
 
@@ -743,50 +659,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     }
 
     this.followManualFreshnessTarget();
-  }
-
-  get codingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    const warnings = this.allCodingFreshnessWarnings();
-    if (this.isCompletionComplete()) {
-      return warnings;
-    }
-
-    return warnings.filter(item => item.version !== 'v3');
-  }
-
-  private readonly allCodingFreshnessWarnings = computed<CodingFreshnessSummaryItemDto[]>(() => (this.codingFreshnessSummary()?.items || [])
-    .filter(isCodingFreshnessOpenWarning)
-    .sort((a, b) => (
-      a.version.localeCompare(b.version) ||
-        a.state.localeCompare(b.state)
-    )));
-
-  get hasCodingFreshnessWarnings(): boolean {
-    return this.codingFreshnessWarnings.length > 0;
-  }
-
-  protected toggleManualCodeAvailabilityWarnings(): void {
-    this.statistics.toggleManualCodeAvailabilityWarnings();
-  }
-
-  get autoCodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return getCodingFreshnessAutoCodingWarnings(this.codingFreshnessWarnings);
-  }
-
-  get manualCodingFreshnessWarnings(): CodingFreshnessSummaryItemDto[] {
-    return getCodingFreshnessManualReviewWarnings(this.codingFreshnessWarnings);
-  }
-
-  private readonly freshnessPanel = computed(() => manualCodingFreshnessPanel(this.codingFreshnessWarnings, this.uiTranslate));
-
-  get manualCodingFreshnessPanelTitle(): string { return this.freshnessPanel().title; }
-
-  get manualCodingFreshnessSummaryText(): string { return this.freshnessPanel().summary; }
-
-  get manualCodingFreshnessExplanationText(): string { return this.freshnessPanel().explanation; }
-
-  getManualFreshnessChipLabel(item: CodingFreshnessSummaryItemDto): string {
-    return getCodingFreshnessChipLabel(this.uiTranslate, item);
   }
 
   private refreshAggregationDependentViews(includeResponseAnalysis = true): void {
@@ -952,8 +824,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     responseCount: number;
     uniqueCasesAfterAggregation?: number;
   }): number { return this.summary.getVariableEffectiveCaseCount(variable); }
-
-  protected readonly effectiveSingleCodedCases = this.summary.effectiveSingleCodedCases;
 
   protected hasMatchingFlag(flag: ResponseMatchingFlag): boolean { return this.aggregation.hasMatchingFlag(flag); }
 
