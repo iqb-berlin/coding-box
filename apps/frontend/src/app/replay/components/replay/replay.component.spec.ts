@@ -268,6 +268,21 @@ describe('ReplayComponent', () => {
     expect(player.unitPlayer()).toBe('new player');
   });
 
+  it('identifies the replay and coding views with a single main landmark and heading', async () => {
+    component.isBookletReplayMode.set(true);
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelectorAll('main')).toHaveLength(1);
+    expect(root.querySelectorAll('h1')).toHaveLength(1);
+    expect(root.querySelector('main > h1')?.textContent).toBe('Replay');
+    expect(root.querySelector('main .replay-content')).toBeTruthy();
+
+    component.isBookletReplayMode.set(false);
+    component.isCodingMode.set(true);
+    await fixture.whenStable();
+    expect(root.querySelector('main > h1')?.textContent).toBe('Manuelle Kodierung');
+  });
+
   it('updates watermark truncation when the rendered replay text changes', async () => {
     component.isBookletReplayMode.set(true);
     component.testPerson.set('valid@test@person');

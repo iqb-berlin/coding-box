@@ -922,6 +922,15 @@ describe('CodeSelectorComponent', () => {
     expect(emitSpy).toHaveBeenCalledWith(component.unitsData().units[1]);
   });
 
+  it('uses the visible translated progress label as the name of the progress bar', () => {
+    fixture.componentRef.setInput('showProgress', true);
+    fixture.detectChanges();
+
+    const label = fixture.nativeElement.querySelector('.progress-label').textContent;
+    expect(label).toBe('Kodierfortschritt:');
+    expect(fixture.nativeElement.querySelector('mat-progress-bar').getAttribute('aria-label')).toBe(label);
+  });
+
   it('focuses the active variable after rendering the opened panel', async () => {
     fixture.componentRef.setInput('showProgress', true);
     fixture.componentRef.setInput('unitsData', interleavedUnitsData);

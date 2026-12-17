@@ -1,3 +1,5 @@
+import { scanAccessibility } from '../support/accessibility';
+
 // A small Verona protocol fixture exercises the real replay route, iframe and messages.
 const player = `<!doctype html><html><body><main></main><script>
 let session;
@@ -98,6 +100,7 @@ describe('Replay responsibilities without Zone.js', () => {
   it('renews the token, navigates pages directly and replaces only responses for another person', () => {
     visitBooklet();
     cy.location('hash').should('not.include', 'auth=');
+    scanAccessibility('replay');
     cy.get('coding-box-units-replay .next-button').click();
     frame().should('have.attr', 'data-page', '1');
     cy.then(() => { expect(assetsRequests).to.equal(1); expect(responseRequests).to.equal(1); });
@@ -175,6 +178,7 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('have.attr', 'data-page', '1');
     cy.get('coding-box-code-selector .support-toggle').should('have.attr', 'aria-expanded', 'true');
     cy.get('coding-box-code-selector textarea').should('have.value', 'Unsaved recovered note');
+    scanAccessibility('coding');
     cy.window().then(win => expect(win.sessionStorage.getItem('coding-box-session-recovery:replay-active-coding-state')).to.equal(null));
   });
 });

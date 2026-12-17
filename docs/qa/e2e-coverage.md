@@ -51,6 +51,47 @@ eines vorigen Tests. Der durchgängige Import-bis-CSV-Test bleibt als gemeinsame
 fachlicher Ablauf erhalten, damit die Identität der Daten über alle Schritte
 geprüft wird.
 
+## Barrierefreiheit im Browsertest
+
+Die Cypress-Suite `browser` prüft mit axe-core fünf Zustände der Kodierbox
+mit simulierten API-Antworten. Die Startseite vor der Anmeldung, der geöffnete
+Datenschutzdialog und die Arbeitsbereichsauswahl laufen in `cypress/e2e/app.cy.ts`.
+Replay mit Seitennavigation und manuelle Kodierung mit geöffneten Notizen
+laufen in `cypress/zoneless/replay-lifecycle.cy.ts`. Die Prüfung umfasst das
+iframe-Element der Kodierbox. Der Inhalt des Aufgabenplayers bleibt außerhalb
+des Prüfumfangs, daher ist die Regel `frame-tested` deaktiviert.
+
+Für einen frischen lokalen Bericht nach `npm ci` mit der Node-Version aus
+`.nvmrc` und installiertem Cypress-Browser die Befehle nacheinander ausführen.
+
+```sh
+NX_DAEMON=false npx nx build frontend --configuration=production
+NX_DAEMON=false npx nx run frontend:e2e --configuration=ci --browser=electron --spec='cypress/e2e/app.cy.ts,cypress/zoneless/replay-lifecycle.cy.ts' --skip-nx-cache
+```
+
+In `coverage/cypress/browser/` fasst `accessibility.md` die Befunde zusammen.
+`accessibility.json` enthält alle betroffenen Elementpositionen als CSS-Pfade
+ohne IDs, Attributwerte oder Seiteninhalte. GitHub Actions zeigt den Bericht
+in der Jobübersicht und stellt beide Dateien als Artefakt `accessibility-report`
+bereit. GitLab übernimmt sie mit den vorhandenen Artefakten von `test-browser`.
+
+- Die Tabelle zählt jede auffällige Regel einmal je Ansicht. Empfehlungen
+  von axe-core sind als „Best Practice“ gekennzeichnet. Offene Prüfpunkte
+  (`incomplete`) brauchen eine manuelle Bewertung und werden separat gezählt.
+- Die Scanzeit erfasst nur `axe.run`. Sie enthält weder den Seitenaufbau noch
+  das Laden des Prüfskripts oder die Berichtserstellung.
+- Fehlende Ansichten erscheinen bei Teilläufen und abgebrochenen Tests
+  gesondert. Jeder neue Browserlauf ersetzt den vorherigen Bericht.
+- Befunde und offene Prüfpunkte ändern den Teststatus nicht. Technische
+  Fehler bei der Ausführung und fehlgeschlagene Cypress-Assertions bleiben
+  sichtbar und können die CI stoppen.
+
+Für einen weiteren Prüfpunkt einen Schlüssel und eine Beschreibung in
+`cypress/support/accessibility-states.json` ergänzen und `scanAccessibility`
+nach dem sichtbaren Aufbau der Ansicht aufrufen. Bei mehreren Messungen
+desselben Schlüssels zählt die letzte. Tastatur- und Screenreader-Tests
+bleiben für eine umfassende Bewertung erforderlich.
+
 ## Berichte und CI
 
 Alle fünf Cypress-Suiten schreiben unter `coverage/cypress/<suite>/`:
