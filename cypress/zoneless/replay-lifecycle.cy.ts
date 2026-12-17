@@ -178,6 +178,37 @@ describe('Replay responsibilities without Zone.js', () => {
     return () => release();
   }
 
+  it('shows a single backend warning for a failed save and checks recovery without repeating the write', () => {
+    cy.viewport(1240, 700);
+    stubCodingSession(1);
+    cy.intercept('POST', '**/coding-job/77/progress', {
+      statusCode: 500, headers: { 'X-Request-Id': 'failed-progress' }, body: {}
+    }).as('failedSave');
+    cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
+    cy.intercept({ method: 'GET', url: '**/api/health/ready', times: 1 }, { statusCode: 503 }).as('unavailable');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    cy.wait('@response');
+    frame().should('contain.text', 'Answer A');
+    cy.press('1');
+    cy.wait('@failedSave');
+    cy.get('.backend-outage[role=alert]').should('have.length', 1).and('be.visible');
+    cy.get('.app-main').should(main => {
+      expect(main[0].scrollHeight).to.equal(main[0].clientHeight);
+    });
+    cy.get('.backend-outage summary').click();
+    cy.get('.backend-outage details').should('contain.text', 'failed-progress');
+    cy.get('.backend-outage button').click();
+    cy.wait('@unavailable');
+    cy.get('.backend-outage').should('have.length', 1);
+    cy.get('.other-error, mat-snack-bar-container, .completion-dialog').should('not.exist');
+    cy.get('.backend-outage button').click();
+    cy.wait('@ready');
+    cy.get('.backend-outage').should('not.exist');
+    cy.get('@failedSave.all').should('have.length', 1);
+    cy.get('.completion-dialog').should('not.exist');
+  });
+
   it('keeps focus in the pause dialog when the final save completes until the job resumes', () => {
     const release = startFinalSave();
     cy.get('.pause-button').click();
@@ -218,6 +249,7 @@ describe('Replay responsibilities without Zone.js', () => {
 
   it('waits for the comment to be saved and allows a retry before showing completion', () => {
     const release = startFinalSave();
+    cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
     cy.intercept('PUT', '**/coding-job/77/comment', { body: {} }).as('retry');
     cy.intercept({ method: 'PUT', url: '**/coding-job/77/comment', times: 1 }, { statusCode: 500, body: {} }).as('failure');
     cy.get('.comment-button').click();
@@ -226,9 +258,16 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.then(release);
     cy.wait('@save');
     cy.get('.pause-button').should('not.exist');
+    cy.clock(Date.now(), ['setInterval', 'clearInterval']);
     cy.get('@comment').contains('button', 'Speichern').click();
     cy.wait('@failure');
-    cy.get('@comment').find('[role=alert]').should('be.visible');
+    cy.get('.backend-outage').should('be.visible');
+    cy.get('@comment').find('[role=alert]').should('not.exist');
+    // Keep focus inside the modal while the automatic readiness check runs.
+    cy.tick(10000);
+    cy.wait('@ready');
+    cy.clock().then(clock => clock.restore());
+    cy.get('.backend-outage').should('not.exist');
     cy.get('@comment').find('textarea').should('have.value', 'Test');
     cy.get('.completion-dialog').should('not.exist');
     cy.get('@comment').contains('button', 'Speichern').click();

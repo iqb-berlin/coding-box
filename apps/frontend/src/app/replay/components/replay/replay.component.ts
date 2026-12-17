@@ -18,6 +18,7 @@ import {
 import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
+import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
 import { replayKeyboardAction } from './replay-keyboard-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
@@ -721,20 +722,18 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private catchError(error: HttpErrorResponse): void {
-    let messageKey: keyof ErrorMessages;
+    const messages = this.getErrorMessages();
+    let messageKey = error.message as keyof ErrorMessages;
 
     if (error.status === 401) {
-      messageKey = '401' as keyof ErrorMessages;
+      messageKey = 401;
     } else if (error.status === 404 && this.unitId() && this.testPerson()) {
-      messageKey = 'ResponsesError' as keyof ErrorMessages;
-    } else {
-      messageKey = error.message as keyof ErrorMessages;
+      messageKey = 'ResponsesError';
     }
 
     const message = error.status === 403 ? this.translateService.instant('error-forbidden') :
-      this.getErrorMessages()[messageKey] || this.getErrorMessages().unknown;
-    // The interceptor owns session and permission feedback for these responses.
-    if (error.status !== 401 && error.status !== 403) {
+      messages[messageKey] || messages.unknown;
+    if (error.status !== 401 && error.status !== 403 && !wasReportedAsBackendOutage(error)) {
       this.openErrorSnackBar(message, this.uiTranslate('deferred-view.close'));
     }
     this.storeErrorInStatistics(message);

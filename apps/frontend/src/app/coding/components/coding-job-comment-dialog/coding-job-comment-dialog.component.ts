@@ -14,6 +14,7 @@ import { MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { TranslateModule } from '@ngx-translate/core';
+import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
 
 export interface CodingJobCommentDialogData {
   comment: string;
@@ -83,8 +84,8 @@ export class CodingJobCommentDialogComponent {
     this.dialogRef.disableClose = true;
     try {
       await this.data.save(this.commentText);
-    } catch {
-      this.saveFailed.set(true);
+    } catch (error) {
+      this.saveFailed.set(!wasReportedAsBackendOutage(error));
       this.saving.set(false);
       this.dialogRef.disableClose = false;
       return;

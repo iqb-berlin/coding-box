@@ -75,7 +75,7 @@ describe('test-result group deletion over multiple pages', () => {
     cy.wait('@failedPreview');
     cy.get('.delete-progress-container').scrollIntoView().should('be.visible')
       .and('contain.text', 'Die Löschvorschau konnte nicht berechnet werden.');
-    cy.contains('Backend nicht verfügbar').should('not.exist');
+    cy.get('.backend-outage').should('not.exist');
     cy.contains('mat-snack-bar-container button', 'OK').click();
     cy.get('mat-snack-bar-container').should('not.exist');
     cy.get('coding-box-test-results-delete-preview-dialog').should('not.exist');

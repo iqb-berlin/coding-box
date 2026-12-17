@@ -7,6 +7,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import {
   firstValueFrom, forkJoin, Subject, takeUntil
 } from 'rxjs';
+import { wasReportedAsBackendOutage } from '../../core/services/backend-outage.service';
 import { AuthRequestCancelledError } from '../../core/interceptors/auth-request-cancelled.error';
 import { CodingJobBackendService } from '../../coding/services/coding-job-backend.service';
 import {
@@ -1067,10 +1068,7 @@ export class ReplayCodingService implements OnDestroy {
       window.close();
     } catch (error) {
       this.isSubmittingJob = false;
-      this.snackBar.open(this.translate.instant('replay.failed-to-submit-coding-job'), this.translate.instant('replay.close'), {
-        duration: 3000,
-        panelClass: ['snackbar-error']
-      });
+      this.showSaveError(this.translate.instant('replay.failed-to-submit-coding-job'), error, 3000);
     }
   }
 
@@ -1288,13 +1286,14 @@ export class ReplayCodingService implements OnDestroy {
     }
   }
 
-  private showSaveError(message: string, error: unknown): void {
-    // The interceptor owns session/permission diagnostics. Preserve its hint
-    // while retaining the local draft and failed-save state for a later retry.
-    if (error instanceof AuthRequestCancelledError ||
-      (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403))) return;
+  private showSaveError(message: string, error: unknown, duration = 5000): void {
+    // Preserve the draft and failed-save state while the interceptor handles the message.
+    if (wasReportedAsBackendOutage(error) || error instanceof AuthRequestCancelledError ||
+      (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403))) {
+      return;
+    }
     this.snackBar.open(message, this.translate.instant('replay.close'), {
-      duration: 5000,
+      duration,
       panelClass: ['snackbar-error']
     });
   }
