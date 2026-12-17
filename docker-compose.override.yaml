@@ -21,7 +21,7 @@ services:
       - application-network
 
   keycloak:
-    image: quay.io/keycloak/keycloak:22.0
+    image: quay.io/keycloak/keycloak:26.8.2
     restart: always
     depends_on:
       keycloak-db:
@@ -30,16 +30,15 @@ services:
     ports:
       - "8080:8080"
     environment:
-      KC_HOSTNAME: ${SERVER_NAME}
+      KC_HOSTNAME: http://${SERVER_NAME}:8080
       KC_HTTP_ENABLED: 'true'
-      KC_HOSTNAME_STRICT_HTTPS: 'false'
       KC_DB: postgres
       KC_DB_URL: jdbc:postgresql://keycloak-db/${KEYCLOAK_DB_NAME}
       KC_DB_USERNAME: ${KEYCLOAK_DB_USER}
       KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD}
-      KEYCLOAK_ADMIN: ${ADMIN_NAME}
-      KEYCLOAK_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
-      KEYCLOAK_LOGLEVEL: DEBUG
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${ADMIN_NAME}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      KC_LOG_LEVEL: debug
       CODING_BOX_LOGIN_THEME: kodierbox
     env_file:
       - ./config/keycloak/realm/coding-box-realm.config
@@ -75,6 +74,8 @@ services:
       - "./database/changelogDocs:/liquibase/changelogDocs"
 
   backend:
+    environment:
+      OIDC_ACCOUNT_API_ENDPOINT: ${OIDC_ACCOUNT_API_ENDPOINT:-http://keycloak:8080/realms/coding-box/account}
     labels:
       - "traefik.enable=false"
       - "traefik.http.routers.backend.entrypoints=web"

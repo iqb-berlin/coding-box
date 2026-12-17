@@ -36,7 +36,8 @@ const AUTH_ENDPOINTS_WITHOUT_ACCESS_TOKEN = [
   '/auth/refresh',
   '/auth/login',
   '/auth/logout',
-  '/auth/profile'
+  '/auth/profile',
+  '/auth/validate'
 ];
 
 type AuthResponseSession = {
@@ -240,7 +241,7 @@ function getRequestWithAuthHeader(
   return from(authService.getValidToken())
     .pipe(
       catchError(error => {
-        if (error instanceof AuthRefreshUnavailableError) {
+        if (error instanceof AuthRefreshUnavailableError || error instanceof AuthRequestCancelledError) {
           return throwError(() => error);
         }
         if (sessionGeneration === authService.getSessionGeneration() &&

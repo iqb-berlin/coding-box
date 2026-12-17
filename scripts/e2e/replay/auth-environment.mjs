@@ -91,7 +91,7 @@ export async function prepareAuthEnvironment(
     JSON.stringify(realm),
     { mode: 0o600 }
   );
-  // Linux CI writes as root; Keycloak 26.4 runs as UID 1000 and must read this
+  // Linux CI writes as root; Keycloak runs as UID 1000 and must read this
   // private bind-mounted fixture. Keep mode 0600 rather than exposing passwords.
   if (process.platform === 'linux' && process.getuid?.() === 0) {
     await chown(realmFile, 1000, 0);

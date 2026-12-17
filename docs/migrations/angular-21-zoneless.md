@@ -194,7 +194,7 @@ provide a real Keycloak realm. The authentication suite below covers those flows
 - `env -u ELECTRON_RUN_AS_NODE npx nx run frontend:e2e-auth-live`
 - `env -u ELECTRON_RUN_AS_NODE npx nx run frontend:e2e-auth-live --configuration=zoneless`
 
-These commands extend the disposable replay stack with Keycloak 26.4.0, a generated
+These commands extend the disposable replay stack with Keycloak 26.8.2, a generated
 realm and random temporary passwords. They need Docker Compose and enough free
 space for the application image, database and Keycloak. No production account or
 external test realm is required. The runner removes its containers, volumes and

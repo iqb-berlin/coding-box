@@ -74,7 +74,7 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     // JwtStrategy consumes these exact values; legacy Keycloak settings cannot replace them.
     url('OIDC_ISSUER', true);
     url('OIDC_JWKS_URI', true);
-    for (const key of ['OIDC_ACCOUNT_ENDPOINT', 'OIDC_AUTHORIZATION_ENDPOINT',
+    for (const key of ['OIDC_ACCOUNT_ENDPOINT', 'OIDC_ACCOUNT_API_ENDPOINT', 'OIDC_AUTHORIZATION_ENDPOINT',
       'OIDC_TOKEN_ENDPOINT', 'OIDC_USERINFO_ENDPOINT', 'OIDC_END_SESSION_ENDPOINT']) {
       url(key);
     }

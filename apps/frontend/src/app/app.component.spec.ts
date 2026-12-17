@@ -7,11 +7,14 @@ import {
   Observable, Subject, of, throwError
 } from 'rxjs';
 import { HttpErrorResponse, HttpHeaders } from '@angular/common/http';
+import { TranslateLoader, TranslateService } from '@ngx-translate/core';
+import de from '../assets/i18n/de.json';
 import { GermanTranslationsTestingModule } from '../testing/german-translations';
 import { AppComponent } from './app.component';
 import { AppService } from './core/services/app.service';
 import { AuthService } from './core/services/auth.service';
 import { AuthSessionState } from './core/services/auth-session-state.service';
+import { AuthRequestCancelledError } from './core/interceptors/auth-request-cancelled.error';
 import { AuthRefreshUnavailableError } from './core/interceptors/auth-refresh-unavailable.error';
 import { AuthSessionActivityService } from './core/services/auth-session-activity.service';
 import { SystemNotificationService } from './core/services/system-notification.service';
@@ -21,12 +24,10 @@ describe('AppComponent', () => {
   let authService: {
     authenticationRecovered$: Subject<void>;
     exchangeLoginCode: jest.Mock;
-    setToken: jest.Mock;
-    setIdToken: jest.Mock;
-    setRefreshToken: jest.Mock;
     getValidToken: jest.Mock;
     isLoggedIn: jest.Mock;
     getLoggedUser: jest.Mock;
+    getToken: jest.Mock;
     getRoles: jest.Mock;
   };
   let appService: {
@@ -68,11 +69,9 @@ describe('AppComponent', () => {
         id_token: 'id-token',
         refresh_token: 'refresh-token'
       })),
-      setToken: jest.fn(),
-      setIdToken: jest.fn(),
-      setRefreshToken: jest.fn(),
       getValidToken: jest.fn().mockResolvedValue('access-token'),
       isLoggedIn: jest.fn().mockReturnValue(true),
+      getToken: jest.fn().mockReturnValue('access-token'),
       getLoggedUser: jest.fn().mockReturnValue({ sub: 'oidc-user-id', preferred_username: 'tester' }),
       getRoles: jest.fn().mockReturnValue([])
     };
@@ -161,9 +160,6 @@ describe('AppComponent', () => {
     await fixture.componentInstance.ngOnInit();
 
     expect(authService.exchangeLoginCode).toHaveBeenCalledWith('exchange-code');
-    expect(authService.setToken).toHaveBeenCalledWith('access-token');
-    expect(authService.setIdToken).toHaveBeenCalledWith('id-token');
-    expect(authService.setRefreshToken).toHaveBeenCalledWith('refresh-token');
     expect(appService.loadAuthenticatedUser).toHaveBeenCalledWith('oidc-user-id');
     await fixture.whenStable();
     expect(authSessionActivity.start).toHaveBeenCalled();
@@ -172,6 +168,38 @@ describe('AppComponent', () => {
     expect(window.location.href).toBe('http://localhost/#/workspace-admin/1/test-results');
     expect(window.location.href).not.toContain('auth_code=');
     expect(window.location.href).not.toContain('#/#');
+  });
+
+  it.each([
+    ['UPDATE_PROFILE', 'success', 'Profildaten geändert.'],
+    ['UPDATE_PASSWORD', 'success', 'Passwort geändert.'],
+    ['CONFIGURE_TOTP', 'success', 'Zwei-Faktor-Anmeldung eingerichtet.'],
+    ['UPDATE_PROFILE', 'cancelled', 'Änderung abgebrochen.']
+  ])('announces %s %s once after bootstrap', async (action, status, message) => {
+    window.history.replaceState(null, '', '/?auth_code=once#/workspace-admin/2/test-results');
+    authService.exchangeLoginCode.mockReturnValue(of({ access_token: 'access-token', accountActionResult: { action, status } }));
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    const snackbar = TestBed.inject(MatSnackBar);
+    expect(snackbar.open).toHaveBeenCalledTimes(1);
+    expect(snackbar.open).toHaveBeenCalledWith(message, expect.any(String), expect.objectContaining({ duration: 6000 }));
+  });
+
+  it('waits for the translation catalog before announcing an account change', async () => {
+    window.history.replaceState(null, '', '/?auth_code=delayed#/home');
+    const catalog = new Subject<typeof de>();
+    jest.spyOn(TestBed.inject(TranslateLoader), 'getTranslation').mockReturnValue(catalog.asObservable());
+    TestBed.inject(TranslateService).reloadLang('de');
+    authService.exchangeLoginCode.mockReturnValue(of({
+      access_token: 'access-token', accountActionResult: { action: 'UPDATE_PROFILE', status: 'success' }
+    }));
+    const snackbar = TestBed.inject(MatSnackBar);
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    expect(snackbar.open).not.toHaveBeenCalled();
+    catalog.next(de);
+    catalog.complete();
+    expect(snackbar.open).toHaveBeenCalledTimes(1);
+    expect(snackbar.open).toHaveBeenCalledWith('Profildaten geändert.', 'Schließen', expect.any(Object));
   });
 
   it('starts the direct replay route only after a delayed callback and auth-data bootstrap', async () => {
@@ -184,6 +212,8 @@ describe('AppComponent', () => {
     const startup = component.ngOnInit();
 
     expect(router.initialNavigation).not.toHaveBeenCalled();
+    const notifications = TestBed.inject(SystemNotificationService);
+    expect(notifications.startPolling).not.toHaveBeenCalled();
     exchange.next({ access_token: 'new-token', refresh_token: 'new-refresh' });
     await new Promise<void>(resolve => { setTimeout(resolve, 0); });
     expect(appService.loadAuthenticatedUser).toHaveBeenCalledWith('oidc-user-id');
@@ -192,6 +222,7 @@ describe('AppComponent', () => {
     await startup;
 
     expect(router.initialNavigation).toHaveBeenCalledTimes(1);
+    expect(notifications.startPolling).toHaveBeenCalledTimes(1);
     expect(window.location.search).toBe('');
     expect(window.location.hash).toContain('/replay/person/UNIT?workspaceId=1&codingJobId=100&mode=coding');
   });
@@ -215,6 +246,19 @@ describe('AppComponent', () => {
     expect(window.location.search).toBe('');
   });
 
+  it('silently discards a callback cancelled by logout without following its return URL', async () => {
+    window.history.replaceState(null, '', '/?auth_code=old#/home?returnUrl=%2Fcoding');
+    authService.exchangeLoginCode.mockReturnValue(throwError(() => new AuthRequestCancelledError()));
+    authService.getValidToken.mockResolvedValue(undefined);
+
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+
+    expect(appService.markLoginFailed).not.toHaveBeenCalled();
+    expect(appService.loadAuthenticatedUser).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+    expect(window.location.hash).toBe('#/home');
+  });
+
   it('keeps failed login-code exchanges recoverable without an automatic redirect loop', async () => {
     window.history.replaceState(null, '', '/?auth_code=private-code#/home');
     authService.exchangeLoginCode.mockReturnValue(throwError(() => new HttpErrorResponse({
@@ -223,7 +267,6 @@ describe('AppComponent', () => {
     const fixture = TestBed.createComponent(AppComponent);
     await expect(fixture.componentInstance.ngOnInit()).resolves.toBeUndefined();
     expect(appService.markLoginFailed).toHaveBeenCalledWith('provider-unavailable', 'exchange-request');
-    expect(authService.setToken).not.toHaveBeenCalled();
     expect(window.location.search).toBe('');
   });
 
@@ -233,7 +276,6 @@ describe('AppComponent', () => {
     const fixture = TestBed.createComponent(AppComponent);
     await fixture.componentInstance.ngOnInit();
     expect(appService.markLoginFailed).toHaveBeenCalledWith('provider-unavailable', null);
-    expect(authService.setToken).not.toHaveBeenCalled();
     expect(window.location.search).toBe('');
   });
 

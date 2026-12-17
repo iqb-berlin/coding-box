@@ -1,9 +1,9 @@
 import {
-  Injectable, NgZone, OnDestroy, inject
+  DestroyRef, Injectable, NgZone, OnDestroy, inject
 } from '@angular/core';
 import { Router } from '@angular/router';
 import { AppService } from './app.service';
-import { AuthService } from './auth.service';
+import { AuthService, EXPLICIT_LOGOUT_KEY } from './auth.service';
 import { AuthRefreshUnavailableError } from '../interceptors/auth-refresh-unavailable.error';
 import {
   DEFAULT_AUTH_SESSION_IDLE_TIMEOUT_MINUTES,
@@ -36,6 +36,10 @@ export class AuthSessionActivityService implements OnDestroy {
   private idleTimeoutMs = AUTH_SESSION_IDLE_TIMEOUT_MS;
   private timeoutSettingsWorkspaceId: number | null = null;
   private timeoutSettingsRequestId = 0;
+
+  constructor() {
+    this.registerSessionReturnListeners();
+  }
 
   start(): void {
     if (this.started) {
@@ -114,8 +118,34 @@ export class AuthSessionActivityService implements OnDestroy {
     }
   }
 
+  private registerSessionReturnListeners(): void {
+    const onReturn = () => {
+      if (document.visibilityState === 'visible') this.authService.checkReturningSession();
+    };
+    const onCredentialsChanged = (event: StorageEvent) => {
+      if (event.storageArea && event.storageArea !== localStorage) return;
+      if (event.key === EXPLICIT_LOGOUT_KEY ||
+        ((event.key === 'auth_token' || event.key === 'refresh_token' || event.key === null) && event.newValue === null)) {
+        this.authService.handleRemovedCredentials();
+      } else if (event.key === 'auth_token' && document.visibilityState === 'visible') {
+        this.authService.checkReturningSession();
+      }
+    };
+    window.addEventListener('storage', onCredentialsChanged);
+    window.addEventListener('focus', onReturn);
+    window.addEventListener('pageshow', onReturn);
+    document.addEventListener('visibilitychange', onReturn);
+    inject(DestroyRef).onDestroy(() => {
+      window.removeEventListener('storage', onCredentialsChanged);
+      window.removeEventListener('focus', onReturn);
+      window.removeEventListener('pageshow', onReturn);
+      document.removeEventListener('visibilitychange', onReturn);
+    });
+  }
+
   private registerCrossTabActivityListeners(): void {
     const storageListener = (event: StorageEvent) => {
+      if (event.storageArea && event.storageArea !== localStorage) return;
       if (event.key === this.activityStorageKey) {
         this.handleActivityMessage(event.newValue);
       }

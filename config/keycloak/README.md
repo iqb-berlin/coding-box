@@ -51,7 +51,7 @@ Testkonten verschwinden beim Stoppen des Containers. Der Callback ist keine
 Anwendung; nach erfolgreichem Login ist dort eine 404-Antwort mit einem
 Autorisierungscode in der URL zu erwarten.
 
-Die Standardversion ist 22.0.5, passend zu den vorhandenen Realm-Exporten.
+Die Vorschau verwendet wie die lokale Kodierbox Keycloak 26.8.2.
 Eine andere Version kann vor dem Start gewaehlt werden:
 
 ```sh

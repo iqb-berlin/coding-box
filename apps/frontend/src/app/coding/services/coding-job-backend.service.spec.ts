@@ -10,8 +10,11 @@ import {
 } from '@angular/common/http';
 import type { CodingJobResponse } from '../../../../../../api-dto/coding/coding-job-response';
 import { CodingJobBackendService } from './coding-job-backend.service';
+import { AuthSessionState } from '../../core/services/auth-session-state.service';
 import { SERVER_URL } from '../../injection-tokens';
 import { ValidationTaskStateService } from '../../shared/services/validation/validation-task-state.service';
+
+jest.unmock('jwt-decode');
 
 describe('CodingJobBackendService', () => {
   let service: CodingJobBackendService;
@@ -86,6 +89,8 @@ describe('CodingJobBackendService', () => {
   });
 
   describe('keepalive fetch authentication', () => {
+    const tokenFor = (sub: string) => `header.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.signature`;
+
     beforeEach(() => {
       fetchMock = jest.fn().mockResolvedValue({
         ok: true,
@@ -94,7 +99,10 @@ describe('CodingJobBackendService', () => {
       globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
     });
 
-    it('attaches the stored auth token to keepalive job updates synchronously', () => {
+    it('attaches the current token for the accepted user to keepalive job updates synchronously', () => {
+      TestBed.inject(AuthSessionState).establish({ sub: 'owner' });
+      const token = tokenFor('owner');
+      jest.mocked(localStorage.getItem).mockReturnValue(token);
       service.updateCodingJobKeepalive(1, 2, 'active');
 
       expect(fetchMock).toHaveBeenCalledWith(
@@ -103,12 +111,39 @@ describe('CodingJobBackendService', () => {
           method: 'PUT',
           keepalive: true,
           headers: {
-            Authorization: 'Bearer mock-token',
+            Authorization: `Bearer ${token}`,
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({ status: 'active' })
         })
       );
+    });
+
+    it('skips job writes after a sibling changes the user, including during the resulting reload', () => {
+      const session = TestBed.inject(AuthSessionState);
+      session.establish({ sub: 'owner' });
+      jest.mocked(localStorage.getItem).mockReturnValue(tokenFor('other'));
+      service.pauseCodingJobKeepalive(1, 2);
+      service.updateCodingJobKeepalive(1, 2, 'paused');
+      session.clear();
+      service.pauseCodingJobKeepalive(1, 2);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('does not send a stored token when the UI session is no longer accepted', () => {
+      const session = TestBed.inject(AuthSessionState);
+      session.establish({ sub: 'owner' });
+      jest.mocked(localStorage.getItem).mockReturnValue(tokenFor('owner'));
+      session.setLoggedIn(false);
+      service.pauseCodingJobKeepalive(1, 2);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([null, 'unreadable'])('skips an unverified stored token (%s) during unload', token => {
+      TestBed.inject(AuthSessionState).establish({ sub: 'owner' });
+      jest.mocked(localStorage.getItem).mockReturnValue(token);
+      service.pauseCodingJobKeepalive(1, 2);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('preserves explicit scoped tokens for keepalive pause requests', () => {

@@ -86,7 +86,7 @@ describe('startup environment validation', () => {
       .toMatchObject({ OAUTH2_CLIENT_SECRET: '', OIDC_ACCOUNT_ENDPOINT: '', KEYCLOAK_URL: '' });
   });
 
-  it.each(['OIDC_ACCOUNT_ENDPOINT', 'OIDC_AUTHORIZATION_ENDPOINT', 'OIDC_TOKEN_ENDPOINT',
+  it.each(['OIDC_ACCOUNT_ENDPOINT', 'OIDC_ACCOUNT_API_ENDPOINT', 'OIDC_AUTHORIZATION_ENDPOINT', 'OIDC_TOKEN_ENDPOINT',
     'OIDC_USERINFO_ENDPOINT', 'OIDC_END_SESSION_ENDPOINT'])('validates configured optional URL %s', key => {
     expect(() => validateEnvironment({ ...api, [key]: 'https://login.example/endpoint' })).not.toThrow();
     expect(() => validateEnvironment({ ...api, [key]: 'file:///private/endpoint' })).toThrow(key);

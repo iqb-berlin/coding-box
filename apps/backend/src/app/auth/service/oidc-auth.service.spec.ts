@@ -26,6 +26,7 @@ describe('OidcAuthService', () => {
       httpService as unknown as HttpService,
       {
         get: jest.fn((key: string) => ({
+          OIDC_AUTHORIZATION_ENDPOINT: 'https://issuer.example.test/auth',
           OIDC_ISSUER: 'https://issuer.example.test/realms/coding-box',
           OIDC_TOKEN_ENDPOINT: 'https://issuer.example.test/token',
           OIDC_USERINFO_ENDPOINT: 'https://issuer.example.test/userinfo',
@@ -37,8 +38,31 @@ describe('OidcAuthService', () => {
     );
   });
 
+  it('requests a profile update through the existing browser-bound login flow', () => {
+    const url = new URL(service.getAuthorizationUrl('state', 'https://app.example.test/callback', 'challenge', 'UPDATE_PROFILE'));
+    expect(url.searchParams.get('kc_action')).toBe('UPDATE_PROFILE');
+    expect(url.searchParams.get('code_challenge')).toBe('challenge');
+    expect(url.searchParams.get('state')).toBe('state');
+  });
+
   it('uses the configured issuer for OIDC user identities', () => {
     expect(service.getIssuer()).toBe('https://issuer.example.test/realms/coding-box');
+    expect(service.getAccountApiEndpoint()).toBe('https://issuer.example.test/realms/coding-box/account');
+  });
+
+  it('keeps internal Account API requests separate from browser account links', () => {
+    const config: Record<string, string> = {
+      OIDC_ACCOUNT_API_ENDPOINT: 'http://keycloak:8080/realms/users/account/',
+      OIDC_ACCOUNT_ENDPOINT: 'https://login.example.test/realms/users/account',
+      OAUTH2_CLIENT_ID: 'coding-box'
+    };
+    const oidc = new OidcAuthService(
+      httpService as unknown as HttpService,
+      { get: (key: string) => config[key] } as ConfigService,
+      cacheService as unknown as CacheService
+    );
+    expect(oidc.getAccountApiEndpoint()).toBe('http://keycloak:8080/realms/users/account');
+    expect(oidc.getProfileUrl()).toBe(config.OIDC_ACCOUNT_ENDPOINT);
   });
 
   it('rejects missing issuer configuration before creating an OIDC identity', () => {

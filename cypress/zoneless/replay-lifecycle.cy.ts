@@ -150,13 +150,37 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
   });
 
-  it('restores unsaved coding notes and the selected case before loading the player', () => {
+  function stubActiveJob(): void {
     cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
       units: units.slice(0, 2).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
         variablePage: unit.variablePage, personLogin: 'personA', personCode: 'code', bookletName: 'booklet' })),
       progress: {}, notes: {}, job: { status: 'active', allowComments: true }, serverTimings: {}
     } });
     cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
+  }
+
+  it('never pauses an active job with the next user’s credentials on reload', () => {
+    stubActiveJob();
+    cy.visit('/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding');
+    cy.get('coding-box-code-selector').should('be.visible');
+    cy.mockKeycloakAuthentication('next-user');
+    cy.stubWorkspace({ workspaceId: 5, identity: 'next-user', workspaceName: 'Next workspace' });
+    cy.window().then(win => {
+      // Observe fetch in the old document, even if navigation aborts the request.
+      cy.spy(win, 'fetch').as('oldTabFetch');
+      const sibling = win.document.createElement('iframe');
+      win.document.body.appendChild(sibling);
+      const claims = { sub: 'next-user', exp: Math.floor(Date.now() / 1000) + 3600 };
+      sibling.contentWindow!.localStorage.setItem('auth_token', `header.${Cypress.Buffer.from(JSON.stringify(claims)).toString('base64')}.signature`);
+      sibling.contentWindow!.localStorage.setItem('refresh_token', 'next-session');
+      sibling.remove();
+    });
+    cy.get('.workspace-list').should('contain.text', 'Next workspace');
+    cy.get('@oldTabFetch').should('not.have.been.calledWithMatch', Cypress.sinon.match(/coding-job\/77\/pause/));
+  });
+
+  it('restores unsaved coding notes and the selected case before loading the player', () => {
+    stubActiveJob();
     cy.intercept('POST', '**/coding-job/77/notes', { delay: 150, body: {} }).as('recoveredNotes');
     const key = 'personA@code@booklet::booklet::UNIT::VAR2';
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`, {
