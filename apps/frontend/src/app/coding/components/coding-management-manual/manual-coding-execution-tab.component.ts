@@ -43,6 +43,7 @@ export class ManualCodingExecutionTabComponent {
   readonly jobsChanged = output<void>();
   readonly canManageManualCodingJobs = input.required<boolean>();
   readonly jobDefinitions = input<JobDefinition[]>();
+  readonly definitionsLoading = input.required<boolean>();
   readonly reviewRequested = output<void>();
   readonly jobs = viewChild<CodingJobsComponent>('productiveCodingJobs');
 

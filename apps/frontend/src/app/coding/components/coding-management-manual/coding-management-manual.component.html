@@ -136,6 +136,7 @@
             [showLoadHint]="shouldShowManualTabLoadHint('execution')"
             [canManageManualCodingJobs]="canManageManualCodingJobs()"
             [jobDefinitions]="renderedJobDefinitions()"
+            [definitionsLoading]="codingJobDefinitionsComponent()?.isLoading() ?? false"
             (refreshRequested)="refreshManualCodingPlanning()"
             (jobsChanged)="onJobDefinitionChanged('productive')"
             (reviewRequested)="openExecutionDoubleCodedReview()"

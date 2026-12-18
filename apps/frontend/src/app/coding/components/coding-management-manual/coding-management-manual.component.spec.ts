@@ -1380,6 +1380,42 @@ describe('CodingManagementManualComponent', () => {
     expect(dialog.open).not.toHaveBeenCalled();
   });
 
+  it('blocks execution exports and reliability while the mounted planning list is loading', () => {
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
+    const loading = signal(true);
+    const definitions = signal<{ id: number }[]>([]);
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      isLoading: loading,
+      jobDefinitions: definitions
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+    fixture.debugElement.injector.get(ManualCodingExportScopeFacade).loadCodersForExport();
+    const dialog = TestBed.inject(MatDialog);
+    executionTab();
+    const root: HTMLElement = fixture.nativeElement;
+    const button = (icon: string) => Array.from(root.querySelectorAll<HTMLButtonElement>('#manual-execution .manual-tab-actions button'))
+      .find(item => item.querySelector('mat-icon')?.textContent?.trim() === icon)!;
+    const actions = [button('download'), button('analytics')];
+    actions.forEach(action => {
+      expect(action.disabled).toBe(true);
+      action.click();
+    });
+    expect(dialog.open).not.toHaveBeenCalled();
+
+    definitions.set([{ id: 99 }]);
+    loading.set(false);
+    fixture.detectChanges();
+    actions.forEach(action => {
+      expect(action.disabled).toBe(false);
+      action.click();
+    });
+    expect(dialog.open).toHaveBeenCalledWith(ManualCodingExportDialogComponent, expect.objectContaining({
+      data: expect.objectContaining({ jobDefinitions: [expect.objectContaining({ id: 99 })] })
+    }));
+    expect(dialog.open).toHaveBeenCalledWith(CohensKappaStatisticsComponent, expect.objectContaining({
+      data: expect.objectContaining({ scope: { jobDefinitionIds: [99] } })
+    }));
+  });
+
   it('blocks transfer action without coding-manager permission', () => {
     const openTransferCodingCasesDialog = jest.fn();
     const snackBar = TestBed.inject(MatSnackBar);

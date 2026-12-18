@@ -29,7 +29,7 @@
       mat-stroked-button
       color="primary"
       type="button"
-      [disabled]="isStartingManualExport() || isLoadingCodersForExport()"
+      [disabled]="definitionsLoading() || isStartingManualExport() || isLoadingCodersForExport()"
       (click)="openExecutionExport()"
     >
       <mat-icon>download</mat-icon>
@@ -41,7 +41,13 @@
         {{ 'ui-text.coding-jobs.transfer-cases' | translate }}
       </button>
     }
-    <button mat-stroked-button color="primary" type="button" (click)="openExecutionReliability()">
+    <button
+      mat-stroked-button
+      color="primary"
+      type="button"
+      [disabled]="definitionsLoading()"
+      (click)="openExecutionReliability()"
+    >
       <mat-icon>analytics</mat-icon>
       {{ 'coding.trainings.compare.reliability-title' | translate }}
     </button>
