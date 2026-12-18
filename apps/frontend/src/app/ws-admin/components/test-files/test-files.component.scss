@@ -36,14 +36,9 @@
   }
 }
 
-:host ::ng-deep coding-box-search-filter {
-  .search-field {
-    padding: 0;
-  }
-
-  .search-field-container {
-    background-color: transparent;
-  }
+coding-box-search-filter {
+  --search-padding: 0;
+  --search-surface: transparent;
 }
 
 @keyframes fadeIn {

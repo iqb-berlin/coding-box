@@ -1,0 +1,40 @@
+// Material exposes no sizing API for the tab body's scroll container.
+// Limit these rules to the dialogs that give scrolling to a child view.
+:is(coding-box-booklet-info-dialog, coding-box-unit-info-dialog, coding-box-replay-statistics-dialog) mat-tab-group {
+  .mat-mdc-tab-body-wrapper {
+    min-height: 0;
+    flex: 1 1 auto;
+  }
+
+  .mat-mdc-tab-body, .mat-mdc-tab-body-content {
+    min-height: 0;
+    height: 100%;
+  }
+}
+
+:is(coding-box-booklet-info-dialog, coding-box-unit-info-dialog, coding-box-test-results-upload-result-dialog)
+  mat-tab-group .mat-mdc-tab-body-content {
+  overflow: hidden;
+}
+
+coding-box-unit-info-dialog mat-tab-group .mat-mdc-tab-body-content {
+  display: flex;
+  flex-direction: column;
+}
+
+// Manual coding renders its active view separately below the wrapping tab bar.
+mat-tab-group.manual-coding-tabs {
+  .mat-mdc-tab-labels {
+    flex-wrap: wrap;
+  }
+
+  [role='tab'] {
+    flex: 1 1 7rem;
+    min-width: 0;
+    padding-inline: var(--space-xs-plus);
+  }
+
+  .mat-mdc-tab-body-wrapper {
+    display: none;
+  }
+}

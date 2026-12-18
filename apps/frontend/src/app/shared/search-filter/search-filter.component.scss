@@ -1,28 +1,10 @@
 .search-field {
   width: 100%;
   box-sizing: border-box;
-  padding: var(--space-sm-plus) var(--space-roomy) 0 var(--space-roomy);
-
+  padding: var(--search-padding, var(--space-sm-plus) var(--space-roomy) 0 var(--space-roomy));
 }
 
 .search-field-container {
-  background-color: var(--ui-surface);
+  background-color: var(--search-surface, var(--ui-surface));
   width: 100%;
-}
-
-
-
-:host ::ng-deep .mat-mdc-form-field-infix{
-  overflow:hidden
-}
-
-:host ::ng-deep .regex-filter-invalid .mdc-notched-outline__leading,
-:host ::ng-deep .regex-filter-invalid .mdc-notched-outline__notch,
-:host ::ng-deep .regex-filter-invalid .mdc-notched-outline__trailing {
-  border-color: var(--ui-error-accent) !important;
-  border-width: 2px;
-}
-
-.regex-filter-error {
-  color: var(--ui-error);
 }

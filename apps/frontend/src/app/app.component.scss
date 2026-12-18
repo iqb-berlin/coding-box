@@ -1,3 +1,5 @@
+@use '@angular/material' as mat;
+
 .container{
   height: 100vh;
   display: flex;
@@ -86,7 +88,9 @@
 }
 
 .admin-button {
-  --mat-button-text-label-text-color: var(--app-header-icon-color);
+  @include mat.button-overrides((
+    text-label-text-color: var(--app-header-icon-color),
+  ));
   min-inline-size: var(--app-header-icon-button-width);
 }
 

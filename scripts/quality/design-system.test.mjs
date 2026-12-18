@@ -48,6 +48,17 @@ function inspect(text) {
   return { raw, missing, overrides };
 }
 
+test('the app and component catalog share one Material 3 theme', () => {
+  const project = JSON.parse(readFileSync('apps/frontend/project.json', 'utf8'));
+  assert.deepEqual(project.targets.build.options.styles, ['apps/frontend/src/styles.scss']);
+  const cypress = readFileSync('cypress.config.ts', 'utf8');
+  assert.match(cypress, /styles:\s*\[\s*['"]apps\/frontend\/src\/styles\.scss['"]\s*,?\s*\]/);
+  const css = ['styles.scss', ...readdirSync(join(root, 'styles')).filter(f => f.endsWith('.scss'))
+    .map(f => `styles/${f}`)].map(read).join('\n');
+  assert.equal(css.match(/@include mat\.theme\(/g)?.length, 1);
+  assert.doesNotMatch(css, /mat\.m2-|mat\.all-component-themes\(|prebuilt-themes/);
+});
+
 test('rejects new local colours, spacing, text sizes and undefined tokens', () => {
   const sample = inspect('.demo { color: #bada55; gap: 1rem; margin-inline: 8px; font-size: 15px; background: var(--ui-typo); }');
   assert.equal(sample.raw.length, 4);
@@ -62,7 +73,10 @@ test('app styles and inline templates use only defined design tokens', () => {
   const existing = {};
   for (const file of readdirSync(root, { recursive: true }).sort()) {
     if (!/(\.component\.ts|\.html|\.s?css)$/.test(file) || file === theme || !/^(?:app\/|styles[/.])/.test(file)) continue;
-    const { raw, missing, overrides } = inspect(styles(file));
+    const source = styles(file);
+    assert.doesNotMatch(source, /::ng-deep|--(?:mat|mdc)-[\w-]+\s*:/, file);
+    const { raw, missing, overrides } = inspect(source);
+    if (file.startsWith('app/')) assert.equal(overrides.mdc, 0, file);
     if (raw.length || missing.length) failures.push({ file, raw, missing });
     if (Object.values(overrides).some(Boolean)) existing[file] = overrides;
   }
@@ -82,7 +96,7 @@ test('semantic text and status pairs have a contrast of at least 4.5:1', () => {
   for (const [ink, paper] of [
     ['ink', 'surface'], ['muted', 'canvas'], ['subtle', 'surface'], ['on-dark', 'header'], ['on-dark', 'brand'],
     ['info', 'info-bg'], ['error', 'error-bg'], ['warning', 'warning-bg'], ['success', 'success-bg'],
-    ['on-dark', 'warning']
+    ['on-dark', 'warning'], ['on-dark', 'error-accent'], ['ink', 'accent'], ['error', 'error-tint']
   ]) {
     const [dark, light] = [luminance(ink), luminance(paper)].sort((a, b) => a - b);
     assert.ok((light + 0.05) / (dark + 0.05) >= 4.5, `${ink} on ${paper}`);

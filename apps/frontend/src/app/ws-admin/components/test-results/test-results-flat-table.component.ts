@@ -20,6 +20,7 @@ import { MatSelectModule } from '@angular/material/select';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { Subject, switchMap, timer } from 'rxjs';
 import { AutocompleteFilterComponent } from '../../../shared/components/autocomplete-filter/autocomplete-filter.component';
+import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
 import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { AppService } from '../../../core/services/app.service';
 import { TestResultService, LogAnomalySummary } from '../../../shared/services/test-result/test-result.service';
@@ -40,6 +41,7 @@ export { FlatResponseFilters } from './test-results-flat-table.models';
   selector: 'coding-box-test-results-flat-table',
   standalone: true,
   imports: [
+    ActionGroupComponent,
     TableRegionComponent,
     AutocompleteFilterComponent,
     CommonModule,

@@ -172,12 +172,6 @@
     gap: var(--space-compact);
     padding: var(--space-roomy);
     color: var(--ui-muted);
-
-    mat-spinner {
-      ::ng-deep circle {
-        stroke: var(--primary);
-      }
-    }
   }
 
   .job-definitions-table {

@@ -1,5 +1,9 @@
+@use '@angular/material' as mat;
+
 .user-menu-trigger {
-  --mat-button-text-label-text-color: var(--app-header-icon-color, lightgrey);
+  @include mat.button-overrides((
+    text-label-text-color: var(--app-header-icon-color, lightgrey),
+  ));
   min-inline-size: var(--app-header-icon-button-width, 64px);
 }
 

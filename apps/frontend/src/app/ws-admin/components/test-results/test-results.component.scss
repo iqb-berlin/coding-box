@@ -951,7 +951,6 @@
   overflow-x: auto;
   width: 100%;
   box-sizing: border-box;
-
 }
 
 // Upload buttons styles
@@ -1012,11 +1011,6 @@
     &.mat-expanded {
       display: flex;
       flex-direction: column;
-    }
-
-    /* Make the content of the expanded panel scrollable */
-    ::ng-deep .mat-expansion-panel-content {
-      overflow: auto !important;
     }
 
     mat-expansion-panel-header {

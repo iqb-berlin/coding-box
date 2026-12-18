@@ -186,16 +186,16 @@ mat-tab-group {
   .analysis-table {
     width: 100%;
 
-    .mat-mdc-header-cell {
+    :is(mat-header-cell, [mat-header-cell]) {
       font-weight: 500;
       color: var(--ui-ink);
     }
 
-    .mat-mdc-row:nth-child(even) {
+    :is(mat-row, [mat-row]):nth-child(even) {
       background-color: color-mix(in srgb, var(--ui-shadow) 2%, transparent);
     }
 
-    .mat-mdc-row:hover {
+    :is(mat-row, [mat-row]):hover {
       background-color: color-mix(in srgb, var(--ui-shadow) 4%, transparent);
     }
   }
@@ -210,12 +210,12 @@ mat-tab-group {
 .analysis-table {
   min-width: 1260px;
 
-  .mat-mdc-header-row {
+  :is(mat-header-row, [mat-header-row]) {
     background: var(--ui-canvas);
   }
 
-  .mat-mdc-cell,
-  .mat-mdc-header-cell {
+  :is(mat-cell, [mat-cell]),
+  :is(mat-header-cell, [mat-header-cell]) {
     padding-left: var(--space-sm-plus);
     padding-right: var(--space-sm-plus);
     vertical-align: top;

@@ -1,3 +1,4 @@
+@use '@angular/material' as mat;
 @use '../../shared/styles/dialog-result-states';
 
 // Dialog container styles
@@ -199,9 +200,11 @@
   margin-top: var(--space-sm);
   min-height: 24px;
   width: fit-content;
-  background-color: var(--ui-warning-tint) !important;
-  color: var(--ui-warning) !important;
-  border: 1px solid var(--ui-warning-line);
+  @include mat.chips-overrides((
+    elevated-container-color: var(--ui-warning-tint),
+    label-text-color: var(--ui-warning),
+    outline-color: var(--ui-warning-line),
+  ));
 
   mat-icon {
     width: 14px;
@@ -219,26 +222,34 @@ mat-chip-set {
     font-weight: 400;
     min-height: 24px;
     padding: var(--space-2xs) var(--space-sm);
-    background-color: var(--ui-canvas) !important;
-    color: var(--ui-muted) !important;
-    border: 1px solid var(--ui-line);
+    @include mat.chips-overrides((
+      elevated-container-color: var(--ui-canvas),
+      label-text-color: var(--ui-muted),
+      outline-color: var(--ui-line),
+    ));
     
     &.type-boolean {
-      background-color: var(--ui-purple-bg) !important;
-      color: var(--ui-purple) !important;
-      border-color: var(--ui-purple-line);
+      @include mat.chips-overrides((
+        elevated-container-color: var(--ui-purple-bg),
+        label-text-color: var(--ui-purple),
+        outline-color: var(--ui-purple-line),
+      ));
     }
     
     &.type-attachment {
-      background-color: var(--ui-surface-muted) !important;
-      color: var(--ui-muted) !important;
-      border-color: var(--ui-line-strong);
+      @include mat.chips-overrides((
+        elevated-container-color: var(--ui-surface-muted),
+        label-text-color: var(--ui-muted),
+        outline-color: var(--ui-line-strong),
+      ));
     }
     
     &.type-json {
-      background-color: var(--ui-brown-bg) !important;
-      color: var(--ui-brown) !important;
-      border-color: var(--ui-line-strong);
+      @include mat.chips-overrides((
+        elevated-container-color: var(--ui-brown-bg),
+        label-text-color: var(--ui-brown),
+        outline-color: var(--ui-line-strong),
+      ));
     }
   }
 }

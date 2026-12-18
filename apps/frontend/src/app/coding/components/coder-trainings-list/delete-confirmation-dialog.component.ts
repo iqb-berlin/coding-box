@@ -27,7 +27,7 @@ import { CoderTraining } from '../../models/coder-training.model';
     .warning-text {
       color: var(--ui-error);
       font-weight: 500;
-      margin-top: var(--space-md) !important;
+      margin-top: var(--space-md);
     }
   `]
 })

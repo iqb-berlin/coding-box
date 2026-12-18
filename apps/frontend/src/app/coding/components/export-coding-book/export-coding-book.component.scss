@@ -119,62 +119,6 @@
   padding-bottom: var(--space-xs);
 }
 
-// Units table styles
-.units-table {
-  width: 100%;
-  // Ensure table takes up available space in the container
-  flex: 1;
-  overflow: auto;
-
-  .mat-mdc-header-cell {
-    background-color: var(--ui-canvas);
-    font-weight: 500;
-    padding: var(--space-compact) var(--space-md);
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-
-  .mat-mdc-cell {
-    padding: var(--space-compact) var(--space-md);
-    height: 48px; // Match row height
-    vertical-align: middle; // Center content vertically
-    box-sizing: border-box; // Include padding in height calculation
-  }
-
-  .mat-mdc-row {
-    height: 48px; // Fixed height for all rows
-    min-height: 48px; // Ensure minimum height
-
-    &.selected {
-      background-color: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
-    }
-
-    &:hover {
-      background-color: var(--ui-canvas);
-    }
-  }
-
-  .mat-column-select {
-    width: 60px;
-    text-align: center;
-  }
-
-  // No data row
-  .mat-mdc-no-data-row {
-    height: 48px; // Match regular row height
-    min-height: 48px;
-
-    .mat-mdc-cell {
-      text-align: center;
-      padding: var(--space-compact) var(--space-md); // Match regular cell padding
-      height: 48px; // Match regular cell height
-      color: var(--ui-muted);
-      vertical-align: middle;
-    }
-  }
-}
-
 // Settings panel styles
 .settings-panel {
   flex: 1;

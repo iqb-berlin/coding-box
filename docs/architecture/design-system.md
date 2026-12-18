@@ -1,6 +1,12 @@
 # Designsystem der Kodierbox
 
-Die Oberfläche verwendet Angular Material. Die Gestaltung gilt für Startseite, Arbeitsbereiche, Systemverwaltung und die außerhalb der Seite gerenderten CDK-Overlays. Der [Komponentenkatalog](../../cypress/component/design-system.cy.ts) rendert echte Angular-Komponenten im Cypress-Testfenster. Er verwendet lokale Beispieldaten und ist nicht Teil des ausgelieferten Frontends.
+Die Oberfläche verwendet das helle Material-3-Theme der Kodierbox. Anwendung und Cypress laden ausschließlich [styles.scss](../../apps/frontend/src/styles.scss). Die Gestaltung gilt für Startseite, Arbeitsbereiche, Systemverwaltung und die außerhalb der Seite gerenderten CDK-Overlays. Der [Komponentenkatalog](../../cypress/component/design-system.cy.ts) rendert echte Angular-Komponenten im Cypress-Testfenster. Er verwendet lokale Beispieldaten und ist nicht Teil des ausgelieferten Frontends.
+
+## Theme und Erscheinungsbild
+
+[Material 3](../../apps/frontend/src/styles/_material.scss) verbindet die IQB-Farben mit den Material-Systemrollen über `mat.theme` und `mat.theme-overrides`. Anwendungsfarben, Radien, Abstände und Schriftgrößen kommen aus [den zentralen Designwerten](../../apps/frontend/src/styles/_tokens.scss). Für abweichende Maße wie die Höhe der Schaltflächen, Dialogbreite und den Dialogschatten gibt es öffentliche Komponenten-Overrides. Die Überschriften und Absatzabstände sind Teil der eigenen Texthierarchie.
+
+Die vorhandenen `color`-Eingaben der Schaltflächen und Symbole behalten ihre Bedeutung durch die Zuordnung im Theme. Das gilt auch beim Wechsel von Herunterladen zu Abbrechen. Für Warnaktionen mit weißer Schrift und die Fehlersymbole fehlgeschlagener Aufträge auf hellem Hintergrund wird das dunklere Fehlerrot verwendet. Hellgrün ist für Akzente auf dunklem Hintergrund und Flächen mit dunkler Schrift vorgesehen.
 
 ## Komponenten ansehen
 
@@ -19,6 +25,11 @@ Die Bausteine liegen in [shared/components](../../apps/frontend/src/app/shared/c
 | Tabelle | `coding-box-table-region` | `label` beschreibt den Inhalt. Die Tabelle behält ihre Spaltenüberschriften. Nur überlaufende Bereiche bekommen einen zusätzlichen Tabstopp. |
 | Filter mit Vorschlägen | `coding-box-autocomplete-filter` | `label`, `value` und `options` binden. `valueChange` übernimmt Eingaben. `selected` meldet die Auswahl. `errorText` verbindet die Meldung mit dem Eingabefeld. |
 | Ladezustand | `coding-box-loading-state` | Den aktuellen Vorgang als kurzen übersetzten Text übergeben. Der Spinner ist dekorativ. Keine zweite Live-Region um denselben Text legen. |
+| Meldung oder Leerzustand | `coding-box-feedback` | `kind` ist `empty`, `info`, `warning` oder `error`. Die Meldung als übersetzten Text übergeben. Nur Fehler unterbrechen über `role="alert"` die Sprachausgabe. |
+| Status | `coding-box-status-badge` | Bei `tone` zwischen `info`, `success`, `warning` und `error` wählen. Ein optionales Symbol ergänzt die sichtbare Beschriftung. |
+| Fortschritt | `coding-box-progress` | Den Vorgang mit `label` benennen. `percent` weglassen, solange der Fortschritt unbekannt ist. Der Wert 0 bedeutet einen bekannten Start bei null Prozent. |
+
+Für Seitenköpfe, Filterleisten und geteilte Arbeitsansichten die [Layout-Mixins](../../apps/frontend/src/app/shared/styles/_layout.scss) `page-header`, `filter-bar` und `split-view` am jeweiligen Element verwenden. Die Filterleiste der flachen Ergebnistabelle nutzt einen benannten Suchbereich. Die Tabellenaktionen darin bilden eine eigene `coding-box-action-group`. Der Replay-Player behält seine Größensteuerung und wechselt bei höchstens 1200 Pixeln zur vertikalen Ansicht.
 
 Komplexe Dialoge mit Tabs, Tabellen oder eingebetteten Editoren behalten ihren eigenen Aufbau. Die gemeinsamen [Overlay-Regeln](../../apps/frontend/src/styles/_workspace-overlays.scss) gelten auch dort. Genau ein Bereich soll den Inhalt scrollen. Titel und Aktionen müssen erreichbar bleiben.
 
@@ -28,7 +39,7 @@ Komplexe Dialoge mit Tabs, Tabellen oder eingebetteten Editoren behalten ihren e
 - `--type-body` für Fließtext, `--type-label` für kompakte Tabellen, `--type-caption` für Hinweise und `--type-title` für Karten verwenden. Schriftgrößen sind in rem definiert. Bei 200 % Zoom müssen Umbruch und Tastaturbedienung funktionieren.
 - `--space-xs`, `--space-sm`, `--space-compact`, `--space-md` und `--space-lg` entsprechen 4, 8, 12, 16 und 24 Pixeln. Für Karten `--radius-card` und für Bedienelemente `--radius-control` verwenden. `--ws-inset`, `--ws-gutter` und `--ws-gap` passen die Dichte an die Fensterbreite an.
 - Maße für die Geometrie einer Tabelle, Breakpoints, gedrehte Beschriftungen, eingebettete Player und vom Betreiber vorgegebene Logos oder Farben haben eigene Anforderungen. Die Farben eines Datensatzes bleiben Nutzdaten. Canvas liest die aufgelöste Palette aus `--ui-chart-series`. Der Replay-Player läuft in einem getrennten Dokument.
-- Zuerst öffentliche Material-APIs und Sass-Overrides verwenden. Fehlermeldungen mit `mat-error` und einem passenden Fehlerzustand verbinden. Für variable Hinweishöhen `subscriptSizing="dynamic"` verwenden. Interne MDC-Selektoren, `::ng-deep` und `!important` sind pro Datei begrenzt. Beim Entfernen einer Altlast den entsprechenden Wert in [material-overrides.json](../../scripts/quality/material-overrides.json) absenken.
+- Zuerst öffentliche Material-APIs und Sass-Overrides verwenden. Fehlermeldungen mit `mat-error` und einem passenden Fehlerzustand verbinden. Für variable Hinweishöhen `subscriptSizing="dynamic"` verwenden. Der Designcheck verbietet `::ng-deep`, direkte Material-Variablendefinitionen und interne MDC-Selektoren in Komponentenstilen. Globale Ausnahmen betreffen die Dialogfläche, die [Scrollbereiche der Tabs](../../apps/frontend/src/styles/_tab-layout.scss) und die Paginierung. Die verbliebenen `!important`-Regeln begrenzen Inline-Maße von Dialogen und der verstellbaren Kodierspalte auf kleinen Bildschirmen. Beim Entfernen einer Altlast den entsprechenden Wert in [material-overrides.json](../../scripts/quality/material-overrides.json) absenken.
 - Benutzertexte kommen aus dem deutschen Übersetzungskatalog. Bei reinen Symbolschaltflächen einen verständlichen Namen angeben. Fokus nach dem Schließen zum Auslöser zurückführen. Sichtbare Fokusringe, logische Reihenfolge und sinnvolle Beschriftungen zusätzlich mit der Tastatur prüfen.
 
 ## Regressionen prüfen

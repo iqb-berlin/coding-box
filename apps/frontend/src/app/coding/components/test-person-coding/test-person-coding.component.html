@@ -172,7 +172,7 @@
                   }
                   <!-- Error indicator for failed jobs -->
                   @if (job.status === 'failed') {
-                    <button mat-icon-button color="accent"
+                    <button mat-icon-button color="warn"
                       [matTooltip]="'test-person-coding.jobs.actions.error-tooltip' | translate:{error: job.error}" [attr.aria-label]="'test-person-coding.jobs.actions.error-tooltip' | translate:{error: job.error}">
                       <mat-icon>error</mat-icon>
                     </button>

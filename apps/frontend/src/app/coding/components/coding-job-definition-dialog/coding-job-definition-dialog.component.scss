@@ -124,7 +124,7 @@
 .variable-bundles-table {
   width: 100%;
 
-  .mat-mdc-row {
+  :is(mat-row, [mat-row]) {
     cursor: pointer;
 
     &:hover {
@@ -142,9 +142,10 @@
   }
 }
 
-// Styles for the tabbed interface
-::ng-deep .mat-mdc-tab-body-content {
-  padding: var(--space-md) 0;
+// Keep the spacing on the projected controls, scoped to this dialog.
+mat-tab-group :is(coding-box-job-coder-capacity, coding-box-job-variable-selection, coding-box-job-bundle-selection) {
+  display: block;
+  padding-block: var(--space-md);
 }
 
 // Styles for the bundle preview

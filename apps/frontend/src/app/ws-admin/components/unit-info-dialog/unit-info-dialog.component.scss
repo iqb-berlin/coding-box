@@ -63,29 +63,6 @@ mat-dialog-content {
     flex-direction: column;
     min-height: 0;
     width: 100%;
-
-    ::ng-deep {
-      .mat-mdc-tab-body-wrapper,
-      .mat-mdc-tab-body,
-      .mat-mdc-tab-body-content {
-        min-height: 0;
-      }
-
-      .mat-mdc-tab-body-wrapper {
-        flex: 1 1 auto;
-      }
-
-      .mat-mdc-tab-body,
-      .mat-mdc-tab-body-content {
-        height: 100%;
-      }
-
-      .mat-mdc-tab-body-content {
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-    }
   }
 
   .tab-content {

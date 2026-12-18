@@ -7,7 +7,7 @@
   flex-direction: column;
 }
 
-.mat-mdc-dialog-content {
+:is(mat-dialog-content, [mat-dialog-content]) {
   max-height: 80vh;
   overflow-y: auto;
 }

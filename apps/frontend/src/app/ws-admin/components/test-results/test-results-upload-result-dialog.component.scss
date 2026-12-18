@@ -272,10 +272,6 @@
 
 mat-tab-group {
   margin-top: var(--space-xs-plus);
-
-  ::ng-deep .mat-mdc-tab-body-content {
-    overflow: hidden;
-  }
 }
 
 .tab-pad {

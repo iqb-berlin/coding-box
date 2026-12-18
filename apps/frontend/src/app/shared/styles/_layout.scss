@@ -1,0 +1,28 @@
+// Apply these to the native heading, search group or content region of the page.
+@mixin page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-sm);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+@mixin filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm-plus);
+  align-items: start;
+  margin: var(--space-compact) 0;
+  width: 100%;
+  min-width: 0;
+}
+
+@mixin split-view($stack-at) {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  @media (max-width: $stack-at) {
+    flex-direction: column;
+  }
+}

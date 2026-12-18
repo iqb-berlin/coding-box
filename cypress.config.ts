@@ -41,7 +41,6 @@ export default defineConfig({
             inlineStyleLanguage: 'scss',
             assets: ['apps/frontend/src/assets'],
             styles: [
-              './node_modules/@angular/material/prebuilt-themes/purple-green.css',
               'apps/frontend/src/styles.scss'
             ],
             scripts: []

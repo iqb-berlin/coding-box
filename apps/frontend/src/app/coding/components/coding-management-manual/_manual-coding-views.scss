@@ -1069,7 +1069,7 @@
             background-color: color-mix(in srgb, var(--ui-success-accent) 4%, transparent);
 
             &:hover td {
-              background-color: color-mix(in srgb, var(--ui-success-accent) 8%, transparent) !important;
+              background-color: color-mix(in srgb, var(--ui-success-accent) 8%, transparent);
             }
 
             td {

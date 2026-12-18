@@ -9,24 +9,20 @@
     width: 100%;
     min-width: 800px;
 
-    .mat-mdc-row.codes-match,
     tr.codes-match {
-      background-color: var(--ui-success-bg) !important;
+      background-color: var(--ui-success-bg);
     }
 
-    .mat-mdc-row.codes-differ,
     tr.codes-differ {
-      background-color: var(--ui-error-tint) !important;
+      background-color: var(--ui-error-tint);
     }
 
-    .mat-mdc-row.codes-incomplete,
     tr.codes-incomplete {
-      background-color: var(--ui-warning-bg) !important;
+      background-color: var(--ui-warning-bg);
     }
 
-    .mat-mdc-row.codes-not-comparable,
     tr.codes-not-comparable {
-      background-color: var(--ui-canvas) !important;
+      background-color: var(--ui-canvas);
     }
 
     th {

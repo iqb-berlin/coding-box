@@ -9,11 +9,17 @@ import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TestGroupsInfoDto } from '../../../../../../../api-dto/files/test-groups-info.dto';
+import { FeedbackComponent } from '../../../shared/components/feedback/feedback.component';
+import { StatusBadgeComponent } from '../../../shared/components/status-badge/status-badge.component';
+import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 
 @Component({
   selector: 'coding-box-test-center-groups-step',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslateModule, CommonModule, MatButtonModule, MatIconModule, MatCheckboxModule, MatTableModule, MatTooltipModule],
+  imports: [
+    TableRegionComponent, StatusBadgeComponent, FeedbackComponent, TranslateModule, CommonModule, MatButtonModule, MatIconModule,
+    MatCheckboxModule, MatTableModule, MatTooltipModule
+  ],
   templateUrl: './test-center-groups-step.component.html',
   styleUrls: ['./test-center-groups-step.component.scss'],
   host: { style: 'display: block' }

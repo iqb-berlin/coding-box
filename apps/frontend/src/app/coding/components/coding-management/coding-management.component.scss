@@ -933,31 +933,6 @@
   }
 }
 
-::ng-deep .error-snackbar {
-  background-color: var(--ui-error-accent);
-  color: var(--ui-on-dark);
-  border-radius: var(--radius-md);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 15%, transparent);
-
-  .mat-simple-snackbar-action {
-    color: var(--ui-on-dark);
-    font-weight: 500;
-  }
-}
-
-::ng-deep .success-snackbar {
-  background-color: var(--ui-success-accent);
-  color: var(--ui-on-dark);
-  white-space: pre-line;
-  border-radius: var(--radius-md);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--ui-shadow) 15%, transparent);
-
-  .mat-simple-snackbar-action {
-    color: var(--ui-on-dark);
-    font-weight: 500;
-  }
-}
-
 // Responsive styles
 @media (max-width: 768px) {
   .coding-main-container {
@@ -1035,26 +1010,6 @@
       min-width: 5px;
       box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 20%, transparent);
     }
-  }
-}
-
-::ng-deep .full-screen-dialog {
-  .mat-mdc-dialog-container {
-    padding: 0 !important;
-  }
-
-  .mat-mdc-dialog-surface {
-    border-radius: var(--radius-md);
-    overflow: hidden !important;
-  }
-
-  .mdc-dialog__container {
-    height: 100%;
-  }
-
-  .mdc-dialog__surface {
-    max-width: 100vw !important;
-    max-height: 100vh !important;
   }
 }
 

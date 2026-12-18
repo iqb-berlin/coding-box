@@ -1,16 +1,10 @@
+@use '@angular/material' as mat;
 .bulk-dialog-container {
   display: flex;
   flex-direction: column;
   max-height: 90vh;
   width: 100%;
   padding: 0;
-
-  ::ng-deep {
-    .mat-mdc-dialog-container {
-      border-radius: var(--radius-lg);
-      box-shadow: 0 8px 32px color-mix(in srgb, var(--ui-shadow) 12%, transparent);
-    }
-  }
 }
 
 .dialog-title {
@@ -241,15 +235,13 @@
   .warnings-panel {
     background-color: var(--ui-warning-tint);
     border: 2px solid var(--ui-warning-line);
-    box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-warning-accent) 10%, transparent) !important;
+    box-shadow: 0 2px 8px color-mix(in srgb, var(--ui-warning-accent) 10%, transparent);
 
-    ::ng-deep {
-      .mat-expansion-panel-header {
-        background-color: var(--ui-warning-bg) !important;
+    mat-expansion-panel-header {
+      background-color: var(--ui-warning-bg);
 
-        &:hover {
-          background-color: var(--ui-warning-line) !important;
-        }
+      &:hover {
+        background-color: var(--ui-warning-line);
       }
     }
   }
@@ -622,25 +614,10 @@
       align-items: flex-start;
       gap: var(--space-compact);
 
-      ::ng-deep {
-        .mdc-form-field {
-          align-items: flex-start;
-
-          .mdc-checkbox {
-            margin-top: var(--space-2xs);
-            flex-shrink: 0;
-          }
-        }
-
-        .mdc-checkbox__background {
-          border-color: color-mix(in srgb, var(--ui-shadow) 30%, transparent);
-        }
-
-        .mdc-checkbox--selected .mdc-checkbox__background {
-          background-color: var(--ui-info-accent);
-          border-color: var(--ui-info-accent);
-        }
-      }
+      @include mat.checkbox-overrides((
+        unselected-icon-color: color-mix(in srgb, var(--ui-shadow) 30%, transparent),
+        selected-icon-color: var(--ui-info-accent),
+      ));
 
       span {
         font-size: var(--type-subtitle);

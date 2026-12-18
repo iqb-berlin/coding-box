@@ -136,7 +136,7 @@ export interface DownloadCodingResultsDialogData {
         <mat-card-content>
           <div class="option-item">
             <mat-checkbox [(ngModel)]="includeReplayUrls" class="option-checkbox">
-              {{ 'coding-management.download-dialog.include-replay-urls' | translate }}
+              <span>{{ 'coding-management.download-dialog.include-replay-urls' | translate }}</span>
             </mat-checkbox>
             <p class="option-description">
               {{ 'coding-management.download-dialog.replay-urls-description' | translate }}
@@ -145,7 +145,7 @@ export interface DownloadCodingResultsDialogData {
           <div class="option-item">
             <mat-checkbox [(ngModel)]="includeResponseValues" (ngModelChange)="onIncludeResponseValuesChange()"
               class="option-checkbox">
-              {{ 'coding-management.download-dialog.include-response-values' | translate }}
+              <span>{{ 'coding-management.download-dialog.include-response-values' | translate }}</span>
             </mat-checkbox>
             <p class="option-description">
               {{ 'coding-management.download-dialog.response-values-description' | translate }}
@@ -156,7 +156,7 @@ export interface DownloadCodingResultsDialogData {
               <mat-checkbox [(ngModel)]="includeGeoGebraResponseValues"
                 [disabled]="!includeResponseValues || includeGeoGebraFiles"
                 class="option-checkbox">
-                {{ 'coding-management.download-dialog.include-geogebra-response-values' | translate }}
+                <span>{{ 'coding-management.download-dialog.include-geogebra-response-values' | translate }}</span>
               </mat-checkbox>
               <p class="option-description">
                 {{ 'coding-management.download-dialog.geogebra-response-values-description' | translate }}
@@ -167,7 +167,7 @@ export interface DownloadCodingResultsDialogData {
                 [disabled]="selectedFormat !== 'excel' || !includeResponseValues"
                 (ngModelChange)="onIncludeGeoGebraFilesChange()"
                 class="option-checkbox">
-                {{ 'coding-management.download-dialog.include-geogebra-files' | translate }}
+                <span>{{ 'coding-management.download-dialog.include-geogebra-files' | translate }}</span>
               </mat-checkbox>
               <p class="option-description">
                 {{ 'coding-management.download-dialog.geogebra-files-description' | translate }}
@@ -202,10 +202,6 @@ export interface DownloadCodingResultsDialogData {
     </mat-dialog-actions>
   `,
   styles: [`
-    ::ng-deep .mat-mdc-dialog-container {
-      padding: 0 !important;
-    }
-
     .dialog-title {
       display: flex;
       align-items: center;
@@ -272,7 +268,7 @@ export interface DownloadCodingResultsDialogData {
       .option-checkbox {
         margin: 0;
 
-        ::ng-deep .mat-mdc-checkbox-label {
+        span {
           font-size: var(--type-label);
           font-weight: 500;
           color: var(--ui-muted);

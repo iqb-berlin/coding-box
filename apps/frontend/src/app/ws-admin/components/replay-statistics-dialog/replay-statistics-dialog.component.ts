@@ -361,20 +361,6 @@ interface ReplayFrequencyData {
         min-height: 0;
       }
 
-      .tabs ::ng-deep .mat-mdc-tab-body-wrapper {
-        flex: 1;
-        min-height: 0;
-      }
-
-      .tabs ::ng-deep .mat-mdc-tab-body {
-        height: 100%;
-      }
-
-      .tabs ::ng-deep .mat-mdc-tab-body-content {
-        height: 100%;
-        overflow: auto;
-      }
-
       .loading-container {
         display: flex;
         flex-direction: column;

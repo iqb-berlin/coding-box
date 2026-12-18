@@ -131,18 +131,6 @@ mat-checkbox {
   margin: 0 auto;
 }
 
-/* Ensure the icons inside checkboxes are aligned */
-::ng-deep .mat-mdc-checkbox .mdc-checkbox {
-  display: flex;
-  align-items: center;
-}
-
-/* Align the checkbox label with the checkbox */
-::ng-deep .mat-mdc-checkbox .mdc-form-field {
-  display: flex;
-  align-items: center;
-}
-
 /* Responsive styles */
 @media (max-width: 768px) {
   .scroll-area {

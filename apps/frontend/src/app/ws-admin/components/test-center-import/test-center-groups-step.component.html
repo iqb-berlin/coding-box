@@ -1,6 +1,6 @@
   <div class="testgroups-section">
     <div class="section-header">
-      <div class="section-header-content">
+      <header class="section-header-content">
         <h3 class="section-title">
           <mat-icon>groups</mat-icon>
           {{ 'ui-text.test-center-groups-step.available-groups' | translate }}
@@ -15,29 +15,28 @@
           <mat-icon>arrow_back</mat-icon>
           {{ 'ui-text.test-center-groups-step.back-to-options' | translate }}
         </button>
-      </div>
+      </header>
     </div>
 
     <ng-content />
     @if (!isUploadingTestResults()) {
       @if (uploadError()) {
-      <div class="error-message">
-        <mat-icon>error</mat-icon>
-        <span>{{ uploadError() }}</span>
-      </div>
+      <coding-box-feedback class="error-message" kind="error">
+        {{ uploadError() }}
+      </coding-box-feedback>
       }
       @if (testGroups().length === 0) {
-      <div class="empty-state">
-        <mat-icon>info</mat-icon>
-        <span>{{ 'ui-text.test-center-groups-step.empty' | translate }}</span>
-      </div>
+      <coding-box-feedback class="empty-state" kind="empty">
+        {{ 'ui-text.test-center-groups-step.empty' | translate }}
+      </coding-box-feedback>
       } @else {
-      <div class="table-container" tabindex="0" role="region"
-        [attr.aria-label]="'ui-text.test-center-groups-step.available-groups' | translate">
+      <coding-box-table-region class="table-container"
+        [label]="'ui-text.test-center-groups-step.available-groups' | translate">
         <table mat-table [dataSource]="testGroups()" class="testgroups-table">
         <ng-container matColumnDef="select">
           <th mat-header-cell *matHeaderCellDef>
             <mat-checkbox
+              [aria-label]="'test-person-coding.select-all-groups' | translate"
               (change)="allToggled.emit($event.checked)"
               [disabled]="resultStatusUncertain()"
               [checked]="allSelected()"
@@ -46,6 +45,7 @@
           </th>
           <td mat-cell *matCellDef="let group">
             <mat-checkbox
+              [aria-label]="group.groupName"
               (change)="groupToggled.emit(group)"
               [disabled]="resultStatusUncertain()"
               [checked]="selected().includes(group)"
@@ -66,29 +66,29 @@
           <td mat-cell *matCellDef="let group">
             <div class="status-badges">
               @if (group.existsInDatabase) {
-              <span
+              <coding-box-status-badge tone="success" icon="check_circle"
                 class="status-badge existing"
                 [matTooltip]="'ui-text.test-center-groups-step.existing-group-hint' | translate"
               >
-                <mat-icon>check_circle</mat-icon> {{ 'coding-management-manual.table.status.present' | translate }}
-              </span>
+                {{ 'coding-management-manual.table.status.present' | translate }}
+              </coding-box-status-badge>
               } @else {
-              <span
+              <coding-box-status-badge tone="warning" icon="add_circle"
                 class="status-badge new"
                 [matTooltip]="'ui-text.test-center-groups-step.new-group-hint' | translate"
               >
-                <mat-icon>add_circle</mat-icon> {{ 'ui-text.test-center-groups-step.new-group' | translate }}
-              </span>
+                {{ 'ui-text.test-center-groups-step.new-group' | translate }}
+              </coding-box-status-badge>
               }
 
               <!-- Logs status badge -->
               @if (group.hasBookletLogs) {
-              <span
+              <coding-box-status-badge tone="info" icon="history"
                 class="status-badge logs"
                 [matTooltip]="'ui-text.test-center-groups-step.existing-logs-hint' | translate"
               >
-                <mat-icon>history</mat-icon> {{ 'ui-text.test-center-groups-step.logs-exist' | translate }}
-              </span>
+                {{ 'ui-text.test-center-groups-step.logs-exist' | translate }}
+              </coding-box-status-badge>
               }
             </div>
           </td>
@@ -133,7 +133,7 @@
           class="clickable-row"
         ></tr>
         </table>
-      </div>
+      </coding-box-table-region>
       }
     } @if (selected().length > 0) {
     <div class="selection-summary">

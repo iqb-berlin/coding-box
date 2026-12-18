@@ -1052,24 +1052,11 @@ h4 {
           width: 100%;
         }
 
-        &.ignored-unit {
-          opacity: 0.6;
-          background-color: var(--ui-canvas);
-          .file-name {
-            text-decoration: line-through;
-            color: var(--ui-subtle);
-          }
-        }
-
         .file-status-icon {
           margin-right: var(--space-sm);
           font-size: var(--type-title);
           height: 18px;
           width: 18px;
-        }
-
-        .schema-warning-icon {
-          color: var(--ui-warning) !important;
         }
 
         .file-name {
@@ -1205,10 +1192,6 @@ h4 {
           margin-bottom: 0;
         }
 
-        &.has-ignored-testlets:not(.ignored-unit) {
-          border-left: 3px solid var(--ui-warning-accent) !important;
-        }
-
         &.file-exists {
           color: var(--ui-success);
           background-color: color-mix(in srgb, var(--ui-success) 5%, transparent);
@@ -1235,6 +1218,18 @@ h4 {
           .file-action-button {
             color: var(--ui-error);
           }
+        }
+
+        &.has-ignored-testlets:not(.ignored-unit) {
+          border-left: 3px solid var(--ui-warning-accent);
+        }
+
+        &.ignored-unit {
+          background-color: color-mix(in srgb, var(--ui-shadow) 3%, transparent);
+        }
+
+        .file-status-icon.schema-warning-icon {
+          color: var(--ui-warning);
         }
       }
     }
@@ -1286,7 +1281,6 @@ h4 {
 
 .ignored-unit {
   opacity: 0.6;
-  background-color: color-mix(in srgb, var(--ui-shadow) 3%, transparent) !important;
 
   .file-name {
     text-decoration: line-through;

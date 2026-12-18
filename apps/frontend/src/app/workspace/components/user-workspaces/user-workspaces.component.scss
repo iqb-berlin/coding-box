@@ -1,3 +1,5 @@
+@use '@angular/material' as mat;
+
 :host {
   // Both panels sit just above center while there is room above and below.
   display: grid;
@@ -165,11 +167,13 @@ h2 {
 
   mat-form-field {
     inline-size: 100%;
-    --mat-form-field-outlined-container-shape: var(--radius-card);
-    --mat-form-field-outlined-outline-color: var(--ui-line-strong);
-    --mat-form-field-outlined-label-text-color: var(--ui-muted);
-    --mat-form-field-container-height: 3.125rem;
-    --mat-form-field-container-vertical-padding: var(--space-compact);
+    @include mat.form-field-overrides((
+      outlined-container-shape: var(--radius-card),
+      outlined-outline-color: var(--ui-line-strong),
+      outlined-label-text-color: var(--ui-muted),
+      container-height: 3.125rem,
+      container-vertical-padding: var(--space-compact),
+    ));
   }
 
   mat-icon {
@@ -336,8 +340,10 @@ h2 {
   }
 
   .workspace-search mat-form-field {
-    --mat-form-field-outlined-label-text-size: var(--type-label);
-    --mat-form-field-outlined-label-text-tracking: 0;
+    @include mat.form-field-overrides((
+      outlined-label-text-size: var(--type-label),
+      outlined-label-text-tracking: 0,
+    ));
   }
 }
 

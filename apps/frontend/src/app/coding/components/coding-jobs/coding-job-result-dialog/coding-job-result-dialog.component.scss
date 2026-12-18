@@ -81,17 +81,17 @@
     min-width: 1180px;
     margin-bottom: var(--space-md);
 
-    .mat-mdc-header-cell, .mat-mdc-cell {
+    :is(mat-header-cell, [mat-header-cell]), :is(mat-cell, [mat-cell]) {
       padding: var(--space-sm) var(--space-compact);
       border-bottom: 1px solid var(--ui-line);
     }
 
-    .mat-mdc-header-cell {
+    :is(mat-header-cell, [mat-header-cell]) {
       font-weight: 600;
       background-color: var(--ui-canvas);
     }
 
-    .mat-mdc-cell {
+    :is(mat-cell, [mat-cell]) {
       font-size: var(--type-label);
     }
 

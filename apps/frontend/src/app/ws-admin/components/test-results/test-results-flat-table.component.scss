@@ -1,3 +1,4 @@
+@use '../../../shared/styles/layout';
 :host {
   display: block;
   min-width: 0;
@@ -24,13 +25,7 @@
 }
 
 .flat-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm-plus);
-  align-items: start;
-  margin: var(--space-compact) 0;
-  width: 100%;
-  min-width: 0;
+  @include layout.filter-bar;
 }
 
 .flat-filter-field {
@@ -42,8 +37,7 @@
   flex: 2 1 220px;
 }
 
-.flat-filter-actions {
-  display: flex;
+coding-box-action-group.flat-filter-actions {
   align-self: center;
   gap: var(--space-xs);
   margin-inline-start: auto;
@@ -63,7 +57,7 @@
     white-space: nowrap;
     width: 1%;
     min-width: 220px;
-    padding-right: var(--space-sm) !important;
+    padding-right: var(--space-sm);
 
     // Make actions sticky on the right
     position: sticky;

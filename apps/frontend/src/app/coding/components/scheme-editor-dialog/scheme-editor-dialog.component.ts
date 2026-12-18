@@ -98,15 +98,15 @@ export interface SchemeEditorDialogData {
       height: 100%;
     }
 
-    mat-dialog-content {
+    :host mat-dialog-content {
       display: flex;
       flex-direction: column;
       flex: 1;
       min-height: 0;
       max-height: none;
-      padding: 0 !important;
-      margin: 0 !important;
-      overflow: hidden !important;
+      padding: 0;
+      margin: 0;
+      overflow: hidden;
     }
 
     coding-box-unit-schemer {

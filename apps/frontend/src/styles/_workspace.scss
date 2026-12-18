@@ -81,7 +81,7 @@
     ));
     // Density -2 hides the floating label on filled inputs. Keep it for outlines only.
     .mat-form-field-appearance-outline {
-      @include mat.form-field-density(-2);
+      @include mat.form-field-overrides((container-height: 48px, container-vertical-padding: var(--space-compact)));
     }
 
     @include mat.form-field-overrides((
@@ -164,7 +164,7 @@
     }
 
     .app-header :focus-visible,
-    .mat-primary:is(.mat-mdc-unelevated-button, .mat-mdc-raised-button):focus-visible {
+    .mat-primary:is([mat-flat-button], [mat-raised-button]):focus-visible {
       outline-color: var(--ui-surface);
       box-shadow: inset 0 0 0 5px var(--ui-header);
     }

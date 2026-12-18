@@ -1,3 +1,4 @@
+@use '../../../shared/styles/layout';
 @use '../booklet-navigation';
 
 :host {
@@ -20,8 +21,8 @@
 
 .booklet-mode {
   .replay-content {
+    @include layout.split-view(1200px);
     flex: 1;
-    display: flex;
     overflow: hidden;
   }
 
@@ -61,10 +62,6 @@
   }
 
   @media (max-width: 1200px) {
-    .replay-content {
-      flex-direction: column;
-    }
-
     .code-selector-container {
       width: 100% !important;
       min-width: 0 !important;

@@ -6,6 +6,9 @@ import { ConfirmDialogComponent } from '../dialogs/confirm-dialog.component';
 import { ConfirmDialogComponent as DeleteDialogComponent } from '../confirm-dialog/confirm-dialog.component';
 import { AutocompleteFilterComponent } from './autocomplete-filter/autocomplete-filter.component';
 import { LoadingStateComponent } from './loading-state/loading-state.component';
+import { FeedbackComponent } from './feedback/feedback.component';
+import { ProgressComponent } from './progress/progress.component';
+import { StatusBadgeComponent } from './status-badge/status-badge.component';
 import { TableRegionComponent } from './table-region/table-region.component';
 
 describe('Shared design system', () => {
@@ -100,6 +103,44 @@ describe('Shared design system', () => {
     await fixture.whenStable();
     expect(host.querySelector('mat-error')).toBeNull();
     expect(input.getAttribute('aria-invalid')).not.toBe('true');
+  });
+
+  it('reserves assertive feedback for errors and hides decorative icons', () => {
+    const fixture = TestBed.createComponent(FeedbackComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    for (const kind of ['empty', 'error', 'info', 'warning']) {
+      fixture.componentRef.setInput('kind', kind);
+      fixture.detectChanges();
+      expect(host.getAttribute('role')).toBe(kind === 'error' ? 'alert' : 'status');
+      expect(host.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true');
+    }
+  });
+
+  it('does not turn a static badge into a live announcement', () => {
+    const fixture = TestBed.createComponent(StatusBadgeComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    fixture.detectChanges();
+    expect(host.querySelector('mat-icon')).toBeNull();
+    fixture.componentRef.setInput('tone', 'warning');
+    fixture.componentRef.setInput('icon', 'warning');
+    fixture.detectChanges();
+    expect(host.getAttribute('data-tone')).toBe('warning');
+    expect(host.hasAttribute('role')).toBe(false);
+    expect(host.querySelector('mat-icon')?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('distinguishes unknown progress from a known zero and names the progress bar', () => {
+    const fixture = TestBed.createComponent(ProgressComponent);
+    fixture.componentRef.setInput('label', 'Import');
+    fixture.detectChanges();
+    const bar = fixture.nativeElement.querySelector('mat-progress-bar') as HTMLElement;
+    expect(bar.getAttribute('aria-label')).toBe('Import');
+    expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+    for (const percent of [0, 60, 100]) {
+      fixture.componentRef.setInput('percent', percent);
+      fixture.detectChanges();
+      expect(bar.getAttribute('aria-valuenow')).toBe(String(percent));
+    }
   });
 
   it('announces loading only once', () => {

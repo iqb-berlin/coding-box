@@ -460,7 +460,7 @@
 
                 <!-- Error indicator for failed jobs -->
                 @if (job.status === 'failed') {
-                <button mat-icon-button color="accent"
+                <button mat-icon-button color="warn"
                   matTooltip="{{ 'error.error_title' | translate }}: {{ job.error || ('unknown' | translate) }}" [attr.aria-label]="'accessibility.actions.show-error-details' | translate">
                   <mat-icon>error</mat-icon>
                 </button>

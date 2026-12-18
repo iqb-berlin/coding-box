@@ -7,6 +7,9 @@ import { ActionGroupComponent } from '../../apps/frontend/src/app/shared/compone
 import { AutocompleteFilterComponent } from '../../apps/frontend/src/app/shared/components/autocomplete-filter/autocomplete-filter.component';
 import { DialogComponent } from '../../apps/frontend/src/app/shared/components/dialog/dialog.component';
 import { LoadingStateComponent } from '../../apps/frontend/src/app/shared/components/loading-state/loading-state.component';
+import { FeedbackComponent } from '../../apps/frontend/src/app/shared/components/feedback/feedback.component';
+import { ProgressComponent } from '../../apps/frontend/src/app/shared/components/progress/progress.component';
+import { StatusBadgeComponent } from '../../apps/frontend/src/app/shared/components/status-badge/status-badge.component';
 import { TableRegionComponent } from '../../apps/frontend/src/app/shared/components/table-region/table-region.component';
 import { WorkspaceActionsComponent } from '../../apps/frontend/src/app/shared/components/workspace-actions/workspace-actions.component';
 import { checkAccessibility, sizes } from '../support/design-checks';
@@ -18,7 +21,7 @@ import { checkAccessibility, sizes } from '../support/design-checks';
     <coding-box-dialog titleText="Änderungen verwerfen?" variant="warning">
       <p>Die eingegebenen Filter werden zurückgesetzt.</p>
       <button dialogAction mat-button [mat-dialog-close]="false">Abbrechen</button>
-      <button dialogAction mat-flat-button color="primary" [mat-dialog-close]="true">Verwerfen</button>
+      <button dialogAction mat-flat-button color="warn" [mat-dialog-close]="true">Verwerfen</button>
     </coding-box-dialog>
   `
 })
@@ -27,7 +30,7 @@ class ExampleDialog {}
 @Component({
   imports: [
     ActionGroupComponent, AutocompleteFilterComponent, LoadingStateComponent, TableRegionComponent,
-    WorkspaceActionsComponent, MatButtonModule
+    WorkspaceActionsComponent, MatButtonModule, FeedbackComponent, StatusBadgeComponent, ProgressComponent
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
@@ -47,16 +50,23 @@ class ExampleDialog {}
       </coding-box-action-group>
       <h2>Tabelle</h2>
       <coding-box-table-region label="Ergebnisse">
-        <table>
+        <table class="mat-elevation-z2">
           <thead><tr><th>Aufgabe</th><th>Status</th><th>Antworten</th></tr></thead>
           <tbody>
-            <tr><td>A1</td><td class="success">Vollständig</td><td>12</td></tr>
-            <tr><td>B2</td><td class="warning">Unvollständig</td><td>5</td></tr>
-            <tr><td>C3</td><td class="error">Fehler</td><td>0</td></tr>
+            <tr><td>A1</td><td><coding-box-status-badge tone="success">Vollständig</coding-box-status-badge></td><td>12</td></tr>
+            <tr><td>B2</td><td><coding-box-status-badge tone="warning">Unvollständig</coding-box-status-badge></td><td>5</td></tr>
+            <tr><td>C3</td><td><coding-box-status-badge tone="error">Fehler</coding-box-status-badge></td><td>0</td></tr>
           </tbody>
         </table>
       </coding-box-table-region>
       <coding-box-loading-state [diameter]="32">Ergebnisse werden geladen</coding-box-loading-state>
+      <coding-box-progress label="Ergebnisse" [percent]="0" />
+      <coding-box-feedback kind="empty">Keine weiteren Aufgaben vorhanden.</coding-box-feedback>
+      <coding-box-feedback kind="info">Drei Aufgaben geladen.</coding-box-feedback>
+      <coding-box-feedback kind="warning">Eine Bewertung steht noch aus.</coding-box-feedback>
+      @if (value() === '[') {
+        <coding-box-feedback kind="error">Der Filter konnte nicht angewendet werden.</coding-box-feedback>
+      }
     </main>
   `,
   styles: [`
@@ -64,9 +74,6 @@ class ExampleDialog {}
     h2 { margin-block: var(--space-md) var(--space-sm); font-size: var(--type-title); }
     table { width: 100%; min-width: 36rem; background: var(--ui-surface); border-collapse: collapse; }
     th, td { padding: var(--space-sm); text-align: start; border-bottom: 1px solid var(--ui-line); }
-    .success { color: var(--ui-success); background: var(--ui-success-bg); }
-    .warning { color: var(--ui-warning); background: var(--ui-warning-bg); }
-    .error { color: var(--ui-error); background: var(--ui-error-bg); }
   `]
 })
 class ComponentLibrary {
@@ -89,6 +96,10 @@ describe('Component library', () => {
       cy.get('main').should(([main]) => {
         expect(main.scrollWidth).to.be.at.most(main.clientWidth + 1);
       });
+      cy.contains('button', 'Dialog öffnen').should('have.css', 'background-color', 'rgb(0, 96, 100)');
+      cy.get('coding-box-table-region table').should('not.have.css', 'box-shadow', 'none');
+      cy.get('coding-box-progress mat-progress-bar').should('have.attr', 'aria-valuenow', '0');
+      cy.get('coding-box-status-badge').should('have.length', 3);
       cy.get('input').click();
       cy.contains('mat-option', 'B2').click();
       cy.get('input').should('have.value', 'B2').clear().type('[');
@@ -97,6 +108,8 @@ describe('Component library', () => {
       cy.get('coding-box-loading-state[role="status"]').should('contain.text', 'Ergebnisse');
       checkAccessibility();
       cy.contains('button', 'Dialog öffnen').focus().click();
+      cy.get('coding-box-feedback[role="alert"]').should('contain.text', 'Filter');
+      cy.contains('button', 'Verwerfen').should('have.css', 'background-color', 'rgb(211, 47, 47)');
       cy.get('mat-dialog-actions button').should('have.length', 2);
       cy.get('mat-dialog-container').should('have.attr', 'aria-labelledby');
       checkAccessibility();

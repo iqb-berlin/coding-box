@@ -36,14 +36,14 @@
   }
 }
 
-.comparison-container {
+:host .comparison-container {
   padding: 0 var(--ws-inset);
   max-width: 100%;
   width: 100%;
   box-sizing: border-box;
   flex: 1;
   overflow: auto;
-  max-height: none !important; // Override default mat-dialog-content max-height
+  max-height: none; // Override default mat-dialog-content max-height
   display: flex;
   flex-direction: column;
 

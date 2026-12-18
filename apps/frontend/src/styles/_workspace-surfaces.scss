@@ -34,15 +34,11 @@
     padding: var(--ws-gap) var(--ws-inset) 0;
   }
 
-  coding-box-search-filter .search-field .mat-mdc-form-field-infix {
-    overflow: visible;
-  }
-
   coding-box-test-person-coding-dialog .code-test-persons-card > mat-card-header {
     display: none;
   }
 
-  mat-tab-group .mat-mdc-tab {
+  mat-tab-group [role='tab'] {
     padding-inline: clamp(var(--space-compact), 1.5vw, var(--space-roomy));
 
     &[aria-selected='true'] {
@@ -51,7 +47,7 @@
     }
   }
 
-  :is(coding-box-admin, coding-box-ws-settings) .mdc-button {
+  :is(coding-box-admin, coding-box-ws-settings) :is([mat-button], [mat-flat-button], [mat-raised-button], [mat-stroked-button]) {
     height: auto;
     min-height: 40px;
     max-width: 100%;
@@ -66,26 +62,22 @@
     max-inline-size: 100%;
   }
 
-  .mat-mdc-form-field-infix {
-    min-width: 0;
-  }
-
-  .mat-button-toggle-group {
+  mat-button-toggle-group {
     max-inline-size: 100%;
     flex-wrap: wrap;
   }
 
-  .mat-mdc-card {
+  :is(mat-card, [mat-card]) {
     min-width: 0;
     border: 1px solid var(--ws-line);
   }
 
-  .mat-mdc-card-header {
+  :is(mat-card-header, [mat-card-header]) {
     padding: var(--ws-inset);
     border-bottom: 1px solid var(--ws-line);
   }
 
-  .mat-mdc-card-title,
+  :is(mat-card-title, [mat-card-title]),
   :is(h2, h3).section-title {
     color: var(--ws-ink);
     font-size: var(--type-title);
@@ -94,12 +86,12 @@
     overflow-wrap: anywhere;
   }
 
-  .mat-mdc-card-actions {
+  :is(mat-card-actions, [mat-card-actions]) {
     gap: var(--space-sm);
     flex-wrap: wrap;
   }
 
-  .mat-mdc-table .mat-mdc-header-cell {
+  :is(mat-table, [mat-table]) :is(mat-header-cell, [mat-header-cell]) {
     background-color: var(--ui-tint);
     color: var(--ui-ink);
     border-color: var(--ws-line);
@@ -107,7 +99,7 @@
     font-weight: 600;
   }
 
-  .mat-mdc-table .mat-mdc-row.selected {
+  :is(mat-table, [mat-table]) :is(mat-row, [mat-row]).selected {
     background-color: var(--ws-tint);
   }
 
@@ -150,7 +142,7 @@
       flex: 1 1 100%;
     }
 
-    .mat-expansion-panel-header {
+    mat-expansion-panel-header {
       min-height: 48px;
       height: auto;
       padding: var(--space-sm) var(--space-compact);

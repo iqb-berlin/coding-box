@@ -57,22 +57,19 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  max-height: none !important;
+  max-height: none;
   overflow: hidden;
   padding: 0; // Remove padding to use full width inside content
 
-  ::ng-deep {
+  :is(mat-table, [mat-table]) :is(mat-cell, [mat-cell]),
+  :is(mat-table, [mat-table]) :is(mat-header-cell, [mat-header-cell]) {
+    padding: var(--space-compact) var(--space-lg);
+  }
 
-    .mat-mdc-table .mat-mdc-cell,
-    .mat-mdc-table .mat-mdc-header-cell {
-      padding: var(--space-compact) var(--space-lg);
-    }
-
-    .mat-mdc-table .mat-mdc-header-cell {
-      font-weight: 600;
-      background-color: var(--ui-surface-raised);
-      border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
-    }
+  :is(mat-table, [mat-table]) :is(mat-header-cell, [mat-header-cell]) {
+    font-weight: 600;
+    background-color: var(--ui-surface-raised);
+    border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
   }
 }
 

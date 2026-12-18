@@ -6,7 +6,7 @@
   flex-direction: column;
 }
 
-.mat-mdc-dialog-content {
+:is(mat-dialog-content, [mat-dialog-content]) {
   max-height: none;
   display: flex;
   flex-direction: column;

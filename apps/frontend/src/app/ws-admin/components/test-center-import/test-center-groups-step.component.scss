@@ -1,3 +1,4 @@
+@use '../../../shared/styles/layout';
 @use './test-center-feedback-styles' as feedback;
 @include feedback.feedback;
 :host { display: block; }
@@ -10,11 +11,7 @@
     margin-bottom: var(--space-md);
 
     .section-header-content {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: var(--space-sm);
-      flex-wrap: wrap;
+      @include layout.page-header;
     }
 
     .section-title {
@@ -35,8 +32,6 @@
   .table-container {
     background-color: var(--ui-surface);
     border-radius: var(--ws-radius);
-    border: 1px solid var(--ws-line);
-    overflow: auto;
     border: 1px solid var(--ws-line);
     margin-bottom: var(--space-md);
     max-height: 400px;
@@ -60,25 +55,9 @@
     &::-webkit-scrollbar-thumb:hover {
       background: var(--ui-info-line);
     }
-	  }
-
-  .empty-state {
-    align-items: center;
-    background-color: var(--ui-surface-raised);
-    border: 1px dashed color-mix(in srgb, var(--ui-shadow) 16%, transparent);
-    border-radius: var(--radius-md);
-    color: var(--ui-muted);
-    display: flex;
-    gap: var(--space-sm);
-    margin-bottom: var(--space-md);
-    padding: var(--space-md);
-
-    mat-icon {
-      color: var(--primary);
-    }
   }
 
-	  .testgroups-table {
+  .testgroups-table {
     width: 100%;
 
     th,
@@ -140,53 +119,6 @@
       display: flex;
       flex-direction: column;
       gap: var(--space-xs-plus);
-    }
-
-    .status-badge {
-      display: flex;
-      align-items: center;
-      gap: var(--space-xs);
-      padding: var(--space-xs) var(--space-sm-plus);
-      border-radius: var(--radius-lg);
-      font-size: var(--type-caption);
-      font-weight: 500;
-      width: fit-content;
-
-      &.existing {
-        background-color: var(--ui-success-bg);
-        color: var(--ui-success);
-
-        mat-icon {
-          color: var(--ui-success);
-          font-size: var(--type-body);
-          height: 16px;
-          width: 16px;
-        }
-      }
-
-      &.new {
-        background-color: var(--ui-warning-bg);
-        color: var(--ui-warning);
-
-        mat-icon {
-          color: var(--ui-warning);
-          font-size: var(--type-body);
-          height: 16px;
-          width: 16px;
-        }
-      }
-
-      &.logs {
-        background-color: var(--ws-canvas);
-        color: var(--primary);
-
-        mat-icon {
-          color: var(--primary);
-          font-size: var(--type-body);
-          height: 16px;
-          width: 16px;
-        }
-      }
     }
   }
 

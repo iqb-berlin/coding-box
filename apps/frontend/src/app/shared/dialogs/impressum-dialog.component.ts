@@ -47,15 +47,6 @@ import { SystemSettingsService } from '../../core/services/system-settings.servi
       font-size: var(--type-heading);
       margin-bottom: var(--space-compact-plus);
     }
-    :host ::ng-deep .legal-notice-content h2 {
-      color: var(--ui-header);
-      font-size: var(--type-body);
-      margin-top: var(--space-roomy);
-      margin-bottom: var(--space-sm-plus);
-    }
-    :host ::ng-deep .legal-notice-content p {
-      margin-bottom: var(--space-compact-plus);
-    }
   `],
   standalone: true,
   imports: [TranslateModule, MatDialogTitle, MatDialogContent, MatDialogActions, MatButton, MatDialogClose]

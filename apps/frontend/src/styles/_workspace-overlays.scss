@@ -23,9 +23,9 @@
     divider-color: var(--ws-line),
   ));
 
-  .mat-mdc-dialog-container {
+  mat-dialog-container {
     // Let long labels grow while preserving the touch target and icon alignment.
-    .mdc-button {
+    :is([mat-button], [mat-flat-button], [mat-raised-button], [mat-stroked-button]) {
       max-inline-size: 100%;
       height: auto;
       min-height: 36px;
@@ -40,30 +40,30 @@
       overflow-wrap: normal;
     }
 
-    :is(.mat-mdc-dialog-title, .dialog-header) > h2 {
+    :is(mat-dialog-title, [mat-dialog-title], .dialog-header) > h2 {
       margin: 0;
       color: var(--ws-ink);
       font-size: var(--type-title);
       line-height: 1.4;
     }
 
-    .dialog-header .mat-mdc-dialog-title,
-    .mat-mdc-dialog-title > .dialog-header {
+    .dialog-header :is(mat-dialog-title, [mat-dialog-title]),
+    :is(mat-dialog-title, [mat-dialog-title]) > .dialog-header {
       padding: 0;
       margin: 0;
       border: 0;
     }
 
-    :is(.mat-mdc-dialog-content, .dialog-content) > p:first-child {
+    :is(mat-dialog-content, [mat-dialog-content], .dialog-content) > p:first-child {
       margin-block-start: 0;
     }
   }
 
-  .mat-mdc-dialog-title::before {
+  :is(mat-dialog-title, [mat-dialog-title])::before {
     display: none;
   }
 
-  .mat-mdc-dialog-title,
+  :is(mat-dialog-title, [mat-dialog-title]),
   .dialog-header,
   :is(.dialog-container, .bulk-dialog-container) > .dialog-title {
     padding: var(--space-compact-plus) var(--ws-inset);
@@ -72,7 +72,7 @@
     background-color: var(--ui-canvas);
   }
 
-  .mat-mdc-dialog-title,
+  :is(mat-dialog-title, [mat-dialog-title]),
   .dialog-title {
     color: var(--ws-ink);
     font-size: var(--type-title);
@@ -82,23 +82,23 @@
     overflow-wrap: anywhere;
   }
 
-  .mat-mdc-dialog-container :is(.dialog-container, .bulk-dialog-container) {
+  mat-dialog-container :is(.dialog-container, .bulk-dialog-container) {
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
   }
 
-  .mat-mdc-dialog-title + .mat-mdc-dialog-content {
+  :is(mat-dialog-title, [mat-dialog-title]) + :is(mat-dialog-content, [mat-dialog-content]) {
     padding-top: var(--ws-inset);
   }
 
-  .mat-mdc-dialog-container .mat-mdc-dialog-content,
+  mat-dialog-container :is(mat-dialog-content, [mat-dialog-content]),
   .dialog-content {
     min-width: 0;
     overflow-wrap: break-word;
   }
 
-  :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions) {
+  :is(mat-dialog-actions, [mat-dialog-actions], .dialog-footer, .dialog-actions) {
     flex-wrap: wrap;
     gap: var(--space-sm);
     padding: var(--space-sm-plus) var(--ws-inset);
@@ -110,8 +110,8 @@
     }
   }
 
-  .mat-mdc-option,
-  .mat-mdc-menu-item {
+  mat-option,
+  [mat-menu-item] {
     overflow-wrap: anywhere;
     white-space: normal;
   }
@@ -153,23 +153,23 @@
   }
 
   // Bound fixed-size dialogs in landscape as well as on narrow screens.
-  .cdk-overlay-pane.mat-mdc-dialog-panel {
+  .cdk-overlay-pane:has(> mat-dialog-container) {
     max-height: calc(100dvh - 16px);
   }
 
   @media (max-width: 40rem) {
     // Desktop dialogs can specify fixed pixel widths via MatDialogConfig.
-    .cdk-overlay-pane.mat-mdc-dialog-panel {
+    .cdk-overlay-pane:has(> mat-dialog-container) {
       max-width: calc(100vw - 16px) !important;
       min-width: 0 !important;
       max-height: calc(100dvh - 16px) !important;
     }
 
-    .cdk-overlay-pane.mat-mdc-dialog-panel:has(ngx-codebook-export) {
+    .cdk-overlay-pane:has(> mat-dialog-container):has(ngx-codebook-export) {
       width: calc(100vw - 16px) !important;
     }
 
-    .mat-mdc-dialog-container {
+    mat-dialog-container {
       :is(coding-box-job-variable-selection, coding-box-job-bundle-selection, coding-box-variable-bundle-dialog) .filter-field {
         flex: 1 1 12rem;
         min-width: 0;
@@ -185,10 +185,10 @@
       }
     }
 
-    :is(.mat-mdc-dialog-actions, .dialog-footer, .dialog-actions, .selection-actions) {
+    :is(mat-dialog-actions, [mat-dialog-actions], .dialog-footer, .dialog-actions, .selection-actions) {
       flex-wrap: wrap;
 
-      > button:not(.mat-mdc-icon-button) {
+      > button:not([mat-icon-button]) {
         min-height: 40px;
       }
     }

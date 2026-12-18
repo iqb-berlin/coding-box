@@ -83,7 +83,7 @@
 .variable-bundles-table {
   width: 100%;
 
-  .mat-mdc-row {
+  :is(mat-row, [mat-row]) {
     cursor: pointer;
 
     &:hover {

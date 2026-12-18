@@ -71,27 +71,6 @@ mat-tab-group {
   min-height: 0;
 }
 
-:host ::ng-deep {
-  .mat-mdc-tab-body-wrapper,
-  .mat-mdc-tab-body,
-  .mat-mdc-tab-body-content {
-    min-height: 0;
-  }
-
-  .mat-mdc-tab-body-wrapper {
-    flex: 1 1 auto;
-  }
-
-  .mat-mdc-tab-body,
-  .mat-mdc-tab-body-content {
-    height: 100%;
-  }
-
-  .mat-mdc-tab-body-content {
-    overflow: hidden;
-  }
-}
-
 .tab-content {
   box-sizing: border-box;
   height: 100%;

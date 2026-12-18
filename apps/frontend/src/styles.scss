@@ -1,20 +1,10 @@
 @use './styles/tokens';
 @use './styles/workspace';
 @use '@angular/material' as mat;
-@include mat.elevation-classes();
-@include mat.app-background();
+@use './styles/material';
+@use './styles/tab-layout';
 
-$iqb-primary: mat.m2-define-palette(mat.$m2-cyan-palette, 900);
-$iqb-accent: mat.m2-define-palette(mat.$m2-light-green-palette, A200);
-$iqb-warn: mat.m2-define-palette(mat.$m2-red-palette);
-
-$iqb-app-theme: mat.m2-define-light-theme((color: (primary: $iqb-primary,
-        accent: $iqb-accent,
-        warn: $iqb-warn,
-      ),
-      typography: mat.m2-define-typography-config(),
-      density: 0));
-@include mat.all-component-themes($iqb-app-theme);
+@include material.theme();
 @include workspace.theme();
 
 // Use a contrast-tested error colour for both Material form-field variants.
@@ -66,8 +56,8 @@ body {
 
 :root {
   @include tokens.theme();
-  --primary: #{mat.m2-get-color-from-palette($iqb-primary)};
-  --accent: #{mat.m2-get-color-from-palette($iqb-accent)};
+  --primary: var(--ui-brand);
+  --accent: var(--ui-accent);
   --color-warning: var(--ui-warning-accent);
   --color-success: var(--ui-success-accent);
 }
@@ -209,12 +199,31 @@ body {
   }
 }
 
-.snackbar-error {
-  @include mat.snack-bar-overrides((
-    container-color: var(--ui-error),
-    supporting-text-color: var(--ui-on-dark),
-    button-color: var(--ui-on-dark),
-  ));
+@each $state, $color in (error: var(--ui-error), success: var(--ui-success)) {
+  .snackbar-#{$state}, .#{$state}-snackbar {
+    @include mat.snack-bar-overrides((
+      container-color: $color,
+      container-shape: var(--radius-md),
+      supporting-text-color: var(--ui-on-dark),
+      button-color: var(--ui-on-dark),
+    ));
+    white-space: pre-line;
+  }
+}
+
+.full-screen-dialog {
+  @include mat.dialog-overrides((container-shape: var(--radius-md)));
+}
+
+// HTML inserted via innerHTML does not carry Angular view encapsulation attributes.
+mat-dialog-content .legal-notice-content h2 {
+  color: var(--ui-header);
+  font-size: var(--type-body);
+  margin-top: var(--space-roomy);
+  margin-bottom: var(--space-sm-plus);
+}
+mat-dialog-content .legal-notice-content p {
+  margin-bottom: var(--space-compact-plus);
 }
 
 // Keep the header and actions fixed. The scheme editor owns its nested scroll area.
