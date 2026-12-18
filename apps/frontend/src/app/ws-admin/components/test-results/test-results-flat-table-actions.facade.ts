@@ -10,6 +10,7 @@ import { FileService } from '../../../shared/services/file/file.service';
 import { UnitNoteService } from '../../../shared/services/unit/unit-note.service';
 import { CodingStatisticsService } from '../../../coding/services/coding-statistics.service';
 import { ResponseService } from '../../../shared/services/response/response.service';
+import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
 import { AppService } from '../../../core/services/app.service';
 import { BookletLogsForUnitResponse, TestResultService } from '../../../shared/services/test-result/test-result.service';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../../../shared/dialogs/confirm-dialog.component';
@@ -102,8 +103,8 @@ export class TestResultsFlatTableActionsFacade {
             }
           }));
         },
-        error: () => {
-          if (this.appService.selectedWorkspaceId !== workspaceId) return;
+        error: error => {
+          if (this.appService.selectedWorkspaceId !== workspaceId || wasReportedAsBackendOutage(error)) return;
           loadingSnackBar.dismiss();
           this.snackBar.open(
             this.translateService.instant('test-results-table.booklet-error'),
@@ -166,8 +167,8 @@ export class TestResultsFlatTableActionsFacade {
                 }
               }));
             },
-            error: () => {
-              if (this.appService.selectedWorkspaceId !== workspaceId) return;
+            error: error => {
+              if (this.appService.selectedWorkspaceId !== workspaceId || wasReportedAsBackendOutage(error)) return;
               loadingSnackBar.dismiss();
               this.snackBar.open(
                 this.translateService.instant('test-results-table.unit-error'),
@@ -177,8 +178,8 @@ export class TestResultsFlatTableActionsFacade {
             }
           });
       },
-      error: () => {
-        if (this.appService.selectedWorkspaceId !== workspaceId) return;
+      error: error => {
+        if (this.appService.selectedWorkspaceId !== workspaceId || wasReportedAsBackendOutage(error)) return;
         this.snackBar.open(
           this.translateService.instant('test-results-table.unit-error'),
           this.translateService.instant('error.error_title'),

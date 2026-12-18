@@ -1,7 +1,12 @@
 @use '../booklet-navigation';
 
+:host {
+  display: block;
+  height: 100%;
+}
+
 .replay-container {
-  height: 100dvh;
+  height: 100%;
   background-color: var(--ui-surface);
   display: flex;
   flex-direction: column;

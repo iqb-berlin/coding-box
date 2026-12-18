@@ -261,6 +261,14 @@ describe('OIDC renewal and bootstrap diagnostics', () => {
     cy.get('.auth-refresh-unavailable').should('not.exist');
   });
 
+  it('offers another login on the application root when the callback has no allowed return URL', () => {
+    cy.visit('/?error=authentication_failed');
+    cy.get('.auth-login-failed[role="alert"]').should('contain.text', 'Anmeldung nicht abgeschlossen');
+    cy.get('.auth-login-failed button').should('be.visible').and('be.enabled');
+    cy.location('pathname').should('eq', '/');
+    cy.location('search').should('eq', '');
+  });
+
   it('shows a provider callback configuration failure without an automatic login loop', () => {
     let loginRequests = 0;
     cy.intercept('GET', '**/api/auth/login*', () => { loginRequests += 1; });

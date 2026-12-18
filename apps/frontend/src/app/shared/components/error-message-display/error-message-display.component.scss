@@ -1,3 +1,47 @@
+.backend-outage {
+  position: relative;
+  z-index: 1200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: var(--space-compact);
+  padding: var(--space-compact) var(--space-roomy);
+  background: var(--ui-warning-tint);
+  border-bottom: 2px solid var(--ui-warning-accent);
+  color: var(--ui-warning-strong);
+
+  .error-text {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  summary {
+    cursor: pointer;
+    font-size: var(--type-small);
+    text-decoration: underline;
+  }
+
+  button {
+    align-self: center;
+    flex-shrink: 0;
+    color: inherit;
+  }
+
+  @media (max-width: 600px) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: var(--space-sm);
+
+    .error-text {
+      flex-basis: calc(100% - 32px);
+    }
+
+    button {
+      margin-left: var(--space-xl);
+    }
+  }
+}
+
 .error-messages-container {
   position: fixed;
   right: 20px;

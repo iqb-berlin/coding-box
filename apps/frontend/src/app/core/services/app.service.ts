@@ -142,16 +142,6 @@ export class AppService {
     this.errorMessageCounterState.set(value);
   }
 
-  private readonly backendUnavailableState = signal<boolean>(false);
-
-  get backendUnavailable(): boolean {
-    return this.backendUnavailableState();
-  }
-
-  set backendUnavailable(value: boolean) {
-    this.backendUnavailableState.set(value);
-  }
-
   private readonly reAuthenticationRequired = signal(false);
 
   get needsReAuthentication(): boolean {
@@ -439,10 +429,6 @@ export class AppService {
     error.id = this.errorMessageCounter;
     this.addAffectedRequest(error, error);
     this.errorMessages = [...this.errorMessages, error];
-  }
-
-  setBackendUnavailable(unavailable: boolean): void {
-    this.backendUnavailable = unavailable;
   }
 
   setNeedsReAuthentication(needs: boolean): void {

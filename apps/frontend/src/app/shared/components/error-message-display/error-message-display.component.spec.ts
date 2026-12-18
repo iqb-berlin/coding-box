@@ -1,6 +1,6 @@
 import { provideZonelessChangeDetection, signal, WritableSignal } from '@angular/core';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { of, Subject } from 'rxjs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Event as RouterEvent, NavigationEnd, Router } from '@angular/router';
@@ -8,6 +8,7 @@ import { TranslateModule } from '@ngx-translate/core';
 import { LogoService } from '../../../core/services/logo.service';
 import { SERVER_URL } from '../../../injection-tokens';
 import { ErrorMessageDisplayComponent } from './error-message-display.component';
+import { BackendOutageService } from '../../../core/services/backend-outage.service';
 import { AppService } from '../../../core/services/app.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { AppHttpError } from '../../../core/interceptors/app-http-error.class';
@@ -17,12 +18,10 @@ import { GermanTranslationsTestingModule } from '../../../../testing/german-tran
 describe('ErrorMessageDisplayComponent', () => {
   let fixture: ComponentFixture<ErrorMessageDisplayComponent>;
   let appService: {
-    backendUnavailable: boolean;
     needsReAuthentication: boolean;
     sessionExpiryWarning: boolean;
     errorMessages: AppHttpError[];
     reAuthenticationReturnUrl?: string;
-    setBackendUnavailable: jest.Mock;
     setNeedsReAuthentication: jest.Mock;
     setSessionExpiryWarning: jest.Mock;
     requireReAuthentication: jest.Mock;
@@ -43,12 +42,10 @@ describe('ErrorMessageDisplayComponent', () => {
 
   beforeEach(async () => {
     appService = {
-      backendUnavailable: false,
       needsReAuthentication: true,
       sessionExpiryWarning: false,
       errorMessages: [],
       reAuthenticationReturnUrl: '/coding',
-      setBackendUnavailable: jest.fn(),
       setNeedsReAuthentication: jest.fn(),
       setSessionExpiryWarning: jest.fn(),
       requireReAuthentication: jest.fn()
@@ -66,6 +63,7 @@ describe('ErrorMessageDisplayComponent', () => {
       imports: [ErrorMessageDisplayComponent, TranslateModule.forRoot()],
       providers: [
         { provide: AppService, useValue: appService },
+        { provide: BackendOutageService, useValue: { failure: signal(null) } },
         { provide: AuthService, useValue: authService },
         { provide: Router, useValue: router }
       ]
@@ -332,6 +330,33 @@ describe('ErrorMessageDisplayComponent zoneless session warning', () => {
     fixture = TestBed.createComponent(ErrorMessageDisplayComponent);
     appService = TestBed.inject(AppService);
     await fixture.whenStable();
+  });
+
+  it('shows one persistent warning with diagnostics and a manual readiness check', async () => {
+    const outage = TestBed.inject(BackendOutageService);
+    const http = TestBed.inject(HttpTestingController);
+    const failure = new HttpErrorResponse({ status: 503, error: { requestId: 'save-123' } });
+    outage.report(failure, new AppHttpError(failure));
+    outage.report(failure, new AppHttpError(failure));
+    await fixture.whenStable();
+
+    const alert = fixture.nativeElement.querySelector('.backend-outage[role=alert]');
+    expect(fixture.nativeElement.querySelectorAll('[role=alert]')).toHaveLength(1);
+    expect(alert.textContent).toContain('Verbindung zum Server unterbrochen');
+    expect(alert.querySelector('.close-button')).toBeNull();
+    expect(alert.querySelector('details').open).toBe(false);
+    expect(alert.querySelector('details').textContent).toContain('save-123');
+    alert.querySelector('button').click();
+    fixture.detectChanges();
+    expect(alert.querySelector('button').disabled).toBe(true);
+    http.expectOne('/api/health/ready').flush({ status: 'error' });
+    await fixture.whenStable();
+    expect(alert.querySelector('button').disabled).toBe(false);
+    alert.querySelector('button').click();
+    http.expectOne('/api/health/ready').flush({ status: 'ok' });
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.backend-outage')).toBeNull();
+    http.verify();
   });
 
   it('renders an asynchronous warning and clears it after extending the session', async () => {

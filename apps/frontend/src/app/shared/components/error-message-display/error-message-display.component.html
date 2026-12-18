@@ -1,3 +1,26 @@
+@if (backendOutage.failure(); as failure) {
+  <div class="backend-outage" role="alert">
+    <mat-icon class="error-icon">cloud_off</mat-icon>
+    <div class="error-text">
+      <h3>{{ 'error.backend_unavailable_title' | translate }}</h3>
+      <p>{{ 'error.backend_unavailable_message' | translate }}</p>
+      <details>
+        <summary>{{ 'error.show_technical_details' | translate }}</summary>
+        <div class="error-details">
+          <small>{{ 'error.details_status' | translate }} {{ failure.status }}</small>
+          <small>{{ 'error.details_time' | translate }} {{ failure.occurredAt | date:'dd.MM.yyyy HH:mm:ss' }}</small>
+          @if (failure.requestId) {
+            <small>{{ 'error.details_request_id' | translate }} {{ failure.requestId }}</small>
+          }
+        </div>
+      </details>
+    </div>
+    <button mat-stroked-button type="button" [disabled]="backendOutage.checking()" (click)="backendOutage.retry()">
+      {{ 'ui-text.error-message-display.check-connection' | translate }}
+    </button>
+  </div>
+}
+
 <div
   class="error-messages-container priority-errors"
   [class.re-authentication-active]="showGlobalReAuthenticationMessage"
@@ -37,25 +60,6 @@
         {{ 'error.auth_refresh_retry' | translate }}
       </button>
     </div>
-  </div>
-  }
-
-  @if (appService.backendUnavailable) {
-  <div class="error-message backend-unavailable">
-    <div class="error-content">
-      <mat-icon class="error-icon">cloud_off</mat-icon>
-      <div class="error-text">
-        <h3>{{ 'error.backend_unavailable_title' | translate }}</h3>
-        <p>{{ 'error.backend_unavailable_message' | translate }}</p>
-        <div class="error-details-section">
-          <p><strong>{{ 'ui-text.error-message-display.consequences' | translate }}</strong> {{ 'error.backend_unavailable_consequences' | translate }}</p>
-          <p><strong>{{ 'ui-text.error-message-display.solution' | translate }}</strong> {{ 'error.backend_unavailable_solution' | translate }}</p>
-        </div>
-      </div>
-    </div>
-    <button mat-icon-button (click)="dismissBackendUnavailable()" class="close-button" [attr.aria-label]="'accessibility.actions.dismiss-backend-unavailable' | translate">
-      <mat-icon>close</mat-icon>
-    </button>
   </div>
   }
 
