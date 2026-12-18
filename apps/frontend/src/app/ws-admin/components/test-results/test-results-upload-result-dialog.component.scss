@@ -13,7 +13,7 @@
   }
 }
 
-mat-dialog-content {
+[mat-dialog-content] {
   display: block;
   max-height: calc(100vh - 180px);
   overflow: auto;

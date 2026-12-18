@@ -63,7 +63,9 @@ export async function difference(expected: string, actual: string) {
 }
 
 export function compareView(name: string) {
-  const fixture = `cypress/fixtures/design-system/${name}.png`;
+  // Linux scrollbars reserve layout space and can change line breaks at narrow widths.
+  const directory = Cypress.platform === 'linux' ? 'design-system/linux' : 'design-system';
+  const fixture = `cypress/fixtures/${directory}/${name}.png`;
   let path: string;
   let viewport: number;
   cy.window().then(win => { viewport = win.innerWidth / win.innerHeight; });

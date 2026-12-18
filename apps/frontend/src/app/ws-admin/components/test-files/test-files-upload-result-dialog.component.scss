@@ -1,10 +1,16 @@
-:host {
-  display: block;
+[mat-dialog-content] {
+  display: flex;
+  flex-direction: column;
+  max-height: none;
 }
 
-mat-dialog-content {
-  overflow: hidden;
-  max-height: none;
+mat-tab-group {
+  // Leave room for the tabs and at least one row when the window is very short.
+  min-height: 8rem;
+}
+
+.tab-pad {
+  height: 100%;
 }
 
 .summary {
@@ -20,6 +26,7 @@ mat-dialog-content {
 
 .viewport {
   height: 55vh;
+  max-height: 100%;
   width: 100%;
   border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
   border-radius: var(--radius-md);

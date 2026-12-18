@@ -215,6 +215,9 @@ describe('zoneless test-results view', () => {
         .should('contain.text', 'Upload-Ergebnis');
       cy.get('coding-box-test-results-import-progress-dialog').should('not.exist');
       if (!leaveView) {
+        cy.viewport(1366, 900);
+        cy.get('coding-box-test-results-upload-result-dialog [mat-dialog-content]')
+          .should('have.css', 'max-height', '720px');
         cy.contains('coding-box-test-results .overview-metric', 'Testpersonen')
           .find('.value').should('have.text', '4');
       }

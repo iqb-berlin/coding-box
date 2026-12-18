@@ -81,7 +81,8 @@ test('semantic text and status pairs have a contrast of at least 4.5:1', () => {
   }
   for (const [ink, paper] of [
     ['ink', 'surface'], ['muted', 'canvas'], ['subtle', 'surface'], ['on-dark', 'header'], ['on-dark', 'brand'],
-    ['info', 'info-bg'], ['error', 'error-bg'], ['warning', 'warning-bg'], ['success', 'success-bg']
+    ['info', 'info-bg'], ['error', 'error-bg'], ['warning', 'warning-bg'], ['success', 'success-bg'],
+    ['on-dark', 'warning']
   ]) {
     const [dark, light] = [luminance(ink), luminance(paper)].sort((a, b) => a - b);
     assert.ok((light + 0.05) / (dark + 0.05) >= 4.5, `${ink} on ${paper}`);

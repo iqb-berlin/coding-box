@@ -50,9 +50,11 @@ axe läuft auf der gerenderten Seite einschließlich geöffneter Dialoge mit den
 
 Für den Vergleich die im Projekt installierte Electron-Version im Headless-Modus verwenden. Die [Referenzen](../../cypress/fixtures/design-system) sind PNG-Dateien. Der Test prüft das Seitenverhältnis und vergleicht ein auf 96 Spalten verkleinertes Bild. Er scheitert ab einer mittleren Kanalabweichung von 3 auf der Skala von 0 bis 255 oder wenn mindestens 2,5 % der Zellen im Mittel mehr als 24 Stufen abweichen. Damit werden Unterschiede bei der Kantenglättung toleriert. Gezielte Tests für Umbruch, Fokus und sichtbare Aktionen ergänzen den Vergleich.
 
-1. Bei Abweichungen das aktuelle Bild aus `cypress/screenshots` neben die gleichnamige Referenz legen. Schriftarten, Daten, abgeschnittene Inhalte und Ladezustände kontrollieren.
+Unter Linux belegen die Scrollleisten Platz und verändern bei schmalen Ansichten die Zeilenumbrüche. Cypress liest und aktualisiert auf Linux (auch in GitHub Actions) die Bilder in `cypress/fixtures/design-system/linux/`. Auf macOS und anderen Systemen verwendet Cypress weiterhin die Bilder direkt in `cypress/fixtures/design-system/`. Beide Sätze verwenden dieselben Grenzwerte.
+
+1. Bei Abweichungen das aktuelle Bild aus `cypress/screenshots` neben die gleichnamige Referenz für das jeweilige System legen. Schriftarten, Daten, abgeschnittene Inhalte und Ladezustände kontrollieren.
 2. Bei einer beabsichtigten Änderung zuerst einen Produktionsbuild erstellen. Die Referenzen nur lokal und ausdrücklich aktualisieren.
-3. Die geänderten PNGs einzeln prüfen und denselben Test ohne Aktualisierung erneut ausführen. Bilder zusammen mit der begründeten Änderung einchecken.
+3. Die geänderten PNGs einzeln prüfen und denselben Test ohne Aktualisierung erneut ausführen. Bei plattformübergreifenden Layoutänderungen beide Bildsätze auf dem jeweiligen System prüfen. Bilder zusammen mit der begründeten Änderung einchecken.
 
 ```sh
 CYPRESS_updateDesignSnapshots=true npx nx run frontend:e2e:ci --spec=cypress/e2e/design-system.cy.ts --skip-nx-cache
