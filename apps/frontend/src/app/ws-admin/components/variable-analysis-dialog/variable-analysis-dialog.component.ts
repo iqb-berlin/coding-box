@@ -13,7 +13,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import {
@@ -35,6 +34,7 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
 import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { LoadingStateComponent } from '../../../shared/components/loading-state/loading-state.component';
@@ -90,7 +90,7 @@ type VariableAnalysisExportFormat = 'csv' | 'xlsx';
     MatIconModule,
     MatDividerModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTableModule,
     MatSortModule,
     MatPaginatorModule,

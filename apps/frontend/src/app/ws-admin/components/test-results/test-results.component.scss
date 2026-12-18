@@ -199,10 +199,7 @@
 .log-quality-card {
   .log-quality-header {
     align-items: flex-start;
-    display: flex;
     gap: var(--space-compact);
-    justify-content: space-between;
-    min-width: 0;
   }
 
   .log-quality-pill {
@@ -660,7 +657,6 @@
   }
 }
 
-.person-toolbar,
 .preview-actions {
   display: flex;
   align-items: center;

@@ -4,7 +4,6 @@ import {
 import { CommonModule } from '@angular/common';
 import { MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -15,7 +14,7 @@ import { ManualCodingViewState } from './manual-coding-view-state.service';
 @Component({
   selector: 'coding-box-manual-coding-planning-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, TranslateModule, MatIcon, MatIconButton, MatProgressBarModule, MatProgressSpinnerModule, MatTooltipModule],
+  imports: [CommonModule, TranslateModule, MatIcon, MatIconButton, MatProgressSpinnerModule, MatTooltipModule],
   templateUrl: './manual-coding-planning-view.component.html',
   styleUrl: './manual-coding-planning-view.component.scss',
   host: { style: 'display: contents' }

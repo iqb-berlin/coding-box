@@ -292,26 +292,32 @@ describe('ReplayComponent', () => {
     expect(watermark.classList.contains('truncated')).toBe(false);
   });
 
-  it('resizes the rendered coding panel from the handle and ends dragging on mouseup', async () => {
+  it('resizes the coding panel and stops on pointer release', async () => {
     component.isCodingMode.set(true);
     component.codingService.codingScheme = { variableCodings: [] } as unknown as CodingScheme;
     component.codingService.currentVariableId = 'VAR1';
     await fixture.whenStable();
-    const replay: HTMLElement = fixture.nativeElement.querySelector('.replay-container');
-    const handle: HTMLElement = replay.querySelector('.resize-handle')!;
-    const panel: HTMLElement = replay.querySelector('.code-selector-container')!;
-
-    handle.dispatchEvent(new MouseEvent('mousedown', { clientX: 300 }));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 350 }));
+    const split: HTMLElement = fixture.nativeElement.querySelector('.replay-content');
+    const handle = split.querySelector<HTMLElement>('[role="separator"]')!;
+    handle.setPointerCapture = jest.fn();
+    const pointer = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { clientX });
+      Object.defineProperty(event, 'pointerId', { value: 7 });
+      handle.dispatchEvent(event);
+    };
+    pointer('pointerdown', 300);
+    pointer('pointermove', 350);
     await fixture.whenStable();
-    expect(replay.classList.contains('resizing')).toBe(true);
-    expect(panel.style.width).toBe('300px');
+    expect(handle.setPointerCapture).toHaveBeenCalledWith(7);
+    expect(split.classList.contains('resizing')).toBe(true);
+    expect(split.style.getPropertyValue('--split-panel-width')).toBe('300px');
+    expect(handle.getAttribute('aria-valuenow')).toBe('300');
 
-    document.dispatchEvent(new MouseEvent('mouseup'));
-    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 400 }));
+    pointer('pointerup', 350);
+    pointer('pointermove', 400);
     await fixture.whenStable();
-    expect(replay.classList.contains('resizing')).toBe(false);
-    expect(panel.style.width).toBe('300px');
+    expect(split.classList.contains('resizing')).toBe(false);
+    expect(split.style.getPropertyValue('--split-panel-width')).toBe('300px');
   });
 
   it('cancels the first workspace A request even when returning to A', async () => {

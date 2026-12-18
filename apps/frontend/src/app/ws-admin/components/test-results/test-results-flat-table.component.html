@@ -1,13 +1,15 @@
 <div class="content-container">
   <div class="data-card">
-    <h2 class="section-title">{{ 'test-results-table.title' | translate }}</h2>
-    <p class="section-description">
-      {{ 'test-results-table.description' | translate }}
-    </p>
+    <coding-box-page-header>
+      <h2 pageTitle class="section-title">{{ 'test-results-table.title' | translate }}</h2>
+      <p pageDescription class="section-description">
+        {{ 'test-results-table.description' | translate }}
+      </p>
+    </coding-box-page-header>
     <mat-divider></mat-divider>
 
     <div class="table-section">
-      <div class="flat-filter-bar" role="search" [attr.aria-label]="'test-results-table.title' | translate">
+      <coding-box-filter-bar class="flat-filter-bar" [label]="'test-results-table.title' | translate">
         @for (filter of regexFilters; track filter.key) {
           <coding-box-autocomplete-filter class="flat-filter-field"
             [label]="filter.label | translate"
@@ -127,7 +129,7 @@
             </mat-option>
           </mat-select>
         </mat-form-field>
-        <coding-box-action-group class="flat-filter-actions" [label]="'common.actions' | translate">
+        <coding-box-action-group filterActions class="flat-filter-actions" [label]="'common.actions' | translate">
           <button mat-icon-button (click)="openFlatSettings()" [attr.aria-label]="'accessibility.actions.open-flat-settings' | translate">
             <mat-icon>settings</mat-icon>
           </button>
@@ -136,7 +138,7 @@
             <mat-icon>clear</mat-icon>
           </button>
         </coding-box-action-group>
-      </div>
+      </coding-box-filter-bar>
 
       @if (isLoadingFlat()) {
       <div class="loading-container">

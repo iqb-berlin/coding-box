@@ -279,13 +279,18 @@ describe('Replay responsibilities without Zone.js', () => {
   it('waits for case navigation to close before focusing completion', () => {
     const release = startFinalSave();
     cy.get('.navigate-button').click();
-    cy.get('coding-box-navigate-coding-cases-dialog').should('be.visible');
+    const navigation = 'coding-box-navigate-coding-cases-dialog';
+    // Wait for Material to finish opening and move focus before releasing the pending save.
+    cy.get(navigation).should('be.visible').should(dialog => {
+      expect(dialog[0].contains(dialog[0].ownerDocument.activeElement)).to.equal(true);
+    });
     cy.then(release);
     cy.wait('@save');
     cy.get('.pause-button').should('not.exist');
     cy.get('.completion-dialog').should('not.exist');
-    cy.get('coding-box-navigate-coding-cases-dialog [mat-dialog-actions] button').focus();
+    cy.get(navigation).find('[mat-dialog-actions] button').focus().should('have.focus');
     cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get(navigation).should('not.exist');
     cy.get('.completion-dialog .close-button').should('have.focus');
     cy.get('@submit.all').should('have.length', 0);
   });

@@ -31,10 +31,7 @@
 
   <div class="validation-panel-content" [class.loading-fade]="isLoadingPage()">
     @if (isLoadingPage()) {
-      <mat-progress-bar
-        mode="indeterminate"
-        class="loading-progress"
-      ></mat-progress-bar>
+      <coding-box-progress class="loading-progress" [label]="'coding-validation-results.title' | translate" />
     }
 
     @if (isRunning()) {

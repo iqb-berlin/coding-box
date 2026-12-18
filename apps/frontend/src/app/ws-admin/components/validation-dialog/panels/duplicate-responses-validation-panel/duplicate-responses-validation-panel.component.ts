@@ -7,11 +7,11 @@ import { CommonModule } from '@angular/common';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { forkJoin, Subscription } from 'rxjs';
+import { ProgressComponent } from '../../../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../../../shared/utils/ui-translator';
 import { ValidationTaskDto } from '../../../../../models/validation-task.dto';
 import {
@@ -40,7 +40,7 @@ import { buildCsv, downloadCsvFile } from '../../shared/validation-export.util';
     MatExpansionModule,
     MatButtonModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatPaginatorModule,
     MatIconModule,
     MatSnackBarModule,

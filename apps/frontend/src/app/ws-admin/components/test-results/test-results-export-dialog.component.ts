@@ -13,7 +13,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatListModule } from '@angular/material/list';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import type { TestResultExportJob } from '../../../shared/services/test-result/test-result-backend.service';
 
 export type TestResultsExportDialogResult =
@@ -45,7 +45,7 @@ export type TestResultsExportDialogData = TestResultsExportDialogState & {
     MatIconModule,
     MatDividerModule,
     MatListModule,
-    MatProgressBarModule
+    ProgressComponent
   ],
   template: `
     @let exportState = state();
@@ -81,10 +81,9 @@ export type TestResultsExportDialogData = TestResultsExportDialogState & {
             </span>
             <span class="export-percentage">{{ exportState.exportJobProgress }}%</span>
           </div>
-          <mat-progress-bar
-            [mode]="exportState.exportJobStatus === 'active' ? 'determinate' : 'indeterminate'"
-            [value]="exportState.exportJobProgress"
-          ></mat-progress-bar>
+          <coding-box-progress
+            [label]="'ui-text.test-results-export-dialog.title' | translate"
+            [percent]="exportState.exportJobStatus === 'active' ? exportState.exportJobProgress : null" />
         </div>
       }
 

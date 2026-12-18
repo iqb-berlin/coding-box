@@ -109,7 +109,9 @@
               <td mat-cell *matCellDef="let job">
                 <div class="progress-container">
                   <span class="progress-value">{{ job.progress }}%</span>
-                  <mat-progress-bar mode="determinate" [value]="job.progress"></mat-progress-bar>
+                  <coding-box-progress
+                    [label]="'test-person-coding.jobs.table.progress' | translate"
+                    [percent]="job.progress" />
                 </div>
               </td>
             </ng-container>
@@ -226,7 +228,8 @@
           <p role="status">
             {{ (jobId ? 'ui-text.autocoder.loading-job-status' : 'ui-text.autocoder.checking-start') | translate }}
           </p>
-          <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+          <coding-box-progress
+            [label]="(jobId ? 'ui-text.autocoder.loading-job-status' : 'ui-text.autocoder.checking-start') | translate" />
         } @else {
         <div class="job-status-content">
           <div class="status-row">
@@ -237,7 +240,9 @@
             <span class="status-label">{{ 'test-person-coding.current-job.progress' | translate }}</span>
             <span class="status-value">{{ status.progress }}%</span>
           </div>
-          <mat-progress-bar mode="determinate" [value]="status.progress"></mat-progress-bar>
+          <coding-box-progress
+            [label]="'test-person-coding.current-job.progress' | translate"
+            [percent]="status.progress" />
           @if (status.groupNames) {
             <div class="status-row">
               <span class="status-label">{{ 'test-person-coding.current-job.groups' | translate }}</span>

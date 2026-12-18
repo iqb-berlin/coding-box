@@ -32,7 +32,7 @@ import { ScrollingModule } from '@angular/cdk/scrolling';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { applyTestletExclusion } from './testlet-exclusion-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
@@ -90,7 +90,7 @@ const VALIDATION_REFRESH_POLL_INTERVAL_MS = 300;
     ScrollingModule,
     MatExpansionModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule
+    ProgressComponent
   ],
   styleUrls: ['./files-validation.component.scss'],
   changeDetection: ChangeDetectionStrategy.OnPush

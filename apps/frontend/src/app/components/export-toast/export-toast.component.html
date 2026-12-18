@@ -34,11 +34,9 @@
                 @if (job.status === 'waiting' || job.status === 'active' || job.status === 'downloading') {
                   <div class="job-progress">
                     <div class="progress-bar-row">
-                      <mat-progress-bar
-                        [attr.aria-label]="getExportTypeLabel(job)"
-                        [mode]="getProgressMode(job)"
-                        [value]="job.progress">
-                      </mat-progress-bar>
+                      <coding-box-progress
+                        [label]="getExportTypeLabel(job)"
+                        [percent]="getProgressMode(job) === 'determinate' ? job.progress : null" />
                       @if (getProgressMode(job) === 'determinate') {
                         <span class="progress-text">{{ job.progress }}%</span>
                       }

@@ -1,4 +1,3 @@
-@use '../../../shared/styles/layout';
 @use '../booklet-navigation';
 
 :host {
@@ -21,9 +20,9 @@
 
 .booklet-mode {
   .replay-content {
-    @include layout.split-view(1200px);
     flex: 1;
-    overflow: hidden;
+    --split-panel-inset: calc(2 * var(--ws-gap));
+    --split-stacked-size: clamp(300px, 38vh, 420px);
   }
 
   .unit-player-container {
@@ -35,8 +34,8 @@
   }
 
   .code-selector-container {
-    width: 350px;
-    min-width: 250px;
+    flex: 1;
+    min-width: 0;
     background-color: var(--ws-canvas);
     border-left: none;
     padding: var(--ws-gap);
@@ -46,29 +45,11 @@
     flex-direction: column;
   }
 
-  .resize-handle {
-    width: 5px;
-    cursor: col-resize;
-    background-color: var(--ws-line);
-    flex-shrink: 0;
-    transition: background-color 0.15s ease;
-    position: relative;
-    z-index: 5;
-
-    &:hover,
-    &:active {
-      background-color: var(--primary);
-    }
-  }
-
   @media (max-width: 1200px) {
     .code-selector-container {
-      width: 100% !important;
-      min-width: 0 !important;
       box-sizing: border-box;
       border-left: none;
       border-top: 1px solid var(--ui-line);
-      flex: 0 0 clamp(300px, 38vh, 420px);
       min-height: 0;
       overflow: hidden;
     }
@@ -81,10 +62,7 @@
   }
 }
 
-.resizing {
-  cursor: col-resize;
-  user-select: none;
-
+.replay-content.resizing {
   .unit-player-container,
   .code-selector-container {
     pointer-events: none;

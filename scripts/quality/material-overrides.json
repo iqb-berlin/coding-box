@@ -1,5 +1,4 @@
 {
-  "app/replay/components/replay/replay.component.scss": {"deep": 0, "important": 2, "mdc": 0},
   "styles.scss": {"deep": 0, "important": 0, "mdc": 1},
   "styles/_tab-layout.scss": {"deep": 0, "important": 0, "mdc": 7},
   "styles/_workspace-overlays.scss": {"deep": 0, "important": 4, "mdc": 0},

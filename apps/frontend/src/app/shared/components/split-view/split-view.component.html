@@ -1,0 +1,12 @@
+<ng-content select="[splitMain]" />
+@if (showPanel()) {
+  <div class="resize-handle" role="separator" aria-orientation="vertical" tabindex="0"
+    [attr.aria-label]="label()" [attr.aria-controls]="panelId()"
+    [attr.aria-valuemin]="minWidth()" [attr.aria-valuemax]="maxWidth()"
+    [attr.aria-valuenow]="panelWidth()" [attr.aria-valuetext]="panelWidth() + ' px'"
+    (keydown)="resize($event)" (pointerdown)="start($event)" (pointermove)="move($event)"
+    (pointerup)="stop($event)" (pointercancel)="stop($event)" (lostpointercapture)="stop($event)"></div>
+  <div class="panel" [id]="panelId()">
+    <ng-content />
+  </div>
+}

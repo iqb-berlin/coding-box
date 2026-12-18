@@ -1,7 +1,7 @@
   <div class="testgroups-section">
     <div class="section-header">
-      <header class="section-header-content">
-        <h3 class="section-title">
+      <coding-box-page-header class="section-header-content">
+        <h3 pageTitle class="section-title">
           <mat-icon>groups</mat-icon>
           {{ 'ui-text.test-center-groups-step.available-groups' | translate }}
         </h3>
@@ -15,13 +15,14 @@
           <mat-icon>arrow_back</mat-icon>
           {{ 'ui-text.test-center-groups-step.back-to-options' | translate }}
         </button>
-      </header>
+      </coding-box-page-header>
     </div>
 
     <ng-content />
     @if (!isUploadingTestResults()) {
       @if (uploadError()) {
-      <coding-box-feedback class="error-message" kind="error">
+      <!-- The projected import summary already announces this failure. -->
+      <coding-box-feedback class="error-message" kind="error" announce="off">
         {{ uploadError() }}
       </coding-box-feedback>
       }

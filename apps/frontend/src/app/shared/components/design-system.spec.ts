@@ -8,6 +8,7 @@ import { AutocompleteFilterComponent } from './autocomplete-filter/autocomplete-
 import { LoadingStateComponent } from './loading-state/loading-state.component';
 import { FeedbackComponent } from './feedback/feedback.component';
 import { ProgressComponent } from './progress/progress.component';
+import { SplitViewComponent } from './split-view/split-view.component';
 import { StatusBadgeComponent } from './status-badge/status-badge.component';
 import { TableRegionComponent } from './table-region/table-region.component';
 
@@ -116,6 +117,17 @@ describe('Shared design system', () => {
     }
   });
 
+  it('can leave the visible detail to an existing live region and switch announcement priority', () => {
+    const fixture = TestBed.createComponent(FeedbackComponent);
+    const host: HTMLElement = fixture.nativeElement;
+    fixture.componentRef.setInput('kind', 'error');
+    for (const [mode, role] of [['off', null], ['polite', 'status'], ['assertive', 'alert'], ['auto', 'alert']]) {
+      fixture.componentRef.setInput('announce', mode);
+      fixture.detectChanges();
+      expect(host.getAttribute('role')).toBe(role);
+    }
+  });
+
   it('does not turn a static badge into a live announcement', () => {
     const fixture = TestBed.createComponent(StatusBadgeComponent);
     const host: HTMLElement = fixture.nativeElement;
@@ -141,6 +153,42 @@ describe('Shared design system', () => {
       fixture.detectChanges();
       expect(bar.getAttribute('aria-valuenow')).toBe(String(percent));
     }
+    for (const percent of [null, undefined, Number.NaN]) {
+      fixture.componentRef.setInput('percent', percent);
+      fixture.detectChanges();
+      expect(bar.hasAttribute('aria-valuenow')).toBe(false);
+    }
+    for (const [percent, expected] of [[-1, 0], [101, 100]]) {
+      fixture.componentRef.setInput('percent', percent);
+      fixture.detectChanges();
+      expect(bar.getAttribute('aria-valuenow')).toBe(String(expected));
+    }
+  });
+
+  it('stops resizing if the side panel disappears before pointer release', () => {
+    const fixture = TestBed.createComponent(SplitViewComponent);
+    fixture.componentRef.setInput('label', 'Breite');
+    fixture.componentRef.setInput('panelId', 'details');
+    fixture.detectChanges();
+    const host: HTMLElement = fixture.nativeElement;
+    const start = () => {
+      const separator = host.querySelector<HTMLElement>('[role="separator"]')!;
+      separator.setPointerCapture = jest.fn();
+      separator.dispatchEvent(new MouseEvent('pointerdown', { clientX: 300 }));
+      fixture.detectChanges();
+      expect(host.classList.contains('resizing')).toBe(true);
+      return separator;
+    };
+    start();
+    fixture.componentRef.setInput('showPanel', false);
+    fixture.detectChanges();
+    expect(host.classList.contains('resizing')).toBe(false);
+    expect(host.querySelector('[role="separator"]')).toBeNull();
+    fixture.componentRef.setInput('showPanel', true);
+    fixture.detectChanges();
+    start().dispatchEvent(new MouseEvent('pointercancel'));
+    fixture.detectChanges();
+    expect(host.classList.contains('resizing')).toBe(false);
   });
 
   it('announces loading only once', () => {

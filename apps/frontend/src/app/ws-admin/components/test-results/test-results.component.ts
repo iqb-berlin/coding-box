@@ -40,7 +40,6 @@ import {
   MatPaginatorModule,
   PageEvent
 } from '@angular/material/paginator';
-import { MatProgressBar } from '@angular/material/progress-bar';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatRadioButton, MatRadioGroup } from '@angular/material/radio';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -52,6 +51,7 @@ import {
   debounceTime, finalize,
   Subject, Subscription
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { LoadingStateComponent } from '../../../shared/components/loading-state/loading-state.component';
 import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
@@ -132,6 +132,9 @@ import type { FlatResponseFilters } from './test-results-flat-table.component';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
 
 import { utf8ToBase64 } from '../../../shared/utils/common-utils';
+import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { TableToolbarComponent } from '../../../shared/components/table-toolbar/table-toolbar.component';
+import { FeedbackComponent } from '../../../shared/components/feedback/feedback.component';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 
 @Component({
@@ -145,12 +148,10 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
   imports: [
-    TableRegionComponent,
-    LoadingStateComponent,
-    WorkspaceActionsComponent,
+    PageHeaderComponent, TableToolbarComponent, TableRegionComponent, WorkspaceActionsComponent,
+    FeedbackComponent, LoadingStateComponent, ProgressComponent,
     TestResultsOverviewComponent,
-    CommonModule,
-    FormsModule,
+    CommonModule, FormsModule,
     MatExpansionPanelHeader,
     MatPaginatorModule,
     TranslateModule,
@@ -174,7 +175,6 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     MatInput,
     MatIcon,
     MatProgressSpinner,
-    MatProgressBar,
     MatCheckbox,
     MatRadioGroup,
     MatRadioButton,

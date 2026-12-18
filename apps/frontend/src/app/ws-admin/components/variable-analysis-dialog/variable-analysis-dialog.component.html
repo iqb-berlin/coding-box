@@ -87,7 +87,7 @@
         <div class="active-job-container">
           <h3>{{ 'variable-analysis.analysis-running' | translate }}</h3>
           <div class="progress-details">
-            <mat-progress-bar mode="determinate" [value]="activeJobValue.progress || 0"></mat-progress-bar>
+            <coding-box-progress [label]="'variable-analysis.analysis-running' | translate" [percent]="activeJobValue.progress || 0" />
             <span>{{ activeJobValue.progress || 0 }}%</span>
           </div>
           <p class="job-info">
@@ -362,7 +362,7 @@
         <div class="active-job-container">
           <h3>{{ 'variable-analysis.analysis-running' | translate }}</h3>
           <div class="progress-details">
-            <mat-progress-bar mode="determinate" [value]="activeJobValue.progress || 0"></mat-progress-bar>
+            <coding-box-progress [label]="'variable-analysis.analysis-running' | translate" [percent]="activeJobValue.progress || 0" />
             <span>{{ activeJobValue.progress || 0 }}%</span>
           </div>
           <p class="job-info">

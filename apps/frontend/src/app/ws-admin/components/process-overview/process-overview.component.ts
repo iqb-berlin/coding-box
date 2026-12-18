@@ -13,7 +13,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatDialog, MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import { MatPaginator, MatPaginatorModule } from '@angular/material/paginator';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -21,8 +20,12 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatInputModule } from '@angular/material/input';
 import { FormsModule } from '@angular/forms';
 import { MatSnackBar } from '@angular/material/snack-bar';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
+import { StatusBadgeComponent, StatusTone } from '../../../shared/components/status-badge/status-badge.component';
 import { WorkspaceProcessesService } from '../../services/workspace-processes.service';
 import { ProcessDto } from '../../../../../../../api-dto/workspaces/process-dto';
+import { FilterBarComponent } from '../../../shared/components/filter-bar/filter-bar.component';
+import { TableToolbarComponent } from '../../../shared/components/table-toolbar/table-toolbar.component';
 import { ConfirmDialogComponent, ConfirmDialogData } from '../../../shared/dialogs/confirm-dialog.component';
 
 type ProcessStatus = ProcessDto['status'];
@@ -42,7 +45,7 @@ interface ProcessStatusPresentation {
   labelKey: string;
   tooltipKey: string;
   icon: string;
-  cssClass: string;
+  tone: StatusTone;
 }
 
 interface QueuePresentation {
@@ -60,49 +63,49 @@ const STATUS_PRESENTATIONS: Record<ProcessStatus, ProcessStatusPresentation> = {
     labelKey: 'process-overview.status.active',
     tooltipKey: 'process-overview.status-tooltips.active',
     icon: 'play_circle',
-    cssClass: 'active'
+    tone: 'info'
   },
   waiting: {
     labelKey: 'process-overview.status.waiting',
     tooltipKey: 'process-overview.status-tooltips.waiting',
     icon: 'hourglass_empty',
-    cssClass: 'waiting'
+    tone: 'warning'
   },
   delayed: {
     labelKey: 'process-overview.status.delayed',
     tooltipKey: 'process-overview.status-tooltips.delayed',
     icon: 'schedule',
-    cssClass: 'delayed'
+    tone: 'warning'
   },
   completed: {
     labelKey: 'process-overview.status.completed',
     tooltipKey: 'process-overview.status-tooltips.completed',
     icon: 'check_circle',
-    cssClass: 'completed'
+    tone: 'success'
   },
   failed: {
     labelKey: 'process-overview.status.failed',
     tooltipKey: 'process-overview.status-tooltips.failed',
     icon: 'error',
-    cssClass: 'failed'
+    tone: 'error'
   },
   paused: {
     labelKey: 'process-overview.status.paused',
     tooltipKey: 'process-overview.status-tooltips.paused',
     icon: 'pause_circle',
-    cssClass: 'paused'
+    tone: 'neutral'
   },
   cancelled: {
     labelKey: 'process-overview.status.cancelled',
     tooltipKey: 'process-overview.status-tooltips.cancelled',
     icon: 'cancel',
-    cssClass: 'cancelled'
+    tone: 'error'
   },
   unknown: {
     labelKey: 'process-overview.status.unknown',
     tooltipKey: 'process-overview.status-tooltips.unknown',
     icon: 'help',
-    cssClass: 'unknown'
+    tone: 'neutral'
   }
 };
 
@@ -249,6 +252,8 @@ const DETAIL_ORDER = [
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-process-overview-dialog',
   imports: [
+    FilterBarComponent,
+    TableToolbarComponent,
     CommonModule,
     TranslateModule,
     MatTableModule,
@@ -256,7 +261,8 @@ const DETAIL_ORDER = [
     MatIconModule,
     MatTooltipModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule,
+    ProgressComponent,
+    StatusBadgeComponent,
     MatDialogModule,
     MatPaginatorModule,
     MatFormFieldModule,
@@ -490,8 +496,8 @@ export class ProcessOverviewComponent implements OnInit, AfterViewInit {
     return STATUS_PRESENTATIONS[status].icon;
   }
 
-  protected getStatusClass(status: ProcessStatus): string {
-    return `status-${STATUS_PRESENTATIONS[status].cssClass}`;
+  protected getStatusTone(status: ProcessStatus): StatusTone {
+    return STATUS_PRESENTATIONS[status].tone;
   }
 
   protected getStatusTooltip(status: ProcessStatus): string {

@@ -2,11 +2,9 @@
   padding: var(--space-md);
 
   .filter-row {
-    display: flex;
     gap: var(--space-md);
-    flex-wrap: wrap;
     align-items: center;
-    margin-bottom: var(--space-lg);
+    margin: 0 0 var(--space-lg);
     padding: var(--space-md);
     background: var(--ui-canvas);
     border-radius: var(--radius-md);
@@ -26,7 +24,6 @@
   }
 
   .table-actions {
-    display: flex;
     justify-content: flex-end;
     margin-bottom: var(--space-md);
   }
@@ -85,65 +82,14 @@
     min-width: 130px;
   }
 
-  .status-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-xs-plus);
-    min-height: 28px;
-    padding: var(--space-2xs) var(--space-sm);
-    border: 1px solid transparent;
-    border-radius: var(--radius-md);
-    font-weight: 600;
-    line-height: 1.2;
+  .status-chip.outlined.status-cancelled {
+    border-color: var(--ui-error-line);
+    color: var(--ui-error);
+  }
 
-    mat-icon {
-      width: 18px;
-      height: 18px;
-      font-size: var(--type-title);
-    }
-
-    &.status-active {
-      border-color: var(--ui-info-accent);
-      background: var(--ui-info-tint);
-      color: var(--ui-info);
-    }
-
-    &.status-waiting,
-    &.status-delayed {
-      border-color: var(--ui-warning-accent);
-      background: var(--ui-warning-bg);
-      color: var(--ui-warning);
-    }
-
-    &.status-completed {
-      border-color: var(--ui-success-accent);
-      background: var(--ui-success-bg);
-      color: var(--ui-success-strong);
-    }
-
-    &.status-failed {
-      border-color: var(--ui-error-accent);
-      background: var(--ui-error-tint);
-      color: var(--ui-error-line);
-    }
-
-    &.status-paused {
-      border-color: var(--ui-subtle);
-      background: var(--ui-canvas);
-      color: var(--ui-ink);
-    }
-
-    &.status-cancelled {
-      border-color: var(--ui-error-line);
-      background: var(--ui-error-tint);
-      color: var(--ui-error);
-    }
-
-    &.status-unknown {
-      border-color: var(--ui-disabled);
-      background: var(--ui-surface-raised);
-      color: var(--ui-ink);
-    }
+  .status-chip.outlined.status-unknown {
+    border-color: var(--ui-disabled);
+    background: var(--ui-surface-raised);
   }
 
   .progress-cell {
@@ -152,7 +98,7 @@
     gap: var(--space-xs-plus);
     min-width: 140px;
 
-    mat-progress-bar {
+    coding-box-progress {
       height: 8px;
       border-radius: var(--radius-sm);
       overflow: hidden;

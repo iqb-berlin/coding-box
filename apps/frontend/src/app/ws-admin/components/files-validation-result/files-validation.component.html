@@ -38,7 +38,9 @@
         </div>
         <span class="validation-refresh-percent">{{ refreshValidationProgress() }}%</span>
       </div>
-      <mat-progress-bar mode="determinate" [value]="refreshValidationProgress()"></mat-progress-bar>
+      <coding-box-progress
+        [label]="'ui-text.files-validation.refreshing' | translate"
+        [percent]="refreshValidationProgress()" />
     </div>
     }
 

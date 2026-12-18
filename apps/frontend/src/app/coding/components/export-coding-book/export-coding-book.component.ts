@@ -15,11 +15,11 @@ import { MatDialog, MatDialogModule, MatDialogRef } from '@angular/material/dial
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslateModule } from '@ngx-translate/core';
 import {
   catchError, filter, of, take, takeUntil
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { CodebookExportJobFacade } from './codebook-export-job.facade';
 import {
@@ -57,7 +57,7 @@ interface CodebookUnitOption {
     MatButtonModule,
     MatIconModule,
     MatTooltipModule,
-    MatProgressBarModule,
+    ProgressComponent,
     TranslateModule
   ],
   providers: [DatePipe, CodebookExportJobFacade]

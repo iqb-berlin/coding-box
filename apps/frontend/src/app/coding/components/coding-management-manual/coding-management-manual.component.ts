@@ -18,7 +18,6 @@ import { MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIcon } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 import { MatTabsModule } from '@angular/material/tabs';
@@ -28,6 +27,7 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
   catchError, map, of, timer
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { completionReadinessTitle } from './manual-completion-readiness';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { variableKey } from '../../utils/variable-key.util';
@@ -118,7 +118,7 @@ import {
     MatIcon,
     MatButton,
     MatIconButton,
-    MatProgressBarModule,
+    ProgressComponent,
     MatProgressSpinnerModule,
     MatDialogModule,
     MatTooltipModule,

@@ -86,7 +86,7 @@
 
     @include mat.form-field-overrides((
       outlined-container-shape: var(--radius-control),
-      outlined-outline-color: var(--ui-line-strong),
+      outlined-outline-color: var(--ui-field-outline),
       outlined-label-text-color: var(--ws-muted),
       filled-container-shape: var(--radius-control),
       container-text-size: var(--type-subtitle),

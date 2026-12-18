@@ -68,6 +68,14 @@ test('rejects new local colours, spacing, text sizes and undefined tokens', () =
   });
 });
 
+test('progress bars use the shared component with a required accessible name', () => {
+  for (const file of readdirSync(root, { recursive: true })) {
+    if (!/^app\/.*(?:\.component\.ts|\.html)$/.test(file)) continue;
+    if (file === 'app/shared/components/progress/progress.component.ts') continue;
+    assert.doesNotMatch(read(file), /<mat-progress-bar\b/, file);
+  }
+});
+
 test('app styles and inline templates use only defined design tokens', () => {
   const failures = [];
   const existing = {};
@@ -85,20 +93,31 @@ test('app styles and inline templates use only defined design tokens', () => {
   assert.deepEqual(existing, budget);
 });
 
-test('semantic text and status pairs have a contrast of at least 4.5:1', () => {
-  function luminance(key) {
-    const hex = definitions.get(`--ui-${key}`);
-    assert.match(hex, /^#[0-9a-f]{6}$/i);
-    const linear = hex.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16) / 255)
-      .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+function luminance(key) {
+  const hex = definitions.get(`--ui-${key}`);
+  assert.match(hex, /^#[0-9a-f]{6}$/i);
+  const linear = hex.slice(1).match(/../g).map(pair => Number.parseInt(pair, 16) / 255)
+    .map(c => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+}
+
+function assertContrast(ink, paper, minimum) {
+  const [dark, light] = [luminance(ink), luminance(paper)].sort((a, b) => a - b);
+  assert.ok((light + 0.05) / (dark + 0.05) >= minimum, `${ink} on ${paper} needs ${minimum}:1`);
+}
+
+test('enabled outlined fields are discernible on workspace and dialog surfaces', () => {
+  for (const surface of ['surface', 'canvas', 'surface-raised', 'field', 'surface-muted']) {
+    assertContrast('field-outline', surface, 3);
   }
+});
+
+test('semantic text and status pairs have a contrast of at least 4.5:1', () => {
   for (const [ink, paper] of [
     ['ink', 'surface'], ['muted', 'canvas'], ['subtle', 'surface'], ['on-dark', 'header'], ['on-dark', 'brand'],
     ['info', 'info-bg'], ['error', 'error-bg'], ['warning', 'warning-bg'], ['success', 'success-bg'],
     ['on-dark', 'warning'], ['on-dark', 'error-accent'], ['ink', 'accent'], ['error', 'error-tint']
   ]) {
-    const [dark, light] = [luminance(ink), luminance(paper)].sort((a, b) => a - b);
-    assert.ok((light + 0.05) / (dark + 0.05) >= 4.5, `${ink} on ${paper}`);
+    assertContrast(ink, paper, 4.5);
   }
 });

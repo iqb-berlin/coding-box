@@ -56,7 +56,7 @@ describe('Testcenter interrupted import feedback', () => {
     run.onSecondCall().returns(of(imported('Gruppe-2', false)));
     mountImport(run, () => of(null));
     cy.contains('button', 'Importieren').click();
-    cy.get('[role="alert"]').should('contain.text', 'Import nicht vollständig abgeschlossen')
+    cy.get('[role="alert"]').should('have.length', 1).and('contain.text', 'Import nicht vollständig abgeschlossen')
       .and('contain.text', 'Bestätigte Gruppen: Gruppe-1 (1 / 3)')
       .and('contain.text', 'Betroffene Testgruppe: Gruppe-2')
       .and('contain.text', 'Noch nicht gestartete Gruppen: Gruppe-3')
@@ -99,6 +99,7 @@ describe('Testcenter interrupted import feedback', () => {
     const run = cy.stub().returns(throwError(() => ({ status: 403, error: { message: 'Access level not sufficient' } })));
     mountImport(run, () => of(null));
     cy.contains('button', 'Importieren').click();
+    cy.get('[role="alert"]').should('have.length', 1);
     cy.get('.error-message').should('contain.text', 'Der Import wurde nicht gestartet')
       .and('contain.text', 'Access level not sufficient');
     cy.contains('button', 'Importieren').should('not.be.disabled');
@@ -117,7 +118,7 @@ describe('Testcenter interrupted import feedback', () => {
       totalPlanned: 1, totalProcessed: 0, totalUploaded: 0, totalFailed: 0, options: [],
       updatedAt: Date.now(), result: terminal ? imported('Gruppe-1') : undefined }));
     cy.contains('button', 'Importieren').click();
-    cy.get('[role="alert"]').should('contain.text', 'Importstatus noch unklar')
+    cy.get('[role="alert"]').should('have.length', 1).and('contain.text', 'Importstatus noch unklar')
       .and('contain.text', 'Nicht erneut importieren');
     cy.contains('button', 'Importieren').should('be.disabled');
     cy.get('@runImport').should('have.been.calledOnce');

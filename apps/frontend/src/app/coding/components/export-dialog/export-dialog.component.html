@@ -51,7 +51,9 @@
         <div class="validation-progress-section">
           <h4>{{ 'export-dialog.validation.running-title' | translate }}</h4>
           <p>{{validationProgress().message}}</p>
-          <mat-progress-bar mode="determinate" [value]="validationProgress().progress"></mat-progress-bar>
+          <coding-box-progress
+            [label]="'export-dialog.validation.running-title' | translate"
+            [percent]="validationProgress().progress" />
           <p>{{ 'export-dialog.validation.running-description' | translate }}</p>
         </div>
       }

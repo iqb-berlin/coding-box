@@ -32,6 +32,8 @@ import {
 } from './test-results-flat-table.models';
 import { TestResultsFlatTableDataFacade } from './test-results-flat-table-data.facade';
 import { TestResultsFlatTableSettingsFacade } from './test-results-flat-table-settings.facade';
+import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { FilterBarComponent } from '../../../shared/components/filter-bar/filter-bar.component';
 import { TestResultsFlatTableActionsFacade } from './test-results-flat-table-actions.facade';
 
 export { FlatResponseFilters } from './test-results-flat-table.models';
@@ -41,6 +43,8 @@ export { FlatResponseFilters } from './test-results-flat-table.models';
   selector: 'coding-box-test-results-flat-table',
   standalone: true,
   imports: [
+    PageHeaderComponent,
+    FilterBarComponent,
     ActionGroupComponent,
     TableRegionComponent,
     AutocompleteFilterComponent,

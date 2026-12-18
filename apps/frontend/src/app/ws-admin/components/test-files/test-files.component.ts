@@ -28,7 +28,6 @@ import { MatAnchor, MatButton, MatIconButton } from '@angular/material/button';
 import { DatePipe } from '@angular/common';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatOption, MatSelect } from '@angular/material/select';
-import { MatProgressBar } from '@angular/material/progress-bar';
 import {
   Observable,
   BehaviorSubject,
@@ -48,6 +47,7 @@ import {
   MatPaginator, MatPaginatorIntl, PageEvent
 } from '@angular/material/paginator';
 import { MetadataResolver } from '@iqb/metadata-resolver';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import { FileValidationProgressFacade, ValidationProgressStep } from './file-validation-progress.facade';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -145,7 +145,7 @@ type TrackedUpload = { workspaceId: number };
     MatLabel,
     MatSelect,
     MatOption,
-    MatProgressBar,
+    ProgressComponent,
     MatPaginator,
     MatIconButton,
     MatTooltip

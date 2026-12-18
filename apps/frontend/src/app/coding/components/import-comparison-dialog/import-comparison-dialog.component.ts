@@ -10,7 +10,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatTableDataSource, MatTableModule } from '@angular/material/table';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -20,6 +19,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   Subscription, interval, switchMap, takeWhile
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
@@ -70,7 +70,7 @@ export interface ImportComparisonData {
     MatIconModule,
     MatTableModule,
     MatPaginatorModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTooltipModule,
     TranslateModule,
     MatFormFieldModule,
@@ -101,7 +101,9 @@ export interface ImportComparisonData {
           @if (applyProgress() >= 0) {
             <div class="apply-progress">
               <p>{{ 'ui-text.import-comparison-dialog.importing' | translate: { value1: (applyProgress()) } }}</p>
-              <mat-progress-bar mode="determinate" [value]="applyProgress()"></mat-progress-bar>
+              <coding-box-progress
+                [label]="'ui-text.import-comparison-dialog.progress-label' | translate"
+                [percent]="applyProgress()" />
             </div>
           }
         </div>

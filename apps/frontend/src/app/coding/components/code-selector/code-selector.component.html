@@ -7,12 +7,11 @@
     <div class="progress-compact">
       <span class="progress-label">{{ 'replay.coding-progress' | translate }}</span>
       <span class="progress-summary" [matTooltip]="progressTooltip">{{ progressSummary }}</span>
-      <mat-progress-bar
-        mode="determinate"
-        [value]="progressPercentage()"
+      <coding-box-progress
         class="custom-progress-bar"
-        [matTooltip]="progressTooltip">
-      </mat-progress-bar>
+        [matTooltip]="progressTooltip"
+        [label]="'replay.coding-progress' | translate"
+        [percent]="progressPercentage()" />
     </div>
 
     @if (shouldShowVariableSelectorSection) {

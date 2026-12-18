@@ -93,6 +93,7 @@
       active-indicator-shape: 0,
     ));
     @include mat.form-field-overrides((
+      outlined-outline-color: var(--ui-field-outline),
       subscript-text-line-height: 1.25rem,
       subscript-text-size: var(--type-caption),
       state-layer-color: var(--ui-material-text),

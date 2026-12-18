@@ -13,7 +13,6 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatPaginatorModule } from '@angular/material/paginator';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatRadioModule } from '@angular/material/radio';
 import { MatSelectModule } from '@angular/material/select';
@@ -31,6 +30,7 @@ import {
   of,
   tap
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import {
   isTerminalJobStatus, ObservedJobStatus, observedJobStatus, pollCodingJob
 } from '../../services/coding-job-state';
@@ -69,7 +69,7 @@ import { TestPersonCodingJobResultDialogComponent } from '../test-person-coding-
     MatIconModule,
     MatInputModule,
     MatPaginatorModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatProgressSpinnerModule,
     MatRadioModule,
     MatSelectModule,
