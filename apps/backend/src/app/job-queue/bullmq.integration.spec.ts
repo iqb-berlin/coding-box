@@ -10,6 +10,9 @@ import {
   Job, Queue, QueueEvents, Worker
 } from 'bullmq';
 import Redis from 'ioredis';
+import { WorkspaceCodingExportController } from '../admin/workspace/workspace-coding-export.controller';
+import { CodingExportJobsService } from '../admin/workspace/coding-export-jobs.service';
+import { WorkspaceTestResultsExportController } from '../admin/workspace/workspace-test-results-export.controller';
 import { JobQueueService, TestPersonCodingJobData } from './job-queue.service';
 import { jobQueueClientProviders } from './job-queue-client.module';
 import { WorkspaceJobService } from './workspace-job.service';
@@ -222,7 +225,9 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
   it('removes waiting data exports and requests cancellation if a worker claims one concurrently', async () => {
     const exports = app.get<Queue>(getQueueToken('data-export'));
     const worker = new Worker('data-export', null, { ...options, autorun: false });
-    const data = { workspaceId: 3, exportType: 'coding-list' };
+    const data = {
+      workspaceId: 3, userId: 7, exportType: 'coding-list', includeComments: false, testResultFilters: { groupNames: [] }
+    };
     const waiting = await exports.add('data-export', data);
     const id = requireJobId(waiting);
     const signal = service.createExportJobCancellationSignal(id);
@@ -256,67 +261,95 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
   });
 
   it.each([
-    ['coding', 'coding-list', 'completed'],
-    ['coding', 'coding-list', 'failed'],
-    ['test-data', 'test-results', 'completed'],
-    ['test-data', 'test-results', 'failed']
-  ] as const)('preserves %s export %s if it has already %s before removal', async (scope, exportType, terminal) => {
+    ['waiting', 'coding-list', 'completed'],
+    ['waiting', 'coding-list', 'failed'],
+    ['waiting', 'test-results', 'completed'],
+    ['waiting', 'test-results', 'failed'],
+    ['active', 'coding-list', 'completed'],
+    ['active', 'coding-list', 'failed'],
+    ['active', 'test-results', 'completed'],
+    ['active', 'test-results', 'failed']
+  ] as const)('preserves %s %s exports that have %s before cancellation', async (initial, exportType, terminal) => {
     const exports = app.get<Queue>(getQueueToken('data-export'));
     const worker = new Worker('data-export', null, { ...options, autorun: false });
     const data = { workspaceId: 3, exportType, userId: 7 };
-    const waiting = await exports.add('data-export', data, { attempts: 1, removeOnComplete: false, removeOnFail: false });
-    const id = requireJobId(waiting);
+    const job = await exports.add('data-export', data, { attempts: 1, removeOnComplete: false, removeOnFail: false });
+    const id = requireJobId(job);
+    const signal = service.createExportJobCancellationSignal(id);
+    const file = { fileId: id, fileName: 'valid.csv' };
     try {
-      const getState = waiting.getState.bind(waiting);
-      jest.spyOn(waiting, 'getState').mockImplementationOnce(async () => {
+      const token = 'data-export-worker';
+      const claim = () => worker.getNextJob(token, { block: false });
+      const active = initial === 'active' ? await claim() : undefined;
+      const getState = job.getState.bind(job);
+      jest.spyOn(job, 'getState').mockImplementationOnce(async () => {
         const state = await getState();
-        expect(state).toBe('waiting');
-        const token = 'data-export-worker';
-        const claimed = await worker.getNextJob(token, { block: false });
-        expect(claimed?.id).toBe(id);
-        if (!claimed) throw new Error('Expected the worker to claim the export');
-        if (terminal === 'completed') {
-          await claimed.moveToCompleted({ fileId: id }, token, false);
-        } else {
-          await claimed.moveToFailed(new Error('Export failed'), token, false);
-        }
+        expect(state).toBe(initial);
+        const claimed = active ?? await claim();
+        if (!claimed || claimed.id !== id) throw new Error('Expected the worker to claim the export');
+        if (terminal === 'completed') await claimed.moveToCompleted(file, token, false);
+        else await claimed.moveToFailed(new Error('Export failed'), token, false);
         expect(await getState()).toBe(terminal);
         return state;
       });
-      jest.spyOn(exports, 'getJob').mockResolvedValueOnce(waiting);
+      jest.spyOn(exports, 'getJob').mockResolvedValueOnce(job);
 
-      const outcome = await service.cancelExportJob(id, 3, scope);
+      const message = `Job already ${terminal}`;
+      if (exportType === 'coding-list') {
+        const api = new WorkspaceCodingExportController(
+          {} as never, {} as never, {} as never, new CodingExportJobsService(service, {} as never), {} as never, {} as never
+        );
+        await expect(api.cancelExportJob(3, id)).resolves.toEqual({ success: false, message });
+        await expect(api.getExportJobStatus(3, id)).resolves.toMatchObject(
+          terminal === 'completed' ? { status: terminal, result: file } : { status: terminal, error: 'Export failed' }
+        );
+      } else {
+        const api = new WorkspaceTestResultsExportController(
+          {} as never, service, { getArtifact: async () => file } as never, {} as never, {} as never, {} as never
+        );
+        await expect(api.cancelExportJob(3, id)).rejects.toMatchObject({ status: 409, message });
+        await expect(api.getExportJobStatus(3, id)).resolves.toMatchObject({ status: terminal });
+      }
+      expect(signal.aborted).toBe(false);
       const stored = await exports.getJob(id);
-      expect(outcome).toBe(terminal);
       expect(await stored?.getState()).toBe(terminal);
       expect(stored?.data).toEqual(data);
-      if (terminal === 'completed') expect(stored?.returnvalue).toEqual({ fileId: id });
+      if (terminal === 'completed') expect(stored?.returnvalue).toEqual(file);
       else expect(stored?.failedReason).toBe('Export failed');
     } finally {
       jest.restoreAllMocks();
+      service.clearExportJobCancellationSignal(id);
       await worker.close(true);
       await exports.obliterate({ force: true });
     }
   });
 
   it.each([
-    { workspaceId: 4, exportType: 'test-results' },
-    { workspaceId: 3, exportType: 'coding-list' }
-  ])('rechecks export ownership and type during removal after a change to %j', async changed => {
+    ['waiting', { workspaceId: 4, exportType: 'test-results' }],
+    ['waiting', { workspaceId: 3, exportType: 'coding-list' }],
+    ['active', { workspaceId: 4, exportType: 'test-results' }],
+    ['active', { workspaceId: 3, exportType: 'coding-list' }]
+  ] as const)('rechecks %s export ownership and type after a change to %j', async (state, changed) => {
     const exports = app.get<Queue>(getQueueToken('data-export'));
-    const waiting = await exports.add('data-export', { workspaceId: 3, exportType: 'test-results' });
-    const id = requireJobId(waiting);
+    const worker = new Worker('data-export', null, { ...options, autorun: false });
+    const job = await exports.add('data-export', { workspaceId: 3, exportType: 'test-results' });
+    const id = requireJobId(job);
+    const signal = service.createExportJobCancellationSignal(id);
     try {
+      if (state === 'active') await worker.getNextJob('data-export-worker', { block: false });
       const stale = await exports.getJob(id);
       expect(stale?.data).toEqual({ workspaceId: 3, exportType: 'test-results' });
-      await waiting.updateData(changed);
+      await job.updateData(changed);
       jest.spyOn(exports, 'getJob').mockResolvedValueOnce(stale);
       await expect(service.cancelExportJob(id, 3, 'test-data')).resolves.toBe('missing');
+      expect(signal.aborted).toBe(false);
       expect((await exports.getJob(id))?.data).toEqual(changed);
-      expect(await waiting.getState()).toBe('waiting');
+      expect(await job.getState()).toBe(state);
     } finally {
       jest.restoreAllMocks();
-      await waiting.remove();
+      service.clearExportJobCancellationSignal(id);
+      await worker.close(true);
+      await exports.obliterate({ force: true });
     }
   });
 

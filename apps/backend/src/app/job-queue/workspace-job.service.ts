@@ -81,8 +81,7 @@ export class WorkspaceJobService {
 
       if (state !== 'active') return false;
       if (queueName === 'data-export') {
-        await this.exportCancellation.mark(job, requireJobId(job));
-        return true;
+        return (await this.exportCancellation.markActive(job)) === 'requested';
       }
       if (queueName === 'database-export') {
         await job.updateData({ ...job.data, isCancelled: true });
