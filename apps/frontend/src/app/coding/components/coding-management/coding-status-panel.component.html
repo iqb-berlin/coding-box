@@ -1,0 +1,183 @@
+@let activeFreshnessJobIdValue = activeFreshnessJobId();
+@let activeFreshnessJobProgressValue = activeFreshnessJobProgress();
+<section class="coding-freshness-panel" [class.is-current]="!hasCodingFreshnessAttention">
+  <div class="coding-freshness-main">
+    @if (isLoadingAutocodingReadiness()) {
+      <mat-spinner diameter="22" class="coding-freshness-state-spinner"></mat-spinner>
+    } @else {
+      <mat-icon>{{ hasCodingFreshnessAttention ? 'warning' : 'check_circle' }}</mat-icon>
+    }
+    <div class="coding-freshness-copy">
+      <div class="coding-freshness-title">
+        {{ codingFreshnessPanelTitle }}
+      </div>
+      <div class="coding-freshness-text">
+        @if (isLoadingAutocodingReadiness()) {
+          {{ 'coding-management.readiness.checking' | translate }}
+        } @else if (isCodingStatusOverviewPendingManualRefresh) {
+          {{ 'coding-management.readiness.manual-refresh-required' | translate }}
+        } @else if (autocodingReadinessLoadFailed()) {
+          {{ 'coding-management.readiness.load-failed' | translate }}
+        } @else if (isAutocodingReadinessBlocked()) {
+          <div>{{ autocodingReadinessSummaryText }}</div>
+          <div class="coding-freshness-help">{{ autocodingReadinessDetailsText }}</div>
+          @if (autocodingReadinessMissingUnitPreview) {
+            <div>
+              {{
+                'coding-management.readiness.missing-unit-files'
+                  | translate: { items: autocodingReadinessMissingUnitPreview }
+              }}
+            </div>
+          }
+          @if (autocodingReadinessMissingCodingSchemePreview) {
+            <div>
+              {{
+                'coding-management.readiness.missing-coding-schemes'
+                  | translate: { items: autocodingReadinessMissingCodingSchemePreview }
+              }}
+            </div>
+          }
+          @if (autocodingReadinessInvalidCodingSchemePreview) {
+            <div>
+              {{
+                'coding-management.readiness.invalid-coding-schemes'
+                  | translate: { items: autocodingReadinessInvalidCodingSchemePreview }
+              }}
+            </div>
+          }
+          @if (autocodingReadinessInvalidVariablePreview) {
+            <div>
+              {{
+                'coding-management.readiness.invalid-variables'
+                  | translate: { items: autocodingReadinessInvalidVariablePreview }
+              }}
+            </div>
+          }
+        } @else if (hasCodingFreshnessWarnings()) {
+          <div>{{ codingFreshnessSummaryText }}</div>
+          @if (manualCodingFreshnessGuidanceText()) {
+            <div>{{ manualCodingFreshnessGuidanceText() }}</div>
+          }
+          <div class="coding-freshness-help">{{ codingFreshnessExplanationText }}</div>
+          @if (codingFreshnessGroupPreview()) {
+            <div>
+              {{
+                'coding-management.readiness.affected-groups'
+                  | translate: { groups: codingFreshnessGroupPreview() }
+              }}
+            </div>
+          }
+        } @else if (hasImportedResultsWithoutCoding()) {
+          {{ 'coding-management.readiness.imported-results-without-coding' | translate }}
+        } @else {
+          {{ 'coding-management.readiness.current' | translate }}
+        }
+      </div>
+      @if (hasCodingFreshnessWarnings()) {
+        <div class="coding-freshness-chip-row">
+          @for (item of codingFreshnessChipWarnings(); track item.version + item.state) {
+            <span class="coding-freshness-chip">
+              {{ getFreshnessChipLabel(item) }}
+            </span>
+          }
+        </div>
+      }
+    </div>
+  </div>
+
+  @if (shouldShowManualCodingStatusRefresh()) {
+    <div class="coding-freshness-actions">
+      <button
+        mat-stroked-button
+        color="primary"
+        [disabled]="
+          isLoadingCodingFreshness() ||
+          isLoadingManualAppliedResultsOverview() ||
+          isLoadingAutocodingReadiness()
+        "
+        (click)="refreshRequested.emit()"
+      >
+        <mat-icon>refresh</mat-icon>
+        {{ 'coding-management.readiness.refresh-status' | translate }}
+      </button>
+    </div>
+  }
+
+  @if (isStartingFreshnessCoding()) {
+    <div class="coding-freshness-job">
+      <mat-spinner diameter="18"></mat-spinner>
+      <span>
+        {{ 'coding-management.readiness.starting-freshness-coding' | translate }}
+      </span>
+    </div>
+  } @else if (activeFreshnessJobIdValue) {
+    <div class="coding-freshness-job">
+      <mat-spinner diameter="18"></mat-spinner>
+      <span>
+        {{
+          'coding-management.readiness.update-running'
+            | translate: { progress: activeFreshnessJobProgressValue || 0 }
+        }}
+      </span>
+    </div>
+  } @else if (autocodingReadinessLoadFailed()) {
+    <div class="coding-freshness-actions">
+      <button
+        mat-stroked-button
+        color="primary"
+        [disabled]="isLoadingAutocodingReadiness()"
+        (click)="retryRequested.emit()"
+      >
+        <mat-icon>refresh</mat-icon>
+        {{ 'coding-management.readiness.retry' | translate }}
+      </button>
+    </div>
+  } @else if (isAutocodingReadinessBlocked() && permissions.canApply) {
+    <div class="coding-freshness-actions">
+      <button
+        mat-stroked-button
+        color="primary"
+        [disabled]="isLoadingAutocodingReadiness()"
+        (click)="retryRequested.emit()"
+      >
+        <mat-icon>refresh</mat-icon>
+        {{ 'coding-management.readiness.retry' | translate }}
+      </button>
+      <button mat-stroked-button color="primary" (click)="testFilesRequested.emit()">
+        <mat-icon>folder_open</mat-icon>
+        {{ 'coding-management.readiness.check-test-files' | translate }}
+      </button>
+    </div>
+  } @else if (hasCodingFreshnessWarnings() && permissions.canApply) {
+    <div class="coding-freshness-actions">
+      @if (hasFreshnessAutoCodingWork('v1')) {
+        <button
+          mat-stroked-button
+          color="primary"
+          [disabled]="isStartingFreshnessCoding()"
+          (click)="codingRequested.emit('v1')"
+        >
+          <mat-icon>auto_fix_high</mat-icon>
+          {{ getFreshnessAutoCodingButtonLabel('v1') }}
+        </button>
+      }
+      @if (hasFreshnessAutoCodingWork('v3')) {
+        <button
+          mat-stroked-button
+          color="primary"
+          [disabled]="isStartingFreshnessCoding()"
+          (click)="codingRequested.emit('v3')"
+        >
+          <mat-icon>auto_fix_high</mat-icon>
+          {{ getFreshnessAutoCodingButtonLabel('v3') }}
+        </button>
+      }
+      @if (hasManualCodingFreshnessAction()) {
+        <button mat-stroked-button color="primary" (click)="manualReviewRequested.emit()">
+          <mat-icon>keyboard</mat-icon>
+          {{ 'coding-management.readiness.open-manual-review' | translate }}
+        </button>
+      }
+    </div>
+  }
+</section>

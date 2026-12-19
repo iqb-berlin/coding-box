@@ -235,6 +235,7 @@ describe('Zoneless manual preparation workflows', () => {
     setup();
     openManual();
     cy.get('coding-box-manual-coding-preparation-view .aggregation-config').should('be.visible');
+    cy.get('.variable-bundle-container .manual-section-title').should('have.css', 'color', 'rgb(0, 96, 100)');
     cy.get('coding-box-manual-coding-preparation-view .aggregation-config .subsection-title')
       .should('have.css', 'color', 'rgb(0, 96, 100)');
     cy.contains('.manual-coding-tabs [role="tab"]', 'Planung').click();
@@ -387,9 +388,11 @@ describe('Zoneless manual preparation workflows', () => {
       .as('trainingChunk');
     cy.contains('#manual-support button', 'Kodierschulung erstellen').click();
     cy.get('.coder-training-modal [role="status"]').should('contain.text', 'Ansicht wird geladen');
+    cy.focused().should('match', '.coder-training-modal[role="dialog"][aria-modal="true"]');
     cy.get('.coder-training-modal').then(modal => settleFiniteAncestorAnimations(modal[0]));
     cy.contains('.coder-training-modal button', 'Schließen').click({ scrollBehavior: false });
     cy.get('.coder-training-overlay').should('not.exist');
+    cy.focused().should('contain.text', 'Kodierschulung erstellen');
     cy.then(() => download.release());
     cy.wait('@trainingChunk');
     cy.get('coding-box-coder-training').should('not.exist');
@@ -1011,6 +1014,7 @@ describe('Zoneless manual preparation workflows', () => {
     cy.intercept('GET', '**/api/admin/users/access/6', { body: [] });
     cy.intercept('GET', '**/api/admin/workspace/6/coders', { body: { data: [], total: 0 } });
     cy.intercept('GET', '**/api/admin/workspace/6/coding/coder-trainings', { body: [] });
+    cy.intercept('GET', '**/api/admin/workspace/6/coding/job-definitions', { body: [] });
     cy.intercept('GET', '**/api/wsg-admin/workspace/6/coding-job?*', { body: { data: [], total: 0, page: 1, limit: 1 } });
   }
 

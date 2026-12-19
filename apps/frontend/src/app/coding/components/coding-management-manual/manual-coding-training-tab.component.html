@@ -1,0 +1,110 @@
+<div [hidden]="!active()" id="manual-support" class="coder-training-list-container manual-section-block">
+  <h3 class="manual-section-title">
+    {{ 'coding.trainings.title' | translate }}
+    <button
+      mat-icon-button
+      (click)="showCoderTrainingsInfo.set(!showCoderTrainingsInfo())"
+      [matTooltip]="'coding-management-manual.coder-trainings.info-tooltip' | translate"
+      [attr.aria-label]="'coding-management-manual.coder-trainings.info-tooltip' | translate"
+      class="section-info-button"
+    >
+      <mat-icon class="section-info-icon">info</mat-icon>
+    </button>
+  </h3>
+  @if (showCoderTrainingsInfo()) {
+    <div class="info-alert coder-trainings-info">
+      <mat-icon class="info-alert-icon">school</mat-icon>
+      <div class="info-alert-content">
+        <strong>{{ 'coding-management-manual.coder-trainings.info-title' | translate }}</strong>
+        <span>{{ 'coding-management-manual.coder-trainings.info-desc' | translate }}</span>
+      </div>
+    </div>
+  }
+  <div class="manual-tab-actions">
+    <button mat-raised-button color="primary" type="button" (click)="editRequested.emit(null)">
+      <mat-icon>add</mat-icon>
+      {{ 'ui-text.coding-management-manual.create-training' | translate }}
+    </button>
+    <button
+      mat-stroked-button
+      color="primary"
+      type="button"
+      [disabled]="isStartingManualExport() || isLoadingCodersForExport()"
+      (click)="openTrainingExport()"
+    >
+      <mat-icon>download</mat-icon>
+      {{ 'workspace.export' | translate }}
+    </button>
+    <button mat-stroked-button color="primary" type="button" (click)="openTrainingReliability()">
+      <mat-icon>analytics</mat-icon>
+      {{ 'coding.trainings.compare.reliability-title' | translate }}
+    </button>
+    <button mat-stroked-button color="primary" type="button" (click)="openComparison('within-training')">
+      <mat-icon>forum</mat-icon>
+      {{ 'ui-text.coding-management-manual.discussion' | translate }}
+    </button>
+    <button mat-stroked-button color="primary" type="button" (click)="openComparison('between-trainings')">
+      <mat-icon>compare_arrows</mat-icon>
+      {{ 'ui-text.coding-management-manual.compare-trainings' | translate }}
+    </button>
+    @if (showRefresh()) {
+      <button
+        mat-stroked-button
+        color="primary"
+        type="button"
+        (click)="refreshRequested.emit()"
+        [attr.aria-label]="'coding-management-manual.buttons.refresh-training-aria' | translate"
+      >
+        <mat-icon>refresh</mat-icon>
+        {{ 'coding-management-manual.buttons.refresh' | translate }}
+      </button>
+    }
+  </div>
+  @if (showLoadHint()) {
+    <div class="info-alert manual-refresh-hint">
+      <mat-icon class="info-alert-icon">refresh</mat-icon>
+      <div class="info-alert-content">
+        <strong>{{ 'coding-management-manual.manual-load-hint.title' | translate }}</strong>
+        <span>{{ 'coding-management-manual.manual-load-hint.training' | translate }}</span>
+      </div>
+    </div>
+  }
+  @if (renderData()) {
+    @defer (on immediate) {
+      <coding-box-coder-trainings-list
+        #coderTrainings
+        [showCreateButton]="false"
+        [workspaceId]="workspaceId()"
+        (trainingCreationRequested)="editRequested.emit(null)"
+        (trainingEditRequested)="editRequested.emit($event)"
+      >
+      </coding-box-coder-trainings-list>
+    } @loading (after 100ms) {
+      <p role="status">{{ 'deferred-view.loading' | translate }}</p>
+    } @error {
+      <p role="alert">{{ 'deferred-view.error' | translate }}</p>
+    }
+  }
+  <div class="coding-jobs-container manual-section-block">
+    <h3 class="manual-section-title">{{ 'coding.trainings.table.jobs' | translate }}</h3>
+    @if (renderData()) {
+      @defer (on immediate) {
+        <coding-box-coding-jobs
+          #trainingCodingJobs
+          [jobScope]="'training'"
+          [showTrainingFilter]="true"
+          [showComparisonActions]="false"
+          [showTransferAction]="false"
+          [showApplyActions]="false"
+          [showRefreshAction]="showRefresh()"
+          [autoReloadOnFocus]="false"
+          (jobsChanged)="jobsChanged.emit()"
+        ></coding-box-coding-jobs>
+      } @loading (after 100ms) {
+        <p role="status">{{ 'deferred-view.loading' | translate }}</p>
+      } @error {
+        <p role="alert">{{ 'deferred-view.error' | translate }}</p>
+      }
+    }
+  </div>
+</div>

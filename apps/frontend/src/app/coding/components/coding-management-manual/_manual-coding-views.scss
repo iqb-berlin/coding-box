@@ -41,11 +41,6 @@
 }
 
 @mixin content {
-  margin: var(--ws-gap) 0;
-  max-width: 100%;
-  width: 100%;
-  min-width: 0;
-
   .coding-progress-section {
     margin-bottom: 30px;
 
@@ -461,17 +456,6 @@
         }
       }
     }
-  }
-
-  .coding-jobs-container,
-  .variable-bundle-container {
-    margin-bottom: 20px;
-  }
-
-  .variable-bundle-container {
-    margin-top: 30px;
-    padding-top: 20px;
-    border-top: 1px solid rgba(0, 0, 0, 0.1);
   }
 
   h3 {
@@ -1529,6 +1513,56 @@
     to {
       opacity: 1;
       transform: translateY(0);
+    }
+  }
+}
+
+@mixin tab {
+  .manual-tab-actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 0 16px;
+    min-width: 0;
+
+    button {
+      min-height: 40px;
+      height: auto;
+      line-height: 1.2;
+      white-space: normal;
+    }
+  }
+
+  :host-context(.statistics-card) {
+    @include information;
+
+    .section-title-with-action {
+      gap: 8px;
+    }
+
+    .manual-section-title {
+      margin: 0 0 20px;
+      font-size: 18px;
+      font-weight: 500;
+      color: var(--primary);
+    }
+
+    .coding-jobs-container,
+    .variable-bundle-container {
+      margin-bottom: 20px;
+    }
+
+    .stat-label-success,
+    .stat-value-success {
+      color: var(--color-success, #4caf50);
+    }
+
+    .manual-section-block {
+      margin-top: 30px;
+      padding-top: 20px;
+      border-top: 1px solid #e0e0e0;
     }
   }
 }

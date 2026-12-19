@@ -8,87 +8,11 @@
 
   <form [formGroup]="trainingForm" class="training-form">
     <fieldset [disabled]="!canEditTraining" style="border: 0; padding: 0; margin: 0; min-width: 0;">
-    <!-- Training Label Section -->
-    <div class="section">
-      <div class="section-header">
-        <h3 class="section-subtitle">{{ 'ui-text.coder-training.training-label' | translate }}</h3>
-      </div>
-      <mat-form-field appearance="outline" class="full-width" subscriptSizing="dynamic">
-        <mat-label>{{ 'ui-text.coder-training.label-placeholder' | translate }}</mat-label>
-        <input matInput formControlName="trainingLabel" [placeholder]="'ui-text.coder-training.label-example' | translate">
-        <mat-hint>{{ 'ui-text.coder-training.project-title-hint' | translate }}</mat-hint>
-      </mat-form-field>
-      @if (hasDuplicateTrainingLabel()) {
-        <div class="duplicate-label-warning">
-          <mat-icon>info</mat-icon>
-          <span>{{ getDuplicateTrainingLabelWarning() }}</span>
-        </div>
-      }
-    </div>
-
-    <mat-divider class="section-divider"></mat-divider>
-
-    <!-- Case Ordering Mode Section -->
-    <div class="section">
-      <div class="section-header">
-        <h3 class="section-subtitle">{{ 'coding-job-definition-dialog.case-ordering-mode.title' | translate }}</h3>
-      </div>
-      <p class="section-description">{{ 'coding-job-definition-dialog.case-ordering-mode.description' | translate }}</p>
-
-      <mat-radio-group formControlName="caseOrderingMode" class="case-ordering-controls">
-        <mat-radio-button value="continuous">
-          {{ 'coding-job-definition-dialog.case-ordering-mode.continuous' | translate }}
-        </mat-radio-button>
-        <mat-radio-button value="alternating">
-          {{ 'coding-job-definition-dialog.case-ordering-mode.alternating' | translate }}
-        </mat-radio-button>
-      </mat-radio-group>
-    </div>
-
-    <mat-divider class="section-divider"></mat-divider>
-
-    <!-- Case Selection Mode Section -->
-    <div class="section">
-      <div class="section-header">
-        <h3 class="section-subtitle">{{ 'coding-job-definition-dialog.case-selection-mode.title' | translate }}</h3>
-      </div>
-      <p class="section-description">{{ 'coding-job-definition-dialog.case-selection-mode.description' | translate }}</p>
-      <mat-form-field appearance="outline">
-        <mat-label>{{ 'coding-job-definition-dialog.case-selection-mode.title' | translate }}</mat-label>
-        <mat-select formControlName="caseSelectionMode">
-          <mat-option value="oldest_first">{{ 'coding-job-definition-dialog.case-selection-mode.oldest_first' | translate }}</mat-option>
-          <mat-option value="newest_first">{{ 'coding-job-definition-dialog.case-selection-mode.newest_first' | translate }}</mat-option>
-          <mat-option value="random">{{ 'coding-job-definition-dialog.case-selection-mode.random' | translate }}</mat-option>
-          <mat-option value="random_per_testgroup">{{ 'coding-job-definition-dialog.case-selection-mode.random_per_testgroup' | translate }}</mat-option>
-          <mat-option value="random_testgroups">{{ 'coding-job-definition-dialog.case-selection-mode.random_testgroups' | translate }}</mat-option>
-        </mat-select>
-      </mat-form-field>
-      <div class="strategy-info">
-        <mat-icon>info</mat-icon>
-        <div>
-          <strong>{{ getCaseSelectionModeLabel(trainingForm.get('caseSelectionMode')?.value) }}</strong>
-          <span>{{ getCaseSelectionModeDescription(trainingForm.get('caseSelectionMode')?.value) }}</span>
-        </div>
-      </div>
-    </div>
-
-    <mat-divider class="section-divider"></mat-divider>
-
-    <div class="section">
-      <div class="section-header">
-        <h3 class="section-subtitle">{{ 'coding-job-definition-dialog.coding-display-options.title' | translate }}</h3>
-      </div>
-      <p class="section-description">{{ 'coding-job-definition-dialog.coding-display-options.description' | translate }}</p>
-      <mat-checkbox formControlName="showScore" class="display-option-checkbox">
-        {{ 'coding-job-definition-dialog.coding-display-options.show-score' | translate }}
-      </mat-checkbox>
-      <mat-checkbox formControlName="allowComments" class="display-option-checkbox">
-        {{ 'coding-job-definition-dialog.coding-display-options.allow-comments' | translate }}
-      </mat-checkbox>
-      <mat-checkbox formControlName="suppressGeneralInstructions" class="display-option-checkbox">
-        {{ 'coding-job-definition-dialog.coding-display-options.suppress-general-instructions' | translate }}
-      </mat-checkbox>
-    </div>
+    <coding-box-training-settings #settings
+      [form]="trainingForm"
+      [trainings]="availableTrainings()"
+      [editingId]="editTraining()?.id"
+    />
 
     <mat-divider class="section-divider"></mat-divider>
 
@@ -139,7 +63,7 @@
         </li>
         <li>
           {{ 'ui-text.coder-training.case-selection' | translate }}
-          <strong>{{getCaseSelectionModeLabel(trainingForm.get('caseSelectionMode')?.value)}}</strong>
+          <strong>{{settings.modeLabel()}}</strong>
         </li>
         <li>
           {{ 'ui-text.coder-training.case-ordering' | translate }}

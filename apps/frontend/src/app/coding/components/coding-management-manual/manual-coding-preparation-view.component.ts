@@ -15,12 +15,13 @@ import { ManualCodingAnalysisFacade } from './manual-coding-analysis.facade';
 import { ManualCodingSummaryFacade } from './manual-coding-summary.facade';
 import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
 import { DuplicateValueGroupDto } from '../../../../../../../api-dto/coding/response-analysis.dto';
+import { VariableBundleManagerComponent } from '../variable-bundle-manager/variable-bundle-manager.component';
 import { ManualCodingViewState } from './manual-coding-view-state.service';
 
 @Component({
   selector: 'coding-box-manual-coding-preparation-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommonModule, TranslateModule, MatIcon, MatIconButton, MatButton, MatProgressBarModule, MatProgressSpinnerModule, MatTooltipModule, MatPaginatorModule, ManualCodingAggregationSettingsComponent],
+  imports: [VariableBundleManagerComponent, CommonModule, TranslateModule, MatIcon, MatIconButton, MatButton, MatProgressBarModule, MatProgressSpinnerModule, MatTooltipModule, MatPaginatorModule, ManualCodingAggregationSettingsComponent],
   templateUrl: './manual-coding-preparation-view.component.html',
   styleUrl: './manual-coding-preparation-view.component.scss',
   host: { style: 'display: contents' }
@@ -35,7 +36,11 @@ export class ManualCodingPreparationViewComponent {
   readonly emptyResponseMissing = input<{ code: number; score: number | null } | null>(null);
   readonly emptyCodingRequested = output<void>();
 
+  readonly renderBundles = input(false);
+  readonly showLoadHint = input(false);
+
   private readonly viewState = inject(ManualCodingViewState);
+  protected readonly showVariableBundlesInfo = this.viewState.showVariableBundlesInfo;
 
   protected readonly isLoadingResponseAnalysis = this.analysis.isLoadingResponseAnalysis;
 

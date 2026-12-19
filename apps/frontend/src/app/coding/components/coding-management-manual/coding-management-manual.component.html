@@ -1,8 +1,4 @@
 @let validationProgressValue = validationProgress();
-@let variableCoverageOverviewValue = variableCoverageOverview();
-@let caseCoverageOverviewValue = caseCoverageOverview();
-@let appliedResultsOverviewValue = appliedResultsOverview();
-@let editTrainingValue = training.editTraining();
 <div class="fx-column-start-stretch fx-gap-10 coding-container">
   <mat-tab-group
     class="manual-coding-tabs"
@@ -100,478 +96,50 @@
       </div>
       <hr />
 
-      @let planning = planningView();
-      <div class="planning-status-banner" [class]="planning.status.className">
-        <mat-icon>{{ planning.status.icon }}</mat-icon>
-        <div class="planning-status-copy">
-          <strong>{{ planning.status.title }}</strong>
-          <span>{{ planning.status.description }}</span>
-          @if (planning.warnings.visible.length) {
-            <div class="manual-code-availability-list">
-              @for (
-                warning of planning.warnings.visible;
-                track variableKey(warning)
-              ) {
-                <span class="manual-code-availability-chip">
-                  {{ warning.unitName }} / {{ warning.variableId }}
-                </span>
-              }
-              @if (planning.warnings.hiddenCount > 0) {
-                <button
-                  mat-button
-                  type="button"
-                  class="manual-code-availability-toggle"
-                  [attr.aria-expanded]="planning.warnings.expanded"
-                  (click)="toggleManualCodeAvailabilityWarnings()"
-                >
-                  <mat-icon>{{
-                    planning.warnings.expanded
-                      ? 'expand_less'
-                      : 'expand_more'
-                  }}</mat-icon>
-                  {{
-                    planning.warnings.expanded
-                      ? ('coding-management-manual.buttons.show-fewer-manual-code-warnings'
-                        | translate)
-                      : ('coding-management-manual.buttons.show-more-manual-code-warnings'
-                        | translate
-                          : {
-                              count: planning.warnings.hiddenCount
-                            })
-                  }}
-                </button>
-              }
-            </div>
-          }
-        </div>
-      </div>
-
-      @if (hasCodingFreshnessWarnings) {
-        <div class="manual-freshness-banner">
-          <mat-icon>warning</mat-icon>
-          <div class="manual-freshness-copy">
-            <strong>{{ manualCodingFreshnessPanelTitle }}</strong>
-            <span>{{ manualCodingFreshnessSummaryText }}</span>
-            <span class="manual-freshness-help">{{
-              manualCodingFreshnessExplanationText
-            }}</span>
-            <div class="manual-freshness-chip-row">
-              @for (item of codingFreshnessWarnings; track item.version) {
-                <span class="manual-freshness-chip">
-                  {{ getManualFreshnessChipLabel(item) }}
-                </span>
-              }
-            </div>
-          </div>
-        </div>
-      }
-
-      @if (shouldShowPlanningOverview()) {
-        <div
-          class="planning-overview-grid"
-          [attr.aria-label]="'ui-text.coding-management-manual.planning-overview' | translate"
-        >
-          <div class="overview-metric">
-            <span class="metric-label">{{ 'ui-text.coding-management-manual.open-work-cases' | translate }}</span>
-            <span class="metric-value">{{ getOpenCodingCases() }}</span>
-            <span class="metric-hint"
-              >{{ 'ui-text.coding-management-manual.effective-cases' | translate }}</span
-            >
-            @if (getManualCaseScopeSummaryText()) {
-              <span class="metric-explainer">
-                {{ getManualCaseScopeSummaryText() }}
-              </span>
-            }
-          </div>
-          <div class="overview-metric">
-            <span class="metric-label">{{ 'ui-text.coding-management-manual.available-for-new-jobs' | translate }}</span>
-            <span class="metric-value">{{
-              getAvailableCasesForNewJobs()
-            }}</span>
-            <span class="metric-hint">
-              @if (getUnavailableCasesForNewJobs() > 0) {
-                {{ 'ui-text.coding-management-manual.reserved-cases' | translate: { value1: (getUnavailableCasesForNewJobs()) } }}
-              } @else {
-                {{ 'ui-text.coding-management-manual.current-selection' | translate }}
-              }
-            </span>
-          </div>
-          <div class="overview-metric">
-            <span class="metric-label">{{ 'ui-text.coding-management-manual.variable-coverage' | translate }}</span>
-            <span class="metric-value"
-              >{{ getVariableCoveragePercentage() | number: '1.0-0' }}%</span
-            >
-            <span class="metric-hint"
-              >{{ 'ui-text.coding-management-manual.missing-variables' | translate: { value1: (variableCoverageOverviewValue?.missingVariables || 0) } }}</span
-            >
-          </div>
-          <div class="overview-metric">
-            <span class="metric-label">{{ 'ui-text.coding-management-manual.distributed-in-jobs' | translate }}</span>
-            <span class="metric-value">{{
-              caseCoverageOverviewValue?.effectiveCasesInJobs || 0
-            }}</span>
-            <span class="metric-hint"
-              >{{ 'ui-text.coding-management-manual.unassigned-cases' | translate: { value1: (caseCoverageOverviewValue?.effectiveUnassignedCases || 0) } }}</span
-            >
-          </div>
-          <div class="overview-metric">
-            <span class="metric-label">{{ 'coding.my-coding-jobs.filter-results-applied' | translate }}</span>
-            <span class="metric-value"
-              >{{ getAppliedResultsPercentage() | number: '1.0-0' }}%</span
-            >
-            <span class="metric-hint"
-              >{{ 'ui-text.coding-management-manual.remaining-cases' | translate: { value1: (appliedResultsOverviewValue?.remainingResponses || 0) } }}</span
-            >
-          </div>
-        </div>
-      }
-
-      @if (isManualTab('planning')) {
-        <div class="planning-next-step" [class]="planning.status.className">
-          <mat-icon>{{ planning.nextStep.icon }}</mat-icon>
-          <div class="next-step-copy">
-            <strong>{{ planning.nextStep.title }}</strong>
-            <span>{{ planning.nextStep.description }}</span>
-          </div>
-          <button
-            mat-stroked-button
-            color="primary"
-            type="button"
-            (click)="performPlanningNextStep()"
-          >
-            {{ planning.nextStep.actionLabel }}
-          </button>
-        </div>
-      }
+      <coding-box-manual-coding-status-panel
+        [planningView]="planningView()"
+        [showOverview]="shouldShowPlanningOverview()"
+        [showNextStep]="isManualTab('planning')"
+        (nextStepRequested)="performPlanningNextStep()"
+      />
 
       <!-- Aggregation Configuration and Actions -->
       @if (isManualTab('preparation')) {
         <coding-box-manual-coding-preparation-view
-          [canApplyCompletedJobResults]="canApplyCompletedJobResults()"
           [emptyResponseMissing]="emptyResponseMissing()"
           (emptyCodingRequested)="onApplyEmptyResponseCoding()"
+          [renderBundles]="shouldRenderManualTabData('preparation')"
+          [showLoadHint]="shouldShowManualTabLoadHint('preparation')"
+          [canApplyCompletedJobResults]="canApplyCompletedJobResults()"
         />
       }
 
       <div class="statistics-content">
-        <!-- Coding Progress Overview -->
-        @if (isManualTab('execution')) {
-          <coding-box-manual-coding-execution-view />
-        }
-
         @if (shouldRenderManualTab('planning')) {
-          <div
-            [hidden]="!isManualTab('planning')"
-            id="manual-planning"
-            class="job-definitions-container"
-          >
-            @if (shouldShowManualRefreshButton()) {
-              <div class="manual-tab-actions">
-                <button
-                  mat-stroked-button
-                  color="primary"
-                  (click)="refreshManualCodingPlanning()"
-                  [disabled]="isAnyPlanningDataLoading()"
-                  [attr.aria-label]="
-                    'coding-management-manual.buttons.refresh-planning-aria'
-                      | translate
-                  "
-                >
-                  <mat-icon>refresh</mat-icon>
-                  {{ 'coding-management-manual.buttons.refresh' | translate }}
-                </button>
-              </div>
-            }
-            @if (shouldRenderManualTabData('planning')) {
-              @defer (on immediate) {
-                <coding-box-coding-job-definitions
-                  #jobDefinitions
-                  (bulkCreationCompleted)="reloadCodingJobsList('productive')"
-                  (jobDefinitionChanged)="onJobDefinitionChanged('productive')"
-                ></coding-box-coding-job-definitions>
-              } @loading (after 100ms) {
-                <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-              } @error {
-                <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-              }
-            }
-          </div>
-        }
-
-        <!-- Variable Coverage Statistics -->
-        @if (isManualTab('planning')) {
           <coding-box-manual-coding-planning-view
+            [active]="isManualTab('planning')"
+            [renderData]="shouldRenderManualTabData('planning')"
+            [loading]="isAnyPlanningDataLoading()"
             [shouldShowManualRefreshButton]="shouldShowManualRefreshButton()"
+            (manualRefreshRequested)="refreshManualCodingPlanning()"
             (refreshRequested)="refreshAllStatistics()"
+            (jobsCreated)="reloadCodingJobsList('productive')"
+            (definitionsChanged)="onJobDefinitionChanged('productive')"
           />
         }
 
         @if (shouldRenderManualTab('execution')) {
-          <div
-            [hidden]="!isManualTab('execution')"
-            id="manual-execution"
-            class="coding-jobs-container manual-section-block"
-          >
-            <h3 class="manual-section-title">
-              {{ 'coding.trainings.table.jobs' | translate }}
-              <button
-                mat-icon-button
-                (click)="showCodingJobsInfo.set(!showCodingJobsInfo())"
-                [matTooltip]="
-                  'coding-management-manual.coding-jobs.info-tooltip'
-                    | translate
-                "
-                [attr.aria-label]="
-                  'coding-management-manual.coding-jobs.info-tooltip'
-                    | translate
-                "
-                class="section-info-button"
-              >
-                <mat-icon class="section-info-icon">info</mat-icon>
-              </button>
-            </h3>
-            @if (showCodingJobsInfo()) {
-              <div class="info-alert coding-jobs-info">
-                <mat-icon class="info-alert-icon">assignment</mat-icon>
-                <div class="info-alert-content">
-                  <strong>{{
-                    'coding-management-manual.coding-jobs.info-title'
-                      | translate
-                  }}</strong>
-                  <span>{{
-                    'coding-management-manual.coding-jobs.info-desc' | translate
-                  }}</span>
-                </div>
-              </div>
-            }
-            <div class="manual-tab-actions">
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                [disabled]="
-                  isStartingManualExport() || isLoadingCodersForExport()
-                "
-                (click)="openExecutionExport()"
-              >
-                <mat-icon>download</mat-icon>
-                {{ 'workspace.export' | translate }}
-              </button>
-              @if (canManageManualCodingJobs()) {
-                <button
-                  mat-stroked-button
-                  color="primary"
-                  type="button"
-                  (click)="openExecutionTransferCases()"
-                >
-                  <mat-icon>swap_horiz</mat-icon>
-                  {{ 'ui-text.coding-jobs.transfer-cases' | translate }}
-                </button>
-              }
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                (click)="openExecutionReliability()"
-              >
-                <mat-icon>analytics</mat-icon>
-                {{ 'coding.trainings.compare.reliability-title' | translate }}
-              </button>
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                (click)="openExecutionDoubleCodedReview()"
-              >
-                <mat-icon>compare</mat-icon>
-                {{ 'ui-text.coding-jobs.double-coding-review' | translate }}
-              </button>
-              @if (shouldShowManualRefreshButton()) {
-                <button
-                  mat-stroked-button
-                  color="primary"
-                  type="button"
-                  (click)="refreshManualCodingPlanning()"
-                  [attr.aria-label]="
-                    'coding-management-manual.buttons.refresh-execution-aria'
-                      | translate
-                  "
-                >
-                  <mat-icon>refresh</mat-icon>
-                  {{ 'coding-management-manual.buttons.refresh' | translate }}
-                </button>
-              }
-            </div>
-            @if (shouldShowManualTabLoadHint('execution')) {
-              <div class="info-alert manual-refresh-hint">
-                <mat-icon class="info-alert-icon">refresh</mat-icon>
-                <div class="info-alert-content">
-                  <strong>{{
-                    'coding-management-manual.manual-load-hint.title'
-                      | translate
-                  }}</strong>
-                  <span>{{
-                    'coding-management-manual.manual-load-hint.execution'
-                      | translate
-                  }}</span>
-                </div>
-              </div>
-            }
-            @if (shouldRenderManualTabData('execution')) {
-              @defer (on immediate) {
-                <coding-box-coding-jobs
-                  #productiveCodingJobs
-                  [jobScope]="'productive'"
-                  [showTrainingFilter]="false"
-                  [showComparisonActions]="false"
-                  [showTransferAction]="false"
-                  [showApplyActions]="false"
-                  [showRefreshAction]="shouldShowManualRefreshButton()"
-                  [autoReloadOnFocus]="false"
-                  (jobsChanged)="onJobDefinitionChanged('productive')"
-                ></coding-box-coding-jobs>
-              } @loading (after 100ms) {
-                <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-              } @error {
-                <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-              }
-            }
-          </div>
-        }
-
-        <!-- Case Coverage Statistics -->
-        @if (isManualTab('execution') && caseCoverageOverviewValue) {
-          <div
-            class="case-coverage-section statistics-section"
-            [class.blurred-content]="isLoadingCaseCoverage()"
-          >
-            <div class="statistics-card">
-              <h2 class="section-title section-title-with-action">
-                {{ 'ui-text.coding-management-manual.cases-in-jobs' | translate }}
-                <button
-                  mat-icon-button
-                  (click)="showCaseCoverageInfo.set(!showCaseCoverageInfo())"
-                  [matTooltip]="
-                    'coding-management-manual.case-coverage.info-tooltip'
-                      | translate
-                  "
-                  [attr.aria-label]="
-                    'coding-management-manual.case-coverage.info-tooltip'
-                      | translate
-                  "
-                  class="section-info-button"
-                >
-                  <mat-icon class="section-info-icon">info</mat-icon>
-                </button>
-              </h2>
-              @if (showCaseCoverageInfo()) {
-                <div class="info-alert case-coverage-info">
-                  <mat-icon class="info-alert-icon">info_outline</mat-icon>
-                  <div class="info-alert-content">
-                    <strong>{{
-                      'coding-management-manual.case-coverage.info-total-title'
-                        | translate
-                    }}</strong>
-                    <span class="info-alert-text-spaced">{{
-                      'coding-management-manual.case-coverage.info-total-desc'
-                        | translate
-                    }}</span>
-                    <strong>{{
-                      'coding-management-manual.case-coverage.info-assigned-title'
-                        | translate
-                    }}</strong>
-                    <span>{{
-                      'coding-management-manual.case-coverage.info-assigned-desc'
-                        | translate
-                    }}</span>
-                  </div>
-                </div>
-              }
-              <div class="coverage-stats">
-                <div class="stat-item">
-                  <span class="stat-label">{{ 'ui-text.coding-management-manual.total-effective-cases' | translate }}</span>
-                  <span class="stat-value">{{
-                    caseCoverageOverviewValue.effectiveTotalCasesToCode
-                  }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">{{ 'ui-text.coding-management-manual.work-cases-in-jobs' | translate }}</span>
-                  <span class="stat-value covered">{{
-                    caseCoverageOverviewValue.effectiveCasesInJobs
-                  }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">{{ 'ui-text.coding-management-manual.double-coded-cases' | translate }}</span>
-                  <span class="stat-value">{{
-                    caseCoverageOverviewValue.doubleCodedCases
-                  }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">{{ 'ui-text.coding-management-manual.single-coded-cases' | translate }}</span>
-                  <span class="stat-value">{{
-                    effectiveSingleCodedCases()
-                  }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label"
-                    >{{ 'ui-text.coding-management-manual.unassigned-work-cases' | translate }}</span
-                  >
-                  <span class="stat-value missing">{{
-                    caseCoverageOverviewValue.effectiveUnassignedCases
-                  }}</span>
-                </div>
-                <div class="stat-item">
-                  <span class="stat-label">{{ 'ui-text.coding-management-manual.coverage-rate' | translate }}</span>
-                  <span class="stat-value percentage"
-                    >{{
-                      caseCoverageOverviewValue.coveragePercentage
-                        | number: '1.1-1'
-                    }}%</span
-                  >
-                </div>
-              </div>
-              @if (caseCoverageOverviewValue.aggregationActive) {
-                <div class="aggregation-note">
-                  <mat-icon>filter_alt</mat-icon>
-                  <span>
-                    {{
-                      'coding-management-manual.coding-progress.aggregation-note'
-                        | translate
-                          : {
-                              rawCases:
-                                caseCoverageOverviewValue.totalCasesToCode,
-                              effectiveCases:
-                                caseCoverageOverviewValue.effectiveTotalCasesToCode,
-                              threshold:
-                                caseCoverageOverviewValue.aggregationThreshold,
-                              collapsedCases:
-                                caseCoverageOverviewValue.aggregatedDuplicateCases
-                            }
-                    }}
-                  </span>
-                </div>
-              }
-              <div class="coverage-bar">
-                <div
-                  class="coverage-fill"
-                  [style.width.%]="caseCoverageOverviewValue.coveragePercentage"
-                ></div>
-              </div>
-            </div>
-            @if (isLoadingCaseCoverage()) {
-              <div class="loading-overlay">
-                <div class="loading-content">
-                  <mat-spinner diameter="40"></mat-spinner>
-                  <div class="loading-text">
-                    {{
-                      'coding-management-manual.loading.case-coverage'
-                        | translate
-                    }}
-                  </div>
-                </div>
-              </div>
-            }
-          </div>
+          <coding-box-manual-coding-execution-tab
+            [active]="isManualTab('execution')"
+            [renderData]="shouldRenderManualTabData('execution')"
+            [showRefresh]="shouldShowManualRefreshButton()"
+            [showLoadHint]="shouldShowManualTabLoadHint('execution')"
+            [canManageManualCodingJobs]="canManageManualCodingJobs()"
+            [definitionList]="codingJobDefinitionsComponent()"
+            (refreshRequested)="refreshManualCodingPlanning()"
+            (jobsChanged)="onJobDefinitionChanged('productive')"
+            (reviewRequested)="openExecutionDoubleCodedReview()"
+          />
         }
 
         <!-- Applied Results Section -->
@@ -587,226 +155,16 @@
         }
 
         @if (shouldRenderManualTab('training')) {
-          <div
-            [hidden]="!isManualTab('training')"
-            id="manual-support"
-            class="coder-training-list-container manual-section-block"
-          >
-            <h3 class="manual-section-title">
-              {{ 'coding.trainings.title' | translate }}
-              <button
-                mat-icon-button
-                (click)="showCoderTrainingsInfo.set(!showCoderTrainingsInfo())"
-                [matTooltip]="
-                  'coding-management-manual.coder-trainings.info-tooltip'
-                    | translate
-                "
-                [attr.aria-label]="
-                  'coding-management-manual.coder-trainings.info-tooltip'
-                    | translate
-                "
-                class="section-info-button"
-              >
-                <mat-icon class="section-info-icon">info</mat-icon>
-              </button>
-            </h3>
-            @if (showCoderTrainingsInfo()) {
-              <div class="info-alert coder-trainings-info">
-                <mat-icon class="info-alert-icon">school</mat-icon>
-                <div class="info-alert-content">
-                  <strong>{{
-                    'coding-management-manual.coder-trainings.info-title'
-                      | translate
-                  }}</strong>
-                  <span>{{
-                    'coding-management-manual.coder-trainings.info-desc'
-                      | translate
-                  }}</span>
-                </div>
-              </div>
-            }
-            <div class="manual-tab-actions">
-              <button
-                mat-raised-button
-                color="primary"
-                type="button"
-                (click)="training.open()"
-              >
-                <mat-icon>add</mat-icon>
-                {{ 'ui-text.coding-management-manual.create-training' | translate }}
-              </button>
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                [disabled]="
-                  isStartingManualExport() || isLoadingCodersForExport()
-                "
-                (click)="openTrainingExport()"
-              >
-                <mat-icon>download</mat-icon>
-                {{ 'workspace.export' | translate }}
-              </button>
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                (click)="openTrainingReliability()"
-              >
-                <mat-icon>analytics</mat-icon>
-                {{ 'coding.trainings.compare.reliability-title' | translate }}
-              </button>
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                (click)="openTrainingDiscussion()"
-              >
-                <mat-icon>forum</mat-icon>
-                {{ 'ui-text.coding-management-manual.discussion' | translate }}
-              </button>
-              <button
-                mat-stroked-button
-                color="primary"
-                type="button"
-                (click)="openTrainingComparison()"
-              >
-                <mat-icon>compare_arrows</mat-icon>
-                {{ 'ui-text.coding-management-manual.compare-trainings' | translate }}
-              </button>
-              @if (shouldShowManualRefreshButton()) {
-                <button
-                  mat-stroked-button
-                  color="primary"
-                  type="button"
-                  (click)="refreshManualCodingPlanning()"
-                  [attr.aria-label]="
-                    'coding-management-manual.buttons.refresh-training-aria'
-                      | translate
-                  "
-                >
-                  <mat-icon>refresh</mat-icon>
-                  {{ 'coding-management-manual.buttons.refresh' | translate }}
-                </button>
-              }
-            </div>
-            @if (shouldShowManualTabLoadHint('training')) {
-              <div class="info-alert manual-refresh-hint">
-                <mat-icon class="info-alert-icon">refresh</mat-icon>
-                <div class="info-alert-content">
-                  <strong>{{
-                    'coding-management-manual.manual-load-hint.title'
-                      | translate
-                  }}</strong>
-                  <span>{{
-                    'coding-management-manual.manual-load-hint.training'
-                      | translate
-                  }}</span>
-                </div>
-              </div>
-            }
-            @if (shouldRenderManualTabData('training')) {
-              @defer (on immediate) {
-                <coding-box-coder-trainings-list
-                  #coderTrainings
-                  [showCreateButton]="false"
-                  [workspaceId]="workspaceId"
-                  (trainingCreationRequested)="training.open()"
-                  (trainingEditRequested)="training.open($event)"
-                >
-                </coding-box-coder-trainings-list>
-              } @loading (after 100ms) {
-                <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-              } @error {
-                <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-              }
-            }
-            <div class="coding-jobs-container manual-section-block">
-              <h3 class="manual-section-title">{{ 'coding.trainings.table.jobs' | translate }}</h3>
-              @if (shouldRenderManualTabData('training')) {
-                @defer (on immediate) {
-                  <coding-box-coding-jobs
-                    #trainingCodingJobs
-                    [jobScope]="'training'"
-                    [showTrainingFilter]="true"
-                    [showComparisonActions]="false"
-                    [showTransferAction]="false"
-                    [showApplyActions]="false"
-                    [showRefreshAction]="shouldShowManualRefreshButton()"
-                    [autoReloadOnFocus]="false"
-                    (jobsChanged)="onJobDefinitionChanged('training')"
-                  ></coding-box-coding-jobs>
-                } @loading (after 100ms) {
-                  <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-                } @error {
-                  <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-                }
-              }
-            </div>
-          </div>
-        }
-        @if (isManualTab('preparation')) {
-          <div class="variable-bundle-container manual-section-block">
-            <h3 class="manual-section-title">
-              {{ 'coding-management-manual.titles.variable-bundles' | translate }}
-              <button
-                mat-icon-button
-                (click)="
-                  showVariableBundlesInfo.set(!showVariableBundlesInfo())
-                "
-                [matTooltip]="
-                  'coding-management-manual.variable-bundles.info-tooltip'
-                    | translate
-                "
-                [attr.aria-label]="
-                  'coding-management-manual.variable-bundles.info-tooltip'
-                    | translate
-                "
-                class="section-info-button"
-              >
-                <mat-icon class="section-info-icon">info</mat-icon>
-              </button>
-            </h3>
-            @if (showVariableBundlesInfo()) {
-              <div class="info-alert variable-bundles-info">
-                <mat-icon class="info-alert-icon">layers</mat-icon>
-                <div class="info-alert-content">
-                  <strong>{{
-                    'coding-management-manual.variable-bundles.info-title'
-                      | translate
-                  }}</strong>
-                  <span>{{
-                    'coding-management-manual.variable-bundles.info-desc'
-                      | translate
-                  }}</span>
-                </div>
-              </div>
-            }
-            @if (shouldShowManualTabLoadHint('preparation')) {
-              <div class="info-alert manual-refresh-hint">
-                <mat-icon class="info-alert-icon">refresh</mat-icon>
-                <div class="info-alert-content">
-                  <strong>{{
-                    'coding-management-manual.manual-load-hint.title'
-                      | translate
-                  }}</strong>
-                  <span>{{
-                    'coding-management-manual.manual-load-hint.preparation'
-                      | translate
-                  }}</span>
-                </div>
-              </div>
-            }
-            @if (shouldRenderManualTabData('preparation')) {
-              @defer (on immediate) {
-                <coding-box-variable-bundle-manager></coding-box-variable-bundle-manager>
-              } @loading (after 100ms) {
-                <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-              } @error {
-                <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-              }
-            }
-          </div>
+          <coding-box-manual-coding-training-tab
+            [workspaceId]="workspaceId"
+            [active]="isManualTab('training')"
+            [renderData]="shouldRenderManualTabData('training')"
+            [showRefresh]="shouldShowManualRefreshButton()"
+            [showLoadHint]="shouldShowManualTabLoadHint('training')"
+            (refreshRequested)="refreshManualCodingPlanning()"
+            (editRequested)="training.open($event ?? undefined)"
+            (jobsChanged)="onJobDefinitionChanged('training')"
+          />
         }
       </div>
     </div>
@@ -819,31 +177,6 @@
       (change)="onExternalCodingFileSelected($event)"
     />
 
-    <!-- Coder Training Component -->
-    @if (training.visible()) {
-      <div class="coder-training-overlay" cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
-        <div class="coder-training-modal" role="dialog" aria-modal="true"
-          [attr.aria-label]="'coding.trainings.title' | translate"
-          tabindex="-1" cdkFocusInitial>
-          @defer (on immediate) {
-            <coding-box-coder-training
-              [editTraining]="editTrainingValue"
-              (trainingClosed)="training.close()"
-              (startTraining)="training.start($event)"
-            />
-          } @loading (after 100ms) {
-            <p role="status">{{ 'deferred-view.loading' | translate }}</p>
-            <button mat-button type="button" (click)="training.close()">
-              {{ 'deferred-view.close' | translate }}
-            </button>
-          } @error {
-            <p role="alert">{{ 'deferred-view.error' | translate }}</p>
-            <button mat-button type="button" (click)="training.close()">
-              {{ 'deferred-view.close' | translate }}
-            </button>
-          }
-        </div>
-      </div>
-    }
+    <coding-box-manual-coding-training-editor />
   </div>
 </div>
