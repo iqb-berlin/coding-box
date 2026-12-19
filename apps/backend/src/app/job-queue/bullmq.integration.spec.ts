@@ -219,6 +219,42 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     }
   });
 
+  it('removes waiting data exports and requests cancellation if a worker claims one concurrently', async () => {
+    const exports = app.get<Queue>(getQueueToken('data-export'));
+    const worker = new Worker('data-export', null, { ...options, autorun: false });
+    const data = { workspaceId: 3, exportType: 'coding-list' };
+    const waiting = await exports.add('data-export', data);
+    const id = requireJobId(waiting);
+    const signal = service.createExportJobCancellationSignal(id);
+    try {
+      await expect(service.cancelExportJob(id, 4)).resolves.toBe('forbidden');
+      await expect(service.cancelExportJob(id, 3, 'test-data')).resolves.toBe('missing');
+      const getState = waiting.getState.bind(waiting);
+      jest.spyOn(waiting, 'getState').mockImplementationOnce(async () => {
+        const state = await getState();
+        expect(state).toBe('waiting');
+        await worker.getNextJob('data-export-worker', { block: false });
+        return state;
+      });
+      jest.spyOn(exports, 'getJob').mockResolvedValueOnce(waiting);
+
+      await expect(service.cancelExportJob(id, 3)).resolves.toBe('requested');
+      expect(signal.aborted).toBe(true);
+      expect(await getState()).toBe('active');
+      expect((await exports.getJob(id))?.data).toEqual({ ...data, isCancelled: true });
+      await expect(service.cancelExportJob(id, 3)).resolves.toBe('requested');
+
+      const queued = await exports.add('data-export', data);
+      await expect(service.cancelExportJob(requireJobId(queued), 3)).resolves.toBe('removed');
+      expect(await exports.getJob(requireJobId(queued))).toBeFalsy();
+    } finally {
+      jest.restoreAllMocks();
+      service.clearExportJobCancellationSignal(id);
+      await worker.close(true);
+      await exports.obliterate({ force: true });
+    }
+  });
+
   it('cancels a database export claimed between reading its state and removing it', async () => {
     const exports = app.get<Queue>(getQueueToken('database-export'));
     const worker = new Worker('database-export', null, { ...options, autorun: false });

@@ -65,31 +65,6 @@
         }
       }
     },
-    "apps/backend/src/app/admin/workspace/workspace-coding-export.controller.ts": {
-      "file": {
-        "max-lines": 1733
-      },
-      "functions": {
-        "class WorkspaceCodingExportController#1/method cancelExportJob#1": {
-          "max-lines-per-function": 101
-        },
-        "class WorkspaceCodingExportController#1/method exportCodingResultsAggregated#1": {
-          "max-lines-per-function": 116
-        },
-        "class WorkspaceCodingExportController#1/method exportCodingResultsByVariable#1": {
-          "max-lines-per-function": 116
-        },
-        "class WorkspaceCodingExportController#1/method getCodingResultsByVersion#1": {
-          "max-lines-per-function": 110
-        },
-        "class WorkspaceCodingExportController#1/method getCodingResultsByVersionAsExcel#1": {
-          "max-lines-per-function": 116
-        },
-        "class WorkspaceCodingExportController#1/method getExportJobStatus#1": {
-          "max-lines-per-function": 103
-        }
-      }
-    },
     "apps/backend/src/app/admin/workspace/workspace-coding-job-definition.controller.ts": {
       "file": {},
       "functions": {
@@ -877,7 +852,7 @@
     },
     "apps/frontend/src/app/coding/services/coding-job-backend.service.ts": {
       "file": {
-        "max-lines": 1124
+        "max-lines": 1111
       },
       "functions": {}
     },

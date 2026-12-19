@@ -6,6 +6,7 @@ import * as path from 'path';
 import { BadRequestException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { WorkspaceCodingExportController } from './workspace-coding-export.controller';
+import { CodingExportJobsService } from './coding-export-jobs.service';
 import { JwtAuthGuard } from '../../auth/jwt-auth.guard';
 import { WorkspaceGuard } from './workspace.guard';
 import { AccessLevelGuard } from './access-level.guard';
@@ -31,14 +32,17 @@ const createController = (
   jobQueueService: JobQueueService,
   cacheService: CacheService,
   codingPsychometricExportService: CodingPsychometricExportService
-): WorkspaceCodingExportController => new WorkspaceCodingExportController(
-  codingListExportService,
-  codingExportService,
-  codingExportOrchestratorService,
-  jobQueueService,
-  codingPsychometricExportService,
-  new ExportArtifactService(cacheService, {} as never)
-);
+): WorkspaceCodingExportController => {
+  const artifacts = new ExportArtifactService(cacheService, {} as never);
+  return new WorkspaceCodingExportController(
+    codingListExportService,
+    codingExportService,
+    codingExportOrchestratorService,
+    new CodingExportJobsService(jobQueueService, artifacts),
+    codingPsychometricExportService,
+    artifacts
+  );
+};
 
 const createWritableResponse = () => {
   const res = new PassThrough() as PassThrough & {
@@ -1227,14 +1231,8 @@ describe('WorkspaceCodingExportController', () => {
   });
 
   it('does not clean up cached export metadata when cancelling coding export jobs', async () => {
-    const job = {
-      data: { workspaceId: 5 },
-      getState: jest.fn().mockResolvedValue('active')
-    };
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(true),
-      cancelExportJob: jest.fn().mockResolvedValue(false)
+      cancelExportJob: jest.fn().mockResolvedValue('requested')
     };
     const cacheService = {
       get: jest.fn(),
@@ -1254,22 +1252,14 @@ describe('WorkspaceCodingExportController', () => {
       message:
         'Export job cancellation requested (job will stop at next checkpoint)'
     });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1', 5);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
     expect(cacheService.get).not.toHaveBeenCalled();
     expect(cacheService.delete).not.toHaveBeenCalled();
   });
 
   it('allows cancelling a job that already failed because of cancellation', async () => {
-    const job = {
-      data: { workspaceId: 5, isCancelled: true },
-      getState: jest.fn().mockResolvedValue('failed')
-    };
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(true),
-      cancelExportJob: jest.fn().mockResolvedValue(true)
+      cancelExportJob: jest.fn().mockResolvedValue('cancelled')
     };
     const controller = createController(
       {} as CodingListExportService,
@@ -1284,20 +1274,12 @@ describe('WorkspaceCodingExportController', () => {
       success: true,
       message: 'Export job cancelled successfully'
     });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1', 5);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
   });
 
   it('does not report coding export cancellation as successful when queue cancellation was not accepted', async () => {
-    const job = {
-      data: { workspaceId: 5 },
-      getState: jest.fn().mockResolvedValue('active')
-    };
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(false),
-      cancelExportJob: jest.fn().mockResolvedValue(false)
+      cancelExportJob: jest.fn().mockResolvedValue('rejected')
     };
     const controller = createController(
       {} as CodingListExportService,
@@ -1312,23 +1294,17 @@ describe('WorkspaceCodingExportController', () => {
       success: false,
       message: 'Export job cancellation could not be requested'
     });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1', 5);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
   });
 
-  it('reports coding export cancellation as successful when cancellation completes during the request', async () => {
-    const job = {
-      data: { workspaceId: 5 },
-      getState: jest
-        .fn()
-        .mockResolvedValueOnce('active')
-        .mockResolvedValueOnce('completed')
-    };
+  it.each([
+    ['missing', 'Export job not found'],
+    ['forbidden', 'Access denied to this export'],
+    ['completed', 'Job already completed'],
+    ['failed', 'Job already failed']
+  ])('reports %s on a rejected cancellation', async (state, message) => {
     const jobQueueService = {
-      getExportJob: jest.fn().mockResolvedValue(job),
-      markExportJobCancelled: jest.fn().mockResolvedValue(true),
-      cancelExportJob: jest.fn().mockResolvedValue(true)
+      cancelExportJob: jest.fn().mockResolvedValue(state)
     };
     const controller = createController(
       {} as CodingListExportService,
@@ -1340,12 +1316,8 @@ describe('WorkspaceCodingExportController', () => {
     );
 
     await expect(controller.cancelExportJob(5, 'job-1')).resolves.toEqual({
-      success: true,
-      message:
-        'Export job cancellation requested (job will stop at next checkpoint)'
+      success: false, message
     });
-    expect(jobQueueService.markExportJobCancelled).toHaveBeenCalledWith(
-      'job-1', 5);
     expect(jobQueueService.cancelExportJob).toHaveBeenCalledWith('job-1', 5);
   });
 

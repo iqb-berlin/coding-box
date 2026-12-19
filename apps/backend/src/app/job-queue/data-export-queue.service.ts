@@ -4,9 +4,12 @@ import { Job, JobsOptions, Queue } from 'bullmq';
 import { getErrorMessage, getErrorStack } from '../utils/error.util';
 import { type ExportJobData, listWorkspaceExportJobs, removeExpiredCsvExportJobs } from './data-export-queue-jobs';
 import { ExportJobCancellation } from './export-job-cancellation';
-import { findActiveJob, withQueueJobId } from './job-queue.util';
+import { findActiveJob, isTestDataCsvExport, withQueueJobId } from './job-queue.util';
 import { assertWorkspaceJobCanStart } from './workspace-job-dependencies';
 import { WorkspaceJobService } from './workspace-job.service';
+
+export type ExportCancellationResult = 'missing' | 'forbidden' | 'completed' | 'failed' |
+'requested' | 'removed' | 'cancelled' | 'rejected';
 
 @Injectable()
 export class DataExportQueueService {
@@ -58,76 +61,50 @@ export class DataExportQueueService {
     this.exportCancellation.clearSignal(jobId);
   }
 
-  async cancelExportJob(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.workspaceJobs.getWorkspaceJob(workspaceId, 'data-export', jobId);
-    if (!job) {
-      this.logger.warn(`Export job with ID ${jobId} not found`);
-      return false;
-    }
+  async cancelExportJob(
+    jobId: string,
+    workspaceId: number,
+    scope: 'coding' | 'test-data' = 'coding'
+  ): Promise<ExportCancellationResult> {
+    const job = await this.getExportJob(jobId);
+    if (!job || (scope === 'test-data' && !isTestDataCsvExport(job.data.exportType))) return 'missing';
+    if (!Number.isSafeInteger(workspaceId) || workspaceId < 1 || job.data.workspaceId !== workspaceId) return 'forbidden';
 
+    const state = await job.getState();
+    if (state === 'completed') return 'completed';
+    if (state === 'failed') return job.data.isCancelled ? 'cancelled' : 'failed';
     try {
-      const state = await job.getState();
-
-      // For waiting/delayed jobs, we can remove them directly
-      if (state === 'waiting' || state === 'prioritized' || state === 'delayed') {
-        await job.remove();
-        this.logger.log(
-          `Export job ${jobId} has been cancelled and removed from queue`
-        );
-        return true;
-      }
-
-      // For active jobs, we can't remove them - the processor will check the isCancelled flag
-      // and handle cancellation. The worker suppresses retries for cancelled jobs.
-      if (state === 'active') {
-        await this.exportCancellation.mark(job, jobId);
-        this.logger.log(
-          `Export job ${jobId} is active, marked for cancellation (will stop at next checkpoint)`
-        );
-        return true;
-      }
-
-      // For completed/failed jobs, just log and return true
-      if (state === 'completed' || state === 'failed') {
-        this.logger.log(
-          `Export job ${jobId} is already ${state}, no action needed`
-        );
-        return true;
-      }
-
-      // Fallback: try to remove
-      await job.remove();
-      this.logger.log(`Export job ${jobId} has been cancelled`);
-      return true;
+      if (state === 'active') return await this.requestActiveCancellation(job, jobId);
+      if (!['waiting', 'prioritized', 'delayed', 'waiting-children'].includes(state)) return 'rejected';
+      return await this.removePendingExport(job, jobId);
     } catch (error) {
-      this.logger.error(
-        `Error cancelling export job: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      return false;
+      this.logger.error(`Error cancelling export job: ${getErrorMessage(error)}`, getErrorStack(error));
+      return 'rejected';
     }
   }
 
-  async markExportJobCancelled(jobId: string, workspaceId: number): Promise<boolean> {
-    const job = await this.workspaceJobs.getWorkspaceJob(workspaceId, 'data-export', jobId);
-    if (!job) {
-      this.logger.warn(
-        `Export job with ID ${jobId} not found for cancellation marking`
-      );
-      return false;
-    }
-
+  private async removePendingExport(job: Job<ExportJobData>, jobId: string): Promise<ExportCancellationResult> {
     try {
-      await this.exportCancellation.mark(job, jobId);
-      this.logger.log(`Export job ${jobId} has been marked as cancelled`);
-      return true;
+      await job.remove();
+      return 'removed';
     } catch (error) {
-      this.logger.error(
-        `Error marking export job as cancelled: ${getErrorMessage(error)}`,
-        getErrorStack(error)
-      );
-      return false;
+      // A worker can take the job between getState() and remove().
+      const current = await this.getExportJob(jobId);
+      if (!current || current.data.workspaceId !== job.data.workspaceId || current.data.exportType !== job.data.exportType) {
+        return 'missing';
+      }
+      const next = await current.getState();
+      if (next === 'active') return this.requestActiveCancellation(current, jobId);
+      if (next === 'failed' && current.data.isCancelled) return 'cancelled';
+      if (next === 'completed' || next === 'failed') return next;
+      throw error;
     }
+  }
+
+  private async requestActiveCancellation(job: Job<ExportJobData>, jobId: string): Promise<ExportCancellationResult> {
+    if (!job.data.isCancelled) await this.exportCancellation.mark(job, jobId);
+    // The worker observes the flag at a checkpoint. Only removal is synchronous.
+    return 'requested';
   }
 
   async isExportJobCancelled(jobId: string): Promise<boolean> {

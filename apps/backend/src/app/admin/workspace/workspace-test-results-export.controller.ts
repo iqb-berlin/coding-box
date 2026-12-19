@@ -685,44 +685,14 @@ export class WorkspaceTestResultsExportController {
     @Param('workspace_id', ParseIntPipe) workspace_id: number,
     @Param('jobId') jobId: string
   ): Promise<{ success: boolean; message: string }> {
-    const job = await this.jobQueueService.getExportJob(jobId);
-    if (!job ||
-      job.data.workspaceId !== Number(workspace_id) ||
-      !isTestDataCsvExport(job.data.exportType)
-    ) {
-      throw new NotFoundException('Export job not found');
-    }
-
-    const state = await job.getState();
-    if (state === 'completed') {
-      throw new ConflictException('Job already completed');
-    }
-    if (state === 'failed' && !job.data.isCancelled) {
-      throw new ConflictException('Job already failed');
-    }
-
-    const marked = await this.jobQueueService.markExportJobCancelled(jobId, workspace_id);
-    const cancelled = await this.jobQueueService.cancelExportJob(jobId, workspace_id);
-
-    const stateAfterCancellationRequest = await job.getState();
-    if (stateAfterCancellationRequest === 'completed') {
-      if (marked || job.data.isCancelled) {
-        return {
-          success: true,
-          message: 'Export job cancellation requested'
-        };
-      }
-      throw new ConflictException('Job already completed');
-    }
-
-    if (!marked && !cancelled) {
+    const result = await this.jobQueueService.cancelExportJob(jobId, workspace_id, 'test-data');
+    if (result === 'missing' || result === 'forbidden') throw new NotFoundException('Export job not found');
+    if (result === 'completed') throw new ConflictException('Job already completed');
+    if (result === 'failed') throw new ConflictException('Job already failed');
+    if (result === 'rejected') {
       throw new InternalServerErrorException('Export job cancellation could not be requested');
     }
-
-    return {
-      success: true,
-      message: 'Export job cancellation requested'
-    };
+    return { success: true, message: 'Export job cancellation requested' };
   }
 
   private async getWorkspaceDatabaseExportJob(
