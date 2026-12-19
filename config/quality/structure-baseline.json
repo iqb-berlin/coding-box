@@ -664,15 +664,6 @@
       },
       "functions": {}
     },
-    "apps/backend/src/app/database/services/workspace/unit-info.service.ts": {
-      "file": {},
-      "functions": {
-        "class UnitInfoService#1/method parseUnitXml#1": {
-          "complexity": 58,
-          "max-lines-per-function": 233
-        }
-      }
-    },
     "apps/backend/src/app/http/request-validation.ts": {
       "file": {},
       "functions": {
