@@ -432,23 +432,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/coding-validation.service.ts": {
-      "file": {
-        "max-lines": 1516
-      },
-      "functions": {
-        "class CodingValidationService#1/method computeVariableCaseInfo#1": {
-          "max-lines-per-function": 126
-        },
-        "class CodingValidationService#1/method getCodingIncompleteVariables#1": {
-          "complexity": 26,
-          "max-lines-per-function": 110
-        },
-        "class CodingValidationService#1/method validateCodingCompleteness#1": {
-          "max-lines-per-function": 178
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/coding-version.service.ts": {
       "file": {},
       "functions": {

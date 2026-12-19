@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { Brackets, Repository, SelectQueryBuilder } from 'typeorm';
+import { ManualCodingCasesService } from './manual-coding-cases.service';
+import { CodingCompletenessService } from './coding-completeness.service';
 import { WORKSPACE_FILE_METADATA_READER } from '../workspace/workspace-file-metadata-reader.token';
 import { ExpectedCombinationDto } from '../../../../../../../api-dto/coding/expected-combination.dto';
 import { CodingValidationService } from './coding-validation.service';
@@ -166,6 +168,8 @@ describe('CodingValidationService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        CodingCompletenessService,
+        ManualCodingCasesService,
         CodingValidationService,
         {
           provide: getRepositoryToken(ResponseEntity),
