@@ -1014,6 +1014,7 @@ describe('Zoneless manual preparation workflows', () => {
     cy.intercept('GET', '**/api/admin/users/access/6', { body: [] });
     cy.intercept('GET', '**/api/admin/workspace/6/coders', { body: { data: [], total: 0 } });
     cy.intercept('GET', '**/api/admin/workspace/6/coding/coder-trainings', { body: [] });
+    cy.intercept('GET', '**/api/admin/workspace/6/coding/job-definitions', { body: [] });
     cy.intercept('GET', '**/api/wsg-admin/workspace/6/coding-job?*', { body: { data: [], total: 0, page: 1, limit: 1 } });
   }
 

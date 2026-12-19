@@ -1386,6 +1386,7 @@ describe('CodingManagementManualComponent', () => {
     const definitions = signal<{ id: number }[]>([]);
     jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
       isLoading: loading,
+      loadFailed: signal(false),
       jobDefinitions: definitions
     } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
     fixture.debugElement.injector.get(ManualCodingExportScopeFacade).loadCodersForExport();
@@ -1413,6 +1414,30 @@ describe('CodingManagementManualComponent', () => {
     }));
     expect(dialog.open).toHaveBeenCalledWith(CohensKappaStatisticsComponent, expect.objectContaining({
       data: expect.objectContaining({ scope: { jobDefinitionIds: [99] } })
+    }));
+  });
+
+  it('waits for a successful planning retry before opening the export dialog', () => {
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
+    const refresh = jest.fn();
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      isLoading: signal(false),
+      loadFailed: signal(true),
+      jobDefinitions: signal([]),
+      refresh
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+    const scope = fixture.debugElement.injector.get(ManualCodingExportScopeFacade);
+    scope.loadCodersForExport();
+    scope.loadJobDefinitionsForExport();
+    const dialog = TestBed.inject(MatDialog);
+
+    executionTab().openExecutionExport();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(dialog.open).not.toHaveBeenCalled();
+
+    refresh.mock.calls[0][0]([{ id: 109 }]);
+    expect(dialog.open).toHaveBeenCalledWith(ManualCodingExportDialogComponent, expect.objectContaining({
+      data: expect.objectContaining({ jobDefinitions: [expect.objectContaining({ id: 109 })] })
     }));
   });
 
@@ -2861,6 +2886,24 @@ describe('CodingManagementManualComponent', () => {
         }
       })
     );
+  });
+
+  it('closes the reliability dialog when its job definitions belong to the previous workspace', () => {
+    const app = TestBed.inject(AppService);
+    app.selectedWorkspaceId = 5;
+    const close = jest.fn();
+    const dialog = TestBed.inject(MatDialog);
+    (dialog.open as jest.Mock).mockReturnValueOnce({ close, afterClosed: () => new Subject() });
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      isLoading: signal(false),
+      loadFailed: signal(false),
+      jobDefinitions: signal([{ id: 99 }])
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+
+    executionTab().openExecutionReliability();
+    expect(close).not.toHaveBeenCalled();
+    app.selectedWorkspaceId = 6;
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('should start execution exports with cached job definition scope when no explicit result scope is provided', () => {

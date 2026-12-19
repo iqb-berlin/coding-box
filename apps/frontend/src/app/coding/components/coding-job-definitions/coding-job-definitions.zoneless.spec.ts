@@ -17,7 +17,7 @@ import { environment } from '../../../../environments/environment';
 
 describe('CodingJobDefinitionsComponent in zoneless mode', () => {
   async function createBulkWorkflow() {
-    const appService = { selectedWorkspaceId: 1, authData: { userId: 7, isAdmin: false } };
+    const appService = { selectedWorkspaceId: 1, selectedWorkspaceId$: new Subject<number>(), authData: { userId: 7, isAdmin: false } };
     const backend = {
       getJobDefinitions: jest.fn().mockReturnValue(of([])),
       previewCodingJobFromDefinition: jest.fn().mockReturnValue(of({
@@ -138,7 +138,7 @@ describe('CodingJobDefinitionsComponent in zoneless mode', () => {
         { provide: SERVER_URL, useValue: environment.backendUrl },
         { provide: MatSnackBar, useValue: { open: jest.fn() } },
         { provide: UserService, useValue: { getUsers: () => of([{ id: 7, accessLevel: 3 }]) } },
-        { provide: AppService, useValue: { selectedWorkspaceId: 1, authData: { userId: 7, isAdmin: false } } },
+        { provide: AppService, useValue: { selectedWorkspaceId: 1, selectedWorkspaceId$: new Subject<number>(), authData: { userId: 7, isAdmin: false } } },
         { provide: CodingJobService, useValue: { jobsCreatedEvent: { emit: jest.fn() } } },
         { provide: CoderService, useValue: { getCoders: jest.fn().mockReturnValue(of([])) } },
         {

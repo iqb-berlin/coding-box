@@ -297,7 +297,14 @@
     </div>
   }
 
-  @if (!isLoading() && jobDefinitions().length === 0) {
+  @if (loadFailed()) {
+    <div class="empty-state" role="alert">
+      <p>{{ 'coding-job-definitions.load-failed' | translate }}</p>
+      <button mat-stroked-button type="button" (click)="refresh()">
+        {{ 'coding-job-definitions.retry' | translate }}
+      </button>
+    </div>
+  } @else if (!isLoading() && jobDefinitions().length === 0) {
     <div class="empty-state">
       <mat-icon class="empty-state-icon">assignment_add</mat-icon>
       <h4>{{ 'coding-job-definitions.empty.title' | translate }}</h4>

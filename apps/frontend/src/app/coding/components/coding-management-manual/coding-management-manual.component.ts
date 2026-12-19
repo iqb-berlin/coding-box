@@ -127,7 +127,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly trainingCodingJobsComponent = computed(() => this.trainingTab()?.jobs());
   readonly coderTrainingsListComponent = computed(() => this.trainingTab()?.trainings());
   readonly codingJobDefinitionsComponent = computed(() => this.planningTab()?.definitions());
-  protected readonly renderedJobDefinitions = computed(() => this.codingJobDefinitionsComponent()?.jobDefinitions());
 
   private testPersonCodingService = inject(TestPersonCodingService);
 

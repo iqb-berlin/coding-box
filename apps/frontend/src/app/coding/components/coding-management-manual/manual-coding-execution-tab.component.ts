@@ -7,6 +7,7 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule } from '@ngx-translate/core';
 import { DecimalPipe } from '@angular/common';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import type { CodingJobDefinitionsComponent } from '../coding-job-definitions/coding-job-definitions.component';
 import { CodingJobsComponent } from '../coding-jobs/coding-jobs.component';
 import { ManualCodingExportWorkflowFacade } from './manual-coding-export-workflow.facade';
 import { ManualCodingExportScopeFacade } from './manual-coding-export-scope.facade';
@@ -42,8 +43,10 @@ export class ManualCodingExecutionTabComponent {
   readonly refreshRequested = output<void>();
   readonly jobsChanged = output<void>();
   readonly canManageManualCodingJobs = input.required<boolean>();
-  readonly jobDefinitions = input<JobDefinition[]>();
-  readonly definitionsLoading = input.required<boolean>();
+  readonly definitionList = input.required<
+    Pick<CodingJobDefinitionsComponent, 'jobDefinitions' | 'isLoading' | 'loadFailed' | 'refresh'> | undefined
+  >();
+
   readonly reviewRequested = output<void>();
   readonly jobs = viewChild<CodingJobsComponent>('productiveCodingJobs');
 
@@ -59,10 +62,20 @@ export class ManualCodingExecutionTabComponent {
   }
 
   openExecutionReliability(): void {
-    this.review.executionReliability(this.jobDefinitions());
+    this.withDefinitions(definitions => this.review.executionReliability(definitions));
   }
 
   openExecutionExport(): void {
-    this.exportWorkflow.openExecutionExport(this.jobDefinitions());
+    this.withDefinitions(definitions => this.exportWorkflow.openExecutionExport(definitions));
+  }
+
+  private withDefinitions(action: (definitions?: JobDefinition[]) => void): void {
+    const list = this.definitionList();
+    if (list?.isLoading()) return;
+    if (list?.loadFailed()) {
+      list.refresh(action);
+      return;
+    }
+    action(list?.jobDefinitions());
   }
 }
