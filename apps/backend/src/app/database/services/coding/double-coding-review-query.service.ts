@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import {
-  EntityManager, In, Repository, SelectQueryBuilder
-} from 'typeorm';
+import { In, Repository, SelectQueryBuilder } from 'typeorm';
 import { manualMissingIdsByIssueOptionId } from '../../../../../../../api-dto/coding/manual-missing';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -14,13 +12,12 @@ import { VariableBundle } from '../../entities/variable-bundle.entity';
 import { DoubleCodingReviewDecision } from '../../entities/double-coding-review-decision.entity';
 import { CodingStatisticsService } from './coding-statistics.service';
 import { getCodingReviewCapabilities } from '../shared/coding-ownership.policy';
-import { readPostgresQueryBatches } from '../shared/postgres-query-batches.util';
 import {
   applyResolvedExclusionsToQuery,
   isExcludedByResolvedExclusions,
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
-import { MissingsProfilesService, ResolvedMissingValue, SnapshotMissingResolver } from './missings-profiles.service';
+import { MissingsProfilesService, ResolvedMissingValue } from './missings-profiles.service';
 import {
   applyNonCodingIssueReviewJobFilter,
   isCodingIssueReviewJobType
@@ -35,30 +32,17 @@ import {
   DoubleCodedReviewQuery,
   DoubleCodedReviewResponseDto
 } from '../../../../../../../api-dto/coding/double-coded-review.dto';
-
-type JobDefinitionBundleScope = {
-  bundleIds: number[];
-  variableKeysByBundleId: Map<number, Set<string>>;
-};
+import { CoderResultIndex, toNullableNumber } from './double-coding-result';
+import {
+  type JobDefinitionBundleScope, getJobDefinitionBundleScope, getDedupedReviewResultsSql, getJobDefinitionScopeClause,
+  hasScopeFilters, isIncludedByScope
+} from './double-coding-review-scope';
+import type { KappaCalculationLevel } from './cohens-kappa.types';
+import { loadKappaVariables, type KappaVariable } from './kappa-variable-query';
+import { summarizeWorkspaceKappa, type WorkspaceKappaSummary, WorkspaceKappaPairs } from './workspace-kappa';
 
 type DoubleCodedReviewFilters = DoubleCodedReviewQuery & {
   includeRelations?: boolean;
-};
-
-type ReviewCoderResult = {
-  coderId: number;
-  coderName: string;
-  jobId: number;
-  jobName: string;
-  jobDefinitionId: number | null;
-  trainingId: number | null;
-  trainingLabel: string | null;
-  code: number | null;
-  codingIssueOption?: number | null;
-  score: number | null;
-  notes: string | null;
-  supervisorComment: string | null;
-  codedAt: Date;
 };
 
 type ReviewScope = {
@@ -66,33 +50,6 @@ type ReviewScope = {
   filters: DoubleCodedReviewFilters;
   exclusions: Awaited<ReturnType<WorkspaceExclusionService['resolveExclusionsForQueries']>>;
   bundles: JobDefinitionBundleScope;
-};
-
-type KappaCalculationLevel = 'code' | 'score';
-
-type KappaCodedVariableRow = {
-  responseId: number | string;
-  unitName: string;
-  variableId: string;
-  variableAnchor: string | null;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  bookletName: string | null;
-  coderId: number | string;
-  coderName: string | null;
-  jobId: number | string;
-  jobName: string | null;
-  jobDefinitionId: number | string | null;
-  trainingId: number | string | null;
-  trainingLabel: string | null;
-  missingsProfileId: number | string | null;
-  code: number | string | null;
-  codingIssueOption: number | string | null;
-  score: number | string | null;
-  notes: string | null;
-  supervisorComment: string | null;
-  codedAt: Date | string;
 };
 
 @Injectable()
@@ -194,49 +151,6 @@ export class DoubleCodingReviewQueryService {
     return pending;
   }
 
-  private resolveKappaCodeAndScore(
-    code: number | null,
-    score: number | null,
-    codingIssueOption: number | null,
-    missingsProfileId: number | null,
-    cache: Map<string, ResolvedMissingValue>,
-    resolveMissing: SnapshotMissingResolver
-  ): { code: number | null; score: number | null } {
-    if (code === -1 || code === -2) {
-      return { code: null, score: null };
-    }
-
-    const missingId = manualMissingIdsByIssueOptionId.get(code ?? 0) ??
-      manualMissingIdsByIssueOptionId.get(codingIssueOption ?? 0);
-    if (missingId) {
-      const cacheKey = `${missingsProfileId ?? 'default'}:id:${missingId}`;
-      let missing = cache.get(cacheKey);
-      if (!missing) {
-        missing = resolveMissing(missingsProfileId, { id: missingId });
-        cache.set(cacheKey, missing);
-      }
-      return {
-        code: missing.code,
-        score: missing.score
-      };
-    }
-
-    if (code !== null && code < 0) {
-      const cacheKey = `${missingsProfileId ?? 'default'}:code:${code}`;
-      let missing = cache.get(cacheKey);
-      if (!missing) {
-        missing = resolveMissing(missingsProfileId, { code });
-        cache.set(cacheKey, missing);
-      }
-      return {
-        code: missing.code,
-        score: missing.score
-      };
-    }
-
-    return { code, score };
-  }
-
   async getDoubleCodedVariablesForReview(
     workspaceId: number,
     filters: DoubleCodedReviewFilters = {},
@@ -273,7 +187,9 @@ export class DoubleCodingReviewQueryService {
         `Getting double-coded variables for review in workspace ${workspaceId} (onlyConflicts=${onlyConflicts}, agreementFilter=${agreementFilter}, resolvedFilter=${resolvedFilter}, jobDefinitionFilters=${jobDefinitionIds?.length || 0}, trainingFilters=${coderTrainingIds?.length || 0})`
       );
       const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-      const scopedJobDefinitionBundleScope = await this.getJobDefinitionBundleScope(workspaceId, jobDefinitionIds);
+      const scopedJobDefinitionBundleScope = await getJobDefinitionBundleScope(
+        this.jobDefinitionRepository, this.variableBundleRepository, workspaceId, jobDefinitionIds
+      );
       const scope = {
         workspaceId, filters, exclusions, bundles: scopedJobDefinitionBundleScope
       };
@@ -398,7 +314,7 @@ export class DoubleCodingReviewQueryService {
       bookletNameExpression: 'cju.booklet_name',
       parameterPrefix: 'doubleCodedReview'
     });
-    const resultsSql = this.getDedupedReviewResultsSql(bundles.bundleIds, jobDefinitionIds, coderTrainingIds, excludeTrainings);
+    const resultsSql = getDedupedReviewResultsSql(bundles.bundleIds, jobDefinitionIds, coderTrainingIds, excludeTrainings);
     this.applyReviewStatusFilters(query, filters, resultsSql);
     if (excludeTrainings) query.andWhere('cj.training_id IS NULL');
     this.applyReviewScope(query, scope, false);
@@ -440,7 +356,7 @@ export class DoubleCodingReviewQueryService {
 
   private applyReviewScope(query: SelectQueryBuilder<CodingJobUnit>, scope: ReviewScope, coderFilter: boolean) {
     const { jobDefinitionIds, coderTrainingIds } = scope.filters;
-    if (!this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) return;
+    if (!hasScopeFilters(jobDefinitionIds, coderTrainingIds)) return;
 
     const job = coderFilter ? 'cj2' : 'cj';
     const unit = coderFilter ? 'cju2' : 'cju';
@@ -450,7 +366,7 @@ export class DoubleCodingReviewQueryService {
     const clauses: string[] = [];
     const params: Record<string, number[]> = {};
     if (jobDefinitionIds?.length) {
-      clauses.push(this.getJobDefinitionScopeClause(job, unit, definitions, bundles, scope.bundles.bundleIds));
+      clauses.push(getJobDefinitionScopeClause(job, unit, definitions, bundles, scope.bundles.bundleIds));
       params[definitions] = jobDefinitionIds;
       if (scope.bundles.bundleIds.length) params[bundles] = scope.bundles.bundleIds;
     }
@@ -526,7 +442,7 @@ export class DoubleCodingReviewQueryService {
     if (unit.variable_bundle_id !== null && unit.variable_bundle_id !== undefined) {
       codingJobBundleIds.add(unit.variable_bundle_id);
     }
-    if (!this.isIncludedByScope(
+    if (!isIncludedByScope(
       unit.coding_job.job_definition_id,
       unit.coding_job.training_id,
       jobDefinitionIds,
@@ -619,7 +535,7 @@ export class DoubleCodingReviewQueryService {
   ) {
     const responseGroups = new Map<number, ReviewGroup>();
     const completeStatus = statusStringToNumber('CODING_COMPLETE');
-    const coderResultIndexByResponseId = new Map<number, Map<number, number>>();
+    const coderResults = new CoderResultIndex();
     for (const unit of finalCodingJobUnits) {
       const responseId = unit.response_id;
 
@@ -644,18 +560,7 @@ export class DoubleCodingReviewQueryService {
           group.appliedCode = resolvedCodeAndScore.code;
           group.appliedScore = resolvedCodeAndScore.score;
         }
-        const coderResult = reviewCoderResult(unit, coder, resolvedCodeAndScore);
-        const coderResultIndexByCoderId = this.getCoderResultIndexByCoderId(
-          coderResultIndexByResponseId,
-          responseId
-        );
-        const existingResultIndex = coderResultIndexByCoderId.get(coder.user_id);
-        if (existingResultIndex === undefined) {
-          coderResultIndexByCoderId.set(coder.user_id, group.coderResults.length);
-          group.coderResults.push(coderResult);
-        } else if (this.shouldReplaceCoderResult(group.coderResults[existingResultIndex], coderResult)) {
-          group.coderResults[existingResultIndex] = coderResult;
-        }
+        coderResults.add(group.coderResults, reviewCoderResult(unit, coder, resolvedCodeAndScore));
       }
     }
     return responseGroups;
@@ -754,9 +659,9 @@ export class DoubleCodingReviewQueryService {
       managerKey: decision.manager_key,
       managerName: decision.manager_name,
       state: decision.state,
-      effectiveCode: this.toNullableNumber(decision.effective_code),
-      selectedCode: this.toNullableNumber(decision.selected_code),
-      score: this.toNullableNumber(decision.score),
+      effectiveCode: toNullableNumber(decision.effective_code),
+      selectedCode: toNullableNumber(decision.selected_code),
+      score: toNullableNumber(decision.score),
       comment: decision.comment,
       createdAt: this.toIsoString(decision.created_at),
       updatedAt: this.toIsoString(decision.updated_at),
@@ -782,470 +687,22 @@ export class DoubleCodingReviewQueryService {
     coderIds: number[] = [],
     calculationLevel: KappaCalculationLevel = 'code',
     filters: { unitName?: string; variableId?: string } = {}
-  ): Promise<Array<{
-    responseId: number;
-    unitName: string;
-    variableId: string;
-    variableAnchor: string;
-    personLogin: string;
-    personCode: string;
-    personGroup: string;
-    bookletName: string;
-    coderResults: Array<{
-      coderId: number;
-      coderName: string;
-      jobId: number;
-      jobName: string;
-      jobDefinitionId: number | null;
-      trainingId: number | null;
-      trainingLabel: string | null;
-      code: number | null;
-      score: number | null;
-      notes: string | null;
-      codedAt: Date;
-    }>;
-  }>> {
-    const scopedJobDefinitionBundleScope = await this.getJobDefinitionBundleScope(workspaceId, jobDefinitionIds);
+  ): Promise<KappaVariable[]> {
+    const scopedJobDefinitionBundleScope = await getJobDefinitionBundleScope(
+      this.jobDefinitionRepository, this.variableBundleRepository, workspaceId, jobDefinitionIds
+    );
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-    const batchSize = 5000;
-    const query = this.codingJobUnitRepository
-      .createQueryBuilder('cju')
-      .innerJoin('cju.coding_job', 'cj')
-      .innerJoin(
-        subQuery => subQuery
-          .select('single_cjc.coding_job_id', 'coding_job_id')
-          .addSelect('MIN(single_cjc.user_id)', 'user_id')
-          .from(CodingJobCoder, 'single_cjc')
-          .groupBy('single_cjc.coding_job_id')
-          .having('COUNT(DISTINCT single_cjc.user_id) = 1'),
-        'single_coder_job',
-        'single_coder_job.coding_job_id = cj.id'
-      )
-      .innerJoin('cj.codingJobCoders', 'cjc')
-      .leftJoin('cjc.user', 'coder_user')
-      .leftJoin('cj.training', 'training')
-      .select('cju.response_id', 'responseId')
-      .addSelect('cju.unit_name', 'unitName')
-      .addSelect('cju.variable_id', 'variableId')
-      .addSelect('cju.variable_anchor', 'variableAnchor')
-      .addSelect('cju.person_login', 'personLogin')
-      .addSelect('cju.person_code', 'personCode')
-      .addSelect('cju.person_group', 'personGroup')
-      .addSelect('cju.booklet_name', 'bookletName')
-      .addSelect('cjc.user_id', 'coderId')
-      .addSelect('coder_user.username', 'coderName')
-      .addSelect('cju.coding_job_id', 'jobId')
-      .addSelect('cj.name', 'jobName')
-      .addSelect('cj.job_definition_id', 'jobDefinitionId')
-      .addSelect('cj.training_id', 'trainingId')
-      .addSelect('training.label', 'trainingLabel')
-      .addSelect('cj.missings_profile_id', 'missingsProfileId')
-      .addSelect('cju.code', 'code')
-      .addSelect('cju.coding_issue_option', 'codingIssueOption')
-      .addSelect('cju.score', 'score')
-      .addSelect('cju.notes', 'notes')
-      .addSelect('cju.supervisor_comment', 'supervisorComment')
-      .addSelect('COALESCE(cju.updated_at, cju.created_at)', 'codedAt')
-      .where('cj.workspace_id = :workspaceId', { workspaceId })
-      .andWhere(
-        calculationLevel === 'score' ?
-          '(cju.score IS NOT NULL OR cju.code < 0 OR cju.coding_issue_option IN (-3, -4))' :
-          '(cju.code IS NOT NULL OR cju.coding_issue_option IN (-3, -4))'
-      )
-      .orderBy('cju.unit_name', 'ASC')
-      .addOrderBy('cju.variable_id', 'ASC')
-      .addOrderBy('cju.person_login', 'ASC')
-      .addOrderBy('cju.response_id', 'ASC')
-      .addOrderBy('cjc.user_id', 'ASC')
-      .addOrderBy('cju.id', 'ASC')
-      .addOrderBy('cjc.id', 'ASC');
-    // Keep the former strict JS comparison: non-scalar or NUL-containing values
-    // cannot match a PostgreSQL text value. Do not bind those values to PostgreSQL.
-    const cannotMatchText = [filters.unitName, filters.variableId].some(value => (
-      value && (typeof value !== 'string' || value.includes('\0'))
-    ));
-    if (cannotMatchText) {
-      query.andWhere('1 = 0');
-    } else {
-      if (filters.unitName) {
-        query.andWhere('cju.unit_name = :kappaUnitName', { kappaUnitName: filters.unitName });
-      }
-      if (filters.variableId) {
-        query.andWhere('cju.variable_id = :kappaVariableId', { kappaVariableId: filters.variableId });
-      }
-    }
-
-    applyNonCodingIssueReviewJobFilter(
-      query,
-      'cj',
-      'kappaCodedVariablesReviewJobType'
-    );
-
-    if (excludeTrainings) {
-      query.andWhere('cj.training_id IS NULL');
-    }
-
-    if (this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) {
-      const scopeClauses: string[] = [];
-
-      if (jobDefinitionIds.length) {
-        scopeClauses.push(this.getJobDefinitionScopeClause(
-          'cj',
-          'cju',
-          'kappaJobDefinitionIds',
-          'kappaJobDefinitionBundleIds',
-          scopedJobDefinitionBundleScope.bundleIds
-        ));
-        query.setParameter('kappaJobDefinitionIds', jobDefinitionIds);
-        if (scopedJobDefinitionBundleScope.bundleIds.length) {
-          query.setParameter('kappaJobDefinitionBundleIds', scopedJobDefinitionBundleScope.bundleIds);
-        }
-      }
-
-      if (coderTrainingIds.length) {
-        scopeClauses.push('cj.training_id IN (:...kappaCoderTrainingIds)');
-        query.setParameter('kappaCoderTrainingIds', coderTrainingIds);
-      }
-
-      query.andWhere(`(${scopeClauses.join(' OR ')})`);
-    }
-
-    if (coderIds.length) {
-      query.andWhere('cjc.user_id IN (:...kappaCoderIds)', { kappaCoderIds: coderIds });
-    }
-
-    applyResolvedExclusionsToQuery(query, exclusions, {
-      unitNameExpression: 'cju.unit_name',
-      bookletNameExpression: 'cju.booklet_name',
-      parameterPrefix: 'kappaCodedVariables'
+    return loadKappaVariables(this.codingJobUnitRepository, this.missingsProfilesService, {
+      workspaceId,
+      excludeTrainings,
+      jobDefinitionIds,
+      coderTrainingIds,
+      coderIds,
+      calculationLevel,
+      filters,
+      exclusions,
+      scopedJobDefinitionBundleScope
     });
-
-    const groups = new Map<string, {
-      responseId: number;
-      unitName: string;
-      variableId: string;
-      variableAnchor: string;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      bookletName: string;
-      coderResults: ReviewCoderResult[];
-    }>();
-    const coderResultIndexByItemKey = new Map<string, Map<number, number>>();
-    const missingValueCache = new Map<string, ResolvedMissingValue>();
-    let resolveMissing: SnapshotMissingResolver | undefined;
-    const prepareSnapshot = async (manager: EntityManager) => {
-      resolveMissing = await this.missingsProfilesService.getMissingResolverForSnapshot(workspaceId, manager);
-    };
-    for await (const rows of readPostgresQueryBatches<KappaCodedVariableRow>(query, batchSize, prepareSnapshot)) {
-      for (const row of rows) {
-        const responseId = Number(row.responseId);
-        const coderId = Number(row.coderId);
-        const codeAndScore = this.resolveKappaCodeAndScore(
-          this.toNullableNumber(row.code),
-          this.toNullableNumber(row.score),
-          this.toNullableNumber(row.codingIssueOption),
-          this.toNullableNumber(row.missingsProfileId),
-          missingValueCache,
-          resolveMissing!
-        );
-        const hasCalculationLevelValue = calculationLevel === 'score' ?
-          codeAndScore.score !== null :
-          codeAndScore.code !== null;
-        if (!hasCalculationLevelValue) {
-          continue;
-        }
-
-        const itemKey = JSON.stringify([responseId, row.unitName, row.variableId]);
-        if (!groups.has(itemKey)) {
-          groups.set(itemKey, {
-            responseId,
-            unitName: row.unitName,
-            variableId: row.variableId,
-            variableAnchor: row.variableAnchor || row.variableId,
-            personLogin: row.personLogin,
-            personCode: row.personCode,
-            personGroup: row.personGroup,
-            bookletName: row.bookletName || '',
-            coderResults: []
-          });
-        }
-
-        const group = groups.get(itemKey)!;
-        const coderResult: ReviewCoderResult = {
-          coderId,
-          coderName: row.coderName || `Coder ${coderId}`,
-          jobId: Number(row.jobId),
-          jobName: row.jobName || '',
-          jobDefinitionId: row.jobDefinitionId === null ? null : Number(row.jobDefinitionId),
-          trainingId: row.trainingId === null ? null : Number(row.trainingId),
-          trainingLabel: row.trainingLabel,
-          code: codeAndScore.code,
-          score: codeAndScore.score,
-          notes: row.notes,
-          supervisorComment: row.supervisorComment || null,
-          codedAt: new Date(row.codedAt)
-        };
-
-        const coderResultIndexByCoderId = this.getCoderResultIndexByCoderId(
-          coderResultIndexByItemKey,
-          itemKey
-        );
-        const existingResultIndex = coderResultIndexByCoderId.get(coderId);
-        if (existingResultIndex === undefined) {
-          coderResultIndexByCoderId.set(coderId, group.coderResults.length);
-          group.coderResults.push(coderResult);
-        } else if (this.shouldReplaceCoderResult(
-          group.coderResults[existingResultIndex],
-          coderResult,
-          calculationLevel
-        )) {
-          group.coderResults[existingResultIndex] = coderResult;
-        }
-      }
-    }
-
-    return Array.from(groups.values()).map(group => ({
-      ...group,
-      coderResults: group.coderResults.map(result => ({
-        coderId: result.coderId,
-        coderName: result.coderName,
-        jobId: result.jobId,
-        jobName: result.jobName,
-        jobDefinitionId: result.jobDefinitionId,
-        trainingId: result.trainingId,
-        trainingLabel: result.trainingLabel,
-        code: result.code,
-        score: result.score,
-        notes: result.notes,
-        codedAt: result.codedAt
-      }))
-    }));
-  }
-
-  private hasScopeFilters(jobDefinitionIds?: number[], coderTrainingIds?: number[]): boolean {
-    return !!(jobDefinitionIds?.length || coderTrainingIds?.length);
-  }
-
-  private getBundleVariableKey(unitName: string, variableId: string): string {
-    return `${unitName}::${variableId}`;
-  }
-
-  private getCodingResultSignatureSql(codingJobUnitAlias: string): string {
-    return `${codingJobUnitAlias}.code::text || ':' || COALESCE(${codingJobUnitAlias}.score::text, 'NULL')`;
-  }
-
-  private getReviewResultPreferenceOrderSql(codingJobUnitAlias: string, codingJobAlias: string): string {
-    return [
-      `(${codingJobUnitAlias}.supervisor_comment IS NOT NULL) DESC`,
-      `(${codingJobUnitAlias}.code IS NOT NULL) DESC`,
-      `(${codingJobAlias}.training_id IS NULL) DESC`,
-      `(${codingJobAlias}.job_definition_id IS NOT NULL) DESC`,
-      `${codingJobUnitAlias}.created_at DESC`
-    ].join(', ');
-  }
-
-  private getDedupedReviewResultsSql(
-    scopedJobDefinitionBundleIds: number[],
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    excludeTrainings = false
-  ): string {
-    const whereClauses = [
-      'cju_dedup.response_id = cju.response_id',
-      'cj_dedup.workspace_id = :workspaceId'
-    ];
-
-    if (excludeTrainings) {
-      whereClauses.push('cj_dedup.training_id IS NULL');
-    }
-
-    if (this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) {
-      const scopeClauses: string[] = [];
-
-      if (jobDefinitionIds?.length) {
-        scopeClauses.push(this.getJobDefinitionScopeClause(
-          'cj_dedup',
-          'cju_dedup',
-          'jobDefinitionIds',
-          'jobDefinitionBundleIds',
-          scopedJobDefinitionBundleIds
-        ));
-      }
-
-      if (coderTrainingIds?.length) {
-        scopeClauses.push('cj_dedup.training_id IN (:...coderTrainingIds)');
-      }
-
-      whereClauses.push(`(${scopeClauses.join(' OR ')})`);
-    }
-
-    const preferenceOrderSql = this.getReviewResultPreferenceOrderSql('cju_dedup', 'cj_dedup');
-
-    return `SELECT selected_review_results.user_id, selected_review_results.code, selected_review_results.signature
-      FROM (
-        SELECT dedup_coder.user_id,
-          (ARRAY_AGG(cju_dedup.code ORDER BY ${preferenceOrderSql}))[1] AS code,
-          (ARRAY_AGG(${this.getCodingResultSignatureSql('cju_dedup')} ORDER BY ${preferenceOrderSql}))[1] AS signature
-        FROM coding_job_unit cju_dedup
-        INNER JOIN coding_job cj_dedup
-          ON cj_dedup.id = cju_dedup.coding_job_id
-        INNER JOIN (
-          SELECT single_cjc.coding_job_id, MIN(single_cjc.user_id) AS user_id
-          FROM coding_job_coder single_cjc
-          GROUP BY single_cjc.coding_job_id
-          HAVING COUNT(DISTINCT single_cjc.user_id) = 1
-        ) dedup_coder
-          ON dedup_coder.coding_job_id = cj_dedup.id
-        WHERE ${whereClauses.join(' AND ')}
-        GROUP BY dedup_coder.user_id
-      ) selected_review_results`;
-  }
-
-  private async getJobDefinitionBundleScope(workspaceId: number, jobDefinitionIds?: number[]): Promise<JobDefinitionBundleScope> {
-    if (!jobDefinitionIds?.length) {
-      return {
-        bundleIds: [],
-        variableKeysByBundleId: new Map()
-      };
-    }
-
-    const definitions = await this.jobDefinitionRepository.find({
-      where: {
-        id: In(jobDefinitionIds),
-        workspace_id: workspaceId
-      },
-      select: { assigned_variable_bundles: true }
-    });
-
-    const bundleIds = new Set<number>();
-
-    definitions.forEach(definition => {
-      (definition.assigned_variable_bundles || []).forEach(bundle => {
-        if (!Number.isInteger(bundle.id) || bundle.id <= 0) {
-          return;
-        }
-
-        bundleIds.add(bundle.id);
-      });
-    });
-
-    const variableKeysByBundleId = new Map<number, Set<string>>();
-    if (bundleIds.size > 0) {
-      const bundles = await this.variableBundleRepository.find({
-        where: {
-          id: In(Array.from(bundleIds)),
-          workspace_id: workspaceId
-        },
-        select: { id: true, variables: true }
-      });
-
-      bundles.forEach(bundle => {
-        variableKeysByBundleId.set(
-          bundle.id,
-          new Set((bundle.variables || []).map(variable => this.getBundleVariableKey(
-            variable.unitName,
-            variable.variableId
-          )))
-        );
-      });
-    }
-
-    return {
-      bundleIds: Array.from(bundleIds),
-      variableKeysByBundleId
-    };
-  }
-
-  private getJobDefinitionScopeClause(
-    codingJobAlias: string,
-    codingJobUnitAlias: string,
-    jobDefinitionParamName: string,
-    bundleParamName: string,
-    scopedJobDefinitionBundleIds: number[]
-  ): string {
-    const directClause = `${codingJobAlias}.job_definition_id IN (:...${jobDefinitionParamName})`;
-
-    if (scopedJobDefinitionBundleIds.length === 0) {
-      return directClause;
-    }
-
-    return `(${directClause} OR (${codingJobAlias}.job_definition_id IS NULL AND ${codingJobAlias}.training_id IS NULL AND EXISTS (
-      SELECT 1
-      FROM coding_job_variable_bundle scope_cjvb
-      INNER JOIN job_definitions scope_jd
-        ON scope_jd.id IN (:...${jobDefinitionParamName})
-        AND scope_jd.workspace_id = ${codingJobAlias}.workspace_id
-      INNER JOIN variable_bundle scope_vb
-        ON scope_vb.id = scope_cjvb.variable_bundle_id
-        AND scope_vb.workspace_id = ${codingJobAlias}.workspace_id
-      WHERE scope_cjvb.coding_job_id = ${codingJobAlias}.id
-      AND scope_cjvb.variable_bundle_id IN (:...${bundleParamName})
-      AND COALESCE(scope_vb.variables, '[]'::jsonb) @> jsonb_build_array(jsonb_build_object(
-        'unitName', ${codingJobUnitAlias}.unit_name,
-        'variableId', ${codingJobUnitAlias}.variable_id
-      ))
-    )))`;
-  }
-
-  private isBundleVariableIncluded(
-    scope: JobDefinitionBundleScope,
-    bundleId: number,
-    unitName: string,
-    variableId: string
-  ): boolean {
-    return scope.variableKeysByBundleId.get(bundleId)?.has(
-      this.getBundleVariableKey(unitName, variableId)
-    ) ?? false;
-  }
-
-  private isIncludedByScope(
-    jobDefinitionId: number | undefined,
-    trainingId: number | undefined,
-    jobDefinitionIds?: number[],
-    coderTrainingIds?: number[],
-    codingJobBundleIds: number[] = [],
-    scopedJobDefinitionBundleScope: JobDefinitionBundleScope = {
-      bundleIds: [],
-      variableKeysByBundleId: new Map()
-    },
-    unitName: string = '',
-    variableId: string = ''
-  ): boolean {
-    if (!this.hasScopeFilters(jobDefinitionIds, coderTrainingIds)) {
-      return true;
-    }
-
-    const matchesJobDefinition = !!(jobDefinitionIds?.length && jobDefinitionId && jobDefinitionIds.includes(jobDefinitionId));
-    const matchesTraining = !!(coderTrainingIds?.length && trainingId && coderTrainingIds.includes(trainingId));
-    const matchesLegacyBundleJobDefinition = !!(
-      jobDefinitionIds?.length &&
-      !jobDefinitionId &&
-      !trainingId &&
-      scopedJobDefinitionBundleScope.bundleIds.length > 0 &&
-      codingJobBundleIds.some(bundleId => this.isBundleVariableIncluded(
-        scopedJobDefinitionBundleScope,
-        bundleId,
-        unitName,
-        variableId
-      ))
-    );
-
-    return matchesJobDefinition || matchesTraining || matchesLegacyBundleJobDefinition;
-  }
-
-  private getCoderResultIndexByCoderId<TKey extends number | string>(
-    coderResultIndexByResponseId: Map<TKey, Map<number, number>>,
-    responseId: TKey
-  ): Map<number, number> {
-    const existing = coderResultIndexByResponseId.get(responseId);
-    if (existing) {
-      return existing;
-    }
-
-    const created = new Map<number, number>();
-    coderResultIndexByResponseId.set(responseId, created);
-    return created;
   }
 
   private getDistinctCodingJobCoders(coders: CodingJobCoder[]): CodingJobCoder[] {
@@ -1257,47 +714,6 @@ export class DoubleCodingReviewQueryService {
     });
 
     return Array.from(coderById.values());
-  }
-
-  private hasReviewResultValueForLevel(
-    result: ReviewCoderResult,
-    calculationLevel: KappaCalculationLevel
-  ): boolean {
-    return calculationLevel === 'score' ?
-      result.score !== null && result.score !== undefined :
-      result.code !== null && result.code !== undefined;
-  }
-
-  private shouldReplaceCoderResult(
-    existing: ReviewCoderResult,
-    candidate: ReviewCoderResult,
-    calculationLevel: KappaCalculationLevel = 'code'
-  ): boolean {
-    const existingHasSupervisorComment = !!existing.supervisorComment;
-    const candidateHasSupervisorComment = !!candidate.supervisorComment;
-    if (candidateHasSupervisorComment !== existingHasSupervisorComment) {
-      return candidateHasSupervisorComment;
-    }
-
-    const existingHasLevelValue = this.hasReviewResultValueForLevel(existing, calculationLevel);
-    const candidateHasLevelValue = this.hasReviewResultValueForLevel(candidate, calculationLevel);
-    if (candidateHasLevelValue !== existingHasLevelValue) {
-      return candidateHasLevelValue;
-    }
-
-    const existingIsTraining = existing.trainingId !== null && existing.trainingId !== undefined;
-    const candidateIsTraining = candidate.trainingId !== null && candidate.trainingId !== undefined;
-    if (candidateIsTraining !== existingIsTraining) {
-      return !candidateIsTraining;
-    }
-
-    const existingHasJobDefinition = existing.jobDefinitionId !== null && existing.jobDefinitionId !== undefined;
-    const candidateHasJobDefinition = candidate.jobDefinitionId !== null && candidate.jobDefinitionId !== undefined;
-    if (candidateHasJobDefinition !== existingHasJobDefinition) {
-      return candidateHasJobDefinition;
-    }
-
-    return candidate.codedAt.getTime() > existing.codedAt.getTime();
   }
 
   private getAppliedReviewResult(
@@ -1313,19 +729,10 @@ export class DoubleCodingReviewQueryService {
     }
 
     return {
-      appliedCode: this.toNullableNumber(response?.code_v2),
-      appliedScore: this.toNullableNumber(response?.score_v2),
+      appliedCode: toNullableNumber(response?.code_v2),
+      appliedScore: toNullableNumber(response?.score_v2),
       appliedComment: null
     };
-  }
-
-  private toNullableNumber(value: number | string | null | undefined): number | null {
-    if (value === null || value === undefined || value === '') {
-      return null;
-    }
-
-    const parsedValue = Number(value);
-    return Number.isFinite(parsedValue) ? parsedValue : null;
   }
 
   private isAppliedRawResult(
@@ -1333,8 +740,8 @@ export class DoubleCodingReviewQueryService {
     unit: Pick<CodingJobUnit, 'code' | 'score'>
   ): boolean {
     return appliedResult.appliedCode !== null &&
-      appliedResult.appliedCode === this.toNullableNumber(unit.code) &&
-      appliedResult.appliedScore === this.toNullableNumber(unit.score);
+      appliedResult.appliedCode === toNullableNumber(unit.code) &&
+      appliedResult.appliedScore === toNullableNumber(unit.score);
   }
 
   private isAppliedResolvedResult(
@@ -1346,6 +753,26 @@ export class DoubleCodingReviewQueryService {
       appliedResult.appliedScore === resolvedResult.score;
   }
 
+  private async collectWorkspacePairs(
+    workspaceId: number, coderIds: number[], filters: DoubleCodedReviewFilters
+  ): Promise<WorkspaceKappaPairs> {
+    const pairs = new WorkspaceKappaPairs(coderIds);
+    if (coderIds.length === 1) return pairs;
+    const limit = 1000;
+    let total = 0;
+    let page = 1;
+    do {
+      const result = await this.getDoubleCodedReviewData(workspaceId, {
+        ...filters, page, limit, onlyConflicts: false, includeRelations: false
+      });
+      if (page === 1) total = result.total;
+      if (!result.data.length) break;
+      result.data.forEach(item => pairs.add(item));
+      page += 1;
+    } while ((page - 1) * limit < total);
+    return pairs;
+  }
+
   async getWorkspaceCohensKappaSummary(
     workspaceId: number,
     weightedMean: boolean = true,
@@ -1353,230 +780,23 @@ export class DoubleCodingReviewQueryService {
     jobDefinitionIds: number[] = [],
     coderTrainingIds: number[] = [],
     coderIds: number[] = []
-  ): Promise<{
-    coderPairs: Array<{
-      coder1Id: number;
-      coder1Name: string;
-      coder2Id: number;
-      coder2Name: string;
-      kappa: number | null;
-      agreement: number;
-      totalSharedResponses: number;
-      validPairs: number;
-      interpretation: string;
-    }>;
-    workspaceSummary: {
-      totalDoubleCodedResponses: number;
-      totalCoderPairs: number;
-      averageKappa: number | null;
-      variablesIncluded: number;
-      codersIncluded: number;
-      weightingMethod: 'weighted' | 'unweighted';
-    };
-  }> {
+  ): Promise<WorkspaceKappaSummary> {
     try {
       this.logger.log(
         `Calculating workspace-wide Cohen's Kappa for double-coded incomplete variables in workspace ${workspaceId}${excludeTrainings ? ' (excluding trainings)' : ''}`
       );
 
-      if (coderIds.length === 1) {
-        return {
-          coderPairs: [],
-          workspaceSummary: {
-            totalDoubleCodedResponses: 0,
-            totalCoderPairs: 0,
-            averageKappa: null,
-            variablesIncluded: 0,
-            codersIncluded: 0,
-            weightingMethod: weightedMean ? 'weighted' : 'unweighted'
-          }
-        };
-      }
-
-      let totalReviewItems = 0;
-      let totalDoubleCodedResponses = 0;
-      let currentPage = 1;
-      const batchSize = 1000;
-      let hasMore = true;
-
-      const coderPairData = new Map<
-        string,
-        {
-          coder1Id: number;
-          coder1Name: string;
-          coder2Id: number;
-          coder2Name: string;
-          codes: Array<{ code1: number | null; code2: number | null }>;
-        }
-      >();
-
-      const uniqueVariables = new Set<string>();
-      const uniqueCoders = new Set<number>();
-
-      while (hasMore) {
-        const doubleCodedData = await this.getDoubleCodedReviewData(
-          workspaceId,
-          {
-            page: currentPage,
-            limit: batchSize,
-            onlyConflicts: false,
-            excludeTrainings,
-            jobDefinitionIds,
-            coderTrainingIds,
-            includeRelations: false
-          }
-        );
-
-        if (coderIds.length > 0) {
-          doubleCodedData.data.forEach(item => {
-            item.coderResults = item.coderResults.filter(result => coderIds.includes(result.coderId));
-          });
-        }
-
-        if (currentPage === 1) {
-          totalReviewItems = doubleCodedData.total;
-        }
-
-        for (const item of doubleCodedData.data) {
-          if (item.coderResults.length < 2) continue;
-
-          totalDoubleCodedResponses += 1;
-          uniqueVariables.add(`${item.unitName}:${item.variableId}`);
-
-          const coders = item.coderResults;
-          for (let i = 0; i < coders.length; i++) {
-            for (let j = i + 1; j < coders.length; j++) {
-              const coder1 = coders[i];
-              const coder2 = coders[j];
-
-              uniqueCoders.add(coder1.coderId);
-              uniqueCoders.add(coder2.coderId);
-
-              const pairKey =
-                coder1.coderId < coder2.coderId ?
-                  `${coder1.coderId}-${coder2.coderId}` :
-                  `${coder2.coderId}-${coder1.coderId}`;
-
-              if (!coderPairData.has(pairKey)) {
-                coderPairData.set(pairKey, {
-                  coder1Id:
-                    coder1.coderId < coder2.coderId ?
-                      coder1.coderId :
-                      coder2.coderId,
-                  coder1Name:
-                    coder1.coderId < coder2.coderId ?
-                      coder1.coderName :
-                      coder2.coderName,
-                  coder2Id:
-                    coder1.coderId < coder2.coderId ?
-                      coder2.coderId :
-                      coder1.coderId,
-                  coder2Name:
-                    coder1.coderId < coder2.coderId ?
-                      coder2.coderName :
-                      coder1.coderName,
-                  codes: []
-                });
-              }
-
-              const pair = coderPairData.get(pairKey)!;
-              if (coder1.coderId < coder2.coderId) {
-                pair.codes.push({
-                  code1: coder1.code,
-                  code2: coder2.code
-                });
-              } else {
-                pair.codes.push({
-                  code1: coder2.code,
-                  code2: coder1.code
-                });
-              }
-            }
-          }
-        }
-
-        if ((currentPage * batchSize) >= totalReviewItems || doubleCodedData.data.length === 0) {
-          hasMore = false;
-        } else {
-          currentPage += 1;
-        }
-      }
-
-      const coderPairs = [];
-
-      for (const pair of coderPairData.values()) {
-        const kappaResults = this.codingStatisticsService.calculateCohensKappa([
-          pair
-        ]);
-
-        if (kappaResults.length > 0) {
-          const result = kappaResults[0];
-          coderPairs.push(result);
-        }
-      }
-
-      let averageKappa: number | null;
-
-      if (weightedMean) {
-        let totalWeightedKappa = 0;
-        let totalWeight = 0;
-
-        for (const result of coderPairs) {
-          if (result.kappa !== null && !Number.isNaN(result.kappa)) {
-            const weight = result.validPairs;
-            totalWeightedKappa += result.kappa * weight;
-            totalWeight += weight;
-          }
-        }
-
-        averageKappa = totalWeight > 0 ? totalWeightedKappa / totalWeight : null;
-      } else {
-        let totalKappa = 0;
-        let validKappaCount = 0;
-
-        for (const result of coderPairs) {
-          if (result.kappa !== null && !Number.isNaN(result.kappa)) {
-            totalKappa += result.kappa;
-            validKappaCount += 1;
-          }
-        }
-
-        averageKappa = validKappaCount > 0 ? totalKappa / validKappaCount : null;
-      }
-
-      const workspaceSummary = {
-        totalDoubleCodedResponses,
-        totalCoderPairs: coderPairs.length,
-        averageKappa: averageKappa !== null ? Math.round(averageKappa * 1000) / 1000 : null,
-        variablesIncluded: uniqueVariables.size,
-        codersIncluded: uniqueCoders.size,
-        weightingMethod: (weightedMean ? 'weighted' : 'unweighted') as 'weighted' | 'unweighted'
-      };
-
-      this.logger.log(
-        `Calculated workspace-wide Cohen's Kappa: ${coderPairs.length} coder pairs, ${uniqueVariables.size} variables, ${uniqueCoders.size} coders, average kappa: ${averageKappa}`
-      );
-
-      const publicCoderPairs = coderPairs.map(result => {
-        const roundedResult = this.codingStatisticsService
-          .roundKappaCalculationResult(result);
-        return {
-          coder1Id: roundedResult.coder1Id,
-          coder1Name: roundedResult.coder1Name,
-          coder2Id: roundedResult.coder2Id,
-          coder2Name: roundedResult.coder2Name,
-          kappa: roundedResult.kappa,
-          agreement: roundedResult.agreement,
-          totalSharedResponses: roundedResult.totalItems,
-          validPairs: roundedResult.validPairs,
-          interpretation: roundedResult.interpretation
-        };
+      const pairs = await this.collectWorkspacePairs(workspaceId, coderIds, {
+        excludeTrainings, jobDefinitionIds, coderTrainingIds
       });
-
-      return {
-        coderPairs: publicCoderPairs,
-        workspaceSummary
-      };
+      const result = summarizeWorkspaceKappa(pairs, weightedMean, this.codingStatisticsService);
+      const {
+        totalCoderPairs, variablesIncluded, codersIncluded, averageKappa
+      } = result.workspaceSummary;
+      this.logger.log(
+        `Calculated workspace-wide Cohen's Kappa: ${totalCoderPairs} coder pairs, ${variablesIncluded} variables, ${codersIncluded} coders, average kappa: ${averageKappa}`
+      );
+      return result;
     } catch (error) {
       this.logger.error(
         `Error calculating workspace-wide Cohen's Kappa: ${getErrorMessage(error)}`,

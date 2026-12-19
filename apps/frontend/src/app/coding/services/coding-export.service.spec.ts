@@ -57,6 +57,25 @@ describe('CodingExportService', () => {
     httpMock.verify();
   });
 
+  it('uses the export job routes and delegates authorization to the HTTP interceptor', () => {
+    const url = `${mockServerUrl}admin/workspace/5/coding/export/job/export-1`;
+    service.getExportJobStatus(5, 'export-1').subscribe();
+    const status = httpMock.expectOne({ method: 'GET', url });
+    expect(status.request.headers.has('Authorization')).toBe(false);
+    status.flush({ status: 'completed', progress: 100 });
+
+    service.downloadExportFile(5, 'export-1').subscribe();
+    const download = httpMock.expectOne({ method: 'GET', url: `${url}/download` });
+    expect(download.request.responseType).toBe('blob');
+    expect(download.request.headers.has('Authorization')).toBe(false);
+    download.flush(new Blob());
+
+    const prepared = jest.fn();
+    service.prepareResultsCsvDownload(5, 'export-1').subscribe(prepared);
+    httpMock.expectOne({ method: 'GET', url: `${url}/download/prepare` }).flush({});
+    expect(prepared).toHaveBeenCalledWith(`${url}/download/file`);
+  });
+
   it('should get coding list as CSV', () => {
     const blob = new Blob(['binary export']);
     service.getCodingListAsCsv(1).subscribe(res => {

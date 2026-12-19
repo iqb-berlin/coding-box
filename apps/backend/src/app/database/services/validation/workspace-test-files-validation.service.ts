@@ -1,23 +1,16 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { ILike, In, Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import * as cheerio from 'cheerio';
 import * as crypto from 'crypto';
-import Ajv, { ValidateFunction } from 'ajv';
-import addFormats from 'ajv-formats';
-
 import FileUpload from '../../entities/file_upload.entity';
 import Persons from '../../entities/persons.entity';
-
 import {
   FileValidationResultDto,
   FilteredTestTaker,
-  GeoGebraValidationResult,
-  ReplayCompatibilityWarning
+  GeoGebraValidationResult
 } from '../../../../../../../api-dto/files/file-validation-result.dto';
 import { WorkspaceXmlSchemaValidationService } from '../workspace/workspace-xml-schema-validation.service';
-
-import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import {
   normalizeExclusionBookletId,
   normalizeExclusionUnitId,
@@ -25,77 +18,19 @@ import {
 } from '../workspace/workspace-exclusion.service';
 import { ResourcePackageService } from '../workspace/resource-package.service';
 import { WorkspaceSettingsDto } from '../../../../../../../api-dto/workspaces/workspace-settings-dto';
-import codingSchemeSchema from '../../../schemas/coding-scheme.schema.json';
+import type {
+  SchemaValidationResult, ValidationContext, ValidationData, UnitRefs
+} from './test-file-validation.types';
+import { CodingSchemeValidationService } from './coding-scheme-validation.service';
+import { TestFileReferencesService } from './test-file-references.service';
+import { validateTestTakerFiles, createEmptyValidationData } from './test-taker-file-validation';
+import {
+  collectUsedFileTokens, containsGeoGebraDefinition, detectReplayCompatibilityWarnings, resourceFileMatchesRef
+} from './test-file-resources';
 
 const fileIdentitySelect = {
   id: true, file_id: true, filename: true, file_type: true
 } as const;
-
-type FileStatus = {
-  filename: string;
-  exists: boolean;
-  schemaValid?: boolean;
-  schemaErrors?: string[];
-  schemaWarnings?: string[];
-  ignored?: boolean;
-  parents?: string[];
-};
-
-type SchemaValidationResult = {
-  schemaValid: boolean;
-  errors: string[];
-  warnings?: string[];
-};
-
-type TestletDto = {
-  id: string;
-  bookletId?: string;
-  label?: string;
-  ignored?: boolean;
-};
-
-type DataValidation = {
-  complete: boolean;
-  missing: string[];
-  missingUnitsPerBooklet?: { booklet: string; missingUnits: string[] }[];
-  unitsWithoutPlayer?: string[];
-  missingRefsPerUnit?: { unit: string; missingRefs: string[] }[];
-  files: FileStatus[];
-  testlets?: TestletDto[];
-};
-
-type UnitRefs = {
-  schemerRefs: string[];
-  codingSchemeRefs: string[];
-  definitionRefs: string[];
-  playerRefs: string[];
-  metadataRefs: string[];
-  hasPlayer: boolean;
-  hasGeoGebraVariable: boolean;
-};
-
-interface ValidationContext {
-  exclusions: WorkspaceSettingsDto;
-  bookletMap: Map<string, { unitIds: string[]; testlets: TestletDto[] }>;
-  unitMap: Map<string, UnitRefs>;
-  resourceIds: Set<string>;
-  resourceIdsArray: string[];
-  xmlSchemaResults: Map<string, SchemaValidationResult>;
-  codingSchemeResults: Map<string, SchemaValidationResult>;
-}
-
-type ValidationData = {
-  testTaker: string;
-  testTakerSchemaValid?: boolean;
-  testTakerSchemaErrors?: string[];
-  booklets: DataValidation;
-  units: DataValidation;
-  schemes: DataValidation;
-  schemer: DataValidation;
-  definitions: DataValidation;
-  player: DataValidation;
-  metadata: DataValidation;
-};
 
 type ValidationProgressReporter = (
   progress: number,
@@ -105,29 +40,11 @@ type ValidationProgressReporter = (
 // Bump this whenever test-file validation semantics or result shape changes.
 export const TEST_FILES_VALIDATION_CACHE_VERSION = 6;
 
-type ParsedPlayerVersion = {
-  id: string;
-  module: string;
-  major: number;
-  minor: number;
-  patch: number;
-};
-
-const ASPECT_PLAYER_MODULE = 'IQB-PLAYER-ASPECT';
-const ASPECT_PLAYER_REPLAY_ALIAS_MIN_VERSION = {
-  major: 2,
-  minor: 9,
-  patch: 4
-};
-const ASPECT_PLAYER_REPLAY_ALIAS_REQUIRED_PLAYER = 'IQB-PLAYER-ASPECT-2.9.4';
-
 @Injectable()
 export class WorkspaceTestFilesValidationService {
   private readonly logger = new Logger(
     WorkspaceTestFilesValidationService.name
   );
-
-  private codingSchemeValidator: ValidateFunction | null = null;
 
   constructor(
     @InjectRepository(FileUpload)
@@ -135,7 +52,8 @@ export class WorkspaceTestFilesValidationService {
     @InjectRepository(Persons)
     private personsRepository: Repository<Persons>,
     private workspaceXmlSchemaValidationService: WorkspaceXmlSchemaValidationService,
-    private workspaceCoreService: WorkspaceCoreService,
+    private readonly schemes: CodingSchemeValidationService,
+    private readonly references: TestFileReferencesService,
     private workspaceExclusionService: WorkspaceExclusionService,
     private resourcePackageService: ResourcePackageService
   ) {}
@@ -306,7 +224,7 @@ export class WorkspaceTestFilesValidationService {
         return {
           testTakersFound: false,
           geogebra: await this.createGeoGebraValidationResult(workspaceId, []),
-          validationResults: this.createEmptyValidationData()
+          validationResults: createEmptyValidationData()
         };
       }
 
@@ -349,7 +267,7 @@ export class WorkspaceTestFilesValidationService {
         onProgress
       );
       const replayCompatibilityWarnings =
-        this.detectReplayCompatibilityWarnings(
+        detectReplayCompatibilityWarnings(
           validationResults,
           unitMap,
           resourceIdsArray
@@ -374,7 +292,7 @@ export class WorkspaceTestFilesValidationService {
           replayCompatibilityWarnings.length > 0 ?
             replayCompatibilityWarnings :
             undefined,
-        validationResults: validationResults.length ? validationResults : this.createEmptyValidationData()
+        validationResults: validationResults.length ? validationResults : createEmptyValidationData()
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -413,16 +331,16 @@ export class WorkspaceTestFilesValidationService {
     await this.reportProgress(onProgress, 8, 'Ausschlüsse wurden geladen.');
 
     await this.reportProgress(onProgress, 12, 'Booklets und Testlets werden analysiert...');
-    const bookletMap = await this.preloadBookletToUnits(
+    const bookletMap = await this.references.preloadBookletToUnits(
       workspaceId,
       exclusions
     );
 
     await this.reportProgress(onProgress, 22, 'Aufgabenreferenzen werden analysiert...');
-    const unitMap = await this.preloadUnitRefs(workspaceId);
+    const unitMap = await this.references.preloadUnitRefs(workspaceId);
 
     await this.reportProgress(onProgress, 30, 'Ressourcenreferenzen werden geladen...');
-    const resourceIds = await this.getAllResourceIds(workspaceId);
+    const resourceIds = await this.references.getAllResourceIds(workspaceId);
 
     await this.reportProgress(onProgress, 38, 'XML-Schemata werden validiert...');
     const xmlSchemaResults =
@@ -431,7 +349,7 @@ export class WorkspaceTestFilesValidationService {
       );
 
     await this.reportProgress(onProgress, 48, 'Kodierschemata werden validiert...');
-    const codingSchemeResults = await this.validateAllCodingSchemes(
+    const codingSchemeResults = await this.schemes.validateAllCodingSchemes(
       workspaceId
     );
 
@@ -516,7 +434,7 @@ export class WorkspaceTestFilesValidationService {
           occurrences.push({ testTaker: entry.testTaker, mode: entry.mode });
           loginOccurrences.set(entry.login, occurrences);
         }
-        const result = this.processTestTakerWithCache(testTaker, xml, context);
+        const result = validateTestTakerFiles(this.workspaceExclusionService, testTaker, xml, context);
         if (result) validationResults.push(result);
       }
     }
@@ -538,73 +456,6 @@ export class WorkspaceTestFilesValidationService {
     return entries;
   }
 
-  private static collectUsedFileTokens(
-    validationResults: ValidationData[], usedTestTakerFileIds: Set<string>, allResourceIds: string[]
-  ): Set<string> {
-    const usedTokens = new Set(usedTestTakerFileIds);
-
-    const addPlayerPatchTokens = (token: string): void => {
-      const normalized = (token || '').trim().toUpperCase().replace(/\\/g, '/');
-      const prefix = WorkspaceTestFilesValidationService.playerPatchPrefix(normalized);
-      if (!prefix) return;
-      for (const id of allResourceIds) {
-        if (typeof id === 'string' && id.toUpperCase().startsWith(prefix)) usedTokens.add(id.toUpperCase());
-      }
-    };
-
-    const addToken = (token: string | undefined | null): void => {
-      if (!token) {
-        return;
-      }
-      const normalized = token.trim().replace(/\\/g, '/');
-      if (!normalized) {
-        return;
-      }
-      const upper = normalized.toUpperCase();
-      usedTokens.add(upper);
-
-      const lastDot = normalized.lastIndexOf('.');
-      if (lastDot > 0) {
-        usedTokens.add(normalized.substring(0, lastDot).toUpperCase());
-      }
-
-      if (normalized.includes('/')) {
-        const basename = normalized.split('/').pop();
-        if (basename) {
-          usedTokens.add(basename.toUpperCase());
-          const baseLastDot = basename.lastIndexOf('.');
-          if (baseLastDot > 0) {
-            usedTokens.add(basename.substring(0, baseLastDot).toUpperCase());
-          }
-        }
-      }
-
-      usedTokens.add(`${upper}.VOCS`);
-      usedTokens.add(`${upper}.XML`);
-      usedTokens.add(`${upper}.HTML`);
-      usedTokens.add(`${upper}.JSON`);
-    };
-
-    validationResults.forEach(result => {
-      addToken(result.testTaker);
-      result.booklets.files.forEach(f => addToken(f.filename));
-      result.units.files.forEach(f => addToken(f.filename));
-      result.schemes.files.forEach(f => addToken(f.filename));
-      result.schemer.files.forEach(f => {
-        addToken(f.filename);
-        addPlayerPatchTokens(f.filename);
-      });
-      result.definitions.files.forEach(f => addToken(f.filename));
-      result.player.files.forEach(f => {
-        addToken(f.filename);
-        addPlayerPatchTokens(f.filename);
-      });
-      result.metadata.files.forEach(f => addToken(f.filename));
-    });
-
-    return usedTokens;
-  }
-
   private async getUnusedTestFilesFromValidationGraph(
     workspaceId: number,
     validationResults: ValidationData[],
@@ -613,7 +464,7 @@ export class WorkspaceTestFilesValidationService {
   ): Promise<
     Array<{ id: number; fileId: string; filename: string; fileType: string }>
   > {
-    const usedTokens = WorkspaceTestFilesValidationService.collectUsedFileTokens(
+    const usedTokens = collectUsedFileTokens(
       validationResults, usedTestTakerFileIds, allResourceIds
     );
     const allFiles = await this.fileUploadRepository.find({
@@ -637,28 +488,6 @@ export class WorkspaceTestFilesValidationService {
         filename: file.filename,
         fileType: file.file_type
       }));
-  }
-
-  private async getPersonsNotConsidered(
-    workspaceId: number,
-    loginNames: string[]
-  ): Promise<string[]> {
-    const BATCH_SIZE = 500;
-    const notConsideredLogins: string[] = [];
-
-    for (let i = 0; i < loginNames.length; i += BATCH_SIZE) {
-      const batch = loginNames.slice(i, i + BATCH_SIZE);
-      const persons = await this.personsRepository.find({
-        where: {
-          workspace_id: workspaceId,
-          login: In(batch),
-          consider: false
-        },
-        select: { login: true }
-      });
-      notConsideredLogins.push(...persons.map(p => p.login));
-    }
-    return notConsideredLogins;
   }
 
   private async getPersonsConsiderStatus(
@@ -695,237 +524,6 @@ export class WorkspaceTestFilesValidationService {
       return;
     }
     await onProgress(progress, message);
-  }
-
-  private async preloadBookletToUnits(
-    workspaceId: number,
-    exclusions: WorkspaceSettingsDto
-  ): Promise<Map<string, { unitIds: string[]; testlets: TestletDto[] }>> {
-    const bookletMap = new Map<
-      string,
-      { unitIds: string[]; testlets: TestletDto[] }
-    >();
-    const BATCH_SIZE = 100;
-    let offset = 0;
-
-    let booklets = await this.fileUploadRepository.find({
-      where: { workspace_id: workspaceId, file_type: 'Booklet' },
-      select: { file_id: true, data: true },
-      skip: offset,
-      take: BATCH_SIZE
-    });
-
-    while (booklets.length > 0) {
-      for (const booklet of booklets) {
-        try {
-          const $ = cheerio.load(booklet.data, { xmlMode: true });
-          const bookletId = booklet.file_id.toUpperCase();
-
-          if (
-            this.workspaceExclusionService.isExcluded({ bookletId }, exclusions)
-          ) {
-            bookletMap.set(bookletId, { unitIds: [], testlets: [] });
-            continue;
-          }
-
-          const testlets: TestletDto[] = [];
-          $('Testlet, testlet').each((_, element) => {
-            const id = $(element).attr('id');
-            const label = $(element).attr('label');
-            if (id) {
-              testlets.push({
-                id,
-                bookletId,
-                label,
-                ignored: this.workspaceExclusionService.isExcluded(
-                  { bookletId, testletId: id },
-                  exclusions
-                )
-              });
-            }
-          });
-
-          const unitIds: string[] = [];
-          $('Unit, unit').each((_, element) => {
-            const unitId = $(element).attr('id');
-            if (unitId) {
-              let ignoredByTestlet = false;
-              let current = $(element).parent();
-              while (
-                current.length &&
-                current[0].tagName?.toLowerCase() === 'testlet'
-              ) {
-                const testletId = current.attr('id');
-                if (
-                  testletId &&
-                  this.workspaceExclusionService.isExcluded(
-                    { bookletId, testletId },
-                    exclusions
-                  )
-                ) {
-                  ignoredByTestlet = true;
-                  break;
-                }
-                current = current.parent();
-              }
-              if (!ignoredByTestlet) {
-                unitIds.push(unitId.toUpperCase());
-              }
-            }
-          });
-          bookletMap.set(bookletId, { unitIds, testlets });
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          this.logger.warn(
-            `Failed to parse booklet ${booklet.file_id}: ${message}`
-          );
-        }
-      }
-      offset += BATCH_SIZE;
-      booklets = await this.fileUploadRepository.find({
-        where: { workspace_id: workspaceId, file_type: 'Booklet' },
-        select: { file_id: true, data: true },
-        skip: offset,
-        take: BATCH_SIZE
-      });
-    }
-    return bookletMap;
-  }
-
-  private async preloadUnitRefs(
-    workspaceId: number
-  ): Promise<Map<string, UnitRefs>> {
-    const unitMap = new Map<string, UnitRefs>();
-    const BATCH_SIZE = 200;
-    let offset = 0;
-
-    let units = await this.fileUploadRepository.find({
-      where: { workspace_id: workspaceId, file_type: 'Unit' },
-      select: { file_id: true, data: true },
-      skip: offset,
-      take: BATCH_SIZE
-    });
-
-    while (units.length > 0) {
-      for (const unit of units) {
-        try {
-          const $ = cheerio.load(unit.data, { xmlMode: true });
-          const refs: UnitRefs = {
-            schemerRefs: [],
-            codingSchemeRefs: [],
-            definitionRefs: [],
-            playerRefs: [],
-            metadataRefs: [],
-            hasPlayer: false,
-            hasGeoGebraVariable: false
-          };
-
-          $('Unit').each((_, element) => {
-            const codingSchemeRef = $(element).find('CodingSchemeRef').text();
-            const schemerRefAttr = $(element)
-              .find('CodingSchemeRef')
-              .attr('schemer');
-            const definitionRef = $(element).find('DefinitionRef').text();
-            const playerRefAttr = $(element)
-              .find('DefinitionRef')
-              .attr('player');
-            const playerRef = playerRefAttr ?
-              playerRefAttr.replace('@', '-') :
-              '';
-
-            const metadataRef = $(element).find('Metadata > Reference').text();
-
-            const schemerRef = schemerRefAttr ?
-              schemerRefAttr.replace('@', '-') :
-              '';
-
-            $(element)
-              .find('BaseVariables Variable, DerivedVariables Variable')
-              .each((__, variableElement) => {
-                const variable = $(variableElement);
-                const format = (variable.attr('format') || '').toLowerCase();
-                const type = (variable.attr('type') || '').toLowerCase();
-                if (format === 'ggb-file' || type === 'geometry') {
-                  refs.hasGeoGebraVariable = true;
-                }
-              });
-
-            if (unit.data.toLowerCase().includes('ggb-file')) {
-              refs.hasGeoGebraVariable = true;
-            }
-
-            if (codingSchemeRef) refs.codingSchemeRefs.push(codingSchemeRef.toUpperCase());
-            if (schemerRef) refs.schemerRefs.push(schemerRef.toUpperCase());
-            if (definitionRef) refs.definitionRefs.push(definitionRef.toUpperCase());
-            if (playerRef) {
-              refs.playerRefs.push(playerRef.toUpperCase());
-              refs.hasPlayer = true;
-            }
-            if (metadataRef) refs.metadataRefs.push(metadataRef.toUpperCase());
-          });
-          unitMap.set(unit.file_id.toUpperCase(), refs);
-        } catch (e) {
-          const message = e instanceof Error ? e.message : String(e);
-          this.logger.warn(`Failed to parse unit ${unit.file_id}: ${message}`);
-        }
-      }
-      offset += BATCH_SIZE;
-      units = await this.fileUploadRepository.find({
-        where: { workspace_id: workspaceId, file_type: 'Unit' },
-        select: { file_id: true, data: true },
-        skip: offset,
-        take: BATCH_SIZE
-      });
-    }
-    return unitMap;
-  }
-
-  private async getAllResourceIds(workspaceId: number): Promise<Set<string>> {
-    const resourceIds = new Set<string>();
-    const BATCH_SIZE = 5000;
-    let offset = 0;
-
-    let files = await this.fileUploadRepository
-      .createQueryBuilder('file')
-      .select(['file.file_id', 'file.filename'])
-      .where('file.workspace_id = :workspaceId', { workspaceId })
-      .andWhere("file.file_type IN ('Resource', 'Schemer')")
-      .skip(offset)
-      .take(BATCH_SIZE)
-      .getRawMany();
-
-    while (files.length > 0) {
-      files.forEach(f => {
-        if (f) {
-          const id = f.file_id || f.file_file_id;
-          const name = f.filename || f.file_filename;
-
-          if (id) {
-            const decodedId = decodeURIComponent(id).trim().toUpperCase();
-            resourceIds.add(decodedId);
-            resourceIds.add(decodedId.replace('@', '-'));
-          }
-          if (name) {
-            const decodedName = decodeURIComponent(name).trim().toUpperCase();
-            resourceIds.add(decodedName);
-            resourceIds.add(decodedName.replace('@', '-'));
-          }
-        }
-      });
-      offset += BATCH_SIZE;
-      files = await this.fileUploadRepository
-        .createQueryBuilder('file')
-        .select(['file.file_id', 'file.filename'])
-        .where('file.workspace_id = :workspaceId', { workspaceId })
-        .andWhere("file.file_type IN ('Resource', 'Schemer')")
-        .skip(offset)
-        .take(BATCH_SIZE)
-        .getRawMany();
-    }
-    this.logger.log(
-      `Preloaded ${resourceIds.size} unique resource IDs/filenames for workspace ${workspaceId}`
-    );
-    return resourceIds;
   }
 
   private async detectGeoGebraUsage(
@@ -974,10 +572,10 @@ export class WorkspaceTestFilesValidationService {
       definitionRefsByUnit.forEach((definitionRefs, unitId) => {
         const hasGeoGebraDefinition = definitionRefs.some(ref => {
           const resourceFile = resourceFiles.find(
-            file => this.resourceFileMatchesRef(ref, file)
+            file => resourceFileMatchesRef(ref, file)
           );
           return resourceFile ?
-            this.containsGeoGebraDefinition(resourceFile.data || '') :
+            containsGeoGebraDefinition(resourceFile.data || '') :
             false;
         });
 
@@ -1007,721 +605,5 @@ export class WorkspaceTestFilesValidationService {
       units,
       packageStatus
     };
-  }
-
-  private detectReplayCompatibilityWarnings(
-    validationResults: ValidationData[],
-    unitMap: Map<string, UnitRefs>,
-    resourceIdsArray: string[]
-  ): ReplayCompatibilityWarning[] {
-    const usedUnits = new Set<string>();
-
-    validationResults.forEach(result => {
-      result.units.files
-        .filter(file => file.exists && !file.ignored)
-        .forEach(file => usedUnits.add(file.filename.toUpperCase()));
-    });
-
-    const warningsByKey = new Map<string, ReplayCompatibilityWarning>();
-
-    usedUnits.forEach(unitId => {
-      const refs = unitMap.get(unitId);
-      refs?.playerRefs.forEach(playerRef => {
-        const resolvedPlayer = WorkspaceTestFilesValidationService.resolvePlayerRef(
-          playerRef,
-          resourceIdsArray
-        );
-
-        if (!resolvedPlayer) {
-          return;
-        }
-
-        const parsed = WorkspaceTestFilesValidationService.parsePlayerVersion(
-          resolvedPlayer
-        );
-
-        if (
-          parsed?.module !== ASPECT_PLAYER_MODULE ||
-          WorkspaceTestFilesValidationService.isVersionAtLeast(
-            parsed,
-            ASPECT_PLAYER_REPLAY_ALIAS_MIN_VERSION
-          )
-        ) {
-          return;
-        }
-
-        const key = `${unitId}|${playerRef}|${resolvedPlayer}`;
-        warningsByKey.set(key, {
-          unit: unitId,
-          requestedPlayer: playerRef,
-          resolvedPlayer,
-          requiredPlayer: ASPECT_PLAYER_REPLAY_ALIAS_REQUIRED_PLAYER,
-          message:
-            'Elementgenaue Replay-Markierungen benötigen data-element-alias; ' +
-            `${resolvedPlayer} stellt dieses DOM-Merkmal noch nicht bereit.`
-        });
-      });
-    });
-
-    return Array.from(warningsByKey.values()).sort((a, b) => {
-      const unitCompare = a.unit.localeCompare(b.unit);
-      if (unitCompare !== 0) return unitCompare;
-      return a.requestedPlayer.localeCompare(b.requestedPlayer);
-    });
-  }
-
-  private static resolvePlayerRef(
-    ref: string,
-    allResourceIds: string[]
-  ): string | null {
-    const parsedRef = WorkspaceTestFilesValidationService.parsePlayerVersion(ref);
-    if (!parsedRef) {
-      return allResourceIds.includes(ref) ? ref : null;
-    }
-
-    const candidates = allResourceIds
-      .map(id => WorkspaceTestFilesValidationService.parsePlayerVersion(id))
-      .filter((candidate): candidate is ParsedPlayerVersion => !!candidate)
-      .filter(candidate => candidate.module === parsedRef.module &&
-        candidate.major === parsedRef.major);
-
-    const sameMinor = candidates
-      .filter(candidate => candidate.minor === parsedRef.minor)
-      .sort(WorkspaceTestFilesValidationService.comparePlayerVersionsDesc);
-
-    if (sameMinor.length > 0) {
-      return sameMinor[0].id;
-    }
-
-    const sameMajor = candidates
-      .sort(WorkspaceTestFilesValidationService.comparePlayerVersionsDesc);
-
-    return sameMajor[0]?.id || null;
-  }
-
-  private static parsePlayerVersion(
-    value: string | undefined | null
-  ): ParsedPlayerVersion | null {
-    const normalized = (value || '').trim().toUpperCase().replace(/\\/g, '/');
-    const basename = normalized.split('/').pop() || normalized;
-    const withoutExtension = basename.replace(/\.(HTML|HTM)$/, '');
-    const match = withoutExtension.match(/^(.+)-(\d+)\.(\d+)(?:\.(\d+))?$/);
-
-    if (!match) {
-      return null;
-    }
-
-    return {
-      id: withoutExtension,
-      module: match[1],
-      major: Number.parseInt(match[2], 10),
-      minor: Number.parseInt(match[3], 10),
-      patch: match[4] ? Number.parseInt(match[4], 10) : 0
-    };
-  }
-
-  private static comparePlayerVersionsDesc(
-    a: ParsedPlayerVersion,
-    b: ParsedPlayerVersion
-  ): number {
-    if (b.minor !== a.minor) {
-      return b.minor - a.minor;
-    }
-    return b.patch - a.patch;
-  }
-
-  private static isVersionAtLeast(
-    version: Pick<ParsedPlayerVersion, 'major' | 'minor' | 'patch'>,
-    minimum: Pick<ParsedPlayerVersion, 'major' | 'minor' | 'patch'>
-  ): boolean {
-    if (version.major !== minimum.major) {
-      return version.major > minimum.major;
-    }
-    if (version.minor !== minimum.minor) {
-      return version.minor > minimum.minor;
-    }
-    return version.patch >= minimum.patch;
-  }
-
-  private resourceFileMatchesRef(
-    ref: string,
-    file: Pick<FileUpload, 'file_id' | 'filename'>
-  ): boolean {
-    const refTokens = WorkspaceTestFilesValidationService.createResourceTokens(
-      ref
-    );
-    const fileTokens = new Set([
-      ...WorkspaceTestFilesValidationService.createResourceTokens(file.file_id),
-      ...WorkspaceTestFilesValidationService.createResourceTokens(file.filename)
-    ]);
-
-    return refTokens.some(token => fileTokens.has(token));
-  }
-
-  private static createResourceTokens(value: string | undefined | null): string[] {
-    if (!value) {
-      return [];
-    }
-
-    let normalized = value.trim().replace(/\\/g, '/');
-    try {
-      normalized = decodeURIComponent(normalized);
-    } catch {
-      // Keep the original value if it is not URI encoded.
-    }
-
-    if (!normalized) {
-      return [];
-    }
-
-    const tokens = new Set<string>();
-    const add = (token: string) => {
-      const upper = token.trim().toUpperCase();
-      if (upper) {
-        tokens.add(upper);
-        tokens.add(upper.replace('@', '-'));
-      }
-    };
-
-    add(normalized);
-    ['.VOCS', '.XML', '.HTML', '.JSON', '.VOUD', '.VOMD'].forEach(ext => {
-      add(`${normalized}${ext}`);
-    });
-
-    const lastDot = normalized.lastIndexOf('.');
-    if (lastDot > 0) {
-      add(normalized.substring(0, lastDot));
-    }
-
-    if (normalized.includes('/')) {
-      const basename = normalized.split('/').pop();
-      if (basename) {
-        add(basename);
-        const basenameLastDot = basename.lastIndexOf('.');
-        if (basenameLastDot > 0) {
-          add(basename.substring(0, basenameLastDot));
-        }
-      }
-    }
-
-    return Array.from(tokens);
-  }
-
-  private containsGeoGebraDefinition(data: string): boolean {
-    if (!data) {
-      return false;
-    }
-
-    const lower = data.toLowerCase();
-    const compact = lower.replace(/\s/g, '');
-    if (
-      lower.includes('geogebra') ||
-      lower.includes('"ggb-file"') ||
-      lower.includes('"appdefinition"') ||
-      compact.includes('"type":"geometry"')
-    ) {
-      return true;
-    }
-
-    try {
-      return this.containsGeoGebraJsonValue(JSON.parse(data));
-    } catch {
-      return false;
-    }
-  }
-
-  private containsGeoGebraJsonValue(value: unknown): boolean {
-    if (!value) {
-      return false;
-    }
-
-    if (typeof value === 'string') {
-      const normalized = value.toLowerCase();
-      return normalized.includes('geogebra') || normalized.includes('ggb-file');
-    }
-
-    if (Array.isArray(value)) {
-      return value.some(item => this.containsGeoGebraJsonValue(item));
-    }
-
-    if (typeof value === 'object') {
-      return Object.entries(value as Record<string, unknown>).some(
-        ([key, child]) => {
-          if (
-            key === 'appDefinition' ||
-            (key === 'type' && String(child).toLowerCase() === 'geometry') ||
-            (key === 'format' && String(child).toLowerCase() === 'ggb-file')
-          ) {
-            return true;
-          }
-          return this.containsGeoGebraJsonValue(child);
-        }
-      );
-    }
-
-    return false;
-  }
-
-  private resourceExists(ref: string, resourceIds: Set<string>): boolean {
-    const normalizedRef = ref.replace(/\\/g, '/');
-
-    if (resourceIds.has(normalizedRef)) return true;
-
-    if (resourceIds.has(`${normalizedRef}.VOCS`)) return true;
-    if (resourceIds.has(`${normalizedRef}.XML`)) return true;
-    if (resourceIds.has(`${normalizedRef}.HTML`)) return true;
-    if (resourceIds.has(`${normalizedRef}.JSON`)) return true;
-
-    const lastDotIndex = normalizedRef.lastIndexOf('.');
-    if (lastDotIndex > 0) {
-      const refWithoutExt = normalizedRef.substring(0, lastDotIndex);
-      if (resourceIds.has(refWithoutExt)) return true;
-    }
-
-    if (normalizedRef.includes('/')) {
-      const basename = normalizedRef.split('/').pop();
-      if (basename) {
-        if (resourceIds.has(basename)) return true;
-
-        if (resourceIds.has(`${basename}.VOCS`)) return true;
-        if (resourceIds.has(`${basename}.XML`)) return true;
-        if (resourceIds.has(`${basename}.HTML`)) return true;
-        if (resourceIds.has(`${basename}.JSON`)) return true;
-
-        const basenameLastDot = basename.lastIndexOf('.');
-        if (basenameLastDot > 0) {
-          const basenameNoExt = basename.substring(0, basenameLastDot);
-          if (resourceIds.has(basenameNoExt)) return true;
-        }
-      }
-    }
-
-    return false;
-  }
-
-  /** A reference without a patch level accepts any patch of its major and minor version. */
-  private static playerPatchPrefix(normalizedRef: string): string | null {
-    const reg =
-      /^(\D+?)[@V-]?(\d+)\.(\d+)(?:\.(\d+))?(?:-\S+?)?(?:\.(\D{3,4}))?$/;
-    const match = normalizedRef.match(reg);
-
-    if (!match || match[4]) return null;
-    const [, module, major, minor] = match;
-    return `${module}-${major}.${minor}.`;
-  }
-
-  private static playerRefExists(
-    ref: string,
-    allResourceIds: string[]
-  ): boolean {
-    if (allResourceIds.includes(ref)) {
-      return true;
-    }
-
-    const normalizedRef = (ref || '').trim().toUpperCase().replace(/\\/g, '/');
-    if (!normalizedRef) {
-      return false;
-    }
-
-    if (allResourceIds.includes(normalizedRef)) {
-      return true;
-    }
-
-    const prefix = WorkspaceTestFilesValidationService.playerPatchPrefix(normalizedRef);
-    if (!prefix) return false;
-    return allResourceIds.some(
-      id => id && typeof id === 'string' && id.toUpperCase().startsWith(prefix)
-    );
-  }
-
-  private processTestTakerWithCache(
-    testTaker: FileUpload, xmlDocument: cheerio.CheerioAPI, context: ValidationContext
-  ): ValidationData | null {
-    const {
-      bookletMap, unitMap, resourceIds, resourceIdsArray, xmlSchemaResults, codingSchemeResults, exclusions
-    } = context;
-    const bookletTags = xmlDocument('Booklet');
-
-    if (bookletTags.length === 0) return null;
-
-    const uniqueBooklets = new Set<string>();
-    bookletTags.each((_, booklet) => {
-      const bId = cheerio.load(booklet).text().trim().toUpperCase();
-      if (bId) uniqueBooklets.add(bId);
-    });
-
-    const { booklets, unitToBookletsMap, missingUnitsPerBooklet } = this.collectBooklets(
-      uniqueBooklets, bookletMap, unitMap, xmlSchemaResults, exclusions
-    );
-    const unitsWithRefs = new Map<string, UnitRefs>();
-    const missingUnits: string[] = [];
-    const unitFiles: FileStatus[] = [];
-    const unitsWithoutPlayer: string[] = [];
-    for (const [unitId, parents] of unitToBookletsMap) {
-      const refs = unitMap.get(unitId);
-      const ignored = this.workspaceExclusionService.isExcluded({ unitId }, exclusions);
-      const status: FileStatus = {
-        filename: unitId, exists: !!refs, ignored, parents: Array.from(parents)
-      };
-      this.addSchemaStatus(status, xmlSchemaResults.get(`Unit:${unitId}`));
-      unitFiles.push(status);
-      if (ignored) continue;
-      if (!refs) {
-        missingUnits.push(unitId);
-        continue;
-      }
-      if (!refs.hasPlayer) unitsWithoutPlayer.push(unitId);
-      unitsWithRefs.set(unitId, refs);
-    }
-
-    const testTakerId = (testTaker.file_id || testTaker.filename || '').toUpperCase();
-    const schema = xmlSchemaResults.get(`${testTaker.file_type}:${testTakerId}`);
-    const resource = (filename: string): FileStatus => ({ filename, exists: this.resourceExists(filename, resourceIds) });
-    const player = (filename: string): FileStatus => ({
-      filename,
-      exists: this.resourceExists(filename, resourceIds) ||
-        WorkspaceTestFilesValidationService.playerRefExists(filename, resourceIdsArray)
-    });
-    return {
-      testTaker: testTaker.file_id,
-      testTakerSchemaValid: schema?.schemaValid,
-      testTakerSchemaErrors: schema && !schema.schemaValid ? schema.errors : undefined,
-      booklets,
-      units: {
-        complete: booklets.complete && missingUnits.length === 0,
-        missing: missingUnits,
-        missingUnitsPerBooklet,
-        unitsWithoutPlayer,
-        files: unitFiles
-      },
-      schemes: this.validateUnitRefs(unitsWithRefs, refs => refs.codingSchemeRefs, filename => {
-        const status = resource(filename);
-        this.addSchemaStatus(status, codingSchemeResults.get(filename.toUpperCase()));
-        return status;
-      }),
-      schemer: this.validateUnitRefs(unitsWithRefs, refs => refs.schemerRefs, filename => {
-        const status = player(filename);
-        if (!status.exists && filename.startsWith('IQB-SCHEMER-1.1') &&
-            resourceIdsArray.some(id => id.toUpperCase().startsWith('IQB-SCHEMER-'))) {
-          status.exists = true;
-          status.schemaValid = false;
-          status.schemaErrors = ['IQB-SCHEMER-1.1 ist veraltet. Es wird die neueste verfügbare Schemer-Version verwendet.'];
-        }
-        return status;
-      }),
-      definitions: this.validateUnitRefs(unitsWithRefs, refs => refs.definitionRefs, resource),
-      player: this.validateUnitRefs(unitsWithRefs, refs => refs.playerRefs, player),
-      metadata: this.validateUnitRefs(unitsWithRefs, refs => refs.metadataRefs, resource)
-    };
-  }
-
-  private addSchemaStatus(status: FileStatus, schema?: SchemaValidationResult): void {
-    if (!schema) return;
-    status.schemaValid = schema.schemaValid;
-    if (schema.warnings?.length) status.schemaWarnings = schema.warnings;
-    if (!schema.schemaValid) status.schemaErrors = schema.errors;
-  }
-
-  /** Use the same resolution for the overall list and each affected unit. */
-  private validateUnitRefs(
-    units: Map<string, UnitRefs>,
-    select: (refs: UnitRefs) => string[],
-    resolve: (filename: string) => FileStatus
-  ): DataValidation {
-    const statuses = new Map<string, FileStatus>();
-    const missingRefsPerUnit: { unit: string; missingRefs: string[] }[] = [];
-    for (const [unit, refs] of units) {
-      const missingRefs: string[] = [];
-      for (const filename of select(refs)) {
-        const status = statuses.get(filename) ?? resolve(filename);
-        statuses.set(filename, status);
-        if (!status.exists) missingRefs.push(filename);
-      }
-      if (missingRefs.length) missingRefsPerUnit.push({ unit, missingRefs });
-    }
-    const files = Array.from(statuses.values());
-    const missing = files.filter(file => !file.exists).map(file => file.filename);
-    return {
-      complete: missing.length === 0, missing, missingRefsPerUnit, files
-    };
-  }
-
-  private collectBooklets(
-    uniqueBooklets: Set<string>,
-    bookletMap: Map<string, { unitIds: string[]; testlets: TestletDto[] }>,
-    unitMap: Map<string, UnitRefs>,
-    xmlSchemaResults: Map<string, SchemaValidationResult>,
-    exclusions: WorkspaceSettingsDto
-  ) {
-    const missingBooklets: string[] = [];
-    const bookletFiles: FileStatus[] = [];
-    const allTestlets: TestletDto[] = [];
-    const unitToBookletsMap = new Map<string, Set<string>>();
-    const missingUnitsPerBooklet: {
-      booklet: string;
-      missingUnits: string[];
-    }[] = [];
-
-    for (const bookletId of uniqueBooklets) {
-      const exists = bookletMap.has(bookletId);
-      const isBookletIgnored = this.workspaceExclusionService.isExcluded(
-        { bookletId },
-        exclusions
-      );
-      const schemaKey = `Booklet:${bookletId}`;
-      const schemaInfo = xmlSchemaResults.get(schemaKey);
-      const bookletStatus: FileStatus = { filename: bookletId, exists };
-      if (isBookletIgnored) {
-        bookletStatus.ignored = true;
-      }
-      this.addSchemaStatus(bookletStatus, schemaInfo);
-      bookletFiles.push(bookletStatus);
-      if (isBookletIgnored) {
-        continue;
-      }
-      if (!exists) {
-        missingBooklets.push(bookletId);
-      } else {
-        const data = bookletMap.get(bookletId);
-        const units = data?.unitIds || [];
-        (data?.testlets || []).forEach(t => {
-          if (
-            !allTestlets.some(
-              existing => existing.bookletId === t.bookletId && existing.id === t.id
-            )
-          ) {
-            allTestlets.push(t);
-          }
-        });
-
-        units.forEach(u => {
-          const booklets = unitToBookletsMap.get(u) || new Set<string>();
-          booklets.add(bookletId);
-          unitToBookletsMap.set(u, booklets);
-        });
-
-        const missingUnitsInBooklet = units.filter(u => !unitMap.has(u));
-        if (missingUnitsInBooklet.length > 0) {
-          missingUnitsPerBooklet.push({
-            booklet: bookletId,
-            missingUnits: missingUnitsInBooklet
-          });
-        }
-      }
-    }
-    return {
-      booklets: {
-        complete: missingBooklets.length === 0,
-        missing: missingBooklets,
-        files: bookletFiles,
-        testlets: allTestlets
-      },
-      unitToBookletsMap,
-      missingUnitsPerBooklet
-    };
-  }
-
-  private createEmptyValidationData(): ValidationData[] {
-    return [
-      {
-        testTaker: '',
-        booklets: {
-          complete: false,
-          missing: [],
-          files: []
-        },
-        units: {
-          complete: false,
-          missing: [],
-          missingUnitsPerBooklet: [],
-          unitsWithoutPlayer: [],
-          files: []
-        },
-        schemes: { complete: false, missing: [], files: [] },
-        schemer: { complete: false, missing: [], files: [] },
-        definitions: { complete: false, missing: [], files: [] },
-        player: { complete: false, missing: [], files: [] },
-        metadata: { complete: false, missing: [], files: [] }
-      }
-    ];
-  }
-
-  private getCodingSchemeValidator(): ValidateFunction {
-    if (!this.codingSchemeValidator) {
-      const ajv = new Ajv({ allErrors: true, strict: false });
-      addFormats(ajv);
-      this.codingSchemeValidator = ajv.compile(
-        codingSchemeSchema as unknown as Record<string, unknown>
-      );
-    }
-    return this.codingSchemeValidator;
-  }
-
-  private static isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === 'object' && value !== null && !Array.isArray(value);
-  }
-
-  private normalizeLegacyCodingSchemeForValidation(
-    codingScheme: unknown
-  ): { value: unknown; warnings: string[] } {
-    if (!WorkspaceTestFilesValidationService.isRecord(codingScheme)) {
-      return { value: codingScheme, warnings: [] };
-    }
-
-    const variableCodings = codingScheme.variableCodings;
-    if (!Array.isArray(variableCodings)) {
-      return { value: codingScheme, warnings: [] };
-    }
-
-    const legacyCodeModelLabels: string[] = [];
-    const normalizedVariableCodings = variableCodings.map((variable, index) => {
-      if (
-        !WorkspaceTestFilesValidationService.isRecord(variable) ||
-        variable.codeModel !== 'NONE'
-      ) {
-        return variable;
-      }
-
-      const normalizedVariable = { ...variable };
-      delete normalizedVariable.codeModel;
-
-      let label = `#${index + 1}`;
-      if (typeof normalizedVariable.id === 'string' && normalizedVariable.id) {
-        label = normalizedVariable.id;
-      } else if (
-        typeof normalizedVariable.alias === 'string' &&
-        normalizedVariable.alias
-      ) {
-        label = normalizedVariable.alias;
-      }
-
-      legacyCodeModelLabels.push(label);
-      return normalizedVariable;
-    });
-
-    return {
-      value: {
-        ...codingScheme,
-        variableCodings: normalizedVariableCodings
-      },
-      warnings: this.createLegacyCodeModelWarnings(legacyCodeModelLabels)
-    };
-  }
-
-  private createLegacyCodeModelWarnings(labels: string[]): string[] {
-    if (labels.length === 0) {
-      return [];
-    }
-
-    if (labels.length === 1) {
-      return [
-        `Legacy codeModel "NONE" wurde bei Variable "${labels[0]}" als fehlender Wert behandelt.`
-      ];
-    }
-
-    const preview = labels
-      .slice(0, 3)
-      .map(label => `"${label}"`)
-      .join(', ');
-    const suffix = labels.length > 3 ? ', ...' : '';
-    return [
-      `Legacy codeModel "NONE" wurde bei ${labels.length} Variablen als fehlender Wert behandelt (z. B. ${preview}${suffix}).`
-    ];
-  }
-
-  private formatAjvErrors(validator: ValidateFunction): string[] {
-    return (validator.errors || []).map(error => {
-      const location = error.instancePath || '/';
-      const message = error.message || 'ist nicht schema-konform';
-      const additionalProperty =
-        error.keyword === 'additionalProperties' &&
-        typeof error.params?.additionalProperty === 'string' ?
-          ` (${error.params.additionalProperty})` :
-          '';
-      return `${location} ${message}${additionalProperty}`;
-    });
-  }
-
-  private async validateAllCodingSchemes(
-    workspaceId: number
-  ): Promise<Map<string, SchemaValidationResult>> {
-    const results = new Map<string, SchemaValidationResult>();
-
-    const codingSchemeFiles = await this.fileUploadRepository.find({
-      where: {
-        workspace_id: workspaceId,
-        file_type: 'Resource',
-        file_id: ILike('%.VOCS')
-      },
-      select: { file_id: true, filename: true, data: true }
-    });
-
-    if (codingSchemeFiles.length === 0) {
-      return results;
-    }
-
-    const validator = this.getCodingSchemeValidator();
-
-    for (const file of codingSchemeFiles) {
-      const key = (file.file_id || file.filename || '').toUpperCase();
-
-      try {
-        let metadata: unknown;
-        try {
-          metadata = JSON.parse(file.data);
-        } catch (parseError) {
-          const message =
-            parseError instanceof Error ?
-              parseError.message :
-              'Unknown JSON parse error';
-          results.set(key, {
-            schemaValid: false,
-            errors: [`Invalid JSON in coding scheme: ${message}`]
-          });
-          continue;
-        }
-
-        const normalized = this.normalizeLegacyCodingSchemeForValidation(
-          metadata
-        );
-        const valid = validator(normalized.value);
-        if (!valid) {
-          const errors = this.formatAjvErrors(validator);
-          results.set(key, {
-            schemaValid: false,
-            errors,
-            warnings: normalized.warnings
-          });
-          const maxErrors = 10;
-          this.logger.warn(
-            `JSON schema validation failed: Resource:${key} (errors: ${errors.length}) ${JSON.stringify(errors.slice(0, maxErrors))}`
-          );
-        } else {
-          results.set(key, {
-            schemaValid: true,
-            errors: [],
-            warnings: normalized.warnings
-          });
-          this.logger.debug(`JSON schema validation ok: Resource:${key}`);
-        }
-        if (normalized.warnings.length > 0) {
-          this.logger.debug(
-            `JSON schema validation warnings: Resource:${key} ${JSON.stringify(normalized.warnings)}`
-          );
-        }
-      } catch (e) {
-        const message =
-          e instanceof Error ?
-            e.message :
-            'Unknown coding scheme validation error';
-        results.set(key, { schemaValid: false, errors: [message] });
-        this.logger.error(
-          `JSON schema validation error: Resource:${key}: ${message}`,
-          e instanceof Error ? e.stack : undefined
-        );
-      }
-    }
-
-    return results;
   }
 }

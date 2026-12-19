@@ -3,6 +3,7 @@ import { ExecutionContext, INestApplication, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { DocumentBuilder, SchemaObject, SwaggerModule } from '@nestjs/swagger';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { CodingExportJobsService } from '../admin/workspace/coding-export-jobs.service';
 import { WorkspaceSettingsService } from '../workspace/workspace-settings.service';
 import { WorkspaceFilesController } from '../admin/workspace/workspace-files.controller';
 import { WorkspaceTestResultsExportController } from '../admin/workspace/workspace-test-results-export.controller';
@@ -30,6 +31,7 @@ describe('Workspace request contracts over HTTP', () => {
   let baseUrl: string;
   let log: jest.SpyInstance;
   const exportJob = jest.fn();
+  const cancelExportJob = jest.fn();
   const codingStatus = jest.fn();
   const jobAction = jest.fn(async () => ({ success: true, message: 'Applied' }));
   const repository = {
@@ -59,6 +61,7 @@ describe('Workspace request contracts over HTTP', () => {
         WorkspaceFilesController, WorkspaceTestResultsExportController, WorkspaceCodingJobController],
       providers: [
         WorkspaceSettingsService,
+        CodingExportJobsService,
         { provide: CodingStatisticsService, useValue: { getJobStatus: codingStatus, cancelJob: jobAction, deleteJob: jobAction } },
         { provide: BullJobManagementService, useValue: { pauseJob: jobAction, resumeJob: jobAction, restartJob: jobAction } },
         { provide: WorkspaceFilesService, useValue: { findFiles: async () => [[], 0, []] } },
@@ -66,8 +69,7 @@ describe('Workspace request contracts over HTTP', () => {
           provide: JobQueueService,
           useValue: {
             getExportJob: exportJob,
-            markExportJobCancelled: jest.fn().mockResolvedValue(true),
-            cancelExportJob: jest.fn().mockResolvedValue(true),
+            cancelExportJob,
             getCodebookGenerationJob: jest.fn().mockRejectedValue(new Error('EACCES: /srv/private/codebook.docx'))
           }
         },
@@ -100,6 +102,7 @@ describe('Workspace request contracts over HTTP', () => {
   });
 
   beforeEach(() => {
+    cancelExportJob.mockReset().mockRejectedValue(new Error('EACCES: /srv/private/export.zip'));
     exportJob.mockReset().mockRejectedValue(new Error('EACCES: /srv/private/export.zip'));
   });
 
@@ -181,13 +184,9 @@ describe('Workspace request contracts over HTTP', () => {
   });
 
   it.each([200, 404, 409, 500])('matches the OpenAPI response for export cancellation with status %i', async status => {
-    if (status === 404) exportJob.mockResolvedValue(null);
-    if (status === 200 || status === 409) {
-      exportJob.mockResolvedValue({
-        data: { workspaceId: 47, exportType: 'test-results' },
-        getState: async () => (status === 409 ? 'completed' : 'active')
-      });
-    }
+    if (status === 404) cancelExportJob.mockResolvedValue('missing');
+    if (status === 409) cancelExportJob.mockResolvedValue('completed');
+    if (status === 200) cancelExportJob.mockResolvedValue('requested');
     const route = '/api/admin/workspace/{workspace_id}/results/export/jobs/{jobId}/cancel';
     const document = SwaggerModule.createDocument(app, new DocumentBuilder().build());
     const expected = document.paths[route].post?.responses[status];

@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HttpModule } from '@nestjs/axios';
 import { JwtService } from '@nestjs/jwt';
+import { TestFileReferencesService } from '../database/services/validation/test-file-references.service';
+import { CodingSchemeValidationService } from '../database/services/validation/coding-scheme-validation.service';
 import { TestcenterInstancesModule } from '../testcenter/testcenter-instances.module';
 import { WorkspaceFileQueryService } from '../database/services/workspace/workspace-file-query.service';
 import { WorkspaceFileFreshnessService } from '../database/services/workspace/workspace-file-freshness.service';
@@ -167,6 +169,8 @@ import { CodingModule } from '../coding/coding.module';
     WorkspaceFileStorageService,
     WorkspaceFileParsingService,
     WorkspaceResponseValidationService,
+    CodingSchemeValidationService,
+    TestFileReferencesService,
     WorkspaceTestFilesValidationService,
     WorkspaceTestResultsService,
     WorkspaceUsersService,

@@ -3,10 +3,12 @@ import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { CodingExportJobsService } from '../admin/workspace/coding-export-jobs.service';
 import { jobQueueClientProviders } from './job-queue-client.module';
 import { JOB_QUEUE_NAMES } from './job-queue.config';
 import { JobQueueService } from './job-queue.service';
 import { ValidationTask } from '../database/entities/validation-task.entity';
+import { WorkspaceCodingExportController } from '../admin/workspace/workspace-coding-export.controller';
 import { WorkspaceJobService } from './workspace-job.service';
 
 const createJob = (
@@ -48,6 +50,12 @@ describe('JobQueueService and workspace queue access', () => {
 
   function queue(name: typeof JOB_QUEUE_NAMES[number]): ReturnType<typeof createQueue> {
     return moduleRef.get(getQueueToken(name));
+  }
+
+  function exportController(): WorkspaceCodingExportController {
+    return new WorkspaceCodingExportController(
+      {} as never, {} as never, {} as never, new CodingExportJobsService(service, {} as never), {} as never, {} as never
+    );
   }
 
   function clearListedJobs(): void {
@@ -202,8 +210,6 @@ describe('JobQueueService and workspace queue access', () => {
 
   it.each([
     'deleteTestPersonCodingJob',
-    'cancelExportJob',
-    'markExportJobCancelled',
     'deleteExportJob',
     'cancelVariableAnalysisJob',
     'deleteVariableAnalysisJob'
@@ -322,32 +328,77 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.cancelJob('unknown', 'job-1', 1)).resolves.toBe(false);
     await expect(service.deleteJob('test-person-coding', 'job-1', 1)).resolves.toBe(true);
     await expect(service.deleteTestPersonCodingJob('job-1', 1)).resolves.toBe(true);
-    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
-    await expect(service.markExportJobCancelled('job-1', 1)).resolves.toBe(true);
+    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe('removed');
     await expect(service.isExportJobCancelled('job-1')).resolves.toBe(false);
     await expect(service.deleteExportJob('job-1', 1)).resolves.toBe(true);
     await expect(service.deleteVariableAnalysisJob('job-1', 1)).resolves.toBe(true);
     await expect(service.cancelVariableAnalysisJob('job-1', 1)).resolves.toBe(true);
   });
 
-  it('aborts registered export cancellation signals when an export job is marked cancelled', async () => {
-    const exportJob = createJob({ workspaceId: 1, exportType: 'coding-list' }, 'active');
-    queue('data-export').getJob.mockResolvedValue(exportJob);
+  it.each([
+    ['active', 'Export job cancellation requested (job will stop at next checkpoint)', 1, 0],
+    ['waiting', 'Export job cancelled successfully', 0, 1],
+    ['delayed', 'Export job cancelled successfully', 0, 1],
+    ['prioritized', 'Export job cancelled successfully', 0, 1]
+  ] as const)('maps %s export cancellation through the controller and queue', async (state, message, writes, removes) => {
+    const job = createJob({ workspaceId: 1, exportType: 'coding-list' }, state);
+    queue('data-export').getJob.mockResolvedValue(job);
     const signal = service.createExportJobCancellationSignal('job-1');
-
-    await expect(service.markExportJobCancelled('job-1', 1)).resolves.toBe(true);
-
-    expect(signal.aborted).toBe(true);
+    const controller = exportController();
+    await expect(controller.cancelExportJob(1, 'job-1')).resolves.toEqual({ success: true, message });
+    expect(job.updateData).toHaveBeenCalledTimes(writes);
+    expect(job.remove).toHaveBeenCalledTimes(removes);
+    expect(signal.aborted).toBe(state === 'active');
   });
 
-  it('aborts registered export cancellation signals when cancelling an active export job directly', async () => {
-    const exportJob = createJob({ workspaceId: 1, exportType: 'coding-list' }, 'active');
-    queue('data-export').getJob.mockResolvedValue(exportJob);
+  it.each(['active', 'completed', 'failed'])('handles a queued export changing to %s before removal', async state => {
+    const job = createJob({ workspaceId: 1, exportType: 'test-results' });
+    job.remove.mockRejectedValue(new Error('job is locked'));
+    job.getState.mockResolvedValueOnce('waiting').mockResolvedValue(state);
+    queue('data-export').getJob.mockResolvedValue(job);
+    await expect(service.cancelExportJob('job-1', 1, 'test-data')).resolves.toBe(state === 'active' ? 'requested' : state);
+    expect(job.updateData).toHaveBeenCalledTimes(state === 'active' ? 1 : 0);
+  });
+
+  it('reports a completed job when removal loses a race and never marks it', async () => {
+    const job = createJob({ workspaceId: 1, exportType: 'coding-list' });
+    job.remove.mockRejectedValue(new Error('job is locked'));
+    job.getState.mockResolvedValueOnce('waiting').mockResolvedValue('completed');
+    queue('data-export').getJob.mockResolvedValue(job);
+    await expect(exportController().cancelExportJob(1, 'job-1')).resolves.toEqual({
+      success: false, message: 'Job already completed'
+    });
+    expect(job.updateData).not.toHaveBeenCalled();
+  });
+
+  it('rejects foreign and non-test-data exports before reading their state', async () => {
+    const job = createJob({ workspaceId: 1, exportType: 'coding-list' }, 'active');
+    queue('data-export').getJob.mockResolvedValue(job);
+    await expect(service.cancelExportJob('job-1', 2)).resolves.toBe('forbidden');
+    await expect(service.cancelExportJob('job-1', 1, 'test-data')).resolves.toBe('missing');
+    expect(job.getState).not.toHaveBeenCalled();
+    expect(job.updateData).not.toHaveBeenCalled();
+    expect(job.remove).not.toHaveBeenCalled();
+  });
+
+  it('acknowledges a previous cancellation without writing the flag twice', async () => {
+    const job = createJob({ workspaceId: 1, exportType: 'coding-list', isCancelled: true }, 'active');
+    queue('data-export').getJob.mockResolvedValue(job);
+    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe('requested');
+    expect(job.updateData).not.toHaveBeenCalled();
+    expect(job.remove).not.toHaveBeenCalled();
+  });
+
+  it('never signals or reports cancellation after a failed write', async () => {
+    const job = createJob({ workspaceId: 1, exportType: 'coding-list' }, 'active');
+    queue('data-export').getJob.mockResolvedValue(job);
     const signal = service.createExportJobCancellationSignal('job-1');
-
-    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
-
-    expect(signal.aborted).toBe(true);
+    job.updateData.mockRejectedValueOnce(new Error('Redis write failed'));
+    await expect(exportController().cancelExportJob(1, 'job-1')).resolves.toEqual({
+      success: false, message: 'Export job cancellation could not be requested'
+    });
+    expect(job.updateData).toHaveBeenCalledTimes(1);
+    expect(signal.aborted).toBe(false);
   });
 
   it('signals only the data export whose cancellation was persisted', async () => {
@@ -368,7 +419,7 @@ describe('JobQueueService and workspace queue access', () => {
     const job = createJob({ workspaceId: 1 }, state);
     queue('data-export').getJob.mockResolvedValue(job);
 
-    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(true);
+    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe(state);
     expect(job.remove).not.toHaveBeenCalled();
     await expect(service.cancelWorkspaceJob(1, 'data-export', 'job-1')).resolves.toBe(true);
     expect(job.remove).toHaveBeenCalledTimes(1);
@@ -510,8 +561,7 @@ describe('JobQueueService and workspace queue access', () => {
     await expect(service.cancelJob('test-person-coding', 'missing', 1)).resolves.toBe(false);
     await expect(service.deleteJob('test-person-coding', 'missing', 1)).resolves.toBe(false);
     await expect(service.deleteTestPersonCodingJob('missing', 1)).resolves.toBe(false);
-    await expect(service.cancelExportJob('missing', 1)).resolves.toBe(false);
-    await expect(service.markExportJobCancelled('missing', 1)).resolves.toBe(false);
+    await expect(service.cancelExportJob('missing', 1)).resolves.toBe('missing');
     await expect(service.isExportJobCancelled('missing')).resolves.toBe(false);
     await expect(service.deleteExportJob('missing', 1)).resolves.toBe(false);
     await expect(service.deleteVariableAnalysisJob('missing', 1)).resolves.toBe(false);

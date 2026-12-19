@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CodingCompletenessService } from '../database/services/coding/coding-completeness.service';
+import { ManualCodingCasesService } from '../database/services/coding/manual-coding-cases.service';
 import { CodingFreshnessModule } from './coding-freshness.module';
 import { CodingExportQueryService } from '../database/services/coding/coding-export-query.service';
 import { CodingExportFormattingService } from '../database/services/coding/coding-export-formatting.service';
@@ -193,6 +195,8 @@ import { UserModule } from '../user/user.module';
     AutocoderResponseService,
     CodingProcessService,
     CodingReplayAnchorService,
+    CodingCompletenessService,
+    ManualCodingCasesService,
     CodingValidationService,
     CodingAnalysisService,
     AutoCodingRunGuardService,
