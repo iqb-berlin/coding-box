@@ -1,6 +1,8 @@
 import { ApplicationRef } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { MatAutocomplete } from '@angular/material/autocomplete';
 import { MatDialog } from '@angular/material/dialog';
+import { By } from '@angular/platform-browser';
 import { GermanTranslationsTestingModule } from '../../../testing/german-translations';
 import { ConfirmDialogComponent } from '../dialogs/confirm-dialog.component';
 import { ConfirmDialogComponent as DeleteDialogComponent } from '../confirm-dialog/confirm-dialog.component';
@@ -78,6 +80,20 @@ describe('Shared design system', () => {
     } finally {
       globalThis.ResizeObserver = previous;
     }
+  });
+
+  it('keeps the selected occurrence of duplicate suggestions when earlier options are filtered out', () => {
+    const fixture = TestBed.createComponent(AutocompleteFilterComponent);
+    fixture.componentRef.setInput('label', 'Code');
+    fixture.componentRef.setInput('options', ['P001', 'Q002', 'Q002']);
+    fixture.componentRef.setInput('value', '');
+    fixture.detectChanges();
+    const panel = fixture.debugElement.query(By.directive(MatAutocomplete)).injector.get(MatAutocomplete);
+    panel.options.last.select();
+
+    fixture.componentRef.setInput('options', ['Q002', 'Q002']);
+    fixture.detectChanges();
+    expect(panel.options.map(option => option.selected)).toEqual([false, true]);
   });
 
   it('keeps the input value and announces the validation hint until corrected', async () => {

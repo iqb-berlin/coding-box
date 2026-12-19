@@ -1,5 +1,5 @@
 import {
-  ChangeDetectionStrategy, Component, input, output
+  ChangeDetectionStrategy, Component, computed, input, output
 } from '@angular/core';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -20,8 +20,8 @@ import { FormsModule } from '@angular/forms';
       }
     </mat-form-field>
     <mat-autocomplete #choices="matAutocomplete" (optionSelected)="selected.emit()">
-      @for (option of options(); track option + '@@' + $index) {
-        <mat-option [value]="option">{{ option }}</mat-option>
+      @for (option of suggestions(); track option.id) {
+        <mat-option [value]="option.value">{{ option.value }}</mat-option>
       }
     </mat-autocomplete>
   `,
@@ -37,5 +37,16 @@ export class AutocompleteFilterComponent {
   readonly errorText = input('');
   readonly valueChange = output<string>();
   readonly selected = output<void>();
+
+  // Filtering moves options. Only count equal values so Material keeps the selected option.
+  protected readonly suggestions = computed(() => {
+    const seen = new Map<string, number>();
+    return this.options().map(value => {
+      const occurrence = seen.get(value) ?? 0;
+      seen.set(value, occurrence + 1);
+      return { value, id: `${value}@@${occurrence}` };
+    });
+  });
+
   protected readonly matcher = { isErrorState: () => Boolean(this.errorText()) };
 }

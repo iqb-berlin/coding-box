@@ -83,6 +83,15 @@ describe('TestResultsFlatTableComponent', () => {
     cy.contains('mat-label', /^Code$/).parents('mat-form-field').find('input').as('code');
   });
 
+  it('keeps the selected code checked after filtering changes its index', () => {
+    cy.get('@code').click();
+    cy.contains('mat-option', 'Q002').click();
+    cy.wait('@flatResponses').its('request.query.code').should('equal', 'Q002');
+    cy.get('@code').should('have.value', 'Q002').blur();
+    cy.get('@code').click();
+    cy.contains('mat-option', 'Q002').should('have.attr', 'aria-selected', 'true');
+  });
+
   it('requests flat responses via /test-results/flat-responses', () => {
     cy.contains('mat-label', 'Antwortstatus').click();
     cy.contains('mat-label', 'Antwortstatus')
