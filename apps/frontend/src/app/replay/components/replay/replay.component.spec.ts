@@ -292,7 +292,7 @@ describe('ReplayComponent', () => {
     expect(watermark.classList.contains('truncated')).toBe(false);
   });
 
-  it('resizes the coding panel and stops on pointer release', async () => {
+  it('resizes the coding panel without taking keyboard focus and stops on release', async () => {
     component.isCodingMode.set(true);
     component.codingService.codingScheme = { variableCodings: [] } as unknown as CodingScheme;
     component.codingService.currentVariableId = 'VAR1';
@@ -301,11 +301,12 @@ describe('ReplayComponent', () => {
     const handle = split.querySelector<HTMLElement>('[role="separator"]')!;
     handle.setPointerCapture = jest.fn();
     const pointer = (type: string, clientX: number) => {
-      const event = new MouseEvent(type, { clientX });
+      const event = new MouseEvent(type, { clientX, cancelable: true });
       Object.defineProperty(event, 'pointerId', { value: 7 });
       handle.dispatchEvent(event);
+      return event;
     };
-    pointer('pointerdown', 300);
+    expect(pointer('pointerdown', 300).defaultPrevented).toBe(true);
     pointer('pointermove', 350);
     await fixture.whenStable();
     expect(handle.setPointerCapture).toHaveBeenCalledWith(7);

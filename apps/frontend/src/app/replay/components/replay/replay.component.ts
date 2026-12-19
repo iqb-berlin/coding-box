@@ -19,7 +19,7 @@ import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
-import { replayKeyboardAction } from './replay-keyboard-policy';
+import { replayKeyboardAction, replayKeyboardFocus } from './replay-keyboard-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
 import { FileService } from '../../../shared/services/file/file.service';
@@ -1299,7 +1299,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     if (this.shortcutsDisabled()) return;
     const keyboardEvent = event as KeyboardEvent;
     const activeElement = document.activeElement as HTMLElement | null;
-    const inputFocused = activeElement?.matches('input, textarea') === true;
     const units = this.unitsData();
     const currentUnit = units?.units[units.currentUnitIndex];
     const variableId = currentUnit?.variableId || this.codingService.currentVariableId;
@@ -1312,7 +1311,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       ));
     const action = replayKeyboardAction({
       key: keyboardEvent.key,
-      inputFocused,
+      focus: replayKeyboardFocus(activeElement),
       authenticationBlocked,
       codingMode,
       currentIndex: units?.currentUnitIndex ?? 0,

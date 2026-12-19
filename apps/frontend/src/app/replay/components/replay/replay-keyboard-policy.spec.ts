@@ -2,12 +2,15 @@ import { ReplayKeyboardState, replayKeyboardAction } from './replay-keyboard-pol
 
 describe('replay keyboard policy', () => {
   const state: ReplayKeyboardState = {
-    key: 'ArrowRight', inputFocused: false, authenticationBlocked: false, codingMode: true, currentIndex: 0, unitCount: 2, hasNavigationVariable: true, hasEditableVariable: true, hasSelection: true, saveFailed: false, readOnly: false
+    key: 'ArrowRight', focus: 'other', authenticationBlocked: false, codingMode: true, currentIndex: 0, unitCount: 2, hasNavigationVariable: true, hasEditableVariable: true, hasSelection: true, saveFailed: false, readOnly: false
   };
   it('keeps form editing and authentication ahead of navigation', () => {
-    expect(replayKeyboardAction({ ...state, inputFocused: true })).toEqual({ preventDefault: false, blurInput: false });
-    expect(replayKeyboardAction({ ...state, inputFocused: true, key: 'Enter' })).toEqual({ preventDefault: true, blurInput: true });
+    expect(replayKeyboardAction({ ...state, focus: 'input' })).toEqual({ preventDefault: false, blurInput: false });
+    expect(replayKeyboardAction({ ...state, focus: 'input', key: 'Enter' })).toEqual({ preventDefault: true, blurInput: true });
     expect(replayKeyboardAction({ ...state, authenticationBlocked: true })).toEqual({ preventDefault: true });
+  });
+  it.each(['ArrowRight', 'Enter', '2'])('leaves %s to the focused separator', key => {
+    expect(replayKeyboardAction({ ...state, focus: 'separator', key })).toEqual({ preventDefault: false });
   });
   it('blocks forward navigation after failed saves but permits going back', () => {
     expect(replayKeyboardAction({ ...state, saveFailed: true })).toEqual({ preventDefault: true });

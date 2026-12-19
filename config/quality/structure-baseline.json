@@ -905,11 +905,11 @@
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1231
+        "max-lines": 1230
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {
-          "complexity": 26
+          "complexity": 25
         }
       }
     },

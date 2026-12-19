@@ -584,7 +584,7 @@ export class CodeSelectorComponent implements OnChanges {
       return;
     }
 
-    if (document.activeElement?.matches('input, textarea')) return;
+    if (document.activeElement?.matches('input, textarea, [role="separator"]')) return;
 
     let targetId: number | null = null;
 

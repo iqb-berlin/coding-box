@@ -46,6 +46,8 @@ export class SplitViewComponent {
 
   protected start(event: PointerEvent): void {
     if (event.button !== 0 || this.drag()) return;
+    // Keep keyboard focus in the current workflow. Tab still focuses the separator.
+    event.preventDefault();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     this.drag.set({ id: event.pointerId, x: event.clientX, initial: this.panelWidth() });
   }
