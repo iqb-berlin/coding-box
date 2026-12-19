@@ -18,7 +18,9 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatSelectModule } from '@angular/material/select';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { Subject, switchMap, timer } from 'rxjs';
+import {
+  of, Subject, switchMap, timer
+} from 'rxjs';
 import { AutocompleteFilterComponent } from '../../../shared/components/autocomplete-filter/autocomplete-filter.component';
 import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
 import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
@@ -144,8 +146,6 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   private readonly backendInvalidRegexFields =
     new Set<RegexFlatResponseFilterField>();
 
-  private suppressNextFlatFilterChange = false;
-
   readonly initialFilters = input<Partial<FlatResponseFilters> | null>(null);
 
   readonly showWorkspaceLogAnomalies = input(false);
@@ -155,11 +155,14 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   readonly enableRegexSearch = input(false);
 
   readonly responseDeleted = output<void>();
-  private readonly flatSearchSubject = new Subject<void>();
+  private readonly flatSearchSubject = new Subject<'input' | 'selection'>();
 
   constructor() {
     this.flatSearchSubject.pipe(
-      switchMap(() => timer(400).pipe(takeUntilWorkspaceChanged(this.appService))),
+      // Material updates the value before emitting the selection. Replace its pending search immediately.
+      switchMap(source => (source === 'selection' ? of(0) : timer(400)).pipe(
+        takeUntilWorkspaceChanged(this.appService)
+      )),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(() => {
       if (!this.hasInvalidRegexFilters()) this.fetchFlatResponses(0, this.flatPageSize());
@@ -391,9 +394,8 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   }
 
   protected onFlatFilterOptionSelected(): void {
-    this.suppressNextFlatFilterChange = true;
     this.flatPageIndex.set(0);
-    this.fetchFlatResponses(0, this.flatPageSize());
+    this.flatSearchSubject.next('selection');
   }
 
   private filterOptions(
@@ -491,14 +493,10 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   }
 
   onFlatFilterChanged(): void {
-    if (this.suppressNextFlatFilterChange) {
-      this.suppressNextFlatFilterChange = false;
-      return;
-    }
     this.backendInvalidRegexFields.clear();
     this.data.cancelPage();
     this.flatPageIndex.set(0);
-    this.flatSearchSubject.next();
+    this.flatSearchSubject.next('input');
   }
 
   protected clearFlatFilters(): void {

@@ -18,49 +18,36 @@ class AppServiceMock {
 }
 
 describe('TestResultsFlatTableComponent', () => {
-  it('requests flat responses via /test-results/flat-responses', () => {
+  beforeEach(() => {
     cy.window().then(win => {
       win.localStorage.setItem('id_token', 'ct-dummy-token');
     });
 
-    let callIndex = 0;
-    cy.intercept(
-      'GET',
-      '**/admin/workspace/**/test-results/flat-responses*',
-      req => {
-        callIndex += 1;
-        expect(req.url).to.contain(
-          '/admin/workspace/9/test-results/flat-responses'
-        );
-        if (callIndex >= 2) {
-          expect(req.query.responseStatus).to.eq('VALUE_CHANGED');
-        }
-        req.reply({
-          statusCode: 200,
-          body: {
-            data: [
-              {
-                responseId: 123,
-                unitId: 456,
-                personId: 789,
-                code: 'P001',
-                group: 'G1',
-                login: 'user1',
-                booklet: 'B1',
-                unit: 'U1',
-                response: 'VAR_1',
-                responseStatus: 'VALUE_CHANGED',
-                responseValue: '42',
-                tags: ['tag-a']
-              }
-            ],
-            total: 1,
-            page: 1,
-            limit: 50
-          }
-        });
-      }
-    ).as('flatResponses');
+    const endpoint = '/api/admin/workspace/9/test-results/flat-responses';
+    const codes = ['P001', 'P002'];
+    cy.intercept('GET', endpoint + '/filter-options', {
+      codes, groups: [], logins: [], booklets: [], units: [], responses: [],
+      responseStatuses: [], tags: [], processingDurations: [], unitProgresses: [],
+      sessionBrowsers: [], sessionOs: [], sessionScreens: [], sessionIds: []
+    });
+    cy.intercept({ method: 'GET', pathname: endpoint }, req => {
+      const data = codes.filter(code => code.startsWith(String(req.query.code ?? '')))
+        .map((code, index) => ({
+          responseId: 123 + index,
+          unitId: 456,
+          personId: 789 + index,
+          code,
+          group: 'G1',
+          login: 'user1',
+          booklet: 'B1',
+          unit: 'U1',
+          response: 'VAR_1',
+          responseStatus: 'VALUE_CHANGED',
+          responseValue: '42',
+          tags: ['tag-a']
+        }));
+      req.reply({ data, total: data.length, page: 1, limit: 50 });
+    }).as('flatResponses');
 
     cy.mount(TestResultsFlatTableComponent, {
       imports: [GermanTranslationsTestingModule],
@@ -93,12 +80,31 @@ describe('TestResultsFlatTableComponent', () => {
     cy.wait('@flatResponses', { timeout: 20000 });
     cy.contains('P001');
     cy.contains('VAR_1');
+  });
 
+  it('requests flat responses via /test-results/flat-responses', () => {
     cy.contains('mat-label', 'Antwortstatus').click();
     cy.contains('mat-label', 'Antwortstatus')
       .parents('mat-form-field')
       .find('input')
       .type('VALUE_CHANGED');
-    cy.wait('@flatResponses', { timeout: 20000 });
+    cy.wait('@flatResponses').its('request.query.responseStatus').should('equal', 'VALUE_CHANGED');
+  });
+
+  it('applies the first edit after choosing an autocomplete suggestion', () => {
+    cy.clock(Date.now(), ['setInterval', 'clearInterval']);
+    cy.contains('mat-label', /^Code$/).parents('mat-form-field').find('input').as('code');
+    cy.get('@code').click();
+    cy.contains('mat-option', 'P001').click();
+    cy.wait('@flatResponses').its('request.query.code').should('equal', 'P001');
+    cy.get('table').should('contain.text', 'P001').and('not.contain.text', 'P002');
+
+    // Finish the debounce window for the selection before editing the selected value.
+    cy.tick(401);
+    cy.get('@code').type('{end}{backspace}').should('have.value', 'P00');
+    cy.tick(401);
+    cy.wait('@flatResponses').its('request.query.code').should('equal', 'P00');
+    cy.get('table').should('contain.text', 'P001').and('contain.text', 'P002');
+    cy.get('@flatResponses.all').should('have.length', 3);
   });
 });
