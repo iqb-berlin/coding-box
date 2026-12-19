@@ -5,6 +5,7 @@ import { getErrorMessage, getErrorStack } from '../utils/error.util';
 import { type ExportJobData, listWorkspaceExportJobs, removeExpiredCsvExportJobs } from './data-export-queue-jobs';
 import { ExportJobCancellation } from './export-job-cancellation';
 import { findActiveJob, isTestDataCsvExport, withQueueJobId } from './job-queue.util';
+import { removePendingJob } from './remove-pending-job';
 import { assertWorkspaceJobCanStart } from './workspace-job-dependencies';
 import { WorkspaceJobService } from './workspace-job.service';
 
@@ -84,21 +85,18 @@ export class DataExportQueueService {
   }
 
   private async removePendingExport(job: Job<ExportJobData>, jobId: string): Promise<ExportCancellationResult> {
-    try {
-      await job.remove();
-      return 'removed';
-    } catch (error) {
-      // A worker can take the job between getState() and remove().
-      const current = await this.getExportJob(jobId);
-      if (!current || current.data.workspaceId !== job.data.workspaceId || current.data.exportType !== job.data.exportType) {
-        return 'missing';
-      }
-      const next = await current.getState();
-      if (next === 'active') return this.requestActiveCancellation(current, jobId);
-      if (next === 'failed' && current.data.isCancelled) return 'cancelled';
-      if (next === 'completed' || next === 'failed') return next;
-      throw error;
-    }
+    const { workspaceId, exportType } = job.data;
+    const result = await removePendingJob(this.dataExportQueue, jobId, workspaceId, exportType);
+    if (result !== 'conflict') return result;
+
+    // A worker may have claimed or finished the export since getState().
+    const current = await this.getExportJob(jobId);
+    if (!current || current.data.workspaceId !== workspaceId || current.data.exportType !== exportType) return 'missing';
+    const next = await current.getState();
+    if (next === 'active') return this.requestActiveCancellation(current, jobId);
+    if (next === 'failed' && current.data.isCancelled) return 'cancelled';
+    if (next === 'completed' || next === 'failed') return next;
+    return 'rejected';
   }
 
   private async requestActiveCancellation(job: Job<ExportJobData>, jobId: string): Promise<ExportCancellationResult> {

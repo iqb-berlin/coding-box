@@ -2,6 +2,7 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { ConflictException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
+import { QueueKeys } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { CodingExportJobsService } from '../admin/workspace/coding-export-jobs.service';
 import { jobQueueClientProviders } from './job-queue-client.module';
@@ -28,7 +29,10 @@ const createJob = (
   updateData: jest.fn().mockResolvedValue(undefined)
 });
 
-const createQueue = (job = createJob()) => ({
+const queueKeys = new QueueKeys('test');
+const createQueue = (name: string, job = createJob()) => ({
+  keys: queueKeys.getKeys(name),
+  toKey: (type: string) => queueKeys.toKey(name, type),
   remove: jest.fn().mockResolvedValue(0),
   setGlobalConcurrency: jest.fn().mockResolvedValue(1),
   add: jest.fn().mockImplementation(async (_name, data) => ({ ...job, data })),
@@ -58,6 +62,12 @@ describe('JobQueueService and workspace queue access', () => {
     );
   }
 
+  function mockExportRemoval(result: number | 'conflict' | 'not-found' = 1) {
+    const runCommand = jest.fn().mockResolvedValue(result);
+    queue('data-export').getBackend.mockReturnValue({ client: Promise.resolve({ runCommand }) });
+    return runCommand;
+  }
+
   function clearListedJobs(): void {
     JOB_QUEUE_NAMES.forEach(name => queue(name).getJobs.mockResolvedValue([]));
   }
@@ -72,7 +82,7 @@ describe('JobQueueService and workspace queue access', () => {
     moduleRef = await Test.createTestingModule({
       providers: [
         ...jobQueueClientProviders,
-        ...JOB_QUEUE_NAMES.map(name => ({ provide: getQueueToken(name), useValue: createQueue() })),
+        ...JOB_QUEUE_NAMES.map(name => ({ provide: getQueueToken(name), useValue: createQueue(name) })),
         { provide: getRepositoryToken(ValidationTask), useValue: validationTaskRepository },
         { provide: DataSource, useValue: database }
       ]
@@ -324,6 +334,7 @@ describe('JobQueueService and workspace queue access', () => {
   });
 
   it('cancels and deletes jobs across queues', async () => {
+    mockExportRemoval();
     await expect(service.cancelJob('test-person-coding', 'job-1', 1)).resolves.toBe(true);
     await expect(service.cancelJob('unknown', 'job-1', 1)).resolves.toBe(false);
     await expect(service.deleteJob('test-person-coding', 'job-1', 1)).resolves.toBe(true);
@@ -339,21 +350,24 @@ describe('JobQueueService and workspace queue access', () => {
     ['active', 'Export job cancellation requested (job will stop at next checkpoint)', 1, 0],
     ['waiting', 'Export job cancelled successfully', 0, 1],
     ['delayed', 'Export job cancelled successfully', 0, 1],
-    ['prioritized', 'Export job cancelled successfully', 0, 1]
+    ['prioritized', 'Export job cancelled successfully', 0, 1],
+    ['waiting-children', 'Export job cancelled successfully', 0, 1]
   ] as const)('maps %s export cancellation through the controller and queue', async (state, message, writes, removes) => {
     const job = createJob({ workspaceId: 1, exportType: 'coding-list' }, state);
+    const removePending = mockExportRemoval();
     queue('data-export').getJob.mockResolvedValue(job);
     const signal = service.createExportJobCancellationSignal('job-1');
     const controller = exportController();
     await expect(controller.cancelExportJob(1, 'job-1')).resolves.toEqual({ success: true, message });
     expect(job.updateData).toHaveBeenCalledTimes(writes);
-    expect(job.remove).toHaveBeenCalledTimes(removes);
+    expect(removePending).toHaveBeenCalledTimes(removes);
+    expect(job.remove).not.toHaveBeenCalled();
     expect(signal.aborted).toBe(state === 'active');
   });
 
   it.each(['active', 'completed', 'failed'])('handles a queued export changing to %s before removal', async state => {
     const job = createJob({ workspaceId: 1, exportType: 'test-results' });
-    job.remove.mockRejectedValue(new Error('job is locked'));
+    mockExportRemoval('conflict');
     job.getState.mockResolvedValueOnce('waiting').mockResolvedValue(state);
     queue('data-export').getJob.mockResolvedValue(job);
     await expect(service.cancelExportJob('job-1', 1, 'test-data')).resolves.toBe(state === 'active' ? 'requested' : state);
@@ -362,12 +376,21 @@ describe('JobQueueService and workspace queue access', () => {
 
   it('reports a completed job when removal loses a race and never marks it', async () => {
     const job = createJob({ workspaceId: 1, exportType: 'coding-list' });
-    job.remove.mockRejectedValue(new Error('job is locked'));
+    mockExportRemoval('conflict');
     job.getState.mockResolvedValueOnce('waiting').mockResolvedValue('completed');
     queue('data-export').getJob.mockResolvedValue(job);
     await expect(exportController().cancelExportJob(1, 'job-1')).resolves.toEqual({
       success: false, message: 'Job already completed'
     });
+    expect(job.updateData).not.toHaveBeenCalled();
+  });
+
+  it('rejects a failed atomic removal without falling back to unconditional removal', async () => {
+    const job = createJob({ workspaceId: 1, exportType: 'coding-list' });
+    queue('data-export').getJob.mockResolvedValue(job);
+    mockExportRemoval().mockRejectedValueOnce(new Error('Redis write failed'));
+    await expect(service.cancelExportJob('job-1', 1)).resolves.toBe('rejected');
+    expect(job.remove).not.toHaveBeenCalled();
     expect(job.updateData).not.toHaveBeenCalled();
   });
 

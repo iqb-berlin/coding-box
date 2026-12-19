@@ -255,6 +255,71 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
     }
   });
 
+  it.each([
+    ['coding', 'coding-list', 'completed'],
+    ['coding', 'coding-list', 'failed'],
+    ['test-data', 'test-results', 'completed'],
+    ['test-data', 'test-results', 'failed']
+  ] as const)('preserves %s export %s if it has already %s before removal', async (scope, exportType, terminal) => {
+    const exports = app.get<Queue>(getQueueToken('data-export'));
+    const worker = new Worker('data-export', null, { ...options, autorun: false });
+    const data = { workspaceId: 3, exportType, userId: 7 };
+    const waiting = await exports.add('data-export', data, { attempts: 1, removeOnComplete: false, removeOnFail: false });
+    const id = requireJobId(waiting);
+    try {
+      const getState = waiting.getState.bind(waiting);
+      jest.spyOn(waiting, 'getState').mockImplementationOnce(async () => {
+        const state = await getState();
+        expect(state).toBe('waiting');
+        const token = 'data-export-worker';
+        const claimed = await worker.getNextJob(token, { block: false });
+        expect(claimed?.id).toBe(id);
+        if (!claimed) throw new Error('Expected the worker to claim the export');
+        if (terminal === 'completed') {
+          await claimed.moveToCompleted({ fileId: id }, token, false);
+        } else {
+          await claimed.moveToFailed(new Error('Export failed'), token, false);
+        }
+        expect(await getState()).toBe(terminal);
+        return state;
+      });
+      jest.spyOn(exports, 'getJob').mockResolvedValueOnce(waiting);
+
+      const outcome = await service.cancelExportJob(id, 3, scope);
+      const stored = await exports.getJob(id);
+      expect(outcome).toBe(terminal);
+      expect(await stored?.getState()).toBe(terminal);
+      expect(stored?.data).toEqual(data);
+      if (terminal === 'completed') expect(stored?.returnvalue).toEqual({ fileId: id });
+      else expect(stored?.failedReason).toBe('Export failed');
+    } finally {
+      jest.restoreAllMocks();
+      await worker.close(true);
+      await exports.obliterate({ force: true });
+    }
+  });
+
+  it.each([
+    { workspaceId: 4, exportType: 'test-results' },
+    { workspaceId: 3, exportType: 'coding-list' }
+  ])('rechecks export ownership and type during removal after a change to %j', async changed => {
+    const exports = app.get<Queue>(getQueueToken('data-export'));
+    const waiting = await exports.add('data-export', { workspaceId: 3, exportType: 'test-results' });
+    const id = requireJobId(waiting);
+    try {
+      const stale = await exports.getJob(id);
+      expect(stale?.data).toEqual({ workspaceId: 3, exportType: 'test-results' });
+      await waiting.updateData(changed);
+      jest.spyOn(exports, 'getJob').mockResolvedValueOnce(stale);
+      await expect(service.cancelExportJob(id, 3, 'test-data')).resolves.toBe('missing');
+      expect((await exports.getJob(id))?.data).toEqual(changed);
+      expect(await waiting.getState()).toBe('waiting');
+    } finally {
+      jest.restoreAllMocks();
+      await waiting.remove();
+    }
+  });
+
   it('cancels a database export claimed between reading its state and removing it', async () => {
     const exports = app.get<Queue>(getQueueToken('database-export'));
     const worker = new Worker('database-export', null, { ...options, autorun: false });
