@@ -441,14 +441,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/coding/cohens-kappa-statistics.service.ts": {
-      "file": {},
-      "functions": {
-        "class CohensKappaStatisticsService#1/method buildStatistics#1": {
-          "max-lines-per-function": 215
-        }
-      }
-    },
     "apps/backend/src/app/database/services/coding/double-coding-review-decision.service.ts": {
       "file": {
         "max-lines": 1228
@@ -462,22 +454,6 @@
         },
         "class DoubleCodingReviewDecisionService#1/method reconcileAppliedAggregationResolutions#1": {
           "max-lines-per-function": 108
-        }
-      }
-    },
-    "apps/backend/src/app/database/services/coding/double-coding-review-query.service.ts": {
-      "file": {
-        "max-lines": 1432
-      },
-      "functions": {
-        "class DoubleCodingReviewQueryService#1/method getCodedVariablesForKappa#1": {
-          "complexity": 31,
-          "max-lines-per-function": 233
-        },
-        "class DoubleCodingReviewQueryService#1/method getWorkspaceCohensKappaSummary#1": {
-          "complexity": 39,
-          "max-depth": 6,
-          "max-lines-per-function": 213
         }
       }
     },
