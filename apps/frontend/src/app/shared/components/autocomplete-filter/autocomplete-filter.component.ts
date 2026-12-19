@@ -20,7 +20,7 @@ import { FormsModule } from '@angular/forms';
       }
     </mat-form-field>
     <mat-autocomplete #choices="matAutocomplete" (optionSelected)="selected.emit()">
-      @for (option of options(); track $index) {
+      @for (option of options(); track option + '@@' + $index) {
         <mat-option [value]="option">{{ option }}</mat-option>
       }
     </mat-autocomplete>

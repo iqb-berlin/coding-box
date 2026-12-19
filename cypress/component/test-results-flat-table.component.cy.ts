@@ -24,7 +24,7 @@ describe('TestResultsFlatTableComponent', () => {
     });
 
     const endpoint = '/api/admin/workspace/9/test-results/flat-responses';
-    const codes = ['P001', 'P002'];
+    const codes = ['P001', 'P002', 'Q001', 'Q002'];
     cy.intercept('GET', endpoint + '/filter-options', {
       codes, groups: [], logins: [], booklets: [], units: [], responses: [],
       responseStatuses: [], tags: [], processingDurations: [], unitProgresses: [],
@@ -80,6 +80,7 @@ describe('TestResultsFlatTableComponent', () => {
     cy.wait('@flatResponses', { timeout: 20000 });
     cy.contains('P001');
     cy.contains('VAR_1');
+    cy.contains('mat-label', /^Code$/).parents('mat-form-field').find('input').as('code');
   });
 
   it('requests flat responses via /test-results/flat-responses', () => {
@@ -91,9 +92,32 @@ describe('TestResultsFlatTableComponent', () => {
     cy.wait('@flatResponses').its('request.query.responseStatus').should('equal', 'VALUE_CHANGED');
   });
 
+  it('does not accept a replacement suggestion at the previously highlighted index on Enter', () => {
+    cy.clock(Date.now(), ['setInterval', 'clearInterval']);
+    cy.get('@code').type('P');
+    cy.get('mat-option').should('have.length', 2);
+    cy.get('@code').type('{downarrow}{downarrow}');
+    cy.contains('mat-option', 'P002').invoke('attr', 'id').then(id => {
+      cy.get('@code').should('have.attr', 'aria-activedescendant', id);
+    });
+
+    cy.get('@code').type('{selectall}Q');
+    cy.contains('mat-option', 'Q002').should('be.visible');
+    cy.get('@code').type('{enter}').should('have.value', 'Q');
+    cy.tick(401);
+    cy.wait('@flatResponses').its('request.query.code').should('equal', 'Q');
+    cy.get('table').should('contain.text', 'Q001').and('contain.text', 'Q002');
+  });
+
+  it('does not mark a replacement suggestion as selected after a mouse selection', () => {
+    cy.get('@code').click();
+    cy.contains('mat-option', 'P001').click();
+    cy.get('@code').should('have.value', 'P001').type('{selectall}Q');
+    cy.contains('mat-option', 'Q001').should('have.attr', 'aria-selected', 'false');
+  });
+
   it('applies the first edit after choosing an autocomplete suggestion', () => {
     cy.clock(Date.now(), ['setInterval', 'clearInterval']);
-    cy.contains('mat-label', /^Code$/).parents('mat-form-field').find('input').as('code');
     cy.get('@code').click();
     cy.contains('mat-option', 'P001').click();
     cy.wait('@flatResponses').its('request.query.code').should('equal', 'P001');
