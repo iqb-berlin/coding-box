@@ -3,6 +3,9 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as crypto from 'crypto';
 import publishedSchema from '@iqbspecs/coding-scheme/coding-scheme.schema.json';
+import { TestFileReferencesService } from './test-file-references.service';
+import { CodingSchemeValidationService } from './coding-scheme-validation.service';
+import { detectReplayCompatibilityWarnings } from './test-file-resources';
 import validationSchema from '../../../schemas/coding-scheme.schema.json';
 import packagedSchema from '../../../../../../../schemas/coding-scheme.schema.json';
 import {
@@ -12,12 +15,12 @@ import {
 import FileUpload from '../../entities/file_upload.entity';
 import Persons from '../../entities/persons.entity';
 import { WorkspaceXmlSchemaValidationService } from '../workspace/workspace-xml-schema-validation.service';
-import { WorkspaceCoreService } from '../workspace/workspace-core.service';
 import { WorkspaceExclusionService } from '../workspace/workspace-exclusion.service';
 import { ResourcePackageService } from '../workspace/resource-package.service';
 import { ReplayCompatibilityWarning } from '../../../../../../../api-dto/files/file-validation-result.dto';
 
 describe('WorkspaceTestFilesValidationService', () => {
+  let validator: CodingSchemeValidationService;
   let service: WorkspaceTestFilesValidationService;
   let fileUploadRepository: Partial<Record<keyof Repository<FileUpload>, jest.Mock>>;
   let personsRepository: Partial<Record<keyof Repository<Persons>, jest.Mock>>;
@@ -61,6 +64,8 @@ describe('WorkspaceTestFilesValidationService', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
+        CodingSchemeValidationService,
+        TestFileReferencesService,
         WorkspaceTestFilesValidationService,
         {
           provide: getRepositoryToken(FileUpload),
@@ -77,12 +82,6 @@ describe('WorkspaceTestFilesValidationService', () => {
           }
         },
         {
-          provide: WorkspaceCoreService,
-          useValue: {
-            getIgnoredUnits: jest.fn().mockResolvedValue([])
-          }
-        },
-        {
           provide: WorkspaceExclusionService,
           useValue: workspaceExclusionService
         },
@@ -93,6 +92,7 @@ describe('WorkspaceTestFilesValidationService', () => {
       ]
     }).compile();
 
+    validator = module.get(CodingSchemeValidationService);
     service = module.get<WorkspaceTestFilesValidationService>(WorkspaceTestFilesValidationService);
   });
 
@@ -124,30 +124,20 @@ describe('WorkspaceTestFilesValidationService', () => {
   });
 
   describe('replay compatibility warnings', () => {
-    type ReplayCompatibilityDetector = {
-      detectReplayCompatibilityWarnings(
-        validationResults: unknown[],
-        unitMap: Map<string, unknown>,
-        resourceIdsArray: string[]
-      ): ReplayCompatibilityWarning[];
-    };
-
     const createValidationResults = () => ([{
       units: {
         files: [{ filename: 'MV22064', exists: true }]
       }
     }]);
 
-    const createUnitMap = (playerRefs: string[]) => new Map<string, unknown>([
+    const createUnitMap = (playerRefs: string[]) => new Map([
       ['MV22064', { playerRefs }]
     ]);
 
     const detectWarnings = (
       playerRefs: string[],
       resourceIds: string[]
-    ): ReplayCompatibilityWarning[] => (
-      service as unknown as ReplayCompatibilityDetector
-    ).detectReplayCompatibilityWarnings(
+    ): ReplayCompatibilityWarning[] => detectReplayCompatibilityWarnings(
       createValidationResults(),
       createUnitMap(playerRefs),
       resourceIds
@@ -446,13 +436,7 @@ describe('WorkspaceTestFilesValidationService', () => {
       file_type: 'Resource'
     }]);
 
-    const validateCodingSchemes = (
-      service as unknown as {
-        validateAllCodingSchemes: (workspaceId: number) => Promise<Map<string, { schemaValid: boolean; errors: string[]; warnings?: string[] }>>;
-      }
-    ).validateAllCodingSchemes.bind(service);
-
-    const results = await validateCodingSchemes(1);
+    const results = await validator.validateAllCodingSchemes(1);
     const result = results.get('UNIT_A.VOCS');
 
     expect(result).toEqual({ schemaValid: true, errors: [], warnings: [] });
@@ -483,9 +467,6 @@ describe('WorkspaceTestFilesValidationService', () => {
       file('CURRENT.VOCS', ['TAKE_DISPLAYED_AS_ZERO_IF_PARTIAL', 'TAKE_EMPTY_AS_ZERO_IF_PARTIAL']),
       file('UNKNOWN.VOCS', ['UNKNOWN_OPTION'])
     ]);
-    const validator = service as unknown as {
-      validateAllCodingSchemes(workspaceId: number): Promise<Map<string, { schemaValid: boolean }>>;
-    };
     const results = await validator.validateAllCodingSchemes(1);
     expect(results.get('CURRENT.VOCS')).toEqual({ schemaValid: true, errors: [], warnings: [] });
     expect(results.get('UNKNOWN.VOCS')?.schemaValid).toBe(false);
@@ -510,13 +491,7 @@ describe('WorkspaceTestFilesValidationService', () => {
       file_type: 'Resource'
     }]);
 
-    const validateCodingSchemes = (
-      service as unknown as {
-        validateAllCodingSchemes: (workspaceId: number) => Promise<Map<string, { schemaValid: boolean; errors: string[]; warnings?: string[] }>>;
-      }
-    ).validateAllCodingSchemes.bind(service);
-
-    const results = await validateCodingSchemes(1);
+    const results = await validator.validateAllCodingSchemes(1);
     const result = results.get('UNIT_LEGACY.VOCS');
 
     expect(result).toEqual({
@@ -566,13 +541,7 @@ describe('WorkspaceTestFilesValidationService', () => {
       file_type: 'Resource'
     }]);
 
-    const validateCodingSchemes = (
-      service as unknown as {
-        validateAllCodingSchemes: (workspaceId: number) => Promise<Map<string, { schemaValid: boolean; errors: string[]; warnings?: string[] }>>;
-      }
-    ).validateAllCodingSchemes.bind(service);
-
-    const results = await validateCodingSchemes(1);
+    const results = await validator.validateAllCodingSchemes(1);
     const result = results.get('UNIT_LEGACY_MULTI.VOCS');
 
     expect(result).toEqual({
@@ -604,13 +573,7 @@ describe('WorkspaceTestFilesValidationService', () => {
       file_type: 'Resource'
     }]);
 
-    const validateCodingSchemes = (
-      service as unknown as {
-        validateAllCodingSchemes: (workspaceId: number) => Promise<Map<string, { schemaValid: boolean; errors: string[]; warnings?: string[] }>>;
-      }
-    ).validateAllCodingSchemes.bind(service);
-
-    const results = await validateCodingSchemes(1);
+    const results = await validator.validateAllCodingSchemes(1);
     const result = results.get('UNIT_INVALID.VOCS');
 
     expect(result?.schemaValid).toBe(false);

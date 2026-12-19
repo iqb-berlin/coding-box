@@ -688,12 +688,6 @@
         }
       }
     },
-    "apps/backend/src/app/database/services/validation/workspace-test-files-validation.service.ts": {
-      "file": {
-        "max-lines": 1536
-      },
-      "functions": {}
-    },
     "apps/backend/src/app/database/services/workspace/booklet-info.service.ts": {
       "file": {},
       "functions": {
@@ -948,16 +942,9 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-files/test-files.component.ts": {
       "file": {
-        "max-lines": 1288
+        "max-lines": 1091
       },
-      "functions": {
-        "class TestFilesComponent#1/method handleValidationResponse#1": {
-          "max-lines-per-function": 136
-        },
-        "class TestFilesComponent#1/method testCenterImport#1/anonymous:b3dad425dc702101#1": {
-          "complexity": 24
-        }
-      }
+      "functions": {}
     },
     "apps/frontend/src/app/ws-admin/components/test-results-search/test-results-search.component.ts": {
       "file": {},

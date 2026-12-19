@@ -447,7 +447,6 @@ describe('TestFilesComponent', () => {
       component.isLoading.set(false);
       component.isUploading.set(false);
       component.isDeleting.set(false);
-      component.isValidating.set(false);
       component.isDownloadingAllFiles.set(false);
       expect(component.isBusy()).toBe(false);
 
