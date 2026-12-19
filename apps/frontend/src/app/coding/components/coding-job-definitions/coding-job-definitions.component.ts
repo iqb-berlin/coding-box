@@ -16,7 +16,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import {
-  Subject, finalize, firstValueFrom, takeUntil
+  Subject, Subscription, distinctUntilChanged, finalize, firstValueFrom, startWith, take, takeUntil
 } from 'rxjs';
 import {
   createdDefinitionJobCount, blockingDefinitionJobCount, definitionWorkflowLabel, JobDefinition
@@ -28,7 +28,9 @@ import {
 } from '../../services/coding-job-backend.service';
 import type { JobDefinitionDistributionPreviewResponse } from '../../services/distributed-coding.service';
 import { AppService } from '../../../core/services/app.service';
+import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { Variable } from '../../models/coding-job.model';
+import { Coder } from '../../models/coder.model';
 import { CoderService } from '../../services/coder.service';
 import { CodingJobService } from '../../services/coding-job.service';
 import {
@@ -49,12 +51,6 @@ import {
 } from './job-definition-distribution-summary-dialog.component';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { getJobDefinitionDisplayLabel } from '../../utils/job-definition-display.util';
-
-interface Coder {
-  id: number;
-  name: string;
-  capacityPercent?: number;
-}
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -95,6 +91,8 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
 
   readonly jobDefinitions = signal<JobDefinition[]>([]);
   readonly isLoading = signal(false);
+  readonly loadFailed = signal(false);
+  private definitionsRequest?: Subscription;
   protected readonly isBulkCreating = signal(false);
   readonly refreshingDefinitionIds = signal(new Set<number>());
   readonly exportingDistributionDefinitionIds = signal(new Set<number>());
@@ -119,9 +117,21 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
   readonly definitionSelected = output<JobDefinition>();
 
   ngOnInit(): void {
-    if (this.appService.selectedWorkspaceId) this.permissions.load(this.appService.selectedWorkspaceId);
-    this.loadCoders();
-    this.loadJobDefinitions();
+    this.appService.selectedWorkspaceId$.pipe(
+      startWith(this.appService.selectedWorkspaceId), distinctUntilChanged(), takeUntil(this.destroy$)
+    ).subscribe(workspaceId => {
+      this.jobDefinitions.set([]);
+      this.coders.set([]);
+      this.isLoading.set(false);
+      this.loadFailed.set(false);
+      if (!workspaceId) return;
+
+      this.permissions.load(workspaceId);
+      this.coderService.getCoders().pipe(
+        takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntil(this.destroy$)
+      ).subscribe(coders => this.coders.set(coders));
+      this.refresh();
+    });
     this.sessionRecoveryService.restore$
       .pipe(takeUntil(this.destroy$))
       .subscribe(() => this.restoreRecoveredDefinitionDialog());
@@ -135,58 +145,29 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
     this.destroy$.complete();
   }
 
-  /**
-   * Public method to refresh job definitions from parent component
-   */
-  refresh(): void {
-    this.loadJobDefinitions();
-  }
-
-  private loadCoders(): void {
-    this.coderService
-      .getCoders()
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: coders => {
-          this.coders.set(coders || []);
-        },
-        error: () => {
-          this.coders.set([]);
-        }
-      });
-  }
-
-  private loadJobDefinitions(): void {
-    this.isLoading.set(true);
+  /** Resume a waiting action only if this request succeeds in the same workspace. */
+  refresh(onLoaded?: (definitions: JobDefinition[]) => void): void {
+    this.definitionsRequest?.unsubscribe();
     const workspaceId = this.appService.selectedWorkspaceId;
+    if (!workspaceId) return;
 
-    if (!workspaceId) {
-      this.showError(
-        this.translateService.instant(
-          'coding-job-definitions.messages.snackbar.no-workspace'
-        )
-      );
-      this.isLoading.set(false);
-      return;
-    }
-
-    this.codingJobBackendService
-      .getJobDefinitions(workspaceId)
-      .pipe(takeUntil(this.destroy$))
-      .subscribe({
-        next: definitions => {
-          this.jobDefinitions.set(definitions);
-          this.isLoading.set(false);
-        },
-        error: error => {
-          this.showError(
-            this.translateService.instant('error.general', {
-              error: error.message
-            })
-          );
-          this.isLoading.set(false);
-        }
-      });
+    this.isLoading.set(true);
+    this.loadFailed.set(false);
+    this.definitionsRequest = this.codingJobBackendService.getJobDefinitions(workspaceId).pipe(
+      take(1), takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntil(this.destroy$)
+    ).subscribe({
+      next: definitions => {
+        this.jobDefinitions.set(definitions);
+        this.isLoading.set(false);
+        onLoaded?.(definitions);
+      },
+      error: error => {
+        this.jobDefinitions.set([]);
+        this.isLoading.set(false);
+        this.loadFailed.set(true);
+        this.showError(this.translateService.instant('error.general', { error: error.message }));
+      }
+    });
   }
 
   protected getCoderNames(definition: JobDefinition): string {
@@ -568,7 +549,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
       .subscribe(result => {
         this.definitionDialogOpen = false;
         if (result) {
-          this.loadJobDefinitions();
+          this.refresh();
           this.jobDefinitionChanged.emit();
         }
       });
@@ -601,7 +582,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
             this.translateService.instant('common.close'),
             { duration: 3000 }
           );
-          this.loadJobDefinitions();
+          this.refresh();
           this.jobDefinitionChanged.emit();
         },
         error: error => {
@@ -640,7 +621,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
             this.translateService.instant('common.close'),
             { duration: 3000 }
           );
-          this.loadJobDefinitions();
+          this.refresh();
           this.jobDefinitionChanged.emit();
         },
         error: error => {
@@ -679,7 +660,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
             this.translateService.instant('common.close'),
             { duration: 3000 }
           );
-          this.loadJobDefinitions();
+          this.refresh();
           this.jobDefinitionChanged.emit();
         },
         error: error => {
@@ -723,7 +704,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
             this.translateService.instant('common.close'),
             { duration: 3000 }
           );
-          this.loadJobDefinitions();
+          this.refresh();
           this.jobDefinitionChanged.emit();
         },
         error: error => {
@@ -899,7 +880,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
         this.translateService.instant('common.close'),
         { duration: 4000 }
       );
-      this.loadJobDefinitions();
+      this.refresh();
       this.jobDefinitionChanged.emit();
       this.bulkCreationCompleted.emit();
       this.codingJobService.jobsCreatedEvent.emit();
@@ -1094,7 +1075,7 @@ export class CodingJobDefinitionsComponent implements OnInit, OnDestroy {
       this.isBulkCreating.set(false);
     }
 
-    this.loadJobDefinitions();
+    this.refresh();
     this.bulkCreationCompleted.emit();
     // Emit event for auto-refresh in dialog
     this.codingJobService.jobsCreatedEvent.emit();

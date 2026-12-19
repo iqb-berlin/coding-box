@@ -50,67 +50,6 @@
   gap: var(--space-roomy);
 }
 
-// Global Form Field Fix
-mat-form-field {
-  width: 100%;
-}
-
-.duplicate-label-warning {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-sm);
-  margin-top: var(--space-sm);
-  color: var(--ui-warning);
-  font-size: var(--type-label);
-  line-height: 1.35;
-
-  mat-icon {
-    flex: 0 0 auto;
-    color: var(--ui-warning);
-    font-size: var(--type-title);
-    height: 18px;
-    width: 18px;
-  }
-}
-
-// Informational chips and strategy copy
-.strategy-info {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-sm-plus);
-  padding: var(--space-sm-plus) var(--space-compact);
-  margin-top: calc(-1 * var(--space-xs));
-  color: var(--ws-ink);
-  background: var(--ws-tint);
-  border: 1px solid var(--ws-line);
-  border-radius: var(--radius-compact);
-  max-width: 720px;
-
-  mat-icon {
-    flex-shrink: 0;
-    color: var(--primary);
-    font-size: var(--type-heading);
-    height: 20px;
-    width: 20px;
-    margin-top: var(--space-hairline);
-  }
-
-  div {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2xs);
-  }
-
-  strong {
-    font-size: var(--type-label);
-  }
-
-  span {
-    font-size: var(--type-small);
-    line-height: 1.35;
-  }
-}
-
 // Summary
 .training-summary {
   padding: 0 var(--ws-inset);

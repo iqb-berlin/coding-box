@@ -802,7 +802,7 @@
     },
     "apps/frontend/src/app/coding/components/coder-training/coder-training.component.ts": {
       "file": {
-        "max-lines": 1359
+        "max-lines": 1296
       },
       "functions": {}
     },
@@ -830,7 +830,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-job-definitions/coding-job-definitions.component.ts": {
       "file": {
-        "max-lines": 1016
+        "max-lines": 1002
       },
       "functions": {}
     },
@@ -859,13 +859,13 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1236
+        "max-lines": 1017
       },
       "functions": {}
     },
     "apps/frontend/src/app/coding/components/coding-results-comparison/coding-results-comparison.component.ts": {
       "file": {
-        "max-lines": 1301
+        "max-lines": 1241
       },
       "functions": {}
     },

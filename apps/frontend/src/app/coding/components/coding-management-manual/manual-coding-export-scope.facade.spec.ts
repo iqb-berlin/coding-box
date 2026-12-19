@@ -35,6 +35,22 @@ describe('ManualCodingExportScopeFacade', () => {
     expect(scope.getDefinitions()).toEqual([]);
   });
 
+  it('prefers an empty planning result over cached definitions and blocks a pending refresh', () => {
+    scope.loadJobDefinitionsForExport();
+    expect(scope.getDefinitions()).toEqual([{ id: 3 }]);
+    expect(scope.getDefinitions([])).toEqual([]);
+
+    const pending = new Subject<JobDefinition[]>();
+    getDefinitions.mockReturnValueOnce(pending);
+    scope.loadJobDefinitionsForExport();
+    expect(scope.ensureDefinitionsReady(false)).toBe(false);
+    expect(scope.getDefinitions()).toEqual([]);
+    pending.next([]);
+    pending.complete();
+    expect(scope.ensureDefinitionsReady(false)).toBe(true);
+    expect(scope.getDefinitions()).toEqual([]);
+  });
+
   it('cancels superseded requests and keeps the latest definitions and coders', () => {
     const olderDefinitions = new Subject<JobDefinition[]>();
     const olderCoders = new Subject<Coder[]>();

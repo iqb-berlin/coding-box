@@ -2968,6 +2968,8 @@
     "info-desc": "Jobdefinitionen dienen als Planungsvorlagen für Ihre Kodierjobs. Hier legen Sie vorab fest, welche Variablen bearbeitet werden sollen und wie viele Kodierer für Einfach- oder Doppelkodierungen eingesetzt werden. Sobald eine Definition geprüft und freigegeben wurde, können daraus die konkreten Kodierjobs für die Kodierer erzeugt werden.",
     "create-new": "Neue Definition erstellen",
     "loading": "Lade Jobdefinitionen...",
+    "load-failed": "Die Jobdefinitionen konnten nicht geladen werden.",
+    "retry": "Erneut versuchen",
     "bulk-creation-in-progress": "Kodier-Jobs werden erstellt...",
     "table-headers": {
       "id": "ID",

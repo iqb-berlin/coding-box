@@ -1,3 +1,4 @@
+import { By } from '@angular/platform-browser';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { computed, signal, WritableSignal } from '@angular/core';
@@ -35,7 +36,11 @@ import { DoubleCodedReviewComponent } from '../double-coded-review/double-coded-
 import { ManualCodingExportDialogComponent } from '../manual-coding-export-dialog/manual-coding-export-dialog.component';
 import { ManualCodingCompletionFacade } from './manual-coding-completion.facade';
 import { CodingManagementManualComponent } from './coding-management-manual.component';
+import { ManualCodingStatusPanelComponent } from './manual-coding-status-panel.component';
+import { ManualCodingExecutionTabComponent } from './manual-coding-execution-tab.component';
+import { ManualCodingTrainingTabComponent } from './manual-coding-training-tab.component';
 import { ManualCodingAggregationFacade } from './manual-coding-aggregation.facade';
+import { ManualCodingExportFacade } from './manual-coding-export.facade';
 import { ManualCodingExportScopeFacade } from './manual-coding-export-scope.facade';
 import { ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
 import { ManualCodingPlanningFacade } from './manual-coding-planning.facade';
@@ -1322,17 +1327,132 @@ describe('CodingManagementManualComponent', () => {
     expect(component.activeManualTab).toBe('completion');
   });
 
+  function manualStatusPanel(): ManualCodingStatusPanelComponent {
+    return fixture.debugElement.query(By.directive(ManualCodingStatusPanelComponent)).componentInstance;
+  }
+
+  function executionTab(): ManualCodingExecutionTabComponent {
+    component.selectedManualTabIndex.set(component.visibleManualCodingTabs.indexOf('execution'));
+    fixture.detectChanges();
+    return fixture.debugElement.query(By.directive(ManualCodingExecutionTabComponent)).componentInstance;
+  }
+
+  function trainingTab(): ManualCodingTrainingTabComponent {
+    component.selectedManualTabIndex.set(component.visibleManualCodingTabs.indexOf('training'));
+    fixture.detectChanges();
+    return fixture.debugElement.query(By.directive(ManualCodingTrainingTabComponent)).componentInstance;
+  }
+
+  it('keeps the execution and training information panels independent across tab changes', () => {
+    const root: HTMLElement = fixture.nativeElement;
+    component.goToManualTab('execution');
+    fixture.detectChanges();
+    const execution = root.querySelector<HTMLElement>('#manual-execution')!;
+    execution.querySelector<HTMLButtonElement>('.section-info-button')!.click();
+    fixture.detectChanges();
+    expect(execution.querySelector('.coding-jobs-info')).toBeTruthy();
+
+    component.goToManualTab('training');
+    fixture.detectChanges();
+    expect(execution.hidden).toBe(true);
+    expect(root.querySelector('#manual-support .coder-trainings-info')).toBeNull();
+
+    component.goToManualTab('execution');
+    fixture.detectChanges();
+    expect(root.querySelector('#manual-execution')).toBe(execution);
+    expect(execution.hidden).toBe(false);
+    expect(execution.querySelector('.coding-jobs-info')).toBeTruthy();
+  });
+
+  it('waits for the definitions before exporting or calculating reliability when planning has not rendered', () => {
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
+    const dialog = TestBed.inject(MatDialog);
+    const load = jest.spyOn(TestBed.inject(CodingJobBackendService), 'getJobDefinitions')
+      .mockReturnValue(new Subject());
+    fixture.debugElement.injector.get(ManualCodingExportScopeFacade).loadCodersForExport();
+
+    const tab = executionTab();
+    tab.openExecutionExport();
+    tab.openExecutionReliability();
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledWith(5);
+    expect(dialog.open).not.toHaveBeenCalled();
+  });
+
+  it('blocks execution exports and reliability while the mounted planning list is loading', () => {
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
+    const loading = signal(true);
+    const definitions = signal<{ id: number }[]>([]);
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      isLoading: loading,
+      loadFailed: signal(false),
+      jobDefinitions: definitions
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+    fixture.debugElement.injector.get(ManualCodingExportScopeFacade).loadCodersForExport();
+    const dialog = TestBed.inject(MatDialog);
+    executionTab();
+    const root: HTMLElement = fixture.nativeElement;
+    const button = (icon: string) => Array.from(root.querySelectorAll<HTMLButtonElement>('#manual-execution .manual-tab-actions button'))
+      .find(item => item.querySelector('mat-icon')?.textContent?.trim() === icon)!;
+    const actions = [button('download'), button('analytics')];
+    actions.forEach(action => {
+      expect(action.disabled).toBe(true);
+      action.click();
+    });
+    expect(dialog.open).not.toHaveBeenCalled();
+
+    definitions.set([{ id: 99 }]);
+    loading.set(false);
+    fixture.detectChanges();
+    actions.forEach(action => {
+      expect(action.disabled).toBe(false);
+      action.click();
+    });
+    expect(dialog.open).toHaveBeenCalledWith(ManualCodingExportDialogComponent, expect.objectContaining({
+      data: expect.objectContaining({ jobDefinitions: [expect.objectContaining({ id: 99 })] })
+    }));
+    expect(dialog.open).toHaveBeenCalledWith(CohensKappaStatisticsComponent, expect.objectContaining({
+      data: expect.objectContaining({ scope: { jobDefinitionIds: [99] } })
+    }));
+  });
+
+  it('waits for a successful planning retry before opening the export dialog', () => {
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
+    const refresh = jest.fn();
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      isLoading: signal(false),
+      loadFailed: signal(true),
+      jobDefinitions: signal([]),
+      refresh
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+    const scope = fixture.debugElement.injector.get(ManualCodingExportScopeFacade);
+    scope.loadCodersForExport();
+    scope.loadJobDefinitionsForExport();
+    const dialog = TestBed.inject(MatDialog);
+
+    executionTab().openExecutionExport();
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(dialog.open).not.toHaveBeenCalled();
+
+    refresh.mock.calls[0][0]([{ id: 109 }]);
+    expect(dialog.open).toHaveBeenCalledWith(ManualCodingExportDialogComponent, expect.objectContaining({
+      data: expect.objectContaining({ jobDefinitions: [expect.objectContaining({ id: 109 })] })
+    }));
+  });
+
   it('blocks transfer action without coding-manager permission', () => {
     const openTransferCodingCasesDialog = jest.fn();
     const snackBar = TestBed.inject(MatSnackBar);
     (snackBar.open as jest.Mock).mockClear();
     component.canApplyManualCodingResults.set(false);
     component.canManageManualCodingJobs.set(false);
-    jest.spyOn(component, 'productiveCodingJobsComponent').mockReturnValue({
+    const tab = executionTab();
+    jest.spyOn(tab, 'jobs').mockReturnValue({
       openTransferCodingCasesDialog
     } as unknown as ReturnType<CodingManagementManualComponent['productiveCodingJobsComponent']>);
 
-    component.openExecutionTransferCases();
+    tab.openExecutionTransferCases();
 
     expect(openTransferCodingCasesDialog).not.toHaveBeenCalled();
     expect(snackBar.open).toHaveBeenCalledWith(
@@ -1367,11 +1487,12 @@ describe('CodingManagementManualComponent', () => {
     (snackBar.open as jest.Mock).mockClear();
     component.canManageManualCodingJobs.set(true);
     component.canApplyManualCodingResults.set(false);
-    jest.spyOn(component, 'productiveCodingJobsComponent').mockReturnValue({
+    const tab = executionTab();
+    jest.spyOn(tab, 'jobs').mockReturnValue({
       openTransferCodingCasesDialog
     } as unknown as ReturnType<CodingManagementManualComponent['productiveCodingJobsComponent']>);
 
-    component.openExecutionTransferCases();
+    tab.openExecutionTransferCases();
 
     expect(openTransferCodingCasesDialog).toHaveBeenCalled();
     expect(snackBar.open).not.toHaveBeenCalled();
@@ -1759,18 +1880,18 @@ describe('CodingManagementManualComponent', () => {
       }
     });
 
-    expect(component.hasCodingFreshnessWarnings).toBe(true);
-    expect(component.manualCodingFreshnessPanelTitle).toBe(
+    expect(manualStatusPanel().codingFreshnessWarnings().length > 0).toBe(true);
+    expect(manualStatusPanel().freshnessPanel().title).toBe(
       'Auto-Coding starten'
     );
-    expect(component.manualCodingFreshnessSummaryText).toBe(
+    expect(manualStatusPanel().freshnessPanel().summary).toBe(
       '671 Aufgabenbearbeitungen benötigen Auto-Coding 1. ' +
         'Dabei werden 5098 Antwortwerte berücksichtigt.'
     );
-    expect(component.codingFreshnessWarnings).toHaveLength(1);
+    expect(manualStatusPanel().codingFreshnessWarnings()).toHaveLength(1);
     expect(
-      component.getManualFreshnessChipLabel(
-        component.codingFreshnessWarnings[0]
+      manualStatusPanel().getManualFreshnessChipLabel(
+        manualStatusPanel().codingFreshnessWarnings()[0]
       )
     ).toBe('Auto-Coding 1: 671 Aufgabenbearbeitungen starten');
   });
@@ -1791,8 +1912,8 @@ describe('CodingManagementManualComponent', () => {
       }
     });
 
-    expect(component.hasCodingFreshnessWarnings).toBe(false);
-    expect(component.manualCodingFreshnessPanelTitle).toBe(
+    expect(manualStatusPanel().codingFreshnessWarnings().length > 0).toBe(false);
+    expect(manualStatusPanel().freshnessPanel().title).toBe(
       'Kodierstand aktuell'
     );
   });
@@ -1816,21 +1937,21 @@ describe('CodingManagementManualComponent', () => {
       }
     });
 
-    expect(component.hasCodingFreshnessWarnings).toBe(true);
-    expect(component.manualCodingFreshnessPanelTitle).toBe(
+    expect(manualStatusPanel().codingFreshnessWarnings().length > 0).toBe(true);
+    expect(manualStatusPanel().freshnessPanel().title).toBe(
       'Auto-Coding 2 bereit'
     );
-    expect(component.manualCodingFreshnessSummaryText).toBe(
+    expect(manualStatusPanel().freshnessPanel().summary).toBe(
       'Die manuelle Kodierung ist abgeschlossen. ' +
         'Auto-Coding 2 kann nun für 671 Aufgabenbearbeitungen gestartet oder aktualisiert werden. ' +
         'Das betrifft 5098 Antwortwerte.'
     );
-    expect(component.manualCodingFreshnessExplanationText).toContain(
+    expect(manualStatusPanel().freshnessPanel().explanation).toContain(
       'Starten Sie Auto-Coding 2 in der Kodierübersicht.'
     );
     expect(
-      component.getManualFreshnessChipLabel(
-        component.codingFreshnessWarnings[0]
+      manualStatusPanel().getManualFreshnessChipLabel(
+        manualStatusPanel().codingFreshnessWarnings()[0]
       )
     ).toBe('Auto-Coding 2: 671 Aufgabenbearbeitungen starten');
   });
@@ -1851,8 +1972,8 @@ describe('CodingManagementManualComponent', () => {
       }
     });
 
-    expect(component.hasCodingFreshnessWarnings).toBe(false);
-    expect(component.manualCodingFreshnessPanelTitle).toBe(
+    expect(manualStatusPanel().codingFreshnessWarnings().length > 0).toBe(false);
+    expect(manualStatusPanel().freshnessPanel().title).toBe(
       'Kodierstand aktuell'
     );
   });
@@ -2720,13 +2841,14 @@ describe('CodingManagementManualComponent', () => {
   it('should open training reliability with available coder trainings', () => {
     const dialog = TestBed.inject(MatDialog);
     const training = { id: 7 };
-    jest.spyOn(component, 'coderTrainingsListComponent').mockReturnValue({
+    const tab = trainingTab();
+    jest.spyOn(tab, 'trainings').mockReturnValue({
       originalData: signal([training]),
       coderTrainings: signal([]),
       openResultsComparison: jest.fn()
     } as unknown as ReturnType<CodingManagementManualComponent['coderTrainingsListComponent']>);
 
-    component.openTrainingReliability();
+    tab.openTrainingReliability();
 
     expect(dialog.open).toHaveBeenCalledWith(
       CohensKappaStatisticsComponent,
@@ -2753,7 +2875,7 @@ describe('CodingManagementManualComponent', () => {
     jest.spyOn(fixture.debugElement.injector.get(ManualCodingExportScopeFacade), 'ensureDefinitionsReady').mockReturnValue(true);
     jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue(undefined);
 
-    component.openExecutionReliability();
+    executionTab().openExecutionReliability();
 
     expect(dialog.open).toHaveBeenCalledWith(
       CohensKappaStatisticsComponent,
@@ -2764,6 +2886,24 @@ describe('CodingManagementManualComponent', () => {
         }
       })
     );
+  });
+
+  it('closes the reliability dialog when its job definitions belong to the previous workspace', () => {
+    const app = TestBed.inject(AppService);
+    app.selectedWorkspaceId = 5;
+    const close = jest.fn();
+    const dialog = TestBed.inject(MatDialog);
+    (dialog.open as jest.Mock).mockReturnValueOnce({ close, afterClosed: () => new Subject() });
+    jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue({
+      isLoading: signal(false),
+      loadFailed: signal(false),
+      jobDefinitions: signal([{ id: 99 }])
+    } as unknown as ReturnType<CodingManagementManualComponent['codingJobDefinitionsComponent']>);
+
+    executionTab().openExecutionReliability();
+    expect(close).not.toHaveBeenCalled();
+    app.selectedWorkspaceId = 6;
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it('should start execution exports with cached job definition scope when no explicit result scope is provided', () => {
@@ -2799,7 +2939,7 @@ describe('CodingManagementManualComponent', () => {
     fixture.debugElement.injector.get(ManualCodingExportScopeFacade).loadCodersForExport();
     jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue(undefined);
 
-    component.openExecutionExport();
+    executionTab().openExecutionExport();
 
     expect(dialog.open).toHaveBeenCalledWith(
       ManualCodingExportDialogComponent,
@@ -3018,20 +3158,13 @@ describe('CodingManagementManualComponent', () => {
     });
 
     expect(snackBar.open).not.toHaveBeenCalled();
-    expect(component.isStartingManualExport()).toBe(false);
+    expect(fixture.debugElement.injector.get(ManualCodingExportFacade).isStarting()).toBe(false);
   });
 
   it('should wait for coder scope before opening execution export dialog', () => {
     const dialog = { open: jest.fn() };
-    const componentInternals = component as unknown as {
-      dialog: typeof dialog;
-      isLoadingCodersForExport: () => boolean;
-      appService: {
-        selectedWorkspaceId: number;
-      };
-    };
     Object.assign(TestBed.inject(MatDialog), dialog);
-    componentInternals.appService.selectedWorkspaceId = 5;
+    TestBed.inject(AppService).selectedWorkspaceId = 5;
     jest.spyOn(fixture.debugElement.injector.get(ManualCodingExportScopeFacade), 'getDefinitions').mockReturnValue([
       {
         id: 11,
@@ -3041,10 +3174,10 @@ describe('CodingManagementManualComponent', () => {
       }
     ]);
     jest.spyOn(fixture.debugElement.injector.get(ManualCodingExportScopeFacade), 'ensureDefinitionsReady').mockReturnValue(true);
-    expect(componentInternals.isLoadingCodersForExport()).toBe(false);
+    expect(fixture.debugElement.injector.get(ManualCodingExportScopeFacade).isLoadingCodersForExport()).toBe(false);
     jest.spyOn(component, 'codingJobDefinitionsComponent').mockReturnValue(undefined);
 
-    component.openExecutionExport();
+    executionTab().openExecutionExport();
 
     expect(dialog.open).not.toHaveBeenCalled();
     expect(fixture.debugElement.injector.get(ManualCodingExportScopeFacade).ensureCodersReady()).toBe(true);
@@ -3052,13 +3185,14 @@ describe('CodingManagementManualComponent', () => {
 
   it('should open training discussion in within-training mode', () => {
     const openResultsComparison = jest.fn();
-    jest.spyOn(component, 'coderTrainingsListComponent').mockReturnValue({
+    const tab = trainingTab();
+    jest.spyOn(tab, 'trainings').mockReturnValue({
       originalData: [],
       coderTrainings: signal([]),
       openResultsComparison
     } as unknown as ReturnType<CodingManagementManualComponent['coderTrainingsListComponent']>);
 
-    component.openTrainingDiscussion();
+    tab.openComparison('within-training');
 
     expect(openResultsComparison).toHaveBeenCalledWith(
       undefined,
@@ -3068,11 +3202,12 @@ describe('CodingManagementManualComponent', () => {
 
   it('should open training comparison in between-trainings mode', () => {
     const openResultsComparison = jest.fn();
-    jest.spyOn(component, 'coderTrainingsListComponent').mockReturnValue({
+    const tab = trainingTab();
+    jest.spyOn(tab, 'trainings').mockReturnValue({
       openResultsComparison
     } as unknown as ReturnType<CodingManagementManualComponent['coderTrainingsListComponent']>);
 
-    component.openTrainingComparison();
+    tab.openComparison('between-trainings');
 
     expect(openResultsComparison).toHaveBeenCalledWith(
       undefined,

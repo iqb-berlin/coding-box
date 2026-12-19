@@ -19,15 +19,12 @@ export class ManualCodingViewState {
 
   readonly selectedManualTabIndex = signal(0);
   readonly showVariableBundlesInfo = signal(false);
-  readonly showCoderTrainingsInfo = signal(false);
-  readonly showCodingJobsInfo = signal(false);
   readonly showEmptyResponsesDetails = signal(false);
   readonly showDuplicateValuesDetails = signal(false);
   readonly showProgressInfo = signal(false);
   readonly showTotalDetails = signal(false);
   readonly showVariableCoverageInfo = signal(false);
   readonly showAppliedResultsInfo = signal(false);
-  readonly showCaseCoverageInfo = signal(false);
 
   markRendered(tab: ManualCodingTab): void {
     if (!this.rendered()[tab]) this.rendered.update(value => ({ ...value, [tab]: true }));

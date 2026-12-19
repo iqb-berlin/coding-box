@@ -2,7 +2,9 @@ import { DestroyRef, Injectable, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { Observable, filter, map } from 'rxjs';
+import {
+  Observable, filter, finalize, map, take, takeUntil
+} from 'rxjs';
 import { AppService } from '../../../core/services/app.service';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
@@ -65,9 +67,13 @@ export class ManualCodingReviewFacade {
   }
 
   private openReliability(data: CohensKappaStatisticsDialogData): void {
-    this.dialog.open(CohensKappaStatisticsComponent, {
+    const dialog = this.dialog.open(CohensKappaStatisticsComponent, {
       width: '95vw', maxWidth: '1200px', height: '90vh', data
     });
+    const unregister = this.destroyRef.onDestroy(() => dialog.close());
+    this.app.selectedWorkspaceId$.pipe(
+      take(1), takeUntil(dialog.afterClosed()), takeUntilDestroyed(this.destroyRef), finalize(unregister)
+    ).subscribe(() => dialog.close());
   }
 
   reviewApplied(canApplyResults: boolean): Observable<void> {

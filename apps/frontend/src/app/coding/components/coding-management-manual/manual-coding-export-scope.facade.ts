@@ -48,13 +48,14 @@ export class ManualCodingExportScopeFacade {
   }
 
   getDefinitions(renderedDefinitions?: JobDefinition[]): JobDefinition[] {
-    if (renderedDefinitions?.length) return renderedDefinitions;
+    if (renderedDefinitions !== undefined) return renderedDefinitions;
     return this.jobDefinitionsForExportWorkspaceId === this.appService.selectedWorkspaceId ? this.jobDefinitionsForExport : [];
   }
 
   ensureDefinitionsReady(hasRenderedDefinitions: boolean): boolean {
     const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId || hasRenderedDefinitions || (this.hasLoadedJobDefinitionsForExport && this.jobDefinitionsForExportWorkspaceId === workspaceId)) return true;
+    if (!workspaceId) return false;
+    if (hasRenderedDefinitions || (this.hasLoadedJobDefinitionsForExport && this.jobDefinitionsForExportWorkspaceId === workspaceId)) return true;
     if (!this.isLoadingJobDefinitionsForExport) this.loadJobDefinitionsForExport();
     return false;
   }
@@ -77,13 +78,10 @@ export class ManualCodingExportScopeFacade {
       return;
     }
 
-    if (this.jobDefinitionsForExportWorkspaceId !== workspaceId) {
-      this.jobDefinitionsForExport = [];
-      this.hasLoadedJobDefinitionsForExport = false;
-      this.jobDefinitionsForExportWorkspaceId = workspaceId;
-    }
-
     this.definitionsRequest?.unsubscribe();
+    this.jobDefinitionsForExport = [];
+    this.hasLoadedJobDefinitionsForExport = false;
+    this.jobDefinitionsForExportWorkspaceId = workspaceId;
     this.isLoadingJobDefinitionsForExport = true;
     this.definitionsRequest = this.codingJobBackendService
       .getJobDefinitions(workspaceId)

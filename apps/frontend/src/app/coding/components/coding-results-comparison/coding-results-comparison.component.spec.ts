@@ -81,6 +81,7 @@ describe('CodingResultsComparisonComponent', () => {
 
   let component: CodingResultsComparisonComponent;
   let fixture: ComponentFixture<CodingResultsComparisonComponent>;
+  const reliability = () => fixture.debugElement.injector.get(TrainingReliabilityFacade);
   const setDiscussionDraft = (responseId: number, patch: { codeValue?: string; score?: number | null; notes?: string }): void => {
     fixture.debugElement.injector.get(TrainingDiscussionEditorFacade).patchDraft(responseId, patch);
   };
@@ -455,8 +456,8 @@ describe('CodingResultsComparisonComponent', () => {
     jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation();
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.setWeightingMethod(false);
-    component.setCalculationLevel(false);
+    reliability().setWeightingMethod(false);
+    reliability().setCalculationLevel(false);
     component.codersFormControl.setValue([11, 12, 13]);
     provideKappaStatistics({
       variables: [],
@@ -515,8 +516,6 @@ describe('CodingResultsComparisonComponent', () => {
       onComparisonSortChange(sort: { active: string; direction: 'asc' }): void;
       onTrainingForWithinChange(): void;
       onCoderSelectionChange(): void;
-      toggleWeightingMethod(): void;
-      toggleCalculationLevel(): void;
     };
     if (action === 'page') actions.onComparisonPageChange({ pageIndex: 1, pageSize: 50, length: 100 });
     if (action === 'sort') actions.onComparisonSortChange({ active: 'responseId', direction: 'asc' });
@@ -534,12 +533,12 @@ describe('CodingResultsComparisonComponent', () => {
       actions.onCoderSelectionChange();
     }
     if (action === 'weighting') {
-      component.setWeightingMethod(false);
-      actions.toggleWeightingMethod();
+      reliability().setWeightingMethod(false);
+      component.reloadReliability();
     }
     if (action === 'level') {
-      component.setCalculationLevel(false);
-      actions.toggleCalculationLevel();
+      reliability().setCalculationLevel(false);
+      component.reloadReliability();
     }
     const keepsExport = action === 'page' || action === 'sort' || action === 'filter';
     expect(component.isExportingReliability()).toBe(keepsExport);
@@ -2631,8 +2630,8 @@ describe('CodingResultsComparisonComponent', () => {
     component.onModeChange();
 
     expect(component.kappaStatistics()).toBeNull();
-    expect(component.originalKappaStatistics()).toBeNull();
-    expect(component.variableKappaSummaries()).toEqual([]);
+    expect(reliability().originalStatistics()).toBeNull();
+    expect(reliability().variableKappaSummaries()).toEqual([]);
   });
 
   it('should render mean kappa summaries per variable', () => {
@@ -2718,7 +2717,7 @@ describe('CodingResultsComparisonComponent', () => {
       }
     });
 
-    component.setWeightingMethod(true);
+    reliability().setWeightingMethod(true);
     fixture.detectChanges();
 
     const summaryTable: HTMLElement | null = fixture.nativeElement.querySelector('.variable-mean-table');
@@ -2726,18 +2725,18 @@ describe('CodingResultsComparisonComponent', () => {
     const tableText = summaryTable?.textContent?.replace(/\s+/g, ' ');
     const inlineSummaryText = inlineSummary?.textContent?.replace(/\s+/g, ' ');
 
-    expect(component.variableKappaSummaries()).toHaveLength(1);
-    expect(component.variableKappaSummaries()[0]).toMatchObject({
+    expect(reliability().variableKappaSummaries()).toHaveLength(1);
+    expect(reliability().variableKappaSummaries()[0]).toMatchObject({
       key: 'U1::V1',
       unitName: 'U1',
       variableId: 'V1',
       caseCount: 1,
       validPairCount: 15
     });
-    expect(component.variableKappaSummaries()[0].meanKappa).toBeCloseTo(0.84, 10);
-    expect(component.variableKappaSummaries()[0].meanBrennanPredigerKappa).toBeCloseTo(0.9, 10);
-    expect(component.variableKappaSummaries()[0].fleissKappa).toBeCloseTo(0.75, 10);
-    expect(component.variableKappaSummaries()[0].meanAgreement).toBeCloseTo(0.866666, 5);
+    expect(reliability().variableKappaSummaries()[0].meanKappa).toBeCloseTo(0.84, 10);
+    expect(reliability().variableKappaSummaries()[0].meanBrennanPredigerKappa).toBeCloseTo(0.9, 10);
+    expect(reliability().variableKappaSummaries()[0].fleissKappa).toBeCloseTo(0.75, 10);
+    expect(reliability().variableKappaSummaries()[0].meanAgreement).toBeCloseTo(0.866666, 5);
     expect(tableText).toContain('Mittelwerte je Variable');
     expect(tableText).toContain('Gültige Paarwerte');
     expect(tableText).toContain('U1 - V1');
@@ -2787,7 +2786,7 @@ describe('CodingResultsComparisonComponent', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
     component.showKappaStatistics.set(true);
-    component.setWeightingMethod(false);
+    reliability().setWeightingMethod(false);
     component.codersFormControl.setValue([1, 2, 3]);
     component.withinTrainingData = [
       {
@@ -2870,14 +2869,14 @@ describe('CodingResultsComparisonComponent', () => {
       }
     });
 
-    expect(component.variableKappaSummaries()[0].meanKappa).toBeCloseTo(0.85, 10);
-    expect(component.variableKappaSummaries()[0].meanAgreement).toBeCloseTo(0.85, 10);
+    expect(reliability().variableKappaSummaries()[0].meanKappa).toBeCloseTo(0.85, 10);
+    expect(reliability().variableKappaSummaries()[0].meanAgreement).toBeCloseTo(0.85, 10);
   });
 
   it('should exclude null kappa pairs from filtered workspace average kappa denominator', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.setWeightingMethod(true);
+    reliability().setWeightingMethod(true);
     component.codersFormControl.setValue([1, 2, 3]);
     provideKappaStatistics({
       variables: [{
@@ -2938,7 +2937,7 @@ describe('CodingResultsComparisonComponent', () => {
   it('should preserve precise workspace kappa averages returned by the backend', () => {
     component.comparisonMode = 'within-training';
     component.selectedTrainingForWithin = 5;
-    component.setWeightingMethod(true);
+    reliability().setWeightingMethod(true);
     component.codersFormControl.setValue([1, 2, 3]);
     provideKappaStatistics({
       variables: [{
@@ -3051,10 +3050,10 @@ describe('CodingResultsComparisonComponent', () => {
           calculationLevel: 'code'
         }
       });
-      const previousStatistics = component.originalKappaStatistics();
+      const previousStatistics = reliability().originalStatistics();
       Object.freeze(previousStatistics?.workspaceSummary);
       Object.freeze(previousStatistics);
-      component.setWeightingMethod(true);
+      reliability().setWeightingMethod(true);
 
       expect(component.kappaStatistics()).not.toBe(previousStatistics);
       expect(component.kappaStatistics()?.workspaceSummary).not.toBe(previousStatistics?.workspaceSummary);
@@ -3118,7 +3117,7 @@ describe('CodingResultsComparisonComponent', () => {
           calculationLevel: 'code'
         }
       });
-      component.setWeightingMethod(false);
+      reliability().setWeightingMethod(false);
 
       // Unweighted mean: (0.8 + 0.9) / 2 = 0.85
       expect(component.kappaStatistics()?.workspaceSummary.meanAgreement).toBeCloseTo(0.85, 4);

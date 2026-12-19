@@ -6,15 +6,10 @@ import { TranslateModule } from '@ngx-translate/core';
 import { MatButton, MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatDivider } from '@angular/material/divider';
-import { MatCheckbox } from '@angular/material/checkbox';
-import { MatFormField, MatHint, MatLabel } from '@angular/material/form-field';
-import { MatInput } from '@angular/material/input';
-import { MatSelect, MatOption } from '@angular/material/select';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatDialog } from '@angular/material/dialog';
-import { MatRadioModule } from '@angular/material/radio';
 import {
   ReactiveFormsModule,
   FormArray,
@@ -23,6 +18,7 @@ import {
 import {
   map, startWith, catchError, merge, of
 } from 'rxjs';
+import { TrainingSettingsComponent } from './training-settings.component';
 import { VariableGrouping, groupTrainingVariables, markTrainingVariableOverlaps } from './training-variable-groups';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TrainingParticipantSelectionComponent } from './training-participant-selection.component';
@@ -38,14 +34,13 @@ import { CodingTrainingBackendService } from '../../services/coding-training-bac
 import { AppService } from '../../../core/services/app.service';
 import { SessionRecoveryService } from '../../../core/services/session-recovery.service';
 import { BackendMessageTranslatorService } from '../../services/backend-message-translator.service';
-import { CoderTraining, CaseSelectionMode } from '../../models/coder-training.model';
+import { CoderTraining } from '../../models/coder-training.model';
 import {
   CoderTrainingForm, CoderTrainingFormValue, TrainingVariableForm, createCoderTrainingForm,
   createTrainingVariableForm, trainingAssignments, getTrainingAvailableCaseCount, getTrainingVariableSampleLimit, hasCoderTrainingLabel,
   hasValidTrainingCaseCounts, hasValidTrainingReferenceMode, updateTrainingReferenceModeValidation, updateTrainingVariableSampleLimit
 } from './coder-training-form';
 import {
-  getDuplicateTrainingLabelMatches,
   getTrainingOptionMeta,
   getTrainingOptionTitle
 } from '../../utils/coder-training-display';
@@ -79,18 +74,11 @@ interface BundleOrderingOverride {
     MatButton,
     MatIcon,
     MatDivider,
-    MatCheckbox,
-    MatFormField,
-    MatLabel,
-    MatInput,
-    MatSelect,
-    MatOption,
+    TrainingSettingsComponent,
     MatProgressSpinner,
     ReactiveFormsModule,
     MatIconButton,
-    MatTooltip,
-    MatHint,
-    MatRadioModule
+    MatTooltip
   ],
   templateUrl: './coder-training.component.html',
   styleUrls: ['./coder-training.component.scss']
@@ -614,29 +602,6 @@ export class CoderTrainingComponent implements OnInit, OnDestroy {
     return this.isEditMode ? this.uiTranslate('coding-management-manual.buttons.refresh-training-aria') : this.uiTranslate('ui-text.coder-training.create-jobs');
   }
 
-  getDuplicateTrainingLabelMatches(): CoderTraining[] {
-    return getDuplicateTrainingLabelMatches(
-      this.availableTrainings(),
-      this.trainingForm.controls.trainingLabel.value,
-      this.editTraining()?.id
-    );
-  }
-
-  hasDuplicateTrainingLabel(): boolean {
-    return this.getDuplicateTrainingLabelMatches().length > 0;
-  }
-
-  getDuplicateTrainingLabelWarning(): string {
-    const matches = this.getDuplicateTrainingLabelMatches();
-    if (matches.length === 0) {
-      return '';
-    }
-
-    const ids = matches.slice(0, 3).map(training => `ID ${training.id}`).join(', ');
-    const suffix = matches.length > 3 ? this.uiTranslate('ui-text.coder-training.more-trainings', { value1: matches.length - 3 }) : '';
-    return this.uiTranslate('ui-text.coder-training.duplicate-label-warning', { ids: ids, suffix: suffix });
-  }
-
   getTrainingOptionTitle(training: CoderTraining): string {
     return getTrainingOptionTitle(training);
   }
@@ -677,40 +642,6 @@ export class CoderTrainingComponent implements OnInit, OnDestroy {
     }
 
     return bundle.variables.filter(variable => !this.isVariableDerived(variable)).length;
-  }
-
-  protected getCaseSelectionModeLabel(mode?: CaseSelectionMode | null): string {
-    switch (mode || 'oldest_first') {
-      case 'oldest_first':
-        return this.uiTranslate('ui-text.coder-training.oldest-first');
-      case 'newest_first':
-        return this.uiTranslate('ui-text.coder-training.newest-first');
-      case 'random':
-        return this.uiTranslate('ui-text.coder-training.random-cases');
-      case 'random_per_testgroup':
-        return this.uiTranslate('ui-text.coder-training.random-per-group');
-      case 'random_testgroups':
-        return this.uiTranslate('ui-text.coder-training.random-groups');
-      default:
-        return this.uiTranslate('ui-text.coder-training.oldest-first');
-    }
-  }
-
-  protected getCaseSelectionModeDescription(mode?: CaseSelectionMode | null): string {
-    switch (mode || 'oldest_first') {
-      case 'oldest_first':
-        return this.uiTranslate('ui-text.coder-training.oldest-first-description');
-      case 'newest_first':
-        return this.uiTranslate('ui-text.coder-training.newest-first-description');
-      case 'random':
-        return this.uiTranslate('ui-text.coder-training.random-cases-description');
-      case 'random_per_testgroup':
-        return this.uiTranslate('ui-text.coder-training.random-per-group-description');
-      case 'random_testgroups':
-        return this.uiTranslate('ui-text.coder-training.random-groups-description');
-      default:
-        return this.uiTranslate('ui-text.coder-training.oldest-first-description');
-    }
   }
 
   protected getCaseOrderingModeLabel(mode?: 'continuous' | 'alternating' | null): string {

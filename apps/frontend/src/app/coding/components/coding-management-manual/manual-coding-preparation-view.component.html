@@ -526,3 +526,65 @@
     }
   </div>
 </div>
+
+<div class="variable-bundle-container manual-section-block">
+  <h3 class="manual-section-title">
+    {{ 'coding-management-manual.titles.variable-bundles' | translate }}
+    <button
+      mat-icon-button
+      (click)="
+        showVariableBundlesInfo.set(!showVariableBundlesInfo())
+      "
+      [matTooltip]="
+        'coding-management-manual.variable-bundles.info-tooltip'
+          | translate
+      "
+      [attr.aria-label]="
+        'coding-management-manual.variable-bundles.info-tooltip'
+          | translate
+      "
+      class="section-info-button"
+    >
+      <mat-icon class="section-info-icon">info</mat-icon>
+    </button>
+  </h3>
+  @if (showVariableBundlesInfo()) {
+    <div class="info-alert variable-bundles-info">
+      <mat-icon class="info-alert-icon">layers</mat-icon>
+      <div class="info-alert-content">
+        <strong>{{
+          'coding-management-manual.variable-bundles.info-title'
+            | translate
+        }}</strong>
+        <span>{{
+          'coding-management-manual.variable-bundles.info-desc'
+            | translate
+        }}</span>
+      </div>
+    </div>
+  }
+  @if (showLoadHint()) {
+    <div class="info-alert manual-refresh-hint">
+      <mat-icon class="info-alert-icon">refresh</mat-icon>
+      <div class="info-alert-content">
+        <strong>{{
+          'coding-management-manual.manual-load-hint.title'
+            | translate
+        }}</strong>
+        <span>{{
+          'coding-management-manual.manual-load-hint.preparation'
+            | translate
+        }}</span>
+      </div>
+    </div>
+  }
+  @if (renderBundles()) {
+    @defer (on immediate) {
+      <coding-box-variable-bundle-manager></coding-box-variable-bundle-manager>
+    } @loading (after 100ms) {
+      <p role="status">{{ 'deferred-view.loading' | translate }}</p>
+    } @error {
+      <p role="alert">{{ 'deferred-view.error' | translate }}</p>
+    }
+  }
+</div>

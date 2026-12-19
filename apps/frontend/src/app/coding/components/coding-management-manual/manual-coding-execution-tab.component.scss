@@ -1,0 +1,12 @@
+@use './manual-coding-views' as views;
+
+@include views.tab;
+@include views.card;
+@include views.responsive;
+@include views.loading;
+@include views.animations;
+@include views.button;
+
+:host-context(.statistics-content) {
+  @include views.content;
+}
