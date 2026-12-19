@@ -3,9 +3,9 @@ import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
 import { MatDialogModule, MAT_DIALOG_DATA } from '@angular/material/dialog';
 import type { MatDialogRef } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { BehaviorSubject, Observable } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 
 export type TestResultsImportProgressPhase =
   | 'uploading'
@@ -47,7 +47,7 @@ export interface TestResultsImportProgressHandle {
     CommonModule,
     MatDialogModule,
     MatIconModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatProgressSpinner
   ],
   templateUrl: './test-results-import-progress-dialog.component.html',

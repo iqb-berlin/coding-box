@@ -361,20 +361,6 @@ interface ReplayFrequencyData {
         min-height: 0;
       }
 
-      .tabs ::ng-deep .mat-mdc-tab-body-wrapper {
-        flex: 1;
-        min-height: 0;
-      }
-
-      .tabs ::ng-deep .mat-mdc-tab-body {
-        height: 100%;
-      }
-
-      .tabs ::ng-deep .mat-mdc-tab-body-content {
-        height: 100%;
-        overflow: auto;
-      }
-
       .loading-container {
         display: flex;
         flex-direction: column;
@@ -384,15 +370,15 @@ interface ReplayFrequencyData {
       }
 
       .chart-container {
-        padding: 12px 0;
+        padding: var(--space-compact) 0;
       }
 
       .charts-row {
         display: flex;
         flex-direction: row;
         justify-content: space-between;
-        gap: 20px;
-        margin-bottom: 20px;
+        gap: var(--space-roomy);
+        margin-bottom: var(--space-roomy);
       }
 
       .chart-column {
@@ -412,30 +398,30 @@ interface ReplayFrequencyData {
       }
 
       .stats-container {
-        margin: 20px 0;
+        margin: var(--space-roomy) 0;
       }
 
       .source-summary {
-        margin: 0 0 12px;
+        margin: 0 0 var(--space-compact);
       }
 
       .source-summary-grid {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 16px;
+        gap: var(--space-md);
       }
 
       .source-summary-item {
         display: flex;
         flex-direction: column;
-        gap: 6px;
+        gap: var(--space-xs-plus);
         min-width: 0;
       }
 
       .stat-item {
         display: flex;
         justify-content: space-between;
-        margin-bottom: 8px;
+        margin-bottom: var(--space-sm);
       }
 
       .stat-label {
@@ -444,16 +430,16 @@ interface ReplayFrequencyData {
 
       .error-item {
         display: flex;
-        margin-bottom: 12px;
-        padding: 8px;
-        border-bottom: 1px solid #eee;
+        margin-bottom: var(--space-compact);
+        padding: var(--space-sm);
+        border-bottom: 1px solid var(--ui-surface-muted);
       }
 
       .error-count {
         font-weight: bold;
         min-width: 40px;
-        margin-right: 16px;
-        color: #d32f2f;
+        margin-right: var(--space-md);
+        color: var(--ui-error);
       }
 
       .error-message {

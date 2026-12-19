@@ -46,25 +46,25 @@ export interface ApplyEmptyCodingDialogData {
   styles: [`
     .header-icon {
       vertical-align: middle;
-      margin-right: 8px;
+      margin-right: var(--space-sm);
     }
     mat-dialog-content {
       min-width: 500px;
     }
     .coding-info-box {
-      background-color: #f5f5f5;
-      padding: 12px;
-      border-radius: 4px;
-      margin: 16px 0;
-      border-left: 4px solid #3f51b5;
+      background-color: var(--ui-canvas);
+      padding: var(--space-compact);
+      border-radius: var(--radius-sm);
+      margin: var(--space-md) 0;
+      border-left: 4px solid var(--ui-indigo);
     }
     .coding-info-box ul {
-      margin: 8px 0 0 0;
-      padding-left: 20px;
+      margin: var(--space-sm) 0 0 0;
+      padding-left: var(--space-roomy);
     }
     .warning-hint {
-      font-size: 0.9em;
-      color: #666;
+      font-size: var(--type-label);
+      color: var(--ui-muted);
       font-style: italic;
     }
   `]

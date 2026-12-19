@@ -1,9 +1,9 @@
 @mixin styles {
   .booklet-navigation {
     background-color: var(--ws-canvas);
-    padding: 12px 20px;
+    padding: var(--space-compact) var(--space-roomy);
     border-bottom: 1px solid var(--ws-line);
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    box-shadow: 0 2px 4px color-mix(in srgb, var(--ui-shadow) 5%, transparent);
     z-index: 10;
   }
 
@@ -18,12 +18,12 @@
 
   .nav-button {
     background-color: var(--primary);
-    color: white;
+    color: var(--ui-on-dark);
     border: none;
-    border-radius: 8px;
-    padding: 8px;
+    border-radius: var(--radius-md);
+    padding: var(--space-sm);
     justify-content: center;
-    font-size: 14px;
+    font-size: var(--type-label);
     font-weight: 500;
     cursor: pointer;
     display: flex;
@@ -31,37 +31,37 @@
     transition: background-color 0.2s ease;
 
     &:hover {
-      background-color: #07465e;
+      background-color: var(--ui-header);
     }
 
     &:disabled {
-      background-color: #cccccc;
+      background-color: var(--ui-line);
       cursor: not-allowed;
     }
   }
 
   .prev-button {
     .nav-icon {
-      margin-right: 8px;
+      margin-right: var(--space-sm);
     }
   }
 
   .next-button {
     .nav-icon {
-      margin-left: 8px;
+      margin-left: var(--space-sm);
     }
   }
 
   .unit-position {
     display: flex;
     align-items: center;
-    font-size: 16px;
+    font-size: var(--type-body);
     font-weight: 500;
-    color: #333;
-    background-color: white;
-    padding: 6px 16px;
-    border-radius: 20px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    color: var(--ui-ink);
+    background-color: var(--ui-surface);
+    padding: var(--space-xs-plus) var(--space-md);
+    border-radius: var(--radius-2xl);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
   }
 
   .current-position {
@@ -70,11 +70,11 @@
   }
 
   .position-separator {
-    margin: 0 4px;
-    color: #757575;
+    margin: 0 var(--space-xs);
+    color: var(--ui-subtle);
   }
 
   .total-units {
-    color: #757575;
+    color: var(--ui-subtle);
   }
 }

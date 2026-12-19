@@ -45,7 +45,7 @@ export interface CodingJobCommentDialogData {
   styles: [`
     .comment-input {
       width: 100%;
-      margin-top: 16px;
+      margin-top: var(--space-md);
     }
 
     mat-dialog-content {
@@ -53,8 +53,8 @@ export interface CodingJobCommentDialogData {
     }
 
     mat-dialog-actions {
-      margin-top: 16px;
-      padding: 8px 16px;
+      margin-top: var(--space-md);
+      padding: var(--space-sm) var(--space-md);
     }
   `],
   imports: [

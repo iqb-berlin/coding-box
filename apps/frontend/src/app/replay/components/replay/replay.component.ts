@@ -19,7 +19,7 @@ import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
-import { replayKeyboardAction } from './replay-keyboard-policy';
+import { replayKeyboardAction, replayKeyboardFocus } from './replay-keyboard-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
 import { FileService } from '../../../shared/services/file/file.service';
@@ -51,7 +51,7 @@ import { ReplaySessionLoaderService } from '../../services/replay-session-loader
 import { ReplayRecoveryContext, ReplayRecoveryDraft, ReplayRecoveryService } from './replay-recovery.service';
 import { ReplayPayloadFacade } from './replay-payload.facade';
 import { ReplayAnchorHighlightService } from './replay-anchor-highlight.service';
-import { ReplayPanelResizeDirective } from './replay-panel-resize.directive';
+import { SplitViewComponent } from '../../../shared/components/split-view/split-view.component';
 import { ReplayWatermarkDirective } from './replay-watermark.directive';
 import { ReplayAuthSessionService } from './replay-auth-session.service';
 import { ReplayRouteSessionService } from './replay-route-session.service';
@@ -90,7 +90,7 @@ interface PendingReplayNotesCommit {
     ReactiveFormsModule,
     TranslateModule,
     UnitPlayerComponent,
-    ReplayPanelResizeDirective,
+    SplitViewComponent,
     ReplayWatermarkDirective,
     SpinnerComponent,
     FormsModule,
@@ -192,7 +192,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   // Resize handle state
   protected readonly codePanelWidth = signal<number>(350);
-  protected readonly isResizing = signal<boolean>(false);
 
   ngOnInit(): void {
     this.appService.selectedWorkspaceId$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(workspaceId => {
@@ -1300,7 +1299,6 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     if (this.shortcutsDisabled()) return;
     const keyboardEvent = event as KeyboardEvent;
     const activeElement = document.activeElement as HTMLElement | null;
-    const inputFocused = activeElement?.matches('input, textarea') === true;
     const units = this.unitsData();
     const currentUnit = units?.units[units.currentUnitIndex];
     const variableId = currentUnit?.variableId || this.codingService.currentVariableId;
@@ -1313,7 +1311,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       ));
     const action = replayKeyboardAction({
       key: keyboardEvent.key,
-      inputFocused,
+      focus: replayKeyboardFocus(activeElement),
       authenticationBlocked,
       codingMode,
       currentIndex: units?.currentUnitIndex ?? 0,

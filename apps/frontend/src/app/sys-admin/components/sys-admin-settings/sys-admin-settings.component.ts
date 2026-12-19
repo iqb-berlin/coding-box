@@ -11,8 +11,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
 import { MatSnackBar } from '@angular/material/snack-bar';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { AppService, standardLogo } from '../../../core/services/app.service';
 import { LogoService } from '../../../core/services/logo.service';
 import { SystemSettingsService } from '../../../core/services/system-settings.service';
@@ -39,7 +39,7 @@ import { TestcenterSettingsComponent } from '../testcenter-settings/testcenter-s
     MatFormFieldModule,
     MatIconModule,
     MatInputModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatSlideToggleModule
   ]
 })

@@ -1,5 +1,5 @@
 .history {
-  border-top: 1px solid #d9e2e5;
+  border-top: 1px solid var(--ui-line);
   border-radius: 0;
   box-shadow: none;
 }
@@ -7,20 +7,20 @@
 mat-expansion-panel-header {
   height: auto;
   min-height: 52px;
-  padding-inline: 16px;
+  padding-inline: var(--space-md);
 }
 
 table {
   width: 100%;
-  margin-top: 16px;
+  margin-top: var(--space-md);
   border-collapse: collapse;
   text-align: left;
   font-variant-numeric: tabular-nums;
 }
 
 th, td {
-  padding: 8px;
-  border-bottom: 1px solid #d9e2e5;
+  padding: var(--space-sm);
+  border-bottom: 1px solid var(--ui-line);
 }
 
 th {
@@ -28,13 +28,13 @@ th {
 }
 
 thead {
-  background: #f2f6f7;
+  background: var(--ui-canvas);
 }
 
 .actions {
   button {
-    margin-inline-start: -8px;
-    margin-inline-end: 8px;
+    margin-inline-start: calc(-1 * var(--space-sm));
+    margin-inline-end: var(--space-sm);
     letter-spacing: normal;
   }
 }
@@ -57,19 +57,19 @@ thead {
   }
 
   tr {
-    padding-block: 12px;
-    border-top: 1px solid #d9e2e5;
+    padding-block: var(--space-compact);
+    border-top: 1px solid var(--ui-line);
   }
 
   th, td {
-    padding: 3px 0;
+    padding: var(--space-2xs) 0;
     border: 0;
   }
 
   td {
     display: flex;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-sm);
   }
 
   .mobile-label {

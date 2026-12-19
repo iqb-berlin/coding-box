@@ -10,27 +10,27 @@
     .navigation {
       @include mat.tabs-overrides((
         container-height: 48px,
-        label-text-size: 0.9375rem,
+        label-text-size: var(--type-subtitle),
         label-text-tracking: normal,
-        inactive-label-text-color: #435d65,
+        inactive-label-text-color: var(--ui-muted),
         active-indicator-height: 3px,
-        divider-color: #d7e4e6,
+        divider-color: var(--ui-line),
         divider-height: 1px,
       ));
 
       flex: none;
       // Material measures the whole nav element to decide when to show pagination.
       margin-inline: var(--ws-gutter);
-      background: white;
+      background: var(--ui-surface);
       max-width: 100%;
 
       a {
         min-width: 0;
-        padding-inline: clamp(0.75rem, 1.4vw, 1.25rem);
+        padding-inline: clamp(var(--space-compact), 1.4vw, var(--space-roomy));
 
         // Material ignores overflow below 5px. Let that tolerance fall beyond the last tab.
         &:last-child {
-          margin-inline-end: 5px;
+          margin-inline-end: var(--space-tab-edge);
         }
       }
 
@@ -50,46 +50,46 @@
 
   .app--workspace,
   body:has(.app--workspace, .app--home) > .cdk-overlay-container {
-    --ws-ink: #193b47;
-    --ws-muted: #48636d;
-    --ws-line: #d3e2e5;
-    --ws-canvas: #f3f7f7;
-    --ws-tint: #e6f5f4;
-    --ws-success: #28753c;
-    --ws-warning: #855000;
-    --ws-error: #8c2822;
-    --ws-error-line: #ba342c;
-    --ws-error-bg: #fff3f1;
-    --ws-gutter: clamp(10px, 1.7vw, 24px);
-    --ws-inset: clamp(12px, 1.5vw, 18px);
-    --ws-gap: clamp(10px, 1.2vw, 16px);
-    --ws-radius: 10px;
-    --ws-shadow: 0 1px 3px rgb(7 70 94 / 6%);
+    --ws-ink: var(--ui-ink);
+    --ws-muted: var(--ui-muted);
+    --ws-line: var(--ui-line);
+    --ws-canvas: var(--ui-canvas);
+    --ws-tint: var(--ui-tint);
+    --ws-success: var(--ui-success);
+    --ws-warning: var(--ui-warning);
+    --ws-error: var(--ui-error);
+    --ws-error-line: var(--ui-error-line);
+    --ws-error-bg: var(--ui-error-bg);
+    --ws-gutter: clamp(var(--space-sm-plus), 1.7vw, var(--space-lg));
+    --ws-inset: clamp(var(--space-compact), 1.5vw, var(--space-md-plus));
+    --ws-gap: clamp(var(--space-sm-plus), 1.2vw, var(--space-md));
+    --ws-radius: var(--radius-card);
+    --ws-shadow: 0 1px 3px color-mix(in srgb, var(--ui-header) 6%, transparent);
 
     @include mat.button-overrides((
-      filled-container-shape: 7px,
-      protected-container-shape: 7px,
-      outlined-container-shape: 7px,
-      text-container-shape: 7px,
+      filled-container-shape: var(--radius-control),
+      protected-container-shape: var(--radius-control),
+      outlined-container-shape: var(--radius-control),
+      text-container-shape: var(--radius-control),
       filled-label-text-tracking: normal,
       protected-label-text-tracking: normal,
       outlined-label-text-tracking: normal,
       text-label-text-tracking: normal,
       protected-container-elevation-shadow: none,
       protected-hover-container-elevation-shadow: var(--ws-shadow),
-      outlined-outline-color: #9eb9bf,
+      outlined-outline-color: var(--ui-line-strong),
     ));
     // Density -2 hides the floating label on filled inputs. Keep it for outlines only.
     .mat-form-field-appearance-outline {
-      @include mat.form-field-density(-2);
+      @include mat.form-field-overrides((container-height: 48px, container-vertical-padding: var(--space-compact)));
     }
 
     @include mat.form-field-overrides((
-      outlined-container-shape: 7px,
-      outlined-outline-color: #92acb2,
+      outlined-container-shape: var(--radius-control),
+      outlined-outline-color: var(--ui-field-outline),
       outlined-label-text-color: var(--ws-muted),
-      filled-container-shape: 7px,
-      container-text-size: 0.9375rem,
+      filled-container-shape: var(--radius-control),
+      container-text-size: var(--type-subtitle),
       container-text-tracking: normal,
       outlined-label-text-tracking: normal,
       filled-label-text-tracking: normal,
@@ -104,17 +104,17 @@
 
       @include mat.radio-overrides($selection);
       @include mat.checkbox-overrides($selection);
-      @include mat.checkbox-overrides((selected-checkmark-color: white));
+      @include mat.checkbox-overrides((selected-checkmark-color: var(--ui-surface)));
       @include mat.slide-toggle-overrides((
         selected-handle-color: var(--primary),
         selected-focus-handle-color: var(--primary),
         selected-hover-handle-color: var(--primary),
         selected-pressed-handle-color: var(--primary),
-        selected-icon-color: white,
-        selected-track-color: #9ccccc,
-        selected-hover-track-color: #9ccccc,
-        selected-focus-track-color: #9ccccc,
-        selected-pressed-track-color: #9ccccc,
+        selected-icon-color: var(--ui-on-dark),
+        selected-track-color: var(--ui-selection),
+        selected-hover-track-color: var(--ui-selection),
+        selected-focus-track-color: var(--ui-selection),
+        selected-pressed-track-color: var(--ui-selection),
       ));
     }
 
@@ -138,19 +138,19 @@
     ));
     @include mat.paginator-overrides((
       container-text-color: var(--ws-muted),
-      container-text-size: 0.8125rem,
+      container-text-size: var(--type-small),
       container-text-tracking: normal,
       enabled-icon-color: var(--primary),
     ));
     @include mat.card-overrides((
       elevated-container-shape: var(--ws-radius),
       elevated-container-elevation: var(--ws-shadow),
-      title-text-size: 1.125rem,
+      title-text-size: var(--type-title),
       title-text-tracking: normal,
       subtitle-text-color: var(--ws-muted),
     ));
     @include mat.expansion-overrides((
-      container-shape: 8px,
+      container-shape: var(--radius-md),
       header-text-color: var(--ws-ink),
       header-text-tracking: normal,
       container-text-tracking: normal,
@@ -158,15 +158,15 @@
     ));
 
     :is(button, a, [tabindex], [role='tab'], [role='menuitem']):focus-visible {
-      outline: 3px solid #00686e;
+      outline: 3px solid var(--ui-focus);
       outline-offset: -3px;
-      box-shadow: inset 0 0 0 5px white;
+      box-shadow: inset 0 0 0 5px var(--ui-surface);
     }
 
     .app-header :focus-visible,
-    .mat-primary:is(.mat-mdc-unelevated-button, .mat-mdc-raised-button):focus-visible {
-      outline-color: white;
-      box-shadow: inset 0 0 0 5px #07465e;
+    .mat-primary:is([mat-flat-button], [mat-raised-button]):focus-visible {
+      outline-color: var(--ui-surface);
+      box-shadow: inset 0 0 0 5px var(--ui-header);
     }
 
     @include surfaces.layout;

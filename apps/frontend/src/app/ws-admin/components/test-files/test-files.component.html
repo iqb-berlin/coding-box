@@ -11,8 +11,10 @@
         </div>
         <span class="validation-busy-percent">{{ validationProgress() }}%</span>
       </div>
-      <mat-progress-bar class="validation-progress-bar" mode="determinate" [value]="validationProgress()">
-      </mat-progress-bar>
+      <coding-box-progress
+        class="validation-progress-bar"
+        [label]="'ui-text.test-files.validating' | translate"
+        [percent]="validationProgress()" />
       <div class="validation-progress-summary">
         <span>{{ 'ui-text.test-files.step-count' | translate: { completedValidationStepCount: (completedValidationStepCount), length: (validationProgressSteps.length) } }}</span>
       </div>

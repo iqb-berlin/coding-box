@@ -1,20 +1,47 @@
+@use './styles/tokens';
 @use './styles/workspace';
 @use '@angular/material' as mat;
-@include mat.elevation-classes();
-@include mat.app-background();
+@use './styles/material';
+@use './styles/tab-layout';
 
-$iqb-primary: mat.m2-define-palette(mat.$m2-cyan-palette, 900);
-$iqb-accent: mat.m2-define-palette(mat.$m2-light-green-palette, A200);
-$iqb-warn: mat.m2-define-palette(mat.$m2-red-palette);
-
-$iqb-app-theme: mat.m2-define-light-theme((color: (primary: $iqb-primary,
-        accent: $iqb-accent,
-        warn: $iqb-warn,
-      ),
-      typography: mat.m2-define-typography-config(),
-      density: 0));
-@include mat.all-component-themes($iqb-app-theme);
+@include material.theme();
 @include workspace.theme();
+
+// Use a contrast-tested error colour for both Material form-field variants.
+mat-form-field {
+  @include mat.form-field-overrides((
+    error-text-color: var(--ui-error),
+    filled-error-label-text-color: var(--ui-error),
+    filled-error-focus-label-text-color: var(--ui-error),
+    filled-error-hover-label-text-color: var(--ui-error),
+    filled-error-active-indicator-color: var(--ui-error-line),
+    filled-error-focus-active-indicator-color: var(--ui-error-line),
+    filled-error-hover-active-indicator-color: var(--ui-error-line),
+    outlined-error-label-text-color: var(--ui-error),
+    outlined-error-focus-label-text-color: var(--ui-error),
+    outlined-error-hover-label-text-color: var(--ui-error),
+    outlined-error-outline-color: var(--ui-error-line),
+    outlined-error-focus-outline-color: var(--ui-error-line),
+    outlined-error-hover-outline-color: var(--ui-error-line),
+  ));
+}
+
+// Preserve the hint and the input label while showing invalid filter syntax.
+mat-form-field:is(.regex-filter-invalid, .field-invalid) {
+  @include mat.form-field-overrides((
+    outlined-outline-color: var(--ui-error),
+    outlined-hover-outline-color: var(--ui-error),
+    outlined-focus-outline-color: var(--ui-error),
+    outlined-outline-width: 2px,
+    filled-active-indicator-color: var(--ui-error),
+    filled-focus-active-indicator-color: var(--ui-error),
+    filled-hover-active-indicator-color: var(--ui-error),
+  ));
+}
+
+.regex-filter-error {
+  color: var(--ui-error);
+}
 
 
 html,
@@ -28,10 +55,11 @@ body {
 }
 
 :root {
-  --primary: #{mat.m2-get-color-from-palette($iqb-primary)};
-  --accent: #{mat.m2-get-color-from-palette($iqb-accent)};
-  --color-warning: #ff9800;
-  --color-success: #4caf50;
+  @include tokens.theme();
+  --primary: var(--ui-brand);
+  --accent: var(--ui-accent);
+  --color-warning: var(--ui-warning-accent);
+  --color-success: var(--ui-success-accent);
 }
 
 // Layout Utility Classes (Flexbox)
@@ -162,100 +190,67 @@ body {
   max-width: 33.3%;
 }
 
-// Gap utilities
-@for $i from 1 through 6 {
-  .fx-gap-#{$i * 5} {
-    gap: #{$i * 5}px;
+// Keep the existing utility names for templates with projected content.
+@each $size, $gap in (5: var(--space-tab-edge), 10: var(--space-sm-plus), 15: var(--space-md),
+    16: var(--space-md), 20: var(--space-roomy), 25: var(--space-lg), 30: var(--space-xl)) {
+  .fx-gap-#{$size} {
+    gap: $gap;
     display: flex;
   }
 }
 
-.snackbar-error {
-  border: 3px double #ff4d4d;
-  background-color: #ff4d4d;
-
-  .mat-mdc-button.mat-mdc-snack-bar-action:not(:disabled) {
-    color: #ff4d4d !important;
+@each $state, $color in (error: var(--ui-error), success: var(--ui-success)) {
+  .snackbar-#{$state}, .#{$state}-snackbar {
+    @include mat.snack-bar-overrides((
+      container-color: $color,
+      container-shape: var(--radius-md),
+      supporting-text-color: var(--ui-on-dark),
+      button-color: var(--ui-on-dark),
+    ));
+    white-space: pre-line;
   }
 }
 
-// Styles for Files Validation Dialog to fix double scrollbars
-.validation-dialog-container {
-  overflow: hidden !important; // Pane should not scroll
-
-  .mat-mdc-dialog-container,
-  .mat-dialog-container,
-  .mat-mdc-dialog-surface {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden !important; // Container and Surface should not scroll
-  }
-
-  // Target the component host specifically
-  coding-box-files-validation-dialog {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    overflow: hidden !important;
-  }
+.full-screen-dialog {
+  @include mat.dialog-overrides((container-shape: var(--radius-md)));
 }
 
-// Ensure the content scrolls
-.validation-dialog-container .mat-mdc-dialog-content,
-.validation-dialog-container mat-dialog-content {
-  flex: 1;
-  max-height: unset !important;
-  overflow-y: auto !important;
+// HTML inserted via innerHTML does not carry Angular view encapsulation attributes.
+mat-dialog-content .legal-notice-content h2 {
+  color: var(--ui-header);
+  font-size: var(--type-body);
+  margin-top: var(--space-roomy);
+  margin-bottom: var(--space-sm-plus);
+}
+mat-dialog-content .legal-notice-content p {
+  margin-bottom: var(--space-compact-plus);
 }
 
-.scheme-editor-dialog-container {
-  overflow: hidden !important;
+// Keep the header and actions fixed. The scheme editor owns its nested scroll area.
+.cdk-overlay-pane:is(.validation-dialog-container, .scheme-editor-dialog-container, .coding-variables-dialog-container) {
+  overflow: hidden;
 
-  .mat-mdc-dialog-container,
-  .mat-dialog-container,
-  .mat-mdc-dialog-surface {
+  :is(mat-dialog-container, .mat-mdc-dialog-surface) {
     display: flex;
     flex-direction: column;
-    overflow: hidden !important;
+    overflow: hidden;
   }
 
-  coding-box-scheme-editor-dialog {
+  :is(coding-box-files-validation-dialog, coding-box-scheme-editor-dialog, coding-box-coding-variables-dialog) {
     display: flex;
     flex-direction: column;
     height: 100%;
-    overflow: hidden !important;
+    min-height: 0;
+    overflow: hidden;
   }
 
-  .mat-mdc-dialog-content,
   mat-dialog-content {
     flex: 1;
-    max-height: unset !important;
-    overflow: hidden !important;
-  }
-}
-
-.coding-variables-dialog-container {
-  overflow: hidden !important;
-
-  .mat-mdc-dialog-container,
-  .mat-dialog-container,
-  .mat-mdc-dialog-surface {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden !important;
+    max-height: none;
+    overflow-y: auto;
   }
 
-  coding-box-coding-variables-dialog {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    overflow: hidden !important;
-  }
-
-  .mat-mdc-dialog-content,
-  mat-dialog-content {
-    flex: 1;
-    max-height: unset !important;
-    overflow-y: auto !important;
+  &.scheme-editor-dialog-container mat-dialog-content {
+    overflow: hidden;
   }
 }

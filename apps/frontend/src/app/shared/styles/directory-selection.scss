@@ -16,14 +16,14 @@ mat-cell {
 @media (max-width: 40rem) {
   mat-cell,
   mat-header-cell {
-    padding-inline: 5px;
+    padding-inline: var(--space-xs);
   }
 }
 
 .mat-column-selectCheckbox {
   flex: 0 0 56px;
   box-sizing: border-box;
-  padding: 0 8px;
+  padding: 0 var(--space-sm);
 }
 
 .secondary-cell {

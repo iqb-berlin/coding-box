@@ -2,8 +2,8 @@
 mat-action-list button[mat-list-item] {
   height: auto;
   min-height: 64px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: var(--space-sm-plus) var(--space-compact);
+  border-radius: var(--radius-md);
   text-align: left;
 
   &:hover {
@@ -13,7 +13,7 @@ mat-action-list button[mat-list-item] {
   mat-icon {
     align-self: center;
     color: var(--primary);
-    margin-inline: 0 14px;
+    margin-inline: 0 var(--space-compact-plus);
   }
 
   [matListItemTitle],
@@ -37,7 +37,7 @@ mat-action-list button[mat-list-item] {
   }
 
   [matListItemLine] {
-    font-size: 0.875rem;
+    font-size: var(--type-label);
     color: var(--ws-muted);
   }
 }

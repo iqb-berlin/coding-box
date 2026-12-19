@@ -343,7 +343,9 @@
         }
         @if (isExporting()) {
           <div class="export-progress">
-            <mat-progress-bar mode="determinate" [value]="databaseExportProgress()"></mat-progress-bar>
+            <coding-box-progress
+              [label]="'sys-admin-settings.export-title' | translate"
+              [percent]="databaseExportProgress()" />
             <p class="progress-text">
               {{ 'database-export.progress' | translate:{status: getDatabaseExportStatusLabel(), progress: databaseExportProgress()} }}
             </p>

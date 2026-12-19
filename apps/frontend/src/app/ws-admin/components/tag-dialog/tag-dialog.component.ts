@@ -43,7 +43,7 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
         <div class="tags-container">
           <div class="tags-list">
             @for (tag of tags; track tag) {
-              <div class="tag-item" [style.background-color]="tag.color || '#e3f2fd'">
+              <div class="tag-item" [style.background-color]="tag.color || 'var(--ui-info-tint)'">
                 <span class="tag-text" [style.color]="getContrastColor(tag.color)">{{ tag.tag }}</span>
                 <div class="tag-actions">
                   <button mat-icon-button (click)="deleteTag(tag.id)" class="tag-action-button" [matTooltip]="'accessibility.actions.delete-tag' | translate" [attr.aria-label]="'accessibility.actions.delete-tag' | translate">
@@ -77,13 +77,13 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 0 16px;
-      margin-bottom: 8px;
+      padding: 0 var(--space-md);
+      margin-bottom: var(--space-sm);
     }
 
     h1 {
       margin: 0;
-      font-size: 24px;
+      font-size: var(--type-display);
       color: var(--primary);
     }
 
@@ -91,15 +91,15 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .tag-count {
       background-color: var(--ws-canvas);
       color: var(--primary);
-      padding: 4px 8px;
-      border-radius: 16px;
-      font-size: 14px;
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-xl);
+      font-size: var(--type-label);
       font-weight: 500;
     }
 
@@ -108,50 +108,50 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 16px;
-      border-bottom: 1px solid #e0e0e0;
-      padding-bottom: 8px;
+      margin-bottom: var(--space-md);
+      border-bottom: 1px solid var(--ui-line);
+      padding-bottom: var(--space-sm);
     }
 
     h2 {
       margin: 0;
-      font-size: 18px;
-      color: #333;
+      font-size: var(--type-title);
+      color: var(--ui-ink);
       font-weight: 500;
     }
 
     /* Tags Section */
     .tags-section {
-      background-color: #f9f9f9;
-      border-radius: 8px;
-      padding: 16px;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      background-color: var(--ui-canvas);
+      border-radius: var(--radius-md);
+      padding: var(--space-md);
+      box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
     }
 
     .tags-container {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--space-md);
     }
 
     .tags-list {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .tag-item {
       display: flex;
       align-items: center;
-      padding: 4px 8px;
-      border-radius: 16px;
-      font-size: 14px;
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-xl);
+      font-size: var(--type-label);
       font-weight: 500;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
     }
 
     .tag-text {
-      margin-right: 4px;
+      margin-right: var(--space-xs);
     }
 
     .tag-actions {
@@ -165,29 +165,29 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
       display: flex;
       justify-content: center;
       align-items: center;
-      background-color: rgba(244, 67, 54, 0.1);
-      border-radius: 15px;
+      background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+      border-radius: var(--radius-xl);
       transition: all 0.2s ease;
     }
 
     .tag-action-button:hover {
-      background-color: rgba(244, 67, 54, 0.2);
+      background-color: color-mix(in srgb, var(--ui-error-accent) 20%, transparent);
       transform: scale(1.05);
     }
 
     .tag-action-button mat-icon {
-      font-size: 18px;
+      font-size: var(--type-title);
       width: 18px;
       height: 18px;
       margin: 0;
-      color: #f44336;
+      color: var(--ui-error);
     }
 
     .add-tag-form {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-top: 8px;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm);
     }
 
     .tag-input {
@@ -198,13 +198,13 @@ import { CreateUnitTagDto } from '../../../../../../../api-dto/unit-tags/create-
     mat-dialog-content {
       max-height: 400px;
       overflow-y: auto;
-      padding: 0 16px;
+      padding: 0 var(--space-md);
     }
 
     mat-dialog-actions {
-      margin-top: 16px;
-      padding: 8px 16px;
-      border-top: 1px solid #eee;
+      margin-top: var(--space-md);
+      padding: var(--space-sm) var(--space-md);
+      border-top: 1px solid var(--ui-surface-muted);
     }
 
     button[mat-stroked-button] {

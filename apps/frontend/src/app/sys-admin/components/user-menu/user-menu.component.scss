@@ -1,25 +1,29 @@
+@use '@angular/material' as mat;
+
 .user-menu-trigger {
-  --mat-button-text-label-text-color: var(--app-header-icon-color, lightgrey);
+  @include mat.button-overrides((
+    text-label-text-color: var(--app-header-icon-color, lightgrey),
+  ));
   min-inline-size: var(--app-header-icon-button-width, 64px);
 }
 
 .user-info {
-  padding: 16px;
+  padding: var(--space-md);
   overflow-wrap: anywhere;
 
   .permissions-label {
-    margin-block: 0.75rem 0.25rem;
+    margin-block: var(--space-compact) var(--space-xs);
     font-weight: 500;
   }
 
   .user-name {
     font-weight: 500;
     color: var(--ws-ink);
-    margin-bottom: 4px;
+    margin-bottom: var(--space-xs);
   }
 
   .user-status {
-    font-size: 12px;
+    font-size: var(--type-caption);
     color: var(--ws-muted);
     font-weight: 400;
   }

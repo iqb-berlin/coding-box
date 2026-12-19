@@ -4,20 +4,20 @@
 }
 
 .info-text {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-md);
 }
 
 .credentials-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--space-md);
 }
 
 .load-acps-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 4px 0 16px;
+  gap: var(--space-compact);
+  margin: var(--space-xs) 0 var(--space-md);
 }
 
 .full-width {
@@ -26,16 +26,16 @@
 
 .import-progress {
   display: grid;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 
 .progress-header {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  color: #424242;
-  font-size: 0.875rem;
+  gap: var(--space-md);
+  color: var(--ui-ink);
+  font-size: var(--type-label);
   line-height: 1.4;
 }
 
@@ -45,8 +45,8 @@
 }
 
 .error-message {
-  margin-top: 12px;
-  color: #b00020;
+  margin-top: var(--space-compact);
+  color: var(--ui-error);
   font-weight: 500;
 }
 

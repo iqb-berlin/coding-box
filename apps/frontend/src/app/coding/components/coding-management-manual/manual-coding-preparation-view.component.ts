@@ -5,7 +5,6 @@ import { CommonModule } from '@angular/common';
 import { MatButton, MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
@@ -21,7 +20,7 @@ import { ManualCodingViewState } from './manual-coding-view-state.service';
 @Component({
   selector: 'coding-box-manual-coding-preparation-view',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [VariableBundleManagerComponent, CommonModule, TranslateModule, MatIcon, MatIconButton, MatButton, MatProgressBarModule, MatProgressSpinnerModule, MatTooltipModule, MatPaginatorModule, ManualCodingAggregationSettingsComponent],
+  imports: [VariableBundleManagerComponent, CommonModule, TranslateModule, MatIcon, MatIconButton, MatButton, MatProgressSpinnerModule, MatTooltipModule, MatPaginatorModule, ManualCodingAggregationSettingsComponent],
   templateUrl: './manual-coding-preparation-view.component.html',
   styleUrl: './manual-coding-preparation-view.component.scss',
   host: { style: 'display: contents' }

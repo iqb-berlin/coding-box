@@ -7,7 +7,7 @@
   display: flex;
   flex-direction: column;
   padding: var(--ws-inset);
-  background: white;
+  background: var(--ui-surface);
   border: 1px solid var(--ws-line);
   border-radius: var(--ws-radius);
   box-shadow: var(--ws-shadow);
@@ -15,9 +15,9 @@
 
 .page-title {
   color: var(--ws-ink);
-  font-size: 1.125rem;
+  font-size: var(--type-title);
   font-weight: 500;
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-xs);
 }
 
 .subtitle {
@@ -27,34 +27,34 @@
 
 .stats-row {
   display: flex;
-  gap: 16px;
+  gap: var(--space-md);
   flex-wrap: wrap;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
   flex: 0 0 auto;
 }
 
 .total-progress-section {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
-  background-color: #f8f9fa;
-  border-radius: 8px;
-  border: 1px solid #e0e0e0;
+  gap: var(--space-compact);
+  padding: var(--space-compact);
+  background-color: var(--ui-canvas);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--ui-line);
   flex: 1;
   min-width: min(100%, 220px);
   box-sizing: border-box;
 
   mat-icon {
     color: var(--primary);
-    font-size: 24px;
+    font-size: var(--type-display);
     height: 24px;
     width: 24px;
   }
 
   .total-progress-text {
-    font-size: 14px;
-    color: #333;
+    font-size: var(--type-label);
+    color: var(--ui-ink);
 
     strong {
       color: var(--primary);
@@ -80,13 +80,13 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: var(--space-xs);
 }
 
 .filter-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 12px;
+  gap: var(--space-compact);
   margin-bottom: var(--ws-gap);
 }
 
@@ -94,7 +94,7 @@
   overflow: auto;
   max-height: max(16rem, 55dvh);
   border: 1px solid var(--ws-line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 .coding-jobs-table {
@@ -107,14 +107,14 @@
 }
 
 .cell-content {
-  padding: 8px 0;
+  padding: var(--space-sm) 0;
   overflow-wrap: anywhere;
   display: block;
 }
 
 .date-cell {
-  color: #666;
-  font-size: 14px;
+  color: var(--ui-muted);
+  font-size: var(--type-label);
 }
 
 .no-data-message,
@@ -125,7 +125,7 @@
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 12px;
+  gap: var(--space-compact);
 
   p {
     margin: 0;
@@ -134,53 +134,53 @@
 
 /* Status badges */
 .status-badge {
-  padding: 4px 8px;
-  border-radius: 16px;
-  font-size: 14px;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-xl);
+  font-size: var(--type-label);
   font-weight: 500;
   display: inline-block;
 }
 
 .status-active {
-  background-color: rgba(76, 175, 80, 0.1);
-  color: #2e7d32;
-  border: 1px solid rgba(76, 175, 80, 0.2);
+  background-color: color-mix(in srgb, var(--ui-success-accent) 10%, transparent);
+  color: var(--ui-success);
+  border: 1px solid color-mix(in srgb, var(--ui-success-accent) 20%, transparent);
 }
 
 .status-completed {
-  background-color: rgba(33, 150, 243, 0.1);
-  color: #1565c0;
-  border: 1px solid rgba(33, 150, 243, 0.2);
+  background-color: color-mix(in srgb, var(--ui-info-accent) 10%, transparent);
+  color: var(--ui-info);
+  border: 1px solid color-mix(in srgb, var(--ui-info-accent) 20%, transparent);
 }
 
 .status-results-applied {
-  background-color: rgba(76, 175, 80, 0.15);
-  color: #2e7d32;
-  border: 1px solid rgba(76, 175, 80, 0.3);
+  background-color: color-mix(in srgb, var(--ui-success-accent) 15%, transparent);
+  color: var(--ui-success);
+  border: 1px solid color-mix(in srgb, var(--ui-success-accent) 30%, transparent);
 }
 
 .status-pending {
-  background-color: rgba(255, 152, 0, 0.1);
-  color: #944506;
-  border: 1px solid rgba(255, 152, 0, 0.2);
+  background-color: color-mix(in srgb, var(--ui-warning-accent) 10%, transparent);
+  color: var(--ui-warning);
+  border: 1px solid color-mix(in srgb, var(--ui-warning-accent) 20%, transparent);
 }
 
 .status-paused {
-  background-color: rgba(156, 39, 176, 0.1);
-  color: #6a1b9a;
-  border: 1px solid rgba(156, 39, 176, 0.2);
+  background-color: color-mix(in srgb, var(--ui-purple-accent) 10%, transparent);
+  color: var(--ui-purple);
+  border: 1px solid color-mix(in srgb, var(--ui-purple-accent) 20%, transparent);
 }
 
 .status-open {
-  background-color: rgba(244, 67, 54, 0.1);
-  color: #c62828;
-  border: 1px solid rgba(244, 67, 54, 0.2);
+  background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+  color: var(--ui-error-line);
+  border: 1px solid color-mix(in srgb, var(--ui-error-accent) 20%, transparent);
 }
 
 .status-review {
-  background-color: rgba(255, 193, 7, 0.1);
-  color: #865100;
-  border: 1px solid rgba(255, 193, 7, 0.2);
+  background-color: color-mix(in srgb, var(--ui-warning-accent) 10%, transparent);
+  color: var(--ui-warning);
+  border: 1px solid color-mix(in srgb, var(--ui-warning-accent) 20%, transparent);
 }
 
 mat-row:hover {
@@ -189,6 +189,6 @@ mat-row:hover {
 }
 
 mat-cell, mat-header-cell {
-  padding-inline: 10px;
+  padding-inline: var(--space-sm-plus);
   overflow-wrap: anywhere;
 }

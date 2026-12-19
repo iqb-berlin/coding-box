@@ -16,7 +16,7 @@ canvas {
 }
 
 .chart-data {
-  margin-top: 8px;
+  margin-top: var(--space-sm);
 }
 
 summary {
@@ -27,20 +27,20 @@ summary {
 table {
   border-collapse: collapse;
   width: 100%;
-  margin-top: 12px;
+  margin-top: var(--space-compact);
 }
 
 caption {
   text-align: left;
   font-weight: 500;
-  padding-bottom: 8px;
+  padding-bottom: var(--space-sm);
 }
 
 th,
 td {
   text-align: left;
-  padding: 6px 12px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.3);
+  padding: var(--space-xs-plus) var(--space-compact);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-subtle) 30%, transparent);
 }
 
 tbody th {

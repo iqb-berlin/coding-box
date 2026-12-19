@@ -18,16 +18,16 @@
       cursor: pointer;
     }
 
-    ::ng-deep .mat-mdc-row {
+    tr[mat-row] {
       cursor: pointer;
       transition: background-color 0.2s ease;
 
       &:hover {
-        background-color: rgba(0, 0, 0, 0.08);
+        background-color: color-mix(in srgb, var(--ui-shadow) 8%, transparent);
       }
     }
 
-    ::ng-deep .mat-mdc-header-cell {
+    th[mat-header-cell] {
       position: sticky;
       top: 0;
       z-index: 100;
@@ -37,18 +37,18 @@
 
 .no-units-message {
   text-align: center;
-  color: #666;
-  padding: 2rem;
+  color: var(--ui-muted);
+  padding: var(--space-xl);
   font-style: italic;
 }
 
 [mat-dialog-actions] {
-  padding: 16px;
+  padding: var(--space-md);
   margin-top: 0;
-  border-top: 1px solid rgba(0, 0, 0, 0.12);
+  border-top: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
 
   button {
-    margin-left: 8px;
+    margin-left: var(--space-sm);
   }
 }
 
@@ -57,27 +57,24 @@
   display: flex;
   flex-direction: column;
   flex: 1;
-  max-height: none !important;
+  max-height: none;
   overflow: hidden;
   padding: 0; // Remove padding to use full width inside content
 
-  ::ng-deep {
+  :is(mat-table, [mat-table]) :is(mat-cell, [mat-cell]),
+  :is(mat-table, [mat-table]) :is(mat-header-cell, [mat-header-cell]) {
+    padding: var(--space-compact) var(--space-lg);
+  }
 
-    .mat-mdc-table .mat-mdc-cell,
-    .mat-mdc-table .mat-mdc-header-cell {
-      padding: 12px 24px;
-    }
-
-    .mat-mdc-table .mat-mdc-header-cell {
-      font-weight: 600;
-      background-color: #fafafa;
-      border-bottom: 1px solid rgba(0, 0, 0, 0.12);
-    }
+  :is(mat-table, [mat-table]) :is(mat-header-cell, [mat-header-cell]) {
+    font-weight: 600;
+    background-color: var(--ui-surface-raised);
+    border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
   }
 }
 
 h1[mat-dialog-title] {
   margin: 0;
-  padding: 24px 24px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.12);
+  padding: var(--space-lg) var(--space-lg);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
 }

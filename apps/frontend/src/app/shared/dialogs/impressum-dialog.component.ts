@@ -39,22 +39,13 @@ import { SystemSettingsService } from '../../core/services/system-settings.servi
   styles: [`
     mat-dialog-content {
       max-height: 70vh;
-      padding: 20px;
+      padding: var(--space-roomy);
       line-height: 1.5;
     }
     h1 {
-      color: #07465e;
-      font-size: 20px;
-      margin-bottom: 15px;
-    }
-    :host ::ng-deep .legal-notice-content h2 {
-      color: #07465e;
-      font-size: 16px;
-      margin-top: 20px;
-      margin-bottom: 10px;
-    }
-    :host ::ng-deep .legal-notice-content p {
-      margin-bottom: 15px;
+      color: var(--ui-header);
+      font-size: var(--type-heading);
+      margin-bottom: var(--space-compact-plus);
     }
   `],
   standalone: true,

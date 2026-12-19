@@ -64,10 +64,9 @@
           <span>{{ uploadProgressValue }}%</span>
         }
       </div>
-      <mat-progress-bar
-        [mode]="uploadProgressMode"
-        [value]="uploadProgressValue">
-      </mat-progress-bar>
+      <coding-box-progress
+        [label]="uploadProgressText"
+        [percent]="uploadProgressMode === 'determinate' ? uploadProgressValue : null" />
     </div>
   }
 

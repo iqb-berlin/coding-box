@@ -1,36 +1,24 @@
 import {
   Component, OnInit, inject, ChangeDetectionStrategy
 } from '@angular/core';
-import {
-  MAT_DIALOG_DATA,
-  MatDialogTitle,
-  MatDialogContent,
-  MatDialogActions,
-  MatDialogClose
-} from '@angular/material/dialog';
+import { MAT_DIALOG_DATA, MatDialogClose } from '@angular/material/dialog';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
 
 import { MatButton } from '@angular/material/button';
+import { DialogComponent } from '../components/dialog/dialog.component';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-confirm-dialog',
   standalone: true,
   template: `
-    <h1 mat-dialog-title>{{ confirmData.title }}</h1>
-
-    <mat-dialog-content>
-      <p>
-        {{ confirmData.content }}
-      </p>
-    </mat-dialog-content>
-
-    <mat-dialog-actions align="end">
-      <button mat-raised-button color="primary" [mat-dialog-close]="true">
+    <coding-box-dialog [titleText]="confirmData.title">
+      <p>{{ confirmData.content }}</p>
+      <button dialogAction mat-raised-button color="primary" [mat-dialog-close]="true">
         {{ confirmData.confirmButtonLabel }}
       </button>
       @if (confirmData.alternativeButtonLabel) {
-      <button
+      <button dialogAction
         mat-raised-button
         [mat-dialog-close]="confirmData.alternativeButtonValue ?? 'alternative'"
       >
@@ -38,16 +26,14 @@ import { MatButton } from '@angular/material/button';
       </button>
       }
       @if (showCancel) {
-      <button mat-raised-button [mat-dialog-close]="false">
+      <button dialogAction mat-raised-button [mat-dialog-close]="false">
         {{ confirmData.cancelButtonLabel || ('workspace.cancel' | translate) }}
       </button>
       }
-    </mat-dialog-actions>
+    </coding-box-dialog>
   `,
   imports: [
-    MatDialogTitle,
-    MatDialogContent,
-    MatDialogActions,
+    DialogComponent,
     MatButton,
     MatDialogClose,
     TranslateModule

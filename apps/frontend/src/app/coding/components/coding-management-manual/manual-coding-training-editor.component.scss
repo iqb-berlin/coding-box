@@ -9,7 +9,7 @@
   left: 0;
   width: 100%;
   height: 100%;
-  background-color: rgba(0, 0, 0, 0.5);
+  background-color: color-mix(in srgb, var(--ui-shadow) 50%, transparent);
   z-index: 990;
   display: flex;
   align-items: center;
@@ -30,12 +30,12 @@
     max-width: 90rem;
     max-height: calc(100dvh - 2 * var(--ws-gap));
     overflow: hidden;
-    background-color: white;
-    border-radius: 8px;
+    background-color: var(--ui-surface);
+    border-radius: var(--radius-md);
     box-shadow:
-      0 11px 15px -7px rgba(0, 0, 0, 0.2),
-      0 24px 38px 3px rgba(0, 0, 0, 0.14),
-      0 9px 46px 8px rgba(0, 0, 0, 0.12);
+      0 11px 15px -7px color-mix(in srgb, var(--ui-shadow) 20%, transparent),
+      0 24px 38px 3px color-mix(in srgb, var(--ui-shadow) 14%, transparent),
+      0 9px 46px 8px color-mix(in srgb, var(--ui-shadow) 12%, transparent);
     display: flex;
     flex-direction: column;
     animation: slideInModal 0.3s ease-out;
@@ -58,7 +58,7 @@
 // Responsive modal styles
 @media (max-width: 768px) {
   .coder-training-overlay {
-    padding: 10px;
+    padding: var(--space-sm-plus);
 
     .coder-training-modal {
       max-width: 95vw;
@@ -69,7 +69,7 @@
 
 @media (max-width: 576px) {
   .coder-training-overlay {
-    padding: 5px;
+    padding: var(--space-xs);
 
     .coder-training-modal {
       max-width: 98vw;

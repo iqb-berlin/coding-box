@@ -10,7 +10,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatTableDataSource, MatTableModule } from '@angular/material/table';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { MatFormFieldModule } from '@angular/material/form-field';
@@ -20,6 +19,7 @@ import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import {
   Subscription, interval, switchMap, takeWhile
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
@@ -70,7 +70,7 @@ export interface ImportComparisonData {
     MatIconModule,
     MatTableModule,
     MatPaginatorModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTooltipModule,
     TranslateModule,
     MatFormFieldModule,
@@ -101,7 +101,9 @@ export interface ImportComparisonData {
           @if (applyProgress() >= 0) {
             <div class="apply-progress">
               <p>{{ 'ui-text.import-comparison-dialog.importing' | translate: { value1: (applyProgress()) } }}</p>
-              <mat-progress-bar mode="determinate" [value]="applyProgress()"></mat-progress-bar>
+              <coding-box-progress
+                [label]="'ui-text.import-comparison-dialog.progress-label' | translate"
+                [percent]="applyProgress()" />
             </div>
           }
         </div>
@@ -293,68 +295,68 @@ export interface ImportComparisonData {
     }
 
     .summary-info {
-      margin-bottom: 20px;
-      padding: 16px;
-      background-color: #f5f5f5;
-      border-radius: 8px;
+      margin-bottom: var(--space-roomy);
+      padding: var(--space-md);
+      background-color: var(--ui-canvas);
+      border-radius: var(--radius-md);
     }
 
     .summary-info p {
-      margin: 4px 0;
-      font-size: 14px;
+      margin: var(--space-xs) 0;
+      font-size: var(--type-label);
     }
 
     .matched-indicator {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-top: 12px;
-      padding: 8px 12px;
-      background-color: #e8f5e8;
-      border-radius: 6px;
-      border-left: 4px solid #4caf50;
+      gap: var(--space-sm);
+      margin-top: var(--space-compact);
+      padding: var(--space-sm) var(--space-compact);
+      background-color: var(--ui-success-bg);
+      border-radius: var(--radius-compact);
+      border-left: 4px solid var(--ui-success-accent);
     }
 
     .matched-icon {
-      color: #4caf50;
-      font-size: 18px;
+      color: var(--ui-success);
+      font-size: var(--type-title);
     }
 
     .matched-indicator span {
-      color: #2e7d32;
+      color: var(--ui-success);
       font-weight: 500;
-      font-size: 14px;
+      font-size: var(--type-label);
     }
 
     .preview-notice {
       display: flex;
       align-items: center;
-      gap: 8px;
-      margin-top: 8px;
-      padding: 8px 12px;
-      background-color: #e3f2fd;
-      border-radius: 6px;
-      border-left: 4px solid #1976d2;
+      gap: var(--space-sm);
+      margin-top: var(--space-sm);
+      padding: var(--space-sm) var(--space-compact);
+      background-color: var(--ui-info-tint);
+      border-radius: var(--radius-compact);
+      border-left: 4px solid var(--ui-info-accent);
     }
 
     .preview-notice .warning-icon {
       color: var(--primary);
-      font-size: 18px;
+      font-size: var(--type-title);
     }
 
     .preview-notice span {
-      color: #1565c0;
+      color: var(--ui-info);
       font-weight: 500;
-      font-size: 14px;
+      font-size: var(--type-label);
     }
 
     .table-container {
-      margin-top: 20px;
+      margin-top: var(--space-roomy);
     }
 
     .page-size-field {
       width: 200px;
-      margin-bottom: 16px;
+      margin-bottom: var(--space-md);
     }
 
     .comparison-scroll {
@@ -373,103 +375,103 @@ export interface ImportComparisonData {
     .updated-value {
       font-weight: 600;
       color: var(--primary);
-      background-color: #e3f2fd;
-      padding: 4px 8px;
-      border-radius: 4px;
+      background-color: var(--ui-info-tint);
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-sm);
     }
 
     .matched-row {
-      background-color: #f8fff8;
-      border-left: 4px solid #4caf50;
+      background-color: var(--ui-surface-raised);
+      border-left: 4px solid var(--ui-success-accent);
       transition: background-color 0.2s ease;
     }
 
     .matched-row:hover {
-      background-color: #f0f8f0;
+      background-color: var(--ui-success-tint);
     }
 
     .matched-row mat-cell {
-      border-bottom: 1px solid #e8f5e8;
+      border-bottom: 1px solid var(--ui-success-bg);
     }
 
     .skipped-row {
-      background-color: #fff8ed;
-      border-left: 4px solid #ff9800;
+      background-color: var(--ui-error-bg);
+      border-left: 4px solid var(--ui-warning-accent);
     }
 
     .unchanged-row {
-      background-color: #f5f5f5;
-      border-left: 4px solid #9e9e9e;
+      background-color: var(--ui-canvas);
+      border-left: 4px solid var(--ui-disabled);
     }
 
     .action-chip {
       display: inline-flex;
       align-items: center;
-      padding: 3px 8px;
-      border-radius: 4px;
-      font-size: 12px;
+      padding: var(--space-2xs) var(--space-sm);
+      border-radius: var(--radius-sm);
+      font-size: var(--type-caption);
       font-weight: 600;
       white-space: nowrap;
     }
 
     .action-update {
-      color: #2e7d32;
-      background: #e8f5e8;
+      color: var(--ui-success);
+      background: var(--ui-success-bg);
     }
 
     .action-skip {
-      color: #e65100;
-      background: #fff3e0;
+      color: var(--ui-warning);
+      background: var(--ui-warning-tint);
     }
 
     .action-unchanged {
-      color: #616161;
-      background: #eeeeee;
+      color: var(--ui-muted);
+      background: var(--ui-surface-muted);
     }
 
     .action-reason {
       display: block;
-      margin-top: 4px;
-      color: rgba(0, 0, 0, 0.6);
-      font-size: 12px;
+      margin-top: var(--space-xs);
+      color: var(--ui-muted);
+      font-size: var(--type-caption);
       line-height: 1.35;
       max-width: 260px;
     }
 
     .error-section {
-      margin-top: 24px;
-      padding: 16px;
-      background-color: #fff3e0;
-      border-radius: 8px;
+      margin-top: var(--space-lg);
+      padding: var(--space-md);
+      background-color: var(--ui-warning-tint);
+      border-radius: var(--radius-md);
     }
 
     .error-section h3 {
       margin-top: 0;
-      color: #e65100;
+      color: var(--ui-warning);
     }
 
     .error-icon {
-      color: #f44336;
+      color: var(--ui-error);
     }
 
     mat-dialog-actions {
-      padding: 16px 24px;
-      gap: 8px;
+      padding: var(--space-md) var(--space-lg);
+      gap: var(--space-sm);
     }
 
     .apply-progress {
-      margin-top: 12px;
-      padding: 8px 12px;
-      background-color: #e3f2fd;
-      border-radius: 6px;
-      border-left: 4px solid #1976d2;
+      margin-top: var(--space-compact);
+      padding: var(--space-sm) var(--space-compact);
+      background-color: var(--ui-info-tint);
+      border-radius: var(--radius-compact);
+      border-left: 4px solid var(--ui-info-accent);
     }
 
     .apply-progress p {
-      margin: 0 0 8px 0;
-      color: #1565c0;
+      margin: 0 0 var(--space-sm) 0;
+      color: var(--ui-info);
       font-weight: 500;
-      font-size: 14px;
+      font-size: var(--type-label);
     }
   `]
 })

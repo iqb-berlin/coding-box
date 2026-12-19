@@ -22,7 +22,7 @@ mat-card-content {
 
 h3,
 h4 {
-  font-size: 1rem;
+  font-size: var(--type-body);
   color: var(--ws-ink);
   margin: 0 0 var(--ws-gap);
 }
@@ -52,8 +52,8 @@ h4 {
 .default-logo-text,
 .custom-logo-text {
   display: block;
-  margin: 8px 0 0;
-  font-size: 0.875rem;
+  margin: var(--space-sm) 0 0;
+  font-size: var(--type-label);
   color: var(--ws-muted);
 }
 
@@ -107,7 +107,7 @@ h4 {
 .export-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-sm);
   margin-top: var(--ws-gap);
 }
 

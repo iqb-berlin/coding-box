@@ -74,7 +74,7 @@
         </div>
 
         <div class="actions-row">
-          <div class="actions-group primary-actions">
+          <coding-box-action-group class="actions-group primary-actions" [label]="'ui-text.action-groups.coding' | translate">
             @if (canApplyResults() && showApplyActions()) {
               <button
                 mat-button
@@ -101,9 +101,9 @@
                 {{ 'coding.trainings.compare.reliability-title' | translate }}
               </button>
             }
-          </div>
+          </coding-box-action-group>
 
-          <div class="actions-group utility-actions">
+          <coding-box-action-group class="actions-group utility-actions" [label]="'ui-text.action-groups.manage' | translate">
             @if (showRefreshAction()) {
               <button mat-button (click)="loadCodingJobs()">
                 <mat-icon>refresh</mat-icon>
@@ -122,7 +122,7 @@
                 {{ 'ui-text.coding-jobs.delete-count' | translate: { length: (selection.selected.length) } }}
               </button>
             }
-          </div>
+          </coding-box-action-group>
         </div>
       </div>
 
@@ -170,7 +170,8 @@
           <mat-header-cell *matHeaderCellDef>{{ 'process-overview.columns.actions' | translate }}</mat-header-cell>
           <mat-cell *matCellDef="let element">
             <div class="job-row-actions">
-              @switch (getPrimaryJobAction(element)) {
+              @let primaryAction = getPrimaryJobAction(element);
+              @switch (primaryAction) {
                 @case ('apply') {
                   <button
                     mat-stroked-button
@@ -261,7 +262,7 @@
               <mat-menu #jobActionsMenu="matMenu">
                 @if (
                   canStartCodingJob(element) &&
-                  getPrimaryJobAction(element) !== 'start' &&
+                  primaryAction !== 'start' &&
                   element.status !== 'completed' &&
                   element.status !== 'review' &&
                   element.status !== 'results_applied'
@@ -278,7 +279,7 @@
                 }
                 @if (
                   canReviewCodingJob(element) &&
-                  getPrimaryJobAction(element) !== 'review'
+                  primaryAction !== 'review'
                   ) {
                   <button
                     mat-menu-item
@@ -290,7 +291,7 @@
                     <span>{{ 'coding.my-coding-jobs.open-review' | translate }}</span>
                   </button>
                 }
-                @if (getPrimaryJobAction(element) !== 'results') {
+                @if (primaryAction !== 'results') {
                   <button
                     mat-menu-item
                     type="button"
@@ -315,7 +316,7 @@
                 @if (
                   showApplyActions() &&
                   canApplyResults() &&
-                  getPrimaryJobAction(element) !== 'apply'
+                  primaryAction !== 'apply'
                   ) {
                   <button
                     mat-menu-item

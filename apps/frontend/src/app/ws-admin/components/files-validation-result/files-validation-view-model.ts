@@ -249,6 +249,16 @@ export function buildFilesValidationViewModel(raw: FilesValidation[], context: V
   return { results, summary };
 }
 
+export const SUMMARY_CARDS = [
+  { key: 'booklets', icon: 'book', label: 'ui-text.files-validation.booklets' },
+  { key: 'units', icon: 'view_module', label: 'coding.jobs.table.units' },
+  { key: 'schemes', icon: 'schema', label: 'ui-text.files-validation.coding-schemes' },
+  { key: 'schemer', icon: 'app_registration', label: 'ui-text.files-validation.schemer' },
+  { key: 'definitions', icon: 'description', label: 'ui-text.files-validation.definitions' },
+  { key: 'player', icon: 'play_circle', label: 'ui-text.files-validation.players' },
+  { key: 'metadata', icon: 'description', label: 'ui-text.booklet-info-dialog.metadata' }
+] as const;
+
 export const UNIT_FILE_CARDS = [
   {
     key: 'schemes',

@@ -31,7 +31,18 @@ const units = [
 const scheme = {
   version: '3.0',
   variableCodings: ['VAR1', 'VAR2'].map(id => ({
-    id, alias: id, label: id, sourceType: 'BASE', codes: [{ id: 1, code: '1', label: 'Correct', manualInstruction: 'Correct answer' }]
+    id,
+    alias: id,
+    label: id,
+    sourceType: 'BASE',
+    codes: [
+      {
+        id: 1, code: '1', label: 'Correct', manualInstruction: 'Correct answer'
+      },
+      {
+        id: 2, code: '2', label: 'Incorrect', manualInstruction: 'Incorrect answer'
+      }
+    ]
   }))
 };
 
@@ -178,6 +189,38 @@ describe('Replay responsibilities without Zone.js', () => {
     return () => release();
   }
 
+  it('keeps resizing separate from coding and saves each code to its own case', () => {
+    cy.viewport(1366, 900);
+    stubCodingSession(2);
+    cy.intercept('POST', '**/coding-job/77/progress', { body: {} }).as('save');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    frame().should('contain.text', 'Answer A');
+    cy.press('1');
+    cy.wait('@save').its('request.body').then(body => {
+      expect(body.variableId).to.equal('VAR1');
+      expect(body.selectedCode.id).to.equal(1);
+    });
+
+    cy.get('.replay-content [role="separator"]').as('handle').focus();
+    cy.get('@handle').invoke('attr', 'aria-valuenow').then(width => {
+      cy.press(Cypress.Keyboard.Keys.RIGHT);
+      cy.get('@handle').should('have.attr', 'aria-valuenow', String(Number(width) - 10));
+    });
+    cy.press('2');
+    cy.get('@handle').trigger('keydown', { key: '-', code: 'Minus' });
+    cy.get('.code-row[data-code-id="1"]').should('have.class', 'selected');
+    cy.get('@handle').blur();
+    cy.press(Cypress.Keyboard.Keys.RIGHT);
+    frame().should('have.attr', 'data-page', '1');
+    cy.press('2');
+    cy.wait('@save').its('request.body').then(body => {
+      expect(body.variableId).to.equal('VAR2');
+      expect(body.selectedCode.id).to.equal(2);
+    });
+    cy.get('@save.all').should('have.length', 2);
+  });
+
   it('shows a single backend warning for a failed save and checks recovery without repeating the write', () => {
     cy.viewport(1240, 700);
     stubCodingSession(1);
@@ -279,13 +322,18 @@ describe('Replay responsibilities without Zone.js', () => {
   it('waits for case navigation to close before focusing completion', () => {
     const release = startFinalSave();
     cy.get('.navigate-button').click();
-    cy.get('coding-box-navigate-coding-cases-dialog').should('be.visible');
+    const navigation = 'coding-box-navigate-coding-cases-dialog';
+    // Wait for Material to finish opening and move focus before releasing the pending save.
+    cy.get(navigation).should('be.visible').should(dialog => {
+      expect(dialog[0].contains(dialog[0].ownerDocument.activeElement)).to.equal(true);
+    });
     cy.then(release);
     cy.wait('@save');
     cy.get('.pause-button').should('not.exist');
     cy.get('.completion-dialog').should('not.exist');
-    cy.get('coding-box-navigate-coding-cases-dialog [mat-dialog-actions] button').focus();
+    cy.get(navigation).find('[mat-dialog-actions] button').focus().should('have.focus');
     cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get(navigation).should('not.exist');
     cy.get('.completion-dialog .close-button').should('have.focus');
     cy.get('@submit.all').should('have.length', 0);
   });

@@ -19,6 +19,7 @@ import { FormsModule } from '@angular/forms';
 import {
   catchError, forkJoin, map, Observable, of
 } from 'rxjs';
+import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
 import { ItemMatrixDiagnosticsHistoryComponent } from './item-matrix-diagnostics-history.component';
 
 import { AppService } from '../../../core/services/app.service';
@@ -63,6 +64,7 @@ type OptionLoadResult<T> = { ok: true; value: T } | { ok: false };
   styleUrls: ['./export.component.scss'],
   standalone: true,
   imports: [
+    ActionGroupComponent,
     ItemMatrixDiagnosticsHistoryComponent,
     TranslateModule,
     MatCardModule,
@@ -80,6 +82,25 @@ type OptionLoadResult<T> = { ok: true; value: T } | { ok: false };
   ]
 })
 export class ExportComponent {
+  protected readonly psychometricFields = [
+    {
+      title: 'ws-admin.export-options.psychometric-info-score-title',
+      description: 'ws-admin.export-options.psychometric-info-score-description'
+    },
+    {
+      title: 'ws-admin.export-options.psychometric-info-code-category-title',
+      description: 'ws-admin.export-options.psychometric-info-code-category-description'
+    },
+    {
+      title: 'ws-admin.export-options.psychometric-info-status-title',
+      description: 'ws-admin.export-options.psychometric-info-status-description'
+    },
+    {
+      title: 'ws-admin.export-options.psychometric-info-part-whole-title',
+      description: 'ws-admin.export-options.psychometric-info-part-whole-description'
+    }
+  ] as const;
+
   private appService = inject(AppService);
   private exportJobService = inject(ExportJobService);
   private translateService = inject(TranslateService);

@@ -32,65 +32,65 @@ export type OverallValidationStatus = 'not-run' | 'running' | 'success' | 'faile
     .validation-result {
       display: flex;
       align-items: center;
-      margin: 10px 0;
-      padding: 8px 16px;
-      border-radius: 4px;
+      margin: var(--space-sm-plus) 0;
+      padding: var(--space-sm) var(--space-md);
+      border-radius: var(--radius-sm);
       font-weight: 500;
     }
 
     .validation-running {
-      background-color: rgba(33, 150, 243, 0.1);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 10%, transparent);
       color: var(--primary);
       border: 1px solid var(--primary);
     }
 
     .validation-failed {
-      background-color: rgba(244, 67, 54, 0.1);
-      color: #932521;
-      border: 1px solid #932521;
+      background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+      color: var(--ui-error);
+      border: 1px solid var(--ui-error);
     }
 
     .validation-success {
-      background-color: rgba(76, 175, 80, 0.1);
-      color: #236630;
-      border: 1px solid #236630;
+      background-color: color-mix(in srgb, var(--ui-success-accent) 10%, transparent);
+      color: var(--ui-success-strong);
+      border: 1px solid var(--ui-success-strong);
     }
 
     .validation-not-run {
-      background-color: rgba(158, 158, 158, 0.1);
+      background-color: color-mix(in srgb, var(--ui-disabled) 10%, transparent);
       color: var(--ws-muted);
       border: 1px solid var(--ws-muted);
     }
 
     .validation-partial {
-      background-color: rgba(255, 152, 0, 0.1);
-      color: #8c4700;
-      border: 1px solid #8c4700;
+      background-color: color-mix(in srgb, var(--ui-warning-accent) 10%, transparent);
+      color: var(--ui-warning);
+      border: 1px solid var(--ui-warning);
     }
 
     .validation-result mat-icon {
-      margin-right: 8px;
+      margin-right: var(--space-sm);
       flex-shrink: 0;
     }
 
     .result-content {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: var(--space-xs);
       flex: 1;
     }
 
     .headline {
-      font-size: 16px;
+      font-size: var(--type-body);
     }
 
     .subline {
-      font-size: 14px;
+      font-size: var(--type-label);
       font-weight: normal;
     }
 
     .recommendation {
-      font-size: 13px;
+      font-size: var(--type-small);
       font-weight: normal;
       opacity: 0.9;
     }

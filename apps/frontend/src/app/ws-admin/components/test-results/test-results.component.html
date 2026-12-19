@@ -25,7 +25,7 @@
       } @if (isExporting()) {
       <mat-spinner
         diameter="20"
-        style="display: inline-block; margin-right: 8px"
+        style="display: inline-block; margin-right: var(--space-sm)"
       ></mat-spinner>
       }
       <span>{{ 'workspace.export' | translate }}</span>
@@ -115,13 +115,11 @@
 
   @if (showTestResultsLogAnomalies()) {
   <div class="log-quality-card">
-    <div class="log-quality-header">
-      <div>
-        <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
-        <p class="section-description">
-          {{ 'ui-text.test-results.log-quality-hint' | translate }}
-        </p>
-      </div>
+    <coding-box-page-header class="log-quality-header">
+      <h2 pageTitle class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
+      <p pageDescription class="section-description">
+        {{ 'ui-text.test-results.log-quality-hint' | translate }}
+      </p>
       @if (logAnomalySummaryValue; as summary) {
       <span
         class="log-quality-pill"
@@ -132,21 +130,19 @@
         {{ summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
       </span>
       }
-    </div>
+    </coding-box-page-header>
     <mat-divider></mat-divider>
 
     @if (isLoadingLogAnomalySummary()) {
-    <div class="loading-container compact">
-      <mat-spinner class="mat-spinner" diameter="32"></mat-spinner>
-      <p class="loading-text">{{ 'ui-text.test-results.loading-log-quality' | translate }}</p>
-    </div>
+    <coding-box-loading-state class="loading-container compact" [diameter]="32">
+      {{ 'ui-text.test-results.loading-log-quality' | translate }}
+    </coding-box-loading-state>
     }
 
     @if (!isLoadingLogAnomalySummary() && logAnomalySummaryLoadFailed()) {
-    <div class="log-quality-note warning">
-      <mat-icon>warning</mat-icon>
+    <coding-box-feedback class="log-quality-note warning" kind="warning" appearance="inline">
       <span>{{ 'ui-text.test-results.log-quality-load-failed' | translate }}</span>
-      <button
+      <button feedbackAction
         mat-stroked-button
         type="button"
         (click)="loadLogAnomalySummaryOnDemand()"
@@ -154,14 +150,13 @@
         <mat-icon>refresh</mat-icon>
         {{ 'home.retry-auth-data' | translate }}
       </button>
-    </div>
+    </coding-box-feedback>
     }
 
     @if (!isLoadingLogAnomalySummary() && !logAnomalySummaryLoadFailed() && !logAnomalySummaryRequested()) {
-    <div class="log-quality-note neutral">
-      <mat-icon>troubleshoot</mat-icon>
+    <coding-box-feedback class="log-quality-note neutral" kind="info" appearance="inline" icon="troubleshoot" announce="off">
       <span>{{ 'ui-text.test-results.log-quality-on-demand' | translate }}</span>
-      <button
+      <button feedbackAction
         mat-stroked-button
         type="button"
         (click)="loadLogAnomalySummaryOnDemand()"
@@ -169,7 +164,7 @@
         <mat-icon>refresh</mat-icon>
         {{ 'ui-text.test-results.load-log-quality' | translate }}
       </button>
-    </div>
+    </coding-box-feedback>
     }
 
     @if (!isLoadingLogAnomalySummary() && !logAnomalySummaryLoadFailed() && logAnomalySummaryValue; as summary) {
@@ -265,10 +260,9 @@
     (change)="onFileSelected($event.currentTarget, 'logs')"
   />
   @if (isUploadingResults()) {
-  <div class="loading-container">
-    <mat-spinner class="mat-spinner"></mat-spinner>
-    <p class="loading-text">{{ uploadingMessage() }}</p>
-  </div>
+  <coding-box-loading-state class="loading-container">
+    {{ uploadingMessage() }}
+  </coding-box-loading-state>
   } @if(!isUploadingResults()){
   @if (isDeleteJobRunning() || hasDeletionFailure()) {
   <div class="delete-progress-container" role="status" aria-live="polite">
@@ -277,7 +271,7 @@
       <span>{{ deleteProgressMessage() }}</span>
       <span class="delete-progress-value">{{ deleteProgress() }}%</span>
     </div>
-    <mat-progress-bar mode="determinate" [value]="deleteProgress()"></mat-progress-bar>
+    <coding-box-progress [label]="'test-results-page.deletion.open' | translate" [percent]="deleteProgress()" />
     @if (canRetryDeletion()) {
     <button mat-stroked-button type="button" (click)="retryDeletion()">
       <mat-icon>refresh</mat-icon>
@@ -302,20 +296,18 @@
     }
   } @else {
   @if (testResultsLoadFailed()) {
-  <div class="coding-freshness-banner test-results-load-error" role="alert">
-    <mat-icon>warning</mat-icon>
+  <coding-box-feedback class="coding-freshness-banner test-results-load-error" kind="error" appearance="inline" icon="warning">
     <span>{{ 'search-filter.test-results-load-error' | translate }}</span>
-    <button mat-stroked-button type="button" (click)="retryTestResultsLoad()">
+    <button feedbackAction mat-stroked-button type="button" (click)="retryTestResultsLoad()">
       <mat-icon>refresh</mat-icon>
       {{ 'test-results-page.retry' | translate }}
     </button>
-  </div>
+  </coding-box-feedback>
   }
   @if (isLoading() && !dataSource) {
-  <div class="loading-container">
-    <mat-spinner class="mat-spinner"></mat-spinner>
-    <p class="loading-text">{{ 'test-results-page.loading' | translate }}</p>
-  </div>
+  <coding-box-loading-state class="loading-container">
+    {{ 'test-results-page.loading' | translate }}
+  </coding-box-loading-state>
   }
   @if (dataSource) {
   <div class="content-container" [class.deleting-persons]="deleteMode()">
@@ -326,19 +318,17 @@
       </p>
 
       @if (isDeletingTestPersons()) {
-      <div class="loading-container">
-        <mat-spinner class="mat-spinner"></mat-spinner>
-        <p class="loading-text">{{ deleteProgressMessage() || 'Löschung wird vorbereitet...' }}</p>
-      </div>
+      <coding-box-loading-state class="loading-container">
+        {{ deleteProgressMessage() || ('test-results-page.deletion.preparing' | translate) }}
+      </coding-box-loading-state>
       } @if (isLoading() && !isSearching() && !isDeletingTestPersons()) {
-      <div class="loading-container">
-        <mat-spinner class="mat-spinner"></mat-spinner>
-        <p class="loading-text">{{ 'test-results-table.loading' | translate }}</p>
-      </div>
+      <coding-box-loading-state class="loading-container">
+        {{ 'test-results-table.loading' | translate }}
+      </coding-box-loading-state>
       } @if (!isLoading() || isSearching()) {
       <div class="table-section">
-        <div class="person-toolbar">
-          <div class="search-container">
+        <coding-box-table-toolbar class="person-toolbar" [label]="'ws-admin.test-persons' | translate">
+          <div tableSearch class="search-container">
             <mat-icon class="search-icon">search</mat-icon>
             <input
               matInput
@@ -366,7 +356,7 @@
               {{ 'test-results-page.deletion.open' | translate }}
             }
           </button>
-        </div>
+        </coding-box-table-toolbar>
         @if (deleteMode()) {
         <section class="delete-options">
           <div>
@@ -410,7 +400,7 @@
           </div>
         </section>
         }
-        <div class="table-container">
+        <coding-box-table-region class="table-container" [label]="'ws-admin.test-results' | translate">
           @if (isSearching()) {
           <div class="search-loading-indicator">
             <mat-spinner diameter="20"></mat-spinner>
@@ -492,21 +482,21 @@
           </mat-table>
 
           @if (dataSource && dataSource.data.length === 0 && !isLoading() && !testResultsLoadFailed()) {
-          <div class="empty-state-container">
-            <mat-icon class="empty-state-icon">search_off</mat-icon>
-            <h2 class="empty-state-title">{{ 'test-results-table.empty' | translate }}</h2>
+          <coding-box-feedback kind="empty" appearance="inline" class="empty-state-container">
+            <mat-icon feedbackIcon class="empty-state-icon" aria-hidden="true">search_off</mat-icon>
+            <h2 feedbackTitle class="empty-state-title">{{ 'test-results-table.empty' | translate }}</h2>
             <p class="empty-state-description">
               {{ 'ui-text.test-results.search-hint' | translate }}
             </p>
-            <div class="empty-state-actions">
+            <div feedbackAction class="empty-state-actions">
               <button type="button" mat-raised-button color="primary" (click)="clearSearch()">
                 <mat-icon>clear</mat-icon>
                 {{ 'coding.trainings.compare.reset-filters' | translate }}
               </button>
             </div>
-          </div>
+          </coding-box-feedback>
           }
-        </div>
+        </coding-box-table-region>
         <mat-paginator
           [length]="totalRecords()"
           [pageSize]="pageSize()"
@@ -538,7 +528,7 @@
             box-shadow: none;
             border: none;
             background-color: transparent;
-            padding: 32px 0;
+            padding: var(--space-xl) 0;
             justify-content: flex-start;
           "
         >
@@ -549,10 +539,9 @@
           </p>
         </div>
         } @else { @if (isLoadingBooklets()) {
-        <div class="loading-container">
-          <mat-spinner class="mat-spinner"></mat-spinner>
-          <p class="loading-text">{{ 'ui-text.test-results.loading-booklets' | translate }}</p>
-        </div>
+        <coding-box-loading-state class="loading-container">
+          {{ 'ui-text.test-results.loading-booklets' | translate }}
+        </coding-box-loading-state>
         }
 
         <mat-accordion
@@ -702,7 +691,7 @@
             box-shadow: none;
             border: none;
             background-color: transparent;
-            padding: 32px 0;
+            padding: var(--space-xl) 0;
           "
         >
           <mat-icon class="empty-state-icon">info</mat-icon>
@@ -720,7 +709,7 @@
             box-shadow: none;
             border: none;
             background-color: transparent;
-            padding: 32px 0;
+            padding: var(--space-xl) 0;
           "
         >
           <mat-icon class="empty-state-icon">info</mat-icon>
@@ -738,7 +727,7 @@
             box-shadow: none;
             border: none;
             background-color: transparent;
-            padding: 32px 0;
+            padding: var(--space-xl) 0;
           "
         >
           <mat-icon class="empty-state-icon">assignment</mat-icon>
@@ -821,8 +810,8 @@
             >
               <mat-icon
                 style="
-                  color: #2196f3;
-                  font-size: 10px;
+                  color: var(--ui-info);
+                  font-size: var(--type-caption);
                   height: 10px;
                   width: 10px;
                 "
@@ -907,7 +896,7 @@
             box-shadow: none;
             border: none;
             background-color: transparent;
-            padding: 32px 0;
+            padding: var(--space-xl) 0;
           "
         >
           <mat-icon class="empty-state-icon">assignment</mat-icon>

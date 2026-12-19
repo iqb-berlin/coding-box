@@ -6,12 +6,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin: 8px 0 12px;
+  gap: var(--space-compact);
+  margin: var(--space-sm) 0 var(--space-compact);
 }
 
 .selection-count {
-  font-size: 12px;
+  font-size: var(--type-caption);
   opacity: 0.85;
 }
 
@@ -21,20 +21,20 @@
 
 cdk-virtual-scroll-viewport {
   box-sizing: border-box;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  border-radius: var(--radius-md);
 }
 
 .conflict-row {
   display: flex;
   align-items: center;
   height: 44px;
-  padding: 0 12px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  padding: 0 var(--space-compact);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 6%, transparent);
 }
 
 .row-checkbox {
-  margin-right: 8px;
+  margin-right: var(--space-sm);
 }
 
 .conflict-main {
@@ -51,8 +51,8 @@ cdk-virtual-scroll-viewport {
 
 .meta {
   display: flex;
-  gap: 12px;
-  font-size: 12px;
+  gap: var(--space-compact);
+  font-size: var(--type-caption);
   opacity: 0.8;
   overflow: hidden;
 }

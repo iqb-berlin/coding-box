@@ -7,24 +7,24 @@
 .scroll-area {
   max-height: 400px;
   overflow: auto;
-  margin-top: 20px;
-  border: 1px solid #e0e0e0;
-  border-radius: 8px;
-  background-color: white;
+  margin-top: var(--space-roomy);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  background-color: var(--ui-surface);
   -webkit-overflow-scrolling: touch;
 }
 
 .rights-model-hint {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
-  margin-top: 16px;
-  padding: 10px 12px;
-  border: 1px solid #c7ddec;
-  border-radius: 6px;
-  color: #26576b;
-  background-color: #f4f9fc;
-  font-size: 13px;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+  padding: var(--space-sm-plus) var(--space-compact);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-compact);
+  color: var(--ui-info-strong);
+  background-color: var(--ui-info-bg);
+  font-size: var(--type-small);
   line-height: 1.35;
 }
 
@@ -32,8 +32,8 @@
   flex: 0 0 auto;
   width: 20px;
   height: 20px;
-  font-size: 20px;
-  color: #2f6f87;
+  font-size: var(--type-heading);
+  color: var(--ui-teal);
 }
 
 .access-rights-table {
@@ -51,29 +51,29 @@
 
 .access-rights-table th,
 .access-rights-table td {
-  padding: 12px 16px;
+  padding: var(--space-compact) var(--space-md);
   text-align: center;
   vertical-align: middle;
-  border-bottom: 1px solid #f0f0f0;
+  border-bottom: 1px solid var(--ui-surface-muted);
 }
 
 .access-rights-table th {
   font-weight: 500;
-  color: #07465e;
-  background-color: #f9f9f9;
+  color: var(--ui-header);
+  background-color: var(--ui-canvas);
 }
 
 .access-rights-table thead tr:first-child th {
-  border-bottom-color: #d9e8ef;
+  border-bottom-color: var(--ui-separator);
 }
 
 .group-column {
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.2;
   text-transform: uppercase;
   letter-spacing: 0;
-  color: #47636f;
-  background-color: #eef6fa;
+  color: var(--ui-muted);
+  background-color: var(--ui-canvas);
 }
 
 .header-cell {
@@ -81,7 +81,7 @@
   min-height: 52px;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-xs-plus);
   flex-direction: column;
   line-height: 1.2;
   overflow-wrap: anywhere;
@@ -90,7 +90,7 @@
 .header-cell span {
   display: block;
   max-width: 100%;
-  font-size: 12px;
+  font-size: var(--type-caption);
 }
 
 .access-rights-table tbody tr:last-child td {
@@ -98,7 +98,7 @@
 }
 
 .access-rights-table tbody tr:hover {
-  background-color: #f5f5f5;
+  background-color: var(--ui-canvas);
 }
 
 .user-column {
@@ -115,12 +115,12 @@
 }
 
 .fx-row-space-between-start {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-roomy);
 }
 
 h1 {
-  font-size: 20px;
-  color: #07465e;
+  font-size: var(--type-heading);
+  color: var(--ui-header);
   margin: 0;
 }
 
@@ -131,18 +131,6 @@ mat-checkbox {
   margin: 0 auto;
 }
 
-/* Ensure the icons inside checkboxes are aligned */
-::ng-deep .mat-mdc-checkbox .mdc-checkbox {
-  display: flex;
-  align-items: center;
-}
-
-/* Align the checkbox label with the checkbox */
-::ng-deep .mat-mdc-checkbox .mdc-form-field {
-  display: flex;
-  align-items: center;
-}
-
 /* Responsive styles */
 @media (max-width: 768px) {
   .scroll-area {
@@ -151,11 +139,11 @@ mat-checkbox {
 
   .access-rights-table th,
   .access-rights-table td {
-    padding: 10px 12px;
+    padding: var(--space-sm-plus) var(--space-compact);
   }
 
   h1 {
-    font-size: 18px;
+    font-size: var(--type-title);
   }
 
   .user-column {
@@ -172,7 +160,7 @@ mat-checkbox {
 
   .header-cell span,
   .group-column {
-    font-size: 11px;
+    font-size: var(--type-caption);
   }
 }
 
@@ -182,11 +170,11 @@ mat-checkbox {
   }
 
   .access-rights-table {
-    font-size: 14px;
+    font-size: var(--type-label);
   }
 
   h1 {
-    font-size: 16px;
+    font-size: var(--type-body);
   }
 
   .fx-row-end-end button {

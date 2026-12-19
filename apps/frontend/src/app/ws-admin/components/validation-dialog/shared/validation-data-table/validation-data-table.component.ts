@@ -7,7 +7,7 @@ import { MatTableModule, MatTableDataSource } from '@angular/material/table';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatButtonModule } from '@angular/material/button';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ProgressComponent } from '../../../../../shared/components/progress/progress.component';
 
 export interface ValidationTableColumn {
   key: string;
@@ -28,15 +28,12 @@ export interface ValidationTableColumn {
     MatPaginatorModule,
     MatCheckboxModule,
     MatButtonModule,
-    MatProgressBarModule
+    ProgressComponent
   ],
   template: `
     <div class="table-container" [class.table-loading]="loading()">
       @if (loading()) {
-        <mat-progress-bar
-          mode="indeterminate"
-          class="loading-progress"
-        ></mat-progress-bar>
+        <coding-box-progress class="loading-progress" [label]="'coding-validation-results.title' | translate" />
       }
       <div class="validation-table-scroll" tabindex="0" role="region"
         [attr.aria-label]="'coding-validation-results.title' | translate">
@@ -125,12 +122,12 @@ export interface ValidationTableColumn {
       }
 
       mat-paginator {
-        margin-top: 16px;
+        margin-top: var(--space-md);
       }
 
       .table-link {
         cursor: pointer;
-        color: #2196f3;
+        color: var(--ui-info);
         text-decoration: underline;
       }
 

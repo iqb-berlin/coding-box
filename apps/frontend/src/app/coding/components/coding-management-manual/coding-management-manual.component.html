@@ -20,10 +20,9 @@
         </p>
         <hr />
         <div class="progress-container">
-          <mat-progress-bar
-            mode="determinate"
-            [value]="validationProgressValue.progress"
-          ></mat-progress-bar>
+          <coding-box-progress
+            [label]="'coding-management-manual.titles.validation-running' | translate"
+            [percent]="validationProgressValue.progress" />
           <p class="progress-text">{{ validationProgressValue.progress }}%</p>
         </div>
         <p class="progress-note">

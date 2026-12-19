@@ -1,10 +1,10 @@
 <h2 mat-dialog-title>{{ 'ui-text.test-results-flat-table-settings-dialog.title' | translate }}</h2>
 
 <div mat-dialog-content>
-  <div style="margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">{{ 'ui-text.test-results-flat-table-settings-dialog.audio-filter' | translate }}</div>
+  <div style="margin-bottom: var(--space-compact); color: var(--ui-muted)">{{ 'ui-text.test-results-flat-table-settings-dialog.audio-filter' | translate }}</div>
   <mat-form-field
     appearance="outline"
-    style="width: 100%; margin-bottom: 16px"
+    style="width: 100%; margin-bottom: var(--space-md)"
     subscriptSizing="dynamic"
     >
     <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.audio-threshold' | translate }}</mat-label>
@@ -14,7 +14,7 @@
     </mat-hint>
   </mat-form-field>
 
-  <div style="margin-top: 8px; margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">
+  <div style="margin-top: var(--space-sm); margin-bottom: var(--space-compact); color: var(--ui-muted)">
     {{ 'ui-text.test-results-flat-table-settings-dialog.log-filter' | translate }}
   </div>
   <label for="filter-short-processing-threshold">{{ 'ui-text.test-results-flat-table-settings-dialog.short-processing-threshold' | translate }}</label>
@@ -79,7 +79,7 @@
     </mat-hint>
   </mat-form-field>
 
-  <div style="margin-top: 16px; margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">
+  <div style="margin-top: var(--space-md); margin-bottom: var(--space-compact); color: var(--ui-muted)">
     {{ 'ui-text.test-results-flat-table-settings-dialog.processing-duration' | translate }}
   </div>
   <div class="duration-range">
@@ -105,12 +105,12 @@
     </mat-form-field>
   </div>
 
-  <div style="margin-top: 8px; margin-bottom: 12px; color: rgba(0, 0, 0, 0.6)">
+  <div style="margin-top: var(--space-sm); margin-bottom: var(--space-compact); color: var(--ui-muted)">
     {{ 'test-results-table.session' | translate }}
   </div>
   <mat-form-field
     appearance="outline"
-    style="width: 100%; margin-bottom: 16px"
+    style="width: 100%; margin-bottom: var(--space-md)"
     subscriptSizing="dynamic"
     >
     <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.browser' | translate }}</mat-label>
@@ -129,7 +129,7 @@
   </mat-form-field>
   <mat-form-field
     appearance="outline"
-    style="width: 100%; margin-bottom: 16px"
+    style="width: 100%; margin-bottom: var(--space-md)"
     subscriptSizing="dynamic"
     >
     <mat-label>{{ 'ui-text.test-results-flat-table-settings-dialog.operating-system' | translate }}</mat-label>

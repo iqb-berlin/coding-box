@@ -12,7 +12,6 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { ActivatedRoute, Router } from '@angular/router';
@@ -20,6 +19,7 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
   catchError, map, of, timer
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { completionReadinessTitle } from './manual-completion-readiness';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { ManualCodingPreparationViewComponent } from './manual-coding-preparation-view.component';
@@ -95,7 +95,7 @@ import { UserBackendService } from '../../../shared/services/user/user-backend.s
     TranslateModule,
     MatIcon,
     MatButton,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTooltipModule,
     MatTabsModule
   ]

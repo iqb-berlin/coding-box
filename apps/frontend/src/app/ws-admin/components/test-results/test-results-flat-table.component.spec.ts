@@ -5,6 +5,7 @@ import {
 } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { MatDialog } from '@angular/material/dialog';
+import { By } from '@angular/platform-browser';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { Subject, of, throwError } from 'rxjs';
@@ -395,6 +396,30 @@ describe('TestResultsFlatTableComponent', () => {
       }),
       expect.objectContaining({ suppressGlobalHttpError: true })
     );
+  });
+
+  it('loads a selection once and still debounces the first edit in another filter', () => {
+    fixture.detectChanges();
+    const [code, group] = fixture.debugElement.queryAll(By.css('coding-box-autocomplete-filter'));
+    testResultService.getFlatResponses.mockClear();
+    jest.useFakeTimers();
+    try {
+      code.triggerEventHandler('valueChange', 'P001');
+      code.triggerEventHandler('selected');
+      expect(testResultService.getFlatResponses).toHaveBeenCalledTimes(1);
+      expect(testResultService.getFlatResponses.mock.calls[0][1].code).toBe('P001');
+      jest.advanceTimersByTime(400);
+      expect(testResultService.getFlatResponses).toHaveBeenCalledTimes(1);
+
+      group.triggerEventHandler('valueChange', 'G');
+      jest.advanceTimersByTime(399);
+      expect(testResultService.getFlatResponses).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(testResultService.getFlatResponses).toHaveBeenCalledTimes(2);
+      expect(testResultService.getFlatResponses.mock.calls[1][1]).toMatchObject({ code: 'P001', group: 'G' });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('should not request data while a regex filter exceeds the limit', async () => {

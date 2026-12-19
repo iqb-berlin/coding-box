@@ -4,10 +4,11 @@ import {
 import { TranslateModule } from '@ngx-translate/core';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatIconButton } from '@angular/material/button';
+import { FormsModule } from '@angular/forms';
 import { MatInput } from '@angular/material/input';
 import {
   MatFormField,
-  MatHint,
+  MatError,
   MatLabel,
   MatSuffix
 } from '@angular/material/form-field';
@@ -27,9 +28,10 @@ import { WrappedIconComponent } from '../wrapped-icon/wrapped-icon.component';
   templateUrl: './search-filter.component.html',
   styleUrls: ['./search-filter.component.scss'],
   imports: [
+    FormsModule,
     MatFormField,
     MatLabel,
-    MatHint,
+    MatError,
     MatInput,
     MatIconButton,
     MatSuffix,
@@ -45,6 +47,7 @@ export class SearchFilterComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly title = input.required<string>();
   readonly initialValue = input<string>('');
   readonly invalid = input<boolean>(false);
+  protected readonly matcher = { isErrorState: () => this.invalid() };
   readonly errorText = input<string>('search-filter.invalid-regex');
   readonly valueChange = output<string>();
 

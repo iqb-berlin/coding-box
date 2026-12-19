@@ -33,37 +33,37 @@ export type ValidationStatus = 'not-run' | 'running' | 'success' | 'failed';
       display: flex;
       justify-content: space-between;
       flex-wrap: wrap;
-      gap: 4px 8px;
+      gap: var(--space-xs) var(--space-sm);
       align-items: center;
-      padding: 6px 10px;
-      border-radius: 6px;
+      padding: var(--space-xs-plus) var(--space-sm-plus);
+      border-radius: var(--radius-compact);
       border-left: 3px solid transparent;
     }
 
     .validation-panel-header.validation-running {
-      background-color: rgba(33, 150, 243, 0.04);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 4%, transparent);
       border-left-color: var(--primary);
     }
 
     .validation-panel-header.validation-success {
-      background-color: rgba(76, 175, 80, 0.04);
-      border-left-color: #4CAF50;
+      background-color: color-mix(in srgb, var(--ui-success-accent) 4%, transparent);
+      border-left-color: var(--ui-success-accent);
     }
 
     .validation-panel-header.validation-failed {
-      background-color: rgba(244, 67, 54, 0.04);
-      border-left-color: #F44336;
+      background-color: color-mix(in srgb, var(--ui-error-accent) 4%, transparent);
+      border-left-color: var(--ui-error-accent);
     }
 
     .validation-panel-header.validation-not-run {
-      background-color: rgba(158, 158, 158, 0.03);
-      border-left-color: #9E9E9E;
+      background-color: color-mix(in srgb, var(--ui-disabled) 3%, transparent);
+      border-left-color: var(--ui-disabled);
     }
 
     .header-title {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .header-badge {
@@ -77,32 +77,32 @@ export type ValidationStatus = 'not-run' | 'running' | 'success' | 'failed';
     .validation-badge {
       display: inline-flex;
       align-items: center;
-      padding: 1px 8px;
-      border-radius: 999px;
-      font-size: 12px;
+      padding: var(--space-hairline) var(--space-sm);
+      border-radius: var(--radius-pill);
+      font-size: var(--type-caption);
       font-weight: 500;
       line-height: 18px;
-      border: 1px solid rgba(0, 0, 0, 0.08);
+      border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
     }
 
     .validation-badge.validation-running {
-      background-color: rgba(33, 150, 243, 0.06);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 6%, transparent);
       color: var(--primary);
     }
 
     .validation-badge.validation-success {
-      background-color: rgba(76, 175, 80, 0.06);
-      color: #1B5E20;
+      background-color: color-mix(in srgb, var(--ui-success-accent) 6%, transparent);
+      color: var(--ui-success-strong);
     }
 
     .validation-badge.validation-failed {
-      background-color: rgba(244, 67, 54, 0.06);
-      color: #B71C1C;
+      background-color: color-mix(in srgb, var(--ui-error-accent) 6%, transparent);
+      color: var(--ui-error-line);
     }
 
     .validation-badge.validation-not-run {
-      background-color: rgba(158, 158, 158, 0.06);
-      color: #616161;
+      background-color: color-mix(in srgb, var(--ui-disabled) 6%, transparent);
+      color: var(--ui-muted);
     }
   `]
 })

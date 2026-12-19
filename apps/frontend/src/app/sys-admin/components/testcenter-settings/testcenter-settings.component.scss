@@ -1,11 +1,11 @@
 :host { display: block; min-width: 0; }
 mat-card-content { padding: var(--ws-inset); overflow-wrap: anywhere; }
 .instances { padding: 0; list-style: none; }
-li { border-bottom: 1px solid var(--ws-line); padding-block: 16px; }
+li { border-bottom: 1px solid var(--ws-line); padding-block: var(--space-md); }
 .address { overflow-wrap: anywhere; }
-.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
-form { display: flex; flex-wrap: wrap; align-items: start; gap: 16px; min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin-top: var(--space-sm); }
+form { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-md); min-width: 0; }
 mat-form-field { flex: 1 1 18rem; }
-.http-warning { padding: 12px; border-inline-start: 4px solid #d97706; background: rgb(217 119 6 / 12%); }
-.http-warning strong { display: block; margin-bottom: 4px; }
+.http-warning { padding: var(--space-compact); border-inline-start: 4px solid var(--ui-warning-outline); background: color-mix(in srgb, var(--ui-warning-outline) 12%, transparent); }
+.http-warning strong { display: block; margin-bottom: var(--space-xs); }
 form .http-warning { flex-basis: 100%; margin: 0; }

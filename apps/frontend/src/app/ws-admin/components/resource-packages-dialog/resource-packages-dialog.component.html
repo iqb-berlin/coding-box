@@ -34,7 +34,9 @@
         <span>{{ resourcePackageProgressPercent() }}%</span>
         }
       </div>
-      <mat-progress-bar [mode]="resourcePackageProgressMode()" [value]="resourcePackageProgressPercent()"></mat-progress-bar>
+      <coding-box-progress
+        [label]="resourcePackageOperationText()"
+        [percent]="resourcePackageProgressMode() === 'determinate' ? resourcePackageProgressPercent() : null" />
       @if (resourcePackageProgressLoadedBytes() > 0) {
       <p class="operation-progress-details">
         {{ formatBytes(resourcePackageProgressLoadedBytes()) }}

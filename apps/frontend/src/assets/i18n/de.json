@@ -3695,6 +3695,11 @@
     "no-anomalies": "Keine Log-Auffälligkeiten für dieses Testheft erkannt."
   },
   "ui-text": {
+    "action-groups": {
+      "coding": "Kodieren und Vergleichen",
+      "manage": "Kodieraufträge verwalten",
+      "dataset": "Datensätze auswählen"
+    },
     "coding-statistics": {
       "status-load-failed": "Der Status der Kodierstatistik konnte nicht geladen werden."
     },
@@ -5192,6 +5197,7 @@
       "rows-to-update": "Zu aktualisierende Zeilen: {{updatedRows}}",
       "row-action": "{{updatedRows}} Zeilen werden {{value2}}",
       "preview-hint": "Dies ist eine Vorschau. Die Änderungen wurden noch nicht angewendet.",
+      "progress-label": "Importfortschritt",
       "importing": "Import läuft... {{value1}}%",
       "items-per-page": "Einträge pro Seite",
       "cancel-preview": "Vorschau abbrechen",
@@ -5382,6 +5388,7 @@
       "access-denied": "Sie haben keinen Zugriff auf diesen Bereich."
     },
     "replay": {
+      "panel-width": "Breite des Kodierbereichs",
       "token-missing": "Kein Authorisierungs-Token angegeben",
       "invalid-url-parameters": "Ungültige Anzahl an Parametern in der URL vorhanden",
       "invalid-auth-token": "Authentisierungs-Token ist ungültig",

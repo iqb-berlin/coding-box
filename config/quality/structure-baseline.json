@@ -842,7 +842,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-jobs/coding-jobs.component.ts": {
       "file": {
-        "max-lines": 1242
+        "max-lines": 1228
       },
       "functions": {}
     },
@@ -905,11 +905,11 @@
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1232
+        "max-lines": 1230
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {
-          "complexity": 26
+          "complexity": 25
         }
       }
     },
@@ -952,7 +952,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/files-validation-result/files-validation.component.ts": {
       "file": {
-        "max-lines": 1305
+        "max-lines": 1302
       },
       "functions": {
         "class FilesValidationDialogComponent#1/method openMetadataFile#1": {
@@ -1002,13 +1002,13 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1224
+        "max-lines": 1209
       },
       "functions": {}
     },
     "apps/frontend/src/app/ws-admin/components/variable-analysis-dialog/variable-analysis-dialog.component.ts": {
       "file": {
-        "max-lines": 874
+        "max-lines": 863
       },
       "functions": {}
     },

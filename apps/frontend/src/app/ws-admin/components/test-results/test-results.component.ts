@@ -40,7 +40,6 @@ import {
   MatPaginatorModule,
   PageEvent
 } from '@angular/material/paginator';
-import { MatProgressBar } from '@angular/material/progress-bar';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatRadioButton, MatRadioGroup } from '@angular/material/radio';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -52,6 +51,9 @@ import {
   debounceTime, finalize,
   Subject, Subscription
 } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
+import { LoadingStateComponent } from '../../../shared/components/loading-state/loading-state.component';
+import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
 import {
   calculateBookletProcessingTime, isBookletComplete, hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime
@@ -130,6 +132,9 @@ import type { FlatResponseFilters } from './test-results-flat-table.component';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
 
 import { utf8ToBase64 } from '../../../shared/utils/common-utils';
+import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { TableToolbarComponent } from '../../../shared/components/table-toolbar/table-toolbar.component';
+import { FeedbackComponent } from '../../../shared/components/feedback/feedback.component';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 
 @Component({
@@ -143,10 +148,10 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
   imports: [
-    WorkspaceActionsComponent,
+    PageHeaderComponent, TableToolbarComponent, TableRegionComponent, WorkspaceActionsComponent,
+    FeedbackComponent, LoadingStateComponent, ProgressComponent,
     TestResultsOverviewComponent,
-    CommonModule,
-    FormsModule,
+    CommonModule, FormsModule,
     MatExpansionPanelHeader,
     MatPaginatorModule,
     TranslateModule,
@@ -170,7 +175,6 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
     MatInput,
     MatIcon,
     MatProgressSpinner,
-    MatProgressBar,
     MatCheckbox,
     MatRadioGroup,
     MatRadioButton,
@@ -495,39 +499,18 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       return 'running';
     }
 
-    if (this.appService.selectedWorkspaceId) {
-      const results = this.validationTaskStateService.getAllValidationResults(
-        this.appService.selectedWorkspaceId
-      );
+    const workspaceId = this.appService.selectedWorkspaceId;
+    if (!workspaceId) return 'not-run';
 
-      if (Object.keys(results).length > 0) {
-        const hasFailedValidation = Object.values(results).some(
-          result => result.status === 'failed'
-        );
-        if (hasFailedValidation) {
-          return 'failed';
-        }
+    const results = this.validationTaskStateService.getAllValidationResults(workspaceId);
+    const validations = Object.values(results);
+    if (!validations.length) return 'not-run';
+    if (validations.some(result => result.status === 'failed')) return 'failed';
 
-        const validationTypes = [
-          'variables',
-          'variableTypes',
-          'responseStatus',
-          'testTakers',
-          'duplicateResponses',
-          'groupResponses'
-        ];
-        const hasAllValidations = validationTypes.every(
-          type => results[type]
-        );
-        if (hasAllValidations) {
-          return 'success';
-        }
-
-        return 'partial';
-      }
-    }
-
-    return 'not-run';
+    const required = [
+      'variables', 'variableTypes', 'responseStatus', 'testTakers', 'duplicateResponses', 'groupResponses'
+    ];
+    return required.every(type => results[type]) ? 'success' : 'partial';
   }
 
   onRowClick(row: P): void {

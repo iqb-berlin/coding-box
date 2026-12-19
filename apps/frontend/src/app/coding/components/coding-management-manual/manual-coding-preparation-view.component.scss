@@ -12,3 +12,40 @@
 @include views.tab;
 
 @include views.preparation;
+
+@media (max-width: 768px) {
+  .response-analysis-section {
+    .analysis-card {
+      .analysis-header {
+        .analysis-icon-title {
+          gap: var(--space-sm);
+
+          mat-icon {
+            font-size: var(--type-heading);
+            height: 20px;
+            width: 20px;
+          }
+        }
+      }
+
+      .analysis-details {
+        .analysis-table {
+          font-size: var(--type-caption);
+
+          th,
+          td {
+            padding: var(--space-xs-plus) var(--space-sm);
+          }
+        }
+
+        .duplicate-group {
+          .duplicate-group-header {
+            .duplicate-value {
+              max-width: 150px;
+            }
+          }
+        }
+      }
+    }
+  }
+}

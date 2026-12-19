@@ -1,26 +1,26 @@
 .export-dialog-container {
   min-width: 0;
   max-width: 600px;
-  padding: 10px;
+  padding: var(--space-sm-plus);
 }
 
 .format-options {
-  margin: 20px 0;
+  margin: var(--space-roomy) 0;
 }
 
 .format-option {
   display: flex;
   align-items: center;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 }
 
 .format-description {
-  margin-left: 12px;
-  color: rgba(0, 0, 0, 0.6);
-  font-size: 14px;
+  margin-left: var(--space-compact);
+  color: var(--ui-muted);
+  font-size: var(--type-label);
 }
 
 mat-dialog-actions {
-  padding: 16px 0;
+  padding: var(--space-md) 0;
 }
 

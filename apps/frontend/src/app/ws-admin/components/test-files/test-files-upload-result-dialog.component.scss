@@ -1,33 +1,35 @@
-:host {
-  display: block;
-}
-
-:host ::ng-deep .mat-mdc-dialog-content {
-  overflow: hidden;
+[mat-dialog-content] {
+  display: flex;
+  flex-direction: column;
   max-height: none;
 }
 
-:host ::ng-deep .mat-dialog-content {
-  overflow: hidden;
-  max-height: none;
+mat-tab-group {
+  // Leave room for the tabs and at least one row when the window is very short.
+  min-height: 8rem;
+}
+
+.tab-pad {
+  height: 100%;
 }
 
 .summary {
-  margin: 0 0 10px;
-  font-size: 13px;
+  margin: 0 0 var(--space-sm-plus);
+  font-size: var(--type-small);
   opacity: 0.9;
 }
 
 .sep {
-  margin: 0 8px;
+  margin: 0 var(--space-sm);
   opacity: 0.6;
 }
 
 .viewport {
   height: 55vh;
+  max-height: 100%;
   width: 100%;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  border-radius: var(--radius-md);
   box-sizing: border-box;
   overflow-x: hidden;
 }
@@ -40,26 +42,26 @@
   display: flex;
   align-items: center;
   min-height: 52px;
-  padding: 8px 12px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  padding: var(--space-sm) var(--space-compact);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 6%, transparent);
   box-sizing: border-box;
 }
 
 .issue-row {
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 6%, transparent);
 }
 
 .issue-title {
   display: flex;
-  gap: 8px;
+  gap: var(--space-sm);
   align-items: center;
 }
 
 .issue-meta {
-  font-size: 12px;
+  font-size: var(--type-caption);
   opacity: 0.85;
   display: flex;
-  gap: 12px;
+  gap: var(--space-compact);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -68,19 +70,19 @@
 .pill {
   display: inline-flex;
   align-items: center;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 12px;
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-pill);
+  font-size: var(--type-caption);
   font-weight: 600;
-  background: rgba(0, 0, 0, 0.06);
+  background: color-mix(in srgb, var(--ui-shadow) 6%, transparent);
 }
 
 .pill.error {
-  background: rgba(211, 47, 47, 0.12);
+  background: color-mix(in srgb, var(--ui-error-accent) 12%, transparent);
 }
 
 .pill.warning {
-  background: rgba(245, 124, 0, 0.14);
+  background: color-mix(in srgb, var(--ui-warning) 14%, transparent);
 }
 
 .main {
@@ -98,19 +100,19 @@
 
 .meta,
 .sub {
-  font-size: 12px;
+  font-size: var(--type-caption);
   opacity: 0.85;
   display: flex;
-  gap: 12px;
+  gap: var(--space-compact);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .details {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  font-size: 12px;
+  margin: var(--space-xs) 0 0;
+  padding-left: var(--space-md-plus);
+  font-size: var(--type-caption);
   opacity: 0.85;
 }
 
@@ -120,21 +122,21 @@
 }
 
 .suggestions {
-  margin-top: 8px;
-  padding: 8px 10px;
-  border-left: 3px solid rgba(25, 118, 210, 0.7);
-  background: rgba(25, 118, 210, 0.08);
-  font-size: 12px;
+  margin-top: var(--space-sm);
+  padding: var(--space-sm) var(--space-sm-plus);
+  border-left: 3px solid color-mix(in srgb, var(--ui-info-accent) 70%, transparent);
+  background: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
+  font-size: var(--type-caption);
 }
 
 .suggestions-title {
   font-weight: 600;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-xs);
 }
 
 .suggestions ul {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-md-plus);
 }
 
 .suggestions li {

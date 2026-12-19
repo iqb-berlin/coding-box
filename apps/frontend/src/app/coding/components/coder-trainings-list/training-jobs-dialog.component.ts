@@ -123,24 +123,24 @@ interface DialogData {
       }
 
       .training-info {
-        margin-bottom: 20px;
-        padding: 16px;
-        background-color: #f5f5f5;
-        border-radius: 4px;
+        margin-bottom: var(--space-roomy);
+        padding: var(--space-md);
+        background-color: var(--ui-canvas);
+        border-radius: var(--radius-sm);
 
         p {
-          margin: 4px 0;
+          margin: var(--space-xs) 0;
 
           strong {
-            color: #666;
+            color: var(--ui-muted);
           }
         }
 
         .info-subline {
           display: block;
-          margin-top: 2px;
-          color: #777;
-          font-size: 12px;
+          margin-top: var(--space-2xs);
+          color: var(--ui-subtle);
+          font-size: var(--type-caption);
         }
       }
 
@@ -154,57 +154,57 @@ interface DialogData {
         .job-name {
           display: flex;
           align-items: center;
-          gap: 8px;
+          gap: var(--space-sm);
 
           .job-icon {
-            font-size: 20px;
-            color: #666;
+            font-size: var(--type-heading);
+            color: var(--ui-muted);
           }
         }
       }
 
       .no-jobs {
         text-align: center;
-        padding: 40px;
-        color: #666;
+        padding: var(--space-2xl);
+        color: var(--ui-muted);
 
         mat-icon {
-          font-size: 48px;
+          font-size: var(--type-icon-xl);
           width: 48px;
           height: 48px;
-          margin-bottom: 16px;
+          margin-bottom: var(--space-md);
         }
       }
     }
 
     .status-active {
-      color: #4caf50;
+      color: var(--ui-success);
       font-weight: 500;
-      padding: 4px 8px;
-      border-radius: 4px;
-      background-color: rgba(76, 175, 80, 0.1);
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-sm);
+      background-color: color-mix(in srgb, var(--ui-success-accent) 10%, transparent);
     }
 
     .status-completed {
-      color: #2196f3;
+      color: var(--ui-info);
       font-weight: 500;
-      padding: 4px 8px;
-      border-radius: 4px;
-      background-color: rgba(33, 150, 243, 0.1);
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-sm);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 10%, transparent);
     }
 
     .status-pending {
-      color: #ff9800;
+      color: var(--ui-warning);
       font-weight: 500;
-      padding: 4px 8px;
-      border-radius: 4px;
-      background-color: rgba(255, 152, 0, 0.1);
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-sm);
+      background-color: color-mix(in srgb, var(--ui-warning-accent) 10%, transparent);
     }
 
     .status-paused {
-      background-color: rgba(156, 39, 176, 0.1);
-      color: #6a1b9a;
-      border: 1px solid rgba(156, 39, 176, 0.2);
+      background-color: color-mix(in srgb, var(--ui-purple-accent) 10%, transparent);
+      color: var(--ui-purple);
+      border: 1px solid color-mix(in srgb, var(--ui-purple-accent) 20%, transparent);
     }
   `]
 })
