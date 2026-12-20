@@ -76,7 +76,7 @@
   bottom: 10px;
   right: 10px;
   font-size: var(--type-label);
-  color: var(--ui-muted);
+  color: var(--ui-subtle);
   z-index: 5;
   pointer-events: none;
   user-select: none;
@@ -85,7 +85,7 @@
   max-width: calc(100% - 20px);
   overflow: hidden;
   font-weight: 500;
-  background-color: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+  background-color: color-mix(in srgb, var(--ui-surface) 70%, transparent);
   padding: var(--space-2xs) var(--space-sm);
   border-radius: var(--radius-sm);
 }
