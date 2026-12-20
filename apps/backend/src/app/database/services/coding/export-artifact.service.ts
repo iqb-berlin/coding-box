@@ -43,6 +43,7 @@ interface PublishExportArtifactOptions {
   userId: number;
   exportType: string;
   checkCancellation: () => Promise<void>;
+  commitPublication: () => Promise<void>;
 }
 
 @Injectable()
@@ -250,7 +251,7 @@ export class ExportArtifactService {
       if (!cached) {
         throw new Error('Export artifact could not be published');
       }
-      await options.checkCancellation();
+      await options.commitPublication();
       return result;
     } catch (error) {
       this.deleteFile(publishedFilePath);

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { HttpModule } from '@nestjs/axios';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CodingExportJobsService } from '../workspace/coding-export-jobs.service';
 import { workspaceExportTicketProvider } from '../workspace/workspace-download-ticket';
 import { WorkspaceSettingsModule } from '../../workspace/workspace-settings.module';
 import { DatabaseModule } from '../../database/database.module';
@@ -58,6 +59,6 @@ import { DistributionPreviewLimiterService } from './distribution-preview-limite
     WorkspaceTestCenterController,
     WorkspacePlayerController
   ],
-  providers: [DistributionPreviewLimiterService, workspaceExportTicketProvider]
+  providers: [CodingExportJobsService, DistributionPreviewLimiterService, workspaceExportTicketProvider]
 })
 export class WorkspaceCodingAdminModule { }

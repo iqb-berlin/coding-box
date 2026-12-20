@@ -1,10 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { KappaPairInput } from './interrater-reliability.calculator';
+import { calculateMeanKappa } from './workspace-kappa';
 import { CodingStatisticsService } from './coding-statistics.service';
 import { DoubleCodingReviewQueryService } from './double-coding-review-query.service';
 import {
   KappaAgreementInput,
   KappaCalculationLevel,
-  KappaCoderPairStatistics,
   KappaMeanInput,
   KappaPairMetadata,
   KappaSourceItem,
@@ -12,6 +13,9 @@ import {
   KappaStatisticsOptions,
   KappaStatisticsResponse
 } from './cohens-kappa.types';
+
+type VariableGroup = Pick<KappaSourceItem, 'unitName' | 'variableId'> & { items: KappaSourceItem[] };
+type PairMetadataSets = { [K in keyof KappaPairMetadata]: Set<KappaPairMetadata[K][number]> };
 
 @Injectable()
 export class CohensKappaStatisticsService {
@@ -21,41 +25,6 @@ export class CohensKappaStatisticsService {
     private readonly doubleCodingReviewQueryService: DoubleCodingReviewQueryService,
     private readonly codingStatisticsService: CodingStatisticsService
   ) { }
-
-  private calculateMeanKappa(
-    kappaResults: KappaMeanInput[],
-    weightedMean: boolean
-  ): number | null {
-    if (weightedMean) {
-      let totalWeightedKappa = 0;
-      let totalWeight = 0;
-
-      for (const result of kappaResults) {
-        if (result.kappa !== null && !Number.isNaN(result.kappa)) {
-          totalWeightedKappa += result.kappa * result.validPairs;
-          totalWeight += result.validPairs;
-        }
-      }
-
-      return totalWeight > 0 ?
-        Math.round((totalWeightedKappa / totalWeight) * 1000) / 1000 :
-        null;
-    }
-
-    let totalKappa = 0;
-    let validKappaCount = 0;
-
-    for (const result of kappaResults) {
-      if (result.kappa !== null && !Number.isNaN(result.kappa)) {
-        totalKappa += result.kappa;
-        validKappaCount += 1;
-      }
-    }
-
-    return validKappaCount > 0 ?
-      Math.round((totalKappa / validKappaCount) * 1000) / 1000 :
-      null;
-  }
 
   private calculateMeanAgreement(
     kappaResults: KappaAgreementInput[],
@@ -100,11 +69,7 @@ export class CohensKappaStatisticsService {
     item: KappaSourceItem,
     calculationLevel: KappaCalculationLevel
   ): number {
-    return item.coderResults.filter(result => (
-      calculationLevel === 'score' ?
-        result.score !== null && result.score !== undefined :
-        result.code !== null && result.code !== undefined
-    )).length;
+    return item.coderResults.filter(result => this.hasKappaValueForLevel(result, calculationLevel)).length;
   }
 
   private hasKappaValueForLevel(
@@ -132,12 +97,7 @@ export class CohensKappaStatisticsService {
   }
 
   private addCoderResultMetadata(
-    metadata: {
-      jobNames: Set<string>;
-      jobDefinitionIds: Set<number>;
-      trainingIds: Set<number>;
-      trainingLabels: Set<string>;
-    },
+    metadata: PairMetadataSets,
     result: KappaSourceItem['coderResults'][number]
   ): void {
     if (result.jobName) {
@@ -154,18 +114,141 @@ export class CohensKappaStatisticsService {
     }
   }
 
-  private toKappaPairMetadata(metadata: {
-    jobNames: Set<string>;
-    jobDefinitionIds: Set<number>;
-    trainingIds: Set<number>;
-    trainingLabels: Set<string>;
-  }): KappaPairMetadata {
+  private toKappaPairMetadata(metadata: PairMetadataSets): KappaPairMetadata {
     return {
       jobNames: Array.from(metadata.jobNames).sort((a, b) => a.localeCompare(b)),
       jobDefinitionIds: Array.from(metadata.jobDefinitionIds).sort((a, b) => a - b),
       trainingIds: Array.from(metadata.trainingIds).sort((a, b) => a - b),
       trainingLabels: Array.from(metadata.trainingLabels).sort((a, b) => a.localeCompare(b))
     };
+  }
+
+  private groupVariables(codedItems: KappaSourceItem[]): Map<string, VariableGroup> {
+    const groupedData = new Map<string, VariableGroup>();
+    codedItems.forEach(item => {
+      const key = this.getVariableKey(item.unitName, item.variableId);
+      if (!groupedData.has(key)) {
+        groupedData.set(key, {
+          unitName: item.unitName,
+          variableId: item.variableId,
+          items: []
+        });
+      }
+      groupedData.get(key)!.items.push(item);
+    });
+    return groupedData;
+  }
+
+  private variablePairs(group: VariableGroup, level: KappaCalculationLevel) {
+    const { items, unitName, variableId } = group;
+    const doubleCodedItems = items.filter(item => this.getCompletedValueCount(item, level) >= 2);
+    const coders = new Set<number>();
+    const names = new Map<number, string>();
+    for (const item of items) {
+      for (const result of item.coderResults) names.set(result.coderId, result.coderName);
+    }
+    for (const item of doubleCodedItems) {
+      for (const result of item.coderResults) {
+        if (this.hasKappaValueForLevel(result, level)) coders.add(result.coderId);
+      }
+    }
+
+    // Keep the first-seen coder order and include only pairs sharing a response.
+    const ids = [...coders];
+    const coderPairs: KappaPairInput[] = [];
+    const pairMetadataByKey = new Map<string, KappaPairMetadata>();
+    for (let i = 0; i < ids.length; i++) {
+      const coder1Id = ids[i];
+      for (let j = i + 1; j < ids.length; j++) {
+        const coder2Id = ids[j];
+        const { codes, scores, metadata } = this.sharedRatings(doubleCodedItems, coder1Id, coder2Id);
+        if (!codes.length) continue;
+        pairMetadataByKey.set(this.getCoderPairKey(coder1Id, coder2Id), metadata);
+        coderPairs.push({
+          coder1Id,
+          coder1Name: names.get(coder1Id) ?? '',
+          coder2Id,
+          coder2Name: names.get(coder2Id) ?? '',
+          unitName,
+          variableId,
+          codes,
+          scores
+        });
+      }
+    }
+    return {
+      coders, doubleCodedItems, coderPairs, pairMetadataByKey
+    };
+  }
+
+  private sharedRatings(items: KappaSourceItem[], coder1Id: number, coder2Id: number) {
+    const codes: KappaPairInput['codes'] = [];
+    const scores: NonNullable<KappaPairInput['scores']> = [];
+    const metadata: PairMetadataSets = {
+      jobNames: new Set(), jobDefinitionIds: new Set(), trainingIds: new Set(), trainingLabels: new Set()
+    };
+    for (const item of items) {
+      const first = item.coderResults.find(result => result.coderId === coder1Id);
+      const second = item.coderResults.find(result => result.coderId === coder2Id);
+      if (!first || !second) continue;
+      codes.push({ code1: first.code, code2: second.code });
+      scores.push({ score1: first.score, score2: second.score });
+      this.addCoderResultMetadata(metadata, first);
+      this.addCoderResultMetadata(metadata, second);
+    }
+    return { codes, scores, metadata: this.toKappaPairMetadata(metadata) };
+  }
+
+  private variableStatistics(group: VariableGroup, options: KappaStatisticsOptions) {
+    const { items, unitName, variableId } = group;
+    const {
+      coders, doubleCodedItems, coderPairs, pairMetadataByKey
+    } = this.variablePairs(group, options.calculationLevel);
+    const rawKappaResults = coderPairs.length > 0 ?
+      this.codingStatisticsService
+        .calculateCohensKappa(coderPairs, options.calculationLevel) :
+      [];
+    const kappaResults = rawKappaResults
+      .map(result => {
+        const roundedResult = this.codingStatisticsService
+          .roundKappaCalculationResult(result);
+        return {
+          coder1Id: roundedResult.coder1Id,
+          coder1Name: roundedResult.coder1Name,
+          coder2Id: roundedResult.coder2Id,
+          coder2Name: roundedResult.coder2Name,
+          kappa: roundedResult.kappa,
+          agreement: roundedResult.agreement,
+          totalItems: roundedResult.totalItems,
+          validPairs: roundedResult.validPairs,
+          interpretation: roundedResult.interpretation,
+          ...(pairMetadataByKey.get(
+            this.getCoderPairKey(result.coder1Id, result.coder2Id)
+          ) ?? this.emptyKappaPairMetadata())
+        };
+      });
+
+    const validPairCount = rawKappaResults.reduce(
+      (sum, result) => sum + (result.validPairs > 0 ? result.validPairs : 0),
+      0
+    );
+    const coderPairCount = rawKappaResults.filter(result => result.validPairs > 0).length;
+    const caseCount = items.length;
+    const doubleCodedCount = doubleCodedItems.length;
+
+    const variable = {
+      unitName,
+      variableId,
+      meanKappa: calculateMeanKappa(rawKappaResults, options.weightedMean),
+      meanAgreement: this.calculateMeanAgreement(rawKappaResults, options.weightedMean),
+      caseCount,
+      doubleCodedCount,
+      doubleCodedRate: caseCount > 0 ? doubleCodedCount / caseCount : null,
+      validPairCount,
+      coderPairCount,
+      coderPairs: kappaResults
+    };
+    return { variable, rawKappaResults, coders };
   }
 
   async buildStatistics(
@@ -209,166 +292,15 @@ export class CohensKappaStatisticsService {
       }))
     }));
 
-    const groupedData = new Map<string, {
-      unitName: string;
-      variableId: string;
-      items: KappaSourceItem[];
-    }>();
-    codedItems.forEach(item => {
-      const key = this.getVariableKey(item.unitName, item.variableId);
-      if (!groupedData.has(key)) {
-        groupedData.set(key, {
-          unitName: item.unitName,
-          variableId: item.variableId,
-          items: []
-        });
-      }
-      groupedData.get(key)!.items.push(item);
-    });
-
+    const groups = this.groupVariables(codedItems);
     const variables: KappaStatisticsResponse['variables'] = [];
     const allKappaResults: Array<KappaMeanInput & KappaAgreementInput> = [];
-    const uniqueVariables = new Set<string>();
     const uniqueCoders = new Set<number>();
-
-    for (const [key, group] of groupedData.entries()) {
-      const { unitName: unitNameKey, variableId: variableIdKey, items } = group;
-      const doubleCodedItems = items.filter(
-        item => this.getCompletedValueCount(item, options.calculationLevel) >= 2
-      );
-
-      uniqueVariables.add(key);
-
-      const allCoders = new Set<number>();
-      doubleCodedItems.forEach(item => {
-        item.coderResults.forEach(cr => {
-          if (this.hasKappaValueForLevel(cr, options.calculationLevel)) {
-            allCoders.add(cr.coderId);
-            uniqueCoders.add(cr.coderId);
-          }
-        });
-      });
-
-      const coderArray = Array.from(allCoders);
-      const coderPairs: Array<{
-        coder1Id: number;
-        coder1Name: string;
-        coder2Id: number;
-        coder2Name: string;
-        unitName: string;
-        variableId: string;
-        codes: Array<{ code1: number | null; code2: number | null }>;
-        scores: Array<{ score1: number | null; score2: number | null }>;
-      }> = [];
-      const pairMetadataByKey = new Map<string, KappaPairMetadata>();
-
-      for (let i = 0; i < coderArray.length; i++) {
-        for (let j = i + 1; j < coderArray.length; j++) {
-          const coder1Id = coderArray[i];
-          const coder2Id = coderArray[j];
-
-          let coder1Name = '';
-          let coder2Name = '';
-          items.forEach(item => {
-            item.coderResults.forEach(cr => {
-              if (cr.coderId === coder1Id) coder1Name = cr.coderName;
-              if (cr.coderId === coder2Id) coder2Name = cr.coderName;
-            });
-          });
-
-          const codes: Array<{ code1: number | null; code2: number | null }> = [];
-          const scores: Array<{ score1: number | null; score2: number | null }> = [];
-          const metadata = {
-            jobNames: new Set<string>(),
-            jobDefinitionIds: new Set<number>(),
-            trainingIds: new Set<number>(),
-            trainingLabels: new Set<string>()
-          };
-
-          doubleCodedItems.forEach(item => {
-            const coder1Result = item.coderResults.find(
-              cr => cr.coderId === coder1Id
-            );
-            const coder2Result = item.coderResults.find(
-              cr => cr.coderId === coder2Id
-            );
-
-            if (coder1Result && coder2Result) {
-              codes.push({
-                code1: coder1Result.code,
-                code2: coder2Result.code
-              });
-              scores.push({
-                score1: coder1Result.score,
-                score2: coder2Result.score
-              });
-              this.addCoderResultMetadata(metadata, coder1Result);
-              this.addCoderResultMetadata(metadata, coder2Result);
-            }
-          });
-
-          if (codes.length > 0) {
-            const pairKey = this.getCoderPairKey(coder1Id, coder2Id);
-            pairMetadataByKey.set(pairKey, this.toKappaPairMetadata(metadata));
-            coderPairs.push({
-              coder1Id,
-              coder1Name,
-              coder2Id,
-              coder2Name,
-              unitName: unitNameKey,
-              variableId: variableIdKey,
-              codes,
-              scores
-            });
-          }
-        }
-      }
-
-      const rawKappaResults = coderPairs.length > 0 ?
-        this.codingStatisticsService
-          .calculateCohensKappa(coderPairs, options.calculationLevel) :
-        [];
-      const kappaResults = rawKappaResults
-        .map(result => {
-          const roundedResult = this.codingStatisticsService
-            .roundKappaCalculationResult(result);
-          return {
-            coder1Id: roundedResult.coder1Id,
-            coder1Name: roundedResult.coder1Name,
-            coder2Id: roundedResult.coder2Id,
-            coder2Name: roundedResult.coder2Name,
-            kappa: roundedResult.kappa,
-            agreement: roundedResult.agreement,
-            totalItems: roundedResult.totalItems,
-            validPairs: roundedResult.validPairs,
-            interpretation: roundedResult.interpretation,
-            ...(pairMetadataByKey.get(
-              this.getCoderPairKey(result.coder1Id, result.coder2Id)
-            ) ?? this.emptyKappaPairMetadata())
-          };
-        }) as KappaCoderPairStatistics[];
-
+    for (const group of groups.values()) {
+      const { variable, rawKappaResults, coders } = this.variableStatistics(group, options);
+      variables.push(variable);
       allKappaResults.push(...rawKappaResults);
-      const validPairCount = rawKappaResults.reduce(
-        (sum, result) => sum + (result.validPairs > 0 ? result.validPairs : 0),
-        0
-      );
-      const coderPairCount = rawKappaResults.filter(result => result.validPairs > 0).length;
-      const caseCount = items.length;
-      const doubleCodedCount = doubleCodedItems.length;
-
-      variables.push({
-        unitName: unitNameKey,
-        variableId: variableIdKey,
-        meanKappa: this.calculateMeanKappa(rawKappaResults, options.weightedMean),
-        meanAgreement: this.calculateMeanAgreement(rawKappaResults, options.weightedMean),
-        caseCount,
-        doubleCodedCount,
-        doubleCodedRate: caseCount > 0 ? doubleCodedCount / caseCount : null,
-        validPairCount,
-        coderPairCount,
-        coderPairs: kappaResults
-      });
+      coders.forEach(id => uniqueCoders.add(id));
     }
 
     let validKappaCount = 0;
@@ -378,7 +310,7 @@ export class CohensKappaStatisticsService {
       }
     });
 
-    const averageKappa = this.calculateMeanKappa(allKappaResults, options.weightedMean);
+    const averageKappa = calculateMeanKappa(allKappaResults, options.weightedMean);
     const totalCodedResponses = variables.reduce((sum, variable) => sum + variable.caseCount, 0);
     const totalDoubleCodedResponses = variables.reduce((sum, variable) => sum + variable.doubleCodedCount, 0);
     const workspaceSummary = {
@@ -387,7 +319,7 @@ export class CohensKappaStatisticsService {
       totalCoderPairs: validKappaCount,
       averageKappa,
       meanAgreement: this.calculateMeanAgreement(allKappaResults, options.weightedMean),
-      variablesIncluded: uniqueVariables.size,
+      variablesIncluded: groups.size,
       codersIncluded: uniqueCoders.size,
       weightingMethod: (options.weightedMean ? 'weighted' : 'unweighted') as 'weighted' | 'unweighted',
       calculationLevel: options.calculationLevel

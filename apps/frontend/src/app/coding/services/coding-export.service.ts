@@ -3,7 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   Observable, catchError, map, of, switchMap
 } from 'rxjs';
-import { prepareBrowserDownload } from '../../shared/utils/browser-download';
+import { CodingExportJobApi } from './coding-export-job-api';
 import { SERVER_URL } from '../../injection-tokens';
 import { AppService, WorkspaceTokenPolicy } from '../../core/services/app.service';
 import { CodeBookContentSetting } from '../../../../../../api-dto/coding/codebook-content-setting';
@@ -22,6 +22,7 @@ import { WorkspaceSettingsService } from '../../shared/services/workspace/worksp
 export class CodingExportService {
   readonly serverUrl = inject(SERVER_URL);
   private http = inject(HttpClient);
+  private readonly exportJobs = new CodingExportJobApi(this.http, this.serverUrl);
   private appService = inject(AppService);
   private workspaceSettingsService = inject(WorkspaceSettingsService);
 
@@ -346,31 +347,21 @@ export class CodingExportService {
     workspaceId: number,
     jobId: string
   ): Observable<ExportJobStatusResponseDto> {
-    return this.http.get<ExportJobStatusResponseDto>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}`
-    );
+    return this.exportJobs.status(workspaceId, jobId);
   }
 
   prepareResultsCsvDownload(workspaceId: number, jobId: string): Observable<string> {
-    return prepareBrowserDownload(this.http, `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}/download`);
+    return this.exportJobs.prepareDownload(workspaceId, jobId);
   }
 
   downloadExportFile(workspaceId: number, jobId: string): Observable<Blob> {
-    return this.http.get(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}/download`,
-      {
-        responseType: 'blob'
-      }
-    );
+    return this.exportJobs.download(workspaceId, jobId);
   }
 
   cancelExportJob(
     workspaceId: number,
     jobId: string
   ): Observable<{ success: boolean; message: string }> {
-    return this.http.post<{ success: boolean; message: string }>(
-      `${this.serverUrl}admin/workspace/${workspaceId}/coding/export/job/${jobId}/cancel`,
-      {}
-    );
+    return this.exportJobs.cancel(workspaceId, jobId);
   }
 }
