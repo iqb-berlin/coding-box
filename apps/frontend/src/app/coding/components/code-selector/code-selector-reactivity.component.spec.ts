@@ -177,9 +177,13 @@ describe('CodeSelectorComponent reactive replay state', () => {
 
   it('shows validation triggered by a parent call without a child event', async () => {
     const selector = fixture.debugElement.query(By.directive(CodeSelectorComponent)).componentInstance as CodeSelectorComponent;
+    const notes = fixture.nativeElement.querySelector('textarea') as HTMLTextAreaElement;
+    notes.scrollIntoView = jest.fn();
     selector.selectedCodingIssueOption.set(-2);
     expect(selector.canLeaveCurrentUnit()).toBe(false);
     await fixture.whenStable();
+    expect(document.activeElement).toBe(notes);
+    expect(notes.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' });
     expect(fixture.nativeElement.querySelector('.notes-validation-error')).toBeTruthy();
     expect(fixture.nativeElement.querySelector('.support-section.collapsed')).toBeNull();
   });
