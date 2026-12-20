@@ -4424,6 +4424,7 @@
       "resolve-duplicates": "Doppelte TestTaker auflösen",
       "excluded-test-takers-title": "TestTaker zum Filtern",
       "excluded-test-takers-hint": "Hier werden Login-Namen aus TestTaker-Dateien angezeigt, deren Modus nicht zu den erlaubten Modi gehört. Es werden nur Logins angezeigt, die bereits als Person im Workspace vorhanden sind. Mit den Aktionen können Sie festlegen, ob diese Personen berücksichtigt oder ausgeschlossen werden. Das wirkt sich auf Auswertungen, Suche, Validierungen sowie Kodier- und Autokodier-Workflows aus.",
+      "update-failed": "Die Änderungen konnten nicht vollständig gespeichert werden. Die noch offenen Testpersonen bleiben ausgewählt.",
       "updating-exclusions": "Wird bearbeitet... ({{value1}}%)",
       "include-selected-test-takers": "Ausgewählte TestTaker berücksichtigen ({{value1}})",
       "exclude-selected-test-takers": "Ausgewählte TestTaker ausschließen ({{value1}})",

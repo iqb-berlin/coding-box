@@ -208,7 +208,7 @@
     </div>
     }
 
-    @if (filteredTestTakers() && filteredTestTakers().length > 0) {
+    @if (testTakers.rows().length > 0) {
     <div class="missing-units-warning filtered-testtakers-warning">
       <mat-expansion-panel>
         <mat-expansion-panel-header>
@@ -217,7 +217,7 @@
             <span class="warning-title">{{ 'ui-text.files-validation.excluded-test-takers-title' | translate }}</span>
           </mat-panel-title>
           <mat-panel-description>
-            {{ filteredExcludedCount() }} / {{ filteredTotalCount() }}
+            {{ testTakers.excludedCount() }} / {{ testTakers.rows().length }}
           </mat-panel-description>
         </mat-expansion-panel-header>
 
@@ -228,16 +228,16 @@
 
           <div class="mode-selection">
             <div class="select-all-row">
-              <mat-checkbox [checked]="allSelected()" [indeterminate]="selectedTestTakerCount() > 0 && !allSelected()"
-                (change)="toggleAllSelection()">
+              <mat-checkbox [disabled]="testTakers.busy()" [checked]="testTakers.allSelected()" [indeterminate]="testTakers.selectedCount() > 0 && !testTakers.allSelected()"
+                (change)="testTakers.toggleGroup()">
                 {{ 'manual-coding-export.select-all' | translate }}
               </mat-checkbox>
-              <span class="count-badge">{{ filteredExcludedCount() }} / {{ filteredTotalCount() }}</span>
+              <span class="count-badge">{{ testTakers.excludedCount() }} / {{ testTakers.rows().length }}</span>
             </div>
 
-            @for (modeGroup of modeGroups(); track modeGroup) {
+            @for (modeGroup of testTakers.modes(); track modeGroup.mode) {
             <div class="mode-group">
-              <mat-checkbox [checked]="isModeSelected(modeGroup.mode)" (change)="toggleModeSelection(modeGroup.mode)">
+              <mat-checkbox [disabled]="testTakers.busy()" [checked]="modeGroup.selected" (change)="testTakers.toggleGroup(modeGroup.mode)">
                 {{ modeGroup.mode }} ({{ modeGroup.count }})
               </mat-checkbox>
             </div>
@@ -245,8 +245,8 @@
           </div>
 
           <cdk-virtual-scroll-viewport class="test-takers-list" [itemSize]="48" [minBufferPx]="200" [maxBufferPx]="400">
-            <div *cdkVirtualFor="let item of filteredTestTakers(); trackBy: trackByFn" class="virtual-item">
-              <mat-checkbox [checked]="isTestTakerSelected(item)" (change)="toggleSelection(item)">
+            <div *cdkVirtualFor="let item of testTakers.rows(); trackBy: trackByFn" class="virtual-item">
+              <mat-checkbox [disabled]="testTakers.busy() || !testTakers.isKnown(item)" [checked]="testTakers.isSelected(item)" (change)="testTakers.toggle(item)">
                 <strong>{{ item.testTaker }}:</strong> {{ item.login }} ({{ item.mode }})
                 @if (item.consider === true) {
                 <mat-icon matTooltip="Wird berücksichtigt">check_circle</mat-icon>
@@ -259,37 +259,32 @@
           </cdk-virtual-scroll-viewport>
 
           <div class="exclude-button-container">
-            <button mat-raised-button color="primary" class="exclude-button" (click)="markTestTakersAsConsidered()"
-              [disabled]="isConsidering() || selectedTestTakerCount() === 0">
-              <mat-icon>{{ isConsidering() ? 'hourglass_empty' : 'check_circle' }}</mat-icon>
-              @if (isConsidering()) {
-              {{ 'ui-text.files-validation.updating-exclusions' | translate: { value1: (consideringProgress()) } }}
+            <button mat-raised-button color="primary" class="exclude-button" (click)="testTakers.save(data.workspaceId, 'include')"
+              [disabled]="testTakers.busy() || isRefreshingValidation() || !data.workspaceId || testTakers.selectedCount() === 0">
+              <mat-icon>{{ testTakers.saving() === 'include' ? 'hourglass_empty' : 'check_circle' }}</mat-icon>
+              @if (testTakers.saving() === 'include') {
+              {{ 'ui-text.files-validation.updating-exclusions' | translate: { value1: (testTakers.progress()) } }}
               } @else {
-              {{ 'ui-text.files-validation.include-selected-test-takers' | translate: { value1: (selectedTestTakerCount()) } }}
+              {{ 'ui-text.files-validation.include-selected-test-takers' | translate: { value1: (testTakers.selectedCount()) } }}
               }
             </button>
 
-            <button mat-raised-button color="warn" class="exclude-button" (click)="markTestTakersAsExcluded()"
-              [disabled]="isExcluding() || selectedTestTakerCount() === 0">
-              <mat-icon>{{ isExcluding() ? 'hourglass_empty' : 'block' }}</mat-icon>
-              @if (isExcluding()) {
-              {{ 'ui-text.files-validation.updating-exclusions' | translate: { value1: (excludingProgress()) } }}
+            <button mat-raised-button color="warn" class="exclude-button" (click)="testTakers.save(data.workspaceId, 'exclude')"
+              [disabled]="testTakers.busy() || isRefreshingValidation() || !data.workspaceId || testTakers.selectedCount() === 0">
+              <mat-icon>{{ testTakers.saving() === 'exclude' ? 'hourglass_empty' : 'block' }}</mat-icon>
+              @if (testTakers.saving() === 'exclude') {
+              {{ 'ui-text.files-validation.updating-exclusions' | translate: { value1: (testTakers.progress()) } }}
               } @else {
-              {{ 'ui-text.files-validation.exclude-selected-test-takers' | translate: { value1: (selectedTestTakerCount()) } }}
+              {{ 'ui-text.files-validation.exclude-selected-test-takers' | translate: { value1: (testTakers.selectedCount()) } }}
               }
             </button>
 
-            @if (isConsidering()) {
+            @if (testTakers.saving()) {
             <div class="progress-container">
-              <div class="progress-bar" [style.width.%]="consideringProgress()"></div>
+              <div class="progress-bar" [style.width.%]="testTakers.progress()"></div>
             </div>
             }
 
-            @if (isExcluding()) {
-            <div class="progress-container">
-              <div class="progress-bar" [style.width.%]="excludingProgress()"></div>
-            </div>
-            }
           </div>
         </div>
       </mat-expansion-panel>

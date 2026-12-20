@@ -73,7 +73,7 @@ describe('FilesValidationDialogComponent selection without Zone.js', () => {
     await fixture.whenStable();
     expect(actionText()).toContain('(500)');
     await finishBatches();
-    expect(fixture.componentInstance.selection.selected).toHaveLength(1202);
+    expect(fixture.componentInstance.testTakers.selectedCount()).toBe(1202);
     expect(actionText()).toContain('(1202)');
   });
 
@@ -82,7 +82,7 @@ describe('FilesValidationDialogComponent selection without Zone.js', () => {
     await fixture.whenStable();
     expect(actionText()).toContain('(200)');
     await finishBatches();
-    expect(fixture.componentInstance.selection.selected).toHaveLength(1201);
+    expect(fixture.componentInstance.testTakers.selectedCount()).toBe(1201);
     expect(actionText()).toContain('(1201)');
     const modeCheckbox = (fixture.nativeElement as HTMLElement).querySelector('.mode-group input') as HTMLInputElement;
     expect(modeCheckbox.checked).toBe(true);
@@ -90,7 +90,7 @@ describe('FilesValidationDialogComponent selection without Zone.js', () => {
     modeCheckbox.click();
     await fixture.whenStable();
     await finishBatches();
-    expect(fixture.componentInstance.selection.selected).toHaveLength(0);
+    expect(fixture.componentInstance.testTakers.selectedCount()).toBe(0);
     expect(actionText()).toContain('(0)');
     expect(modeCheckbox.checked).toBe(false);
     expect((fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('.exclude-button')!.disabled).toBe(true);

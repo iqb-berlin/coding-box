@@ -1,7 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { createMock } from '@golevelup/ts-jest';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { PersonLogWriter } from './person-log-writer';
 import { PersonPersistenceService } from './person-persistence.service';
 import Persons from '../../entities/persons.entity';
@@ -70,6 +70,21 @@ describe('PersonPersistenceService', () => {
     writer = new PersonLogWriter(manager, 'best-effort');
 
     jest.spyOn(unitRepository, 'create').mockImplementation(entity => entity as Unit);
+  });
+
+  it.each([true, false])('sets consider=%s only for matching workspace logins', async consider => {
+    const update = jest.spyOn(personsRepository, 'update')
+      .mockResolvedValueOnce({ affected: 2, generatedMaps: [], raw: [] })
+      .mockResolvedValueOnce({ affected: 0, generatedMaps: [], raw: [] })
+      .mockRejectedValueOnce(new Error('update failed'));
+    const save = (logins: string[]) => (consider ?
+      service.markPersonsAsConsidered(7, logins) : service.markPersonsAsNotConsidered(7, logins));
+    await expect(save([])).resolves.toBe(false);
+    expect(update).not.toHaveBeenCalled();
+    await expect(save(['A', 'B'])).resolves.toBe(true);
+    expect(update).toHaveBeenCalledWith({ workspace_id: 7, login: In(['A', 'B']) }, { consider });
+    await expect(save(['unknown'])).resolves.toBe(false);
+    await expect(save(['A'])).resolves.toBe(false);
   });
 
   it('should process logs from input persons even if they are not in DB booklets array', async () => {

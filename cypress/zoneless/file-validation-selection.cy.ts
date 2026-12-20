@@ -45,6 +45,28 @@ describe('Zoneless TestTaker selection batches', () => {
     cy.then(() => { expect(unexpectedRequests).to.deep.equal([]); });
   });
 
+  it('only resubmits unfinished logins after a partial failure', () => {
+    const batches: string[][] = [];
+    cy.intercept('POST', '**/api/admin/workspace/5/persons/consider', request => {
+      batches.push(request.body.logins);
+      request.reply({ body: batches.length !== 2 });
+    }).as('include');
+    cy.get('coding-box-files-validation-dialog .select-all-row input').check();
+    const button = 'coding-box-files-validation-dialog .exclude-button';
+    cy.get(button).first().should('contain.text', '(1202)').and('be.enabled').click();
+    cy.wait('@include');
+    cy.wait('@include');
+    cy.get(button).first().should('contain.text', '(702)').and('be.enabled').click();
+    cy.wait('@include');
+    cy.wait('@include');
+    cy.get(button).first().should('contain.text', '(0)').and('be.disabled');
+    cy.then(() => {
+      expect(batches.map(batch => batch.length)).to.deep.equal([500, 500, 500, 202]);
+      expect(batches[2]).to.deep.equal(batches[1]);
+      expect(new Set([...batches[0], ...batches[2], ...batches[3]]).size).to.equal(1202);
+    });
+  });
+
   it('renders the final count after selecting all timer batches', () => {
     cy.get('coding-box-files-validation-dialog .select-all-row input').check();
     cy.get('coding-box-files-validation-dialog .exclude-button').each(button => {
