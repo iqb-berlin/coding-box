@@ -1265,10 +1265,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
     this.dialog.open<CodingJobCommentDialogComponent, CodingJobCommentDialogData>(CodingJobCommentDialogComponent, {
       width: '500px',
-      data: {
-        comment: this.codingService.codingJobComment,
-        save: comment => this.replayRecovery.saveDialogComment(this.workspaceId(), comment)
-      }
+      data: this.replayRecovery.commentDialogData(this.workspaceId())
     });
   }
 

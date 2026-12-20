@@ -290,6 +290,29 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.get('@submit.all').should('have.length', 0);
   });
 
+  it('restores a rejected job comment for manual retry after signing back in', () => {
+    stubCodingSession(2);
+    cy.intercept('PUT', '**/coding-job/77/comment', { body: {} }).as('retry');
+    cy.intercept({ method: 'PUT', url: '**/coding-job/77/comment', times: 1 }, { statusCode: 401, body: {} }).as('expired');
+    const dialog = 'coding-box-coding-job-comment-dialog';
+    cy.visit('/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding');
+    cy.get('.comment-button').click();
+    cy.get(dialog).find('textarea').type('Mein Entwurf');
+    cy.contains(dialog + ' button', 'Speichern').click();
+    cy.wait('@expired');
+    cy.get('.re-authentication').should('be.visible');
+    cy.get(dialog).should('not.exist');
+    // The authentication fixture establishes the same identity on the next page load.
+    cy.reload();
+    cy.get('.comment-button').click();
+    cy.get(dialog).find('textarea').should('have.value', 'Mein Entwurf');
+    cy.get('@retry.all').should('have.length', 0);
+    cy.contains(dialog + ' button', 'Speichern').click();
+    cy.wait('@retry').its('request.body.comment').should('equal', 'Mein Entwurf');
+    cy.get(dialog).should('not.exist');
+    cy.window().then(win => expect(win.sessionStorage.getItem('coding-box-session-recovery:coding-job-comment:5:77')).to.equal(null));
+  });
+
   it('waits for the comment to be saved and allows a retry before showing completion', () => {
     const release = startFinalSave();
     cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
