@@ -48,16 +48,16 @@ import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router } from '@angular/router';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import {
-  debounceTime, finalize,
+  debounceTime, finalize, takeUntil,
   Subject, Subscription
 } from 'rxjs';
 import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { LoadingStateComponent } from '../../../shared/components/loading-state/loading-state.component';
 import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { WorkspaceActionsComponent } from '../../../shared/components/workspace-actions/workspace-actions.component';
-import {
-  calculateBookletProcessingTime, isBookletComplete, hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime
-} from './booklet-result-status';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
+import { hasGeogebraResponse, responseStatusColor, hasShortBookletProcessingTime } from './booklet-result-status';
+import { TestResultPreferences } from '../../../shared/services/test-result/test-result-preferences';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import {
   Booklet, TestResultPerson as P, Response, Unit
@@ -82,7 +82,6 @@ import {
 import { AppService } from '../../../core/services/app.service';
 import { VariableAnalysisService } from '../../../shared/services/response/variable-analysis.service';
 import {
-  LogAnomalyDetailRow,
   QuickSearchResultItem,
   TestResultService
 } from '../../../shared/services/test-result/test-result.service';
@@ -116,7 +115,9 @@ import { BookletInfoDialogComponent } from '../booklet-info-dialog/booklet-info-
 import { UnitInfoDialogComponent } from '../unit-info-dialog/unit-info-dialog.component';
 
 import {
+  LOG_DETAILS_PAGE_SIZE,
   TestResultsLogAnomalyDetailsDialogComponent,
+  TestResultsLogAnomalyDetailsDialogData,
   TestResultsLogAnomalyDetailsDialogResult
 } from './test-results-log-anomaly-details-dialog.component';
 
@@ -142,7 +143,7 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
   templateUrl: './test-results.component.html',
   styleUrls: ['./test-results.component.scss'],
   standalone: true,
-  providers: [TestResultsSummaryFacade, TestResultsDeletionFacade, TestResultsDetailsFacade, TestResultsStatisticsFacade, TestResultsImportFacade, TestResultsExportFacade,
+  providers: [TestResultsTablePreferences, TestResultsSummaryFacade, TestResultsDeletionFacade, TestResultsDetailsFacade, TestResultsStatisticsFacade, TestResultsImportFacade, TestResultsExportFacade,
     DatePipe,
     { provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }
   ],
@@ -271,7 +272,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
   readonly unitNotesMap = this.details.unitNotesMap;
   readonly isVariableValidationRunning = signal<boolean>(false);
   readonly variableValidationResult = signal<VariableValidationDto | null>(null);
-  readonly SHORT_PROCESSING_TIME_THRESHOLD_MS: number = 60000;
+  private readonly preferences = inject(TestResultPreferences);
   private validationStatusInterval: number | null = null;
 
   private isInitialized: boolean = false;
@@ -605,7 +606,6 @@ export class TestResultsComponent implements OnInit, OnDestroy {
           }
         },
         error: () => {
-          loadingSnackBar.dismiss();
           this.snackBar.open(this.uiTranslate('ui-text.test-results.booklet-load-failed'), this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'), {
             duration: 3000
           });
@@ -700,7 +700,7 @@ export class TestResultsComponent implements OnInit, OnDestroy {
       data: {
         logs: booklet.logs,
         sessions: booklet.sessions,
-        units: booklet.units
+        navigationStatus: booklet.navigationStatus
       }
     });
   }
@@ -798,11 +798,9 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   protected setSelectedBooklet(booklet: Booklet) { return this.details.setSelectedBooklet(booklet); }
 
-  calculateBookletProcessingTime(booklet: Booklet): number | null { return calculateBookletProcessingTime(booklet); }
-
-  protected isBookletComplete(booklet: Booklet): boolean { return isBookletComplete(booklet); }
-
-  protected hasShortProcessingTime(booklet: Booklet): boolean { return hasShortBookletProcessingTime(booklet, this.SHORT_PROCESSING_TIME_THRESHOLD_MS); }
+  protected hasShortProcessingTime(booklet: Booklet): boolean {
+    return hasShortBookletProcessingTime(booklet, this.preferences.settings.shortProcessingThresholdMs);
+  }
 
   protected hasGeogebraResponse(unit: Unit): boolean { return hasGeogebraResponse(unit); }
 
@@ -885,81 +883,71 @@ export class TestResultsComponent implements OnInit, OnDestroy {
 
   protected readonly logAnomalyAffectedPercent = this.summary.logAnomalyAffectedPercent;
 
-  protected get logAnomalyTopCodes(): Array<{ code: string; label: string; count: number }> { return this.summary.logAnomalyTopCodes(); }
+  protected readonly reviewCodes = this.summary.reviewCodes;
+  protected readonly contextCodes = this.summary.contextCodes;
 
-  showLogAnomaliesInTable(): void {
-    this.quickSearchTableFilters.set({ logAnomalies: 'any' });
+  showLogAnomaliesInTable(logAnomalies = 'review'): void {
+    this.quickSearchTableFilters.set({ logAnomalies });
     this.forceShowLogAnomalyTableColumn.set(this.showTestResultsLogAnomalies());
     this.setTableView(true);
     this.isLoading.set(false);
     this.imports.updateUploadProgress();
   }
 
-  protected openLogAnomalyDetailsDialog(): void {
+  protected readonly loadingLogDetails = signal(false);
+
+  protected openLogAnomalyDetailsDialog(filter = 'review'): void {
     const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    const getLogAnomalyDetails =
-      (this.testResultService as Partial<TestResultService>).getLogAnomalyDetails;
-    if (!getLogAnomalyDetails) {
-      return;
-    }
-
+    if (!workspaceId || this.loadingLogDetails()) return;
+    this.loadingLogDetails.set(true);
     const loadingSnackBar = this.snackBar.open(
       this.uiTranslate('ui-text.test-results.loading-log-anomalies'),
       '',
       { duration: undefined }
     );
 
-    getLogAnomalyDetails.call(this.testResultService, workspaceId).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
-      .subscribe({
-        next: details => {
-          loadingSnackBar.dismiss();
-          if (!details.data.length) {
-            this.snackBar.open(
-              this.uiTranslate('ui-text.test-results.no-log-anomaly-details'),
-              'OK',
-              { duration: 4000 }
-            );
-            return;
-          }
-
-          const dialogRef = this.dialog.open<
-            TestResultsLogAnomalyDetailsDialogComponent,
-            {
-              affectedBooklets: number;
-              rows: LogAnomalyDetailRow[];
-              truncated: boolean;
-            },
-          TestResultsLogAnomalyDetailsDialogResult | undefined
-          >(TestResultsLogAnomalyDetailsDialogComponent, {
-            width: '900px',
-            maxWidth: '95vw',
-            data: {
-              affectedBooklets:
-                this.logAnomalySummary()?.affectedBooklets || details.total,
-              rows: details.data,
-              truncated: details.total > details.data.length
-            }
-          });
-
-          dialogRef.afterClosed().pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef)).subscribe(result => {
-            if (result?.showTable) {
-              this.showLogAnomaliesInTable();
-            }
-          });
-        },
-        error: () => {
-          loadingSnackBar.dismiss();
-          this.snackBar.open(
-            this.uiTranslate('ui-text.test-results.log-anomalies-load-failed'),
-            'OK',
-            { duration: 4000 }
-          );
+    const thresholds = this.statistics.preferences.logThresholds();
+    const loadPage = (offset: number) => this.testResultService.getLogAnomalyDetails(workspaceId, {
+      ...thresholds, limit: String(LOG_DETAILS_PAGE_SIZE), offset: String(offset), filter
+    }).pipe(takeUntilWorkspaceChanged(this.appService, workspaceId), takeUntil(this.statistics.preferences.thresholdsChanged$));
+    loadPage(0).pipe(
+      takeUntilDestroyed(this.destroyRef), finalize(() => {
+        this.loadingLogDetails.set(false);
+        loadingSnackBar.dismiss();
+      })
+    ).subscribe({
+      next: details => {
+        if (!details.data.length) {
+          this.snackBar.open(this.uiTranslate('ui-text.test-results.no-log-anomaly-details'), 'OK', { duration: 4000 });
+          return;
         }
-      });
+
+        const dialogRef = this.dialog.open<
+          TestResultsLogAnomalyDetailsDialogComponent,
+          TestResultsLogAnomalyDetailsDialogData,
+            TestResultsLogAnomalyDetailsDialogResult | undefined
+        >(TestResultsLogAnomalyDetailsDialogComponent, {
+          width: '900px',
+          maxWidth: '95vw',
+          data: {
+            initialPage: details,
+            workspaceId,
+            loadPage,
+            label: filter === 'review' ? this.uiTranslate('ui-text.test-results.anomalous-booklets') :
+              this.summary.getLogAnomalyCodeLabel(filter)
+          }
+        });
+
+        dialogRef.afterClosed().pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef)).subscribe(result => {
+          if (result?.showTable) {
+            this.showLogAnomaliesInTable(filter);
+          }
+        });
+      },
+      error: () => {
+        this.snackBar.open(this.uiTranslate('ui-text.test-results.log-anomalies-load-failed'), 'OK', { duration: 4000 });
+      }
+    });
   }
 
   private loadCodingFreshnessStatus(
@@ -1295,7 +1283,6 @@ export class TestResultsComponent implements OnInit, OnDestroy {
           });
         },
         error: () => {
-          loadingSnackBar.dismiss();
           this.snackBar.open(
             this.uiTranslate('variable-analysis.error-loading-jobs'),
             this.uiTranslate('ws-admin.export-options.item-dataset-diagnostics-severity-error'),

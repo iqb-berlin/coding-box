@@ -568,7 +568,7 @@
           "max-lines-per-function": 294
         },
         "class TestResultsExportService#1/method exportTestResultsToStream#1": {
-          "max-lines-per-function": 249
+          "max-lines-per-function": 246
         }
       }
     },
@@ -595,12 +595,9 @@
     },
     "apps/backend/src/app/database/services/test-results/test-results-query.service.ts": {
       "file": {
-        "max-lines": 889
+        "max-lines": 876
       },
       "functions": {
-        "class TestResultsQueryService#1/method findBookletLogsByUnitId#1": {
-          "max-lines-per-function": 118
-        },
         "class TestResultsQueryService#1/method findUnitsByName#1": {
           "max-lines-per-function": 127
         },
@@ -855,12 +852,6 @@
         }
       }
     },
-    "apps/frontend/src/app/shared/services/test-result/test-result.service.ts": {
-      "file": {
-        "max-lines": 815
-      },
-      "functions": {}
-    },
     "apps/frontend/src/app/ws-admin/components/export/export.component.ts": {
       "file": {},
       "functions": {
@@ -904,17 +895,9 @@
         }
       }
     },
-    "apps/frontend/src/app/ws-admin/components/test-results/test-results-flat-table.component.ts": {
-      "file": {},
-      "functions": {
-        "class TestResultsFlatTableComponent#1/method syncMediaFiltersFromFlatFilters#1": {
-          "complexity": 21
-        }
-      }
-    },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1208
+        "max-lines": 1198
       },
       "functions": {}
     },
@@ -926,7 +909,7 @@
     },
     "apps/frontend/src/app/ws-admin/services/test-results-upload-state.service.ts": {
       "file": {
-        "max-lines": 804
+        "max-lines": 803
       },
       "functions": {}
     }

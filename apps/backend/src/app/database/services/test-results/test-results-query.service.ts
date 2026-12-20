@@ -6,6 +6,10 @@ import { InjectRepository } from '@nestjs/typeorm';
 import {
   Repository
 } from 'typeorm';
+import { resolveLogExclusions } from './log-exclusions';
+import { bookletVisitStatus, visitExclusionParameters } from './booklet-visit-status';
+import { controllerRunDurations } from './controller-run-duration';
+import type { BookletLogsForUnitResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import { CacheService } from '../../../cache/cache.service';
 import { getErrorMessage, getErrorStack } from '../../../utils/error.util';
 import { Booklet } from '../../entities/booklet.entity';
@@ -19,10 +23,11 @@ import {
   statusNumberToString
 } from '../../utils/response-status-converter';
 import { createExclusionMatcher } from '../workspace/workspace-exclusion-query.util';
-import { buildPersonResults, PersonBookletResult } from './person-results';
+import { buildPersonResults } from './person-results';
 import { UnitTagService } from '../workspace/unit-tag.service';
 import { OVERVIEW_STATS_CACHE_PREFIX } from '../workspace/workspace-constants';
 import {
+  ResolvedWorkspaceExclusions,
   WorkspaceExclusionService,
   normalizeExclusionBookletId
 } from '../workspace/workspace-exclusion.service';
@@ -213,7 +218,7 @@ export class TestResultsQueryService {
   async findPersonTestResults(
     personId: number,
     workspaceId: number
-  ): Promise<PersonBookletResult[]> {
+  ): Promise<PersonTestResult[]> {
     if (!personId || !workspaceId) {
       throw new Error('Both personId and workspaceId are required.');
     }
@@ -228,14 +233,20 @@ export class TestResultsQueryService {
       );
 
       const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
-      const bookletsQuery = this.bookletRepository
-        .createQueryBuilder('booklet')
-        .innerJoinAndSelect('booklet.bookletinfo', 'bookletinfo')
-        .where('booklet.personid = :personId', { personId })
-        .select(['booklet.id', 'bookletinfo.name']);
+      const logExclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager, exclusions);
+      const visit = bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet');
+      const runs = controllerRunDurations('booklet.id');
+      const bookletsQuery = this.bookletRepository.createQueryBuilder('booklet')
+        .innerJoin('booklet.bookletinfo', 'bookletinfo')
+        .innerJoin('booklet.person', 'person')
+        .where('booklet.personid = :personId AND person.workspace_id = :workspaceId', { personId, workspaceId })
+        .select('booklet.id', 'id')
+        .addSelect('bookletinfo.name', 'name')
+        .addSelect(visit, 'navigationStatus')
+        .addSelect(`(SELECT MIN(duration_ms)::double precision FROM (${runs}) durations)`, 'shortestRunDurationMs')
+        .setParameters(visitExclusionParameters(logExclusions));
       applyIgnoredBookletsToQuery(bookletsQuery, exclusions.ignoredBooklets);
-      const booklets = await bookletsQuery
-        .getMany();
+      const booklets = await bookletsQuery.getRawMany<Omit<PersonTestResult, 'logs' | 'units'>>();
 
       if (!booklets || booklets.length === 0) {
         this.logger.log(`No booklets found for personId: ${personId}`);
@@ -276,13 +287,7 @@ export class TestResultsQueryService {
       const bookletLogs = await this.bookletLogRepository
         .createQueryBuilder('bookletLog')
         .where('bookletLog.bookletid IN (:...bookletIds)', { bookletIds })
-        .select([
-          'bookletLog.id',
-          'bookletLog.bookletid',
-          'bookletLog.ts',
-          'bookletLog.parameter',
-          'bookletLog.key'
-        ])
+        .select(['bookletLog.id', 'bookletLog.bookletid', 'bookletLog.ts', 'bookletLog.parameter', 'bookletLog.key'])
         .getMany();
 
       const tags = unitIds.length ? await this.unitTagService.findAllByUnitIds(workspaceId, unitIds) : [];
@@ -619,36 +624,7 @@ export class TestResultsQueryService {
   async findBookletLogsByUnitId(
     workspaceId: number,
     unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  ): Promise<BookletLogsForUnitResponse> {
     if (!workspaceId || workspaceId <= 0) {
       throw new Error('Invalid workspaceId provided');
     }
@@ -657,6 +633,7 @@ export class TestResultsQueryService {
     }
 
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const logExclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager, exclusions);
     const unitQuery = this.unitRepository
       .createQueryBuilder('unit')
       .innerJoin('unit.booklet', 'booklet')
@@ -664,16 +641,39 @@ export class TestResultsQueryService {
       .innerJoin('booklet.person', 'person')
       .where('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('unit.id = :unitId', { unitId })
-      .select(['unit.id', 'unit.bookletid']);
+      .select('booklet.id', 'bookletId')
+      .addSelect(bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet'), 'navigationStatus')
+      .setParameters(visitExclusionParameters(logExclusions));
     applyExclusionsToQuery(unitQuery, exclusions);
-    const unitRow = await unitQuery
-      .getOne();
+    const unitRow = await unitQuery.getRawOne<Pick<BookletLogsForUnitResponse, 'bookletId' | 'navigationStatus'>>();
 
     if (!unitRow) {
       throw new Error('Unit not found.');
     }
 
-    const bookletId = Number(unitRow.bookletid);
+    return this.loadBookletLogs(workspaceId, Number(unitRow.bookletId), exclusions, unitRow.navigationStatus);
+  }
+
+  async findBookletLogs(workspaceId: number, bookletId: number) {
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const query = this.bookletRepository.createQueryBuilder('booklet')
+      .innerJoin('booklet.person', 'person')
+      .innerJoin('booklet.bookletinfo', 'bookletinfo')
+      .where('person.workspace_id = :workspaceId', { workspaceId })
+      .andWhere('person.consider = TRUE')
+      .andWhere('booklet.id = :bookletId', { bookletId });
+    applyIgnoredBookletsToQuery(query, exclusions.ignoredBooklets, 'bookletinfo');
+    const logExclusions = await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.unitRepository.manager, exclusions);
+    const row = await query.select(bookletVisitStatus('booklet.id', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet'), 'navigationStatus')
+      .setParameters(visitExclusionParameters(logExclusions))
+      .getRawOne<Pick<BookletLogsForUnitResponse, 'navigationStatus'>>();
+    if (!row) throw new BadRequestException('Booklet not found.');
+    return this.loadBookletLogs(workspaceId, bookletId, exclusions, row.navigationStatus);
+  }
+
+  private async loadBookletLogs(
+    workspaceId: number, bookletId: number, exclusions: ResolvedWorkspaceExclusions, navigationStatus: PersonTestResult['navigationStatus']
+  ): Promise<BookletLogsForUnitResponse> {
     const unitsInBookletQuery = this.unitRepository
       .createQueryBuilder('unit')
       .innerJoin('unit.booklet', 'booklet')
@@ -687,13 +687,7 @@ export class TestResultsQueryService {
       this.bookletLogRepository
         .createQueryBuilder('bookletLog')
         .where('bookletLog.bookletid = :bookletId', { bookletId })
-        .select([
-          'bookletLog.id',
-          'bookletLog.bookletid',
-          'bookletLog.ts',
-          'bookletLog.parameter',
-          'bookletLog.key'
-        ])
+        .select(['bookletLog.id', 'bookletLog.bookletid', 'bookletLog.ts', 'bookletLog.parameter', 'bookletLog.key'])
         .orderBy('bookletLog.id', 'ASC')
         .getMany(),
       this.sessionRepository
@@ -702,13 +696,7 @@ export class TestResultsQueryService {
         .innerJoin('booklet.person', 'person')
         .where('person.workspace_id = :workspaceId', { workspaceId })
         .andWhere('booklet.id = :bookletId', { bookletId })
-        .select([
-          'session.id',
-          'session.browser',
-          'session.os',
-          'session.screen',
-          'session.ts'
-        ])
+        .select(['session.id', 'session.browser', 'session.os', 'session.screen', 'session.ts'])
         .orderBy('session.id', 'ASC')
         .getMany(),
       unitsInBookletQuery.getMany()
@@ -716,6 +704,7 @@ export class TestResultsQueryService {
 
     return {
       bookletId,
+      navigationStatus,
       logs: (bookletLogs || []).map(l => ({
         id: l.id,
         bookletid: l.bookletid,

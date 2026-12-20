@@ -1,5 +1,5 @@
 import type { UnitTagDto } from '../../../../../../../api-dto/unit-tags/unit-tag.dto';
-import type { Booklet } from '../../entities/booklet.entity';
+import type { PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import type { BookletLog } from '../../entities/bookletLog.entity';
 import type { Unit } from '../../entities/unit.entity';
 import { statusNumberToString } from '../../utils/response-status-converter';
@@ -31,34 +31,20 @@ function unitResults(unit: Unit) {
   }));
 }
 
-export interface PersonBookletResult {
-  id: number;
-  name: string;
-  logs: { id: number; bookletid: number; ts: string; key: string; parameter: string }[];
-  units: {
-    id: number;
-    name: string;
-    alias: string | null;
-    results: ReturnType<typeof unitResults>;
-    tags: UnitTagDto[];
-  }[];
-}
-
 export function buildPersonResults(
-  booklets: Booklet[],
+  booklets: Omit<PersonTestResult, 'logs' | 'units'>[],
   units: Unit[],
   logs: BookletLog[],
   tags: UnitTagDto[],
   exclusions: ResolvedWorkspaceExclusions
-): PersonBookletResult[] {
+): PersonTestResult[] {
   const excluded = createExclusionMatcher(exclusions);
   const unitsByBooklet = groupById(units, unit => unit.bookletid);
   const logsByBooklet = groupById(logs, log => log.bookletid);
   const tagsByUnit = groupById(tags, tag => tag.unitId);
 
   return booklets.map(booklet => ({
-    id: booklet.id,
-    name: booklet.bookletinfo.name,
+    ...booklet,
     logs: (logsByBooklet.get(booklet.id) ?? []).map(log => ({
       id: log.id,
       bookletid: log.bookletid,
@@ -67,7 +53,7 @@ export function buildPersonResults(
       parameter: log.parameter ?? ''
     })),
     units: (unitsByBooklet.get(booklet.id) ?? [])
-      .filter(unit => !excluded(booklet.bookletinfo.name, unit.name))
+      .filter(unit => !excluded(booklet.name, unit.name))
       .map(unit => ({
         id: unit.id,
         name: unit.name,

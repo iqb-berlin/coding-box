@@ -119,13 +119,8 @@
       <mat-icon aria-hidden="true">expand_more</mat-icon>
       <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
       @if (logAnomalySummaryValue; as summary) {
-      <span
-        class="log-quality-pill"
-        [class.critical]="summary.criticalBooklets > 0"
-        [class.warning]="summary.criticalBooklets === 0 && summary.warningBooklets > 0"
-        [class.clean]="summary.affectedBooklets === 0"
-      >
-        {{ summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
+      <span class="log-quality-pill">
+        {{ summary.bookletsWithLogs === 0 ? ('test-results-table.no-logs' | translate) : ('ui-text.test-results.review-count' | translate: { count: summary.affectedBooklets }) }}
       </span>
       }
     </summary>
@@ -170,68 +165,95 @@
     <div class="log-quality-grid">
       <div class="log-quality-metric">
         <div class="label">{{ 'ui-text.test-results.checked-booklets' | translate }}</div>
-        <div class="value">{{ summary.totalBooklets }}</div>
+        <div class="value">{{ summary.totalBooklets | number:'1.0-0' }}</div>
+        @if (summary.bookletsWithLogs !== undefined) {
+        <div class="hint">{{ 'ui-text.test-results.with-log-data' | translate: { count: summary.bookletsWithLogs } }}</div>
+        }
       </div>
       <div class="log-quality-metric affected">
         <div class="label">{{ 'ui-text.test-results.anomalous-booklets' | translate }}</div>
-        <div class="value">{{ summary.affectedBooklets }}</div>
-        <div class="hint">{{ logAnomalyAffectedPercent() }}%</div>
+        <div class="value">{{ summary.affectedBooklets | number:'1.0-0' }}</div>
+        <div class="hint">{{ logAnomalyAffectedPercent() | number:'1.0-1' }}&nbsp;%</div>
       </div>
       <div class="log-quality-metric critical">
-        <div class="label">{{ 'system-notifications.severities.critical' | translate }}</div>
-        <div class="value">{{ summary.criticalBooklets }}</div>
+        <div class="label">{{ 'ui-text.test-results.priority' | translate }}</div>
+        <div class="value">{{ summary.criticalBooklets | number:'1.0-0' }}</div>
       </div>
       <div class="log-quality-metric warning">
-        <div class="label">{{ 'warning' | translate }}</div>
-        <div class="value">{{ summary.warningBooklets }}</div>
-      </div>
-      <div class="log-quality-metric">
-        <div class="label">{{ 'ui-text.test-results.with-info' | translate }}</div>
-        <div class="value">{{ summary.infoBooklets }}</div>
-      </div>
-      <div class="log-quality-metric">
-        <div class="label">{{ 'ui-text.test-results.events' | translate }}</div>
-        <div class="value">{{ summary.totalAnomalyEvents }}</div>
+        <div class="label">{{ 'ui-text.test-results.incomplete' | translate }}</div>
+        <div class="value">{{ summary.warningBooklets | number:'1.0-0' }}</div>
       </div>
     </div>
 
+    @let missing = summary.byCode['booklet_logs_missing'] || 0;
+    <p class="section-description">
+      {{ 'ui-text.test-results.coverage' | translate: { present: summary.totalBooklets - missing, total: summary.totalBooklets, missing: missing } }}
+    </p>
+    @if (missing || summary.byCode['player_run_unclear']) {
+    <div class="log-quality-note neutral">
+      <mat-icon aria-hidden="true">info</mat-icon>
+      <span>{{ 'ui-text.test-results.assignment-hint' | translate }}</span>
+      @if (missing) {
+      <button mat-stroked-button type="button" [disabled]="loadingLogDetails()"
+        (click)="openLogAnomalyDetailsDialog('booklet_logs_missing')">
+        {{ 'ui-text.test-results-summary.missing-logs' | translate }} ({{ missing }})
+      </button>
+      }
+      @if (summary.byCode['player_run_unclear']; as unclear) {
+      <button mat-stroked-button type="button" [disabled]="loadingLogDetails()"
+        (click)="openLogAnomalyDetailsDialog('player_run_unclear')">
+        {{ 'ui-text.test-results-summary.unclear-run' | translate }} ({{ unclear }})
+      </button>
+      }
+    </div>
+    }
     @if (summary.affectedBooklets === 0) {
-    <div class="log-quality-note clean">
-      <mat-icon>check_circle</mat-icon>
+    @if (summary.totalBooklets > missing && !summary.byCode['player_run_unclear']) {
+    <div class="log-quality-note" [class.clean]="!missing" [class.neutral]="missing > 0">
+      <mat-icon>{{ missing ? 'info' : 'check_circle' }}</mat-icon>
       <span>{{ 'ui-text.test-results.no-log-anomalies' | translate }}</span>
     </div>
     }
-
-    @if (summary.affectedBooklets > 0) {
+    } @else {
     <p class="section-description">{{ 'ui-text.test-results.log-quality-counts' | translate }}</p>
+    @if (summary.reviewWithResponses !== undefined) {
+    <p class="section-description">
+      {{ 'ui-text.test-results.visible-booklets' | translate: { visible: summary.reviewWithResponses, missing: summary.affectedBooklets - summary.reviewWithResponses } }}
+    </p>
+    }
     <div class="log-quality-details">
       <div class="log-quality-top-codes">
-        @for (item of logAnomalyTopCodes; track item.code) {
-        <span class="log-anomaly-chip">
-          {{ item.label }}
-          <span>{{ item.count }}</span>
-        </span>
+        @for (item of reviewCodes(); track item.code) {
+        <button type="button" class="log-anomaly-chip" [disabled]="loadingLogDetails()" (click)="openLogAnomalyDetailsDialog(item.code)">
+          {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
+        </button>
         }
       </div>
       <div class="log-quality-actions">
-        <button
-          mat-stroked-button
-          type="button"
-          (click)="openLogAnomalyDetailsDialog()"
-        >
+        <button mat-stroked-button type="button" [disabled]="loadingLogDetails()" (click)="openLogAnomalyDetailsDialog()">
           <mat-icon>troubleshoot</mat-icon>
           {{ 'ws-admin.export-options.item-dataset-diagnostics-show-details' | translate }}
         </button>
-        <button
-          mat-stroked-button
-          type="button"
-          (click)="showLogAnomaliesInTable()"
-        >
+        <button mat-stroked-button type="button" [disabled]="summary.reviewWithResponses === 0" (click)="showLogAnomaliesInTable()">
           <mat-icon>table_chart</mat-icon>
           {{ 'ui-text.test-results.show-in-table' | translate }}
         </button>
       </div>
     </div>
+    }
+    @if (contextCodes().length) {
+    <details class="log-context">
+      <summary>{{ 'ui-text.test-results.context' | translate }}</summary>
+      <p class="section-description">{{ 'ui-text.test-results.context-hint' | translate }}</p>
+      <div class="log-quality-top-codes">
+        @for (item of contextCodes(); track item.code) {
+        <button type="button" class="log-anomaly-chip" [class.slow]="item.code === 'very_long_loading'"
+          [disabled]="loadingLogDetails()" (click)="openLogAnomalyDetailsDialog(item.code)">
+          {{ item.label }} <span>{{ item.count | number:'1.0-0' }}</span>
+        </button>
+        }
+      </div>
+    </details>
     }
     }
   </details>
@@ -605,20 +627,22 @@
                 {{ 'ui-text.test-results.delete-matching' | translate }}
               </button>
             </div>
-            @if (hasShortProcessingTime(booklet) || !isBookletComplete(booklet))
+            @let shortRun = hasShortProcessingTime(booklet);
+            @let missingNavigation = booklet.navigationStatus === 'incomplete';
+            @if (shortRun || missingNavigation)
             {
             <div class="booklet-warnings">
-              @if (hasShortProcessingTime(booklet)) {
+              @if (shortRun) {
               <mat-icon
                 class="warning-icon short-time-warning"
-                matTooltip="Kurze Bearbeitungszeit (weniger als 1 Minute)"
+                [matTooltip]="'test-results-table.short-processing' | translate"
               >
                 timer
               </mat-icon>
-              } @if (!isBookletComplete(booklet)) {
+              } @if (missingNavigation) {
               <mat-icon
                 class="warning-icon incomplete-warning"
-                matTooltip="Nicht vollständig bearbeitet"
+                [matTooltip]="'ui-text.test-results-summary.missing-units' | translate"
               >
                 warning
               </mat-icon>

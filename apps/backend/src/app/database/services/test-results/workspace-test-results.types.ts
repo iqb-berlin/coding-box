@@ -84,27 +84,45 @@ export type LogAnomalySeverity = 'critical' | 'warning' | 'info';
 
 export type LogAnomalyCode =
   | 'controller_error'
+  | 'controller_error_unclear'
+  | 'player_stuck_loading'
+  | 'focus_interval_open'
   | 'missing_termination'
+  | 'termination_order_unknown'
+  | 'end_not_recorded'
   | 'connection_lost'
   | 'timestamp_zero'
-  | 'player_stuck_loading'
+  | 'player_loading_exceeds_running'
   | 'repeated_start'
   | 'long_loading'
+  | 'unit_duration_long'
+  | 'unit_duration_very_long'
   | 'timer_left_on_exit'
-  | 'timer_never_finished'
+  | 'controller_error_earlier'
+  | 'very_long_loading'
   | 'focus_lost_long'
-  | 'unit_progress_incomplete'
-  | 'progress_incomplete'
+  | 'presentation_incomplete'
+  | 'response_incomplete'
+  | 'progress_missing'
+  | 'progress_unclear'
+  | 'timer_zero_not_recorded'
+  | 'navigation_not_recorded'
   | 'debug_command'
   | 'session_span_long'
-  | 'orphan_logs';
+  | 'orphan_logs'
+  | 'booklet_logs_missing'
+  | 'player_run_unclear'
+  | 'duplicate_start'
+  | 'unit_time_span';
 
 export interface LogAnomalySummary {
   code: LogAnomalyCode;
+  noLogs?: boolean;
   severity: LogAnomalySeverity;
   label: string;
   evidence: string;
   count: number;
+  units?: { id: number; name: string; reason?: string }[];
 }
 
 export interface LogAnomalyThresholds {
@@ -114,11 +132,6 @@ export interface LogAnomalyThresholds {
   repeatedStartThreshold: number;
 }
 
-export interface LogAnomalySqlFragment {
-  sql: string;
-  params: Record<string, string | string[]>;
-}
-
 export interface TextSearchFilter {
   value: string;
   exact: boolean;
@@ -126,7 +139,9 @@ export interface TextSearchFilter {
 
 export interface LogAnomalyDashboardSummary {
   totalBooklets: number;
+  bookletsWithLogs: number;
   affectedBooklets: number;
+  reviewWithResponses: number;
   criticalBooklets: number;
   warningBooklets: number;
   infoBooklets: number;
@@ -142,12 +157,14 @@ export interface LogAnomalyDetailRow {
   code: string;
   group: string;
   login: string;
+  hasResponses: boolean;
   maxSeverity: LogAnomalySeverity;
   anomalies: LogAnomalySummary[];
 }
 
 export interface LogAnomalyDetailsResponse {
   total: number;
+  withResponses: number;
   data: LogAnomalyDetailRow[];
 }
 
@@ -157,6 +174,7 @@ export interface TestResultsExportFilters {
   unitNames?: string[];
   personIds?: number[];
   includeLogAnomalies?: boolean;
+  logThresholds?: Partial<LogAnomalyThresholds>;
 }
 
 export type TestResultsDeleteTargetKind = 'persons' | 'booklets' | 'units';
@@ -219,9 +237,6 @@ export interface LogDeleteCounts {
 export type LogAnomalySessionRow = {
   id: number;
   bookletid: number;
-  browser: string | null;
-  os: string | null;
-  screen: string | null;
   ts: number | null;
   loadcompletems: number | null;
 };
@@ -297,6 +312,7 @@ export type FlatResponseRow = {
   responseStatus: string;
   responseValue: string;
   tags: string[];
+  hasImportedLogs?: boolean;
   logAnomalies: LogAnomalySummary[];
 };
 export type FlatResponseResult = [FlatResponseRow[], number];

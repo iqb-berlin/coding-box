@@ -28,6 +28,7 @@ import { Chunk, TcMergeResponse } from '../shared';
 import {
   WorkspaceExclusionService
 } from '../workspace/workspace-exclusion.service';
+import { resolveLogExclusions } from './log-exclusions';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import {
   applyExclusionsToQuery, applyIgnoredBookletsToQuery, createGeoGebraValueCondition, nonAutocoderGeneratedResponseCondition, parseStoredResponseValue
@@ -71,16 +72,17 @@ export class TestResultsExportService {
   }
 
   private getLogAnomalyExportColumns(
-    anomalies: LogAnomalySummary[]
+    findings?: LogAnomalySummary[]
   ): Record<string, string | number> {
+    const anomalies = findings?.some(item => item.noLogs) ? undefined : findings;
     return {
-      log_anomaly_count: anomalies.reduce(
-        (sum, anomaly) => sum + anomaly.count,
-        0
-      ),
-      log_anomaly_max_severity: anomalies[0]?.severity || '',
-      log_anomaly_codes: anomalies.map(anomaly => anomaly.code).join('|'),
-      log_anomaly_labels: anomalies.map(anomaly => anomaly.label).join('|')
+      log_anomaly_scope: 'person_booklet',
+      log_availability: anomalies ? 'imported' : 'no_logs',
+      log_rule_count: anomalies?.length ?? '',
+      controller_error_event_count: anomalies ? (anomalies.find(a => a.code.startsWith('controller_error'))?.count ?? 0) : '',
+      log_anomaly_max_severity: anomalies?.[0]?.severity || '',
+      log_anomaly_codes: (anomalies || []).map(anomaly => anomaly.code).join('|'),
+      log_anomaly_labels: (anomalies || []).map(anomaly => anomaly.label).join('|')
     };
   }
 
@@ -121,12 +123,7 @@ export class TestResultsExportService {
     ];
 
     if (includeLogAnomalies) {
-      headers.push(
-        'log_anomaly_count',
-        'log_anomaly_max_severity',
-        'log_anomaly_codes',
-        'log_anomaly_labels'
-      );
+      headers.push('log_anomaly_scope', 'log_availability', 'log_rule_count', 'controller_error_event_count', 'log_anomaly_max_severity', 'log_anomaly_codes', 'log_anomaly_labels');
     }
 
     const csvStream = csv.format({
@@ -140,6 +137,9 @@ export class TestResultsExportService {
     const BATCH_SIZE = 100;
     let processedCount = 0;
     const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+
+    const logExclusions = includeLogAnomalies ?
+      await resolveLogExclusions(workspaceId, this.workspaceExclusionService, this.connection.manager, exclusions) : exclusions;
 
     const createBaseQuery = () => {
       const qb = this.unitRepository
@@ -245,8 +245,8 @@ export class TestResultsExportService {
       const anomaliesByBookletId = includeLogAnomalies ?
         await this.anomalies.findLogAnomaliesForBooklets(
           Array.from(new Set(units.map(unit => unit.booklet.id))),
-          this.anomalies.buildLogAnomalyThresholds({}),
-          exclusions
+          this.anomalies.buildLogAnomalyThresholds(filters?.logThresholds || {}),
+          logExclusions
         ) :
         new Map<number, LogAnomalySummary[]>();
 
@@ -363,7 +363,7 @@ export class TestResultsExportService {
           Object.assign(
             row,
             this.getLogAnomalyExportColumns(
-              anomaliesByBookletId.get(unit.booklet.id) || []
+              anomaliesByBookletId.get(unit.booklet.id)
             )
           );
         }

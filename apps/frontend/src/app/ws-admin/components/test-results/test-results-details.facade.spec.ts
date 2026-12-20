@@ -118,6 +118,39 @@ describe('TestResultsDetailsFacade', () => {
     pending.next([note(7)]); expect(details.unitNotes()).toEqual([]);
   });
 
+  it('updates the navigation warning after deleting the only unvisited unit and keeps the selected response', () => {
+    const current = { ...booklet([unit(7), unit(8)]), navigationStatus: 'incomplete' as const };
+    const refreshed = new Subject<Booklet[]>();
+    results.getPersonTestResults.mockReturnValueOnce(of([current])).mockReturnValueOnce(refreshed);
+    details.onRowClick(person(2));
+    details.onUnitClick(current.units[1], current);
+    details.toggleResponseExpansion(80);
+
+    details.removeUnit(7, 3);
+    expect(results.getPersonTestResults).toHaveBeenLastCalledWith(5, 2);
+    expect(details.booklets()[0].navigationStatus).toBeNull();
+    refreshed.next([{ ...current, units: [unit(8)], navigationStatus: 'complete' }]);
+    expect(details.booklets()[0].navigationStatus).toBe('complete');
+    expect(details.booklets()[0].units.map(u => u.id)).toEqual([8]);
+    expect(details.selectedUnit()?.id).toBe(8);
+    expect(details.responses().find(r => r.id === 80)?.expanded).toBe(true);
+  });
+
+  it('discards obsolete navigation responses on a second deletion and on workspace change', () => {
+    const current = { ...booklet([unit(7), unit(8), unit(9)]), navigationStatus: 'incomplete' as const };
+    const first = new Subject<Booklet[]>(); const second = new Subject<Booklet[]>();
+    results.getPersonTestResults.mockReturnValueOnce(of([current])).mockReturnValueOnce(first).mockReturnValueOnce(second);
+    details.onRowClick(person(2));
+    details.removeUnit(7, 3);
+    details.removeUnit(8, 3);
+    expect(first.observed).toBe(false);
+    second.next([{ ...current, units: [unit(9)], navigationStatus: 'no_logs' }]);
+    expect(details.booklets()[0].navigationStatus).toBe('no_logs');
+    changeWorkspace(6);
+    expect(second.observed).toBe(false);
+    expect(details.booklets()).toEqual([]);
+  });
+
   it('does not restore a deleted unit in the notes cache when an older batch request completes', () => {
     const pending = new Subject<Record<number, UnitNoteDto[]>>(); notes.getNotesForMultipleUnits.mockReturnValue(pending);
     details.booklets.set([booklet([unit(7), unit(8)])]); details.loadAllUnitNotes(); details.removeUnit(7, 3);

@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   catchError, finalize, firstValueFrom, forkJoin, of, Subscription, timeout
 } from 'rxjs';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import { AppService } from '../../../core/services/app.service';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestResultService, TestResultsOverviewResponse, LogAnomalyDashboardSummary } from '../../../shared/services/test-result/test-result.service';
@@ -70,6 +71,15 @@ export class TestResultsStatisticsFacade {
   readonly isLoadingCodingFreshnessStatus = this.isLoadingCodingFreshnessStatusState.asReadonly();
 
   codingFreshnessStatusRequestGeneration = 0;
+
+  readonly preferences = inject(TestResultsTablePreferences);
+
+  constructor() {
+    this.preferences.thresholdsChanged$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      this.logAnomalySummaryState.set(null);
+      this.reloadLogAnomalySummaryIfRequested();
+    });
+  }
 
   acceptWorkspaceOverview(overview: TestResultsOverviewResponse): void {
     this.overviewState.set(overview);
@@ -202,7 +212,7 @@ export class TestResultsStatisticsFacade {
     this.logAnomalySummaryRequestedState.set(true);
     this.isLoadingLogAnomalySummaryState.set(true);
     this.logAnomalySummaryLoadFailedState.set(false);
-    this.anomalyRequest = getLogAnomalySummary.call(this.testResultService, workspaceId)
+    this.anomalyRequest = getLogAnomalySummary.call(this.testResultService, workspaceId, this.preferences.logThresholds())
       .pipe(finalize(() => {
         this.isLoadingLogAnomalySummaryState.set(false);
       })).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))

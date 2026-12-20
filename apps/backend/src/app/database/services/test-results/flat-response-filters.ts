@@ -1,6 +1,9 @@
 import { DataSource, QueryRunner, SelectQueryBuilder } from 'typeorm';
+import {
+  bookletVisitStatus, normalizeNavigationStatus, visibleLogUnitSql, visitExclusionParameters
+} from './booklet-visit-status';
 import type { ResolvedWorkspaceExclusions } from '../workspace/workspace-exclusion-query.util';
-import { unitProgressSql } from './unit-progress-sql';
+import { controllerRunDurations, durationCategory } from './controller-run-duration';
 import { ResponseEntity } from '../../entities/response.entity';
 import { FlatResponseOptions } from './workspace-test-results.types';
 import { statusStringToNumber } from '../../utils/response-status-converter';
@@ -15,7 +18,7 @@ const isEnabled = (raw: string | undefined): boolean => ['true', '1', 'yes']
   .includes(String(raw || '').trim().toLowerCase());
 
 const finiteThreshold = (raw: number | string | undefined, fallback: number): number => {
-  const parsed = Number(String(raw || '').trim() || fallback);
+  const parsed = Number(String(raw ?? '').trim() || fallback);
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
@@ -34,6 +37,7 @@ function parseResponseStatus(raw: string): number | null {
 }
 
 export function normalizeFlatResponseFilters(options: Omit<FlatResponseOptions, 'page' | 'limit'>) {
+  const loadingThreshold = finiteThreshold(options.longLoadingThresholdMs, 30000);
   const responseStatus = (options.responseStatus || '').trim();
   return {
     code: (options.code || '').trim(),
@@ -53,18 +57,14 @@ export function normalizeFlatResponseFilters(options: Omit<FlatResponseOptions, 
     audioLowThreshold: finiteThreshold(options.audioLowThreshold, 0.9),
     shortProcessingOnly: isEnabled(options.shortProcessing),
     shortProcessingThresholdMs: finiteThreshold(options.shortProcessingThresholdMs, 60000),
-    longLoadingOnly: isEnabled(options.longLoading),
-    longLoadingThresholdMs: finiteThreshold(options.longLoadingThresholdMs, 5000),
+    includeResourceTime: options.longLoading === 'resource' || isEnabled(options.longLoading),
+    includeUnitTime: options.longLoading === 'unit' || isEnabled(options.longLoading),
+    longLoadingThresholdMs: loadingThreshold > 0 ? Math.ceil(loadingThreshold) : 30000,
     processingDurationThresholdMs: finiteThreshold(options.processingDurationThresholdMs, 60000),
     processingDurationMinMs: parseMmSsToMs(options.processingDurationMin),
     processingDurationMaxMs: parseMmSsToMs(options.processingDurationMax),
     processingDurations: parseCsv(options.processingDurations),
-    unitProgress: parseCsv(options.unitProgress).map(value => {
-      const normalized = value.toLowerCase();
-      if (normalized === 'vollständig') return 'complete';
-      if (normalized === 'unvollständig') return 'incomplete';
-      return normalized;
-    }).filter(value => value === 'complete' || value === 'incomplete'),
+    unitProgress: parseCsv(options.unitProgress).map(normalizeNavigationStatus).filter(Boolean),
     sessionBrowsers: parseCsv(options.sessionBrowsers),
     sessionOs: parseCsv(options.sessionOs),
     sessionScreens: parseCsv(options.sessionScreens),
@@ -89,8 +89,8 @@ export function applyFlatResponseFilters(
   applyResponseFilters(qb, filters, purpose);
   applyProcessingFilters(qb, filters);
   if (filters.unitProgress.length) {
-    const progress = unitProgressSql(exclusions);
-    qb.andWhere(`(${progress.sql}) IN (:...unitProgress)`, { ...progress.params, unitProgress: filters.unitProgress });
+    const visit = bookletVisitStatus('"bookletEntity"."id"', 'bookletinfo.name', ':ignoredVisitUnits', ':ignoredVisitUnitsByBooklet');
+    qb.andWhere(`${visit} IN (:...unitProgress)`, { unitProgress: filters.unitProgress, ...visitExclusionParameters(exclusions) });
   }
   applySessionFilters(qb, filters, purpose);
 }
@@ -178,46 +178,24 @@ function applyProcessingFilters(qb: ResponseQuery, filters: FlatResponseFilters)
   const {
     shortProcessingOnly, shortProcessingThresholdMs, processingDurationMinMs, processingDurationMaxMs
   } = filters;
-  if (shortProcessingOnly) {
-    qb.andWhere(
-      `EXISTS (
-        SELECT 1
-        FROM bookletlog bl_running
-        JOIN bookletlog bl_terminated ON bl_terminated.bookletid = bl_running.bookletid
-        WHERE bl_running.bookletid = "bookletEntity"."id"
-          AND bl_running.key = 'CONTROLLER'
-          AND bl_running.parameter = 'RUNNING'
-          AND bl_terminated.key = 'CONTROLLER'
-          AND bl_terminated.parameter = 'TERMINATED'
-          AND (bl_terminated.ts - bl_running.ts) < :shortProcessingThresholdMs
-      )`,
-      { shortProcessingThresholdMs }
-    );
+  const conditions: string[] = [];
+  if (shortProcessingOnly) conditions.push('duration_ms < :shortProcessingThresholdMs');
+  if (processingDurationMinMs !== null) conditions.push('duration_ms >= :processingDurationMinMs');
+  if (processingDurationMaxMs !== null) conditions.push('duration_ms <= :processingDurationMaxMs');
+  if (filters.processingDurations.length) {
+    conditions.push(`${durationCategory(':processingDurationThresholdMs')} IN (:...processingDurations)`);
   }
-
-  applyProcessingDurationCategory(qb, filters);
-
-  if (processingDurationMinMs !== null || processingDurationMaxMs !== null) {
-    const minMs = processingDurationMinMs ?? 0;
-    const maxMs = processingDurationMaxMs ?? Number.MAX_SAFE_INTEGER;
-    qb.andWhere(
-      `EXISTS (
-        SELECT 1
-        FROM bookletlog bl_running
-        JOIN bookletlog bl_terminated ON bl_terminated.bookletid = bl_running.bookletid
-        WHERE bl_running.bookletid = "bookletEntity"."id"
-          AND bl_running.key = 'CONTROLLER'
-          AND bl_running.parameter = 'RUNNING'
-          AND bl_terminated.key = 'CONTROLLER'
-          AND bl_terminated.parameter = 'TERMINATED'
-          AND (bl_terminated.ts - bl_running.ts) >= :processingDurationMinMs
-          AND (bl_terminated.ts - bl_running.ts) <= :processingDurationMaxMs
-      )`,
-      {
-        processingDurationMinMs: minMs,
-        processingDurationMaxMs: maxMs
-      }
-    );
+  if (conditions.length) {
+    const runs = controllerRunDurations('"bookletEntity"."id"');
+    // LEFT JOIN retains booklets with no controller events for the unknown category.
+    qb.andWhere(`EXISTS (SELECT 1 FROM (VALUES (1)) seed(n)
+      LEFT JOIN LATERAL (${runs}) durations ON TRUE WHERE ${conditions.join(' AND ')})`, {
+      shortProcessingThresholdMs,
+      processingDurationMinMs,
+      processingDurationMaxMs,
+      processingDurationThresholdMs: filters.processingDurationThresholdMs,
+      processingDurations: filters.processingDurations
+    });
   }
 }
 
@@ -279,7 +257,7 @@ export async function findLongLoadingUnitIds(
      JOIN unit u ON u.id = ul.unitid
      JOIN booklet b ON b.id = u.bookletid
      JOIN persons p ON p.id = b.personid
-     WHERE p.workspace_id = $1 AND p.consider AND ul.key IN ('STARTED', 'ENDED')
+     WHERE p.workspace_id = $1 AND p.consider AND ul.key IN ('STARTED', 'ENDED') AND ul.ts > 0
      GROUP BY ul.unitid
      HAVING ${unitLoadingDuration} >= $2`,
     [workspaceId, thresholdMs]
@@ -288,13 +266,17 @@ export async function findLongLoadingUnitIds(
 }
 
 export async function buildLongLoadingFilter(
-  connection: DataSource | QueryRunner, workspaceId: number, filters: FlatResponseFilters, purpose: QueryPurpose
+  connection: DataSource | QueryRunner, workspaceId: number, filters: FlatResponseFilters, exclusions: ResolvedWorkspaceExclusions
 ) {
-  if (!filters.longLoadingOnly) return undefined;
+  if (!filters.includeResourceTime && !filters.includeUnitTime) return undefined;
 
   const parameters: { longLoadingThresholdMs: number; slowUnitIds?: number[] } = {
     longLoadingThresholdMs: filters.longLoadingThresholdMs
   };
+  const sessionCondition = `EXISTS (SELECT 1 FROM session s WHERE s.bookletid = "bookletEntity"."id"
+    AND COALESCE(s.loadcompletems, 0) >= :longLoadingThresholdMs)`;
+  if (!filters.includeUnitTime) return { condition: sessionCondition, parameters };
+
   const textFilters = [
     filters.code, filters.group, filters.login, filters.booklet, filters.unit, filters.response, filters.responseValue, filters.tags
   ];
@@ -302,7 +284,7 @@ export async function buildLongLoadingFilter(
   if (textFilters.some(Boolean)) {
     // With candidate units already narrowed, use the unitlog(unitid) index.
     unitCondition = `EXISTS (
-      SELECT 1 FROM unitlog ul WHERE ul.unitid = unit.id AND ul.key IN ('STARTED', 'ENDED')
+      SELECT 1 FROM unitlog ul WHERE ul.unitid = unit.id AND ul.key IN ('STARTED', 'ENDED') AND ul.ts > 0
       HAVING ${unitLoadingDuration} >= :longLoadingThresholdMs
     )`;
   } else {
@@ -310,48 +292,10 @@ export async function buildLongLoadingFilter(
     parameters.slowUnitIds = await findLongLoadingUnitIds(connection, workspaceId, filters.longLoadingThresholdMs);
     unitCondition = parameters.slowUnitIds.length ? 'unit.id = ANY(:slowUnitIds)' : 'FALSE';
   }
-  if (purpose === 'options') return { condition: unitCondition, parameters };
-
-  // Session loading qualifies all responses in a booklet only in the results table.
-  const sessionCondition = `EXISTS (SELECT 1 FROM session s WHERE s.bookletid = "bookletEntity"."id"
-    AND COALESCE(s.loadcompletems, 0) >= :longLoadingThresholdMs)`;
-  return { condition: `(${sessionCondition} OR ${unitCondition})`, parameters };
-}
-
-function applyProcessingDurationCategory(qb: ResponseQuery, filters: FlatResponseFilters): void {
-  const { processingDurations, processingDurationThresholdMs } = filters;
-  if (processingDurations.length > 0) {
-    qb.andWhere(
-      `(
-        CASE
-          WHEN (
-            SELECT (bl_terminated.ts - bl_running.ts)
-            FROM bookletlog bl_running
-            JOIN bookletlog bl_terminated ON bl_terminated.bookletid = bl_running.bookletid
-            WHERE bl_running.bookletid = "bookletEntity"."id"
-              AND bl_running.key = 'CONTROLLER'
-              AND bl_running.parameter = 'RUNNING'
-              AND bl_terminated.key = 'CONTROLLER'
-              AND bl_terminated.parameter = 'TERMINATED'
-            ORDER BY bl_running.id ASC, bl_terminated.id ASC
-            LIMIT 1
-          ) IS NULL THEN 'Unbekannt'
-          WHEN (
-            SELECT (bl_terminated.ts - bl_running.ts)
-            FROM bookletlog bl_running
-            JOIN bookletlog bl_terminated ON bl_terminated.bookletid = bl_running.bookletid
-            WHERE bl_running.bookletid = "bookletEntity"."id"
-              AND bl_running.key = 'CONTROLLER'
-              AND bl_running.parameter = 'RUNNING'
-              AND bl_terminated.key = 'CONTROLLER'
-              AND bl_terminated.parameter = 'TERMINATED'
-            ORDER BY bl_running.id ASC, bl_terminated.id ASC
-            LIMIT 1
-          ) < :processingDurationThresholdMs THEN 'Kurz'
-          ELSE 'Lang'
-        END
-      ) IN (:...processingDurations)`,
-      { processingDurations, processingDurationThresholdMs }
-    );
+  if (exclusions.globalIgnoredUnits.length || exclusions.testletIgnoredUnits.length) {
+    unitCondition = `(${unitCondition} AND ${visibleLogUnitSql('unit', 'bookletinfo.name')})`;
+    Object.assign(parameters, visitExclusionParameters(exclusions));
   }
+  const condition = filters.includeResourceTime ? `(${sessionCondition} OR ${unitCondition})` : unitCondition;
+  return { condition, parameters };
 }

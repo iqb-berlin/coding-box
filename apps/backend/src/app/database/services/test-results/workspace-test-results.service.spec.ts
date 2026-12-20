@@ -137,6 +137,7 @@ describe('WorkspaceTestResultsService', () => {
     } as unknown as WorkspaceCoreService;
 
     workspaceExclusionService = {
+      getExclusions: jest.fn().mockResolvedValue({ ignoredTestlets: [] }),
       resolveExclusionsForQueries: jest.fn().mockResolvedValue({ globalIgnoredUnits: [], ignoredBooklets: [], testletIgnoredUnits: [] })
     } as unknown as WorkspaceExclusionService;
 
@@ -173,6 +174,7 @@ describe('WorkspaceTestResultsService', () => {
     } as unknown as Repository<Persons>;
 
     unitRepository = {
+      manager: { getRepository: () => ({ find: async () => [] }) },
       createQueryBuilder: jest.fn(() => mockQueryBuilder())
     } as unknown as Repository<Unit>;
 
@@ -935,9 +937,9 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       expect(qb.andWhere).toHaveBeenCalledWith('(unit.alias ILIKE :unit OR unit.name ILIKE :unit)', { unit: '%"quoted"%' });
-      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('ul.unitid = unit.id'), { longLoadingThresholdMs: 5000 });
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('ul.unitid = unit.id'), { longLoadingThresholdMs: 30000 });
       const filterSql = qb.andWhere.mock.calls.map(([condition]) => condition).join('\n');
-      expect(filterSql).not.toContain('s.loadcompletems');
+      expect(filterSql).toContain('ul.unitid = unit.id');
       expect(filterSql).not.toContain('s.id IN (:...sessionIds)');
 
       expect(booklets.andWhere).toHaveBeenCalledWith('bookletEntity.id = ANY(:bookletIds)', { bookletIds: [5] });
@@ -946,7 +948,7 @@ describe('WorkspaceTestResultsService', () => {
         'LEFT JOIN LATERAL'
       );
       expect((dataSource.query as jest.Mock).mock.calls[0][0]).toContain(
-        'first_duration.duration_ms < $2'
+        'duration_ms < $2'
       );
       expect((dataSource.query as jest.Mock).mock.calls[0][1]).toEqual([
         [5],
@@ -955,8 +957,8 @@ describe('WorkspaceTestResultsService', () => {
       expect(booklets.select).toHaveBeenCalledWith(expect.stringContaining('CURRENT_UNIT_ID'), 'v');
       expect(result.processingDurations).toEqual(['Kurz', 'Lang']);
       expect(result.unitProgresses).toEqual([
-        'Vollständig',
-        'Unvollständig'
+        'Navigationsmeldung für alle berücksichtigten Aufgaben',
+        'Navigationsmeldung fehlt'
       ]);
     });
   });
@@ -1772,6 +1774,9 @@ describe('WorkspaceTestResultsService', () => {
       ];
       const bookletQuery = mockQueryBuilder();
       bookletQuery.getMany.mockResolvedValue(booklets);
+      bookletQuery.getRawMany.mockResolvedValue(booklets.map(booklet => ({
+        id: booklet.id, name: booklet.bookletinfo.name, navigationStatus: 'no_logs', shortestRunDurationMs: null
+      })));
       bookletQuery.getCount.mockResolvedValue(2);
       (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(bookletQuery);
       const unitQuery = mockQueryBuilder();
@@ -1794,8 +1799,10 @@ describe('WorkspaceTestResultsService', () => {
 
       const bookletQb = mockQueryBuilder();
       (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(bookletQb);
-      bookletQb.getMany.mockResolvedValue([
-        { id: 10, bookletinfo: { name: 'Booklet 1' } }
+      bookletQb.getRawMany.mockResolvedValue([
+        {
+          id: 10, name: 'Booklet 1', navigationStatus: 'incomplete', shortestRunDurationMs: null
+        }
       ]);
 
       const unitQb = mockQueryBuilder();
@@ -2093,8 +2100,8 @@ describe('WorkspaceTestResultsService', () => {
 
     it.each([
       [{ hasValue: 'yes' }, 'BTRIM(SUBSTRING(response.value', undefined],
-      [{ processingDurationMin: '01:15' }, '>= :processingDurationMinMs', { processingDurationMinMs: 75000, processingDurationMaxMs: Number.MAX_SAFE_INTEGER }],
-      [{ processingDurationMax: '02:30' }, '<= :processingDurationMaxMs', { processingDurationMinMs: 0, processingDurationMaxMs: 150000 }],
+      [{ processingDurationMin: '01:15' }, '>= :processingDurationMinMs', { processingDurationMinMs: 75000, processingDurationMaxMs: null }],
+      [{ processingDurationMax: '02:30' }, '<= :processingDurationMaxMs', { processingDurationMinMs: null, processingDurationMaxMs: 150000 }],
       [{ sessionIds: '5, invalid, -1, 8' }, 's.id IN (:...sessionIds)', { sessionIds: [5, 8] }]
     ])('applies %j to both result rows and their total', async (filter, condition, parameters) => {
       const dataQb = mockQueryBuilder();
@@ -2109,7 +2116,7 @@ describe('WorkspaceTestResultsService', () => {
       for (const qb of [dataQb, countQb]) {
         const matches = qb.andWhere.mock.calls.filter(([sql]) => String(sql).includes(String(condition)));
         expect(matches).toHaveLength(1);
-        if (parameters !== undefined) expect(matches[0][1]).toEqual(parameters);
+        if (parameters !== undefined) expect(matches[0][1]).toMatchObject(parameters);
       }
     });
 
@@ -2289,18 +2296,18 @@ describe('WorkspaceTestResultsService', () => {
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
       (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitLogQb);
       const eventCount = 200000;
-      bookletLogQb.getMany.mockResolvedValue(Array.from({ length: eventCount }, (_, index) => ({
+      bookletLogQb.getRawMany.mockResolvedValue(Array.from({ length: eventCount }, (_, index) => ({
         bookletid: 1, key: 'CONNECTION', parameter: 'LOST', ts: index + 1
       })));
       unitQb.getMany.mockResolvedValue([{ id: 11, bookletid: 1 }]);
-      unitLogQb.getMany.mockResolvedValue(Array.from({ length: 800 }, (_, index) => ({
+      unitLogQb.getRawMany.mockResolvedValue(Array.from({ length: 800 }, (_, index) => ({
         unitid: 11, key: index < 400 ? 'STARTED' : 'ENDED', ts: 1000 + index * 10
       })));
 
       const result = await fixture.anomalies.findLogAnomaliesForBooklets([1], thresholds);
       expect(result.get(1)).toEqual(expect.arrayContaining([
         expect.objectContaining({ code: 'connection_lost', count: eventCount }),
-        expect.objectContaining({ code: 'long_loading', count: 1, evidence: expect.stringContaining('7990 ms') })
+        expect.objectContaining({ code: 'unit_duration_long', count: 1, evidence: expect.stringContaining('7990 ms') })
       ]));
     });
 
@@ -2358,7 +2365,7 @@ describe('WorkspaceTestResultsService', () => {
         .mockImplementation(() => {
           const qb = mockQueryBuilder();
           if (bookletLogQbs.length === 0) {
-            qb.getMany.mockReturnValue(firstBookletBatch);
+            qb.getRawMany.mockReturnValue(firstBookletBatch);
           }
           bookletLogQbs.push(qb);
           return qb;
@@ -2410,7 +2417,7 @@ describe('WorkspaceTestResultsService', () => {
         .mockImplementation(() => {
           const qb = mockQueryBuilder();
           if (bookletLogQbs.length === 1) {
-            qb.getMany.mockRejectedValue(failure);
+            qb.getRawMany.mockRejectedValue(failure);
           }
           bookletLogQbs.push(qb);
           return qb;
@@ -2481,7 +2488,9 @@ describe('WorkspaceTestResultsService', () => {
 
       await expect(service.getLogAnomalySummary(1)).resolves.toEqual({
         totalBooklets: 2001,
-        affectedBooklets: 3,
+        bookletsWithLogs: 3,
+        affectedBooklets: 2,
+        reviewWithResponses: 0,
         criticalBooklets: 2,
         warningBooklets: 0,
         infoBooklets: 1,
@@ -2495,6 +2504,36 @@ describe('WorkspaceTestResultsService', () => {
       });
       expect(batchService.findLogAnomaliesForBookletBatch)
         .toHaveBeenCalledTimes(3);
+    });
+
+    it('loads one scoped booklet without a unit or visible answers', async () => {
+      const query = mockQueryBuilder();
+      (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(query);
+      query.getRawOne.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ navigationStatus: 'no_logs' });
+      await expect(service.findBookletLogs(7, 42)).rejects.toThrow('Booklet not found.');
+      expect(query.where).toHaveBeenCalledWith('person.workspace_id = :workspaceId', { workspaceId: 7 });
+      expect(query.andWhere).toHaveBeenCalledWith('person.consider = TRUE');
+      expect(bookletLogRepository.createQueryBuilder).not.toHaveBeenCalled();
+      await expect(service.findBookletLogs(7, 42)).resolves.toEqual({
+        bookletId: 42, logs: [], sessions: [], units: [], navigationStatus: 'no_logs'
+      });
+    });
+
+    it('pages a dense unit and resolves tied events across pages', async () => {
+      const qb = mockQueryBuilder();
+      const unitQb = mockQueryBuilder();
+      (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
+      unitQb.getMany.mockResolvedValue([{ id: 11, bookletid: 1 }]);
+      (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(qb);
+      qb.getRawMany.mockResolvedValueOnce(Array.from({ length: 25000 }, (_, i) => ({
+        unitid: 11, id: i + 1, key: 'PLAYER', parameter: 'LOADING', ts: 1
+      }))).mockResolvedValueOnce([{
+        unitid: 11, id: 25001, key: 'PLAYER', parameter: 'RUNNING', ts: 1
+      }]);
+      const result = await fixture.anomalies.findLogAnomaliesForBooklets([1], thresholds);
+      expect(qb.limit).toHaveBeenCalledWith(25000);
+      expect(qb.andWhere).toHaveBeenCalledWith(expect.stringContaining('lastUnit'), { lastUnit: 11, lastId: 25000 });
+      expect(result.get(1)?.map(item => item.code)).toContain('player_run_unclear');
     });
 
     it('should split unit log lookups into batches', async () => {
@@ -2537,7 +2576,7 @@ describe('WorkspaceTestResultsService', () => {
         .toEqual([1001]);
     });
 
-    it('should report long loading from unit STARTED/ENDED logs', async () => {
+    it('should ignore unit STARTED/ENDED as a resource loading measurement', async () => {
       const bookletLogQb = mockQueryBuilder();
       const sessionQb = mockQueryBuilder();
       const unitQb = mockQueryBuilder();
@@ -2546,7 +2585,7 @@ describe('WorkspaceTestResultsService', () => {
       (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(sessionQb);
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
       (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitLogQb);
-      bookletLogQb.getMany.mockResolvedValue([]);
+      bookletLogQb.getRawMany.mockResolvedValue([]);
       sessionQb.getRawMany.mockResolvedValue([]);
       unitQb.getMany.mockResolvedValue([
         {
@@ -2556,7 +2595,7 @@ describe('WorkspaceTestResultsService', () => {
           alias: 'unit-a'
         }
       ]);
-      unitLogQb.getMany.mockResolvedValue([
+      unitLogQb.getRawMany.mockResolvedValue([
         {
           id: 1,
           unitid: 11,
@@ -2586,15 +2625,8 @@ describe('WorkspaceTestResultsService', () => {
         count: number;
       }>;
 
-      expect(anomalies).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            code: 'long_loading',
-            evidence: expect.stringContaining('Unit-Ladezeit'),
-            count: 1
-          })
-        ])
-      );
+      expect(anomalies).toContainEqual(expect.objectContaining({ code: 'unit_duration_long', count: 1 }));
+      expect(anomalies || []).not.toContainEqual(expect.objectContaining({ code: 'long_loading' }));
     });
 
     it('should not report long loading from null unit STARTED timestamps', async () => {
@@ -2606,7 +2638,7 @@ describe('WorkspaceTestResultsService', () => {
       (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(sessionQb);
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
       (unitLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitLogQb);
-      bookletLogQb.getMany.mockResolvedValue([]);
+      bookletLogQb.getRawMany.mockResolvedValue([]);
       sessionQb.getRawMany.mockResolvedValue([]);
       unitQb.getMany.mockResolvedValue([
         {
@@ -2616,7 +2648,7 @@ describe('WorkspaceTestResultsService', () => {
           alias: 'unit-a'
         }
       ]);
-      unitLogQb.getMany.mockResolvedValue([
+      unitLogQb.getRawMany.mockResolvedValue([
         {
           id: 1,
           unitid: 11,
@@ -2663,7 +2695,7 @@ describe('WorkspaceTestResultsService', () => {
       bookletNameQb.getRawMany.mockResolvedValue([
         { id: 1, name: 'booklet-a' }
       ]);
-      bookletLogQb.getMany.mockResolvedValue([]);
+      bookletLogQb.getRawMany.mockResolvedValue([]);
       sessionQb.getRawMany.mockResolvedValue([]);
       unitQb.getMany.mockResolvedValue([
         {
@@ -2673,7 +2705,7 @@ describe('WorkspaceTestResultsService', () => {
           alias: 'ignored-unit'
         }
       ]);
-      unitLogQb.getMany.mockResolvedValue([
+      unitLogQb.getRawMany.mockResolvedValue([
         {
           id: 1,
           unitid: 11,
@@ -2696,57 +2728,58 @@ describe('WorkspaceTestResultsService', () => {
           }
         );
 
-      expect(anomaliesByBooklet.get(1) || []).toEqual([]);
+      expect(anomaliesByBooklet.get(1)).toEqual([expect.objectContaining({ code: 'booklet_logs_missing' })]);
       expect(unitLogRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
 
-    it('should apply unit exclusions to SQL log anomaly filters', () => {
-      const qb = mockQueryBuilder();
-      const privateService = fixture.anomalies as unknown as {
-        applyLogAnomalyFilters: (
-          queryBuilder: ReturnType<typeof mockQueryBuilder>,
-          codes: string[],
-          logThresholds: typeof thresholds,
-          exclusions?: {
-            globalIgnoredUnits: string[];
-            ignoredBooklets: string[];
-            testletIgnoredUnits: Array<{ bookletId: string; unitId: string }>;
-          }
-        ) => void;
-      };
-
-      privateService.applyLogAnomalyFilters(
-        qb,
-        ['long_loading', 'unit_progress_incomplete'],
-        thresholds,
+    it('applies the same exclusions to filtered IDs as to the summary', async () => {
+      const names = mockQueryBuilder();
+      const units = mockQueryBuilder();
+      names.getRawMany.mockResolvedValue([{ id: 1, name: 'BOOKLET-A' }]);
+      units.getMany.mockResolvedValue([
         {
-          globalIgnoredUnits: ['ignored-unit.xml'],
-          ignoredBooklets: [],
-          testletIgnoredUnits: [{
-            bookletId: 'booklet-a',
-            unitId: 'testlet-unit.xml'
-          }]
+          id: 1, bookletid: 1, name: 'A', alias: 'ignored-unit.xml'
+        },
+        {
+          id: 2, bookletid: 1, name: 'testlet-unit.xml', alias: 'B'
         }
-      );
+      ]);
+      (bookletRepository.createQueryBuilder as jest.Mock).mockReturnValue(names);
+      (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(units);
+      (bookletLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(mockQueryBuilder());
+      await expect(fixture.anomalies.filterBookletIds([1], ['unit_progress_incomplete'], thresholds, {
+        globalIgnoredUnits: ['IGNORED-UNIT'],
+        ignoredBooklets: [],
+        testletIgnoredUnits: [{ bookletId: 'BOOKLET-A', unitId: 'TESTLET-UNIT' }]
+      })).resolves.toEqual([]);
+      expect(unitLogRepository.createQueryBuilder).not.toHaveBeenCalled();
+    });
 
-      const [sql, params] = qb.andWhere.mock.calls[0];
-
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).not.toContain('FROM unit u2');
-      expect(sql).toContain(
-        "REGEXP_REPLACE(UPPER(u3.name), '\\.XML$', '', 'i') NOT IN"
-      );
-      expect(sql).toContain(
-        'UPPER(bookletinfo.name) = :logAnomaly0LongLoadingBooklet0'
-      );
-      expect(params).toMatchObject({
-        logAnomaly0LongLoadingIgnoredUnits: ['IGNORED-UNIT'],
-        logAnomaly0LongLoadingBooklet0: 'BOOKLET-A',
-        logAnomaly0LongLoadingUnit0: 'TESTLET-UNIT',
-        logAnomaly1UnitProgressMissingIgnoredUnits: ['IGNORED-UNIT']
-      });
+    it('uses the last session for an open focus interval and the full log span in table filters', async () => {
+      const logs = mockQueryBuilder();
+      const sessions = mockQueryBuilder();
+      (bookletLogRepository.createQueryBuilder as jest.Mock).mockReturnValue(logs);
+      (sessionRepository.createQueryBuilder as jest.Mock).mockReturnValue(sessions);
+      logs.getRawMany.mockResolvedValue([
+        {
+          bookletid: 1, ts: 1000, key: 'FOCUS', parameter: 'HAS_NOT'
+        },
+        {
+          bookletid: 2, ts: 0, key: 'FOCUS', parameter: 'HAS_NOT'
+        },
+        {
+          bookletid: 3, ts: 1000, key: 'FOCUS', parameter: 'HAS_NOT'
+        },
+        {
+          bookletid: 3, ts: 2000, key: 'FOCUS', parameter: 'HAS'
+        }
+      ]);
+      sessions.getRawMany.mockResolvedValue([1, 2, 3].map(bookletid => ({ bookletid, ts: 86401000 })));
+      const filter = (key: string) => fixture.anomalies.filterBookletIds([1, 2, 3], [key], thresholds);
+      await expect(filter('focus')).resolves.toEqual([1]);
+      await expect(filter('span')).resolves.toEqual([1, 3]);
+      expect(unitRepository.createQueryBuilder).not.toHaveBeenCalled();
     });
   });
 
@@ -3113,9 +3146,12 @@ describe('WorkspaceTestResultsService', () => {
       };
 
       (unitRepository.createQueryBuilder as jest.Mock).mockReturnValue(unitQb);
-      unitQb.getCount.mockResolvedValue(1);
+      unitQb.getCount.mockResolvedValue(5);
       unitQb.getMany
-        .mockResolvedValueOnce([unit])
+        .mockResolvedValueOnce([unit, { ...unit, id: 2, booklet: { ...unit.booklet, id: 11 } },
+          { ...unit, id: 3, booklet: { ...unit.booklet, id: 12 } },
+          { ...unit, id: 4, booklet: { ...unit.booklet, id: 13 } },
+          { ...unit, id: 5, booklet: { ...unit.booklet, id: 14 } }])
         .mockResolvedValueOnce([]);
       (responseRepository.createQueryBuilder as jest.Mock).mockReturnValue(responseQb);
       responseQb.getMany.mockResolvedValue([]);
@@ -3136,7 +3172,7 @@ describe('WorkspaceTestResultsService', () => {
                 severity: 'critical',
                 label: 'Controller error',
                 evidence: '',
-                count: 1
+                count: 2
               },
               {
                 code: 'connection_lost',
@@ -3146,7 +3182,17 @@ describe('WorkspaceTestResultsService', () => {
                 count: 2
               }
             ]
-          ]
+          ],
+          [11, []],
+          [12, [{
+            code: 'booklet_logs_missing', severity: 'info', label: 'No logs', evidence: '', count: 1, noLogs: true
+          }]],
+          [13, [{
+            code: 'controller_error_earlier', severity: 'info', label: 'Earlier', evidence: '', count: 2
+          }]],
+          [14, [{
+            code: 'controller_error_unclear', severity: 'info', label: 'Unclear', evidence: '', count: 1
+          }]]
         ]));
 
       await service.exportTestResultsToStream(
@@ -3156,13 +3202,17 @@ describe('WorkspaceTestResultsService', () => {
       );
 
       const output = await outputPromise;
-      const [header, row] = output.trim().split('\n');
+      const [header, row, covered, absent, earlier, unclear] = output.trim().split('\n');
 
       expect(header).toContain(
-        'log_anomaly_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
+        'log_anomaly_scope;log_availability;log_rule_count;controller_error_event_count;log_anomaly_max_severity;log_anomaly_codes;log_anomaly_labels'
       );
+      expect(earlier).toContain('person_booklet;imported;1;2;info;controller_error_earlier;Earlier');
+      expect(unclear).toContain('person_booklet;imported;1;1;info;controller_error_unclear;Unclear');
+      expect(covered).toContain('person_booklet;imported;0;0;;;');
+      expect(absent).toContain('person_booklet;no_logs;;;;;');
       expect(row).toContain(
-        '3;critical;"controller_error|connection_lost";"Controller error|Connection lost"'
+        '2;2;critical;"controller_error|connection_lost";"Controller error|Connection lost"'
       );
     });
   });

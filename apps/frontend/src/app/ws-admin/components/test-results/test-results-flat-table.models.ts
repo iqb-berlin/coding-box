@@ -17,7 +17,9 @@ export interface FlatResponseFilters {
   nonEmptyResponse: boolean;
   sessionFilter: boolean;
   shortProcessing: boolean;
+  unknownDuration?: boolean;
   longLoading: boolean;
+  longUnitDuration?: boolean;
   logAnomalies: string;
 }
 
@@ -66,19 +68,54 @@ export type FlatTableMediaFilter =
   | 'audioLow'
   | 'nonEmptyResponse'
   | 'sessionFilter'
+  | 'unknownDuration'
   | 'shortProcessing'
   | 'longLoading'
+  | 'longUnitDuration'
   | 'processingDuration'
   | 'unitProgressComplete'
+  | 'missingNavigation'
+  | 'noLogs'
   | 'logAny'
-  | 'logCritical'
-  | 'logTechnical'
-  | 'logIncomplete'
-  | 'logConnectionLost'
-  | 'logTimer'
-  | 'logFocus'
-  | 'logDebug'
-  | 'logReloads';
+  | keyof typeof LOG_FILTERS;
+
+export const LOG_FILTERS = {
+  logReview: 'review',
+  logCritical: 'critical',
+  logTechnical: 'technical',
+  logIncomplete: 'incomplete',
+  logConnectionLost: 'connection_lost',
+  logTimer: 'timer_left_on_exit',
+  logFocus: 'focus_lost_long',
+  logDebug: 'debug_command',
+  logReloads: 'repeated_start',
+  logMissingBooklet: 'booklet_logs_missing',
+  logUnclear: 'player_run_unclear',
+  logDuplicate: 'duplicate_start',
+  logUnitSpan: 'unit_time_span',
+  logSpan: 'session_span_long',
+  logError: 'controller_error',
+  logEarlier: 'controller_error_earlier',
+  logPlayer: 'player_stuck_loading',
+  logOpen: 'missing_termination',
+  logMissingTime: 'timestamp_zero',
+  logLongLoad: 'long_loading',
+  logLongUnit: 'unit_duration_long',
+  logVeryLongUnit: 'unit_duration_very_long',
+  logVeryLongLoad: 'very_long_loading',
+  logNavigation: 'navigation_not_recorded',
+  logUnclearError: 'controller_error_unclear',
+  logUnclearFocus: 'focus_interval_open',
+  logEndOrder: 'termination_order_unknown',
+  logEndContext: 'end_not_recorded',
+  logLoadingBalance: 'player_loading_exceeds_running',
+  logTimerZero: 'timer_zero_not_recorded',
+  logPresentation: 'presentation_incomplete',
+  logResponse: 'response_incomplete',
+  logProgressMissing: 'progress_missing',
+  logProgressUnclear: 'progress_unclear',
+  logNoStart: 'orphan_logs'
+} as const;
 
 export type RegexFlatResponseFilterField =
   | 'code'
@@ -97,13 +134,4 @@ export const REGEX_FLAT_RESPONSE_FILTER_FIELDS: RegexFlatResponseFilterField[] =
   'response'
 ];
 
-export const SPECIFIC_LOG_MEDIA_FILTERS: FlatTableMediaFilter[] = [
-  'logCritical',
-  'logTechnical',
-  'logIncomplete',
-  'logConnectionLost',
-  'logTimer',
-  'logFocus',
-  'logDebug',
-  'logReloads'
-];
+export const SPECIFIC_LOG_MEDIA_FILTERS = Object.keys(LOG_FILTERS) as Array<keyof typeof LOG_FILTERS>;
