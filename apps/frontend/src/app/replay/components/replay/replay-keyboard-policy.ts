@@ -1,6 +1,6 @@
 export interface ReplayKeyboardState {
   key: string;
-  inputFocused: boolean;
+  focus: 'input' | 'separator' | 'other';
   authenticationBlocked: boolean;
   codingMode: boolean;
   currentIndex: number;
@@ -19,9 +19,16 @@ export interface ReplayKeyboardAction {
   codeId?: number;
 }
 
+export function replayKeyboardFocus(element: Element | null): ReplayKeyboardState['focus'] {
+  if (element?.matches('input, textarea')) return 'input';
+  if (element?.matches('[role="separator"]')) return 'separator';
+  return 'other';
+}
+
 /** Decides keyboard intent; the component owns focus, rendering and event emission. */
 export function replayKeyboardAction(state: ReplayKeyboardState): ReplayKeyboardAction {
-  if (state.inputFocused) {
+  if (state.focus === 'separator') return { preventDefault: false };
+  if (state.focus === 'input') {
     return { preventDefault: state.key === 'Enter', blurInput: state.key === 'Enter' };
   }
   if (state.authenticationBlocked && ['Enter', 'ArrowRight', 'ArrowLeft'].includes(state.key)) {

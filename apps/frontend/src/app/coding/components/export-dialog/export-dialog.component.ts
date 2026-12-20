@@ -6,7 +6,6 @@ import { Subscription, takeUntil } from 'rxjs';
 import { MatDialogRef, MatDialogModule, MatDialog } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatRadioModule } from '@angular/material/radio';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDividerModule } from '@angular/material/divider';
 import { FormsModule } from '@angular/forms';
@@ -15,6 +14,7 @@ import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import type { Cell } from 'exceljs';
 import { finalize } from 'rxjs/operators';
 import { MatButtonToggle, MatButtonToggleGroup } from '@angular/material/button-toggle';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-request.operator';
 import { TestPersonCodingService } from '../../services/test-person-coding.service';
@@ -39,7 +39,7 @@ export type ExportFormat = 'json' | 'csv' | 'excel';
     MatDialogModule,
     MatButtonModule,
     MatRadioModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatIconModule,
     MatDividerModule,
     TranslateModule,

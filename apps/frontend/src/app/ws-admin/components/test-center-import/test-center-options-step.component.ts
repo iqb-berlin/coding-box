@@ -10,11 +10,15 @@ import { MatSelectModule } from '@angular/material/select';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { TestCenterImportForm } from './test-center-import-form';
 import { WorkspaceAdmin } from '../../../shared/models/test-center-authentication.model';
+import { FeedbackComponent } from '../../../shared/components/feedback/feedback.component';
 
 @Component({
   selector: 'coding-box-test-center-options-step',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ReactiveFormsModule, TranslateModule, MatButtonModule, MatIconModule, MatFormFieldModule, MatSelectModule, MatCheckboxModule],
+  imports: [
+    FeedbackComponent, ReactiveFormsModule, TranslateModule, MatButtonModule, MatIconModule,
+    MatFormFieldModule, MatSelectModule, MatCheckboxModule
+  ],
   templateUrl: './test-center-options-step.component.html',
   styleUrls: ['./test-center-options-step.component.scss'],
   host: { style: 'display: block' }

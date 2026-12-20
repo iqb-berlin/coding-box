@@ -9,7 +9,7 @@ import { Subject, of, throwError } from 'rxjs';
 import { CodingPermissionsService } from '../../services/coding-permissions.service';
 
 import { CodingJobDefinitionsComponent } from './coding-job-definitions.component';
-import { CodingJobBackendService } from '../../services/coding-job-backend.service';
+import { CodingJobBackendService, JobDefinition } from '../../services/coding-job-backend.service';
 import { CoderService } from '../../services/coder.service';
 import { DistributedCodingService } from '../../services/distributed-coding.service';
 import { CodingJobService } from '../../services/coding-job.service';
@@ -125,6 +125,74 @@ describe('CodingJobDefinitionsComponent', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('.empty-state')).toBeTruthy();
+  });
+
+  it('discards definitions, coders and pending actions across an A-B-A workspace change', () => {
+    const app = TestBed.inject(AppService);
+    const selectWorkspace = (id: number) => {
+      app.selectedWorkspaceId = id;
+      (app.selectedWorkspaceId$ as Subject<number>).next(id);
+    };
+    const pending = new Subject<JobDefinition[]>();
+    const nextWorkspace = new Subject<JobDefinition[]>();
+    const coders = new Subject<{ id: number; name: string }[]>();
+    const load = jest.spyOn(TestBed.inject(CodingJobBackendService), 'getJobDefinitions')
+      .mockReturnValueOnce(pending)
+      .mockReturnValueOnce(nextWorkspace)
+      .mockReturnValueOnce(of([{ id: 3 }]));
+    jest.spyOn(TestBed.inject(CoderService), 'getCoders')
+      .mockReturnValueOnce(coders)
+      .mockReturnValueOnce(of([{ id: 3, name: 'Current' }]));
+    const onLoaded = jest.fn();
+    component.jobDefinitions.set([{ id: 1 }]);
+    component.coders.set([{ id: 1, name: 'Old' }]);
+    component.refresh(onLoaded);
+
+    selectWorkspace(2);
+    expect(component.jobDefinitions()).toEqual([]);
+    expect(component.coders()).toEqual([]);
+    expect(component.isLoading()).toBe(true);
+    expect(load).toHaveBeenLastCalledWith(2);
+    expect(TestBed.inject(CodingPermissionsService).load).toHaveBeenLastCalledWith(2);
+
+    selectWorkspace(1);
+    pending.next([{ id: 1 }]);
+    nextWorkspace.error(new Error('late error'));
+    coders.next([{ id: 2, name: 'Late' }]);
+    expect(load).toHaveBeenLastCalledWith(1);
+    expect(component.jobDefinitions()).toEqual([{ id: 3 }]);
+    expect(component.coders()).toEqual([{ id: 3, name: 'Current' }]);
+    expect(component.isLoading()).toBe(false);
+    expect(component.loadFailed()).toBe(false);
+    expect(onLoaded).not.toHaveBeenCalled();
+  });
+
+  it('retries a failure without treating it as an empty list or resuming a superseded request', () => {
+    const superseded = new Subject<JobDefinition[]>();
+    jest.spyOn(TestBed.inject(CodingJobBackendService), 'getJobDefinitions')
+      .mockReturnValueOnce(throwError(() => new Error('unavailable')))
+      .mockReturnValueOnce(superseded)
+      .mockReturnValueOnce(of([]));
+    const onLoaded = jest.fn();
+    component.jobDefinitions.set([{ id: 1 }]);
+    component.refresh(onLoaded);
+    fixture.detectChanges();
+    expect(component.jobDefinitions()).toEqual([]);
+    expect(component.loadFailed()).toBe(true);
+    expect(fixture.nativeElement.querySelector('[role="alert"] button')).toBeTruthy();
+    expect(fixture.nativeElement.textContent).not.toContain('coding-job-definitions.empty.title');
+    expect(onLoaded).not.toHaveBeenCalled();
+
+    component.refresh(onLoaded);
+    expect(component.isLoading()).toBe(true);
+    component.refresh(onLoaded);
+    superseded.next([{ id: 2 }]);
+    fixture.detectChanges();
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+    expect(onLoaded).toHaveBeenCalledWith([]);
+    expect(component.loadFailed()).toBe(false);
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
+    expect(fixture.nativeElement.textContent).toContain('coding-job-definitions.empty.title');
   });
 
   it('keeps existing definitions visible while refreshing', () => {

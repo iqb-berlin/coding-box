@@ -136,9 +136,19 @@ describe('FilesValidationComponent', () => {
     const unitSummary = () => Array.from(element.querySelectorAll('.summary-card'))
       .find(card => card.querySelector('.card-header')?.textContent?.includes('Aufgaben'));
     expect(unitSummary()?.querySelector('.value.success')?.textContent?.trim()).toBe('0 / 2');
+    expect(element.querySelectorAll('.summary-cards button.card-stat')).toHaveLength(7);
+    expect(element.querySelectorAll('.summary-cards button.card-stat:disabled')).toHaveLength(6);
+    const toggle = unitSummary()?.querySelector('button.card-stat') as HTMLButtonElement;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    toggle.click();
+    await fixture.whenStable();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(unitSummary()?.querySelector('.missing-files-list')?.textContent).toContain('MISSING');
     settings.next({ ignoredUnits: ['missing'] });
     await fixture.whenStable();
     expect(component.summary().units.missingFiles).toBe(0);
+    expect(unitSummary()?.querySelector('button:disabled')?.getAttribute('aria-expanded')).toBe('false');
+    expect(unitSummary()?.querySelector('.missing-files-list')).toBeNull();
     expect(unitSummary()?.querySelector('.value.success')?.textContent?.trim()).toBe('2 / 2');
     fixture.destroy();
     expect(settings.observed).toBe(false);

@@ -16,43 +16,15 @@
   min-width: 0;
 }
 
-.flat-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  align-items: start;
-  margin: 12px 0;
-  width: 100%;
-  min-width: 0;
+.data-card {
+  padding: var(--ws-inset);
+  background: var(--ui-surface);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius);
 }
 
 .flat-filter-field {
   flex: 1 1 150px;
-  min-width: 0;
-
-  ::ng-deep .mat-mdc-form-field-subscript-wrapper {
-    display: none;
-  }
-
-  &.regex-filter-invalid {
-    ::ng-deep .mat-mdc-form-field-subscript-wrapper {
-      display: block;
-    }
-
-    ::ng-deep .mdc-notched-outline__leading,
-    ::ng-deep .mdc-notched-outline__notch,
-    ::ng-deep .mdc-notched-outline__trailing {
-      border-color: #d32f2f !important;
-      border-width: 2px;
-    }
-  }
-}
-
-.regex-filter-error {
-  color: #d32f2f;
-}
-
-.flat-filter-field-sm {
   min-width: 0;
 }
 
@@ -60,15 +32,14 @@
   flex: 2 1 220px;
 }
 
-.flat-filter-actions {
-  display: flex;
+coding-box-action-group.flat-filter-actions {
   align-self: center;
-  gap: 4px;
+  gap: var(--space-xs);
   margin-inline-start: auto;
 }
 
 .flat-filter-actions button {
-  border-radius: 8px;
+  border-radius: var(--radius-md);
 }
 
 // Ensure table has proper minimum width and layout
@@ -81,7 +52,7 @@
     white-space: nowrap;
     width: 1%;
     min-width: 220px;
-    padding-right: 8px !important;
+    padding-right: var(--space-sm);
 
     // Make actions sticky on the right
     position: sticky;
@@ -134,65 +105,59 @@
 .log-status-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-xs-plus);
   max-width: 100%;
   min-height: 24px;
-  border: 1px solid rgba(25, 118, 210, 0.24);
-  border-radius: 6px;
-  background: rgba(25, 118, 210, 0.08);
-  color: #0d47a1;
-  font-size: 12px;
+  border: 1px solid color-mix(in srgb, var(--ui-info-accent) 24%, transparent);
+  border-radius: var(--radius-compact);
+  background: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
+  color: var(--ui-info-strong);
+  font-size: var(--type-caption);
   font-weight: 650;
   line-height: 16px;
-  padding: 3px 7px;
+  padding: var(--space-2xs) var(--space-xs-plus);
   white-space: nowrap;
 
   &.critical {
-    border-color: rgba(211, 47, 47, 0.32);
-    background: rgba(211, 47, 47, 0.10);
-    color: #b71c1c;
+    border-color: color-mix(in srgb, var(--ui-error-accent) 32%, transparent);
+    background: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+    color: var(--ui-error-line);
   }
 
   &.warning {
-    border-color: rgba(245, 124, 0, 0.36);
-    background: rgba(245, 124, 0, 0.10);
-    color: #bf5f00;
+    border-color: color-mix(in srgb, var(--ui-warning) 36%, transparent);
+    background: color-mix(in srgb, var(--ui-warning) 10%, transparent);
+    color: var(--ui-warning);
   }
 
   &.info {
-    border-color: rgba(25, 118, 210, 0.30);
-    background: rgba(25, 118, 210, 0.08);
-    color: #0d47a1;
+    border-color: color-mix(in srgb, var(--ui-info-accent) 30%, transparent);
+    background: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
+    color: var(--ui-info-strong);
   }
 
   &.clean {
-    border-color: rgba(46, 125, 50, 0.26);
-    background: rgba(46, 125, 50, 0.08);
-    color: #1b5e20;
+    border-color: color-mix(in srgb, var(--ui-success) 26%, transparent);
+    background: color-mix(in srgb, var(--ui-success) 8%, transparent);
+    color: var(--ui-success-strong);
   }
 }
 
 .log-status-count {
   align-items: center;
-  background: rgba(255, 255, 255, 0.68);
-  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-surface) 68%, transparent);
+  border-radius: var(--radius-pill);
   display: inline-flex;
-  font-size: 11px;
+  font-size: var(--type-caption);
   font-weight: 700;
   justify-content: center;
   min-width: 18px;
-  padding: 1px 5px;
+  padding: var(--space-hairline) var(--space-xs);
 }
 
 .paginator {
   width: 100%;
   overflow-x: auto;
-}
-
-:host ::ng-deep .mat-mdc-paginator-container {
-  flex-wrap: wrap;
-  justify-content: center;
-  row-gap: 8px;
 }
 
 @media (max-width: 768px) {
@@ -205,7 +170,7 @@
 
     th,
     td {
-      padding: 10px 12px;
+      padding: var(--space-sm-plus) var(--space-compact);
     }
 
     .mat-column-actions {

@@ -1,5 +1,5 @@
 <div class="filter-controls">
-    <mat-form-field appearance="outline" class="filter-field">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field">
         <mat-label>{{ 'coding-management.filters.response-source' | translate }}</mat-label>
         <mat-select [ngModel]="draftFilterParams().responseSource" (ngModelChange)="setFilterValue('responseSource', $event)" (selectionChange)="onInstantFilterChange()">
             @for (option of responseSourceOptions; track option.value) {
@@ -10,7 +10,7 @@
         </mat-select>
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field">
         <mat-label>{{ 'coding-management.filters.coded-status' | translate }}</mat-label>
         <mat-select [ngModel]="draftFilterParams().codedStatus" (ngModelChange)="setFilterValue('codedStatus', $event)" (selectionChange)="onInstantFilterChange()">
             <mat-option></mat-option>
@@ -26,7 +26,7 @@
         </mat-select>
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('unitName')">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('unitName')">
         <mat-label>{{ 'coding-management.filters.unit-name' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().unitName" (ngModelChange)="setFilterValue('unitName', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.unit-name-placeholder' | translate }}">
@@ -35,25 +35,25 @@
         }
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field">
         <mat-label>{{ 'coding-management.filters.value' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().value" (ngModelChange)="setFilterValue('value', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.value-placeholder' | translate }}">
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field">
         <mat-label>{{ 'coding-management.filters.coding-code' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().codingCode" (ngModelChange)="setFilterValue('codingCode', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.coding-code-placeholder' | translate }}">
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field">
         <mat-label>{{ 'coding-management.filters.score' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().score" (ngModelChange)="setFilterValue('score', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.score-placeholder' | translate }}">
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('code')">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('code')">
         <mat-label>{{ 'coding-management.filters.person-code' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().code" (ngModelChange)="setFilterValue('code', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.person-code-placeholder' | translate }}">
@@ -62,7 +62,7 @@
         }
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('personLogin')">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('personLogin')">
         <mat-label>{{ 'coding-management.filters.person-login' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().personLogin" (ngModelChange)="setFilterValue('personLogin', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.person-login-placeholder' | translate }}">
@@ -71,7 +71,7 @@
         }
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('group')">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('group')">
         <mat-label>{{ 'coding-management.filters.person-group' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().group" (ngModelChange)="setFilterValue('group', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.person-group-placeholder' | translate }}">
@@ -80,7 +80,7 @@
         }
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('bookletName')">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('bookletName')">
         <mat-label>{{ 'coding-management.filters.booklet-name' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().bookletName" (ngModelChange)="setFilterValue('bookletName', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.booklet-name-placeholder' | translate }}">
@@ -89,7 +89,7 @@
         }
     </mat-form-field>
 
-    <mat-form-field appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('variableId')">
+    <mat-form-field subscriptSizing="dynamic" appearance="outline" class="filter-field" [class.regex-filter-invalid]="isRegexFilterInvalid('variableId')">
         <mat-label>{{ 'coding-management.filters.variable-id' | translate }}</mat-label>
         <input matInput [ngModel]="draftFilterParams().variableId" (ngModelChange)="setFilterValue('variableId', $event)" (input)="onTextFilterChange()"
             placeholder="{{ 'coding-management.filters.variable-id-placeholder' | translate }}">

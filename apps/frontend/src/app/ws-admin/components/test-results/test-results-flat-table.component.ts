@@ -18,7 +18,12 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { MatSelectModule } from '@angular/material/select';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import { Subject, switchMap, timer } from 'rxjs';
+import {
+  of, Subject, switchMap, timer
+} from 'rxjs';
+import { AutocompleteFilterComponent } from '../../../shared/components/autocomplete-filter/autocomplete-filter.component';
+import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
+import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
 import { AppService } from '../../../core/services/app.service';
 import { TestResultService, LogAnomalySummary } from '../../../shared/services/test-result/test-result.service';
 import { hasInvalidPostgresRegexFilter } from '../../../shared/utils/regex-filter.util';
@@ -29,6 +34,8 @@ import {
 } from './test-results-flat-table.models';
 import { TestResultsFlatTableDataFacade } from './test-results-flat-table-data.facade';
 import { TestResultsFlatTableSettingsFacade } from './test-results-flat-table-settings.facade';
+import { PageHeaderComponent } from '../../../shared/components/page-header/page-header.component';
+import { FilterBarComponent } from '../../../shared/components/filter-bar/filter-bar.component';
 import { TestResultsFlatTableActionsFacade } from './test-results-flat-table-actions.facade';
 
 export { FlatResponseFilters } from './test-results-flat-table.models';
@@ -38,6 +45,11 @@ export { FlatResponseFilters } from './test-results-flat-table.models';
   selector: 'coding-box-test-results-flat-table',
   standalone: true,
   imports: [
+    PageHeaderComponent,
+    FilterBarComponent,
+    ActionGroupComponent,
+    TableRegionComponent,
+    AutocompleteFilterComponent,
     CommonModule,
     FormsModule,
     MatTableModule,
@@ -114,6 +126,15 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
 
   protected readonly flatPageIndex = signal<number>(0);
 
+  protected readonly regexFilters = [
+    { key: 'code', label: 'test-results-table.code', options: () => this.filteredCodes() },
+    { key: 'group', label: 'test-results-table.group', options: () => this.filteredGroups() },
+    { key: 'login', label: 'test-results-table.login', options: () => this.filteredLogins() },
+    { key: 'booklet', label: 'test-results-table.booklet', options: () => this.filteredBooklets() },
+    { key: 'unit', label: 'test-results-table.unit', options: () => this.filteredUnits() },
+    { key: 'response', label: 'test-results-table.variable', options: () => this.filteredResponses() }
+  ] as const;
+
   readonly flatFilters = signal<FlatResponseFilters>(this.createDefaultFlatFilters());
 
   readonly mediaFilters = signal<FlatTableMediaFilter[]>([]);
@@ -125,8 +146,6 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   private readonly backendInvalidRegexFields =
     new Set<RegexFlatResponseFilterField>();
 
-  private suppressNextFlatFilterChange = false;
-
   readonly initialFilters = input<Partial<FlatResponseFilters> | null>(null);
 
   readonly showWorkspaceLogAnomalies = input(false);
@@ -136,11 +155,14 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   readonly enableRegexSearch = input(false);
 
   readonly responseDeleted = output<void>();
-  private readonly flatSearchSubject = new Subject<void>();
+  private readonly flatSearchSubject = new Subject<'input' | 'selection'>();
 
   constructor() {
     this.flatSearchSubject.pipe(
-      switchMap(() => timer(400).pipe(takeUntilWorkspaceChanged(this.appService))),
+      // Material updates the value before emitting the selection. Replace its pending search immediately.
+      switchMap(source => (source === 'selection' ? of(0) : timer(400)).pipe(
+        takeUntilWorkspaceChanged(this.appService)
+      )),
       takeUntilDestroyed(this.destroyRef)
     ).subscribe(() => {
       if (!this.hasInvalidRegexFilters()) this.fetchFlatResponses(0, this.flatPageSize());
@@ -309,12 +331,15 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
       this.mediaFilters.set((this.mediaFilters() || []).filter(filter => (selected.has(filter))));
     }
 
-    this.flatFilters.update(value => ({ ...value, geogebra: selected.has('geogebra') }));
-    this.flatFilters.update(value => ({ ...value, audioLow: selected.has('audioLow') }));
-    this.flatFilters.update(value => ({ ...value, nonEmptyResponse: selected.has('nonEmptyResponse') }));
-    this.flatFilters.update(value => ({ ...value, sessionFilter: selected.has('sessionFilter') }));
-    this.flatFilters.update(value => ({ ...value, shortProcessing: selected.has('shortProcessing') }));
-    this.flatFilters.update(value => ({ ...value, longLoading: selected.has('longLoading') }));
+    this.flatFilters.update(value => ({
+      ...value,
+      geogebra: selected.has('geogebra'),
+      audioLow: selected.has('audioLow'),
+      nonEmptyResponse: selected.has('nonEmptyResponse'),
+      sessionFilter: selected.has('sessionFilter'),
+      shortProcessing: selected.has('shortProcessing'),
+      longLoading: selected.has('longLoading')
+    }));
 
     this.processingDurationEnabled.set(selected.has('processingDuration'));
 
@@ -369,9 +394,8 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   }
 
   protected onFlatFilterOptionSelected(): void {
-    this.suppressNextFlatFilterChange = true;
     this.flatPageIndex.set(0);
-    this.fetchFlatResponses(0, this.flatPageSize());
+    this.flatSearchSubject.next('selection');
   }
 
   private filterOptions(
@@ -469,14 +493,10 @@ export class TestResultsFlatTableComponent implements OnInit, OnChanges {
   }
 
   onFlatFilterChanged(): void {
-    if (this.suppressNextFlatFilterChange) {
-      this.suppressNextFlatFilterChange = false;
-      return;
-    }
     this.backendInvalidRegexFields.clear();
     this.data.cancelPage();
     this.flatPageIndex.set(0);
-    this.flatSearchSubject.next();
+    this.flatSearchSubject.next('input');
   }
 
   protected clearFlatFilters(): void {

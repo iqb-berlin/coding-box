@@ -113,7 +113,7 @@ export interface TestResultsLogAnomalyDetailsDialogResult {
     h2 {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .anomaly-dialog-content {
@@ -122,55 +122,55 @@ export interface TestResultsLogAnomalyDetailsDialogResult {
     }
 
     .summary {
-      margin: 0 0 12px;
-      color: rgba(0, 0, 0, 0.72);
+      margin: 0 0 var(--space-compact);
+      color: var(--ui-muted);
     }
 
     .empty-state {
       display: flex;
-      gap: 8px;
+      gap: var(--space-sm);
       align-items: center;
-      padding: 16px 0;
-      color: rgba(0, 0, 0, 0.68);
+      padding: var(--space-md) 0;
+      color: var(--ui-muted);
     }
 
     .anomaly-list {
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: var(--space-sm-plus);
     }
 
     .anomaly-row {
-      padding: 10px 12px;
-      border: 1px solid rgba(0, 0, 0, 0.12);
-      border-radius: 8px;
-      background: #fff;
+      padding: var(--space-sm-plus) var(--space-compact);
+      border: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
+      border-radius: var(--radius-md);
+      background: var(--ui-surface);
     }
 
     .row-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      margin-bottom: 4px;
+      gap: var(--space-compact);
+      margin-bottom: var(--space-xs);
     }
 
     .identity {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: var(--space-sm);
       align-items: center;
       min-width: 0;
     }
 
     .identity span,
     .booklet {
-      color: rgba(0, 0, 0, 0.64);
+      color: var(--ui-muted);
     }
 
     .booklet {
-      margin-bottom: 8px;
-      font-size: 13px;
+      margin-bottom: var(--space-sm);
+      font-size: var(--type-small);
     }
 
     .severity,
@@ -178,40 +178,40 @@ export interface TestResultsLogAnomalyDetailsDialogResult {
       display: inline-flex;
       align-items: center;
       min-height: 22px;
-      padding: 2px 7px;
-      border-radius: 6px;
-      font-size: 12px;
+      padding: var(--space-2xs) var(--space-xs-plus);
+      border-radius: var(--radius-compact);
+      font-size: var(--type-caption);
       line-height: 16px;
       white-space: nowrap;
-      border: 1px solid rgba(25, 118, 210, 0.24);
-      background: rgba(25, 118, 210, 0.08);
+      border: 1px solid color-mix(in srgb, var(--ui-info-accent) 24%, transparent);
+      background: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
     }
 
     .severity.critical,
     .anomaly-chip.critical {
-      border-color: rgba(211, 47, 47, 0.32);
-      background: rgba(211, 47, 47, 0.10);
-      color: #b71c1c;
+      border-color: color-mix(in srgb, var(--ui-error-accent) 32%, transparent);
+      background: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+      color: var(--ui-error-line);
     }
 
     .severity.warning,
     .anomaly-chip.warning {
-      border-color: rgba(245, 124, 0, 0.36);
-      background: rgba(245, 124, 0, 0.10);
-      color: #bf5f00;
+      border-color: color-mix(in srgb, var(--ui-warning) 36%, transparent);
+      background: color-mix(in srgb, var(--ui-warning) 10%, transparent);
+      color: var(--ui-warning);
     }
 
     .severity.info,
     .anomaly-chip.info {
-      border-color: rgba(25, 118, 210, 0.30);
-      background: rgba(25, 118, 210, 0.08);
-      color: #0d47a1;
+      border-color: color-mix(in srgb, var(--ui-info-accent) 30%, transparent);
+      background: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
+      color: var(--ui-info-strong);
     }
 
     .anomaly-chips {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: var(--space-xs-plus);
     }
   `]
 })

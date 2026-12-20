@@ -42,12 +42,7 @@ export class AuthController {
   }
 
   private getDefaultLoginErrorRedirect(): string {
-    const frontendOrigin = this.getDefaultFrontendOrigin();
-    if (frontendOrigin) {
-      return `${frontendOrigin}/?error=authentication_failed`;
-    }
-
-    return '/login?error=authentication_failed';
+    return `${this.getDefaultFrontendOrigin() ?? ''}/?error=authentication_failed`;
   }
 
   private getDefaultFrontendOrigin(): string | null {

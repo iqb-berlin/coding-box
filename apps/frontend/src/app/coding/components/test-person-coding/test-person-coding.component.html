@@ -6,7 +6,7 @@
     <mat-card-content>
       <div class="form-container">
         <div class="group-selection-container">
-          <mat-form-field appearance="outline" class="full-width">
+          <mat-form-field appearance="outline" class="full-width" floatLabel="always" subscriptSizing="dynamic">
             <mat-label>{{ 'test-person-coding.select-groups-label' | translate }}</mat-label>
             <mat-select multiple [(ngModel)]="selectedGroups">
               @if (groupsLoading()) {
@@ -34,7 +34,7 @@
         </div>
 
         <div class="autocoder-run-selection">
-          <mat-radio-group [(ngModel)]="autoCoderRun" class="autocoder-radio-group">
+          <mat-radio-group color="primary" [(ngModel)]="autoCoderRun" class="autocoder-radio-group">
             <mat-radio-button [value]="1">{{ 'test-person-coding.autocoder-run-selection.run-1' | translate }}</mat-radio-button>
             <mat-radio-button [value]="2">{{ 'test-person-coding.autocoder-run-selection.run-2' | translate }}</mat-radio-button>
           </mat-radio-group>
@@ -43,8 +43,8 @@
             <div class="autocoder-hint-box warning">
               <h4><mat-icon>warning</mat-icon> {{ 'test-person-coding.autocoder-run-selection.hint.v1.title' | translate }}</h4>
               <p [innerHTML]="'test-person-coding.autocoder-run-selection.hint.v1.text' | translate"></p>
-              <div class="process-info" style="margin-top: 12px; border-top: 1px solid rgba(0,0,0,0.1); padding-top: 8px;">
-                <h4 style="font-size: 14px; margin-bottom: 4px;">{{ 'test-person-coding.autocoder-run-selection.hint.process.title' | translate }}</h4>
+              <div class="process-info" style="margin-top: var(--space-compact); border-top: 1px solid color-mix(in srgb, var(--ui-shadow) 10%, transparent); padding-top: var(--space-sm);">
+                <h4 style="font-size: var(--type-label); margin-bottom: var(--space-xs);">{{ 'test-person-coding.autocoder-run-selection.hint.process.title' | translate }}</h4>
                 <div [innerHTML]="'test-person-coding.autocoder-run-selection.hint.process.text' | translate"></div>
               </div>
             </div>
@@ -109,7 +109,9 @@
               <td mat-cell *matCellDef="let job">
                 <div class="progress-container">
                   <span class="progress-value">{{ job.progress }}%</span>
-                  <mat-progress-bar mode="determinate" [value]="job.progress"></mat-progress-bar>
+                  <coding-box-progress
+                    [label]="'test-person-coding.jobs.table.progress' | translate"
+                    [percent]="job.progress" />
                 </div>
               </td>
             </ng-container>
@@ -172,7 +174,7 @@
                   }
                   <!-- Error indicator for failed jobs -->
                   @if (job.status === 'failed') {
-                    <button mat-icon-button color="accent"
+                    <button mat-icon-button color="warn"
                       [matTooltip]="'test-person-coding.jobs.actions.error-tooltip' | translate:{error: job.error}" [attr.aria-label]="'test-person-coding.jobs.actions.error-tooltip' | translate:{error: job.error}">
                       <mat-icon>error</mat-icon>
                     </button>
@@ -226,7 +228,8 @@
           <p role="status">
             {{ (jobId ? 'ui-text.autocoder.loading-job-status' : 'ui-text.autocoder.checking-start') | translate }}
           </p>
-          <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+          <coding-box-progress
+            [label]="(jobId ? 'ui-text.autocoder.loading-job-status' : 'ui-text.autocoder.checking-start') | translate" />
         } @else {
         <div class="job-status-content">
           <div class="status-row">
@@ -237,7 +240,9 @@
             <span class="status-label">{{ 'test-person-coding.current-job.progress' | translate }}</span>
             <span class="status-value">{{ status.progress }}%</span>
           </div>
-          <mat-progress-bar mode="determinate" [value]="status.progress"></mat-progress-bar>
+          <coding-box-progress
+            [label]="'test-person-coding.current-job.progress' | translate"
+            [percent]="status.progress" />
           @if (status.groupNames) {
             <div class="status-row">
               <span class="status-label">{{ 'test-person-coding.current-job.groups' | translate }}</span>

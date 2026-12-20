@@ -534,6 +534,7 @@ describe('CoderTrainingComponent', () => {
   });
 
   it('warns about duplicate training labels without blocking the workflow', () => {
+    fixture.detectChanges();
     component.availableTrainings.set([
       {
         id: 10,
@@ -548,9 +549,10 @@ describe('CoderTrainingComponent', () => {
     component.addVariable('VAR', 'UNIT', 1);
     component.trainingForm.get('trainingLabel')?.setValue('  Training  ');
 
-    expect(component.hasDuplicateTrainingLabel()).toBe(true);
-    expect(component.getDuplicateTrainingLabelWarning()).toContain('ID 10');
-    expect(component.getDuplicateTrainingLabelWarning()).toContain('trotzdem erstellt');
+    fixture.detectChanges();
+    const warning = fixture.nativeElement.querySelector('.duplicate-label-warning');
+    expect(warning.textContent).toContain('ID 10');
+    expect(warning.textContent).toContain('trotzdem erstellt');
     expect(component.canStartTraining()).toBe(true);
   });
 

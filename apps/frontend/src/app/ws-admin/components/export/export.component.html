@@ -117,9 +117,6 @@
                 }}</mat-option>
               </mat-select>
             </mat-form-field>
-          }
-
-          @if (selectedFormat === 'item-matrix') {
             <mat-form-field appearance="outline">
               <mat-label>{{
                 'ws-admin.export-options.item-dataset-missings-profile'
@@ -156,7 +153,7 @@
                 [(ngModel)]="itemSearch"
                 />
             </mat-form-field>
-            <div class="item-dataset-selection-actions">
+            <coding-box-action-group class="item-dataset-selection-actions" [label]="'ui-text.action-groups.dataset' | translate">
               <button
                 mat-stroked-button
                 type="button"
@@ -193,7 +190,7 @@
                   {{ 'ws-admin.export-options.item-dataset-clear-filtered' | translate }}
                 </button>
               }
-            </div>
+            </coding-box-action-group>
             <mat-form-field appearance="outline">
               <mat-label>{{
                 'ws-admin.export-options.item-dataset-items' | translate
@@ -357,54 +354,12 @@
                 id="psychometric-info-details"
                 class="psychometric-info-grid"
                 >
-                <div class="psychometric-info-item">
-                  <strong>{{
-                    'ws-admin.export-options.psychometric-info-score-title'
-                    | translate
-                  }}</strong>
-                  <p>
-                    {{
-                    'ws-admin.export-options.psychometric-info-score-description'
-                    | translate
-                    }}
-                  </p>
-                </div>
-                <div class="psychometric-info-item">
-                  <strong>{{
-                    'ws-admin.export-options.psychometric-info-code-category-title'
-                    | translate
-                  }}</strong>
-                  <p>
-                    {{
-                    'ws-admin.export-options.psychometric-info-code-category-description'
-                    | translate
-                    }}
-                  </p>
-                </div>
-                <div class="psychometric-info-item">
-                  <strong>{{
-                    'ws-admin.export-options.psychometric-info-status-title'
-                    | translate
-                  }}</strong>
-                  <p>
-                    {{
-                    'ws-admin.export-options.psychometric-info-status-description'
-                    | translate
-                    }}
-                  </p>
-                </div>
-                <div class="psychometric-info-item">
-                  <strong>{{
-                    'ws-admin.export-options.psychometric-info-part-whole-title'
-                    | translate
-                  }}</strong>
-                  <p>
-                    {{
-                    'ws-admin.export-options.psychometric-info-part-whole-description'
-                    | translate
-                    }}
-                  </p>
-                </div>
+                @for (field of psychometricFields; track field.title) {
+                  <div class="psychometric-info-item">
+                    <strong>{{ field.title | translate }}</strong>
+                    <p>{{ field.description | translate }}</p>
+                  </div>
+                }
               </div>
             }
           </div>
@@ -577,7 +532,7 @@
         <span>
           <mat-spinner
             diameter="20"
-            style="display: inline-block; margin-right: 8px"
+            style="display: inline-block; margin-right: var(--space-sm)"
           ></mat-spinner>
           {{ 'ws-admin.export.starting' | translate }}
         </span>

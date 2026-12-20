@@ -5,7 +5,7 @@
   height: 100%;
   width: 100%;
   overflow: hidden;
-  background: white;
+  background: var(--ui-surface);
 }
 
 .coder-training-container {
@@ -13,7 +13,7 @@
   flex-direction: column;
   height: 100%;
   width: 100%;
-  background: #ffffff;
+  background: var(--ui-surface);
   overflow: hidden;
 }
 
@@ -22,20 +22,20 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 24px;
-  background: #ffffff;
-  border-bottom: 2px solid #edf2f7;
+  padding: var(--space-sm-plus) var(--ws-inset);
+  background: var(--ui-canvas);
+  border-bottom: 1px solid var(--ws-line);
   flex-shrink: 0;
 
   .title {
     margin: 0;
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: #1a202c;
+    font-size: var(--type-title);
+    font-weight: 500;
+    color: var(--ws-ink);
   }
 
   .close-button {
-    color: #a0aec0;
+    color: var(--ws-muted);
   }
 }
 
@@ -44,91 +44,30 @@
   @include training.sections;
   flex: 1;
   overflow-y: auto;
-  padding: 20px 24px;
+  padding: var(--ws-inset);
   display: flex;
   flex-direction: column;
-  gap: 20px;
-
-}
-
-// Global Form Field Fix
-mat-form-field {
-  width: 100%;
-}
-
-.duplicate-label-warning {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-top: 8px;
-  color: #805b10;
-  font-size: 0.85rem;
-  line-height: 1.35;
-
-  mat-icon {
-    flex: 0 0 auto;
-    color: #b7791f;
-    font-size: 18px;
-    height: 18px;
-    width: 18px;
-  }
-}
-
-// Informational chips and strategy copy
-.strategy-info {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
-  margin-top: -4px;
-  color: #2a4365;
-  background: #ebf8ff;
-  border: 1px solid #bee3f8;
-  border-radius: 6px;
-  max-width: 720px;
-
-  mat-icon {
-    color: #3182ce;
-    font-size: 20px;
-    height: 20px;
-    width: 20px;
-    margin-top: 1px;
-  }
-
-  div {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  strong {
-    font-size: 0.85rem;
-  }
-
-  span {
-    font-size: 0.8rem;
-    line-height: 1.35;
-  }
+  gap: var(--space-roomy);
 }
 
 // Summary
 .training-summary {
-  padding: 0 24px;
-  margin-top: 8px;
+  padding: 0 var(--ws-inset);
+  margin-top: var(--space-sm);
   flex-shrink: 0;
 
   .summary-card {
-    padding: 12px 20px;
-    background: #ebf8ff;
-    border-radius: 8px;
-    border: 1px solid #bee3f8;
-    border-left: 4px solid #3182ce;
+    padding: var(--space-compact) var(--space-roomy);
+    background: var(--ws-tint);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--ws-line);
+    border-left: 4px solid var(--primary);
 
     h4 {
-      margin: 0 0 8px 0;
-      font-size: 0.75rem;
+      margin: 0 0 var(--space-sm) 0;
+      font-size: var(--type-caption);
       font-weight: 700;
-      color: #2c5282;
+      color: var(--ws-ink);
       text-transform: uppercase;
       letter-spacing: 0.5px;
     }
@@ -139,15 +78,15 @@ mat-form-field {
       list-style: none;
       display: flex;
       flex-wrap: wrap;
-      gap: 16px 32px;
+      gap: var(--space-xs-plus) var(--space-roomy);
 
       li {
-        font-size: 0.85rem;
-        color: #2a4365;
+        font-size: var(--type-label);
+        color: var(--ws-ink);
 
         strong {
           font-weight: 700;
-          color: #1a365d;
+          color: var(--ui-ink);
         }
       }
     }
@@ -155,13 +94,13 @@ mat-form-field {
     .summary-note {
       display: flex;
       align-items: center;
-      gap: 6px;
-      margin-top: 10px;
-      color: #2a4365;
-      font-size: 0.8rem;
+      gap: var(--space-xs-plus);
+      margin-top: var(--space-sm-plus);
+      color: var(--ws-ink);
+      font-size: var(--type-small);
 
       mat-icon {
-        font-size: 18px;
+        font-size: var(--type-title);
         height: 18px;
         width: 18px;
       }
@@ -170,30 +109,30 @@ mat-form-field {
     .validation-checklist {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px 14px;
-      margin-top: 10px;
-      padding-top: 10px;
-      border-top: 1px solid #bee3f8;
+      gap: var(--space-xs-plus) var(--space-compact-plus);
+      margin-top: var(--space-sm-plus);
+      padding-top: var(--space-sm-plus);
+      border-top: 1px solid var(--ws-line);
 
       .validation-item {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
-        font-size: 0.78rem;
-        color: #718096;
+        gap: var(--space-xs);
+        font-size: var(--type-caption);
+        color: var(--ws-muted);
 
         mat-icon {
-          font-size: 16px;
+          font-size: var(--type-body);
           height: 16px;
           width: 16px;
         }
 
         &.valid {
-          color: #2f855a;
+          color: var(--ui-success);
         }
 
         &.invalid {
-          color: #c53030;
+          color: var(--ui-error-line);
           font-weight: 600;
         }
       }
@@ -203,39 +142,44 @@ mat-form-field {
 
 // Footer
 .action-buttons {
-  padding: 12px 24px;
+  padding: var(--space-sm-plus) var(--ws-inset);
   display: flex;
   justify-content: flex-end;
-  gap: 12px;
-  background: #f7fafc;
-  border-top: 1px solid #edf2f7;
+  gap: var(--space-compact);
+  background: var(--ui-surface-raised);
+  border-top: 1px solid var(--ws-line);
   flex-shrink: 0;
 
   .start-training-button {
     height: 40px;
-    padding: 0 24px;
-    border-radius: 4px;
+    padding: 0 var(--space-lg);
     font-weight: 600;
   }
 
   .cancel-button {
     height: 40px;
-    padding: 0 20px;
-    border-radius: 4px;
-    color: #4a5568;
+    padding: 0 var(--space-roomy);
+    color: var(--ui-muted);
+  }
+}
+
+@media (max-width: 54rem), (max-height: 45rem) {
+  // Keep the summary from squeezing the form out of a small viewport.
+  .coder-training-container {
+    overflow-y: auto;
+  }
+
+  .training-form {
+    flex: none;
+    overflow: visible;
+  }
+
+  .action-buttons {
+    margin-top: var(--space-compact);
   }
 }
 
 @media (max-width: 600px) {
-  .training-form {
-    padding: 16px;
-
-  }
-
-  .training-summary {
-    padding: 0 16px;
-  }
-
   .action-buttons {
     flex-direction: column-reverse;
 

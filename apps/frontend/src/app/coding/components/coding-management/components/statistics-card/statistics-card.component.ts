@@ -5,12 +5,12 @@ import { CommonModule } from '@angular/common';
 import { MatDivider } from '@angular/material/divider';
 import { MatSelectModule } from '@angular/material/select';
 import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatIconButton, MatFabButton } from '@angular/material/button';
+import { MatIconButton, MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { TranslateModule } from '@ngx-translate/core';
+import { ProgressComponent } from '../../../../../shared/components/progress/progress.component';
 import { activateOnKeyboard } from '../../../../../shared/utils/keyboard-activation.util';
 import { CodingStatistics } from '../../../../../../../../../api-dto/coding/coding-statistics';
 import {
@@ -33,9 +33,9 @@ import { StatisticsVersion } from '../../../../services/coding-management.servic
     MatIconButton,
     MatIcon,
     MatTooltipModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatProgressSpinnerModule,
-    MatFabButton,
+    MatButton,
     TranslateModule
   ]
 })

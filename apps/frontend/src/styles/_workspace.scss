@@ -1,0 +1,178 @@
+@use '@angular/material' as mat;
+@use './workspace-overlays' as overlays;
+@use './workspace-surfaces' as surfaces;
+
+// CDK attaches popups to the body, outside the routed component tree.
+// Administration and workspaces share a layout. Home retains its own landing page,
+// but its account menu and dialogs use the same overlay rules.
+@mixin theme {
+  .app--workspace {
+    .navigation {
+      @include mat.tabs-overrides((
+        container-height: 48px,
+        label-text-size: var(--type-subtitle),
+        label-text-tracking: normal,
+        inactive-label-text-color: var(--ui-muted),
+        active-indicator-height: 3px,
+        divider-color: var(--ui-line),
+        divider-height: 1px,
+      ));
+
+      flex: none;
+      // Material measures the whole nav element to decide when to show pagination.
+      margin-inline: var(--ws-gutter);
+      background: var(--ui-surface);
+      max-width: 100%;
+
+      a {
+        min-width: 0;
+        padding-inline: clamp(var(--space-compact), 1.4vw, var(--space-roomy));
+
+        // Material ignores overflow below 5px. Let that tolerance fall beyond the last tab.
+        &:last-child {
+          margin-inline-end: var(--space-tab-edge);
+        }
+      }
+
+      .active-link {
+        background: var(--ws-tint);
+        font-weight: 600;
+      }
+    }
+
+    .router-panel {
+      flex: 1;
+      min-height: 0;
+      overflow: auto;
+      min-width: 0;
+    }
+  }
+
+  .app--workspace,
+  body:has(.app--workspace, .app--home) > .cdk-overlay-container {
+    --ws-ink: var(--ui-ink);
+    --ws-muted: var(--ui-muted);
+    --ws-line: var(--ui-line);
+    --ws-canvas: var(--ui-canvas);
+    --ws-tint: var(--ui-tint);
+    --ws-success: var(--ui-success);
+    --ws-warning: var(--ui-warning);
+    --ws-error: var(--ui-error);
+    --ws-error-line: var(--ui-error-line);
+    --ws-error-bg: var(--ui-error-bg);
+    --ws-gutter: clamp(var(--space-sm-plus), 1.7vw, var(--space-lg));
+    --ws-inset: clamp(var(--space-compact), 1.5vw, var(--space-md-plus));
+    --ws-gap: clamp(var(--space-sm-plus), 1.2vw, var(--space-md));
+    --ws-radius: var(--radius-card);
+    --ws-shadow: 0 1px 3px color-mix(in srgb, var(--ui-header) 6%, transparent);
+
+    @include mat.button-overrides((
+      filled-container-shape: var(--radius-control),
+      protected-container-shape: var(--radius-control),
+      outlined-container-shape: var(--radius-control),
+      text-container-shape: var(--radius-control),
+      filled-label-text-tracking: normal,
+      protected-label-text-tracking: normal,
+      outlined-label-text-tracking: normal,
+      text-label-text-tracking: normal,
+      protected-container-elevation-shadow: none,
+      protected-hover-container-elevation-shadow: var(--ws-shadow),
+      outlined-outline-color: var(--ui-line-strong),
+    ));
+    // Density -2 hides the floating label on filled inputs. Keep it for outlines only.
+    .mat-form-field-appearance-outline {
+      @include mat.form-field-overrides((container-height: 48px, container-vertical-padding: var(--space-compact)));
+    }
+
+    @include mat.form-field-overrides((
+      outlined-container-shape: var(--radius-control),
+      outlined-outline-color: var(--ui-field-outline),
+      outlined-label-text-color: var(--ws-muted),
+      filled-container-shape: var(--radius-control),
+      container-text-size: var(--type-subtitle),
+      container-text-tracking: normal,
+      outlined-label-text-tracking: normal,
+      filled-label-text-tracking: normal,
+    ));
+    .mat-accent {
+      $selection: (
+        selected-icon-color: var(--primary),
+        selected-focus-icon-color: var(--primary),
+        selected-hover-icon-color: var(--primary),
+        selected-pressed-icon-color: var(--primary),
+      );
+
+      @include mat.radio-overrides($selection);
+      @include mat.checkbox-overrides($selection);
+      @include mat.checkbox-overrides((selected-checkmark-color: var(--ui-surface)));
+      @include mat.slide-toggle-overrides((
+        selected-handle-color: var(--primary),
+        selected-focus-handle-color: var(--primary),
+        selected-hover-handle-color: var(--primary),
+        selected-pressed-handle-color: var(--primary),
+        selected-icon-color: var(--ui-on-dark),
+        selected-track-color: var(--ui-selection),
+        selected-hover-track-color: var(--ui-selection),
+        selected-focus-track-color: var(--ui-selection),
+        selected-pressed-track-color: var(--ui-selection),
+      ));
+    }
+
+    @include mat.select-overrides((trigger-text-tracking: normal));
+    @include mat.tabs-overrides((
+      container-height: 44px,
+      label-text-tracking: normal,
+      inactive-label-text-color: var(--ws-muted),
+      divider-color: var(--ws-line),
+      divider-height: 1px,
+    ));
+    @include mat.table-overrides((
+      header-container-height: 44px,
+      header-headline-color: var(--ws-ink),
+      header-headline-weight: 600,
+      header-headline-tracking: normal,
+      row-item-label-text-tracking: normal,
+      row-item-label-text-color: var(--ws-ink),
+      row-item-outline-color: var(--ws-line),
+      row-item-container-height: 46px,
+    ));
+    @include mat.paginator-overrides((
+      container-text-color: var(--ws-muted),
+      container-text-size: var(--type-small),
+      container-text-tracking: normal,
+      enabled-icon-color: var(--primary),
+    ));
+    @include mat.card-overrides((
+      elevated-container-shape: var(--ws-radius),
+      elevated-container-elevation: var(--ws-shadow),
+      title-text-size: var(--type-title),
+      title-text-tracking: normal,
+      subtitle-text-color: var(--ws-muted),
+    ));
+    @include mat.expansion-overrides((
+      container-shape: var(--radius-md),
+      header-text-color: var(--ws-ink),
+      header-text-tracking: normal,
+      container-text-tracking: normal,
+      container-elevation-shadow: var(--ws-shadow),
+    ));
+
+    :is(button, a, [tabindex], [role='tab'], [role='menuitem']):focus-visible {
+      outline: 3px solid var(--ui-focus);
+      outline-offset: -3px;
+      box-shadow: inset 0 0 0 5px var(--ui-surface);
+    }
+
+    .app-header :focus-visible,
+    .mat-primary:is([mat-flat-button], [mat-raised-button]):focus-visible {
+      outline-color: var(--ui-surface);
+      box-shadow: inset 0 0 0 5px var(--ui-header);
+    }
+
+    @include surfaces.layout;
+  }
+
+  body:has(.app--workspace, .app--home) > .cdk-overlay-container {
+    @include overlays.layout;
+  }
+}

@@ -5,16 +5,13 @@
 <div class="selector-content">
   @if (showProgress()) {
     <div class="progress-compact">
-      @let progressLabel = 'replay.coding-progress' | translate;
-      <span class="progress-label">{{ progressLabel }}</span>
+      <span class="progress-label">{{ 'replay.coding-progress' | translate }}</span>
       <span class="progress-summary" [matTooltip]="progressTooltip">{{ progressSummary }}</span>
-      <mat-progress-bar
-        mode="determinate"
-        [attr.aria-label]="progressLabel"
-        [value]="progressPercentage()"
+      <coding-box-progress
         class="custom-progress-bar"
-        [matTooltip]="progressTooltip">
-      </mat-progress-bar>
+        [matTooltip]="progressTooltip"
+        [label]="'replay.coding-progress' | translate"
+        [percent]="progressPercentage()" />
     </div>
 
     @if (shouldShowVariableSelectorSection) {

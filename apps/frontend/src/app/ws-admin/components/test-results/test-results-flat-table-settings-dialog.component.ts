@@ -54,7 +54,32 @@ export type TestResultsFlatTableSettingsDialogResult = {
     MatInputModule,
     MatSelectModule
   ],
-  templateUrl: './test-results-flat-table-settings-dialog.component.html'
+  templateUrl: './test-results-flat-table-settings-dialog.component.html',
+  styles: [`
+    label {
+      display: block;
+      font-weight: 500;
+      margin-bottom: var(--space-xs-plus);
+    }
+
+    .threshold {
+      width: 100%;
+      margin-bottom: var(--ws-gap);
+    }
+
+    .duration-range {
+      display: grid;
+      gap: var(--ws-gap);
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+      margin-bottom: var(--ws-gap);
+    }
+
+    mat-hint {
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.4;
+    }
+  `]
 })
 export class TestResultsFlatTableSettingsDialogComponent {
   private dialogRef = inject<MatDialogRef<TestResultsFlatTableSettingsDialogComponent, TestResultsFlatTableSettingsDialogResult | undefined>>(MatDialogRef);

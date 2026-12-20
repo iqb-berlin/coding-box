@@ -30,7 +30,7 @@ import { JobDefinition } from '../../services/coding-job-backend.service';
       </button>
     </div>
     <div class="dialog-config">
-      <mat-form-field appearance="outline" class="sample-count-field">
+      <mat-form-field subscriptSizing="dynamic" appearance="outline" class="sample-count-field">
         <mat-label>{{ 'ui-text.job-definition-selection-dialog.default-sample-count' | translate }}</mat-label>
         <input matInput type="number" [formControl]="defaultSampleCountControl" min="1" max="1000">
         <mat-hint>{{ 'ui-text.job-definition-selection-dialog.sample-count-hint' | translate }}</mat-hint>
@@ -48,24 +48,24 @@ import { JobDefinition } from '../../services/coding-job-backend.service';
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 16px 24px;
-      border-bottom: 1px solid var(--color-border-light, #e0e0e0);
+      padding: var(--space-md) var(--space-lg);
+      border-bottom: 1px solid var(--color-border-light, var(--ui-line));
     }
     .dialog-header h2 {
       margin: 0;
-      font-size: 20px;
+      font-size: var(--type-heading);
     }
     .dialog-config {
-      padding: 16px 24px;
-      background-color: #f5f5f5;
-      border-bottom: 1px solid var(--color-border-light, #e0e0e0);
+      padding: var(--space-md) var(--space-lg);
+      background-color: var(--ui-canvas);
+      border-bottom: 1px solid var(--color-border-light, var(--ui-line));
     }
     .sample-count-field {
       width: 100%;
       max-width: 300px;
     }
     .dialog-content {
-      padding: 24px;
+      padding: var(--space-lg);
       height: 60vh;
       overflow-y: auto;
     }

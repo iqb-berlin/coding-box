@@ -1,7 +1,7 @@
 @if (phase() === 'options') {
       @if (view().loadingGroups || view().uploadingResults || view().uploadingFiles) {
       <div class="loading-container">
-        <mat-spinner diameter="40"></mat-spinner>
+        <mat-spinner aria-hidden="true" diameter="40"></mat-spinner>
         @if (view().loadingGroups) {
         <p class="loading-text">
           {{ 'ui-text.test-center-import-progress.loading-groups' | translate }}
@@ -12,12 +12,10 @@
           <p class="loading-subtext">
             {{ 'ui-text.test-center-import-progress.processed-groups' | translate: { value1: (view().groupsProgress?.processedGroups || 0), value2: (view().groupsProgress?.totalGroups || 0), value3: (view().groupsPercent) } }}
           </p>
-          <mat-progress-bar
-            mode="determinate"
-            [value]="view().groupsPercent"
-          ></mat-progress-bar>
+          <coding-box-progress [label]="'ui-text.test-center-import-progress.loading-groups' | translate"
+            [percent]="view().groupsPercent" />
           } @else {
-          <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+          <coding-box-progress [label]="'ui-text.test-center-import-progress.loading-groups' | translate" />
           }
           @if (view().groupsElapsedSeconds > 2) {
           <p class="loading-subtext">
@@ -36,10 +34,8 @@
           <p class="loading-subtext">
             {{ 'ui-text.test-center-import-progress.uploads-complete' | translate: { value1: (view().completed), value2: (view().total) } }}
           </p>
-          <mat-progress-bar
-            mode="determinate"
-            [value]="view().uploadPercent"
-          ></mat-progress-bar>
+          <coding-box-progress [label]="'ui-text.test-center-import-progress.uploading-files' | translate"
+            [percent]="view().uploadPercent" />
         </div>
         }
         @if (view().progress && view().options.length > 0) {
@@ -69,7 +65,7 @@
 } @else {
     @if (view().uploadingResults) {
     <div class="loading-container">
-      <mat-spinner diameter="40"></mat-spinner>
+      <mat-spinner aria-hidden="true" diameter="40"></mat-spinner>
       <p class="loading-text">{{ view().message }}</p>
       @if (view().progress?.phase) {
       <p class="loading-subtext">{{ ('testcenter-import.phase.' + view().progress?.phase) | translate }} · {{ view().elapsedSeconds }} s</p>
@@ -79,10 +75,8 @@
         <p class="loading-subtext">
           {{ 'ui-text.test-center-import-progress.uploads-complete' | translate: { value1: (view().completed), value2: (view().total) } }}
         </p>
-        <mat-progress-bar
-          mode="determinate"
-          [value]="view().uploadPercent"
-        ></mat-progress-bar>
+        <coding-box-progress [label]="view().message || ('process-overview.columns.progress' | translate)"
+          [percent]="view().uploadPercent" />
       </div>
       <p class="loading-subtext">{{ 'ui-text.test-center-import-progress.progress' | translate: { value1: (view().uploadPercent) } }}</p>
       } @else if (view().importPercent > 0) {

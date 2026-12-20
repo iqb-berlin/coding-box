@@ -1,9 +1,22 @@
 import { translateGerman } from '../../../../testing/german-translations';
 import {
+  formatMetric, formatOptionalNumber, formatOptionalPercentage,
   VariableCombo, VariableFrequency, createVariableAnalysisRows, localVariableAnalysis, variableComboSummary, variableStatusSummary, summarizeVariableAnalysisResponses
 } from './variable-analysis-projection';
 
 describe('variable analysis projection', () => {
+  it('distinguishes zero from absent values and prefers the point-biserial metric', () => {
+    const [row] = createVariableAnalysisRows([{ unitId: 1, unitName: 'U', variableId: 'v' }], {}, translateGerman);
+    expect(formatMetric({
+      ...row, pointBiserial: 0, codePbc: 0.1, categoryPbc: 0.2
+    })).toBe('0.000');
+    expect(formatMetric({ ...row, pointBiserial: undefined, codePbc: -0.1238 })).toBe('-0.124');
+    expect(formatOptionalNumber(0)).toBe('0');
+    expect(formatOptionalNumber(undefined)).toBe('-');
+    expect(formatOptionalPercentage(0)).toBe('0.0%');
+    expect(formatOptionalPercentage(null)).toBe('-');
+  });
+
   it.each(['\u00a0', '[false, false]', ' \t'])('uses the same empty-value fallback for %j without summary fields', value => {
     const rows = createVariableAnalysisRows([{ unitId: 1, unitName: 'U', variableId: 'v' }], {
       '1:v': [

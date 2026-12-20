@@ -5,27 +5,27 @@
 .system-notification {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 10px 16px;
-  color: #17212b;
-  background: #dbeeff;
-  border-left: 6px solid #1976d2;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 20%);
+  gap: var(--space-compact);
+  padding: var(--space-sm-plus) var(--space-md);
+  color: var(--ui-ink);
+  background: var(--ui-info-tint);
+  border-left: 6px solid var(--ui-info-accent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 20%, transparent);
 
   &.severity-medium {
-    background: #fff4cc;
-    border-left-color: #e0a800;
+    background: var(--ui-warning-tint);
+    border-left-color: var(--ui-warning-accent);
   }
 
   &.severity-high {
-    background: #ffe0cc;
-    border-left-color: #e86b10;
+    background: var(--ui-warning-tint);
+    border-left-color: var(--ui-warning-outline);
   }
 
   &.severity-critical {
-    color: #fff;
-    background: #a61b1b;
-    border-left-color: #5e0000;
+    color: var(--ui-on-dark);
+    background: var(--ui-error);
+    border-left-color: var(--ui-error);
   }
 }
 
@@ -42,6 +42,72 @@
 }
 
 .time-window {
-  margin-top: 3px;
-  font-size: 0.85rem;
+  margin-top: var(--space-2xs);
+  font-size: var(--type-label);
+}
+
+:host-context(.app--workspace) {
+  .system-notification {
+    gap: var(--ws-gap);
+    padding: var(--space-sm-plus) var(--ws-gutter);
+    color: var(--ws-ink);
+    background: var(--ws-tint);
+    border-left: 4px solid var(--primary);
+    box-shadow: var(--ws-shadow);
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+
+    &.severity-medium {
+      background: var(--ui-warning-bg);
+      border-left-color: var(--ui-warning-accent);
+    }
+
+    &.severity-high {
+      background: var(--ui-warning-tint);
+      border-left-color: var(--ui-warning-outline);
+    }
+
+    &.severity-critical {
+      color: var(--ws-error);
+      background: var(--ws-error-bg);
+      border-left-color: var(--ws-error-line);
+    }
+
+    > mat-icon {
+      flex-shrink: 0;
+      color: var(--primary);
+    }
+
+    &.severity-medium > mat-icon {
+      color: var(--ws-warning);
+    }
+
+    &.severity-high > mat-icon {
+      color: var(--ui-warning);
+    }
+
+    &.severity-critical > mat-icon {
+      color: var(--ws-error-line);
+    }
+
+    strong {
+      font-size: var(--type-subtitle);
+      font-weight: 600;
+    }
+
+    .message,
+    .time-window {
+      font-size: var(--type-label);
+    }
+
+    .time-window {
+      font-variant-numeric: tabular-nums;
+      font-weight: 500;
+    }
+
+    button {
+      margin-block: calc(-1 * var(--space-xs));
+      color: inherit;
+    }
+  }
 }

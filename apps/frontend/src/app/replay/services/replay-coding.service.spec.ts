@@ -1067,6 +1067,17 @@ describe('ReplayCodingService', () => {
     });
   });
 
+  describe('submitCodingJob', () => {
+    it.each(['isPausingJob', 'isCodingJobPaused'] as const)('blocks submission while %s is true', async state => {
+      service.isCodingJobCompleted = true;
+      service[state] = true;
+
+      await service.submitCodingJob(1, 100);
+
+      expect(codingJobBackendServiceMock.submitCodingJob).not.toHaveBeenCalled();
+    });
+  });
+
   describe('pauseCodingJob', () => {
     it('does not pause completed review jobs', async () => {
       service.isCompletedJobReview = true;

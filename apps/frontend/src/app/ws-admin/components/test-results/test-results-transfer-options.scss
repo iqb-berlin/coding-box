@@ -1,0 +1,43 @@
+// Material reserves two fixed lines. Dialog labels and hints may each wrap.
+mat-action-list button[mat-list-item] {
+  height: auto;
+  min-height: 64px;
+  padding: var(--space-sm-plus) var(--space-compact);
+  border-radius: var(--radius-md);
+  text-align: left;
+
+  &:hover {
+    background: var(--ws-tint);
+  }
+
+  mat-icon {
+    align-self: center;
+    color: var(--primary);
+    margin-inline: 0 var(--space-compact-plus);
+  }
+
+  [matListItemTitle],
+  [matListItemLine] {
+    display: block;
+    margin: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    letter-spacing: normal;
+    line-height: 1.4;
+
+    &::before,
+    &::after {
+      display: none;
+    }
+  }
+
+  [matListItemTitle] {
+    font-weight: 500;
+    color: var(--ws-ink);
+  }
+
+  [matListItemLine] {
+    font-size: var(--type-label);
+    color: var(--ws-muted);
+  }
+}

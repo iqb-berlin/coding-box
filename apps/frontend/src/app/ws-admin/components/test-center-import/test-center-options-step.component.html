@@ -4,7 +4,7 @@
       [formGroup]="form()"
       (ngSubmit)="submitted.emit()"
     >
-      <div class="form-content">
+      <div class="form-content" [class.file-options]="importType() === 'testFiles'">
         <div class="options-section">
           <h3 class="section-title">
             <mat-icon>settings</mat-icon>
@@ -39,7 +39,7 @@
               </div>
             </div>
             @if (form().controls.responses.value) {
-            <mat-form-field appearance="outline">
+            <mat-form-field appearance="outline" subscriptSizing="dynamic">
               <mat-label>{{ 'ui-text.test-center-options-step.existing-responses' | translate }}</mat-label>
               <mat-select formControlName="responseOverwriteMode">
                 <mat-option value="skip">{{ 'ui-text.test-center-options-step.skip-existing-units' | translate }}</mat-option>
@@ -159,25 +159,21 @@
         }
       </div>
       } @if(filesSelectionError()){
-      <div class="error-message">
-        <mat-icon>error</mat-icon>
-        <span>{{ 'ui-text.test-center-options-step.selection-required' | translate }}</span>
-      </div>
+      <coding-box-feedback class="error-message" kind="error">
+        {{ 'ui-text.test-center-options-step.selection-required' | translate }}
+      </coding-box-feedback>
       } @if(testGroupsLoadError()){
-      <div class="error-message">
-        <mat-icon>error</mat-icon>
-        <span>{{ testGroupsLoadError() }}</span>
-      </div>
+      <coding-box-feedback class="error-message" kind="error">
+        {{ testGroupsLoadError() }}
+      </coding-box-feedback>
       } @if (uploadError()) {
-      <div class="error-message">
-        <mat-icon>error</mat-icon>
-        <span>{{ uploadError() }}</span>
-      </div>
+      <coding-box-feedback class="error-message" kind="error">
+        {{ uploadError() }}
+      </coding-box-feedback>
       } @if (authenticationError()){
-      <div class="error-message">
-        <mat-icon>error</mat-icon>
-        <span>{{ 'login-error' | translate }}</span>
-      </div>
+      <coding-box-feedback class="error-message" kind="error">
+        {{ 'login-error' | translate }}
+      </coding-box-feedback>
       }
     </form>
   </div>

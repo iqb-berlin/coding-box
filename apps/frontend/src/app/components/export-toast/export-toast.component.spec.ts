@@ -87,6 +87,7 @@ describe('ExportToastComponent', () => {
     const translateService = TestBed.inject(TranslateService);
     translateService.setTranslation('de', {
       'export-toast': {
+        cancel: 'Abbrechen',
         failed: 'Fehlgeschlagen',
         cancelled: 'Abgebrochen',
         types: {
@@ -166,6 +167,25 @@ describe('ExportToastComponent', () => {
     jobs$.next(jobs);
     fixture.detectChanges();
     expect(component.isCollapsed()).toBe(true);
+  });
+
+  it('labels the progress and cancels the selected export from the workspace', () => {
+    fixture.componentRef.setInput('workspaceLayout', true);
+    component.toggleCollapse();
+    fixture.detectChanges();
+
+    const active = fixture.nativeElement.querySelector('.job-item.status-active') as HTMLElement;
+    expect(active.querySelector('mat-progress-bar')?.getAttribute('aria-label')).toBe('Nach Kodierer');
+    const cancel = active.querySelector('.job-actions button') as HTMLButtonElement;
+    expect(cancel.textContent?.trim()).toBe('Abbrechen');
+    cancel.click();
+    expect(exportJobService.cancelJob).toHaveBeenCalledWith(jobs[1]);
+
+    fixture.componentRef.setInput('workspaceLayout', false);
+    fixture.detectChanges();
+    const compact = active.querySelector('.job-actions button') as HTMLButtonElement;
+    expect(compact.getAttribute('aria-label')).toBe('Abbrechen');
+    expect(compact.querySelector('mat-icon')).not.toBeNull();
   });
 
   it('summarizes jobs and delegates user actions', () => {

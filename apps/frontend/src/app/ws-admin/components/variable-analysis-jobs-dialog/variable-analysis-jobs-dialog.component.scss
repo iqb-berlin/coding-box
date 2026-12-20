@@ -1,33 +1,7 @@
-.dialog-container {
-  display: flex;
-  flex-direction: column;
-  min-height: 400px;
-  max-height: 80vh;
-}
-
-.dialog-title {
-  margin: 0;
-  padding: 16px;
-  font-size: 20px;
-  font-weight: 500;
-}
-
-.dialog-content {
-  flex: 1;
-  padding: 16px;
-  overflow-y: auto;
-}
-
-.dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 8px 16px;
-}
-
 .actions-container {
   display: flex;
   justify-content: flex-end;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 }
 
 .loading-container {
@@ -35,7 +9,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 32px;
+  padding: var(--space-xl);
 }
 
 .empty-state {
@@ -43,15 +17,15 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 32px;
-  color: #666;
+  padding: var(--space-xl);
+  color: var(--ws-muted);
 }
 
 .empty-icon {
-  font-size: 48px;
+  font-size: var(--type-icon-xl);
   width: 48px;
   height: 48px;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 }
 
 .table-container {
@@ -63,34 +37,34 @@
 }
 
 .status-badge {
-  padding: 4px 8px;
-  border-radius: 4px;
-  font-size: 12px;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-sm);
+  font-size: var(--type-caption);
   font-weight: 500;
   text-transform: uppercase;
 }
 
 .status-pending {
-  background-color: #e3f2fd;
-  color: #0d47a1;
+  background-color: var(--ui-info-tint);
+  color: var(--ui-info-strong);
 }
 
 .status-processing {
-  background-color: #e8f5e9;
-  color: #1b5e20;
+  background-color: var(--ui-success-bg);
+  color: var(--ui-success-strong);
 }
 
 .status-completed {
-  background-color: #e8f5e9;
-  color: #1b5e20;
+  background-color: var(--ui-success-bg);
+  color: var(--ui-success-strong);
 }
 
 .status-failed {
-  background-color: #ffebee;
-  color: #b71c1c;
+  background-color: var(--ui-error-tint);
+  color: var(--ui-error-line);
 }
 
 .status-cancelled {
-  background-color: #fafafa;
-  color: #616161;
+  background-color: var(--ui-surface-raised);
+  color: var(--ui-muted);
 }

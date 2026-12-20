@@ -178,14 +178,14 @@ export interface CodingImportFormatDialogResult {
     .dialog-title {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: var(--space-sm-plus);
       margin: 0;
     }
 
     .dialog-content {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--space-md);
       min-width: 520px;
       max-width: 720px;
     }
@@ -198,23 +198,23 @@ export interface CodingImportFormatDialogResult {
     .format-summary {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      padding: 12px;
-      border: 1px solid #c8dfca;
-      border-radius: 6px;
-      background: #f5fbf6;
+      gap: var(--space-compact);
+      padding: var(--space-compact);
+      border: 1px solid var(--ui-line);
+      border-radius: var(--radius-compact);
+      background: var(--ui-canvas);
     }
 
     .format-summary.warning {
-      border-color: #ffd59d;
-      background: #fff8ed;
+      border-color: var(--ui-warning-line);
+      background: var(--ui-error-bg);
     }
 
     .label {
       display: block;
-      font-size: 12px;
-      color: rgba(0, 0, 0, 0.6);
-      margin-bottom: 4px;
+      font-size: var(--type-caption);
+      color: var(--ui-muted);
+      margin-bottom: var(--space-xs);
     }
 
     .value {
@@ -225,11 +225,11 @@ export interface CodingImportFormatDialogResult {
     .target-box {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 10px 12px;
-      border-radius: 6px;
-      background: #eef5ff;
-      color: #174a7c;
+      gap: var(--space-sm-plus);
+      padding: var(--space-sm-plus) var(--space-compact);
+      border-radius: var(--radius-compact);
+      background: var(--ui-info-bg);
+      color: var(--ui-info-strong);
     }
 
     .version-field {
@@ -239,19 +239,19 @@ export interface CodingImportFormatDialogResult {
     .mode-section {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .mode-options {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .mode-options mat-radio-button {
-      padding: 10px 12px;
-      border: 1px solid #e0e0e0;
-      border-radius: 6px;
+      padding: var(--space-sm-plus) var(--space-compact);
+      border: 1px solid var(--ui-line);
+      border-radius: var(--radius-compact);
     }
 
     .mode-title,
@@ -265,51 +265,51 @@ export interface CodingImportFormatDialogResult {
     }
 
     .mode-description {
-      margin-top: 2px;
-      color: rgba(0, 0, 0, 0.6);
-      font-size: 12px;
+      margin-top: var(--space-2xs);
+      color: var(--ui-muted);
+      font-size: var(--type-caption);
       line-height: 1.35;
     }
 
     h3 {
-      margin: 0 0 8px;
-      font-size: 14px;
+      margin: 0 0 var(--space-sm);
+      font-size: var(--type-label);
       font-weight: 600;
     }
 
     ul {
       margin: 0;
-      padding-left: 20px;
+      padding-left: var(--space-roomy);
     }
 
     li {
-      margin: 4px 0;
+      margin: var(--space-xs) 0;
     }
 
     .headers-section {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .header-list {
       display: flex;
       flex-wrap: wrap;
-      gap: 6px;
+      gap: var(--space-xs-plus);
       max-height: 120px;
       overflow: auto;
     }
 
     .header-list span {
-      padding: 4px 8px;
-      border-radius: 4px;
-      background: #f0f0f0;
-      font-size: 12px;
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-sm);
+      background: var(--ui-surface-muted);
+      font-size: var(--type-caption);
     }
 
     .muted {
       margin: 0;
-      color: rgba(0, 0, 0, 0.6);
+      color: var(--ui-muted);
     }
   `]
 })

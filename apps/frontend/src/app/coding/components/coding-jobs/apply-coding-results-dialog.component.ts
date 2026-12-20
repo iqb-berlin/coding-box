@@ -99,7 +99,7 @@ export interface ApplyCodingResultsDialogResult {
     h2 {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     mat-dialog-content {
@@ -109,21 +109,21 @@ export interface ApplyCodingResultsDialogResult {
     .info-box,
     .warning-box {
       display: flex;
-      gap: 12px;
-      padding: 12px;
-      margin: 16px 0;
-      border-radius: 4px;
+      gap: var(--space-compact);
+      padding: var(--space-compact);
+      margin: var(--space-md) 0;
+      border-radius: var(--radius-sm);
       line-height: 1.4;
     }
 
     .info-box {
-      background: #e8f3ff;
-      color: #0d4778;
+      background: var(--ui-info-tint);
+      color: var(--ui-info-strong);
     }
 
     .warning-box {
-      background: #fff3e0;
-      color: #7a3f00;
+      background: var(--ui-warning-tint);
+      color: var(--ui-warning);
     }
 
     .info-box mat-icon,
@@ -134,28 +134,28 @@ export interface ApplyCodingResultsDialogResult {
     .summary-grid {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-      margin: 16px 0;
+      gap: var(--space-sm);
+      margin: var(--space-md) 0;
     }
 
     .summary-grid div {
       display: flex;
       flex-direction: column;
-      gap: 2px;
-      padding: 10px;
-      border: 1px solid #e0e0e0;
-      border-radius: 4px;
-      background: #fafafa;
+      gap: var(--space-2xs);
+      padding: var(--space-sm-plus);
+      border: 1px solid var(--ui-line);
+      border-radius: var(--radius-sm);
+      background: var(--ui-surface-raised);
     }
 
     .summary-grid strong {
-      font-size: 18px;
+      font-size: var(--type-title);
       font-weight: 600;
     }
 
     .summary-grid span {
-      color: #666;
-      font-size: 12px;
+      color: var(--ui-muted);
+      font-size: var(--type-caption);
     }
   `]
 })

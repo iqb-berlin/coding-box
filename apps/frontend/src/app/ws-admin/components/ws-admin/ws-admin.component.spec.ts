@@ -3,7 +3,8 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateModule } from '@ngx-translate/core';
-import { MatTabsModule } from '@angular/material/tabs';
+import { MatTabNav, MatTabsModule } from '@angular/material/tabs';
+import { By } from '@angular/platform-browser';
 import { ActivatedRoute } from '@angular/router';
 import { of } from 'rxjs';
 import { WsAdminComponent } from './ws-admin.component';
@@ -133,6 +134,26 @@ describe('WsAdminComponent', () => {
       'ws-admin.coding-overview',
       'ws-admin.manual-coding'
     ]);
+  });
+
+  it('brings the active tab back into view when the workspace gets narrower', () => {
+    renderNavLinks(3, true);
+    const navigation = fixture.debugElement.query(By.directive(MatTabNav));
+    const scroll = jest.spyOn(navigation.injector.get(MatTabNav), 'scrollDistance', 'set');
+    const active = navigation.nativeElement.querySelectorAll('a')[3];
+    active.classList.add('active-link');
+    Object.defineProperty(navigation.nativeElement.parentElement, 'clientWidth', { value: 360 });
+    Object.defineProperties(active, {
+      offsetLeft: { value: 440 },
+      offsetWidth: { value: 120 }
+    });
+
+    const viewport = navigation.nativeElement.querySelector('.mat-mdc-tab-link-container');
+    Object.defineProperty(viewport, 'clientWidth', { value: 280 });
+    window.dispatchEvent(new Event('resize'));
+    fixture.detectChanges();
+
+    expect(scroll).toHaveBeenCalledWith(360);
   });
 
   it('should render full navigation without own coding jobs for study managers without canCode', () => {

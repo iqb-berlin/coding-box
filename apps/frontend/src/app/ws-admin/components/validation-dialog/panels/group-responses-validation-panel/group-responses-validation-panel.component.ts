@@ -6,12 +6,12 @@ import {
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTableModule, MatTableDataSource } from '@angular/material/table';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { Subscription } from 'rxjs';
+import { ProgressComponent } from '../../../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../../../shared/utils/ui-translator';
 import { ValidationTaskDto } from '../../../../../models/validation-task.dto';
 import {
@@ -44,7 +44,7 @@ interface GroupResponsesValidationResult {
     MatExpansionModule,
     MatButtonModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTableModule,
     MatPaginatorModule,
     MatIconModule,
@@ -58,49 +58,49 @@ interface GroupResponsesValidationResult {
       .validation-result {
         display: flex;
         align-items: center;
-        margin: 10px 0;
-        padding: 8px 16px;
-        border-radius: 4px;
+        margin: var(--space-sm-plus) 0;
+        padding: var(--space-sm) var(--space-md);
+        border-radius: var(--radius-sm);
         font-weight: 500;
       }
 
       .validation-success {
-        background-color: rgba(76, 175, 80, 0.1);
-        color: #4caf50;
-        border: 1px solid #4caf50;
+        background-color: color-mix(in srgb, var(--ui-success-accent) 10%, transparent);
+        color: var(--ui-success);
+        border: 1px solid var(--ui-success-accent);
       }
 
       .validation-error {
-        background-color: rgba(244, 67, 54, 0.1);
-        color: #f44336;
-        border: 1px solid #f44336;
+        background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+        color: var(--ui-error);
+        border: 1px solid var(--ui-error-accent);
       }
 
       .validation-result mat-icon {
-        margin-right: 8px;
+        margin-right: var(--space-sm);
       }
 
       .loading-container {
         display: flex;
         align-items: center;
-        margin: 10px 0;
+        margin: var(--space-sm-plus) 0;
       }
 
       .loading-text {
-        margin-left: 8px;
+        margin-left: var(--space-sm);
       }
 
       .actions-container {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 16px;
+        gap: var(--space-sm);
+        margin-bottom: var(--space-md);
       }
 
       .validation-actions {
         display: flex;
         flex-wrap: wrap;
-        gap: 8px;
+        gap: var(--space-sm);
         align-items: center;
       }
 

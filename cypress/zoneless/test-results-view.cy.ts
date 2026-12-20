@@ -1,6 +1,42 @@
 describe('zoneless test-results view', () => {
   afterEach(() => { cy.task('deferred:reset'); });
 
+  it('keeps transfer options readable and returns focus to the trigger on a small screen', () => {
+    cy.viewport(320, 844);
+    cy.mockKeycloakAuthentication();
+    cy.stubWorkspace({ workspaceId: 5 });
+    cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
+    cy.intercept('GET', '**/api/admin/workspace/5/test-results/?*', { body: { data: [], total: 0 } });
+    cy.intercept('GET', '**/api/admin/workspace/5/test-results/overview', {
+      body: {
+        testPersons: 0, testGroups: 0, uniqueBooklets: 0, uniqueUnits: 0, uniqueResponses: 0,
+        responseStatusCounts: {}, sessionBrowserCounts: {}, sessionOsCounts: {}, sessionScreenCounts: {}
+      }
+    }).as('overview');
+    cy.intercept('GET', '**/api/admin/workspace/5/results/export/jobs', { body: [] });
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.window().then(window => { window.location.hash = '/workspace-admin/5/test-results'; });
+    cy.wait('@overview');
+
+    for (const label of ['Import', 'Export']) {
+      cy.contains('coding-box-test-results .action-bar button', label).as('trigger').focus().should('have.focus');
+      cy.press(Cypress.Keyboard.Keys.SPACE);
+      const dialog = `coding-box-test-results-${label.toLowerCase()}-dialog`;
+      cy.get(`${dialog} button[mat-list-item]`).first().should('have.focus');
+      cy.get(`${dialog} button[mat-list-item]`).each(button => {
+        const bounds = button[0].getBoundingClientRect();
+        const hint = button.find('[matListItemLine]')[0].getBoundingClientRect();
+        expect(bounds.left).to.be.at.least(0);
+        expect(bounds.right).to.be.at.most(320);
+        expect(hint.bottom).to.be.at.most(bounds.bottom);
+      });
+      cy.get('body').type('{esc}');
+      cy.get(dialog).should('not.exist');
+      cy.get('@trigger').should('have.focus');
+    }
+  });
+
   for (const leaveView of [false, true]) {
     it(leaveView ? 'tracks an accepted response upload after leaving its starting view' :
       'uploads responses and refreshes the overview after processing', () => {
@@ -126,7 +162,7 @@ describe('zoneless test-results view', () => {
         .should('contain.text', 'Antworten hochladen')
         .and('contain.text', 'Logs hochladen');
       cy.get('coding-box-test-results-import-dialog')
-        .contains('mat-list-item', 'Antworten hochladen').click();
+        .contains('button', 'Antworten hochladen').click();
       cy.get('coding-box-test-results input[accept=".json,.zip,.csv"]')
         .first()
         .selectFile({
@@ -179,6 +215,9 @@ describe('zoneless test-results view', () => {
         .should('contain.text', 'Upload-Ergebnis');
       cy.get('coding-box-test-results-import-progress-dialog').should('not.exist');
       if (!leaveView) {
+        cy.viewport(1366, 900);
+        cy.get('coding-box-test-results-upload-result-dialog [mat-dialog-content]')
+          .should('have.css', 'max-height', '720px');
         cy.contains('coding-box-test-results .overview-metric', 'Testpersonen')
           .find('.value').should('have.text', '4');
       }

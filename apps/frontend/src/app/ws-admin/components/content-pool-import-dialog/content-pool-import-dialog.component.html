@@ -40,10 +40,9 @@
           <span>{{ importProgressValue }}%</span>
         }
       </div>
-      <mat-progress-bar
-        [mode]="importProgressMode"
-        [value]="importProgressValue">
-      </mat-progress-bar>
+      <coding-box-progress
+        [label]="importProgressText"
+        [percent]="importProgressMode === 'determinate' ? importProgressValue : null" />
     </div>
   }
 

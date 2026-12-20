@@ -62,6 +62,23 @@ describe('Chart.js bar charts without Zone or the Angular animations engine', ()
     expect(fixture.nativeElement.querySelector('tbody th').textContent).toBe('Replacement');
   });
 
+  it('reads the document palette before a tab attaches the chart to the DOM', async () => {
+    const theme = document.documentElement.style;
+    const previous = theme.getPropertyValue('--ui-chart-series');
+    try {
+      theme.setProperty('--ui-chart-series', '#112233, #445566');
+      const host: HTMLElement = fixture.nativeElement;
+      host.remove();
+      expect(host.querySelector('canvas')?.isConnected).toBe(false);
+      fixture.componentRef.setInput('results', ['A', 'B', 'C'].map(name => ({ name, value: 1 })));
+      await fixture.whenStable();
+      expect(chart().data.datasets[0].backgroundColor).toEqual(['#112233', '#445566', '#112233']);
+    } finally {
+      if (previous) theme.setProperty('--ui-chart-series', previous);
+      else theme.removeProperty('--ui-chart-series');
+    }
+  });
+
   it('keeps empty, zero and invalid values finite without dropping duplicate categories', async () => {
     expect(chart().getDatasetMeta(0).data).toHaveLength(0);
     fixture.componentRef.setInput('results', [0, -1, Number.NaN, Number.POSITIVE_INFINITY].map(value => ({ name: 'Same', value })));

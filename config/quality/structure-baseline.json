@@ -796,13 +796,13 @@
     },
     "apps/frontend/src/app/coding/components/code-selector/code-selector.component.ts": {
       "file": {
-        "max-lines": 899
+        "max-lines": 897
       },
       "functions": {}
     },
     "apps/frontend/src/app/coding/components/coder-training/coder-training.component.ts": {
       "file": {
-        "max-lines": 1359
+        "max-lines": 1296
       },
       "functions": {}
     },
@@ -830,7 +830,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-job-definitions/coding-job-definitions.component.ts": {
       "file": {
-        "max-lines": 1016
+        "max-lines": 1002
       },
       "functions": {}
     },
@@ -842,7 +842,7 @@
     },
     "apps/frontend/src/app/coding/components/coding-jobs/coding-jobs.component.ts": {
       "file": {
-        "max-lines": 1242
+        "max-lines": 1228
       },
       "functions": {}
     },
@@ -859,13 +859,13 @@
     },
     "apps/frontend/src/app/coding/components/coding-management/coding-management.component.ts": {
       "file": {
-        "max-lines": 1236
+        "max-lines": 1017
       },
       "functions": {}
     },
     "apps/frontend/src/app/coding/components/coding-results-comparison/coding-results-comparison.component.ts": {
       "file": {
-        "max-lines": 1301
+        "max-lines": 1241
       },
       "functions": {}
     },
@@ -905,11 +905,11 @@
     },
     "apps/frontend/src/app/replay/components/replay/replay.component.ts": {
       "file": {
-        "max-lines": 1237
+        "max-lines": 1230
       },
       "functions": {
         "class ReplayComponent#1/method onKeyDown#1": {
-          "complexity": 31
+          "complexity": 25
         }
       }
     },
@@ -952,7 +952,7 @@
     },
     "apps/frontend/src/app/ws-admin/components/files-validation-result/files-validation.component.ts": {
       "file": {
-        "max-lines": 1305
+        "max-lines": 1302
       },
       "functions": {
         "class FilesValidationDialogComponent#1/method openMetadataFile#1": {
@@ -1002,13 +1002,13 @@
     },
     "apps/frontend/src/app/ws-admin/components/test-results/test-results.component.ts": {
       "file": {
-        "max-lines": 1224
+        "max-lines": 1209
       },
       "functions": {}
     },
     "apps/frontend/src/app/ws-admin/components/variable-analysis-dialog/variable-analysis-dialog.component.ts": {
       "file": {
-        "max-lines": 874
+        "max-lines": 863
       },
       "functions": {}
     },

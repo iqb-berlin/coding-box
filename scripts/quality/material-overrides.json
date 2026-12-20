@@ -1,0 +1,6 @@
+{
+  "styles.scss": {"deep": 0, "important": 0, "mdc": 1},
+  "styles/_tab-layout.scss": {"deep": 0, "important": 0, "mdc": 7},
+  "styles/_workspace-overlays.scss": {"deep": 0, "important": 4, "mdc": 0},
+  "styles/_workspace-surfaces.scss": {"deep": 0, "important": 0, "mdc": 5}
+}

@@ -44,6 +44,8 @@ describe('Zoneless asynchronous coding dialogs', () => {
     cy.get('coding-box-home').should('be.visible');
     cy.window().then(win => { win.location.hash = '/workspace-admin/5/coding/management'; });
     cy.wait(['@activeReset', '@readiness']);
+    cy.contains('.app-header h1', 'E2E Workspace').should('be.visible');
+    cy.contains('.navigation [aria-selected="true"]', 'Kodierübersicht').should('be.visible');
     cy.get('coding-box-coding-management .action-buttons-toolbar').should('be.visible');
   }
 

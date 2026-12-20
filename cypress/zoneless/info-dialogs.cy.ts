@@ -167,10 +167,12 @@ describe('Zoneless information dialogs from the results table', () => {
       cy.get('coding-box-test-results-flat-table').contains('button', info.id).click();
       cy.wait('@info').its('response.statusCode').should('equal', 500);
       cy.get(info.selector).should('not.exist');
-      cy.get('mat-snack-bar-container').should('contain.text', 'Fehler beim Laden');
-      cy.get('coding-box-error-message-display .other-error').should('have.length', 1).should('be.visible')
-        .find('button.close-button').click();
-      cy.get('coding-box-error-message-display .other-error').should('not.exist');
+      cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
+      cy.get('coding-box-error-message-display .backend-outage').should('have.length', 1).and('be.visible');
+      cy.get('mat-snack-bar-container, .other-error').should('not.exist');
+      cy.get('.backend-outage button').click();
+      cy.wait('@ready');
+      cy.get('.backend-outage').should('not.exist');
       cy.get('coding-box-test-results-flat-table').contains('button', info.id).click();
       cy.wait('@info').its('response.statusCode').should('equal', 200);
       cy.get(info.selector).should('contain.text', info.id);

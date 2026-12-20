@@ -1,0 +1,50 @@
+@use '../../styles/layout';
+
+:host {
+  @include layout.split-view(1200px);
+  overflow: hidden;
+}
+
+:host(.resizing) {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.panel {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+  flex: 0 0 calc(var(--split-panel-width) + var(--split-panel-inset, 0px));
+}
+
+.resize-handle {
+  flex: 0 0 5px;
+  position: relative;
+  z-index: 5;
+  cursor: col-resize;
+  touch-action: none;
+  background-color: var(--ws-line, var(--ui-line));
+  transition: background-color 0.15s ease;
+
+  &:hover, &:active, &:focus-visible {
+    background-color: var(--ui-brand);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--ui-focus);
+    outline-offset: 1px;
+  }
+
+  @media (pointer: coarse) {
+    &::before {
+      content: '';
+      position: absolute;
+      inset: 0 calc(-1 * var(--space-sm-plus));
+    }
+  }
+}
+
+@media (max-width: 1200px) {
+  .resize-handle { display: none; }
+  .panel { flex-basis: var(--split-stacked-size, auto); }
+}

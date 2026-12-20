@@ -45,7 +45,9 @@ describe('SystemNotificationBannerComponent', () => {
     const element = fixture.nativeElement as HTMLElement;
     expect(element.textContent).toContain('Geplanter Ausfall');
     expect(element.textContent).toContain('Die Anwendung ist nicht erreichbar.');
-    expect(element.querySelector('.severity-critical')).not.toBeNull();
+    const region = element.querySelector('[role="region"]');
+    expect(region?.getAttribute('tabindex')).toBe('0');
+    expect(region?.querySelector('.severity-critical')).toBeTruthy();
     expect(element.querySelector('.time-window')).not.toBeNull();
   });
 

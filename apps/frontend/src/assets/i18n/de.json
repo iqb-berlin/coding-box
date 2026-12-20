@@ -34,8 +34,7 @@
   "errors": {
     "requires-study-manager-access": "Diese Funktion erfordert Studienadministrator-Zugriff",
     "requires-coding-manager-access": "Diese Funktion erfordert Kodierungsmanager-Zugriff",
-    "insufficient-permissions": "Unzureichende Berechtigungen für diese Aktion",
-    "backend-unavailable": "Backend ist nicht verfügbar. Bitte versuchen Sie es später erneut."
+    "insufficient-permissions": "Unzureichende Berechtigungen für diese Aktion"
   },
   "filter-by": "Filtern nach...",
   "hour": "Uhr",
@@ -1001,10 +1000,8 @@
     "general": "Fehler: {{error}}",
     "noWorkspaceSelected": "Kein Workspace ausgewählt",
     "unknown": "Unbekannter Fehler",
-    "backend_unavailable_title": "Backend nicht verfügbar",
-    "backend_unavailable_message": "Der Backend-Server ist derzeit nicht erreichbar.",
-    "backend_unavailable_consequences": "Daten können nicht gespeichert oder geladen werden. Arbeiten Sie nicht weiter, um Datenverlust zu vermeiden.",
-    "backend_unavailable_solution": "Bitte prüfen Sie Ihre Internetverbindung oder versuchen Sie es später erneut. Falls der Fehler bestehen bleibt, wenden Sie sich an den Administrator.",
+    "backend_unavailable_title": "Verbindung zum Server unterbrochen",
+    "backend_unavailable_message": "Speichern ist derzeit nicht möglich. Bitte versuchen Sie es erneut, sobald dieser Hinweis verschwindet.",
     "reauthentication_title": "Anmeldung erforderlich",
     "reauthentication_message": "Ihre Sitzung ist abgelaufen oder Sie sind nicht mehr angemeldet. Nicht gespeicherte Eingaben können erst nach erneuter Anmeldung gespeichert werden.",
     "login_button": "Anmelden",
@@ -1049,6 +1046,7 @@
       "title": "Kommentar zum Kodierjob",
       "label": "Kommentar",
       "placeholder": "Geben Sie einen Kommentar zu diesem Kodierjob ein...",
+      "save-failed": "Der Kommentar konnte nicht gespeichert werden. Bitte versuchen Sie es erneut.",
       "save": "Speichern",
       "cancel": "Abbrechen"
     },
@@ -2970,6 +2968,8 @@
     "info-desc": "Jobdefinitionen dienen als Planungsvorlagen für Ihre Kodierjobs. Hier legen Sie vorab fest, welche Variablen bearbeitet werden sollen und wie viele Kodierer für Einfach- oder Doppelkodierungen eingesetzt werden. Sobald eine Definition geprüft und freigegeben wurde, können daraus die konkreten Kodierjobs für die Kodierer erzeugt werden.",
     "create-new": "Neue Definition erstellen",
     "loading": "Lade Jobdefinitionen...",
+    "load-failed": "Die Jobdefinitionen konnten nicht geladen werden.",
+    "retry": "Erneut versuchen",
     "bulk-creation-in-progress": "Kodier-Jobs werden erstellt...",
     "table-headers": {
       "id": "ID",
@@ -3460,7 +3460,6 @@
       "clear-replay-anchor": "Replay-Anchor zurücksetzen",
       "open-unit-info": "Unit-Definition anzeigen",
       "open-coding-scheme": "Kodierungsschema öffnen",
-      "dismiss-backend-unavailable": "Meldung schließen",
       "dismiss-error": "Fehlermeldung schließen",
       "toggle-booklet-expand": "Aufgaben des Testhefts ein- oder ausblenden",
       "delete-note": "Notiz löschen",
@@ -3696,6 +3695,11 @@
     "no-anomalies": "Keine Log-Auffälligkeiten für dieses Testheft erkannt."
   },
   "ui-text": {
+    "action-groups": {
+      "coding": "Kodieren und Vergleichen",
+      "manage": "Kodieraufträge verwalten",
+      "dataset": "Datensätze auswählen"
+    },
     "coding-statistics": {
       "status-load-failed": "Der Status der Kodierstatistik konnte nicht geladen werden."
     },
@@ -4323,8 +4327,7 @@
       "version": "Version {{version}}"
     },
     "error-message-display": {
-      "consequences": "Konsequenzen:",
-      "solution": "Lösung:"
+      "check-connection": "Verbindung prüfen"
     },
     "item-list-dialog": {
       "title": "Itemliste",
@@ -5194,6 +5197,7 @@
       "rows-to-update": "Zu aktualisierende Zeilen: {{updatedRows}}",
       "row-action": "{{updatedRows}} Zeilen werden {{value2}}",
       "preview-hint": "Dies ist eine Vorschau. Die Änderungen wurden noch nicht angewendet.",
+      "progress-label": "Importfortschritt",
       "importing": "Import läuft... {{value1}}%",
       "items-per-page": "Einträge pro Seite",
       "cancel-preview": "Vorschau abbrechen",
@@ -5384,6 +5388,7 @@
       "access-denied": "Sie haben keinen Zugriff auf diesen Bereich."
     },
     "replay": {
+      "panel-width": "Breite des Kodierbereichs",
       "token-missing": "Kein Authorisierungs-Token angegeben",
       "invalid-url-parameters": "Ungültige Anzahl an Parametern in der URL vorhanden",
       "invalid-auth-token": "Authentisierungs-Token ist ungültig",

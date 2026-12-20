@@ -50,9 +50,9 @@ describe('Zoneless manual preparation workflows', () => {
     return { wait, release };
   }
 
-  function setup(isAdmin = true, accessLevel = 3): void {
+  function setup(isAdmin = true, accessLevel = 3, workspaceName?: string): void {
     cy.mockKeycloakAuthentication('e2e-user', isAdmin ? ['admin'] : []);
-    cy.stubWorkspace({ workspaceId: 5, isAdmin, accessLevel });
+    cy.stubWorkspace({ workspaceId: 5, isAdmin, accessLevel, workspaceName });
     cy.intercept('GET', '**/api/workspace/5/settings/*', { body: { value: '{"enabled":false}' } });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/reset-version/active', { body: { hasActiveJob: false } });
     cy.intercept('GET', '**/api/admin/workspace/5/coding/readiness?*', { body: null });
@@ -124,6 +124,53 @@ describe('Zoneless manual preparation workflows', () => {
     });
   }
 
+  it('keeps import reachable below wrapped tabs and a system notice in landscape', () => {
+    cy.viewport(568, 320);
+    setup(true, 3, 'Vergleichsarbeiten Mathematik und Deutsch – Jahrgang 3 – Schuljahr 2025/26');
+    cy.intercept('GET', '**/api/system-notifications/active', { body: [{
+      id: 1, type: 'maintenance', severity: 'critical', title: 'Wartungsfenster',
+      message: 'Auswertung wird aktuell neu berechnet. Die Eingabe von Kodierungen ist weiterhin möglich.',
+      dismissible: false, updatedAt: '2026-12-01T10:00:00Z'
+    }] });
+    openManual();
+    cy.get('.notification-list').should('be.visible');
+    cy.get('.manual-coding-tabs [role="tab"]').should('have.length', 5);
+    cy.contains('.header-actions button', 'Kodierungen importieren')
+      .then(button => button[0].scrollIntoView({ block: 'center' }));
+    cy.contains('.header-actions button', 'Kodierungen importieren').should(([button]) => {
+      const rect = button.getBoundingClientRect();
+      const hit = button.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(button.contains(hit), 'import button receives pointer events').to.equal(true);
+    });
+  });
+
+  it('keeps keyboard focus below wrapped tabs with a long system notice', () => {
+    cy.viewport(320, 660);
+    setup(true, 3, 'Vergleichsarbeiten Mathematik und Deutsch – Jahrgang 3 – Schuljahr 2025/26');
+    cy.intercept('GET', '**/api/system-notifications/active', { body: [{
+      id: 1, type: 'maintenance', severity: 'critical', title: 'Wartungsfenster',
+      message: 'Auswertung wird aktuell neu berechnet. Die Eingabe von Kodierungen ist weiterhin möglich. '.repeat(4),
+      dismissible: false, updatedAt: '2026-12-01T10:00:00Z'
+    }] });
+    openManual();
+    cy.get('.notification-list').should('be.visible');
+    cy.get('.threshold-control input').should('be.enabled');
+    cy.document().then(doc => doc.fonts.ready);
+    const checkFocus = (selector: string) => cy.focused().should(([control]) => {
+      expect(control.matches(selector), selector).to.equal(true);
+      const rect = control.getBoundingClientRect();
+      const hit = control.ownerDocument.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      expect(control.contains(hit), 'focused control is not covered').to.equal(true);
+    });
+    cy.get('.manual-coding-tabs [role=tab][aria-selected=true]').focus();
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    checkFocus('.header-actions button').should('contain.text', 'Kodierungen importieren');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.focused().should('contain.text', 'Aktualisieren');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    checkFocus('.threshold-control input');
+  });
+
   it('shows the full duplicate count with five occurrence previews', () => {
     setup();
     let started = false;
@@ -188,8 +235,9 @@ describe('Zoneless manual preparation workflows', () => {
     setup();
     openManual();
     cy.get('coding-box-manual-coding-preparation-view .aggregation-config').should('be.visible');
+    cy.get('.variable-bundle-container .manual-section-title').should('have.css', 'color', 'rgb(0, 96, 100)');
     cy.get('coding-box-manual-coding-preparation-view .aggregation-config .subsection-title')
-      .should('have.css', 'color', 'rgb(25, 118, 210)');
+      .should('have.css', 'color', 'rgb(0, 96, 100)');
     cy.contains('.manual-coding-tabs [role="tab"]', 'Planung').click();
     cy.contains('#manual-planning button', 'Aktualisieren').click();
     cy.get('coding-box-coding-job-definitions .info-button').click();
@@ -340,9 +388,11 @@ describe('Zoneless manual preparation workflows', () => {
       .as('trainingChunk');
     cy.contains('#manual-support button', 'Kodierschulung erstellen').click();
     cy.get('.coder-training-modal [role="status"]').should('contain.text', 'Ansicht wird geladen');
+    cy.focused().should('match', '.coder-training-modal[role="dialog"][aria-modal="true"]');
     cy.get('.coder-training-modal').then(modal => settleFiniteAncestorAnimations(modal[0]));
     cy.contains('.coder-training-modal button', 'Schließen').click({ scrollBehavior: false });
     cy.get('.coder-training-overlay').should('not.exist');
+    cy.focused().should('contain.text', 'Kodierschulung erstellen');
     cy.then(() => download.release());
     cy.wait('@trainingChunk');
     cy.get('coding-box-coder-training').should('not.exist');
@@ -891,6 +941,7 @@ describe('Zoneless manual preparation workflows', () => {
   }
 
   it('recovers from a delayed bulk preview failure, renders the server distribution and creates only after confirmation', () => {
+    cy.viewport(1440, 900);
     setup();
     let previews = 0;
     let creates = 0;
@@ -910,12 +961,19 @@ describe('Zoneless manual preparation workflows', () => {
     openBulk();
     cy.wait('@preview').its('response.statusCode').should('eq', 500);
     cy.get('coding-box-coding-job-bulk-creation-dialog').should('not.exist');
-    cy.get('coding-box-error-message-display .close-button').each(button => cy.wrap(button).click());
-    cy.get('coding-box-error-message-display .close-button').should('not.exist');
+    cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
+    cy.get('coding-box-error-message-display .backend-outage').should('have.length', 1).and('be.visible');
+    cy.get('.backend-outage button').click();
+    cy.wait('@ready');
+    cy.get('.backend-outage').should('not.exist');
     cy.contains('coding-box-coding-job-definitions tr', 'Browser definition').find('.primary-row-action').click();
     cy.wait('@preview').its('response.statusCode').should('eq', 200);
     cy.get('coding-box-coding-job-bulk-creation-dialog').as('bulk');
     cy.get('@bulk').find('.matrix-header').should('contain.text', 'Coder A').and('contain.text', 'Coder B');
+    cy.get('@bulk').find('.dialog-actions').should($footer => {
+      const dialogWidth = $footer.closest('mat-dialog-container')[0].clientWidth;
+      expect($footer[0].offsetWidth).to.be.closeTo(dialogWidth, 1);
+    });
     cy.get('@bulk').find('.matrix-row').first().find('.data-cell').each(cell => {
       cy.wrap(cell).invoke('text').should('match', /^\s*5\s*$/);
     });
@@ -956,6 +1014,7 @@ describe('Zoneless manual preparation workflows', () => {
     cy.intercept('GET', '**/api/admin/users/access/6', { body: [] });
     cy.intercept('GET', '**/api/admin/workspace/6/coders', { body: { data: [], total: 0 } });
     cy.intercept('GET', '**/api/admin/workspace/6/coding/coder-trainings', { body: [] });
+    cy.intercept('GET', '**/api/admin/workspace/6/coding/job-definitions', { body: [] });
     cy.intercept('GET', '**/api/wsg-admin/workspace/6/coding-job?*', { body: { data: [], total: 0, page: 1, limit: 1 } });
   }
 

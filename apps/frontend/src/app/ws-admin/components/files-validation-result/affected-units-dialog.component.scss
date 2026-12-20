@@ -3,6 +3,6 @@
 }
 
 cdk-virtual-scroll-viewport {
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  border-radius: var(--radius-md);
 }

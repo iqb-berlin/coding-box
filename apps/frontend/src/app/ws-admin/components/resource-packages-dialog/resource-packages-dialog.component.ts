@@ -20,7 +20,6 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { SelectionModel } from '@angular/cdk/collections';
 import { MatIcon } from '@angular/material/icon';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
-import { MatProgressBar } from '@angular/material/progress-bar';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatAnchor, MatButton, MatIconButton } from '@angular/material/button';
 import { DatePipe, DecimalPipe } from '@angular/common';
@@ -28,6 +27,7 @@ import { Subject, Subscription } from 'rxjs';
 import { debounceTime } from 'rxjs/operators';
 import { HttpErrorResponse, HttpEventType, HttpResponse } from '@angular/common/http';
 import { MatTooltip } from '@angular/material/tooltip';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { SearchFilterComponent } from '../../../shared/search-filter/search-filter.component';
 import { ResourcePackageService } from '../../../shared/services/response/resource-package.service';
@@ -56,7 +56,7 @@ export interface ResourcePackagesDialogData {
     MatHeaderRow,
     MatRow,
     MatProgressSpinner,
-    MatProgressBar,
+    ProgressComponent,
     MatCheckbox,
     MatTable,
     MatAnchor,

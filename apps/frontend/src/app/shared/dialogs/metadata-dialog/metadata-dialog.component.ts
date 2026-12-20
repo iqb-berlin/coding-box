@@ -177,7 +177,7 @@ export interface MetadataDialogData {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding-right: 24px;
+      padding-right: var(--space-lg);
     }
 
     .spinner-container {
@@ -188,7 +188,7 @@ export interface MetadataDialogData {
     }
 
     .selection-container {
-      padding: 1rem 1rem 0;
+      padding: var(--space-md) var(--space-md) 0;
     }
 
     mat-form-field {
@@ -196,17 +196,17 @@ export interface MetadataDialogData {
     }
 
     .item-info {
-      padding: 1rem;
-      background: #f5f5f5;
-      border-radius: 4px;
-      margin: 0 1rem;
+      padding: var(--space-md);
+      background: var(--ui-canvas);
+      border-radius: var(--radius-sm);
+      margin: 0 var(--space-md);
       display: flex;
       flex-direction: column;
-      gap: 0.5rem;
+      gap: var(--space-sm);
     }
 
     .metadata-container {
-      padding: 1rem;
+      padding: var(--space-md);
     }
   `]
 })

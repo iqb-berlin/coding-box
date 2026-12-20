@@ -50,7 +50,7 @@ import type { ResetVersionDialogResult } from './reset-version-dialog.component'
     ul {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px 16px;
+      gap: var(--space-sm) var(--space-md);
       list-style: none;
       padding: 0;
     }

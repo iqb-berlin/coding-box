@@ -19,6 +19,7 @@ import {
   SUPPRESS_AUTH_ERROR_REDIRECT,
   SUPPRESS_GLOBAL_HTTP_ERROR
 } from './http-error-context';
+import { BackendOutageService, wasReportedAsBackendOutage } from '../services/backend-outage.service';
 import { AppService } from '../services/app.service';
 import { AuthService } from '../services/auth.service';
 import { SERVER_URL } from '../../injection-tokens';
@@ -37,7 +38,6 @@ describe('authInterceptor', () => {
       requireReAuthentication: jest.fn(),
       addErrorMessage: jest.fn(),
       recordAuthProviderFailure: jest.fn(),
-      setBackendUnavailable: jest.fn(),
       needsReAuthentication: false,
       reAuthenticationReturnUrl: undefined
     } as unknown as jest.Mocked<AppService>;
@@ -120,6 +120,7 @@ describe('authInterceptor', () => {
       status: 503, statusText: 'Service Unavailable', headers: { 'X-Request-Id': 'provider-request' }
     });
     expect(appService.recordAuthProviderFailure).toHaveBeenCalledWith(code, 'provider-request');
+    expect(TestBed.inject(BackendOutageService).failure()).toBeNull();
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
     expect(appService.addErrorMessage).not.toHaveBeenCalled();
   });
@@ -334,7 +335,7 @@ describe('authInterceptor', () => {
     });
 
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
-    expect(appService.setBackendUnavailable).not.toHaveBeenCalled();
+    expect(TestBed.inject(BackendOutageService).failure()).toBeNull();
     expect(appService.addErrorMessage).not.toHaveBeenCalled();
     expect(snackBar.open).not.toHaveBeenCalled();
   });
@@ -364,24 +365,65 @@ describe('authInterceptor', () => {
 
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
     expect(appService.addErrorMessage).not.toHaveBeenCalled();
-    expect(appService.setBackendUnavailable).not.toHaveBeenCalled();
+    expect(TestBed.inject(BackendOutageService).failure()).toBeNull();
     expect(snackBar.open).not.toHaveBeenCalled();
   });
 
-  it.each([500, 999])('still reports an unhandled HTTP %s backend outage globally', async status => {
-    http.get('/api/workspaces').subscribe({ error: jest.fn() });
+  it.each([0, 500, 502, 503, 504, 999])('reports HTTP %s only through the central backend warning', async status => {
+    const onError = jest.fn();
+    http.get('/api/workspaces').subscribe({ error: onError });
     await Promise.resolve();
-    httpMock.expectOne('/api/workspaces').flush('Backend unavailable', {
-      status, statusText: 'Backend unavailable'
-    });
+    const request = httpMock.expectOne('/api/workspaces');
+    if (status === 0) {
+      request.error(new ProgressEvent('error'));
+    } else {
+      request.flush('Backend unavailable', { status, statusText: 'Backend unavailable' });
+    }
 
-    expect(appService.setBackendUnavailable).toHaveBeenCalledWith(true);
-    expect(snackBar.open).toHaveBeenCalledWith(
-      'Backend ist nicht verfügbar. Bitte versuchen Sie es später erneut.',
-      'Schließen',
-      expect.objectContaining({ duration: 0 })
-    );
-    expect(appService.addErrorMessage).toHaveBeenCalled();
+    expect(TestBed.inject(BackendOutageService).failure()?.status).toBe(status);
+    expect(wasReportedAsBackendOutage(onError.mock.calls[0][0])).toBe(true);
+    expect(snackBar.open).not.toHaveBeenCalled();
+    expect(appService.addErrorMessage).not.toHaveBeenCalled();
+  });
+
+  it('keeps a failed asset request out of the backend warning', () => {
+    http.get('/assets/example.json').subscribe({ error: jest.fn() });
+    httpMock.expectOne('/assets/example.json').flush({}, { status: 500, statusText: 'Error' });
+    expect(TestBed.inject(BackendOutageService).failure()).toBeNull();
+    expect(snackBar.open).not.toHaveBeenCalled();
+    expect(appService.addErrorMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks one outage until recovery without retrying writes or hiding unrelated errors', async () => {
+    jest.useFakeTimers();
+    try {
+      const outage = TestBed.inject(BackendOutageService);
+      http.post('/api/save', {}).subscribe({ error: jest.fn() });
+      http.get('/api/items').subscribe({ error: jest.fn() });
+      http.get('/api/invalid').subscribe({ error: jest.fn() });
+      await Promise.resolve();
+      httpMock.expectOne('/api/save').flush({}, { status: 500, statusText: 'Error' });
+      httpMock.expectOne('/api/items').flush({}, { status: 502, statusText: 'Bad Gateway' });
+      httpMock.expectOne('/api/invalid').flush({}, { status: 400, statusText: 'Bad Request' });
+      expect(appService.addErrorMessage).toHaveBeenCalledTimes(1);
+      expect(appService.addErrorMessage).toHaveBeenCalledWith(expect.objectContaining({ status: 400 }));
+      expect(outage.failure()?.status).toBe(500);
+      jest.advanceTimersByTime(10000);
+      outage.retry();
+      const check = httpMock.expectOne({ method: 'GET', url: 'api/health/ready' });
+      expect(check.request.headers.has('Authorization')).toBe(false);
+      check.flush({}, { status: 503, statusText: 'Unavailable' });
+      expect(outage.failure()?.status).toBe(500);
+      expect(appService.addErrorMessage).toHaveBeenCalledTimes(1);
+      expect(snackBar.open).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(10000);
+      httpMock.expectOne('api/health/ready').flush({ status: 'ok' });
+      expect(outage.failure()).toBeNull();
+      jest.advanceTimersByTime(30000);
+      httpMock.verify();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([

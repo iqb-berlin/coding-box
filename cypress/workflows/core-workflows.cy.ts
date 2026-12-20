@@ -157,7 +157,7 @@ describe('required workflows with real Keycloak, PostgreSQL and Redis', () => {
     cy.wait('@overview').its('response.body.testPersons').should('eq', 3);
     cy.get('coding-box-test-results .action-bar').contains('button', 'Import').click();
     cy.get('coding-box-test-results-import-dialog')
-      .contains('mat-list-item', 'Antworten hochladen').click();
+      .contains('button', 'Antworten hochladen').click();
     cy.fixture('replay-datasets/two-person-multipage/responses.csv', 'utf8').then((csv: string) => {
       const [header, firstResponse] = csv.trimEnd().split(/\r?\n/);
       const importedResponse = firstResponse

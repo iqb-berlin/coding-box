@@ -8,13 +8,13 @@
         <mat-icon>upload</mat-icon>
         {{ 'ui-text.resource-packages-dialog.upload' | translate }}
       </button>
-      <button type="button" mat-raised-button color="accent" [disabled]="isResourcePackageOperationActive()"
+      <button type="button" mat-stroked-button [disabled]="isResourcePackageOperationActive()"
         (click)="installGeoGebraPackage()"
         [matTooltip]="'ui-text.resource-packages-dialog.geogebra-download-hint' | translate">
         <mat-icon>add_circle</mat-icon>
         {{ hasGeoGebraPackage() ? ('ui-text.resource-packages-dialog.repair-geogebra' | translate) : 'GeoGebra installieren' }}
       </button>
-      <button type="button" mat-raised-button color="primary"
+      <button type="button" mat-stroked-button color="warn"
         [disabled]="isResourcePackageOperationActive() || resourcePackageSelection.selected.length === 0"
         (click)="deleteResourcePackages()">
         <mat-icon>delete</mat-icon>
@@ -34,7 +34,9 @@
         <span>{{ resourcePackageProgressPercent() }}%</span>
         }
       </div>
-      <mat-progress-bar [mode]="resourcePackageProgressMode()" [value]="resourcePackageProgressPercent()"></mat-progress-bar>
+      <coding-box-progress
+        [label]="resourcePackageOperationText()"
+        [percent]="resourcePackageProgressMode() === 'determinate' ? resourcePackageProgressPercent() : null" />
       @if (resourcePackageProgressLoadedBytes() > 0) {
       <p class="operation-progress-details">
         {{ formatBytes(resourcePackageProgressLoadedBytes()) }}

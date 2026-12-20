@@ -11,8 +11,10 @@
         </div>
         <span class="validation-busy-percent">{{ validationProgress() }}%</span>
       </div>
-      <mat-progress-bar class="validation-progress-bar" mode="determinate" [value]="validationProgress()">
-      </mat-progress-bar>
+      <coding-box-progress
+        class="validation-progress-bar"
+        [label]="'ui-text.test-files.validating' | translate"
+        [percent]="validationProgress()" />
       <div class="validation-progress-summary">
         <span>{{ 'ui-text.test-files.step-count' | translate: { completedValidationStepCount: (completedValidationStepCount), length: (validationProgressSteps.length) } }}</span>
       </div>
@@ -39,60 +41,62 @@
     }
   </div>
   }
-  <div class="fx-row-center-center-stretch fx-gap-20 upload-buttons">
-    <button type="button" mat-raised-button color="primary" (click)="testCenterImport()">
+  <coding-box-workspace-actions class="upload-buttons" [attr.aria-label]="'ws-admin.test-files' | translate">
+    <button primaryAction type="button" mat-stroked-button color="primary" (click)="testCenterImport()">
       <mat-icon>upload</mat-icon>
       {{ 'ui-text.test-files.test-center-import' | translate }}
     </button>
-    <button type="button" mat-raised-button color="primary" (click)="hiddenFileInput.click()"
+    <button primaryAction type="button" mat-flat-button color="primary" (click)="hiddenFileInput.click()"
       [matTooltip]="'file-upload.upload-test-files-tooltip' | translate">
       <mat-icon>upload</mat-icon>
       {{ 'file-upload.upload-test-files' | translate }}
     </button>
-    @if (contentPoolSettings().enabled) {
-      <button type="button"
-        mat-raised-button
-        color="accent"
-        [disabled]="isBusy() || isLoadingContentPoolConfig() || !contentPoolSettings().hasApplicationToken"
-        (click)="openContentPoolImportDialog()"
-        [matTooltip]="'ui-text.test-files.content-pool-import-hint' | translate">
-        <mat-icon>cloud_download</mat-icon>
-        {{ 'ui-text.test-files.content-pool-import' | translate }}
-      </button>
-      <button type="button"
-        mat-raised-button
-        color="accent"
-        [disabled]="isBusy() || !canUploadSelectedFilesToContentPool()"
-        (click)="openContentPoolUploadDialogForSelectedFiles()"
-        [matTooltip]="'ui-text.test-files.content-pool-upload-hint' | translate">
-        <mat-icon>cloud_upload</mat-icon>
-        {{ 'ui-text.test-files.content-pool-upload' | translate }}
-      </button>
-    }
-    <button type="button" mat-raised-button color="primary" [disabled]="isBusy() || tableCheckboxSelection.selected.length === 0"
+    <button listAction type="button" mat-button color="warn" [disabled]="isBusy() || tableCheckboxSelection.selected.length === 0"
       (click)="deleteFiles()">
       <mat-icon>delete</mat-icon>
       {{ 'ui-text.test-files.delete' | translate }}
     </button>
-    <button type="button" mat-raised-button color="primary" [disabled]="isBusy()" (click)="validateFiles()">
+    <button listAction type="button" mat-button color="primary" [disabled]="isBusy()" (click)="validateFiles()">
       <mat-icon>fact_check</mat-icon>
       {{ 'workspace.validate' | translate }}
     </button>
-    <button type="button" mat-raised-button color="primary" [disabled]="isBusy()" (click)="downloadAllFilesAsZip()">
+    <button listAction type="button" mat-button color="primary" [disabled]="isBusy()" (click)="downloadAllFilesAsZip()">
       <mat-icon>download</mat-icon>
       {{ 'export' | translate }}
     </button>
-    <button type="button" mat-raised-button color="primary" (click)="openResourcePackagesDialog()"
+    <ng-container detailAction>
+      @if (contentPoolSettings().enabled) {
+        <button type="button"
+          mat-button
+          color="primary"
+          [disabled]="isBusy() || isLoadingContentPoolConfig() || !contentPoolSettings().hasApplicationToken"
+          (click)="openContentPoolImportDialog()"
+          [matTooltip]="'ui-text.test-files.content-pool-import-hint' | translate">
+          <mat-icon>cloud_download</mat-icon>
+          {{ 'ui-text.test-files.content-pool-import' | translate }}
+        </button>
+        <button type="button"
+          mat-button
+          color="primary"
+          [disabled]="isBusy() || !canUploadSelectedFilesToContentPool()"
+          (click)="openContentPoolUploadDialogForSelectedFiles()"
+          [matTooltip]="'ui-text.test-files.content-pool-upload-hint' | translate">
+          <mat-icon>cloud_upload</mat-icon>
+          {{ 'ui-text.test-files.content-pool-upload' | translate }}
+        </button>
+      }
+    </ng-container>
+    <button detailAction type="button" mat-button color="primary" (click)="openResourcePackagesDialog()"
       matTooltip="{{ 'file-upload.upload-packages-tooltip' | translate }}">
       <mat-icon>archive</mat-icon>
       {{ 'ui-text.resource-packages-dialog.title' | translate }}
     </button>
-    <button type="button" mat-raised-button color="primary" (click)="openGithubReleasesDialog()"
+    <button detailAction type="button" mat-button color="primary" (click)="openGithubReleasesDialog()"
       [matTooltip]="'ui-text.test-files.github-hint' | translate">
       <mat-icon>cloud_download</mat-icon>
       {{ 'ui-text.test-files.github' | translate }}
     </button>
-  </div>
+  </coding-box-workspace-actions>
 
   <input #hiddenFileInput type="file" name="files" accept=".xml,.voud,.vocs,.vomd,.zip,.html" multiple [hidden]="true"
     (change)="onFileSelected($event.currentTarget)" />
@@ -106,7 +110,7 @@
         </coding-box-search-filter>
 
         <div class="filter-selects">
-          <mat-form-field appearance="outline" class="filter-select">
+          <mat-form-field appearance="outline" class="filter-select" subscriptSizing="dynamic">
             <mat-label>{{ 'file-upload.file_type' | translate }}</mat-label>
             <mat-select [(ngModel)]="selectedFileType" (selectionChange)="applyFilters()">
               <mat-option value="">{{ 'ui-text.test-files.all-file-types' | translate }}</mat-option>
@@ -118,7 +122,7 @@
             </mat-select>
           </mat-form-field>
 
-          <mat-form-field appearance="outline" class="filter-select">
+          <mat-form-field appearance="outline" class="filter-select" subscriptSizing="dynamic">
             <mat-label>{{ 'file-upload.file_size' | translate }}</mat-label>
             <mat-select [(ngModel)]="selectedFileSize" (selectionChange)="applyFilters()">
               @for (range of fileSizeRanges; track range) {
@@ -145,7 +149,7 @@
 
         <ng-container matColumnDef="selectCheckbox">
           <mat-header-cell *matHeaderCellDef class="fx-flex-row-fix-70">
-            <mat-checkbox [checked]="
+            <mat-checkbox color="primary" [aria-label]="'manual-coding-export.select-all' | translate" [checked]="
                 (tableCheckboxSelection
                   | hasSelectionValue
                     : tableCheckboxSelection.selected.length) &&
@@ -163,7 +167,7 @@
             </mat-checkbox>
           </mat-header-cell>
           <mat-cell *matCellDef="let row" class="fx-flex-row-fix-70">
-            <mat-checkbox [checked]="
+            <mat-checkbox color="primary" [aria-label]="row.filename" [checked]="
                 tableCheckboxSelection
                   | isSelected : row : tableCheckboxSelection.selected.length
               " (click)="$event.stopPropagation()" (change)="$event ? tableCheckboxSelection.toggle(row) : null">
@@ -180,7 +184,8 @@
               <mat-icon class="file-icon">{{
                 getFileIcon(element.file_type)
                 }}</mat-icon>
-              <span>{{ element.filename }}</span>
+              <button type="button" class="file-download" (click)="$event.stopPropagation(); downloadFile(element)"
+                [matTooltip]="element.filename">{{ element.filename }}</button>
             </div>
           </mat-cell>
         </ng-container>
@@ -226,7 +231,7 @@
     </div>
 
     @if (!isBusy() && dataSource.data.length === 0) {
-    <div class="empty-state">
+    <div class="empty-state" role="status">
       <mat-icon class="empty-icon">folder_open</mat-icon>
       <p class="empty-text">
         {{ 'ui-text.test-files.empty' | translate }}

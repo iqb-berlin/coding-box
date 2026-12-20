@@ -25,7 +25,7 @@ import {
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-workspaces',
   templateUrl: './workspaces.component.html',
-  styleUrls: ['./workspaces.component.scss'],
+  styleUrls: ['../../../shared/styles/directory.scss', './workspaces.component.scss'],
   imports: [WorkspacesMenuComponent, FormsModule, TranslateModule, WorkspacesSelectionComponent, MatProgressSpinnerModule]
 })
 export class WorkspacesComponent {

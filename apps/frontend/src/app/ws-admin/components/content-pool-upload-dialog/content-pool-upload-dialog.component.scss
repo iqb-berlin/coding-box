@@ -4,25 +4,25 @@
 }
 
 .info-text {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-md);
 }
 
 .selected-files {
   display: grid;
-  gap: 8px;
-  margin-bottom: 16px;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
 }
 
 .selected-files-title {
   display: flex;
   justify-content: space-between;
-  color: #424242;
+  color: var(--ui-ink);
   font-weight: 500;
 }
 
 .selected-files-list {
   display: grid;
-  gap: 6px;
+  gap: var(--space-xs-plus);
   max-height: 150px;
   overflow: auto;
 }
@@ -30,10 +30,10 @@
 .selected-file {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-sm);
   min-width: 0;
-  color: #333;
-  font-size: 0.9rem;
+  color: var(--ui-ink);
+  font-size: var(--type-label);
 }
 
 .selected-file span {
@@ -44,14 +44,14 @@
 .credentials-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--space-md);
 }
 
 .load-acps-actions {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin: 4px 0 16px;
+  gap: var(--space-compact);
+  margin: var(--space-xs) 0 var(--space-md);
 }
 
 .full-width {
@@ -60,16 +60,16 @@
 
 .upload-progress {
   display: grid;
-  gap: 8px;
-  margin-top: 4px;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
 }
 
 .progress-header {
   display: flex;
   justify-content: space-between;
-  gap: 16px;
-  color: #424242;
-  font-size: 0.875rem;
+  gap: var(--space-md);
+  color: var(--ui-ink);
+  font-size: var(--type-label);
   line-height: 1.4;
 }
 
@@ -79,8 +79,8 @@
 }
 
 .error-message {
-  margin-top: 12px;
-  color: #b00020;
+  margin-top: var(--space-compact);
+  color: var(--ui-error);
   font-weight: 500;
 }
 
