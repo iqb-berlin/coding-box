@@ -11,7 +11,9 @@ import {
 } from '@angular/material/dialog';
 import { MatList, MatListItem } from '@angular/material/list';
 import { MatButton } from '@angular/material/button';
-import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../utils/log-display';
+import {
+  filterAndSortLogs, formatLogSpan, formatLogTimestamp, logTime
+} from '../../utils/log-display';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -50,7 +52,7 @@ import { filterAndSortLogs, formatDuration, formatLogTimestamp } from '../../uti
             <div class="log-content">
               <div class="log-header">
                 <span class="log-key">{{ log.key }}</span>
-                <span class="log-timestamp">{{ formatTimestamp(log.ts) }}</span>
+                <span class="log-timestamp">{{ formatTimestamp(log.ts) ?? ('ui-text.log-dialog.unknown-time' | translate) }}</span>
               </div>
               <div class="log-parameter">{{ log.parameter }}</div>
             </div>
@@ -274,24 +276,10 @@ export class UnitLogsDialogComponent implements OnInit {
     this.calculateProcessingDuration();
   }
 
-  /**
-   * Calculates the time difference between CONTROLLER/POLLING and CONTROLLER/TERMINATED events
-   */
   private calculateProcessingDuration(): void {
-    const startLog = this.data.logs.find(log => log.key === 'STARTED');
-    const endLog = this.data.logs.find(log => log.key === 'ENDED');
-    if (startLog && endLog) {
-      const startTime = Number(startLog.ts);
-      const endTime = Number(endLog.ts);
-
-      if (!Number.isNaN(startTime) && !Number.isNaN(endTime)) {
-        // Calculate the difference in milliseconds
-        const durationMs = endTime - startTime;
-
-        // Store the duration for display
-        this.processingDuration = formatDuration(durationMs);
-      }
-    }
+    const start = this.data.logs.find(log => log.key === 'STARTED');
+    const end = this.data.logs.find(log => log.key === 'ENDED');
+    this.processingDuration = formatLogSpan(logTime(start?.ts), logTime(end?.ts));
   }
 
   protected readonly formatTimestamp = formatLogTimestamp;

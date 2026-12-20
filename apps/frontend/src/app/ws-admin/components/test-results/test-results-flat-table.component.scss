@@ -160,7 +160,39 @@ coding-box-action-group.flat-filter-actions {
   overflow-x: auto;
 }
 
+.log-evidence {
+  width: 185px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+
+  summary {
+    cursor: pointer;
+    white-space: normal;
+  }
+
+  &[open] mat-icon {
+    transform: rotate(180deg);
+  }
+}
+
+.filter-toggle, .compact-actions {
+  display: none;
+}
+
 @media (max-width: 768px) {
+  .flat-filter-bar:not(.expanded),
+  .mat-column-actions button:not(.compact-actions) {
+    display: none;
+  }
+
+  .filter-toggle, .compact-actions {
+    display: inline-flex;
+  }
+
+  .filter-toggle {
+    margin: var(--space-sm) 0;
+  }
+
   .flat-filter-field-xl {
     flex-basis: 150px;
   }
@@ -174,7 +206,15 @@ coding-box-action-group.flat-filter-actions {
     }
 
     .mat-column-actions {
-      min-width: 200px;
+      min-width: 48px;
+      padding: 0 var(--space-xs);
+      font-size: var(--type-caption);
+      white-space: normal;
+      background: var(--ui-surface);
+    }
+
+    .mat-column-logStatus {
+      white-space: normal;
     }
   }
 }

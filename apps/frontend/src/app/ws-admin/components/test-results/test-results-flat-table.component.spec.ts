@@ -21,6 +21,7 @@ import {
   FlatTestResultResponsesResponse,
   TestResultService
 } from '../../../shared/services/test-result/test-result.service';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import { TestResultsFlatTableComponent } from './test-results-flat-table.component';
 import { UnitNoteDto } from '../../../../../../../api-dto/unit-notes/unit-note.dto';
 
@@ -75,6 +76,7 @@ describe('TestResultsFlatTableComponent', () => {
         TranslateModule.forRoot()
       ],
       providers: [
+        TestResultsTablePreferences,
         provideZonelessChangeDetection(),
         { provide: FileService, useValue: { getBookletInfo: jest.fn().mockReturnValue(of({})), getUnitInfo: jest.fn().mockReturnValue(of({})) } },
         {
@@ -119,6 +121,16 @@ describe('TestResultsFlatTableComponent', () => {
 
   afterEach(() => {
     fixture.destroy();
+  });
+
+  it('explains missing answer rows only while the critical filter is active', async () => {
+    await fixture.whenStable();
+    component.mediaFilters.set(['logCritical']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Kritische Testhefte ohne Antwortzeilen');
+    component.mediaFilters.set(['logReloads']);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).not.toContain('Kritische Testhefte ohne Antwortzeilen');
   });
 
   it('uses translated table labels, empty state and action descriptions', async () => {
@@ -327,6 +339,32 @@ describe('TestResultsFlatTableComponent', () => {
       expect.objectContaining({ includeLogAnomalies: 'true' }),
       expect.objectContaining({ suppressGlobalHttpError: true })
     );
+  });
+
+  it.each([
+    ['unit_duration_long', 'logLongUnit'], ['unit_duration_very_long', 'logVeryLongUnit'],
+    ['controller_error_unclear', 'logUnclearError'], ['termination_order_unknown', 'logEndOrder'],
+    ['player_loading_exceeds_running', 'logLoadingBalance'], ['focus_interval_open', 'logUnclearFocus'],
+    ['navigation_not_recorded', 'logNavigation'], ['timer_zero_not_recorded', 'logTimerZero'],
+    ['booklet_logs_missing', 'logMissingBooklet'], ['player_run_unclear', 'logUnclear'],
+    ['duplicate_start', 'logDuplicate'], ['unit_time_span', 'logUnitSpan'],
+    ['review', 'logReview'], ['focus_lost_long', 'logFocus'], ['session_span_long', 'logSpan'],
+    ['player_stuck_loading', 'logPlayer'], ['response_incomplete', 'logResponse'],
+    ['critical', 'logCritical'], ['technical', 'logTechnical'],
+    ['incomplete', 'logIncomplete'], ['connection_lost', 'logConnectionLost'],
+    ['debug_command', 'logDebug'], ['repeated_start', 'logReloads'],
+    ['controller_error', 'logError'], ['controller_error_earlier', 'logEarlier'],
+    ['missing_termination', 'logOpen'], ['timestamp_zero', 'logMissingTime'],
+    ['long_loading', 'logLongLoad'], ['very_long_loading', 'logVeryLongLoad'],
+    ['end_not_recorded', 'logEndContext'], ['presentation_incomplete', 'logPresentation'],
+    ['progress_missing', 'logProgressMissing'], ['progress_unclear', 'logProgressUnclear'],
+    ['orphan_logs', 'logNoStart'], ['timer_left_on_exit', 'logTimer']
+  ])('round-trips the dashboard filter %s', (code, option) => {
+    fixture.componentRef.setInput('initialFilters', { logAnomalies: code });
+    fixture.detectChanges();
+    expect(component.mediaFilters()).toContain(option);
+    component.onMediaFiltersChanged();
+    expect(component.flatFilters().logAnomalies).toBe(code);
   });
 
   it('should expose the dashboard all-anomalies filter in the media filter UI', () => {

@@ -25,7 +25,7 @@ export class FlatResponseFilterOptionsProcessor extends WorkspaceWorkerHost {
 
   async processWorkspaceJob(job: Job<FlatResponseFilterOptionsJobData>): Promise<void> {
     const workspaceId = Number(job.data.workspaceId);
-    const threshold = Number(job.data.processingDurationThresholdMs || 60000);
+    const threshold = Number(job.data.processingDurationThresholdMs ?? 60000);
 
     this.logger.log(
       `Processing flat response filter-options cache job ${job.id} for workspace ${workspaceId} (threshold=${threshold})`

@@ -256,6 +256,18 @@
     }
   }
 
+  .log-context {
+    margin-top: var(--space-md);
+    border-top: 1px solid var(--ws-line);
+
+    summary {
+      cursor: pointer;
+      padding: var(--space-compact-plus) 0;
+      color: var(--primary);
+      font-weight: 500;
+    }
+  }
+
   .log-quality-grid {
     display: grid;
     gap: var(--space-compact);
@@ -320,8 +332,11 @@
     }
 
     button {
-      flex: 0 0 auto;
-      white-space: nowrap;
+      flex: 0 1 auto;
+      max-width: 100%;
+      height: auto;
+      min-height: 40px;
+      white-space: normal;
 
       mat-icon {
         margin-right: var(--space-xs-plus);
@@ -361,6 +376,22 @@
   }
 
   .log-anomaly-chip {
+    cursor: pointer;
+    overflow-wrap: anywhere;
+    max-width: 100%;
+    font-family: inherit;
+
+    &:hover,
+    &:focus-visible {
+      border-color: var(--ui-brand);
+      text-decoration: underline;
+    }
+
+    &.slow {
+      background-color: var(--ui-warning-bg);
+      color: var(--ui-warning);
+    }
+
     align-items: center;
     background-color: var(--ui-canvas);
     border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);

@@ -67,6 +67,17 @@ export class WorkspaceTestResultsLogsController {
     return this.workspaceTestResultsService.findUnitLogs(workspace_id, unitId);
   }
 
+  @Get(':workspace_id/booklets/:bookletId/logs')
+  @ApiOperation({ summary: 'Get logs for an included booklet, even without responses' })
+  @UseGuards(JwtAuthGuard, WorkspaceGuard, AccessLevelGuard)
+  @RequireAccessLevel(3)
+  async findBookletLogs(
+    @Param('workspace_id', ParseIntPipe) workspaceId: number,
+    @Param('bookletId', ParseIntPipe) bookletId: number
+  ): Promise<BookletLogsResponse> {
+    return this.workspaceTestResultsService.findBookletLogs(workspaceId, bookletId);
+  }
+
   @Get(':workspace_id/units/:unitId/booklet-logs')
   @ApiOperation({
     summary: 'Get booklet logs for unit',

@@ -9,7 +9,7 @@ import {
   exhaustMap, filter, finalize, shareReplay, startWith, take, takeWhile, tap, map, catchError
 } from 'rxjs/operators';
 import { injectUiTranslator } from '../../shared/utils/ui-translator';
-import { TestResultsUploadResultDialogComponent } from '../components/test-results/test-results-upload-result-dialog.component';
+import { TestResultsUploadResultDialogComponent, TestResultsUploadResultDialogData } from '../components/test-results/test-results-upload-result-dialog.component';
 import {
   TestResultsImportProgressHandle,
   TestResultsImportProgressDialogComponent,
@@ -448,11 +448,12 @@ export class TestResultsUploadStateService {
         maxWidth: '95vw',
         data: {
           resultType: batch.resultType,
+          logMetricsScope: 'files',
           result: { ...uploadResult, codingFreshness: codingContext.codingFreshness || undefined },
           manualAppliedResultsOverview: codingContext.manualOverview.overview,
           manualAppliedResultsOverviewLoadFailed: codingContext.manualOverview.loadFailed,
           ...(codingContext.codingFreshnessLoadFailed ? { reloadCodingContext: loadCodingContext } : {})
-        }
+        } satisfies TestResultsUploadResultDialogData
       });
 
       if (batch.resultType === 'logs') {
@@ -860,9 +861,7 @@ export class TestResultsUploadStateService {
   private mergeLogMetrics(
     results: TestResultsUploadResultDto[]
   ): TestResultsUploadResultDto['logMetrics'] | undefined {
-    const metrics = results
-      .map(result => result.logMetrics)
-      .filter((metric): metric is NonNullable<TestResultsUploadResultDto['logMetrics']> => !!metric);
+    const metrics = results.flatMap(result => (result.logMetrics ? [result.logMetrics] : []));
 
     if (metrics.length === 0) return undefined;
 

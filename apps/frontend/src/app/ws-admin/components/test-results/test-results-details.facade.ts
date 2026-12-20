@@ -26,6 +26,7 @@ export class TestResultsDetailsFacade {
   private readonly snackBar = inject(MatSnackBar);
   private readonly translate = inject(TranslateService);
   private readonly selectedResultRequestsCancelled = new Subject<void>();
+  private navigationRequest?: Subscription;
   private unitNotesRequest?: Subscription;
   private selectedUnitNotesRequest?: Subscription;
 
@@ -300,9 +301,12 @@ export class TestResultsDetailsFacade {
   }
 
   removeUnit(unitId: number, bookletId: number): void {
-    this.booklets.update(booklets => booklets.map(booklet => (booklet.id === bookletId ? {
-      ...booklet, units: booklet.units.filter(unit => unit.id !== unitId)
-    } : booklet)));
+    if (this.booklets().some(booklet => booklet.id === bookletId && booklet.units.some(unit => unit.id === unitId))) {
+      this.booklets.update(booklets => booklets.map(booklet => (booklet.id === bookletId ? {
+        ...booklet, navigationStatus: null, units: booklet.units.filter(unit => unit.id !== unitId)
+      } : booklet)));
+      this.refreshNavigationStatuses();
+    }
     if (this.selectedUnit()?.id === unitId) {
       this.selectedUnitNotesRequest?.unsubscribe();
       this.selectedUnit.set(undefined);
@@ -313,6 +317,24 @@ export class TestResultsDetailsFacade {
     }
     this.unitTagsMap.update(value => { const next = new Map(value); next.delete(unitId); return next; });
     this.unitNotesMap.update(value => { const next = new Map(value); next.delete(unitId); return next; });
+  }
+
+  private refreshNavigationStatuses(): void {
+    const person = this.testPerson();
+    if (!person) return;
+    this.navigationRequest?.unsubscribe();
+    this.navigationRequest = this.testResultService.getPersonTestResults(this.appService.selectedWorkspaceId, person.id)
+      .pipe(takeUntil(this.selectedResultRequestsCancelled), takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: booklets => {
+          const statuses = new Map(booklets.map(booklet => [booklet.id, booklet.navigationStatus]));
+          this.booklets.update(current => current.map(booklet => {
+            const navigationStatus = statuses.get(booklet.id);
+            return navigationStatus === undefined || navigationStatus === booklet.navigationStatus ? booklet : { ...booklet, navigationStatus };
+          }));
+        },
+        error: () => this.snackBar.open(this.translate.instant('test-results-page.details.load-error'), this.translate.instant('error.error_title'), { duration: 3000 })
+      });
   }
 
   removeResponse(responseId: number): void {

@@ -14,6 +14,7 @@ import {
 import { MatDialog } from '@angular/material/dialog';
 import { provideRouter } from '@angular/router';
 import { GermanTranslationsTestingModule } from '../../../../testing/german-translations';
+import { TestResultsTablePreferences } from './test-results-table-preferences.service';
 import { TestResultsDeletionFacade } from './test-results-deletion.facade';
 import { TestResultsStatisticsFacade } from './test-results-statistics.facade';
 import { environment } from '../../../../environments/environment';
@@ -1022,7 +1023,9 @@ describe('TestResultsComponent', () => {
 
     panel.querySelector<HTMLButtonElement>('.log-quality-note button')!.click();
     fixture.detectChanges();
-    expect(service.getLogAnomalySummary).toHaveBeenCalledWith(1);
+    expect(service.getLogAnomalySummary).toHaveBeenCalledWith(1, expect.objectContaining({
+      longLoadingThresholdMs: '30000', repeatedStartThreshold: '3'
+    }));
     header.click();
     expect(panel.open).toBe(false);
     header.click();
@@ -1037,6 +1040,46 @@ describe('TestResultsComponent', () => {
     expect(root.querySelector<HTMLDetailsElement>('details.log-quality-card')!.open).toBe(false);
     expect(component.logAnomalySummary()).toBeNull();
     expect(component.logAnomalySummaryRequested()).toBe(false);
+  });
+
+  it('keeps thresholds in sync without storage and cancels outdated summary and detail requests', () => {
+    const stats = statisticsFacade();
+    const service = jest.mocked(TestBed.inject(TestResultService));
+    const prefs = fixture.debugElement.injector.get(TestResultsTablePreferences);
+    const save = (ms: number) => prefs.save({
+      ...prefs.value(),
+      focusLostThresholdMs: ms,
+      sessionBrowsersAllowlist: [],
+      sessionOsAllowlist: [],
+      sessionScreensAllowlist: []
+    });
+    const storage = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('unavailable'); });
+    try {
+      stats.setShowTestResultsLogAnomalies(true);
+      save(400000);
+      expect(service.getLogAnomalySummary).not.toHaveBeenCalled();
+      const pending = new Subject<never>();
+      service.getLogAnomalySummary.mockReturnValueOnce(pending);
+      stats.loadLogAnomalySummary();
+      expect(pending.observed).toBe(true);
+      save(600000);
+      expect(pending.observed).toBe(false);
+      expect(service.getLogAnomalySummary).toHaveBeenLastCalledWith(1, expect.objectContaining({ focusLostThresholdMs: '600000' }));
+      save(600000);
+      expect(service.getLogAnomalySummary).toHaveBeenCalledTimes(2);
+      const detail = new Subject<never>();
+      service.getLogAnomalyDetails.mockReturnValueOnce(detail);
+      (component as unknown as { openLogAnomalyDetailsDialog(filter: string): void }).openLogAnomalyDetailsDialog('focus_lost_long');
+      expect(service.getLogAnomalyDetails).toHaveBeenCalledWith(1, expect.objectContaining({ focusLostThresholdMs: '600000' }));
+      expect(detail.observed).toBe(true);
+      save(300000);
+      expect(detail.observed).toBe(false);
+      stats.setShowTestResultsLogAnomalies(false);
+      save(400000);
+      expect(service.getLogAnomalySummary).toHaveBeenCalledTimes(3);
+    } finally {
+      storage.mockRestore();
+    }
   });
 
   it('should hide log quality when disabled by workspace setting', () => {
@@ -1112,7 +1155,7 @@ describe('TestResultsComponent', () => {
     statisticsFacade().setShowTestResultsLogAnomalies(true);
     fixture.detectChanges();
 
-    expect(fixture.nativeElement.textContent).toContain('Log-Qualität');
+    expect(fixture.nativeElement.textContent).toContain('Technische Auffälligkeiten');
   });
 
   it('should reload workspace overview after deleting a unit', () => {
@@ -1170,9 +1213,19 @@ describe('TestResultsComponent', () => {
       report: { deletedUnit: number; warnings: string[] };
     }>();
     const unit = { id: 7, alias: 'Unit 7', name: 'Unit 7' };
-    const booklet = { id: 1, name: 'Booklet 1', units: [unit, { id: 8, alias: 'Unit 8', name: 'Unit 8' }] };
+    const booklet = {
+      id: 1, name: 'Booklet 1', navigationStatus: 'incomplete', units: [unit, { id: 8, alias: 'Unit 8', name: 'Unit 8' }]
+    };
     const otherBooklet = { id: 2, name: 'Booklet 2', units: [{ id: 9, alias: 'Unit 9', name: 'Unit 9' }] };
+    TestBed.inject(TestResultService).getPersonTestResults = jest.fn().mockReturnValue(of([
+      { ...booklet, navigationStatus: 'complete', units: [booklet.units[1]] }, otherBooklet
+    ]));
+    component.testPerson.set({
+      id: 1, code: 'P1', group: 'G', login: 'L', uploaded_at: new Date()
+    });
     component.booklets.set([booklet, otherBooklet] as never);
+    await fixture.whenStable();
+    expect(fixture.nativeElement.querySelector('.incomplete-warning')).toBeTruthy();
     const originalBooklets = component.booklets();
     const unitIds = computed(() => component.booklets().map(
       current => current.units.map(currentUnit => currentUnit.id)
@@ -1189,6 +1242,7 @@ describe('TestResultsComponent', () => {
     deleteResponse.complete();
     await fixture.whenStable();
 
+    expect(fixture.nativeElement.querySelector('.incomplete-warning')).toBeNull();
     expect(unitIds()).toEqual([[8], [9]]);
     expect(originalBooklets[0].units.map(current => current.id)).toEqual([7, 8]);
     expect(component.booklets()[0]).not.toBe(originalBooklets[0]);
@@ -1410,13 +1464,66 @@ describe('TestResultsComponent', () => {
     expect(component.logAnomalySummaryRequested()).toBe(true);
   });
 
+  it('shows technical context separately even without review items and opens the corresponding filter', () => {
+    const stats = statisticsFacade();
+    stats.setShowTestResultsLogAnomalies(true);
+    stats.acceptLogAnomalySummary({
+      totalBooklets: 2,
+      affectedBooklets: 0,
+      criticalBooklets: 0,
+      warningBooklets: 0,
+      infoBooklets: 1,
+      totalAnomalyRules: 1,
+      totalAnomalyEvents: 1,
+      byCode: { session_span_long: 1 }
+    });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const context = root.querySelector<HTMLDetailsElement>('.log-context')!;
+    expect(context.open).toBe(false);
+    expect(root.querySelector('.log-quality-actions')).toBeNull();
+    context.querySelector('summary')!.click();
+    context.querySelector('button')!.click();
+    expect(TestBed.inject(TestResultService).getLogAnomalyDetails).toHaveBeenCalledWith(
+      1, expect.objectContaining({ filter: 'session_span_long' })
+    );
+  });
+
+  it('requests the first review page with the configured thresholds', () => {
+    const stats = statisticsFacade();
+    stats.setShowTestResultsLogAnomalies(true);
+    stats.acceptLogAnomalySummary({
+      totalBooklets: 2,
+      affectedBooklets: 1,
+      criticalBooklets: 1,
+      warningBooklets: 0,
+      infoBooklets: 1,
+      totalAnomalyRules: 2,
+      totalAnomalyEvents: 2,
+      reviewWithResponses: 0,
+      byCode: { controller_error: 1, connection_lost: 1, booklet_logs_missing: 1 }
+    });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.textContent).toContain('1 von 2 Testheften mit Heftprotokoll');
+    expect(root.querySelector<HTMLButtonElement>('.log-quality-actions button:last-child')!.disabled).toBe(true);
+    expect(root.querySelectorAll('.log-quality-details .log-anomaly-chip')).toHaveLength(1);
+    expect(root.querySelectorAll('.log-context .log-anomaly-chip')).toHaveLength(1);
+    root.querySelector<HTMLButtonElement>('.log-quality-actions button')!.click();
+    expect(TestBed.inject(TestResultService).getLogAnomalyDetails).toHaveBeenCalledWith(
+      1, expect.objectContaining({
+        limit: '50', offset: '0', filter: 'review', sessionSpanThresholdMs: '86400000'
+      })
+    );
+  });
+
   it('should force the log anomaly table column for the dashboard table action', () => {
     statisticsFacade().setShowTestResultsLogAnomalies(true);
     component.forceShowLogAnomalyTableColumn.set(false);
 
     component.showLogAnomaliesInTable();
 
-    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'any' });
+    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'review' });
     expect(component.forceShowLogAnomalyTableColumn()).toBe(true);
     expect(component.isTableView()).toBe(true);
   });
@@ -1427,7 +1534,7 @@ describe('TestResultsComponent', () => {
 
     component.showLogAnomaliesInTable();
 
-    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'any' });
+    expect(component.quickSearchTableFilters()).toEqual({ logAnomalies: 'review' });
     expect(component.forceShowLogAnomalyTableColumn()).toBe(false);
     expect(component.isTableView()).toBe(true);
   });
@@ -1545,9 +1652,11 @@ describe('TestResultsComponent', () => {
             didImport: true,
             resultType: 'responses',
             importedResponses: true,
-            importedLogs: false,
+            importedLogs: true,
             uploadResult: {
               success: true,
+              bookletsWithLogs: 5,
+              totalBooklets: 8,
               issues: [],
               codingFreshness: {
                 workspaceId: 1,
@@ -1579,7 +1688,9 @@ describe('TestResultsComponent', () => {
     expect(resultCall).toBeTruthy();
     expect(resultCall?.[1]).toEqual(expect.objectContaining({
       data: expect.objectContaining({
+        logMetricsScope: 'workspace',
         result: expect.objectContaining({
+          logMetrics: expect.objectContaining({ bookletsWithLogs: 5, totalBooklets: 8 }),
           overviewPending: false,
           delta: expect.objectContaining({
             testPersons: 0,

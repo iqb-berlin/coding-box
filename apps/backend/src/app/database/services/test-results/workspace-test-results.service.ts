@@ -6,7 +6,7 @@ import { Writable } from 'stream';
 import {
   QueryRunner
 } from 'typeorm';
-import type { PersonBookletResult } from './person-results';
+import type { BookletLogsForUnitResponse, PersonTestResult } from '../../../../../../../api-dto/test-results/person-test-result';
 import {
   TestResultsDeletePreviewDto,
   TestResultsDeleteRequestDto,
@@ -69,6 +69,8 @@ export class WorkspaceTestResultsService {
       sessionSpanThresholdMs?: number | string;
       repeatedStartThreshold?: number | string;
       limit?: number | string;
+      offset?: number | string;
+      filter?: string;
     } = {}
   ): Promise<LogAnomalyDetailsResponse> {
     return this.anomalies.getLogAnomalyDetails(workspaceId, options);
@@ -93,7 +95,7 @@ export class WorkspaceTestResultsService {
   async findPersonTestResults(
     personId: number,
     workspaceId: number
-  ): Promise<PersonBookletResult[]> {
+  ): Promise<PersonTestResult[]> {
     return this.query.findPersonTestResults(personId, workspaceId);
   }
 
@@ -167,39 +169,14 @@ export class WorkspaceTestResultsService {
     return this.query.findUnitLogs(workspaceId, unitId);
   }
 
+  async findBookletLogs(workspaceId: number, bookletId: number) {
+    return this.query.findBookletLogs(workspaceId, bookletId);
+  }
+
   async findBookletLogsByUnitId(
     workspaceId: number,
     unitId: number
-  ): Promise<{
-    bookletId: number;
-    logs: {
-      id: number;
-      bookletid: number;
-      ts: string;
-      key: string;
-      parameter: string;
-    }[];
-    sessions: {
-      id: number;
-      browser: string;
-      os: string;
-      screen: string;
-      ts: string;
-    }[];
-    units: {
-      id: number;
-      bookletid: number;
-      name: string;
-      alias: string | null;
-      logs: {
-        id: number;
-        unitid: number;
-        ts: string;
-        key: string;
-        parameter: string;
-      }[];
-    }[];
-  }> {
+  ): Promise<BookletLogsForUnitResponse> {
     return this.query.findBookletLogsByUnitId(workspaceId, unitId);
   }
 

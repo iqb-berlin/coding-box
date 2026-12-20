@@ -26,11 +26,12 @@ import {
 } from '../workspace/workspace-exclusion.service';
 import { TestResultsAnomaliesService } from './test-results-anomalies.service';
 import { FlatResponseCounts } from './flat-response-counts';
+import { resolveLogExclusions } from './log-exclusions';
 import {
   applyExclusionsToQuery, applyFlatResponseTextFilters, applyIgnoredBookletsToQuery, excludeAutocoderGeneratedResponses
 } from './test-results.util';
 import {
-  FlatResponseOptions, FlatResponseResult, LogAnomalyCode, LogAnomalySummary, LogAnomalyThresholds
+  FlatResponseOptions, FlatResponseResult, LogAnomalySummary, LogAnomalyThresholds
 } from './workspace-test-results.types';
 import {
   applyFlatResponseFilters, buildLongLoadingFilter, FlatResponseFilters, normalizeFlatResponseFilters, RESPONSE_VALUE_SEARCH_PREFIX_LENGTH
@@ -123,29 +124,40 @@ export class TestResultsResponsesService {
     return this.queryFlatResponses(workspaceId, options, queryRunner);
   }
 
-  private async queryFlatResponses(
-    workspaceId: number,
-    options: FlatResponseOptions,
-    queryRunner?: QueryRunner
-  ): Promise<FlatResponseResult> {
+  private async prepareFlatFilters(workspaceId: number, options: FlatResponseOptions, queryRunner?: QueryRunner) {
     const filters = normalizeFlatResponseFilters(options);
-    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId);
+    const exclusions = await this.workspaceExclusionService.resolveExclusionsForQueries(workspaceId, queryRunner?.manager);
     const logAnomalyThresholds = this.anomalies.buildLogAnomalyThresholds({
       longLoadingThresholdMs: filters.longLoadingThresholdMs,
       focusLostThresholdMs: options.focusLostThresholdMs,
       sessionSpanThresholdMs: options.sessionSpanThresholdMs,
       repeatedStartThreshold: options.repeatedStartThreshold
     });
-    const logAnomalyCodes = this.anomalies.expandLogAnomalyCodes(filters.logAnomalies);
+    const logAnomalyCodes = filters.logAnomalies;
+    const logExclusions = filters.includeLogAnomalies || logAnomalyCodes.length || filters.unitProgress.length || filters.includeUnitTime ?
+      await resolveLogExclusions(workspaceId, this.workspaceExclusionService, queryRunner?.manager ?? this.connection.manager, exclusions) : exclusions;
     const matchingBooklets = logAnomalyCodes.length ?
-      await this.findMatchingBookletIds(workspaceId, logAnomalyCodes, logAnomalyThresholds, exclusions, filters, queryRunner) :
+      await this.findMatchingBookletIds(workspaceId, logAnomalyCodes, logAnomalyThresholds, logExclusions, filters, queryRunner) :
       undefined;
+    return {
+      filters, exclusions, logExclusions, logAnomalyThresholds, matchingBooklets
+    };
+  }
+
+  private async queryFlatResponses(
+    workspaceId: number,
+    options: FlatResponseOptions,
+    queryRunner?: QueryRunner
+  ): Promise<FlatResponseResult> {
+    const {
+      filters, exclusions, logExclusions, logAnomalyThresholds, matchingBooklets
+    } = await this.prepareFlatFilters(workspaceId, options, queryRunner);
     if (matchingBooklets?.length === 0) return [[], 0];
 
-    const loadingFilter = await buildLongLoadingFilter(queryRunner || this.connection, workspaceId, filters, 'responses');
+    const loadingFilter = await buildLongLoadingFilter(queryRunner || this.connection, workspaceId, filters, logExclusions);
     const createQuery = (runner = queryRunner) => {
       const query = this.createFlatResponseQuery(workspaceId, runner);
-      applyFlatResponseFilters(query, filters, exclusions);
+      applyFlatResponseFilters(query, filters, logExclusions);
       applyExclusionsToQuery(query, exclusions, { bookletInfoAlias: 'bookletinfo' });
       if (matchingBooklets) {
         // A semi-join lets PostgreSQL hash the matching IDs once for broad log filters.
@@ -197,14 +209,23 @@ export class TestResultsResponsesService {
       await this.anomalies.findLogAnomaliesForBooklets(
         mapped.map(row => row.bookletId),
         logAnomalyThresholds,
-        exclusions
+        logExclusions,
+        workspaceId,
+        queryRunner
       ) :
       new Map<number, LogAnomalySummary[]>();
 
+    // A row carries the booklet status only. Unit links belong to the details dialog.
+    anomaliesByBooklet.forEach((items, id) => {
+      if (items.some(item => item.units)) {
+        anomaliesByBooklet.set(id, items.map(item => ({ ...item, units: undefined })));
+      }
+    });
     return [
       mapped.map(row => ({
         ...row,
-        logAnomalies: anomaliesByBooklet.get(row.bookletId) || []
+        hasImportedLogs: filters.includeLogAnomalies ? !anomaliesByBooklet.get(row.bookletId)?.some(item => item.noLogs) : undefined,
+        logAnomalies: (anomaliesByBooklet.get(row.bookletId) || []).filter(item => !item.noLogs)
       })),
       total
     ];
@@ -275,7 +296,7 @@ export class TestResultsResponsesService {
 
   private async findMatchingBookletIds(
     workspaceId: number,
-    codes: LogAnomalyCode[],
+    codes: string[],
     thresholds: LogAnomalyThresholds,
     exclusions: ResolvedWorkspaceExclusions,
     filters: FlatResponseFilters,
@@ -290,9 +311,8 @@ export class TestResultsResponsesService {
     if (filters.unit) query.innerJoin('bookletEntity.units', 'unit').distinct(true);
     applyFlatResponseTextFilters(query, { ...filters, response: '' });
     applyIgnoredBookletsToQuery(query, exclusions.ignoredBooklets, 'bookletinfo');
-    this.anomalies.applyLogAnomalyFilters(query, codes, thresholds, exclusions);
     const rows = await query.getRawMany<{ id: number }>();
-    return rows.map(row => row.id);
+    return this.anomalies.filterBookletIds(rows.map(row => row.id), codes, thresholds, exclusions, workspaceId, runner);
   }
 
   private createFlatResponseQuery(

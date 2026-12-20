@@ -20,6 +20,7 @@ describe('workspace result cache invalidation', () => {
     expect(cache.deleteByPattern.mock.calls).toEqual([
       [`${FLAT_FREQUENCIES_CACHE_PREFIX}7-*`], ['flat_response_filter_options:7:*'], [getCodingReadinessCachePattern(7)]
     ]);
+    expect(cache.incr).toHaveBeenCalledWith('log_diagnostics:version:7');
     expect(cache.incr).toHaveBeenCalledWith(getCodingReadinessCacheVersionKey(7));
   });
 
