@@ -189,13 +189,77 @@ describe('Replay responsibilities without Zone.js', () => {
     return () => release();
   }
 
-  it('keeps resizing separate from coding and saves each code to its own case', () => {
-    cy.viewport(1366, 900);
+  function openCodingJob(): void {
     stubCodingSession(2);
     cy.intercept('POST', '**/coding-job/77/progress', { body: {} }).as('save');
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
     cy.wait('@renewToken');
     frame().should('contain.text', 'Answer A');
+  }
+
+  it('keeps the active case when Enter activates pause or comment and lets Tab reach a coded case', () => {
+    openCodingJob();
+    cy.press('1');
+    cy.wait('@save');
+    cy.get('.pause-button').focus();
+    cy.press('2');
+    cy.get('.pause-button').trigger('keydown', { key: '-', code: 'Minus' });
+    cy.focused().type('{enter}');
+    cy.get('.resume-button').should('have.focus');
+    cy.focused().type('{enter}');
+    cy.get('.pause-dialog').should('not.exist');
+    cy.get('.comment-button').focus();
+    cy.focused().type('{enter}');
+    cy.get('coding-box-coding-job-comment-dialog textarea').should('have.focus');
+    cy.contains('coding-box-coding-job-comment-dialog button', 'Abbrechen').click();
+    cy.get('[data-code-id="1"]').should('have.attr', 'aria-pressed', 'true');
+    cy.get('.current-position').should('have.text', '1');
+    cy.get('@save.all').should('have.length', 1);
+
+    cy.get('.deselect-container input').focus();
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.deselect-container input').should('not.be.checked');
+    cy.get('[data-code-id="1"]').focus();
+    cy.press('2');
+    cy.press(Cypress.Keyboard.Keys.RIGHT);
+    cy.get('.current-position').should('have.text', '2');
+    cy.get('.navigate-button').focus();
+    cy.focused().type('{enter}');
+    cy.get('.navigation-table th [role="button"]').first().should('have.focus');
+    cy.get('.navigation-table th [role="button"]').last().focus();
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.get('.navigation-table tbody button').should('have.focus').and('contain.text', 'UNIT_VAR1');
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.navigation-table').should('not.exist');
+    cy.get('.current-position').should('have.text', '1');
+    cy.get('@save.all').should('have.length', 1);
+  });
+
+  it('keeps the player and focused codes visible in short and stacked views', () => {
+    openCodingJob();
+    for (const [width, height] of [[1280, 520], [320, 256], [320, 800]]) {
+      cy.viewport(width, height);
+      cy.get('coding-box-unit-player iframe').should('be.visible').invoke('height').should('be.greaterThan', 0);
+      cy.get('.pause-button').focus();
+      cy.press(Cypress.Keyboard.Keys.TAB);
+      cy.get('[data-code-id="1"]').should('have.focus').should(row => {
+        const element = row[0];
+        const rect = element.getBoundingClientRect();
+        const hit = element.ownerDocument.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+        expect(element.contains(hit), 'focused code visible').to.equal(true);
+      });
+      cy.get('.notes-field textarea').focus().should(field => {
+        const rect = field[0].getBoundingClientRect();
+        const panel = field[0].closest('.selector-content')!.getBoundingClientRect();
+        expect(rect.top).to.be.at.least(panel.top - 1);
+        expect(rect.bottom).to.be.at.most(panel.bottom + 1);
+      });
+    }
+  });
+
+  it('keeps resizing separate from coding and saves each code to its own case', () => {
+    cy.viewport(1366, 900);
+    openCodingJob();
     cy.press('1');
     cy.wait('@save').its('request.body').then(body => {
       expect(body.variableId).to.equal('VAR1');

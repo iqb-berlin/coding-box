@@ -185,7 +185,11 @@
 }
 
 .deselect-container {
-  text-align: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs) var(--space-sm);
   margin: var(--space-sm) 0;
 }
 
@@ -219,6 +223,7 @@
   width: 100%;
   box-sizing: border-box;
   max-height: 80px;
+  scroll-margin-block: var(--space-md);
   overflow-y: auto;
   resize: none;
 }
@@ -287,6 +292,7 @@
 }
 
 .selector-content {
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -295,7 +301,7 @@
 
 .codes-section {
   flex: 1;
-  min-height: 0;
+  min-height: 6rem;
   display: flex;
   flex-direction: column;
 }
@@ -626,14 +632,17 @@
   }
 
   .selector-content {
-    overflow-y: auto;
     padding-right: var(--space-xs);
   }
+}
 
+/* Scroll the entire panel when the fixed controls would crowd out the codes. */
+@media (max-width: 1200px), (max-height: 42rem) {
   .codes-section,
   .codes-section>div,
   .scrollable-codes {
     flex: 0 0 auto;
+    min-height: 0;
     overflow: visible;
   }
 

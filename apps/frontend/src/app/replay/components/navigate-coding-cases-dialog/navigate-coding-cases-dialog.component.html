@@ -24,7 +24,10 @@
           {{ 'replay.navigate-dialog.case-number-variable' | translate }}
         </th>
         <td mat-cell *matCellDef="let element" (click)="onRowClicked(element)" class="clickable-row">
-          {{ element.caseNumberVariable }}
+          <button type="button" class="open-case"
+            [attr.aria-label]="'ui-text.replay.open-case' | translate: { variable: element.caseNumberVariable, position: element.position }">
+            {{ element.caseNumberVariable }}
+          </button>
         </td>
       </ng-container>
 

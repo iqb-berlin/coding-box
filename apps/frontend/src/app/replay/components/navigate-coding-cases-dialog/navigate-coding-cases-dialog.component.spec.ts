@@ -49,6 +49,16 @@ describe('NavigateCodingCasesDialogComponent', () => {
     expect(close).toHaveBeenCalledWith(units[101]);
   });
 
+  it('exposes a named button for each coded case and opens the corresponding unit once', async () => {
+    const { close, units, root } = await setup(4);
+    const buttons = root.querySelectorAll('tbody button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[1].getAttribute('aria-label')).toBe('U_V an Position 4 öffnen');
+    buttons[1].click();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith(units[3]);
+  });
+
   it('sorts the entire selection and resets pagination', async () => {
     const { rows, click } = await setup(202);
     await click('.mat-mdc-paginator-navigation-last');

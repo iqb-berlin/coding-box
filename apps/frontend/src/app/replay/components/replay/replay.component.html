@@ -54,7 +54,7 @@
         [suppressGeneralInstructions]="codingService.suppressGeneralInstructions"
         [isReadOnly]="isCodingReadOnly() || codingControlsBlocked()"
         [isNavigationDisabled]="isCodingInteractionBlockedByReAuthentication() || codingControlsBlocked()"
-        [shortcutsDisabled]="shortcutsDisabled()"
+        [shortcutsDisabled]="shortcutsDisabled()" [(codeShortcutsEnabled)]="codeShortcutsEnabled"
         [hasSaveError]="codingService.hasSaveError"
         [clearCodingIssueOnRegularSelection]="isCodingIssueReviewMode()"
         [reviewCodeSelections]="reviewCodeSelections()"

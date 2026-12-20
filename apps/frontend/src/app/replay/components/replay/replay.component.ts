@@ -19,7 +19,8 @@ import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
-import { replayKeyboardAction, replayKeyboardFocus } from './replay-keyboard-policy';
+import { codingShortcutFocus, findShortcutCode } from '../../../coding/utils/coding-shortcuts';
+import { replayKeyboardAction } from './replay-keyboard-policy';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
 import { FileService } from '../../../shared/services/file/file.service';
@@ -38,8 +39,6 @@ import { CodeSelectorComponent } from '../../../coding/components/code-selector/
 import { CodingJobCommentDialogComponent, CodingJobCommentDialogData } from '../../../coding/components/coding-job-comment-dialog/coding-job-comment-dialog.component';
 import { NavigateCodingCasesDialogComponent, NavigateCodingCasesDialogData } from '../navigate-coding-cases-dialog/navigate-coding-cases-dialog.component';
 import { ReplayCodingService } from '../../services/replay-coding.service';
-import { hasManualInstruction } from '../../../coding/utils/manual-coding.util';
-import { findVariableCodingByPublicId } from '../../../coding/utils/coding-scheme.util';
 import {
   CODING_JOB_WORKSPACE_TOKEN_SCOPES,
   REPLAY_WORKSPACE_TOKEN_SCOPES,
@@ -148,6 +147,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   });
 
   protected readonly codingControlsBlocked = computed(() => this.codingService.isPausingJob || !!this.codingDialog());
+  protected readonly codeShortcutsEnabled = signal(true);
   protected readonly shortcutsDisabled = computed(() => this.codingControlsBlocked() || this.materialDialogOpen());
 
   readonly currentUnitIndex = signal<number>(0);
@@ -1311,13 +1311,14 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
       ));
     const action = replayKeyboardAction({
       key: keyboardEvent.key,
-      focus: replayKeyboardFocus(activeElement),
+      focus: codingShortcutFocus(keyboardEvent),
       authenticationBlocked,
       codingMode,
       currentIndex: units?.currentUnitIndex ?? 0,
       unitCount: units?.units.length ?? 0,
       hasNavigationVariable: !!variableId,
       hasEditableVariable: !!this.codingService.currentVariableId,
+      codeShortcutsEnabled: this.codeShortcutsEnabled(),
       hasSelection,
       saveFailed: this.codingService.hasSaveError,
       readOnly: this.isCodingReadOnly()
@@ -1327,9 +1328,8 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     if (action.targetIndex !== undefined && units?.units[action.targetIndex]) {
       this.handleUnitChanged(units.units[action.targetIndex]);
     }
-    if (action.codeId !== undefined && this.codingService.codingScheme) {
-      const variableCoding = findVariableCodingByPublicId(this.codingService.codingScheme, this.codingService.currentVariableId);
-      const code = variableCoding?.codes.find(item => item.id === action.codeId && hasManualInstruction(item));
+    if (action.codeId !== undefined) {
+      const code = findShortcutCode(this.codingService.codingScheme, this.codingService.currentVariableId, action.codeId);
       if (code) {
         this.onCodeSelected({ variableId: this.codingService.currentVariableId, code });
         this.codeSelectorComponent()?.scrollToCode(action.codeId);

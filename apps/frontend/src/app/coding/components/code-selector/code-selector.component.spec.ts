@@ -216,6 +216,8 @@ describe('CodeSelectorComponent', () => {
       expect(select).toHaveBeenCalledTimes(1);
       expect(select).toHaveBeenCalledWith(1);
       expect(globalKeydown).not.toHaveBeenCalled();
+      fixture.detectChanges();
+      expect(row.getAttribute('aria-pressed')).toBe('true');
     } finally {
       window.removeEventListener('keydown', globalKeydown);
     }
@@ -320,6 +322,20 @@ describe('CodeSelectorComponent', () => {
     const event = new KeyboardEvent('keydown', { code: 'NumpadMultiply', cancelable: true });
     window.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(false);
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it('leaves operator keys alone on controls and when code shortcuts are off', () => {
+    fixture.componentRef.setInput('codingScheme', mixedCodingScheme);
+    fixture.componentRef.setInput('variableId', 'VAR1');
+    fixture.detectChanges();
+    const select = jest.spyOn(component, 'onSelect');
+    const toggle: HTMLButtonElement = fixture.nativeElement.querySelector('.support-toggle');
+    toggle.focus();
+    toggle.dispatchEvent(new KeyboardEvent('keydown', { code: 'NumpadMultiply', bubbles: true }));
+    toggle.blur();
+    component.codeShortcutsEnabled.set(false);
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'NumpadMultiply' }));
     expect(select).not.toHaveBeenCalled();
   });
 

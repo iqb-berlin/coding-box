@@ -18,6 +18,22 @@
       cursor: pointer;
     }
 
+    .open-case {
+      border: 0;
+      padding: var(--space-xs) 0;
+      background: transparent;
+      color: var(--ui-brand);
+      font: inherit;
+      text-decoration: underline;
+      cursor: pointer;
+      scroll-margin-top: 4rem;
+
+      &:focus-visible {
+        outline: 2px solid var(--ui-focus);
+        outline-offset: 2px;
+      }
+    }
+
     tr[mat-row] {
       cursor: pointer;
       transition: background-color 0.2s ease;

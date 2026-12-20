@@ -2,7 +2,7 @@
 @let selectedCodingIssueOptionValue = selectedCodingIssueOption();
 @let variableManualInstructionValue = variableManualInstruction();
 @let legacySelectedCodeValue = legacySelectedCode();
-<div class="selector-content">
+<div class="selector-content" data-coding-shortcuts>
   @if (showProgress()) {
     <div class="progress-compact">
       <span class="progress-label">{{ 'replay.coding-progress' | translate }}</span>
@@ -179,7 +179,7 @@
 
   <div class="codes-section">
     @if (hasVariableManualInstruction || regularCodes().length || legacySelectedCodeValue) {
-      <div class="code-list scrollable-codes">
+      <div class="code-list scrollable-codes" data-coding-shortcuts>
         @if (hasVariableManualInstruction) {
           <div class="code-row general-instruction-row">
             <div class="code-instruction" [innerHTML]="instructions.render(variableManualInstructionValue || '')"></div>
@@ -205,6 +205,8 @@
         }
         @for (item of regularCodes(); track item.id) {
           <div class="code-row" [class.selected]="item.id === selectedCodeValue"
+            [attr.aria-pressed]="item.id === selectedCodeValue"
+            [attr.aria-disabled]="isReadOnly() || isRegularSelectionDisabled()"
             [class.has-review-code-selection]="hasReviewCodeSelection(item.id)"
             [class.with-score]="showScore() && item.score !== undefined"
             [class.read-only]="isReadOnly() || isRegularSelectionDisabled()"
@@ -264,6 +266,7 @@
       <div class="uncertain-codes-section">
         @for (item of codingIssueOptionCodes(); track item.id) {
           <div class="code-row" [class.selected]="item.id === selectedCodingIssueOptionValue"
+            [attr.aria-pressed]="item.id === selectedCodingIssueOptionValue"
             [class.has-review-code-selection]="hasReviewCodeSelection(item.id)"
             [class.read-only]="isCodingIssueOptionDisabled(item)"
             [attr.data-code-id]="item.id"
@@ -293,12 +296,19 @@
       </div>
 
       <div class="deselect-container">
+        @if (!isReadOnly()) {
+          <mat-checkbox [checked]="codeShortcutsEnabled()" (change)="codeShortcutsEnabled.set($event.checked)"
+            [matTooltip]="'ui-text.code-selector.shortcuts-hint' | translate">
+            {{ 'ui-text.code-selector.shortcuts' | translate }}
+          </mat-checkbox>
+        }
         <button mat-button class="deselect-button" [disabled]="isReadOnly()" (click)="deselectAll()">{{ 'ui-text.code-selector.clear-selection' | translate }}</button>
       </div>
 
       @if (allowComments()) {
         <mat-form-field appearance="outline" class="notes-field">
           <textarea #notesTextarea matInput [(ngModel)]="draftCoderNotes" (input)="onNotesChanged()" (blur)="onNotesCommitted()"
+            (focus)="notesTextarea.scrollIntoView({ block: 'nearest', inline: 'nearest' })"
             [disabled]="isReadOnly()" [attr.aria-invalid]="newCodeCommentValidationError() ? 'true' : null"
           placeholder="{{ 'code-selector.coder-notes-placeholder' | translate }}" rows="3"></textarea>
         </mat-form-field>

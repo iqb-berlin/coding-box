@@ -22,7 +22,7 @@
   .replay-content {
     flex: 1;
     --split-panel-inset: calc(2 * var(--ws-gap));
-    --split-stacked-size: clamp(300px, 38vh, 420px);
+    --split-stacked-size: min(55%, clamp(300px, 38vh, 420px));
   }
 
   .unit-player-container {

@@ -1,5 +1,5 @@
 import {
-  afterNextRender, ChangeDetectionStrategy, Component, computed, ElementRef, inject, Injector, input, OnChanges, output, signal, SimpleChanges, viewChild, linkedSignal
+  afterNextRender, ChangeDetectionStrategy, Component, computed, ElementRef, inject, Injector, input, model, OnChanges, output, signal, SimpleChanges, viewChild, linkedSignal
 } from '@angular/core';
 
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -7,6 +7,7 @@ import { EMPTY, merge } from 'rxjs';
 import { FormsModule } from '@angular/forms';
 import { MatListModule } from '@angular/material/list';
 import { MatButtonModule } from '@angular/material/button';
+import { MatCheckbox } from '@angular/material/checkbox';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -34,6 +35,7 @@ import {
   CodingIssueDto
 } from '../../../models/coding-interfaces';
 import { ManualInstructionRenderer } from '../../services/manual-instruction-renderer.service';
+import { codingIssueShortcut, codingShortcutFocus } from '../../utils/coding-shortcuts';
 import { hasManualInstruction } from '../../utils/manual-coding.util';
 import { findVariableCodingByPublicId } from '../../utils/coding-scheme.util';
 
@@ -64,7 +66,7 @@ interface BundleVariableNavigationItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
   providers: [ManualInstructionRenderer],
-  imports: [FormsModule, MatListModule, MatButtonModule, MatDividerModule, MatFormFieldModule, MatInputModule, MatIconModule, MatTooltipModule, ProgressComponent, TranslateModule],
+  imports: [FormsModule, MatCheckbox, MatListModule, MatButtonModule, MatDividerModule, MatFormFieldModule, MatInputModule, MatIconModule, MatTooltipModule, ProgressComponent, TranslateModule],
   templateUrl: './code-selector.component.html',
   styleUrls: ['./code-selector.component.css'],
   host: {
@@ -116,6 +118,7 @@ export class CodeSelectorComponent implements OnChanges {
   readonly isReadOnly = input<boolean>(false);
   readonly isNavigationDisabled = input<boolean>(false);
   readonly shortcutsDisabled = input(false);
+  readonly codeShortcutsEnabled = model(true);
   readonly hasSaveError = input<boolean>(false);
   readonly clearCodingIssueOnRegularSelection = input<boolean>(false);
   readonly reviewCodeSelections = input<ReviewCodeSelection[]>([]);
@@ -584,36 +587,15 @@ export class CodeSelectorComponent implements OnChanges {
       return;
     }
 
-    if (document.activeElement?.matches('input, textarea, [role="separator"]')) return;
+    if (!this.codeShortcutsEnabled() || codingShortcutFocus(event) !== 'coding') return;
 
-    let targetId: number | null = null;
-
-    switch (event.code) {
-      case 'NumpadDivide':
-      case 'Slash': // Standard key fallback if desired, though user emphasized Numpad
-        targetId = -1; // Code-Vergabe unsicher
-        break;
-      case 'NumpadMultiply':
-        targetId = -3; // Ungültig (Spaßantwort)
-        break;
-      case 'NumpadSubtract':
-      case 'Minus': // Standard key fallback
-        targetId = -4; // Technische Probleme
-        break;
-      case 'NumpadAdd':
-        targetId = -2; // Neuer Code nötig
-        break;
-      default:
-        break;
-    }
-
-    if (targetId !== null) {
-      const option = this.selectableItems().find(item => item.id === targetId);
-      if (option && this.isCodingIssueOptionAvailable(option) && !this.isCodingIssueOptionDisabled(option)) {
-        event.preventDefault(); // Prevent default browser action (e.g. quick find with '/')
-        this.onSelect(targetId);
-        this.scrollToCode(targetId);
-      }
+    const targetId = codingIssueShortcut(event.code);
+    if (targetId === undefined) return;
+    const option = this.selectableItems().find(item => item.id === targetId);
+    if (option && this.isCodingIssueOptionAvailable(option) && !this.isCodingIssueOptionDisabled(option)) {
+      event.preventDefault();
+      this.onSelect(targetId);
+      this.scrollToCode(targetId);
     }
   }
 

@@ -2,15 +2,21 @@ import { ReplayKeyboardState, replayKeyboardAction } from './replay-keyboard-pol
 
 describe('replay keyboard policy', () => {
   const state: ReplayKeyboardState = {
-    key: 'ArrowRight', focus: 'other', authenticationBlocked: false, codingMode: true, currentIndex: 0, unitCount: 2, hasNavigationVariable: true, hasEditableVariable: true, hasSelection: true, saveFailed: false, readOnly: false
+    key: 'ArrowRight', focus: 'coding', authenticationBlocked: false, codingMode: true, currentIndex: 0, unitCount: 2, hasNavigationVariable: true, hasEditableVariable: true, codeShortcutsEnabled: true, hasSelection: true, saveFailed: false, readOnly: false
   };
   it('keeps form editing and authentication ahead of navigation', () => {
     expect(replayKeyboardAction({ ...state, focus: 'input' })).toEqual({ preventDefault: false, blurInput: false });
     expect(replayKeyboardAction({ ...state, focus: 'input', key: 'Enter' })).toEqual({ preventDefault: true, blurInput: true });
     expect(replayKeyboardAction({ ...state, authenticationBlocked: true })).toEqual({ preventDefault: true });
   });
-  it.each(['ArrowRight', 'Enter', '2'])('leaves %s to the focused separator', key => {
-    expect(replayKeyboardAction({ ...state, focus: 'separator', key })).toEqual({ preventDefault: false });
+  it.each(['ArrowRight', 'Enter', '2'])('leaves %s to the focused control', key => {
+    expect(replayKeyboardAction({ ...state, focus: 'control', key })).toEqual({ preventDefault: false });
+  });
+  it('can turn off single-key coding without disabling navigation', () => {
+    const disabled = { ...state, codeShortcutsEnabled: false };
+    expect(replayKeyboardAction({ ...disabled, key: '1' })).toEqual({ preventDefault: false });
+    expect(replayKeyboardAction({ ...disabled, key: 'Enter' }).targetIndex).toBe(1);
+    expect(replayKeyboardAction(disabled).targetIndex).toBe(1);
   });
   it('blocks forward navigation after failed saves but permits going back', () => {
     expect(replayKeyboardAction({ ...state, saveFailed: true })).toEqual({ preventDefault: true });

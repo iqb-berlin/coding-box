@@ -3756,6 +3756,8 @@
     "code-selector": {
       "select-variable": "Variable wählen",
       "clear-selection": "Auswahl entfernen",
+      "shortcuts": "Code-Kürzel",
+      "shortcuts-hint": "Codes über Ziffern und Rechenzeichen auswählen",
       "mir-label": "(mir) {{value1}}",
       "mci-label": "(mci) {{value1}} ",
       "variable-location": "{{unitName}} / {{variableId}}"
@@ -5389,6 +5391,7 @@
     },
     "replay": {
       "panel-width": "Breite des Kodierbereichs",
+      "open-case": "{{variable}} an Position {{position}} öffnen",
       "token-missing": "Kein Authorisierungs-Token angegeben",
       "invalid-url-parameters": "Ungültige Anzahl an Parametern in der URL vorhanden",
       "invalid-auth-token": "Authentisierungs-Token ist ungültig",

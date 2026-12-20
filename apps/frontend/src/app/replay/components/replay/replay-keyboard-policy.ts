@@ -1,12 +1,15 @@
+import type { CodingShortcutFocus } from '../../../coding/utils/coding-shortcuts';
+
 export interface ReplayKeyboardState {
   key: string;
-  focus: 'input' | 'separator' | 'other';
+  focus: CodingShortcutFocus;
   authenticationBlocked: boolean;
   codingMode: boolean;
   currentIndex: number;
   unitCount: number;
   hasNavigationVariable: boolean;
   hasEditableVariable: boolean;
+  codeShortcutsEnabled: boolean;
   hasSelection: boolean;
   saveFailed: boolean;
   readOnly: boolean;
@@ -19,15 +22,9 @@ export interface ReplayKeyboardAction {
   codeId?: number;
 }
 
-export function replayKeyboardFocus(element: Element | null): ReplayKeyboardState['focus'] {
-  if (element?.matches('input, textarea')) return 'input';
-  if (element?.matches('[role="separator"]')) return 'separator';
-  return 'other';
-}
-
 /** Decides keyboard intent; the component owns focus, rendering and event emission. */
 export function replayKeyboardAction(state: ReplayKeyboardState): ReplayKeyboardAction {
-  if (state.focus === 'separator') return { preventDefault: false };
+  if (state.focus === 'control') return { preventDefault: false };
   if (state.focus === 'input') {
     return { preventDefault: state.key === 'Enter', blurInput: state.key === 'Enter' };
   }
@@ -49,7 +46,7 @@ export function replayKeyboardAction(state: ReplayKeyboardState): ReplayKeyboard
   if (state.key === 'ArrowLeft' && state.currentIndex > 0) {
     return { preventDefault: true, targetIndex: state.currentIndex - 1 };
   }
-  if (/^[0-9]$/.test(state.key) && state.hasEditableVariable && !state.readOnly) {
+  if (/^[0-9]$/.test(state.key) && state.codeShortcutsEnabled && state.hasEditableVariable && !state.readOnly) {
     return { preventDefault: true, codeId: Number(state.key) };
   }
   return { preventDefault: false };
