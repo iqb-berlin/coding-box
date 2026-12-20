@@ -36,7 +36,7 @@ describePostgres('Test result name searches with PostgreSQL', () => {
       const bookletid = await fixture.insert('booklet', { infoid, personid });
       const unitId = await fixture.insert('unit', { bookletid, name: 'Q', alias: 'A' });
       if (i < 21) ids.push(unitId);
-      if (i === 19) await fixture.insert('unit', { bookletid, name: 'Q', alias: 'B' });
+      if (i === 19) await fixture.insert('unit', { bookletid, name: 'Q', alias: 'A' });
       if (i === 0) {
         for (const name of ['IGNORED', 'OTHER']) {
           const info = await fixture.insert('bookletinfo', { name, size: 2 });
@@ -93,5 +93,51 @@ describePostgres('Test result name searches with PostgreSQL', () => {
     expect(page.data.map(row => row.personLogin)).toEqual(['20']);
     expect(await search.findBookletsByName(workspaceId, 'ignored')).toEqual({ data: [], total: 0 });
     expect(await search.findBookletsByName(workspaceId, 'other')).toMatchObject({ data: [{ units: [] }], total: 1 });
+  });
+
+  it('keeps answers and tags for distinct original unit IDs across page boundaries', async () => {
+    const { workspaceId: id } = await fixture.workspace('Original unit IDs');
+    const persistence = new PersonPersistenceService(fixture.db.manager);
+    for (const alias of ['A', 'B']) {
+      const result = await persistence.processPersonBooklets([{
+        workspace_id: id,
+        group: 'G',
+        login: 'L',
+        code: 'C',
+        booklets: [{
+          id: 'TEST',
+          logs: [],
+          sessions: [],
+          units: [{
+            id: 'TASK',
+            alias,
+            logs: [],
+            laststate: [],
+            chunks: [],
+            subforms: [{
+              id: '',
+              responses: [{ id: 'V', status: 'VALUE_CHANGED', value: `answer-${alias}` }]
+            }]
+          }]
+        }]
+      }], id, 'merge', 'person');
+      expect(result.savedResponseCount).toBe(1);
+    }
+    const booklet = await search.findBookletsByName(id, 'TEST');
+    const occurrences = booklet.data[0].units;
+    expect(occurrences.map(unit => unit.unitAlias).sort()).toEqual(['A', 'B']);
+    const second = occurrences.find(unit => unit.unitAlias === 'B')!;
+    await fixture.insert('unit_tag', { unitId: second.unitId, tag: 'only-B' });
+
+    const firstPage = await search.findUnitsByName(id, 'TASK', { page: 1, limit: 1 });
+    const nextPage = await search.findUnitsByName(id, 'TASK', { page: 2, limit: 1 });
+    expect(firstPage.data).toMatchObject([{ unitAlias: 'A', responses: [{ value: 'answer-A' }], tags: [] }]);
+    expect(nextPage.data).toMatchObject([{
+      unitId: second.unitId,
+      unitAlias: 'B',
+      responses: [{ value: 'answer-B' }],
+      tags: [{ tag: 'only-B' }]
+    }]);
+    expect([firstPage.total, nextPage.total]).toEqual([2, 2]);
   });
 });

@@ -48,8 +48,8 @@ export class TestResultsNameSearchService {
     const { skip, size } = pagination(options);
     const exclusions = await this.exclusions.resolveExclusionsForQueries(workspaceId);
 
-    // Keep the first occurrence per logical match. Group by columns, not a joined string:
-    // names can contain separators and duplicate occurrences may straddle page boundaries.
+    // The alias stores the original unit ID. Only collapse repeated occurrences of
+    // the same unit before pagination, keeping the first occurrence and its details.
     const matches = this.units.createQueryBuilder('unit')
       .select('MIN(unit.id)')
       .innerJoin('unit.booklet', 'booklet')
@@ -58,7 +58,7 @@ export class TestResultsNameSearchService {
       .where('unit.name = :unitName', { unitName })
       .andWhere('person.workspace_id = :workspaceId', { workspaceId })
       .andWhere('person.consider = :consider', { consider: true })
-      .groupBy('person.group, person.code, person.login, bookletinfo.name, unit.name');
+      .groupBy('person.group, person.code, person.login, bookletinfo.name, unit.name, unit.alias');
     applyExclusionsToQuery(matches, exclusions);
 
     const query = this.units.createQueryBuilder('entry')
