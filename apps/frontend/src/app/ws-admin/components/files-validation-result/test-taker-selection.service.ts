@@ -78,6 +78,18 @@ export class TestTakerSelectionService {
     this.items.set(rows);
   }
 
+  refresh(rows: FilteredTestTaker[]): void {
+    // Revalidation returns new objects. Keep unconfirmed selections for retry
+    // only when the same file, login and mode are still selectable.
+    const key = (row: FilteredTestTaker) => JSON.stringify([row.testTaker, row.login, row.mode]);
+    const selected = new Set(this.selection.selected.map(key));
+    this.replace(rows);
+    if (!selected.size) return;
+    for (const row of this.known()) {
+      if (selected.has(key(row))) this.selection.select(row);
+    }
+  }
+
   isKnown(row: FilteredTestTaker): boolean {
     return typeof row.consider === 'boolean';
   }

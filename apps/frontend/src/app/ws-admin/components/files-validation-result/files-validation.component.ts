@@ -1,7 +1,7 @@
 import {
   ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal
 } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import {
   firstValueFrom, of, timer
 } from 'rxjs';
@@ -10,6 +10,7 @@ import {
   finalize,
   switchMap,
   take,
+  takeUntil,
   tap
 } from 'rxjs/operators';
 import {
@@ -112,6 +113,7 @@ export class FilesValidationDialogComponent implements OnInit {
 
   private readonly resources = inject(ValidationResourceDialogsService);
   readonly testTakers = inject(TestTakerSelectionService);
+  private readonly savingTestTakers$ = toObservable(this.testTakers.saving);
   protected readonly duplicateTestTakers = signal<DuplicateTestTaker[]>([]);
   readonly unusedTestFiles = signal<UnusedTestFile[]>([]);
   protected readonly geogebra = signal<GeoGebraValidationResult | undefined>(undefined);
@@ -220,7 +222,7 @@ export class FilesValidationDialogComponent implements OnInit {
   private applyValidationResultData(resultDto: FileValidationResultDto): void {
     const filteredResults = (resultDto.validationResults || []).filter(v => !!v?.testTaker) as FilesValidation[];
     this.data.validationResults = filteredResults;
-    this.testTakers.replace(resultDto.filteredTestTakers || []);
+    this.testTakers.refresh(resultDto.filteredTestTakers || []);
     this.duplicateTestTakers.set(resultDto.duplicateTestTakers || []);
     this.unusedTestFiles.set(resultDto.unusedTestFiles || []);
     this.geogebra.set(resultDto.geogebra);
@@ -244,7 +246,12 @@ export class FilesValidationDialogComponent implements OnInit {
     this.refreshValidationProgress.set(0);
     this.refreshValidationProgressMessage.set(this.uiTranslate('ui-text.files-validation.checking-changes'));
 
-    this.validationService.createValidationTask(workspaceId, 'testFiles').pipe(
+    // Validate a consistent snapshot after the last batch. The observable can
+    // replay an earlier value, so check the live signal before proceeding.
+    const waitingForSave = !!this.testTakers.saving();
+    const ready = waitingForSave ? this.savingTestTakers$.pipe(filter(() => !this.testTakers.saving()), take(1)) : of(null);
+    ready.pipe(
+      switchMap(() => this.validationService.createValidationTask(workspaceId, 'testFiles')),
       switchMap(task => this.waitForValidationTask(workspaceId, task)),
       switchMap(task => {
         if (task.status === 'failed') {
@@ -255,18 +262,21 @@ export class FilesValidationDialogComponent implements OnInit {
 
         return this.validationService.getValidationResults(workspaceId, task.id);
       }),
+      takeUntil(this.dialogRef.beforeClosed()),
+      takeUntilDestroyed(this.destroyRef),
       finalize(() => {
         this.isRefreshingValidation.set(false);
       })
-    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    ).subscribe({
       next: response => {
         if (typeof response === 'boolean') {
           this.snackBar.open(this.uiTranslate('ui-text.files-validation.refresh-unavailable'), 'OK', { duration: 3000 });
           return;
         }
 
+        const saveIncomplete = waitingForSave && this.testTakers.selectedCount() > 0;
         this.applyValidationResultData(response as FileValidationResultDto);
-        if (successMessage) {
+        if (successMessage && !saveIncomplete) {
           this.snackBar.open(successMessage, 'OK', { duration: 2500 });
         }
       },

@@ -14,6 +14,8 @@ import { environment } from '../../../../environments/environment';
 import { WorkspaceService } from '../../../workspace/services/workspace.service';
 import { FileService } from '../../../shared/services/file/file.service';
 import { TestResultService } from '../../../shared/services/test-result/test-result.service';
+import { ValidationService } from '../../../shared/services/validation/validation.service';
+import { ValidationTaskDto } from '../../../models/validation-task.dto';
 import { BookletInfoDto } from '../../../../../../../api-dto/booklet-info/booklet-info.dto';
 import {
   DuplicateTestTaker, FileValidationResultDto, UnusedTestFile
@@ -120,6 +122,84 @@ describe('FilesValidationComponent', () => {
     fixture = TestBed.createComponent(FilesValidationDialogComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  describe('booklet changes during TestTaker updates', () => {
+    const ignoreBookletDuringSecondBatch = () => {
+      const second = new Subject<boolean>();
+      const rows = Array.from({ length: 1001 }, (_, index) => ({
+        testTaker: 'T', login: String(index), mode: 'M', consider: true
+      }));
+      const validation = TestBed.inject(ValidationService);
+      const create = jest.spyOn(validation, 'createValidationTask')
+        .mockReturnValue(of({ id: 42, status: 'completed' } as ValidationTaskDto));
+      const results = jest.spyOn(validation, 'getValidationResults').mockReturnValue(of({}));
+      const update = workspaceService.markTestTakersAsExcluded;
+      update.mockReturnValueOnce(of(true)).mockReturnValueOnce(second).mockReturnValue(of(true));
+      component.data.workspaceId = 5;
+      component.testTakers.replace(rows);
+      component.testTakers.toggleGroup();
+      jest.runAllTimers();
+      component.testTakers.save(5, 'exclude');
+      jest.runAllTimers();
+      expect(update).toHaveBeenCalledTimes(2);
+      (component as unknown as { toggleBookletIgnore: (id: string) => void }).toggleBookletIgnore('BOOK');
+      expect(workspaceService.saveWorkspaceSettings).toHaveBeenCalledTimes(1);
+      expect(create).not.toHaveBeenCalled();
+      return {
+        create, results, update, second, rows
+      };
+    };
+
+    beforeEach(() => { jest.useFakeTimers(); });
+    afterEach(() => { jest.useRealTimers(); });
+
+    it('refreshes only after the final batch is confirmed', () => {
+      const {
+        create, results, update, second, rows
+      } = ignoreBookletDuringSecondBatch();
+      results.mockReturnValue(of({ filteredTestTakers: rows.map(row => ({ ...row, consider: false })) }));
+      second.next(true);
+      TestBed.tick();
+      expect(create).not.toHaveBeenCalled();
+      jest.runAllTimers();
+      TestBed.tick();
+      expect(update).toHaveBeenLastCalledWith(5, ['1000']);
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(results).toHaveBeenCalledWith(5, 42);
+      expect(component.testTakers.excludedCount()).toBe(1001);
+      expect(component.testTakers.selectedCount()).toBe(0);
+    });
+
+    it('keeps only unconfirmed rows available for retry after a failed batch and refresh', () => {
+      const {
+        results, second, update, rows
+      } = ignoreBookletDuringSecondBatch();
+      const refreshed = rows.map((row, i) => ({ ...row, consider: i >= 500 }));
+      results.mockReturnValue(of({ filteredTestTakers: refreshed }));
+      second.next(false);
+      TestBed.tick();
+      expect(component.testTakers.rows()).toBe(refreshed);
+      expect(component.testTakers.selectedCount()).toBe(501);
+      expect(component.testTakers.excludedCount()).toBe(500);
+      expect(TestBed.inject(MatSnackBar).open).toHaveBeenLastCalledWith(
+        expect.stringContaining('nicht vollständig gespeichert'), 'OK', expect.anything()
+      );
+      component.testTakers.save(5, 'exclude');
+      jest.runAllTimers();
+      expect(update.mock.calls.slice(2).flatMap(([, logins]) => logins)).toEqual(rows.slice(500).map(row => row.login));
+      expect(component.testTakers.selectedCount()).toBe(0);
+    });
+
+    it('drops the queued refresh and remaining batches when the dialog closes', () => {
+      const { create, second, update } = ignoreBookletDuringSecondBatch();
+      closing.next();
+      second.next(true);
+      jest.runAllTimers();
+      TestBed.tick();
+      expect(update).toHaveBeenCalledTimes(2);
+      expect(create).not.toHaveBeenCalled();
+    });
   });
 
   it('updates the summary after delayed exclusion settings without manual change detection', async () => {

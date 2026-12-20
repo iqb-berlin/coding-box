@@ -143,6 +143,24 @@ describe('Test taker selection and updates', () => {
     expect(open).not.toHaveBeenCalled();
   });
 
+  it('restores a pending selection only for matching, selectable rows after revalidation', () => {
+    const [retained, unknown, removed] = rows(3);
+    service.replace([retained, unknown, removed]);
+    service.toggleGroup();
+    include.mockReturnValueOnce(of(false));
+    service.save(5, 'include');
+    const current = { ...retained };
+    service.refresh([
+      { ...retained, testTaker: 'other-file' }, { ...retained, mode: 'other-mode' },
+      { ...unknown, consider: null }, current
+    ]);
+    expect(service.selectedCount()).toBe(1);
+    expect(service.isSelected(current)).toBe(true);
+    expect(service.isSelected(retained)).toBe(false);
+    service.save(5, 'include');
+    expect(include).toHaveBeenLastCalledWith(5, [retained.login]);
+  });
+
   it('cancels selection timers and stale responses when validation data changes', () => {
     service.replace(rows(1201));
     service.toggleGroup('M');
