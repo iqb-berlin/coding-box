@@ -18,12 +18,12 @@
     }
   </div>
   <mat-divider></mat-divider>
-  <coding-box-account-action [type]="'editMyData'"
-    [iconName]="'edit'"
-    (click)="editAccount()"
-   />
-  <coding-box-account-action [type]="'logout'"
-    [iconName]="'logout'"
-    (click)="logout()"
-   />
+  <button mat-menu-item type="button" (click)="editAccount()">
+    <mat-icon>edit</mat-icon>
+    {{ 'home.editMyData' | translate }}
+  </button>
+  <button mat-menu-item type="button" (click)="logout()">
+    <mat-icon>logout</mat-icon>
+    {{ 'home.logout' | translate }}
+  </button>
 </mat-menu>

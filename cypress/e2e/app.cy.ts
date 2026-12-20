@@ -86,6 +86,22 @@ describe('Kodierbox App E2E', () => {
   });
 });
 
+describe('Profile menu', () => {
+  it('focuses the first action and supports arrow keys and Escape', () => {
+    cy.mockKeycloakAuthentication();
+    cy.stubWorkspace({ workspaceId: 5 });
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.get('.user-menu-trigger').focus();
+    cy.focused().type('{enter}');
+    cy.get('[role="menuitem"]').first().should('have.focus');
+    cy.focused().type('{downarrow}');
+    cy.contains('[role="menuitem"]', 'Abmelden').should('have.focus');
+    cy.focused().type('{esc}');
+    cy.get('.user-menu-trigger').should('have.focus');
+  });
+});
+
 describe('Workspace selection in short landscape windows', () => {
   for (const withNotice of [false, true]) {
     it(`opens the only search result ${withNotice ? 'with' : 'without'} a system notice`, () => {

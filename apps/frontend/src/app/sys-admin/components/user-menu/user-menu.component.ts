@@ -3,11 +3,11 @@ import {
 } from '@angular/core';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatTooltip } from '@angular/material/tooltip';
-import { MatMenu, MatMenuTrigger } from '@angular/material/menu';
+import { MatIcon } from '@angular/material/icon';
+import { MatMenu, MatMenuItem, MatMenuTrigger } from '@angular/material/menu';
 import { MatButton } from '@angular/material/button';
 import { MatDivider } from '@angular/material/divider';
 import { WrappedIconComponent } from '../../../shared/wrapped-icon/wrapped-icon.component';
-import { AccountActionComponent } from '../account-action/account-action.component';
 import { AuthService } from '../../../core/services/auth.service';
 import { AuthSessionState } from '../../../core/services/auth-session-state.service';
 
@@ -23,7 +23,8 @@ import { AuthSessionState } from '../../../core/services/auth-session-state.serv
     WrappedIconComponent,
     MatMenu,
     TranslateModule,
-    AccountActionComponent,
+    MatIcon,
+    MatMenuItem,
     MatDivider
   ]
 })

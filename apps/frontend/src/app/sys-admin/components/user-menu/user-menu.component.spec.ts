@@ -17,6 +17,18 @@ describe('UserMenuComponent', () => {
     fixture = TestBed.createComponent(UserMenuComponent);
   });
 
+  it('registers both profile actions with the menu and focuses the first item', async () => {
+    await fixture.whenStable();
+    const trigger = fixture.nativeElement.querySelector('.user-menu-trigger') as HTMLButtonElement;
+    trigger.focus();
+    trigger.click();
+    await fixture.whenStable();
+    const items = document.querySelectorAll('[role="menuitem"]');
+    expect(items).toHaveLength(2);
+    expect(document.activeElement).toBe(items[0]);
+    expect(items[1].textContent).toContain('Abmelden');
+  });
+
   it('shows the login alongside the full name and updates permissions after bootstrap', async () => {
     session.establish({ given_name: 'Test', family_name: 'Coder', preferred_username: 'coder01' });
     await fixture.whenStable();

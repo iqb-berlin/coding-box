@@ -192,7 +192,7 @@ describe('real Keycloak coding session', () => {
     cy.get('@closeReplay').should('have.been.calledOnce');
     cy.visit('/');
     cy.get('coding-box-user-menu > button').click();
-    cy.contains('coding-box-account-action button', 'Abmelden').click();
+    cy.contains('[role="menuitem"]', 'Abmelden').click();
     cy.get('.login-button').should('be.visible');
     cy.get('.re-authentication').should('not.exist');
   });
