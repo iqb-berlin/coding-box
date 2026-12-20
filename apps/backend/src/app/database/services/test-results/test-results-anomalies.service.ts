@@ -187,7 +187,8 @@ export class TestResultsAnomaliesService {
   ): Promise<T[]> {
     const rows: T[] = [];
     for (const batchIds of this.getLogAnomalyIdBatches(ids)) {
-      rows.push(...await loadBatch(batchIds));
+      // A batch of IDs can produce more rows than V8 accepts as function arguments.
+      for (const row of await loadBatch(batchIds)) rows.push(row);
     }
     return rows;
   }

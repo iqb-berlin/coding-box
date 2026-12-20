@@ -1008,9 +1008,40 @@ describe('TestResultsComponent', () => {
     );
   });
 
+  it('starts collapsed and keeps the requested log summary across toggles', () => {
+    const service = TestBed.inject(TestResultService);
+    statisticsFacade().setShowTestResultsLogAnomalies(true);
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const panel = root.querySelector<HTMLDetailsElement>('details.log-quality-card')!;
+    const header = panel.querySelector('summary')!;
+    expect(panel.open).toBe(false);
+    header.click();
+    expect(panel.open).toBe(true);
+    expect(service.getLogAnomalySummary).not.toHaveBeenCalled();
+
+    panel.querySelector<HTMLButtonElement>('.log-quality-note button')!.click();
+    fixture.detectChanges();
+    expect(service.getLogAnomalySummary).toHaveBeenCalledWith(1);
+    header.click();
+    expect(panel.open).toBe(false);
+    header.click();
+    expect(panel.querySelector('.log-quality-grid')).not.toBeNull();
+    expect(service.getLogAnomalySummary).toHaveBeenCalledTimes(1);
+
+    jest.mocked(TestBed.inject(WorkspaceSettingsService).getShowTestResultsLogAnomalies)
+      .mockReturnValue(of(true));
+    appService.selectedWorkspaceId = 2;
+    appService.selectedWorkspaceId$.next(2);
+    fixture.detectChanges();
+    expect(root.querySelector<HTMLDetailsElement>('details.log-quality-card')!.open).toBe(false);
+    expect(component.logAnomalySummary()).toBeNull();
+    expect(component.logAnomalySummaryRequested()).toBe(false);
+  });
+
   it('should hide log quality when disabled by workspace setting', () => {
     expect(component.showTestResultsLogAnomalies()).toBe(false);
-    expect(fixture.nativeElement.textContent).not.toContain('Log-Qualität');
+    expect(fixture.nativeElement.querySelector('.log-quality-card')).toBeNull();
   });
 
   it('should use centralized DERIVE_ERROR tooltip text', () => {

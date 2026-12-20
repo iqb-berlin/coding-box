@@ -114,12 +114,10 @@
   }
 
   @if (showTestResultsLogAnomalies()) {
-  <div class="log-quality-card">
-    <coding-box-page-header class="log-quality-header">
-      <h2 pageTitle class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
-      <p pageDescription class="section-description">
-        {{ 'ui-text.test-results.log-quality-hint' | translate }}
-      </p>
+  <details #logQualityPanel class="log-quality-card">
+    <summary class="log-quality-header">
+      <mat-icon aria-hidden="true">expand_more</mat-icon>
+      <h2 class="section-title">{{ 'ui-text.test-results.log-quality' | translate }}</h2>
       @if (logAnomalySummaryValue; as summary) {
       <span
         class="log-quality-pill"
@@ -130,7 +128,8 @@
         {{ summary.affectedBooklets === 0 ? ('test-results-table.severity-none' | translate) : summary.criticalBooklets > 0 ? ('test-results-table.severity-critical' | translate) : ('ui-text.test-results.anomaly-count' | translate) }}
       </span>
       }
-    </coding-box-page-header>
+    </summary>
+    <p class="section-description">{{ 'ui-text.test-results.log-quality-hint' | translate }}</p>
     <mat-divider></mat-divider>
 
     @if (isLoadingLogAnomalySummary()) {
@@ -187,6 +186,10 @@
         <div class="value">{{ summary.warningBooklets }}</div>
       </div>
       <div class="log-quality-metric">
+        <div class="label">{{ 'ui-text.test-results.with-info' | translate }}</div>
+        <div class="value">{{ summary.infoBooklets }}</div>
+      </div>
+      <div class="log-quality-metric">
         <div class="label">{{ 'ui-text.test-results.events' | translate }}</div>
         <div class="value">{{ summary.totalAnomalyEvents }}</div>
       </div>
@@ -200,6 +203,7 @@
     }
 
     @if (summary.affectedBooklets > 0) {
+    <p class="section-description">{{ 'ui-text.test-results.log-quality-counts' | translate }}</p>
     <div class="log-quality-details">
       <div class="log-quality-top-codes">
         @for (item of logAnomalyTopCodes; track item.code) {
@@ -230,7 +234,7 @@
     </div>
     }
     }
-  </div>
+  </details>
   }
 
   <coding-box-test-results-overview

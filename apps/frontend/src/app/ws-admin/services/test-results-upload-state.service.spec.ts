@@ -174,88 +174,31 @@ describe('TestResultsUploadStateService', () => {
     expect(snackBarMock.open).not.toHaveBeenCalled();
   });
 
-  it('should show explicit feedback when log anomaly summary loading fails', () => {
-    service = TestBed.inject(TestResultsUploadStateService);
-    testResultServiceMock.getLogAnomalySummary.mockReturnValue(
-      throwError(() => new Error('summary failed'))
-    );
-
-    (service as unknown as {
-      showLogUploadAnomalyFeedback: (workspaceId: number) => void;
-    }).showLogUploadAnomalyFeedback(1);
-
-    expect(snackBarMock.open).toHaveBeenCalledWith(
-      'Logs importiert. Die Log-Qualität konnte nicht geprüft werden.',
-      'OK',
-      { duration: 6000 }
-    );
-  });
-
-  it('should close the loading snackbar when log anomaly details fail', () => {
-    service = TestBed.inject(TestResultsUploadStateService);
-    const loadingSnackBar = { dismiss: jest.fn() };
-    snackBarMock.open
-      .mockReturnValueOnce(loadingSnackBar)
-      .mockReturnValue({
-        dismiss: jest.fn(),
-        onAction: jest.fn().mockReturnValue(of(undefined))
+  it('completes log imports without requesting diagnostics or opening a filtered table', async () => {
+    jest.useFakeTimers({ doNotFake: ['queueMicrotask'] });
+    try {
+      service = TestBed.inject(TestResultsUploadStateService);
+      fileServiceMock.getUploadJobStatus.mockReturnValue(of({
+        status: 'completed', progress: 100, result: { importedLogs: true, delta: {}, after: uploadStartOverview }
+      }));
+      service.registerBatch({
+        workspaceId: 1,
+        jobIds: ['log-job'],
+        resultType: 'logs',
+        beforeOverview: uploadStartOverview,
+        initialIssues: [],
+        progress: 0,
+        completedCount: 0,
+        totalJobs: 1
       });
-    testResultServiceMock.getLogAnomalyDetails.mockReturnValue(
-      throwError(() => new Error('details failed'))
-    );
-
-    (service as unknown as {
-      openLogAnomalyDetailsDialog: (
-        workspaceId: number,
-        affectedBooklets: number
-      ) => void;
-    }).openLogAnomalyDetailsDialog(1, 2);
-
-    expect(loadingSnackBar.dismiss).toHaveBeenCalled();
-    expect(snackBarMock.open).toHaveBeenLastCalledWith(
-      'Log-Auffälligkeiten konnten nicht geladen werden.',
-      'OK',
-      { duration: 4000 }
-    );
-  });
-
-  it('should force the log anomaly column when details request the table view', () => {
-    service = TestBed.inject(TestResultsUploadStateService);
-    testResultServiceMock.getLogAnomalyDetails.mockReturnValue(of({
-      total: 1,
-      data: [{
-        bookletId: 1,
-        booklet: 'Booklet 1',
-        personId: 1,
-        code: 'P1',
-        group: 'G1',
-        login: 'L1',
-        maxSeverity: 'critical',
-        anomalies: [{
-          code: 'controller_error',
-          severity: 'critical',
-          label: 'Controller-Fehler',
-          evidence: 'Fehler',
-          count: 1
-        }]
-      }]
-    }));
-    dialogMock.open.mockReturnValue({
-      afterClosed: () => of({ showTable: true })
-    });
-
-    (service as unknown as {
-      openLogAnomalyDetailsDialog: (
-        workspaceId: number,
-        affectedBooklets: number
-      ) => void;
-    }).openLogAnomalyDetailsDialog(1, 1);
-
-    expect(testResultServiceMock.requestFlatResponseFilters).toHaveBeenCalledWith(
-      1,
-      { logAnomalies: 'any' },
-      { forceShowLogAnomalies: true }
-    );
+      await jest.advanceTimersByTimeAsync(5000);
+      expect(snackBarMock.open).toHaveBeenCalledWith('Protokolle importiert.', 'OK', expect.anything());
+      expect(testResultServiceMock.getLogAnomalySummary).not.toHaveBeenCalled();
+      expect(testResultServiceMock.getLogAnomalyDetails).not.toHaveBeenCalled();
+      expect(testResultServiceMock.requestFlatResponseFilters).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps progress visible until the import result can be shown', async () => {
