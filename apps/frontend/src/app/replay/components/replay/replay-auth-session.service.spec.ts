@@ -109,6 +109,22 @@ describe('Replay credentials', () => {
     expect(app.createOwnToken).not.toHaveBeenCalled();
   });
 
+  it('requires an account session for renewal even when an independent replay can load', async () => {
+    app.hasStoredAuthToken.mockReturnValue(false);
+    const auth = `header.${btoa(JSON.stringify({ workspace: 5, exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`;
+    service.beginRoute({ workspaceId: 5, auth });
+    expect(service.canLoad(5)).toBe(true);
+    expect(service.canRefresh(5)).toBe(false);
+    expect(await service.refresh(5, REPLAY_WORKSPACE_TOKEN_SCOPES, () => true)).toBe(false);
+    expect(app.createOwnToken).not.toHaveBeenCalled();
+    expect(service.token).toBe(auth);
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity])('does not request a token for workspace %s', async id => {
+    expect(await service.refresh(id, REPLAY_WORKSPACE_TOKEN_SCOPES, () => true)).toBe(false);
+    expect(app.createOwnToken).not.toHaveBeenCalled();
+  });
+
   it('removes only the replay credential while preserving navigation parameters', () => {
     window.history.replaceState({}, '', '/?keep=yes#/replay/person/UNIT/2?auth=secret&mode=coding&anchor=VAR');
     service.removeTokenFromUrl(5);

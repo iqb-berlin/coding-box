@@ -265,6 +265,30 @@ describe('AppComponent', () => {
     expect(window.location.search).toBe('');
   });
 
+  it.each([
+    'auth_code=one&auth_code=two',
+    'auth_code=',
+    'auth_code=not%20a%20code',
+    'auth_code=one&error=authentication_failed'
+  ])('does not exchange an ambiguous or malformed callback (%s)', async query => {
+    window.history.replaceState(null, '', `/?keep=yes&${query}#/home`);
+    const component = TestBed.runInInjectionContext(() => new AppComponent());
+    await component.ngOnInit();
+    expect(authService.exchangeLoginCode).not.toHaveBeenCalled();
+    expect(appService.markLoginFailed).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('?keep=yes');
+  });
+
+  it('strips legacy credentials without consuming a pending login', async () => {
+    window.history.replaceState(null, '', '/?token=old&id_token=old&refresh_token=old#/home');
+    const component = TestBed.runInInjectionContext(() => new AppComponent());
+    await component.ngOnInit();
+    expect(authService.discardSupersededLogin).not.toHaveBeenCalled();
+    expect(authService.exchangeLoginCode).not.toHaveBeenCalled();
+    expect(appService.markLoginFailed).not.toHaveBeenCalled();
+    expect(window.location.search).toBe('');
+  });
+
   it('silently discards a callback cancelled by logout without following its return URL', async () => {
     window.history.replaceState(null, '', '/?auth_code=old#/home?returnUrl=%2Fcoding');
     authService.exchangeLoginCode.mockReturnValue(throwError(() => new AuthRequestCancelledError()));

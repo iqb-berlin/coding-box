@@ -32,6 +32,27 @@ import { AuthSessionActivityService } from './core/services/auth-session-activit
 import { SystemNotificationBannerComponent } from './components/system-notification-banner/system-notification-banner.component';
 import { SystemNotificationService } from './core/services/system-notification.service';
 
+type LoginCallback =
+  | { kind: 'exchange'; code: string }
+  | { kind: 'error'; code: string | null; requestId: string | null }
+  | { kind: 'cleanup' };
+
+function parseLoginCallback(search: string): LoginCallback | undefined {
+  const params = new URLSearchParams(search);
+  if (params.getAll('error').includes('authentication_failed')) {
+    return { kind: 'error', code: params.get('auth_error'), requestId: params.get('request_id') };
+  }
+  const codes = params.getAll('auth_code');
+  if (codes.length) {
+    // The backend issues a single base64url code. Only the exchange can establish a session.
+    if (codes.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(codes[0])) {
+      return { kind: 'error', code: 'session-invalid', requestId: null };
+    }
+    return { kind: 'exchange', code: codes[0] };
+  }
+  return ['token', 'id_token', 'refresh_token'].some(key => params.has(key)) ? { kind: 'cleanup' } : undefined;
+}
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-root',
@@ -227,32 +248,25 @@ export class AppComponent implements OnInit, OnDestroy {
 
   private async handleAuthCallback(): Promise<AuthExchangeResponse | undefined> {
     try {
-      const urlParams = new URLSearchParams(window.location.search);
-      const authCode = urlParams.get('auth_code');
-
-      const failed = urlParams.get('error') === 'authentication_failed';
-      if ((authCode || failed) && this.authService.discardSupersededLogin()) {
+      const callback = parseLoginCallback(window.location.search);
+      if (!callback) return undefined;
+      if (callback.kind === 'cleanup') {
+        this.removeAuthCallbackParams();
+        return undefined;
+      }
+      if (this.authService.discardSupersededLogin()) {
         this.removeAuthCallbackParams('/home');
         return undefined;
       }
-
-      if (failed) {
-        this.appService.markLoginFailed(urlParams.get('auth_error'), urlParams.get('request_id'));
+      if (callback.kind === 'error') {
+        this.appService.markLoginFailed(callback.code, callback.requestId);
         this.removeAuthCallbackParams();
         return undefined;
       }
 
-      const hasLegacyTokenParams = urlParams.has('token') || urlParams.has('id_token') || urlParams.has('refresh_token');
-
-      if (authCode) {
-        const tokenResponse = await firstValueFrom(this.authService.exchangeLoginCode(authCode));
-        const postLoginReturnUrl = this.getPostLoginReturnUrl();
-        this.removeAuthCallbackParams(postLoginReturnUrl);
-        return tokenResponse;
-      }
-      if (hasLegacyTokenParams) {
-        this.removeAuthCallbackParams();
-      }
+      const tokenResponse = await firstValueFrom(this.authService.exchangeLoginCode(callback.code));
+      this.removeAuthCallbackParams(this.getPostLoginReturnUrl());
+      return tokenResponse;
     } catch (error) {
       if (error instanceof AuthRequestCancelledError) {
         this.removeAuthCallbackParams('/home');

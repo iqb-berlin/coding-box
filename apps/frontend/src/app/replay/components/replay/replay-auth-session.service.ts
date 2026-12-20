@@ -62,8 +62,12 @@ export class ReplayAuthSessionService {
       (!!this.token || this.app.hasStoredAuthToken());
   }
 
+  private canRequestToken(workspaceId: number): boolean {
+    return !this.destroyed && this.app.hasStoredAuthToken() && Number.isSafeInteger(workspaceId) && workspaceId > 0;
+  }
+
   canRefresh(workspaceId: number, validation = this.validation()): boolean {
-    return !this.destroyed && !!workspaceId && !!this.token && this.app.hasStoredAuthToken() &&
+    return this.canRequestToken(workspaceId) &&
       (validation.isValid || validation.errorType === 'token_expired') &&
       this.workspaceFromToken(this.token) === workspaceId;
   }
@@ -85,7 +89,7 @@ export class ReplayAuthSessionService {
     scopes: WorkspaceTokenScope[],
     canApply: () => boolean
   ): Promise<boolean> {
-    if (this.destroyed || !this.app.hasStoredAuthToken()) return false;
+    if (!this.canRequestToken(workspaceId)) return false;
     const key = this.key(workspaceId, scopes);
     let entry = this.requests.get(key);
     if (!entry) {
