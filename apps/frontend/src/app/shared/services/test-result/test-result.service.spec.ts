@@ -57,6 +57,25 @@ describe('TestResultService', () => {
     httpMock.verify();
   });
 
+  it('passes page parameters through and keeps the total on empty pages', () => {
+    const result = jest.fn();
+    service.searchBookletsByName(1, 'B', 4, 10).subscribe(result);
+    const req = httpMock.expectOne(request => request.url.endsWith('/workspace/1/booklets/search'));
+    expect(req.request.params.toString()).toBe('bookletName=B&page=4&limit=10');
+    req.flush({ data: [], total: 25 });
+    expect(result).toHaveBeenCalledWith({ data: [], total: 25 });
+  });
+
+  it('passes string zero and nullable response values through the unit search', () => {
+    const result = jest.fn();
+    service.searchUnitsByName(1, 'U', 2, 20).subscribe(result);
+    const req = httpMock.expectOne(request => request.url.endsWith('/workspace/1/units/search'));
+    expect(req.request.params.toString()).toBe('unitName=U&page=2&limit=20');
+    const page = { data: [{ unitId: 4, responses: [{ code: '0', score: null }] }], total: 21 };
+    req.flush(page);
+    expect(result).toHaveBeenCalledWith(page);
+  });
+
   describe('getTestResults', () => {
     it('should delegate to cache service', () => {
       const mockResponse = { data: [], total: 0 };

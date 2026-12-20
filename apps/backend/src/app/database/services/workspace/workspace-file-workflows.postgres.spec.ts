@@ -104,7 +104,7 @@ describePostgres('Workspace file workflows with PostgreSQL and Redis', () => {
     const statistics = new CodingStatisticsService(db.getRepository(ResponseEntity), cache, {} as never, exclusions, metadata);
     const resultsCache = new TestResultsCacheService({} as never, new WorkspaceStatsCacheService(cache), statistics);
     const results = new WorkspaceTestResultsService(
-      {} as never, resultsCache, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never
+      {} as never, resultsCache, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never, {} as never
     );
     // Only unused response-validation/queue paths are omitted; persistence, freshness,
     // XML validation, file metadata and every cache operation exercised here are real.

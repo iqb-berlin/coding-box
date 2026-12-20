@@ -46,30 +46,7 @@ export interface FlatResponseFilterOptions {
   sessionIds: string[];
 }
 
-export interface BookletLogsResponse {
-  bookletId: number;
-  logs: {
-    id: number;
-    bookletid: number;
-    ts: string;
-    key: string;
-    parameter: string;
-  }[];
-  sessions: {
-    id: number;
-    browser: string;
-    os: string;
-    screen: string;
-    ts: string;
-  }[];
-  units: {
-    id: number;
-    bookletid: number;
-    name: string;
-    alias: string | null;
-    logs: unknown[];
-  }[];
-}
+export type { BookletLogsForUnitResponse as BookletLogsResponse } from '../../../../../../../api-dto/test-results/test-result-logs.dto';
 
 export interface PersonTestResult {
   id: number;
@@ -106,52 +83,7 @@ export interface PersonTestResult {
   }[];
 }
 
-export interface BookletSearchResult {
-  data: {
-    bookletId: number;
-    bookletName: string;
-    personId: number;
-    personLogin: string;
-    personCode: string;
-    personGroup: string;
-    units: {
-      unitId: number;
-      unitName: string;
-      unitAlias: string | null;
-    }[];
-  }[];
-  total: number;
-}
-
-export interface UnitSearchResult {
-  data: {
-    unitId: number;
-    unitName: string;
-    unitAlias: string | null;
-    bookletId: number;
-    bookletName: string;
-    personId: number;
-    personLogin: string;
-    personCode: string;
-    personGroup: string;
-    tags: {
-      id: number;
-      unitId: number;
-      tag: string;
-      color?: string;
-      createdAt: Date;
-    }[];
-    responses: {
-      variableId: string;
-      value: string;
-      status: string;
-      code?: number | null;
-      score?: number | null;
-      codedStatus?: string;
-    }[];
-  }[];
-  total: number;
-}
+export type { BookletSearchResult, UnitSearchResult } from '../../../../../../../api-dto/test-results/name-search.dto';
 
 export interface ResponseSearchResult {
   data: {

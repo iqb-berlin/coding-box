@@ -1,5 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
+import type { BookletSearchResult, UnitSearchResult } from '../../../../../../api-dto/test-results/name-search.dto';
 import {
   TestResultService, PersonTestResult, UnitLogRow, BookletLogsForUnitResponse
 } from '../../shared/services/test-result/test-result.service';
@@ -45,46 +46,7 @@ export interface SearchResponseItem {
   variablePage?: string;
 }
 
-export interface SearchBookletItem {
-  bookletId: number;
-  bookletName: string;
-  personId: number;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  units: {
-    unitId: number;
-    unitName: string;
-    unitAlias: string | null;
-  }[];
-}
-
-export interface SearchUnitItem {
-  unitId: number;
-  unitName: string;
-  unitAlias: string | null;
-  bookletId: number;
-  bookletName: string;
-  personId: number;
-  personLogin: string;
-  personCode: string;
-  personGroup: string;
-  tags: {
-    id: number;
-    unitId: number;
-    tag: string;
-    color?: string;
-    createdAt: Date;
-  }[];
-  responses: {
-    variableId: string;
-    value: string;
-    status: string;
-    code?: number;
-    score?: number;
-    codedStatus?: string;
-  }[];
-}
+export type { SearchBookletItem, SearchUnitItem } from '../../../../../../api-dto/test-results/name-search.dto';
 
 @Injectable({
   providedIn: 'root'
@@ -139,11 +101,11 @@ export class TestResultFacadeService {
     return this.testResultService.getPersonTestResults(workspaceId, personId);
   }
 
-  searchBookletsByName(workspaceId: number, bookletName: string, page?: number, limit?: number): Observable<{ data: SearchBookletItem[]; total: number }> {
+  searchBookletsByName(workspaceId: number, bookletName: string, page?: number, limit?: number): Observable<BookletSearchResult> {
     return this.testResultService.searchBookletsByName(workspaceId, bookletName, page, limit);
   }
 
-  searchUnitsByName(workspaceId: number, unitName: string, page?: number, limit?: number): Observable<{ data: SearchUnitItem[]; total: number }> {
+  searchUnitsByName(workspaceId: number, unitName: string, page?: number, limit?: number): Observable<UnitSearchResult> {
     return this.testResultService.searchUnitsByName(workspaceId, unitName, page, limit);
   }
 

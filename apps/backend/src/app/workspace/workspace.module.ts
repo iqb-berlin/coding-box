@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HttpModule } from '@nestjs/axios';
 import { JwtService } from '@nestjs/jwt';
+import { WorkspaceTestResultsModule } from './workspace-test-results.module';
 import { TestFileReferencesService } from '../database/services/validation/test-file-references.service';
 import { CodingSchemeValidationService } from '../database/services/validation/coding-scheme-validation.service';
 import { TestcenterInstancesModule } from '../testcenter/testcenter-instances.module';
@@ -15,17 +16,6 @@ import { WorkspaceResourceFileUploadService } from '../database/services/workspa
 import { WorkspaceFileUploadService } from '../database/services/workspace/workspace-file-upload.service';
 import { WorkspaceFileUploadProcessService } from '../database/services/workspace/workspace-file-upload-process.service';
 import { WorkspaceTestTakersValidationService } from '../database/services/workspace/workspace-test-takers-validation.service';
-import { TestResultsAnomaliesService } from '../database/services/test-results/test-results-anomalies.service';
-import { TestResultsCacheService } from '../database/services/test-results/test-results-cache.service';
-import { TestResultsQueryService } from '../database/services/test-results/test-results-query.service';
-import { TestResultsFrequenciesService } from '../database/services/test-results/test-results-frequencies.service';
-import { TestResultsFilterOptionsService } from '../database/services/test-results/test-results-filter-options.service';
-import { TestResultsResponsesService } from '../database/services/test-results/test-results-responses.service';
-import { TestResultsReplayService } from '../database/services/test-results/test-results-replay.service';
-import { TestResultsDeletionQueryService } from '../database/services/test-results/test-results-deletion-query.service';
-import { TestResultsMutationService } from '../database/services/test-results/test-results-mutation.service';
-import { TestResultsSearchService } from '../database/services/test-results/test-results-search.service';
-import { TestResultsExportService } from '../database/services/test-results/test-results-export.service';
 import { WorkspaceDataModule } from './workspace-data.module';
 import { WorkspaceDeletionService } from '../database/services/workspace/workspace-deletion.service';
 
@@ -61,10 +51,10 @@ import { CodingJobVariable } from '../database/entities/coding-job-variable.enti
 import { JobDefinition } from '../database/entities/job-definition.entity';
 import { DoubleCodingReviewDecision } from '../database/entities/double-coding-review-decision.entity';
 import {
-  WorkspaceCoreService, WorkspaceFilesService, WorkspaceXmlSchemaValidationService, WorkspaceFileStorageService, WorkspaceFileParsingService, WorkspaceCodingService, WorkspaceUsersService, ResourcePackageService, UnitInfoService, UnitTagService, UnitNoteService, BookletInfoService
+  WorkspaceCoreService, WorkspaceFilesService, WorkspaceXmlSchemaValidationService, WorkspaceFileStorageService, WorkspaceFileParsingService, WorkspaceCodingService, WorkspaceUsersService, ResourcePackageService, UnitInfoService, UnitNoteService, BookletInfoService
 } from '../database/services/workspace';
 import {
-  WorkspaceTestResultsService, TestcenterService, UploadResultsService, PersonService, PersonQueryService, PersonValidationService, PersonDataProcessingService, PersonPersistenceService, VariableAnalysisService, VariableAnalysisReplayService, ReplayStatisticsService
+  TestcenterService, UploadResultsService, PersonService, PersonQueryService, PersonValidationService, PersonDataProcessingService, PersonPersistenceService, VariableAnalysisService, VariableAnalysisReplayService, ReplayStatisticsService
 } from '../database/services/test-results';
 import {
   WorkspaceResponseValidationService,
@@ -99,6 +89,7 @@ import { CodingModule } from '../coding/coding.module';
 
 @Module({
   imports: [
+    WorkspaceTestResultsModule,
     TestcenterInstancesModule,
     WorkspaceDataModule,
     TypeOrmModule.forFeature([
@@ -140,17 +131,6 @@ import { CodingModule } from '../coding/coding.module';
     CodingModule
   ],
   providers: [
-    TestResultsAnomaliesService,
-    TestResultsCacheService,
-    TestResultsQueryService,
-    TestResultsFrequenciesService,
-    TestResultsFilterOptionsService,
-    TestResultsResponsesService,
-    TestResultsReplayService,
-    TestResultsDeletionQueryService,
-    TestResultsMutationService,
-    TestResultsSearchService,
-    TestResultsExportService,
     WorkspaceDeletionService,
     WorkspaceCoreService,
     WorkspaceFilesService,
@@ -172,7 +152,6 @@ import { CodingModule } from '../coding/coding.module';
     CodingSchemeValidationService,
     TestFileReferencesService,
     WorkspaceTestFilesValidationService,
-    WorkspaceTestResultsService,
     WorkspaceUsersService,
     WorkspaceCodingService,
     TestcenterService,
@@ -183,7 +162,6 @@ import { CodingModule } from '../coding/coding.module';
     PersonDataProcessingService,
     PersonPersistenceService,
     JwtService,
-    UnitTagService,
     UnitNoteService,
     ResourcePackageService,
     VariableAnalysisService,
@@ -210,12 +188,12 @@ import { CodingModule } from '../coding/coding.module';
     BookletInfoService
   ],
   exports: [
+    WorkspaceTestResultsModule,
     WorkspaceDataModule,
     CodingModule,
     WorkspaceCoreService,
     WorkspaceFilesService,
     WorkspaceFileUploadProcessService,
-    WorkspaceTestResultsService,
     WorkspaceUsersService,
     WorkspaceCodingService,
     TestcenterService,
@@ -226,7 +204,6 @@ import { CodingModule } from '../coding/coding.module';
     PersonValidationService,
     PersonDataProcessingService,
     PersonPersistenceService,
-    UnitTagService,
     UnitNoteService,
     VariableAnalysisService,
     JobService,

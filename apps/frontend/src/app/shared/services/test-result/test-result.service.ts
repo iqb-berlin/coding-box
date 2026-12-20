@@ -3,6 +3,8 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import {
   catchError, Observable, of, Subject, tap
 } from 'rxjs';
+import type { BookletSearchResult, UnitSearchResult } from '../../../../../../../api-dto/test-results/name-search.dto';
+import type { BookletLogsForUnitResponse, UnitLogRow } from '../../../../../../../api-dto/test-results/test-result-logs.dto';
 import { SERVER_URL } from '../../../injection-tokens';
 import { TestResultCacheService } from './test-result-cache.service';
 import { ValidationTaskStateService } from '../validation/validation-task-state.service';
@@ -136,42 +138,9 @@ export type FlatResponseFrequenciesResponse = Record<
   { total: number; values: FlatResponseFrequencyItem[] }
 >;
 
-export interface UnitLogRow {
-  id: number;
-  unitid: number;
-  ts: string;
-  key: string;
-  parameter: string;
-}
-
-export interface BookletLogRow {
-  id: number;
-  bookletid: number;
-  ts: string;
-  key: string;
-  parameter: string;
-}
-
-export interface BookletSessionRow {
-  id: number;
-  browser: string;
-  os: string;
-  screen: string;
-  ts: string;
-}
-
-export interface BookletLogsForUnitResponse {
-  bookletId: number;
-  logs: BookletLogRow[];
-  sessions: BookletSessionRow[];
-  units: {
-    id: number;
-    bookletid: number;
-    name: string;
-    alias: string | null;
-    logs: UnitLogRow[];
-  }[];
-}
+export type {
+  BookletLogsForUnitResponse, UnitLogRow, BookletSessionRow, BookletLogRow
+} from '../../../../../../../api-dto/test-results/test-result-logs.dto';
 
 export interface TestResultsOverviewResponse {
   testPersons: number;
@@ -679,22 +648,7 @@ export class TestResultService {
     bookletName: string,
     page?: number,
     limit?: number
-  ): Observable<{
-    data: {
-      bookletId: number;
-      bookletName: string;
-      personId: number;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      units: {
-        unitId: number;
-        unitName: string;
-        unitAlias: string | null;
-      }[];
-    }[];
-    total: number;
-  }> {
+  ): Observable<BookletSearchResult> {
     let params = new HttpParams().set('bookletName', bookletName);
 
     if (page !== undefined) {
@@ -706,22 +660,7 @@ export class TestResultService {
     }
 
     return this.http
-      .get<{
-      data: {
-        bookletId: number;
-        bookletName: string;
-        personId: number;
-        personLogin: string;
-        personCode: string;
-        personGroup: string;
-        units: {
-          unitId: number;
-          unitName: string;
-          unitAlias: string | null;
-        }[];
-      }[];
-      total: number;
-    }>(`${this.serverUrl}admin/workspace/${workspaceId}/booklets/search`, {
+      .get<BookletSearchResult>(`${this.serverUrl}admin/workspace/${workspaceId}/booklets/search`, {
         params
       })
       .pipe(
@@ -734,35 +673,7 @@ export class TestResultService {
     unitName: string,
     page?: number,
     limit?: number
-  ): Observable<{
-    data: {
-      unitId: number;
-      unitName: string;
-      unitAlias: string | null;
-      bookletId: number;
-      bookletName: string;
-      personId: number;
-      personLogin: string;
-      personCode: string;
-      personGroup: string;
-      tags: {
-        id: number;
-        unitId: number;
-        tag: string;
-        color?: string;
-        createdAt: Date;
-      }[];
-      responses: {
-        variableId: string;
-        value: string;
-        status: string;
-        code?: number;
-        score?: number;
-        codedStatus?: string;
-      }[];
-    }[];
-    total: number;
-  }> {
+  ): Observable<UnitSearchResult> {
     let params = new HttpParams().set('unitName', unitName);
 
     if (page !== undefined) {
@@ -774,35 +685,7 @@ export class TestResultService {
     }
 
     return this.http
-      .get<{
-      data: {
-        unitId: number;
-        unitName: string;
-        unitAlias: string | null;
-        bookletId: number;
-        bookletName: string;
-        personId: number;
-        personLogin: string;
-        personCode: string;
-        personGroup: string;
-        tags: {
-          id: number;
-          unitId: number;
-          tag: string;
-          color?: string;
-          createdAt: Date;
-        }[];
-        responses: {
-          variableId: string;
-          value: string;
-          status: string;
-          code?: number;
-          score?: number;
-          codedStatus?: string;
-        }[];
-      }[];
-      total: number;
-    }>(`${this.serverUrl}admin/workspace/${workspaceId}/units/search`, {
+      .get<UnitSearchResult>(`${this.serverUrl}admin/workspace/${workspaceId}/units/search`, {
         params
       })
       .pipe(
