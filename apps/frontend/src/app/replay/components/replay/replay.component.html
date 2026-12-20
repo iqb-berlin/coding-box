@@ -1,8 +1,23 @@
 @let pageValue = page();
 @let responsesValue = responses();
 @let unitsDataValue = unitsData();
+@let readOnly = isCodingReadOnly();
 <main class="replay-container" [class.print-mode]="isPrintMode()" [class.booklet-mode]="isCodingMode() || isBookletReplayMode()">
-  <h1 class="cdk-visually-hidden">{{ (isCodingMode() ? 'page-titles.manual' : 'page-titles.replay') | translate }}</h1>
+  <h1 class="cdk-visually-hidden">
+    @if (!isCodingMode()) {
+      {{ 'page-titles.replay' | translate }}
+    } @else if (isReviewMode()) {
+      {{ 'ui-text.replay.readonly-review-heading' | translate }}
+    } @else if (isCodingDecisionMode()) {
+      {{ (readOnly ? 'ui-text.replay.readonly-decision-heading' : 'ui-text.replay.decision-heading') | translate }}
+    } @else if (readOnly) {
+      {{ 'ui-text.replay.readonly-coding-heading' | translate }}
+    } @else if (isCodingIssueReviewMode()) {
+      {{ 'ui-text.coding-job-result-dialog.review-issue' | translate }}
+    } @else {
+      {{ 'page-titles.manual' | translate }}
+    }
+  </h1>
   <coding-box-spinner [isLoaded]="isLoaded"></coding-box-spinner>
 
   @if (isCodingMode() || isBookletReplayMode()) {
@@ -53,7 +68,7 @@
         [isPausingJob]="codingService.isPausingJob" [unitsData]="unitsDataValue" [codingService]="codingService"
         [showScore]="codingService.showScore" [allowComments]="codingService.allowComments"
         [suppressGeneralInstructions]="codingService.suppressGeneralInstructions"
-        [isReadOnly]="isCodingReadOnly() || codingControlsBlocked()"
+        [isReadOnly]="readOnly || codingControlsBlocked()"
         [isNavigationDisabled]="isCodingInteractionBlockedByReAuthentication() || codingControlsBlocked()"
         [shortcutsDisabled]="shortcutsDisabled()"
         [hasSaveError]="codingService.hasSaveError"

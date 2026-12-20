@@ -192,6 +192,16 @@ describe('Replay responsibilities without Zone.js', () => {
     return () => release();
   }
 
+  it('announces a read-only coding review and keeps its notes disabled', () => {
+    stubCodingSession(2);
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding-review&auth=${token()}`);
+    frame().should('contain.text', 'Answer A');
+    cy.get('main > h1').should('have.length', 1).and(heading => {
+      expect(heading.text().trim()).to.equal('Kodierung prüfen – schreibgeschützt');
+    });
+    cy.get('coding-box-code-selector textarea').should('be.disabled');
+  });
+
   it('keeps resizing separate from coding and saves each code to its own case', () => {
     cy.viewport(1366, 900);
     stubCodingSession(2);
@@ -199,6 +209,7 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
     cy.wait('@renewToken');
     frame().should('contain.text', 'Answer A');
+    cy.get('main > h1').should(heading => expect(heading.text().trim()).to.equal('Manuelle Kodierung'));
     cy.press('1');
     cy.wait('@save').its('request.body').then(body => {
       expect(body.variableId).to.equal('VAR1');

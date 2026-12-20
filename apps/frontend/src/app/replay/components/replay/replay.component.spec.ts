@@ -183,6 +183,8 @@ describe('ReplayComponent', () => {
     pauseCodingJobKeepalive: jest.Mock;
   };
 
+  const headingText = (): string => fixture.nativeElement.querySelector('main > h1').textContent.trim();
+
   beforeEach(async () => {
     sessionStorage.clear();
     routeParamsSubject = null;
@@ -276,13 +278,23 @@ describe('ReplayComponent', () => {
     const root: HTMLElement = fixture.nativeElement;
     expect(root.querySelectorAll('main')).toHaveLength(1);
     expect(root.querySelectorAll('h1')).toHaveLength(1);
-    expect(root.querySelector('main > h1')?.textContent).toBe('Replay');
+    expect(headingText()).toBe('Replay');
     expect(root.querySelector('main .replay-content')).toBeTruthy();
 
     component.isBookletReplayMode.set(false);
     component.isCodingMode.set(true);
     await fixture.whenStable();
-    expect(root.querySelector('main > h1')?.textContent).toBe('Manuelle Kodierung');
+    expect(headingText()).toBe('Manuelle Kodierung');
+  });
+
+  it('updates the heading when a coding job becomes read-only', async () => {
+    component.isCodingMode.set(true);
+    await fixture.whenStable();
+    expect(headingText()).toBe('Manuelle Kodierung');
+
+    component.codingService.setCodingJobMetadata({ status: 'results_applied' });
+    await fixture.whenStable();
+    expect(headingText()).toBe('Manuelle Kodierung – schreibgeschützt');
   });
 
   it('updates watermark truncation when the rendered replay text changes', async () => {
@@ -2774,11 +2786,13 @@ describe('ReplayComponent', () => {
     await new Promise<void>(resolve => {
       setTimeout(resolve, 0);
     });
+    await fixture.whenStable();
 
     expect(component.isCodingMode()).toBe(true);
     expect(component.isReviewMode()).toBe(true);
     expect(component.codingService.isReviewMode).toBe(true);
     expect(component.isCodingReadOnly()).toBe(true);
+    expect(headingText()).toBe('Kodierung prüfen – schreibgeschützt');
     expect(codingJobBackendServiceMock.getCodingJobUnits)
       .toHaveBeenCalledWith(47, 77, 'valid-token', false, expect.any(String));
     expect(codingJobBackendServiceMock.updateCodingJob).not.toHaveBeenCalled();
@@ -2823,6 +2837,7 @@ describe('ReplayComponent', () => {
     await new Promise<void>(resolve => {
       setTimeout(resolve, 0);
     });
+    await fixture.whenStable();
 
     expect(component.isCodingMode()).toBe(true);
     expect(component.isReviewMode()).toBe(false);
@@ -2830,6 +2845,7 @@ describe('ReplayComponent', () => {
     expect(component.codingService.isReviewMode).toBe(false);
     expect(component.codingService.isCompletedJobReview).toBe(false);
     expect(component.isCodingReadOnly()).toBe(false);
+    expect(headingText()).toBe('Kodierungs-Hinweis überprüfen');
     expect(codingJobBackendServiceMock.getCodingJobUnits)
       .toHaveBeenCalledWith(47, 77, 'valid-token', false, expect.any(String));
     expect(codingJobBackendServiceMock.updateCodingJob).not.toHaveBeenCalled();
@@ -2868,6 +2884,7 @@ describe('ReplayComponent', () => {
     await new Promise<void>(resolve => {
       setTimeout(resolve, 0);
     });
+    await fixture.whenStable();
 
     expect(component.isCodingMode()).toBe(true);
     expect(component.isCodingDecisionMode()).toBe(true);
@@ -2880,9 +2897,19 @@ describe('ReplayComponent', () => {
     ]);
     expect(component.isCodingReadOnly()).toBe(false);
     expect(component.isCodingInteractionBlockedByReAuthentication()).toBe(false);
+    expect(headingText()).toBe('Kodierentscheidung treffen');
     expect(codingJobBackendServiceMock.getCodingJobUnits).not.toHaveBeenCalled();
     expect(codingJobBackendServiceMock.updateCodingJob).not.toHaveBeenCalled();
     expect(codingJobBackendServiceMock.resumeCodingJob).not.toHaveBeenCalled();
+  });
+
+  it('identifies a read-only coding decision in the heading', async () => {
+    component.isCodingMode.set(true);
+    component.isCodingDecisionMode.set(true);
+    component.isCodingDecisionReadOnly.set(true);
+    await fixture.whenStable();
+
+    expect(headingText()).toBe('Kodierentscheidung – schreibgeschützt');
   });
 
   it('should reuse coding job units loaded from query params during replay navigation', async () => {

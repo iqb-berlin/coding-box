@@ -5388,6 +5388,10 @@
       "access-denied": "Sie haben keinen Zugriff auf diesen Bereich."
     },
     "replay": {
+      "readonly-review-heading": "Kodierung prüfen – schreibgeschützt",
+      "readonly-coding-heading": "Manuelle Kodierung – schreibgeschützt",
+      "decision-heading": "Kodierentscheidung treffen",
+      "readonly-decision-heading": "Kodierentscheidung – schreibgeschützt",
       "panel-width": "Breite des Kodierbereichs",
       "token-missing": "Kein Authorisierungs-Token angegeben",
       "invalid-url-parameters": "Ungültige Anzahl an Parametern in der URL vorhanden",
