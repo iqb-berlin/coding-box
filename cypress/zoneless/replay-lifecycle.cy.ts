@@ -122,6 +122,17 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   describe('plugin-player 7.0', () => {
+    function checkReplayHeading(): void {
+      cy.get('main > h1').should(heading => {
+        expect(heading.text().trim()).to.equal('Replay');
+        expect(heading[0].getBoundingClientRect().height).to.be.at.most(1);
+      });
+      cy.get('main').should(main => {
+        const player = main.find('coding-box-unit-player')[0];
+        expect(player.getBoundingClientRect().top).to.equal(main[0].getBoundingClientRect().top);
+      });
+    }
+
     beforeEach(() => {
       cy.fixture<string>('replay-player-7.html').then(html => { replayPlayer = html; });
     });
@@ -133,11 +144,18 @@ describe('Replay responsibilities without Zone.js', () => {
       frame().should('have.attr', 'data-page', '1');
     });
 
+    it('keeps the replay heading out of the player layout on direct entry', () => {
+      cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&auth=${token()}`);
+      frame().should('have.attr', 'data-mode', 'replay');
+      checkReplayHeading();
+    });
+
     it('starts the player in print mode', () => {
       cy.visit(`/#/print-view/UNIT?workspaceId=5&auth=${token()}`);
       cy.wait('@assets');
       cy.wait('@response');
       frame().should('have.attr', 'data-mode', 'print');
+      checkReplayHeading();
     });
   });
 

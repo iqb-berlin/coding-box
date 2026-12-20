@@ -1,4 +1,8 @@
+@use '@angular/cdk' as cdk;
 @use '../booklet-navigation';
+
+// Direct replay and print routes can render without any Material controls.
+@include cdk.a11y-visually-hidden();
 
 :host {
   display: block;
