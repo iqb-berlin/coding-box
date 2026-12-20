@@ -12,6 +12,7 @@ import { ManualCodingCompletionFacade } from './manual-coding-completion.facade'
 import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade';
 import { ManualCodingSummaryFacade } from './manual-coding-summary.facade';
 import { CodingJob } from '../../models/coding-job.model';
+import { completionReadinessTitle } from './manual-completion-readiness';
 import { ManualCodingViewState } from './manual-coding-view-state.service';
 
 @Component({
@@ -71,26 +72,12 @@ export class ManualCodingCompletionViewComponent {
   }
 
   protected getCompletionActionTitle(): string {
-    if (this.isCompletionComplete()) {
-      return this.uiTranslate('ui-text.coding-management-manual.results-applied');
-    }
-
-    if (this.hasCompletedJobsReadyForApply()) {
-      if (this.hasCompletedJobsBlockedForReview()) {
-        return this.uiTranslate('ui-text.coding-management-manual.ready-jobs-with-issues', { value1: this.completedJobsReadyForApply().length, value2: this.completedJobsBlockedForReview().length });
-      }
-      return this.uiTranslate('ui-text.coding-management-manual.ready-jobs', { value1: this.completedJobsReadyForApply().length });
-    }
-
-    if (this.hasCompletedJobsBlockedForReview()) {
-      return this.uiTranslate('ui-text.coding-management-manual.jobs-require-review', { value1: this.completedJobsBlockedForReview().length });
-    }
-
-    if (this.hasExecutionOpenWork()) {
-      return this.uiTranslate('ui-text.coding-management-manual.execution-incomplete');
-    }
-
-    return this.uiTranslate('ui-text.coding-management-manual.no-ready-jobs');
+    return completionReadinessTitle({
+      complete: this.isCompletionComplete(),
+      readyJobs: this.completedJobsReadyForApply().length,
+      reviewJobs: this.completedJobsBlockedForReview().length,
+      executionOpen: this.hasExecutionOpenWork()
+    }, this.uiTranslate);
   }
 
   protected getCompletionActionDescription(): string {

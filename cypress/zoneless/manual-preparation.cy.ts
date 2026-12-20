@@ -634,10 +634,13 @@ describe('Zoneless manual preparation workflows', () => {
   it('keeps matching options when the extracted settings view is recreated', () => {
     setup();
     cy.intercept('GET', '**/api/admin/workspace/5/coding/statistics?*', { body: { totalResponses: 0, statusCounts: {} } });
-    cy.intercept('POST', '**/api/admin/workspace/5/coding/aggregation-settings', request => {
-      expect(request.body.threshold).to.equal(3);
-      expect(request.body.flags).to.deep.equal(['IGNORE_CASE']);
-      request.reply({ delay: 300, body: { success: true, threshold: 3, flags: request.body.flags, aggregationActive: true, revertedResponses: 0, message: 'saved' } });
+    const pending = gate();
+    const saves: { threshold: number; flags: string[] }[] = [];
+    cy.intercept('POST', '**/api/admin/workspace/5/coding/aggregation-settings', async request => {
+      const { threshold, flags } = request.body;
+      saves.push({ threshold, flags });
+      await pending.wait;
+      request.reply({ body: { success: true, threshold, flags, aggregationActive: true, revertedResponses: 0, message: 'saved' } });
     }).as('saveMatching');
     openManual();
     cy.get('coding-box-manual-coding-aggregation-settings').as('settings');
@@ -650,7 +653,9 @@ describe('Zoneless manual preparation workflows', () => {
     cy.get('coding-box-manual-coding-aggregation-settings mat-checkbox input').first().should('be.checked');
     cy.get('coding-box-manual-coding-aggregation-settings').should('contain.text', 'Optionen geändert');
     cy.get('coding-box-manual-coding-aggregation-settings input[type="number"]').clear().type('3');
+    cy.wrap(saves).should('deep.equal', [{ threshold: 3, flags: ['IGNORE_CASE'] }]);
     cy.get('coding-box-manual-coding-aggregation-settings .saving-indicator').should('be.visible');
+    cy.then(() => pending.release());
     cy.wait('@saveMatching');
     cy.get('coding-box-manual-coding-aggregation-settings input[type="number"]').should('have.value', '3');
     cy.get('coding-box-manual-coding-aggregation-settings .saving-indicator').should('not.exist');

@@ -1,4 +1,3 @@
-import { DOCUMENT } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -6,7 +5,6 @@ import {
   DestroyRef,
   inject,
   OnDestroy, OnInit,
-  signal,
   viewChild
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -14,13 +12,9 @@ import { MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { ActivatedRoute, Router } from '@angular/router';
-import { TranslateModule, TranslateService } from '@ngx-translate/core';
-import {
-  catchError, map, of, timer
-} from 'rxjs';
+import { TranslateModule } from '@ngx-translate/core';
+import { timer } from 'rxjs';
 import { ProgressComponent } from '../../../shared/components/progress/progress.component';
-import { completionReadinessTitle } from './manual-completion-readiness';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { ManualCodingPreparationViewComponent } from './manual-coding-preparation-view.component';
 import { ManualCodingPlanningViewComponent } from './manual-coding-planning-view.component';
@@ -29,6 +23,7 @@ import { ManualCodingStatusPanelComponent } from './manual-coding-status-panel.c
 import { ManualCodingTrainingEditorComponent } from './manual-coding-training-editor.component';
 import { ManualCodingTrainingTabComponent } from './manual-coding-training-tab.component';
 import { ManualCodingCompletionViewComponent } from './manual-coding-completion-view.component';
+import { ManualCodingNavigationService } from './manual-coding-navigation.service';
 import { ManualCodingViewState } from './manual-coding-view-state.service';
 import { ManualCodingCompletionFacade } from './manual-coding-completion.facade';
 import { CodingJobsReloadScope, ManualCodingJobsRefreshFacade } from './manual-coding-jobs-refresh.facade';
@@ -53,12 +48,10 @@ import { ManualCodingStatisticsFacade } from './manual-coding-statistics.facade'
 import { ManualCodingSummaryFacade } from './manual-coding-summary.facade';
 
 import { CodingJob } from '../../models/coding-job.model';
-import { TestPersonCodingService } from '../../services/test-person-coding.service';
 
 import { AppService } from '../../../core/services/app.service';
 
 import { ResponseMatchingFlag } from '../../../shared/services/workspace/workspace-settings.service';
-import { UserBackendService } from '../../../shared/services/user/user-backend.service';
 
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -82,6 +75,7 @@ import { UserBackendService } from '../../../shared/services/user/user-backend.s
     ManualCodingStatisticsFacade,
     ManualCodingSummaryFacade,
     ManualCodingTrainingFacade,
+    ManualCodingNavigationService,
     ManualCodingViewState
   ],
   imports: [
@@ -115,7 +109,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   private readonly aggregation = inject(ManualCodingAggregationFacade);
   private readonly analysis = inject(ManualCodingAnalysisFacade);
   private readonly planningData = inject(ManualCodingPlanningFacade);
-  private readonly exportScope = inject(ManualCodingExportScopeFacade);
+  private readonly navigation = inject(ManualCodingNavigationService);
   private readonly jobsRefresh = inject(ManualCodingJobsRefreshFacade);
   private readonly refreshWorkflow = inject(ManualCodingRefreshWorkflowFacade);
 
@@ -128,27 +122,14 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly coderTrainingsListComponent = computed(() => this.trainingTab()?.trainings());
   readonly codingJobDefinitionsComponent = computed(() => this.planningTab()?.definitions());
 
-  private testPersonCodingService = inject(TestPersonCodingService);
-
-  private appService = inject(AppService);
-  private userBackendService = inject(UserBackendService);
-  private translateService = inject(TranslateService);
-  private route = inject(ActivatedRoute);
-  private router = inject(Router);
-  private document = inject(DOCUMENT);
+  private readonly appService = inject(AppService);
 
   protected readonly validationProgress = this.importFacade.progress;
   protected readonly isLoading = this.importFacade.isImporting;
-  readonly canApplyManualCodingResults = signal(false);
-  readonly canManageManualCodingJobs = signal(false);
+  readonly canApplyManualCodingResults = this.navigation.canApply;
+  readonly canManageManualCodingJobs = this.navigation.canManage;
   readonly selectedManualTabIndex = this.viewState.selectedManualTabIndex;
-  readonly manualCodingTabs: ManualCodingTab[] = [
-    'preparation',
-    'planning',
-    'training',
-    'execution',
-    'completion'
-  ];
+  readonly manualCodingTabs = this.navigation.tabs;
 
   readonly renderedManualTabs = this.viewState.renderedTabs;
 
@@ -171,13 +152,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     },
     loadJobs: (tab, options) => this.jobsRefresh.loadForTab(tab, options)
   });
-
-  private readonly manualCodingTabsWithoutCompletion: ManualCodingTab[] = [
-    'preparation',
-    'planning',
-    'training',
-    'execution'
-  ];
 
   // Granular loading states
   protected readonly isLoadingVariableCoverage = this.statistics.isLoadingVariableCoverage;
@@ -246,10 +220,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly isLoadingManualFreshnessJobSummary = this.statistics.isLoadingManualFreshnessJobSummary;
   readonly isLoadingDoubleCodingConflictSummary = this.statistics.isLoadingDoubleCodingConflictSummary;
 
-  protected readonly isApplyingCodingResults = this.completion.isApplyingCodingResults;
   protected readonly emptyResponseMissing = this.settings.emptyResponseMissing;
 
-  private readonly manualFreshnessFocusParam = 'manual-freshness';
   private pendingManualFreshnessFocus = false;
   private manualFreshnessPlanningRequested = false;
 
@@ -275,7 +247,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       isCompletionComplete: this.isCompletionComplete(),
       appliedResultsOverview: this.appliedResultsOverview(),
       hasCompletionReadyWorkForFreshness: this.hasCompletionReadyWorkForFreshness(),
-      canShowManualCompletionTab: this.canShowManualCompletionTab(),
+      canShowManualCompletionTab: this.canApplyManualCodingResults(),
       isResponseAnalysisOutdated: this.isResponseAnalysisOutdated(),
       manualCodeAvailabilityWarningCount: warnings.length,
       manualFreshnessJobSummary: this.manualFreshnessJobSummary,
@@ -312,7 +284,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   ngOnInit(): void {
-    this.completion.resultsApplied$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshAfterApplyingCodingResults());
+    this.completion.resultsApplied$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshWorkflow.afterResultsApplied());
     this.aggregation.refreshRequested$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(request => {
       if (request.scope === 'all') this.refreshAllStatistics();
       else this.refreshAggregationDependentViews(request.includeResponseAnalysis);
@@ -330,17 +302,13 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.statistics.settled$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
       this.focusManualFreshnessTargetIfReady();
     });
-    this.pendingManualFreshnessFocus =
-      this.route.snapshot.queryParamMap.get('focus') === this.manualFreshnessFocusParam;
-
-    this.exportScope.loadCodersForExport();
+    this.pendingManualFreshnessFocus = this.navigation.focusRequested;
 
     // Set up debounced statistics refresh
     this.jobsRefresh.definitionChanges$
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe(reloadScope => {
-        this.invalidateCodingStatusCache();
-        this.exportScope.loadJobDefinitionsForExport();
+        this.refreshWorkflow.afterDefinitionsChanged();
         this.loadManualTabData(this.activeManualTab);
         this.refreshCodingJobsAfterDataChange(reloadScope);
       });
@@ -348,10 +316,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.settings.settled$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.focusManualFreshnessTargetIfReady());
 
     this.settings.thresholdSaved$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.refreshAggregationDependentViews());
-
-    this.testPersonCodingService.autoCodingCompleted$
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => this.refreshWorkflow.afterAutoCoding());
 
     this.refreshWorkflow.start();
 
@@ -363,7 +327,10 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       if (initial || enabled) this.loadManualTabData(this.activeManualTab);
       if (enabled && this.activeManualTab !== 'planning') this.refreshWorkflow.loadCodingFreshness();
     });
-    this.loadManualCodingApplyPermission();
+    this.navigation.loadAccess().subscribe(fallback => {
+      if (fallback) this.loadManualTabData(fallback);
+      this.requestManualFreshnessFocusIfNeeded();
+    });
   }
 
   ngOnDestroy(): void {
@@ -373,7 +340,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   get activeManualTab(): ManualCodingTab {
-    return this.visibleManualCodingTabs[this.selectedManualTabIndex()] || 'preparation';
+    return this.navigation.activeTab;
   }
 
   private isResponseAnalysisTab(tab: ManualCodingTab): boolean {
@@ -397,15 +364,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   get visibleManualCodingTabs(): ManualCodingTab[] {
-    if (this.canShowManualCompletionTab()) {
-      return this.manualCodingTabs;
-    }
-
-    return this.manualCodingTabsWithoutCompletion;
-  }
-
-  protected getManualTabLabel(tab: ManualCodingTab): string {
-    return this.translateService.instant(`manual-tabs.${tab}`);
+    return this.navigation.visibleTabs;
   }
 
   protected isManualTab(tab: ManualCodingTab): boolean {
@@ -468,7 +427,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
     this.onManualTabChanged(tabIndex);
 
     if (sectionId) {
-      setTimeout(() => this.scrollToSection(sectionId), 0);
+      timer(0).pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef))
+        .subscribe(() => this.scrollToSection(sectionId));
     }
   }
 
@@ -574,10 +534,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   readonly hasResponseAnalysisRestScopeDifference = this.summary.hasResponseAnalysisRestScopeDifference;
 
   scrollToSection(sectionId: string): void {
-    this.document.getElementById(sectionId)?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start'
-    });
+    this.navigation.scrollToSection(sectionId);
   }
 
   readonly hasPreparationWarnings = this.summary.hasPreparationWarnings;
@@ -610,37 +567,9 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   readonly hasCompletedJobsReadyForApply = this.summary.hasCompletedJobsReadyForApply;
 
-  protected readonly hasCompletedJobsBlockedForReview = this.summary.hasCompletedJobsBlockedForReview;
-
   canApplyCompletedJobResults(): boolean {
     return this.productiveCodingJobsComponent()?.canApplyResults() ??
       this.canApplyManualCodingResults();
-  }
-
-  canShowCompletedJobApplyActions(): boolean {
-    return this.hasCompletedJobsReadyForApply() &&
-      this.canApplyCompletedJobResults();
-  }
-
-  getCompletionActionTitle(): string {
-    return completionReadinessTitle({
-      complete: this.isCompletionComplete(), readyJobs: this.completedJobsReadyForApply().length, reviewJobs: this.completedJobsBlockedForReview().length, executionOpen: this.hasExecutionOpenWork()
-    }, this.uiTranslate);
-  }
-
-  getCodingJobResultSummary(job: CodingJob): string {
-    const totalUnits = job.totalUnits ?? 0;
-    const codedUnits = job.codedUnits ?? 0;
-
-    if (totalUnits > 0) {
-      return this.uiTranslate('ui-text.coding-management-manual.coded-results', { codedUnits: codedUnits, totalUnits: totalUnits });
-    }
-
-    return this.uiTranslate('ui-text.coding-management-manual.results-available');
-  }
-
-  protected isApplyingJobResults(jobId: number): boolean {
-    return this.completion.isApplyingJobResults(jobId);
   }
 
   protected applyCompletedJobResults(job: CodingJob): void {
@@ -661,23 +590,7 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
   }
 
   private refreshAggregationDependentViews(includeResponseAnalysis = true): void {
-    this.invalidateCodingStatusCache();
-    this.planningData.markPlanningDataAvailable();
-    if (includeResponseAnalysis) {
-      this.loadResponseAnalysis();
-    }
-    this.statistics.loadVariableCoverageOverview();
-    this.statistics.loadCaseCoverageOverview();
-    this.statistics.loadCodingProgressOverview();
-    this.statistics.loadCodingIncompleteVariables();
-    this.statistics.loadStatusDistributionV2();
-    this.refreshCodingJobsAfterDataChange('rendered');
-    this.exportScope.loadJobDefinitionsForExport();
-
-    const codingJobDefinitionsComponent = this.codingJobDefinitionsComponent();
-    if (codingJobDefinitionsComponent) {
-      codingJobDefinitionsComponent.refresh();
-    }
+    this.refreshWorkflow.afterAggregation(includeResponseAnalysis);
   }
 
   private loadManualTabData(tab: ManualCodingTab, options: ManualCodingTabLoadOptions = {}): void {
@@ -689,42 +602,8 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
 
   private discardPendingPlanningDataBundle(): void { return this.planningData.discardPendingPlanningDataBundle(); }
 
-  private loadManualCodingApplyPermission(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    const { userId, isAdmin } = this.appService.authData;
-    const level = isAdmin || !workspaceId || userId <= 0 ?
-      of(isAdmin ? 3 : 0) :
-      this.userBackendService.getUsers(workspaceId).pipe(
-        map(users => users.find(user => user.id === userId)?.accessLevel ?? 0),
-        catchError(() => of(0))
-      );
-
-    level.pipe(takeUntilWorkspaceChanged(this.appService), takeUntilDestroyed(this.destroyRef)).subscribe(accessLevel => {
-      const activeTab = this.activeManualTab;
-      this.canManageManualCodingJobs.set(accessLevel >= 2);
-      this.canApplyManualCodingResults.set(accessLevel >= 3);
-      this.keepAvailableManualTabSelected(activeTab);
-      this.requestManualFreshnessFocusIfNeeded();
-    });
-  }
-
-  private canShowManualCompletionTab(): boolean {
-    return this.canApplyManualCodingResults();
-  }
-
   private isManualTabAvailable(tab: ManualCodingTab): boolean {
     return this.visibleManualCodingTabs.includes(tab);
-  }
-
-  private keepAvailableManualTabSelected(previousActiveTab: ManualCodingTab): void {
-    if (this.isManualTabAvailable(previousActiveTab)) {
-      this.selectedManualTabIndex.set(this.visibleManualCodingTabs.indexOf(previousActiveTab));
-      return;
-    }
-
-    const executionTabIndex = this.visibleManualCodingTabs.indexOf('execution');
-    this.selectedManualTabIndex.set(executionTabIndex >= 0 ? executionTabIndex : 0);
-    this.loadManualTabData(this.activeManualTab);
   }
 
   private requestManualFreshnessFocusIfNeeded(): void {
@@ -760,39 +639,6 @@ export class CodingManagementManualComponent implements OnInit, OnDestroy {
       ).subscribe(() => this.openExecutionDoubleCodedReview());
     }
   }
-
-  navigateToCodingManagementOverview(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (!workspaceId) {
-      return;
-    }
-
-    this.router.navigate([`/workspace-admin/${workspaceId}/coding/management`]);
-  }
-
-  private refreshAfterApplyingCodingResults(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (workspaceId) {
-      this.testPersonCodingService.notifyTestResultsChanged({
-        workspaceId,
-        statisticsVersion: 'v2'
-      });
-    }
-    this.refreshAllStatistics();
-    this.loadResponseAnalysis();
-    this.refreshWorkflow.loadCodingFreshness({ force: true });
-    this.refreshCodingJobsAfterDataChange('productive');
-  }
-
-  private invalidateCodingStatusCache(): void {
-    const workspaceId = this.appService.selectedWorkspaceId;
-    if (workspaceId) {
-      this.testPersonCodingService.invalidateCodingStatusCache(workspaceId);
-    }
-    this.resetPlanningDataBundleState();
-  }
-
-  private resetPlanningDataBundleState(): void { return this.planningData.resetPlanningDataBundleState(); }
 
   /**
    * Returns the effective number of coding cases needed, accounting for aggregated groups.

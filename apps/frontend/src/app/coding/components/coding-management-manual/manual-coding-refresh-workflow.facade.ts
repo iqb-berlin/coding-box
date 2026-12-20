@@ -77,6 +77,8 @@ export class ManualCodingRefreshWorkflowFacade {
       .subscribe(event => {
         if (event.workspaceId === this.appService.selectedWorkspaceId) this.resumePending();
       });
+    this.guardSubscription.add(this.coding.autoCodingCompleted$.subscribe(() => this.afterAutoCoding()));
+    this.exportScope.loadCodersForExport();
     this.window?.addEventListener('focus', this.handleWindowFocus);
   }
 
@@ -183,6 +185,34 @@ export class ManualCodingRefreshWorkflowFacade {
     if (!this.isGuardActive()) return false;
     this.pending.statusTab = tab;
     return true;
+  }
+
+  afterDefinitionsChanged(): void {
+    this.invalidateStatusCache();
+    this.exportScope.loadJobDefinitionsForExport();
+  }
+
+  afterAggregation(includeAnalysis: boolean): void {
+    this.invalidateStatusCache();
+    this.planning.markPlanningDataAvailable();
+    if (includeAnalysis) this.context?.loadAnalysis();
+    this.statistics.loadVariableCoverageOverview();
+    this.statistics.loadCaseCoverageOverview();
+    this.statistics.loadCodingProgressOverview();
+    this.statistics.loadCodingIncompleteVariables();
+    this.statistics.loadStatusDistributionV2();
+    this.jobsRefresh.refreshAfterDataChange('rendered');
+    this.exportScope.loadJobDefinitionsForExport();
+    this.context?.jobDefinitions()?.refresh();
+  }
+
+  afterResultsApplied(): void {
+    const workspaceId = this.appService.selectedWorkspaceId;
+    if (workspaceId) this.coding.notifyTestResultsChanged({ workspaceId, statisticsVersion: 'v2' });
+    this.refreshAllStatistics();
+    this.context?.loadAnalysis();
+    this.loadCodingFreshness({ force: true });
+    this.jobsRefresh.refreshAfterDataChange('productive');
   }
 
   afterAutoCoding(): void {
