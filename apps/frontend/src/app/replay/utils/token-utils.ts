@@ -4,9 +4,10 @@ import * as jwt from 'jwt-decode';
 /**
  * Validates a JWT token
  * @param token The token to validate
+ * @param workspaceId The workspace requested by the replay, when known
  * @returns An object indicating if the token is valid and the error type if it's not
  */
-export function validateToken(token: string): { isValid: boolean; errorType?: 'token_expired' | 'token_invalid' } {
+export function validateToken(token: string, workspaceId?: number): { isValid: boolean; errorType?: 'token_expired' | 'token_invalid' } {
   if (!token) {
     return { isValid: false, errorType: 'token_invalid' };
   }
@@ -17,7 +18,7 @@ export function validateToken(token: string): { isValid: boolean; errorType?: 't
     if (decoded.exp && decoded.exp < currentTime) {
       return { isValid: false, errorType: 'token_expired' };
     }
-    if (!decoded.workspace) {
+    if (!decoded.workspace || (workspaceId !== undefined && Number(decoded.workspace) !== workspaceId)) {
       return { isValid: false, errorType: 'token_invalid' };
     }
     return { isValid: true };

@@ -28,8 +28,7 @@ export class ReplayAuthSessionService {
   constructor() {
     const destroyRef = inject(DestroyRef);
     destroyRef.onDestroy(inject(AuthSessionState).registerReplayToken(() => (
-      !this.destroyed && this.standaloneWorkspace > 0 && this.validation().isValid &&
-      this.workspaceFromToken(this.token) === this.standaloneWorkspace
+      !this.destroyed && this.standaloneWorkspace > 0 && validateToken(this.token, this.standaloneWorkspace).isValid
     )));
     destroyRef.onDestroy(() => this.destroy());
   }
@@ -58,8 +57,11 @@ export class ReplayAuthSessionService {
   }
 
   canLoad(workspaceId: number): boolean {
-    return !this.destroyed && Number.isFinite(workspaceId) && workspaceId > 0 &&
-      (!!this.token || this.app.hasStoredAuthToken());
+    if (this.destroyed || !Number.isSafeInteger(workspaceId) || workspaceId <= 0) return false;
+    const accountAvailable = this.app.hasStoredAuthToken();
+    const replay = validateToken(this.token, workspaceId);
+    // Requests with an explicit replay token never fall back to the account session.
+    return this.token ? replay.isValid : accountAvailable;
   }
 
   private canRequestToken(workspaceId: number): boolean {

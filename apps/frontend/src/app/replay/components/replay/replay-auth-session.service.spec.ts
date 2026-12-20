@@ -109,6 +109,20 @@ describe('Replay credentials', () => {
     expect(app.createOwnToken).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('checks the explicit replay token with account available = %s', signedIn => {
+    app.hasStoredAuthToken.mockReturnValue(signedIn);
+    const auth = `header.${btoa(JSON.stringify({ workspace: '5', exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`;
+    service.beginRoute({ workspaceId: 5, auth });
+    expect(service.canLoad(5)).toBe(true);
+    expect(service.canLoad(6)).toBe(false);
+    service.beginRoute({ workspaceId: 5, auth: 'invalid' });
+    expect(service.canLoad(5)).toBe(false);
+    service.beginRoute({ workspaceId: 5, auth: expiredToken(5) });
+    expect(service.canLoad(5)).toBe(false);
+    service.beginRoute({ workspaceId: 5 });
+    expect(service.canLoad(5)).toBe(signedIn);
+  });
+
   it('requires an account session for renewal even when an independent replay can load', async () => {
     app.hasStoredAuthToken.mockReturnValue(false);
     const auth = `header.${btoa(JSON.stringify({ workspace: 5, exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`;
