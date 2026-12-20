@@ -1,10 +1,12 @@
+@use '@angular/material' as mat;
+
 :host {
   // Both panels sit just above center while there is room above and below.
   display: grid;
   flex: 1;
   min-block-size: 0;
   grid-template: 4fr minmax(0, max-content) 5fr / minmax(0, 1fr);
-  color: #172f35;
+  color: var(--ui-ink);
   --workspace-row-height: 3.125rem;
 }
 
@@ -26,20 +28,20 @@
   grid-row: 2;
   box-sizing: border-box;
   margin-inline: auto;
-  background: #fff;
-  border: 1px solid #dce5e5;
-  border-radius: 1.25rem;
-  box-shadow: 0 1rem 3rem rgb(7 70 94 / 8%), 0 0.125rem 0.375rem rgb(7 70 94 / 4%);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-2xl);
+  box-shadow: 0 1rem 3rem color-mix(in srgb, var(--ui-header) 8%, transparent), 0 0.125rem 0.375rem color-mix(in srgb, var(--ui-header) 4%, transparent);
 }
 
 .login-panel {
   inline-size: min(100%, 32.5rem);
-  padding: clamp(1.5rem, 4vw, 2.75rem);
+  padding: clamp(var(--space-lg), 4vw, var(--space-2xl));
   text-align: center;
 
   h2 {
     max-inline-size: 9em;
-    margin: 0 auto 0.875rem;
+    margin: 0 auto var(--space-compact-plus);
   }
 }
 
@@ -50,7 +52,7 @@
   max-block-size: 100%;
   overflow-y: auto;
   inline-size: min(100%, clamp(40rem, 75vw, 53rem));
-  padding: 1.75rem;
+  padding: var(--space-lg-plus);
 }
 
 .login-illustration {
@@ -58,19 +60,19 @@
   block-size: auto;
   margin-inline: auto;
   inline-size: min(100%, clamp(9rem, 27vh, 15rem));
-  margin-block-end: 1.375rem;
+  margin-block-end: var(--space-roomy);
 }
 
 .workspace-heading {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.875rem;
-  margin-block-end: 0.875rem;
+  gap: var(--space-compact-plus);
+  margin-block-end: var(--space-compact-plus);
 
   h2 {
     margin: 0;
-    font-size: 1.625rem;
+    font-size: var(--type-display-md);
   }
 }
 
@@ -80,9 +82,9 @@
 }
 
 h2 {
-  margin: 0 0 1rem;
-  color: #103c4c;
-  font-size: clamp(1.5rem, 5vw, 2rem);
+  margin: 0 0 var(--space-md);
+  color: var(--ui-ink);
+  font-size: clamp(var(--type-display), 5vw, var(--type-hero));
   font-weight: 650;
   letter-spacing: -0.02em;
   line-height: 1.2;
@@ -92,22 +94,22 @@ h2 {
 .login-description,
 .workspace-feedback {
   margin: 0;
-  color: #465b60;
+  color: var(--ui-muted);
   line-height: 1.55;
 }
 
 .login-description {
-  font-size: 1rem;
+  font-size: var(--type-body);
   text-wrap: balance;
 }
 
 .login-button {
   inline-size: 100%;
   min-block-size: 3.125rem;
-  margin-block-start: 1.875rem;
-  padding-inline: 1.25rem;
-  border-radius: 0.5rem;
-  font-size: 1rem;
+  margin-block-start: var(--space-lg-plus);
+  padding-inline: var(--space-roomy);
+  border-radius: var(--radius-md);
+  font-size: var(--type-body);
   letter-spacing: 0.01em;
 
   &:focus-visible {
@@ -118,16 +120,16 @@ h2 {
 
 @media (max-height: 40rem) {
   .login-panel {
-    padding-block: 1.25rem;
+    padding-block: var(--space-roomy);
   }
 
   .login-illustration {
     inline-size: 7rem;
-    margin-block-end: 0.75rem;
+    margin-block-end: var(--space-compact);
   }
 
   .login-button {
-    margin-block-start: 1rem;
+    margin-block-start: var(--space-md);
   }
 }
 
@@ -140,7 +142,7 @@ h2 {
   .login-panel h2,
   .workspace-panel h2 {
     max-inline-size: none;
-    font-size: 1.5rem;
+    font-size: var(--type-display);
   }
 }
 
@@ -148,28 +150,30 @@ h2 {
   display: flex;
   text-align: start;
   align-items: flex-start;
-  gap: 0.625rem;
-  margin: 1rem 0 0;
-  padding: 0.75rem;
-  border: 1px solid #e8d7b5;
-  border-radius: 0.5rem;
-  background: #fff8eb;
-  color: #614416;
-  font-size: 0.9375rem;
+  gap: var(--space-sm-plus);
+  margin: var(--space-md) 0 0;
+  padding: var(--space-compact);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--radius-md);
+  background: var(--ui-error-bg);
+  color: var(--ui-warning-strong);
+  font-size: var(--type-subtitle);
   line-height: 1.45;
 }
 
 .workspace-search {
-  padding-block: 0.5rem 0.75rem;
-  background: #fff;
+  padding-block: var(--space-sm) var(--space-compact);
+  background: var(--ui-surface);
 
   mat-form-field {
     inline-size: 100%;
-    --mat-form-field-outlined-container-shape: 0.625rem;
-    --mat-form-field-outlined-outline-color: #93aaaf;
-    --mat-form-field-outlined-label-text-color: #52696f;
-    --mat-form-field-container-height: 3.125rem;
-    --mat-form-field-container-vertical-padding: 0.8125rem;
+    @include mat.form-field-overrides((
+      outlined-container-shape: var(--radius-card),
+      outlined-outline-color: var(--ui-line-strong),
+      outlined-label-text-color: var(--ui-muted),
+      container-height: 3.125rem,
+      container-vertical-padding: var(--space-compact),
+    ));
   }
 
   mat-icon {
@@ -192,20 +196,20 @@ h2 {
   list-style: none;
 
   li + li {
-    border-block-start: 1px solid #e4eeee;
+    border-block-start: 1px solid var(--ui-separator);
   }
 }
 
 .workspace {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-sm);
   box-sizing: border-box;
   min-block-size: var(--workspace-row-height);
-  padding: 0.5rem 0.25rem;
-  border-radius: 0.5rem;
-  color: #103c4c;
-  font-size: 1rem;
+  padding: var(--space-sm) var(--space-xs);
+  border-radius: var(--radius-md);
+  color: var(--ui-ink);
+  font-size: var(--type-body);
   font-weight: 500;
   line-height: 1.375;
   text-decoration: none;
@@ -220,19 +224,19 @@ h2 {
     place-items: center;
     inline-size: 1.75rem;
     block-size: 1.75rem;
-    border-radius: 0.5rem;
-    background: #e5f6f5;
-    font-size: 1.125rem;
+    border-radius: var(--radius-md);
+    background: var(--ui-tint);
+    font-size: var(--type-title);
   }
 
   &:hover,
   &:focus-visible {
-    background: #f0f8f8;
+    background: var(--ui-canvas);
     color: var(--primary);
 
     .workspace-icon {
       background: var(--primary);
-      color: #fff;
+      color: var(--ui-on-dark);
     }
   }
 
@@ -275,28 +279,28 @@ h2 {
   }
 
   .workspace-panel {
-    padding: 1rem 0.75rem;
+    padding: var(--space-md) var(--space-compact);
   }
 
   .workspace-heading {
-    gap: 0.5rem;
-    margin-block-end: 0.375rem;
+    gap: var(--space-sm);
+    margin-block-end: var(--space-xs-plus);
 
     .workspace-illustration {
       inline-size: 3.5rem;
     }
 
     h2 {
-      font-size: 1.25rem;
+      font-size: var(--type-heading);
     }
   }
 
   .workspace-search {
-    padding-block-end: 0.25rem;
+    padding-block-end: var(--space-xs);
   }
 
   .workspace {
-    font-size: 0.9375rem;
+    font-size: var(--type-subtitle);
     line-height: 1.35;
 
     .workspace-icon {
@@ -307,14 +311,14 @@ h2 {
 
 @media (max-height: 25rem) {
   .login-panel {
-    padding-block: 0.5rem;
+    padding-block: var(--space-sm);
   }
 }
 
 // System notices can reduce the available space even in a tall viewport.
 @container workspaces (max-height: 15rem) {
   .workspace-panel {
-    padding-block: 0.5rem;
+    padding-block: var(--space-sm);
   }
 
   .workspace-illustration {
@@ -322,11 +326,11 @@ h2 {
   }
 
   .workspace-heading {
-    margin-block-end: 0.25rem;
+    margin-block-end: var(--space-xs);
   }
 
   .workspace-search {
-    padding-block: 0.25rem;
+    padding-block: var(--space-xs);
   }
 }
 
@@ -336,22 +340,24 @@ h2 {
   }
 
   .workspace-search mat-form-field {
-    --mat-form-field-outlined-label-text-size: 0.875rem;
-    --mat-form-field-outlined-label-text-tracking: 0;
+    @include mat.form-field-overrides((
+      outlined-label-text-size: var(--type-label),
+      outlined-label-text-tracking: 0,
+    ));
   }
 }
 
 .workspace-feedback {
-  padding-block: 1rem;
+  padding-block: var(--space-md);
   text-align: center;
-  font-size: 1rem;
+  font-size: var(--type-body);
 }
 
 .workspace-state {
   display: flex;
   align-items: flex-start;
-  gap: 0.75rem;
-  color: #465b60;
+  gap: var(--space-compact);
+  color: var(--ui-muted);
 
   p {
     margin: 0;
@@ -361,14 +367,14 @@ h2 {
 
 .workspace-state-error {
   flex-direction: column;
-  padding: 1rem;
-  border-radius: 0.5rem;
-  background: #fbebec;
-  color: #721c24;
+  padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--ui-error-tint);
+  color: var(--ui-error);
 }
 
 .workspace-state-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.625rem;
+  gap: var(--space-sm-plus);
 }

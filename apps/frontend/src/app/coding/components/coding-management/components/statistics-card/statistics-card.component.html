@@ -1,12 +1,9 @@
 @if (!statisticsLoaded() && !isLoading()) {
 <div class="statistics-placeholder">
-  <div class="statistics-icon-container">
-    <button mat-fab color="primary" (click)="onLoadStatistics()"
-      [matTooltip]="'coding-management.tooltips.load-statistics' | translate" class="statistics-load-button" [attr.aria-label]="'coding-management.tooltips.load-statistics' | translate">
-      <mat-icon>analytics</mat-icon>
-    </button>
-    <p class="statistics-placeholder-text">{{ 'coding-management.descriptions.load-statistics' | translate }}</p>
-  </div>
+  <button type="button" mat-stroked-button color="primary" (click)="onLoadStatistics()" class="statistics-load-button">
+    <mat-icon>analytics</mat-icon>
+    {{ 'coding-management.tooltips.load-statistics' | translate }}
+  </button>
 </div>
 }
 
@@ -41,12 +38,13 @@
           <mat-icon>{{ isDownloadInProgress() ? 'cancel' : 'download' }}</mat-icon>
         </button>
         @if (isDownloadInProgress()) {
-        @if (downloadProgress() !== null) {
-        <span class="download-progress-text">{{ downloadProgress() }}%</span>
-        <mat-progress-bar mode="determinate" [value]="downloadProgress()" class="button-progress"></mat-progress-bar>
-        } @else {
-        <mat-progress-bar mode="indeterminate" class="button-progress"></mat-progress-bar>
-        }
+          @if (downloadProgress() !== null) {
+            <span class="download-progress-text">{{ downloadProgress() }}%</span>
+          }
+          <coding-box-progress
+            class="button-progress"
+            [label]="'coding-management.download-dialog.title' | translate"
+            [percent]="downloadProgress()" />
         }
       </div>
       @if (!hideResetButton()) {
@@ -59,8 +57,10 @@
       </div>
       @if (resetProgress() !== null) {
       <div class="reset-progress-container">
-        <mat-progress-bar mode="determinate" [value]="resetProgress()" class="reset-progress-bar">
-        </mat-progress-bar>
+        <coding-box-progress
+          class="reset-progress-bar"
+          [label]="'coding-management.reset-dialog.resetting' | translate"
+          [percent]="resetProgress()" />
         <span class="reset-progress-label">{{ 'coding-management.reset-dialog.resetting' | translate }} {{ resetProgress()
           }}%</span>
       </div>

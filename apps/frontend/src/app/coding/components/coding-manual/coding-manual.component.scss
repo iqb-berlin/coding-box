@@ -1,0 +1,14 @@
+:host {
+  display: block;
+  min-width: 0;
+  color: var(--ws-ink);
+  background: var(--ws-canvas);
+}
+
+coding-box-replay,
+coding-box-coding-jobs {
+  display: block;
+  min-width: 0;
+  max-height: 80dvh;
+  overflow: auto;
+}

@@ -1,0 +1,9 @@
+.directory {
+  margin: var(--ws-gap) var(--ws-gutter);
+  background: var(--ui-surface);
+  border: 1px solid var(--ws-line);
+  border-radius: var(--ws-radius);
+  box-shadow: var(--ws-shadow);
+  min-width: 0;
+  overflow: hidden;
+}

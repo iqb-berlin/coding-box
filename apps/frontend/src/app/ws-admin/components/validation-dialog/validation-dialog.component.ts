@@ -68,23 +68,23 @@ import { ValidationBatchRunnerService } from '../../../shared/services/validatio
     .actions-container {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 16px;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-md);
     }
 
     .info-banner {
       display: flex;
       align-items: flex-start;
-      padding: 8px 16px;
-      margin: 10px 0;
-      border-radius: 4px;
-      background-color: rgba(33, 150, 243, 0.1);
-      color: #2196F3;
-      border: 1px solid #2196F3;
+      padding: var(--space-sm) var(--space-md);
+      margin: var(--space-sm-plus) 0;
+      border-radius: var(--radius-sm);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 10%, transparent);
+      color: var(--ui-info);
+      border: 1px solid var(--ui-info-accent);
     }
 
     .info-banner mat-icon {
-      margin-right: 8px;
+      margin-right: var(--space-sm);
       flex-shrink: 0;
     }
 

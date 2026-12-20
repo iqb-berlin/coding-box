@@ -51,6 +51,7 @@ import { MatDividerModule } from '@angular/material/divider';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { SelectionModel } from '@angular/cdk/collections';
+import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
 import { CodingJobMutationsFacade } from './coding-job-mutations.facade';
 import { codingJobVariableSummary, codingJobIssueSummary } from './coding-job-summary';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
@@ -106,6 +107,7 @@ type CodingJobScope = 'all' | 'training' | 'productive';
   standalone: true,
   providers: [CodingJobMutationsFacade],
   imports: [
+    ActionGroupComponent,
     CommonModule,
     FormsModule,
     TranslateModule,
@@ -935,30 +937,14 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
   }
 
   getStatusClass(status: string): string {
-    switch (status) {
-      case 'active':
-        return 'status-active';
-      case 'completed':
-        return 'status-completed';
-      case 'results_applied':
-        return 'status-results-applied';
-      case 'pending':
-        return 'status-pending';
-      case 'paused':
-        return 'status-paused';
-      case 'open':
-        return 'status-open';
-      case 'review':
-        return 'status-review';
-      default:
-        return '';
-    }
+    const known = ['active', 'completed', 'results_applied', 'pending', 'paused', 'open', 'review'];
+    return known.includes(status) ? `status-${status.replace('_', '-')}` : '';
   }
 
   getStatusText(status: string): string {
     switch (status) {
       case 'active':
-        return 'Aktiv';
+        return this.uiTranslate('coding.my-coding-jobs.filter-active');
       case 'completed':
         return this.uiTranslate('status-completed');
       case 'results_applied':
@@ -966,7 +952,7 @@ export class CodingJobsComponent implements OnInit, OnDestroy {
       case 'pending':
         return this.uiTranslate('status-pending');
       case 'paused':
-        return 'Pausiert';
+        return this.uiTranslate('coding.my-coding-jobs.filter-paused');
       case 'open':
         return this.uiTranslate('coding.my-coding-jobs.filter-open');
       case 'review':

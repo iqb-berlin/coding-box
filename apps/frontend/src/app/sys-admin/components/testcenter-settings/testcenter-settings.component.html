@@ -9,11 +9,11 @@
       <button mat-stroked-button type="button" (click)="load()" [disabled]="operationPending()">{{ 'ui-text.testcenter-instances.reload' | translate }}</button>
     }
     <form (ngSubmit)="save()" #instanceForm="ngForm">
-      <mat-form-field appearance="outline">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic">
         <mat-label>{{ 'ui-text.testcenter-instances.name' | translate }}</mat-label>
         <input matInput name="name" [ngModel]="name()" (ngModelChange)="name.set($event)" [readonly]="operationPending()" required maxlength="80">
       </mat-form-field>
-      <mat-form-field appearance="outline">
+      <mat-form-field appearance="outline" subscriptSizing="dynamic" floatLabel="always">
         <mat-label>{{ 'ui-text.testcenter-instances.url' | translate }}</mat-label>
         <input matInput name="baseUrl" [ngModel]="baseUrl()" (ngModelChange)="baseUrl.set($event)" [readonly]="editingUrl() !== null || operationPending()" required maxlength="2048" pattern="[hH][tT][tT][pP][sS]?://.+">
         <mat-hint>{{ (editingUrl() !== null ? 'ui-text.testcenter-instances.edit-url-hint' : 'ui-text.testcenter-instances.url-hint') | translate }}</mat-hint>
@@ -24,7 +24,7 @@
           {{ 'ui-text.testcenter-instances.http-warning' | translate }}
         </p>
       }
-      <button mat-raised-button type="submit" [disabled]="instanceForm.invalid || operationPending()">{{ (editingUrl() !== null ? 'ui-text.testcenter-instances.save-name' : 'ui-text.testcenter-instances.save') | translate }}</button>
+      <button mat-raised-button color="primary" type="submit" [disabled]="instanceForm.invalid || operationPending()">{{ (editingUrl() !== null ? 'ui-text.testcenter-instances.save-name' : 'ui-text.testcenter-instances.save') | translate }}</button>
       @if (editingUrl() !== null) {
         <button mat-button type="button" (click)="resetForm()" [disabled]="operationPending()">{{ 'ui-text.testcenter-instances.cancel-edit' | translate }}</button>
       }

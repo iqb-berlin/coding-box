@@ -50,6 +50,30 @@ describe('Workspace settings writes', () => {
       .find('button[role="switch"]');
   }
 
+  it('keeps the active settings tab fully visible across the pagination threshold', () => {
+    cy.viewport(820, 768);
+    cy.visit('/#/workspace-admin/5/settings');
+    cy.get('.navigation .active-link').should('contain.text', 'Einstellungen');
+    cy.document().then(doc => doc.fonts.ready);
+    const checkActiveTab = () => cy.get('.navigation .active-link').should(([active]) => {
+      const tab = active.getBoundingClientRect();
+      const viewport = active.closest('.mat-mdc-tab-link-container')!.getBoundingClientRect();
+      expect(tab.left).to.be.at.least(viewport.left - 1);
+      expect(tab.right).to.be.at.most(viewport.right + 1);
+    });
+    // Measure the rendered labels so the boundary follows the browser's font metrics.
+    cy.get('.navigation a').then(links => {
+      const width = links.toArray().reduce((sum, link) => sum + link.getBoundingClientRect().width, 0);
+      const nav = links[0].closest('.navigation')!;
+      const gutters = nav.parentElement!.clientWidth - nav.getBoundingClientRect().width;
+      // Exercise both a few pixels of overflow and the full width of the gutters.
+      cy.viewport(Math.round(width + gutters) - 4, 768);
+      checkActiveTab();
+      cy.viewport(Math.ceil(width), 768);
+      checkActiveTab();
+    });
+  });
+
   it('finishes queued writes after navigation and reloads their final value when the page is reopened', () => {
     let reads = 0;
     cy.task<{ id: string; url: string }>('deferred:create', {

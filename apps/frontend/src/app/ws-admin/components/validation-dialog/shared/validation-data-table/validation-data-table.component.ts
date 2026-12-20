@@ -7,7 +7,7 @@ import { MatTableModule, MatTableDataSource } from '@angular/material/table';
 import { MatPaginatorModule, PageEvent } from '@angular/material/paginator';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { MatButtonModule } from '@angular/material/button';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ProgressComponent } from '../../../../../shared/components/progress/progress.component';
 
 export interface ValidationTableColumn {
   key: string;
@@ -28,56 +28,56 @@ export interface ValidationTableColumn {
     MatPaginatorModule,
     MatCheckboxModule,
     MatButtonModule,
-    MatProgressBarModule
+    ProgressComponent
   ],
   template: `
     <div class="table-container" [class.table-loading]="loading()">
       @if (loading()) {
-        <mat-progress-bar
-          mode="indeterminate"
-          class="loading-progress"
-        ></mat-progress-bar>
+        <coding-box-progress class="loading-progress" [label]="'coding-validation-results.title' | translate" />
       }
-      <table mat-table [dataSource]="dataSource">
-        @for (column of columns(); track column.key) {
-          <ng-container [matColumnDef]="column.key">
-            <th mat-header-cell *matHeaderCellDef [style.width]="column.width">
-              {{ column.label }}
-            </th>
-            <td mat-cell *matCellDef="let element">
-              @if (column.type === 'checkbox') {
-                <input
-                  type="checkbox"
-                  [checked]="isSelected(element)"
-                  (change)="toggleSelection(element)"
-                  [disabled]="!canSelect(element) || loading()"
-                />
-              } @else if (column.type === 'link') {
-                <a
-                  class="table-link"
-                  role="button"
-                  tabindex="0"
-                  [attr.aria-disabled]="loading()"
-                  (keydown.enter)="$event.stopPropagation(); !loading() && onLinkClick(element, column.key)"
-                  (keydown.space)="$event.stopPropagation(); $event.preventDefault(); !loading() && onLinkClick(element, column.key)"
-                  [class.disabled-link]="loading()"
-                  (click)="
-                    $event.preventDefault();
-                    !loading() && onLinkClick(element, column.key)
-                  "
-                >
+      <div class="validation-table-scroll" tabindex="0" role="region"
+        [attr.aria-label]="'coding-validation-results.title' | translate">
+        <table mat-table [dataSource]="dataSource">
+          @for (column of columns(); track column.key) {
+            <ng-container [matColumnDef]="column.key">
+              <th mat-header-cell *matHeaderCellDef [style.width]="column.width">
+                {{ column.label }}
+              </th>
+              <td mat-cell *matCellDef="let element">
+                @if (column.type === 'checkbox') {
+                  <input
+                    type="checkbox"
+                    [checked]="isSelected(element)"
+                    (change)="toggleSelection(element)"
+                    [disabled]="!canSelect(element) || loading()"
+                  />
+                } @else if (column.type === 'link') {
+                  <a
+                    class="table-link"
+                    role="button"
+                    tabindex="0"
+                    [attr.aria-disabled]="loading()"
+                    (keydown.enter)="$event.stopPropagation(); !loading() && onLinkClick(element, column.key)"
+                    (keydown.space)="$event.stopPropagation(); $event.preventDefault(); !loading() && onLinkClick(element, column.key)"
+                    [class.disabled-link]="loading()"
+                    (click)="
+                      $event.preventDefault();
+                      !loading() && onLinkClick(element, column.key)
+                    "
+                  >
+                    {{ getValue(element, column.key) }}
+                  </a>
+                } @else {
                   {{ getValue(element, column.key) }}
-                </a>
-              } @else {
-                {{ getValue(element, column.key) }}
-              }
-            </td>
-          </ng-container>
-        }
+                }
+              </td>
+            </ng-container>
+          }
 
-        <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-        <tr mat-row *matRowDef="let _row; columns: displayedColumns"></tr>
-      </table>
+          <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+          <tr mat-row *matRowDef="let _row; columns: displayedColumns"></tr>
+        </table>
+      </div>
 
       <mat-paginator
         #paginator
@@ -99,6 +99,11 @@ export interface ValidationTableColumn {
         position: relative;
       }
 
+      .validation-table-scroll {
+        overflow-x: auto;
+        overflow-wrap: normal;
+      }
+
       .table-loading {
         opacity: 0.6;
         pointer-events: none;
@@ -117,12 +122,12 @@ export interface ValidationTableColumn {
       }
 
       mat-paginator {
-        margin-top: 16px;
+        margin-top: var(--space-md);
       }
 
       .table-link {
         cursor: pointer;
-        color: #2196f3;
+        color: var(--ui-info);
         text-decoration: underline;
       }
 

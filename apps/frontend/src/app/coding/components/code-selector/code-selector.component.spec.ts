@@ -311,6 +311,18 @@ describe('CodeSelectorComponent', () => {
     expect(component.isBundleVariablePanelOpen()).toBe(false);
   });
 
+  it('leaves coding issue shortcuts to an open dialog even when no input has focus', () => {
+    fixture.componentRef.setInput('codingScheme', mixedCodingScheme);
+    fixture.componentRef.setInput('variableId', 'VAR1');
+    fixture.componentRef.setInput('shortcutsDisabled', true);
+    fixture.detectChanges();
+    const select = jest.spyOn(component, 'onSelect');
+    const event = new KeyboardEvent('keydown', { code: 'NumpadMultiply', cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    expect(select).not.toHaveBeenCalled();
+  });
+
   it('handles window shortcuts and removes the listener when destroyed', () => {
     fixture.componentRef.setInput('codingScheme', mixedCodingScheme);
     fixture.componentRef.setInput('variableId', 'VAR1');

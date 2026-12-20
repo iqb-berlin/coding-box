@@ -84,29 +84,29 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 0 16px;
-      margin-bottom: 8px;
+      padding: 0 var(--space-md);
+      margin-bottom: var(--space-sm);
     }
 
     h1 {
       margin: 0;
-      font-size: 24px;
-      color: #1976d2;
+      font-size: var(--type-display);
+      color: var(--primary);
     }
 
     .header-info {
       display: flex;
       flex-direction: column;
       align-items: flex-end;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .note-count {
-      background-color: #e3f2fd;
-      color: #1976d2;
-      padding: 4px 8px;
-      border-radius: 16px;
-      font-size: 14px;
+      background-color: var(--ws-canvas);
+      color: var(--primary);
+      padding: var(--space-xs) var(--space-sm);
+      border-radius: var(--radius-xl);
+      font-size: var(--type-label);
       font-weight: 500;
     }
 
@@ -115,58 +115,58 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 16px;
-      border-bottom: 1px solid #e0e0e0;
-      padding-bottom: 8px;
+      margin-bottom: var(--space-md);
+      border-bottom: 1px solid var(--ui-line);
+      padding-bottom: var(--space-sm);
     }
 
     h2 {
       margin: 0;
-      font-size: 18px;
-      color: #333;
+      font-size: var(--type-title);
+      color: var(--ui-ink);
       font-weight: 500;
     }
 
     /* Notes Section */
     .notes-section {
-      background-color: #f9f9f9;
-      border-radius: 8px;
-      padding: 16px;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+      background-color: var(--ui-canvas);
+      border-radius: var(--radius-md);
+      padding: var(--space-md);
+      box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 8%, transparent);
     }
 
     .notes-container {
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--space-md);
     }
 
     .notes-list {
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: var(--space-compact);
     }
 
     .note-item {
-      background-color: white;
-      border-radius: 8px;
-      padding: 12px;
-      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+      background-color: var(--ui-surface);
+      border-radius: var(--radius-md);
+      padding: var(--space-compact);
+      box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
     }
 
     .note-header {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      margin-bottom: 8px;
-      padding-bottom: 4px;
-      border-bottom: 1px dashed #e0e0e0;
+      margin-bottom: var(--space-sm);
+      padding-bottom: var(--space-xs);
+      border-bottom: 1px dashed var(--ui-line);
       min-height: 36px;
     }
 
     .note-date {
-      font-size: 12px;
-      color: #757575;
+      font-size: var(--type-caption);
+      color: var(--ui-subtle);
       font-style: italic;
     }
 
@@ -178,8 +178,8 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     .note-action-button {
       width: 36px;
       height: 36px;
-      background-color: rgba(244, 67, 54, 0.1);
-      margin-right: 4px;
+      background-color: color-mix(in srgb, var(--ui-error-accent) 10%, transparent);
+      margin-right: var(--space-xs);
       transition: all 0.2s ease;
       display: flex;
       justify-content: center;
@@ -190,21 +190,21 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     }
 
     .note-action-button:hover {
-      background-color: rgba(244, 67, 54, 0.2);
+      background-color: color-mix(in srgb, var(--ui-error-accent) 20%, transparent);
       transform: scale(1.05);
     }
 
     .note-action-button mat-icon {
-      font-size: 20px;
+      font-size: var(--type-heading);
       width: 20px;
       height: 20px;
-      color: #f44336;
+      color: var(--ui-error);
       margin: 0;
     }
 
     .note-content {
-      font-size: 14px;
-      color: #333;
+      font-size: var(--type-label);
+      color: var(--ui-ink);
       white-space: pre-wrap;
       word-break: break-word;
     }
@@ -212,8 +212,8 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     .add-note-form {
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      margin-top: 16px;
+      gap: var(--space-sm);
+      margin-top: var(--space-md);
     }
 
     .note-input {
@@ -228,13 +228,13 @@ import { CreateUnitNoteDto } from '../../../../../../../api-dto/unit-notes/creat
     mat-dialog-content {
       max-height: 500px;
       overflow-y: auto;
-      padding: 0 16px;
+      padding: 0 var(--space-md);
     }
 
     mat-dialog-actions {
-      margin-top: 16px;
-      padding: 8px 16px;
-      border-top: 1px solid #eee;
+      margin-top: var(--space-md);
+      padding: var(--space-sm) var(--space-md);
+      border-top: 1px solid var(--ui-surface-muted);
     }
 
     button[mat-stroked-button] {

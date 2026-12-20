@@ -9,6 +9,7 @@ import { firstValueFrom, of } from 'rxjs';
 import { AuthSessionState } from './auth-session-state.service';
 import { SessionRecoveryService } from './session-recovery.service';
 import { AuthService, EXPLICIT_LOGOUT_KEY } from './auth.service';
+import { BackendOutageService } from './backend-outage.service';
 import { AppService } from './app.service';
 import { authInterceptor } from '../interceptors/auth.interceptor';
 import { AuthRequestCancelledError } from '../interceptors/auth-request-cancelled.error';
@@ -23,7 +24,7 @@ jest.unmock('jwt-decode');
 describe('AuthService', () => {
   let service: AuthService;
   let httpMock: HttpTestingController;
-  let appService: jest.Mocked<Pick<AppService, 'serverUrl' | 'reAuthenticationReturnUrl' | 'createLoginRedirectUri' | 'clearLoginFailure' | 'setNeedsReAuthentication' | 'markExplicitLogoutInProgress' | 'clearAuthState' | 'requireReAuthentication' | 'addErrorMessage' | 'setBackendUnavailable'>>;
+  let appService: jest.Mocked<Pick<AppService, 'serverUrl' | 'reAuthenticationReturnUrl' | 'createLoginRedirectUri' | 'clearLoginFailure' | 'setNeedsReAuthentication' | 'markExplicitLogoutInProgress' | 'clearAuthState' | 'requireReAuthentication' | 'addErrorMessage'>>;
   let locationMock: Pick<Location, 'href' | 'origin' | 'pathname' | 'reload'>;
   let replaceState: jest.Mock;
   let storageMock: {
@@ -116,8 +117,7 @@ describe('AuthService', () => {
       markExplicitLogoutInProgress: jest.fn(),
       clearAuthState: jest.fn(),
       requireReAuthentication: jest.fn(),
-      addErrorMessage: jest.fn(),
-      setBackendUnavailable: jest.fn()
+      addErrorMessage: jest.fn()
     };
 
     TestBed.configureTestingModule({
@@ -834,7 +834,7 @@ describe('AuthService', () => {
     expect(tokens).toEqual(originalTokens);
     expect(service.refreshFailure()).toMatchObject({ status, requestId: 'request-123' });
     expect(appService.requireReAuthentication).not.toHaveBeenCalled();
-    expect(appService.setBackendUnavailable).not.toHaveBeenCalled();
+    expect(TestBed.inject(BackendOutageService).failure()).toBeNull();
     httpMock.expectNone('http://localhost:3333/api/workspaces');
 
     const retry = service.getValidToken();

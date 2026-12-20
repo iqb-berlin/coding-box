@@ -3,9 +3,11 @@
     <mat-label>{{ title() }}</mat-label>
     <input #filterInput
            matInput
-           [value]="value()"
+           [ngModel]="value()"
+           [ngModelOptions]="{ standalone: true }"
+           [errorStateMatcher]="matcher"
            [placeholder]="'search-filter.enter-filter' | translate">
-    <button matSuffix
+    <button type="button" matSuffix
             mat-icon-button
             [attr.aria-label]="'search-filter.delete-filter' | translate"
             [disabled]="!value()"
@@ -15,7 +17,7 @@
       <coding-box-wrapped-icon icon="close"></coding-box-wrapped-icon>
     </button>
     @if (invalid()) {
-      <mat-hint class="regex-filter-error">{{ errorText() | translate }}</mat-hint>
+      <mat-error class="regex-filter-error">{{ errorText() | translate }}</mat-error>
     }
   </mat-form-field>
 </div>

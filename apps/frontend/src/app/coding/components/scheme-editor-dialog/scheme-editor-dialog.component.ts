@@ -98,13 +98,15 @@ export interface SchemeEditorDialogData {
       height: 100%;
     }
 
-    mat-dialog-content {
+    :host mat-dialog-content {
       display: flex;
       flex-direction: column;
       flex: 1;
-      padding: 0 !important;
-      margin: 0 !important;
-      overflow: hidden !important;
+      min-height: 0;
+      max-height: none;
+      padding: 0;
+      margin: 0;
+      overflow: hidden;
     }
 
     coding-box-unit-schemer {
@@ -123,22 +125,21 @@ export interface SchemeEditorDialogData {
       width: 100%;
       box-sizing: border-box;
       margin: 0;
-      padding: 12px;
+      padding: var(--space-compact);
       overflow: auto;
       white-space: pre-wrap;
       word-break: break-word;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-      font-size: 12px;
+      font-size: var(--type-caption);
       line-height: 1.5;
     }
 
     mat-dialog-actions {
-      margin: 0 !important;
-      padding: 0 !important;
+      margin: 0;
     }
 
     .save-warning {
-      padding: 8px 16px 0;
+      padding: var(--space-sm) var(--space-md) 0;
     }
   `]
 })

@@ -1,0 +1,2 @@
+@use '../../styles/layout';
+:host { @include layout.filter-bar; box-sizing: border-box; }

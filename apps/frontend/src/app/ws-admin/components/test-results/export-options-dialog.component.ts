@@ -124,22 +124,22 @@ export interface ExportOptions {
   styles: [`
     .full-width {
       width: 100%;
-      margin-bottom: 10px;
+      margin-bottom: var(--space-sm-plus);
     }
     .list-container {
       height: 400px;
       overflow-y: auto;
-      border: 1px solid #ccc;
-      margin-top: 10px;
+      border: 1px solid var(--ui-line);
+      margin-top: var(--space-sm-plus);
     }
     .selection-actions {
       display: flex;
-      gap: 10px;
-      margin-top: 10px;
-      margin-bottom: 5px;
+      gap: var(--space-sm-plus);
+      margin-top: var(--space-sm-plus);
+      margin-bottom: var(--space-xs);
     }
     .export-extra-options {
-      margin: 8px 0 12px;
+      margin: var(--space-sm) 0 var(--space-compact);
     }
   `]
 })

@@ -1,0 +1,215 @@
+@use '@angular/material' as mat;
+
+// Keep the product palette on the root so Material overlays share it.
+@mixin theme {
+  html {
+    color-scheme: light;
+    @include mat.theme((
+      color: (theme-type: light, primary: mat.$cyan-palette, tertiary: mat.$green-palette),
+      typography: (Roboto, sans-serif),
+      density: 0,
+    ));
+    @include mat.theme-overrides((
+      primary: var(--ui-brand),
+      on-primary: var(--ui-on-dark),
+      primary-container: var(--ui-tint),
+      on-primary-container: var(--ui-brand),
+      secondary: var(--ui-brand-mid),
+      secondary-container: var(--ui-tint),
+      on-secondary-container: var(--ui-ink),
+      tertiary: var(--ui-success),
+      tertiary-container: var(--ui-accent),
+      on-tertiary-container: var(--ui-ink),
+      error: var(--ui-error),
+      on-error: var(--ui-on-dark),
+      error-container: var(--ui-error-bg),
+      on-error-container: var(--ui-error),
+      surface: var(--ui-surface),
+      surface-container: var(--ui-surface),
+      surface-container-low: var(--ui-surface),
+      surface-container-high: var(--ui-surface),
+      surface-container-highest: var(--ui-field),
+      on-surface: var(--ui-material-text),
+      on-surface-variant: var(--ui-muted),
+      outline: var(--ui-line-strong),
+      outline-variant: var(--ui-line),
+      body-large-tracking: .03125em,
+      body-medium-tracking: .017857em,
+      label-large-tracking: .089286em,
+    ));
+
+    // Retain compact controls and full touch targets in dense administration views.
+    @include mat.button-overrides((
+      filled-container-height: 36px,
+      protected-container-height: 36px,
+      outlined-container-height: 36px,
+      text-container-height: 36px,
+      filled-container-shape: var(--radius-sm),
+      protected-container-shape: var(--radius-sm),
+      outlined-container-shape: var(--radius-sm),
+      text-container-shape: var(--radius-sm),
+      filled-horizontal-padding: var(--space-md),
+      protected-horizontal-padding: var(--space-md),
+      outlined-horizontal-padding: calc(var(--space-md) - var(--space-hairline)),
+      text-horizontal-padding: var(--space-sm),
+      text-with-icon-horizontal-padding: var(--space-sm),
+      filled-icon-offset: calc(-1 * var(--space-xs)),
+      protected-icon-offset: calc(-1 * var(--space-xs)),
+      outlined-icon-offset: calc(-1 * var(--space-xs)),
+      text-icon-offset: 0,
+      filled-container-color: var(--ui-surface),
+      filled-label-text-color: var(--ui-material-text),
+      protected-container-color: var(--ui-surface),
+      protected-label-text-color: var(--ui-material-text),
+      outlined-label-text-color: var(--ui-material-text),
+      text-label-text-color: var(--ui-material-text),
+    ));
+    @include mat.icon-button-overrides((state-layer-size: 48px, icon-color: inherit));
+    @include mat.card-overrides((
+      elevated-container-shape: var(--radius-sm),
+      title-text-size: var(--type-heading),
+      title-text-line-height: 2rem,
+      title-text-weight: 500,
+      subtitle-text-size: var(--type-label),
+      subtitle-text-line-height: 1.375rem,
+    ));
+    @include mat.dialog-overrides((
+      container-elevation-shadow: var(--ui-dialog-shadow),
+      container-max-width: 80vw,
+      container-small-max-width: 80vw,
+      container-min-width: 0,
+      container-shape: var(--radius-sm),
+      actions-alignment: start,
+      subhead-weight: 500,
+      subhead-size: var(--type-heading),
+      supporting-text-size: var(--type-body),
+      supporting-text-line-height: 1.5rem,
+    ));
+    @include mat.tabs-overrides((
+      container-height: 48px,
+      label-text-line-height: 2.25rem,
+      active-label-text-color: var(--ui-brand),
+      active-indicator-height: 2px,
+      active-indicator-shape: 0,
+    ));
+    @include mat.form-field-overrides((
+      outlined-outline-color: var(--ui-field-outline),
+      subscript-text-line-height: 1.25rem,
+      subscript-text-size: var(--type-caption),
+      state-layer-color: var(--ui-material-text),
+      focus-state-layer-opacity: .12,
+      filled-container-color: var(--ui-field),
+      filled-label-text-color: var(--ui-muted),
+    ));
+    @include mat.expansion-overrides((
+      header-text-size: var(--type-label),
+      header-collapsed-state-height: 48px,
+      header-expanded-state-height: 64px,
+      container-text-size: var(--type-label),
+      container-text-line-height: 1.25rem,
+    ));
+    @include mat.table-overrides((
+      header-headline-size: var(--type-label),
+      header-headline-line-height: 1.375rem,
+      row-item-label-text-size: var(--type-label),
+    ));
+    @include mat.slide-toggle-overrides((
+      track-width: 36px,
+      track-height: 14px,
+      track-shape: var(--radius-control),
+      track-outline-color: transparent,
+      handle-height: 20px,
+      handle-width: 20px,
+      pressed-handle-size: 20px,
+      selected-handle-size: 20px,
+      unselected-handle-size: 20px,
+      with-icon-handle-size: 20px,
+      selected-icon-size: 18px,
+      unselected-icon-size: 18px,
+      selected-handle-horizontal-margin: 0,
+      selected-pressed-handle-horizontal-margin: 0,
+      selected-with-icon-handle-horizontal-margin: 0,
+      unselected-handle-horizontal-margin: 0,
+      unselected-pressed-handle-horizontal-margin: 0,
+      unselected-with-icon-handle-horizontal-margin: 0,
+      selected-handle-color: var(--ui-brand),
+      selected-track-color: var(--ui-selection),
+      selected-icon-color: var(--ui-on-dark),
+      unselected-handle-color: var(--ui-muted),
+      unselected-track-color: var(--ui-line),
+      unselected-icon-color: var(--ui-surface),
+    ));
+  }
+
+  // The existing table views use these three elevation utilities.
+  @each $level in 1, 2, 8 {
+    .mat-elevation-z#{$level} {
+      @include mat.elevation($level);
+    }
+  }
+
+  // Material 3 does not style the color input. This also covers dynamic [color].
+  @each $variant, $color in (primary: var(--ui-brand), warn: var(--ui-error-accent), accent: var(--ui-accent)) {
+    $on-color: if(sass($variant == accent): var(--ui-ink); else: var(--ui-on-dark));
+    :is(button, a).mat-#{$variant} {
+      @include mat.button-overrides((
+        filled-container-color: $color,
+        filled-label-text-color: $on-color,
+        protected-container-color: $color,
+        protected-label-text-color: $on-color,
+        protected-state-layer-color: $on-color,
+        outlined-label-text-color: $color,
+        text-label-text-color: $color,
+      ));
+      @include mat.icon-button-overrides((icon-color: $color, state-layer-color: $color));
+    }
+    mat-icon.mat-#{$variant} {
+      @include mat.icon-overrides((color: $color));
+    }
+  }
+
+  mat-checkbox.mat-warn {
+    @include mat.checkbox-overrides((
+      selected-icon-color: var(--ui-error-accent),
+      selected-focus-icon-color: var(--ui-error),
+      selected-hover-icon-color: var(--ui-error),
+      selected-pressed-icon-color: var(--ui-error),
+      selected-checkmark-color: var(--ui-on-dark),
+    ));
+  }
+
+  // The old prebuilt stylesheet also supplied the document's text hierarchy.
+  .mat-typography {
+    font: 400 var(--type-label)/1.25rem Roboto, sans-serif;
+    letter-spacing: .017857em;
+
+    h1, h2, h3, h4 {
+      margin: 0 0 var(--space-md);
+    }
+    h1 {
+      font: 400 var(--type-display)/2rem Roboto, sans-serif;
+      letter-spacing: normal;
+    }
+    h2 {
+      font: 500 var(--type-heading)/2rem Roboto, sans-serif;
+      letter-spacing: .0125em;
+    }
+    h3 {
+      font: 400 var(--type-body)/1.75rem Roboto, sans-serif;
+      letter-spacing: .009375em;
+    }
+    h4 {
+      font: 400 var(--type-body)/1.5rem Roboto, sans-serif;
+      letter-spacing: .03125em;
+    }
+    h5, h6, p {
+      margin: 0 0 var(--space-compact);
+    }
+    h5 {
+      font: 400 calc(var(--type-label) * .83)/1.25rem Roboto, sans-serif;
+    }
+    h6 {
+      font: 400 calc(var(--type-label) * .67)/1.25rem Roboto, sans-serif;
+    }
+  }
+}

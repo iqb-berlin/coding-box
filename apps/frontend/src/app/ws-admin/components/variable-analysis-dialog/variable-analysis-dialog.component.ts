@@ -4,6 +4,7 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
   MAT_DIALOG_DATA,
+  MatDialogTitle,
   MatDialogRef,
   MatDialog
 } from '@angular/material/dialog';
@@ -12,7 +13,6 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatDividerModule } from '@angular/material/divider';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTableModule } from '@angular/material/table';
 import { MatSortModule, Sort } from '@angular/material/sort';
 import {
@@ -34,12 +34,17 @@ import { MatTabsModule } from '@angular/material/tabs';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { TranslateService, TranslateModule } from '@ngx-translate/core';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
+import { ActionGroupComponent } from '../../../shared/components/action-group/action-group.component';
+import { TableRegionComponent } from '../../../shared/components/table-region/table-region.component';
+import { LoadingStateComponent } from '../../../shared/components/loading-state/loading-state.component';
 import { VariableAnalysisMode, VariableAnalysisCodingVersion } from '../../../../../../../api-dto/coding/variable-analysis-options';
 import {
   hiddenValueCount, matchesVariableCombo, variableComboKey, variableCombosForRows
 } from '../../../../../../../api-dto/coding/variable-analysis-rows';
 import { compareVariableAnalysisRows, normalizeVariableAnalysisSort } from '../../../../../../../api-dto/coding/variable-analysis-sort';
 import {
+  formatMetric, formatOptionalNumber, formatOptionalPercentage,
   VariableFrequency, VariableStatusCount, VariableCombo, VariableComboSummary, variableStatusSummary,
   variableComboSummary, withVariableComboSummary, createVariableAnalysisRows, localVariableAnalysis
 } from './variable-analysis-projection';
@@ -75,13 +80,17 @@ type VariableAnalysisExportFormat = 'csv' | 'xlsx';
   standalone: true,
   providers: [{ provide: MatPaginatorIntl, useClass: GermanPaginatorIntl }],
   imports: [
+    MatDialogTitle,
+    LoadingStateComponent,
+    TableRegionComponent,
+    ActionGroupComponent,
     CommonModule,
     FormsModule,
     MatButtonModule,
     MatIconModule,
     MatDividerModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTableModule,
     MatSortModule,
     MatPaginatorModule,
@@ -96,6 +105,11 @@ type VariableAnalysisExportFormat = 'csv' | 'xlsx';
   ]
 })
 export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
+  protected readonly exportFormats = [
+    { value: 'csv', label: 'variable-analysis.export-csv' },
+    { value: 'xlsx', label: 'variable-analysis.export-xlsx' }
+  ] as const;
+
   dialogRef = inject<MatDialogRef<VariableAnalysisDialogComponent>>(MatDialogRef);
   data = inject<VariableAnalysisData>(MAT_DIALOG_DATA);
   private variableAnalysisService = inject(VariableAnalysisService);
@@ -460,46 +474,19 @@ export class VariableAnalysisDialogComponent implements OnInit, OnDestroy {
   }
 
   hasLimitedPageableRows(): boolean {
-    const rowTotal = this.data.analysisResults?.rowTotal;
-    const pageableRowTotal = this.data.analysisResults?.pageableRowTotal;
-    return Boolean(
-      this.isUsingServerSideResults &&
-        rowTotal !== undefined &&
-        pageableRowTotal !== undefined &&
-        rowTotal > pageableRowTotal
-    );
+    const { rowTotal, pageableRowTotal } = this.data.analysisResults ?? {};
+    return this.isUsingServerSideResults && rowTotal !== undefined &&
+      pageableRowTotal !== undefined && rowTotal > pageableRowTotal;
   }
 
-  getPageableRowLimitInfoParams(): {
-    pageable: number;
-    total: number;
-    maxPage: number;
-  } {
-    return {
-      pageable: this.data.analysisResults?.pageableRowTotal ?? 0,
-      total: this.data.analysisResults?.rowTotal ?? 0,
-      maxPage: this.data.analysisResults?.maxPage ?? 0
-    };
+  getPageableRowLimitInfoParams(): { pageable: number; total: number; maxPage: number } {
+    const data = this.data.analysisResults;
+    return { pageable: data?.pageableRowTotal ?? 0, total: data?.rowTotal ?? 0, maxPage: data?.maxPage ?? 0 };
   }
 
-  getMetricValue(row: VariableAnalysisTableRowDto): number | null {
-    return row.pointBiserial ?? row.codePbc ?? row.categoryPbc ?? null;
-  }
-
-  protected formatMetric(row: VariableAnalysisTableRowDto): string {
-    const metric = this.getMetricValue(row);
-    return metric === null ? '-' : metric.toFixed(3);
-  }
-
-  protected formatOptionalNumber(value: number | null | undefined): string {
-    return value === null || value === undefined ? '-' : value.toString();
-  }
-
-  protected formatOptionalPercentage(value: number | null | undefined): string {
-    return value === null || value === undefined ?
-      '-' :
-      `${value.toFixed(1)}%`;
-  }
+  protected readonly formatMetric = formatMetric;
+  protected readonly formatOptionalNumber = formatOptionalNumber;
+  protected readonly formatOptionalPercentage = formatOptionalPercentage;
 
   getEmptyStateMessageKey(): string {
     return this.hasLoadedAnalysisContext() ?

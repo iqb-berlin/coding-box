@@ -1,5 +1,6 @@
 <div class="app"
      [class.app--home]="homeLayout()"
+     [class.app--workspace]="workspaceLayout()"
      [class.app--welcome]="homeLayout() && !isLoggedIn()"
      [class.app--standard-logo]="homeLayout() && isStandardLogo()"
      [style.--home-logo-background]="homeLayout() && !isStandardLogo() ? appBackground() : null"
@@ -11,26 +12,33 @@
     </div>
   }
 
+  <coding-box-error-message-display (authenticationRestored)="handleAuthenticationRestored()"></coding-box-error-message-display>
   @if (!url.path().includes('replay') && !url.path().includes('print-view'))
   {
-    <header class="app-header">
-      <a [routerLink]="['/']" [attr.aria-label]="'home.go-home' | translate">
-        <img
-          [src]="appService.appLogo.data"
-          [alt]="logoAltText()"
-          [matTooltip]="logoAltText()"
-        />
-      </a>
+    @let workspaceName = currentWorkspaceName();
+    <header class="app-header" [class.workspace-header]="!!workspaceName">
+      <div class="app-brand">
+        <a [routerLink]="['/']" [attr.aria-label]="'home.go-home' | translate"
+           [style.background]="workspaceLayout() && !isStandardLogo() ? appBackground() : null">
+          <img
+            [class.standard-logo]="isStandardLogo()"
+            [src]="appService.appLogo.data"
+            [alt]="logoAltText()"
+            [matTooltip]="logoAltText()"
+          />
+        </a>
+        @if (workspaceName) {
+          <span class="app-product">{{ 'ui-text.app.title' | translate }}</span>
+        }
+      </div>
 
-      <h1 class="app-title">
-        {{ 'ui-text.app.title' | translate }}
-      </h1>
+      @if (workspaceName) {
+        <h1 class="workspace-name" [matTooltip]="workspaceName">{{ workspaceName }}</h1>
+      } @else {
+        <h1 class="app-title">{{ 'ui-text.app.title' | translate }}</h1>
+      }
 
       <div class="admin-section">
-        @if (currentWorkspaceName()) {
-          <span class="workspace-name" [matTooltip]="currentWorkspaceName()">{{ currentWorkspaceName() }}</span>
-        }
-
         @if (isAdminUser()) {
           <button
             mat-button
@@ -55,6 +63,5 @@
   <div class="app-main">
     <router-outlet></router-outlet>
   </div>
-  <coding-box-export-toast></coding-box-export-toast>
-  <coding-box-error-message-display (authenticationRestored)="handleAuthenticationRestored()"></coding-box-error-message-display>
+  <coding-box-export-toast [workspaceLayout]="workspaceLayout()"></coding-box-export-toast>
 </div>

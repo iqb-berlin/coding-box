@@ -1,0 +1,3 @@
+@use '../../styles/layout';
+:host { @include layout.page-header; }
+.heading { min-width: 0; overflow-wrap: anywhere; }

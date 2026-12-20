@@ -17,11 +17,9 @@
   <div class="current-item">{{ state.currentItem }}</div>
   }
 
-  <mat-progress-bar
-    [attr.aria-label]="state.phaseLabel"
-    [mode]="state.mode || (state.percent === undefined ? 'indeterminate' : 'determinate')"
-    [value]="state.percent || 0"
-  ></mat-progress-bar>
+  <coding-box-progress
+    [label]="state.phaseLabel"
+    [percent]="state.mode === 'indeterminate' ? null : state.percent ?? (state.mode === 'determinate' ? 0 : null)" />
 
   <div class="progress-meta">
     @if (state.completed !== undefined && state.total !== undefined) {

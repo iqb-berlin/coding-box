@@ -1,13 +1,10 @@
-<h2 mat-dialog-title>{{ data.title }}</h2>
-<mat-dialog-content>
+<coding-box-dialog [titleText]="data.title" variant="destructive">
   <p [innerHTML]="data.message"></p>
-</mat-dialog-content>
-<mat-dialog-actions align="end">
-  <button mat-button (click)="onCancel()">{{ data.cancelButtonText }}</button>
+  <button dialogAction mat-button (click)="onCancel()">{{ data.cancelButtonText }}</button>
   @if (data.alternativeButtonText) {
-  <button mat-raised-button color="primary" (click)="onAlternative()">
+  <button dialogAction mat-raised-button color="primary" (click)="onAlternative()">
     {{ data.alternativeButtonText }}
   </button>
   }
-  <button mat-raised-button color="warn" (click)="onConfirm()">{{ data.confirmButtonText }}</button>
-</mat-dialog-actions>
+  <button dialogAction mat-raised-button color="warn" (click)="onConfirm()">{{ data.confirmButtonText }}</button>
+</coding-box-dialog>

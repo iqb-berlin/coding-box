@@ -263,38 +263,38 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
       display: flex;
       flex-shrink: 0;
       align-items: center;
-      gap: 12px;
-      padding: 24px 24px 16px 24px;
-      background: linear-gradient(135deg, #fff3e0 0%, #ffe0b2 100%);
+      gap: var(--space-compact);
+      padding: var(--space-lg) var(--space-lg) var(--space-md) var(--space-lg);
+      background: linear-gradient(135deg, var(--ui-warning-tint) 0%, var(--ui-warning-line) 100%);
 
       .warning-icon {
-        font-size: 32px;
+        font-size: var(--type-hero);
         width: 32px;
         height: 32px;
-        color: #f57c00;
+        color: var(--ui-warning);
       }
 
       .dialog-title {
         margin: 0;
-        font-size: 20px;
+        font-size: var(--type-heading);
         font-weight: 500;
-        color: #d84315;
+        color: var(--ui-warning);
       }
     }
 
     .dialog-content {
       overflow-y: auto;
       min-height: 0;
-      padding: 24px;
+      padding: var(--space-lg);
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: var(--space-md);
 
       .scope-selection,
       .filter-fields {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: var(--space-sm);
         min-width: 0;
       }
 
@@ -305,51 +305,51 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
 
       .warning-text {
         margin: 0;
-        font-size: 14px;
+        font-size: var(--type-label);
         line-height: 1.6;
-        color: #424242;
+        color: var(--ui-ink);
       }
 
       .version-info {
-        background-color: #f5f5f5;
-        padding: 12px 16px;
-        border-radius: 4px;
-        border-left: 4px solid #ff9800;
+        background-color: var(--ui-canvas);
+        padding: var(--space-compact) var(--space-md);
+        border-radius: var(--radius-sm);
+        border-left: 4px solid var(--ui-warning-accent);
 
         .version-label {
-          margin: 0 0 4px 0;
-          font-size: 12px;
+          margin: 0 0 var(--space-xs) 0;
+          font-size: var(--type-caption);
           font-weight: 500;
-          color: #666666;
+          color: var(--ui-subtle);
           text-transform: uppercase;
           letter-spacing: 0.5px;
         }
 
         .version-value {
           margin: 0;
-          font-size: 16px;
+          font-size: var(--type-body);
           font-weight: 500;
-          color: #d84315;
+          color: var(--ui-warning);
         }
       }
 
       .cascade-info {
-        background-color: #e3f2fd;
-        padding: 12px 16px;
-        border-radius: 4px;
-        border-left: 4px solid #2196f3;
+        background-color: var(--ui-info-tint);
+        padding: var(--space-compact) var(--space-md);
+        border-radius: var(--radius-sm);
+        border-left: 4px solid var(--ui-info-accent);
 
         .cascade-warning {
-          margin: 0 0 8px 0;
-          font-size: 13px;
+          margin: 0 0 var(--space-sm) 0;
+          font-size: var(--type-small);
           font-weight: 500;
-          color: #1565c0;
+          color: var(--ui-info);
           display: flex;
           align-items: center;
-          gap: 8px;
+          gap: var(--space-sm);
 
           .info-icon {
-            font-size: 18px;
+            font-size: var(--type-title);
             width: 18px;
             height: 18px;
             flex-shrink: 0;
@@ -358,14 +358,14 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
 
         .cascade-versions {
           margin: 0;
-          font-size: 13px;
-          color: #0d47a1;
+          font-size: var(--type-small);
+          color: var(--ui-info-strong);
         }
 
         .cascade-explanation {
-          margin: 8px 0 0 0;
-          font-size: 12px;
-          color: #0d47a1;
+          margin: var(--space-sm) 0 0 0;
+          font-size: var(--type-caption);
+          color: var(--ui-info-strong);
           line-height: 1.5;
           font-style: italic;
         }
@@ -373,19 +373,19 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
 
       .result-impact-info,
       .job-preservation-info {
-        padding: 12px 16px;
-        border-radius: 4px;
+        padding: var(--space-compact) var(--space-md);
+        border-radius: var(--radius-sm);
 
         .info-heading {
-          margin: 0 0 8px 0;
-          font-size: 13px;
+          margin: 0 0 var(--space-sm) 0;
+          font-size: var(--type-small);
           font-weight: 500;
           display: flex;
           align-items: center;
-          gap: 8px;
+          gap: var(--space-sm);
 
           .info-icon {
-            font-size: 18px;
+            font-size: var(--type-title);
             width: 18px;
             height: 18px;
             flex-shrink: 0;
@@ -394,83 +394,83 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
 
         .info-text {
           margin: 0;
-          font-size: 13px;
+          font-size: var(--type-small);
           line-height: 1.5;
         }
 
         .technical-fields {
-          margin: 8px 0 0 0;
-          font-size: 12px;
+          margin: var(--space-sm) 0 0 0;
+          font-size: var(--type-caption);
           line-height: 1.5;
-          color: #455a64;
+          color: var(--ui-muted);
 
           code {
-            padding: 1px 4px;
-            border-radius: 3px;
-            background-color: rgba(69, 90, 100, 0.12);
+            padding: var(--space-hairline) var(--space-xs);
+            border-radius: var(--radius-xs);
+            background-color: color-mix(in srgb, var(--ui-muted) 12%, transparent);
             font-family: monospace;
           }
 
           .field-group {
             display: inline-block;
-            margin-right: 4px;
+            margin-right: var(--space-xs);
           }
         }
       }
 
       .result-impact-info {
-        background-color: #fff8e1;
-        border-left: 4px solid #ffa000;
-        color: #5d4037;
+        background-color: var(--ui-warning-bg);
+        border-left: 4px solid var(--ui-warning-accent);
+        color: var(--ui-brown);
       }
 
       .job-preservation-info {
-        background-color: #e8f5e9;
-        border-left: 4px solid #43a047;
-        color: #1b5e20;
+        background-color: var(--ui-success-bg);
+        border-left: 4px solid var(--ui-success-accent);
+        color: var(--ui-success-strong);
       }
 
       .irreversible-warning {
         margin: 0;
-        padding: 8px 12px;
-        background-color: #ffebee;
-        border-radius: 4px;
-        font-size: 12px;
+        padding: var(--space-sm) var(--space-compact);
+        background-color: var(--ui-error-tint);
+        border-radius: var(--radius-sm);
+        font-size: var(--type-caption);
         font-weight: 500;
-        color: #c62828;
+        color: var(--ui-error-line);
         display: flex;
         align-items: flex-start;
-        gap: 8px;
+        gap: var(--space-sm);
 
         .danger-icon {
-          font-size: 18px;
+          font-size: var(--type-title);
           width: 18px;
           height: 18px;
           flex-shrink: 0;
-          margin-top: 2px;
+          margin-top: var(--space-2xs);
         }
       }
     }
 
     .confirmation-footer {
       flex-shrink: 0;
-      padding: 12px 24px 16px;
+      padding: var(--space-compact) var(--space-lg) var(--space-md);
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: var(--space-compact);
     }
 
     .scope-summary {
-      padding: 8px 12px;
-      border: 2px solid #ff9800;
-      border-radius: 4px;
-      background-color: #fff8e1;
-      color: #5d4037;
-      font-size: 13px;
+      padding: var(--space-sm) var(--space-compact);
+      border: 2px solid var(--ui-warning-accent);
+      border-radius: var(--radius-sm);
+      background-color: var(--ui-warning-bg);
+      color: var(--ui-brown);
+      font-size: var(--type-small);
       line-height: 1.4;
 
       p {
-        margin: 4px 0 0;
+        margin: var(--space-xs) 0 0;
       }
 
       .scope-filter-line {
@@ -478,7 +478,7 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
       }
 
       .filter-details-button {
-        margin-top: 4px;
+        margin-top: var(--space-xs);
         max-width: 100%;
       }
 
@@ -491,48 +491,48 @@ export function createResetVersionDialogData(workspaceId: number, version: Reset
       display: flex;
       flex-wrap: wrap;
       flex-shrink: 0;
-      gap: 12px;
+      gap: var(--space-compact);
       justify-content: flex-end;
 
       button {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: var(--space-sm);
         min-width: 140px;
 
         mat-icon {
-          font-size: 20px;
+          font-size: var(--type-heading);
           width: 20px;
           height: 20px;
         }
       }
 
       .cancel-button {
-        background-color: #e0e0e0;
-        color: #424242;
+        background-color: var(--ui-line);
+        color: var(--ui-ink);
 
         &:hover {
-          background-color: #bdbdbd;
+          background-color: var(--ui-line-strong);
         }
       }
 
       .confirm-button {
         &:not(:disabled) {
-          background-color: #d32f2f;
+          background-color: var(--ui-error-accent);
         }
 
         &:hover:not(:disabled) {
-          background-color: #b71c1c;
+          background-color: var(--ui-error-line);
         }
       }
     }
 
     @media (max-width: 400px) {
-      .dialog-header { padding: 16px; gap: 8px; }
-      .dialog-header .dialog-title { font-size: 18px; }
-      .dialog-content { padding: 16px; }
-      .confirmation-footer { padding: 8px 16px 12px; gap: 8px; }
-      .dialog-actions { gap: 8px; }
+      .dialog-header { padding: var(--space-md); gap: var(--space-sm); }
+      .dialog-header .dialog-title { font-size: var(--type-title); }
+      .dialog-content { padding: var(--space-md); }
+      .confirmation-footer { padding: var(--space-sm) var(--space-md) var(--space-compact); gap: var(--space-sm); }
+      .dialog-actions { gap: var(--space-sm); }
     }
 
     @media (max-height: 500px) {

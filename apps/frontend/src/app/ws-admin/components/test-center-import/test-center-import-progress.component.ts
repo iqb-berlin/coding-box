@@ -5,14 +5,14 @@ import { TranslateModule } from '@ngx-translate/core';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { ImportWorkspaceFilesProgressDto, ImportWorkspaceOptionKey } from '../../../../../../../api-dto/files/import-workspace-progress.dto';
 import { TestGroupsLoadProgressDto } from '../../../../../../../api-dto/files/test-groups-load-progress.dto';
 
 @Component({
   selector: 'coding-box-test-center-import-progress',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TranslateModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule, MatProgressBarModule],
+  imports: [TranslateModule, MatButtonModule, MatIconModule, MatProgressSpinnerModule, ProgressComponent],
   templateUrl: './test-center-import-progress.component.html',
   styleUrls: ['./test-center-import-progress.component.scss'],
   host: { style: 'display: block' }

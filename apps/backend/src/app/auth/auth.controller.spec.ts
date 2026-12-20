@@ -127,10 +127,27 @@ describe('AuthController', () => {
     }
   });
 
-  it('falls back to the login page when an error redirect points to another origin', async () => {
+  it('falls back to the application root when an error redirect points to another origin', async () => {
     await controller.callback('', encodedState('https://evil.example.test/phish'), response);
 
-    expect(redirect).toHaveBeenCalledWith('/login?error=authentication_failed');
+    expect(redirect).toHaveBeenCalledWith('/?error=authentication_failed');
+  });
+
+  it('returns to the application root without an exchange code when login discarded the www origin', async () => {
+    await controller.login(response, 'https://www.app.example.test/', browserChallenge);
+    const state = oidcAuthService.storePkceVerifier?.mock.calls[0][0];
+    if (!state) throw new Error('Expected login to store a PKCE verifier');
+    await controller.callback('auth-code', state, response);
+
+    expect(redirect).toHaveBeenLastCalledWith('/?error=authentication_failed');
+    expect(oidcAuthService.storeTokenExchange).not.toHaveBeenCalled();
+  });
+
+  it('uses the configured frontend origin when a callback has no return address', async () => {
+    process.env.FRONTEND_URL = 'https://frontend.example.test';
+    await controller.callback('', 'state', response);
+
+    expect(redirect).toHaveBeenCalledWith('https://frontend.example.test/?error=authentication_failed');
   });
 
   it('preserves allowed same-origin error redirects', async () => {
@@ -270,7 +287,7 @@ describe('AuthController', () => {
   it('does not return tokens for successful callbacks with a disallowed redirect URL', async () => {
     await controller.callback('auth-code', encodedState('https://evil.example.test/phish'), response);
 
-    expect(redirect).toHaveBeenCalledWith('/login?error=authentication_failed');
+    expect(redirect).toHaveBeenCalledWith('/?error=authentication_failed');
     expect(json).not.toHaveBeenCalled();
     expect(oidcAuthService.storeTokenExchange).not.toHaveBeenCalled();
   });

@@ -12,11 +12,11 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSlideToggleModule } from '@angular/material/slide-toggle';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { CdkTextareaAutosize } from '@angular/cdk/text-field';
 import { Clipboard } from '@angular/cdk/clipboard';
 
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { AppService, WorkspaceTokenPolicy } from '../../../core/services/app.service';
 import { WsAccessRightsComponent } from '../ws-access-rights/ws-access-rights.component';
 import { JournalComponent } from '../journal/journal.component';
@@ -56,7 +56,7 @@ import { DatabaseExportService } from '../../../shared/services/database-export.
     MatIconModule,
     MatDialogModule,
     MatSlideToggleModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTooltipModule,
     CdkTextareaAutosize,
     WsAccessRightsComponent,

@@ -138,7 +138,7 @@ export class TestResultsImportFacade {
     const dialogRef = this.dialog.open(TestCenterImportComponent, {
       width: '1200px',
       maxWidth: '95vw',
-      minHeight: '800px',
+      minHeight: 'min(800px, 85dvh)',
       disableClose: true,
       data: {
         importType: 'testResults'

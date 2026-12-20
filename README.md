@@ -28,6 +28,8 @@ Die Kodierbox übersetzt die Protokollwerte beim Nachrichtenaustausch mit dem Pl
 
 ## Entwicklung
 
+Das [Designsystem der Kodierbox](docs/architecture/design-system.md) beschreibt die gemeinsamen UI-Bausteine, den interaktiven Komponentenkatalog und die visuellen Regressionstests.
+
 ### Workflow
 
 Dieses Repository folgt dem Git-Flow-Branching-Modell:

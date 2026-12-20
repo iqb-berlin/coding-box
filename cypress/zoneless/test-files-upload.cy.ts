@@ -1,11 +1,5 @@
 describe('zoneless test-file upload', () => {
-  it('follows the conflict overwrite through delayed publication of its result', () => {
-    const filename = 'zoneless-upload.vomd';
-    let uploaded = false;
-    let uploadGateId = '';
-    let overwriteGateId = '';
-    let overwriteStarted = false;
-
+  beforeEach(() => {
     cy.mockKeycloakAuthentication();
     cy.stubWorkspace({ workspaceId: 5 });
     cy.intercept('GET', '**/api/workspace/5/settings/enable-regex-search', {
@@ -14,6 +8,55 @@ describe('zoneless test-file upload', () => {
     cy.intercept('GET', '**/api/admin/workspace/5/content-pool/config', {
       body: { enabled: false, baseUrl: '', hasApplicationToken: false }
     });
+  });
+
+  function openTestFiles() {
+    cy.visit('/');
+    cy.wait('@authData');
+    cy.window().then((window) => {
+      window.location.hash = '/workspace-admin/5/test-files';
+    });
+    cy.wait('@files');
+  }
+
+  it('scrolls a long upload result inside the file list and keeps the dialog actions reachable', () => {
+    cy.viewport(1366, 900);
+    const uploadedFiles = Array.from({ length: 50 }, (_, index) => ({
+      fileId: String(index + 1), filename: `file-${index + 1}.vomd`, fileType: 'vomd'
+    }));
+    cy.intercept('GET', '**/api/admin/workspace/5/files?*', {
+      body: { data: [], total: 0, page: 1, limit: 100, fileTypes: [] }
+    }).as('files');
+    cy.intercept('POST', '**/api/admin/workspace/5/upload?overwriteExisting=false', {
+      body: { total: uploadedFiles.length, uploaded: uploadedFiles.length, failed: 0, uploadedFiles }
+    });
+    openTestFiles();
+    cy.get('coding-box-test-files input[type="file"]').selectFile(uploadedFiles.map(file => ({
+      contents: Cypress.Buffer.from('<VariableMetadata/>'), fileName: file.filename
+    })), { force: true });
+
+    cy.get('coding-box-test-files-upload-result-dialog').within(() => {
+      for (const [width, height] of [[1366, 900], [800, 600], [320, 568]]) {
+        cy.viewport(width, height);
+        cy.get('[mat-dialog-content]').should(([content]) => {
+          expect(content.scrollHeight).to.be.at.most(content.clientHeight + 1);
+        });
+        cy.get('cdk-virtual-scroll-viewport').scrollTo('bottom');
+        cy.contains('.row', 'file-50.vomd').should('be.visible');
+        cy.contains('button', 'Schließen').should('be.visible');
+      }
+      cy.contains('button', 'Schließen').click();
+    });
+    cy.get('coding-box-test-files-upload-result-dialog').should('not.exist');
+  });
+
+  it('follows the conflict overwrite through delayed publication of its result', () => {
+    const filename = 'zoneless-upload.vomd';
+    let uploaded = false;
+    let uploadGateId = '';
+    let overwriteGateId = '';
+    let overwriteStarted = false;
+
     cy.intercept('GET', '**/api/admin/workspace/5/files?*', (request) => {
       request.reply({
         data: uploaded ? [{ id: 17, filename, file_type: 'vomd' }] : [],
@@ -62,12 +105,7 @@ describe('zoneless test-file upload', () => {
       });
     }).as('uploadProgress');
 
-    cy.visit('/');
-    cy.wait('@authData');
-    cy.window().then((window) => {
-      window.location.hash = '/workspace-admin/5/test-files';
-    });
-    cy.wait('@files');
+    openTestFiles();
     cy.get('coding-box-test-files input[type="file"]').selectFile({
       contents: Cypress.Buffer.from('<VariableMetadata/>'),
       fileName: filename,

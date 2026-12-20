@@ -12,8 +12,8 @@ import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
 import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { IndexedReplayUnit, ReplayUnitIndex, sameBundleCase } from './replay-unit-index';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { activateOnKeyboard } from '../../../shared/utils/keyboard-activation.util';
@@ -64,7 +64,7 @@ interface BundleVariableNavigationItem {
   changeDetection: ChangeDetectionStrategy.OnPush,
   standalone: true,
   providers: [ManualInstructionRenderer],
-  imports: [FormsModule, MatListModule, MatButtonModule, MatDividerModule, MatFormFieldModule, MatInputModule, MatIconModule, MatTooltipModule, MatProgressBarModule, TranslateModule],
+  imports: [FormsModule, MatListModule, MatButtonModule, MatDividerModule, MatFormFieldModule, MatInputModule, MatIconModule, MatTooltipModule, ProgressComponent, TranslateModule],
   templateUrl: './code-selector.component.html',
   styleUrls: ['./code-selector.component.css'],
   host: {
@@ -115,6 +115,7 @@ export class CodeSelectorComponent implements OnChanges {
   readonly suppressGeneralInstructions = input<boolean>(false);
   readonly isReadOnly = input<boolean>(false);
   readonly isNavigationDisabled = input<boolean>(false);
+  readonly shortcutsDisabled = input(false);
   readonly hasSaveError = input<boolean>(false);
   readonly clearCodingIssueOnRegularSelection = input<boolean>(false);
   readonly reviewCodeSelections = input<ReviewCodeSelection[]>([]);
@@ -579,16 +580,11 @@ export class CodeSelectorComponent implements OnChanges {
   }
 
   handleKeyboardEvent(event: KeyboardEvent): void {
-    if (this.isReadOnly() || this.selectableItems().length === 0) {
+    if (this.shortcutsDisabled() || this.isReadOnly() || this.selectableItems().length === 0) {
       return;
     }
 
-    // Ignore if user is typing in an input/textarea
-    // We check specifically for the tag name to avoid blocking shortcuts when focus is just on the body or a div
-    const activeElement = document.activeElement as HTMLElement;
-    if (activeElement && (activeElement.tagName === 'INPUT' || activeElement.tagName === 'TEXTAREA')) {
-      return;
-    }
+    if (document.activeElement?.matches('input, textarea, [role="separator"]')) return;
 
     let targetId: number | null = null;
 

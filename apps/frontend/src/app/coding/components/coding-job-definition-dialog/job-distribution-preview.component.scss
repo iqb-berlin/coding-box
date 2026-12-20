@@ -1,114 +1,116 @@
 :host { display: block; }
 
 .selection-summary-container {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-roomy);
 
   .selection-card {
-    border: 1px solid rgba(0, 0, 0, 0.12);
-    border-radius: 4px;
-    padding: 16px;
-    background-color: #f8f9fa;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.05);
+    border: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
+    border-radius: var(--radius-sm);
+    padding: var(--space-md);
+    background-color: var(--ui-canvas);
+    box-shadow: 0 2px 4px color-mix(in srgb, var(--ui-shadow) 5%, transparent);
 
     h4 {
-      margin: 0 0 16px;
-      font-size: 1.1rem;
-      color: #333;
+      margin: 0 0 var(--space-md);
+      font-size: var(--type-title);
+      color: var(--ui-ink);
       font-weight: 500;
     }
 
     .selection-counts {
       display: flex;
       flex-wrap: wrap;
-      gap: 16px;
-      margin-bottom: 16px;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-md);
 
       .count-item {
-        background-color: white;
-        border-radius: 4px;
-        padding: 8px 16px;
-        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-        min-width: 120px;
+        background-color: var(--ui-surface);
+        border-radius: var(--radius-sm);
+        padding: var(--space-sm) var(--space-md);
+        box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
+        flex: 1 1 7.5rem;
+        min-width: 0;
+        overflow-wrap: anywhere;
 
         .count-label {
           display: block;
-          font-size: 0.9rem;
-          color: rgba(0, 0, 0, 0.6);
+          font-size: var(--type-label);
+          color: var(--ui-muted);
         }
 
         .count-value {
           display: block;
-          font-size: 1.5rem;
+          font-size: var(--type-display);
           font-weight: 500;
-          color: #1976d2;
+          color: var(--primary);
         }
       }
     }
 
     .selection-availability-note {
       align-items: flex-start;
-      background-color: #eef6ff;
-      border: 1px solid rgba(25, 118, 210, 0.18);
-      border-radius: 4px;
-      color: #17456f;
+      background-color: var(--ui-info-bg);
+      border: 1px solid color-mix(in srgb, var(--ui-info-accent) 18%, transparent);
+      border-radius: var(--radius-sm);
+      color: var(--ui-info-strong);
       display: flex;
-      gap: 8px;
-      margin-bottom: 16px;
-      padding: 10px 12px;
+      gap: var(--space-sm);
+      margin-bottom: var(--space-md);
+      padding: var(--space-sm-plus) var(--space-compact);
 
       mat-icon {
-        color: #1976d2;
+        color: var(--primary);
         flex: 0 0 auto;
-        font-size: 20px;
+        font-size: var(--type-heading);
         height: 20px;
         width: 20px;
       }
 
       span {
-        font-size: 0.9rem;
+        font-size: var(--type-label);
         line-height: 1.4;
       }
     }
 
     .selection-details {
-      margin-top: 8px;
+      margin-top: var(--space-sm);
 
       .selection-section {
-        margin-bottom: 16px;
+        margin-bottom: var(--space-md);
 
         h5 {
-          margin-bottom: 8px;
+          margin-bottom: var(--space-sm);
           font-weight: 500;
         }
 
         .chip-container {
           display: flex;
           flex-wrap: wrap;
-          gap: 8px;
+          gap: var(--space-sm);
 
           .selection-chip {
-            background-color: #e0e0e0;
-            border-radius: 16px;
-            padding: 4px 12px;
-            font-size: 0.9rem;
+            background-color: var(--ui-line);
+            border-radius: var(--radius-xl);
+            padding: var(--space-xs) var(--space-compact);
+            font-size: var(--type-label);
             display: inline-flex;
             align-items: center;
-            gap: 6px;
+            gap: var(--space-xs-plus);
           }
 
           .selection-chip-suffix {
-            background: rgba(0, 0, 0, 0.12);
-            border-radius: 999px;
-            font-size: 0.72rem;
+            background: color-mix(in srgb, var(--ui-shadow) 12%, transparent);
+            border-radius: var(--radius-pill);
+            font-size: var(--type-caption);
             font-weight: 600;
-            padding: 2px 6px;
+            padding: var(--space-2xs) var(--space-xs-plus);
           }
 
           .more-chip {
-            background-color: #bbdefb;
-            border-radius: 16px;
-            padding: 4px 12px;
-            font-size: 0.9rem;
+            background-color: var(--ui-info-line);
+            border-radius: var(--radius-xl);
+            padding: var(--space-xs) var(--space-compact);
+            font-size: var(--type-label);
           }
         }
       }

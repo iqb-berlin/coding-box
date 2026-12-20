@@ -1,5 +1,5 @@
 .journal-container {
-  padding: clamp(8px, 2vw, 16px);
+  padding: clamp(var(--space-sm), 2vw, var(--space-md));
   min-width: 0;
   box-sizing: border-box;
 }
@@ -8,12 +8,12 @@
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-sm-plus);
 
   button {
-    border-radius: 8px;
+    border-radius: var(--radius-md);
     min-height: 40px;
     height: auto;
     line-height: 1.2;
@@ -25,7 +25,7 @@
   display: flex;
   align-items: flex-start;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-sm-plus);
   min-width: 0;
 
   mat-form-field {
@@ -33,15 +33,15 @@
   }
 
   button {
-    margin-top: 4px;
+    margin-top: var(--space-xs);
   }
 }
 
 .journal-table-container {
-  background-color: white;
-  border-radius: 8px;
-  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-  padding: clamp(8px, 2vw, 16px);
+  background-color: var(--ui-surface);
+  border-radius: var(--radius-md);
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
+  padding: clamp(var(--space-sm), 2vw, var(--space-md));
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
 }
@@ -52,29 +52,29 @@
 
   th,
   td {
-    padding: 10px 12px;
+    padding: var(--space-sm-plus) var(--space-compact);
     white-space: nowrap;
   }
 }
 
 .loading-indicator, .no-entries {
-  padding: 24px;
+  padding: var(--space-lg);
   text-align: center;
-  color: rgba(0, 0, 0, 0.54);
+  color: var(--ui-muted);
 }
 
 .load-error {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 20px;
-  border-left: 4px solid #c62828;
-  background-color: #fff5f5;
-  color: #721c24;
+  gap: var(--space-compact);
+  padding: var(--space-roomy);
+  border-left: 4px solid var(--ui-error-line);
+  background-color: var(--ui-error-bg);
+  color: var(--ui-error);
 
   mat-icon {
     flex: 0 0 auto;
-    margin-top: 2px;
+    margin-top: var(--space-2xs);
   }
 
   button {
@@ -87,8 +87,8 @@
   min-width: 0;
 
   h3 {
-    margin: 0 0 4px 0;
-    font-size: 16px;
+    margin: 0 0 var(--space-xs) 0;
+    font-size: var(--type-body);
     font-weight: 600;
   }
 
@@ -99,8 +99,8 @@
 
   small {
     display: block;
-    margin-top: 6px;
-    font-size: 12px;
+    margin-top: var(--space-xs-plus);
+    font-size: var(--type-caption);
     opacity: 0.8;
   }
 }
@@ -148,19 +148,13 @@
   max-height: 4.8em;
   overflow: auto;
   font-family: monospace;
-  font-size: 12px;
+  font-size: var(--type-caption);
   line-height: 1.4;
 }
 
 mat-paginator {
   width: 100%;
   overflow-x: auto;
-}
-
-:host ::ng-deep .mat-mdc-paginator-container {
-  flex-wrap: wrap;
-  justify-content: center;
-  row-gap: 8px;
 }
 
 /* Make the table responsive */

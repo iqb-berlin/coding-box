@@ -1,5 +1,8 @@
 .access-icon {
   width: 40px;
   box-sizing: border-box;
-  padding: 8px;
+  padding: var(--space-sm);
+  color: var(--primary);
+  border-radius: var(--ws-radius);
+  background: var(--ws-tint);
 }

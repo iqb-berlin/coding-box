@@ -5,6 +5,7 @@ import { canActivateAdmin } from '../core/guards/admin.guard';
 export const sysAdminRoutes: Routes = [
   {
     path: 'admin',
+    data: { workspaceLayout: true },
     title: pageTitle('admin'),
     canActivate: [canActivateAdmin],
     loadComponent: () => import('./components/admin/admin.component').then(m => m.AdminComponent),

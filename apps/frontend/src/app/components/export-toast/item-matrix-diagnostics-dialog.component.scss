@@ -2,7 +2,7 @@
 .diagnostic-toolbar {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-md);
   flex-wrap: wrap;
 }
 
@@ -12,13 +12,13 @@
 
 .diagnostic-toolbar {
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: var(--space-md);
 }
 
 dl {
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 4px 12px;
+  gap: var(--space-xs) var(--space-compact);
 }
 
 dt {
@@ -36,6 +36,6 @@ dd {
 
 .empty {
   text-align: center;
-  color: #666;
-  padding: 24px;
+  color: var(--ui-muted);
+  padding: var(--space-lg);
 }

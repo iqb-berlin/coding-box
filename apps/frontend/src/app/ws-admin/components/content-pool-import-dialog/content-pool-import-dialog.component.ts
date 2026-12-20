@@ -13,10 +13,10 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
 import { MatInputModule } from '@angular/material/input';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
 import { MatSelectModule } from '@angular/material/select';
 import { Subscription } from 'rxjs';
+import { ProgressComponent } from '../../../shared/components/progress/progress.component';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { TestFilesUploadResultDto } from '../../../../../../../api-dto/files/test-files-upload-result.dto';
 import { ContentPoolIntegrationService } from '../../services/content-pool-integration.service';
@@ -51,7 +51,7 @@ export interface ContentPoolImportDialogResult {
     MatButtonModule,
     MatSelectModule,
     MatProgressSpinnerModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatIconModule
   ]
 })

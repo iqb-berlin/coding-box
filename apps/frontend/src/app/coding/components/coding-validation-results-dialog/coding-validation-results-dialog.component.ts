@@ -7,12 +7,11 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import {
-  MAT_DIALOG_DATA,
+  MAT_DIALOG_DATA, MatDialogTitle, MatDialogContent, MatDialogActions,
   MatDialogRef
 } from '@angular/material/dialog';
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatChipsModule } from '@angular/material/chips';
 import { CommonModule } from '@angular/common';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatSnackBar } from '@angular/material/snack-bar';
@@ -33,10 +32,10 @@ import { takeUntilWorkspaceChanged } from '../../../shared/utils/workspace-reque
   styleUrls: ['./coding-validation-results-dialog.component.scss'],
   standalone: true,
   imports: [
+    MatDialogTitle, MatDialogContent, MatDialogActions,
     CommonModule,
     MatButtonModule,
     MatIconModule,
-    MatChipsModule,
     TranslateModule
   ]
 })

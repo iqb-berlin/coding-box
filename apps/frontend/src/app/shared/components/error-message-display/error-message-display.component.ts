@@ -10,6 +10,7 @@ import { NavigationEnd, Router } from '@angular/router';
 import { filter, map } from 'rxjs';
 import { injectUiTranslator } from '../../utils/ui-translator';
 import { AppService } from '../../../core/services/app.service';
+import { BackendOutageService } from '../../../core/services/backend-outage.service';
 import { AuthService } from '../../../core/services/auth.service';
 import { AuthRefreshUnavailableError } from '../../../core/interceptors/auth-refresh-unavailable.error';
 import {
@@ -31,6 +32,7 @@ export class ErrorMessageDisplayComponent {
 
   readonly authenticationRestored = output<void>();
   protected readonly retryingAuthentication = signal(false);
+  protected readonly backendOutage = inject(BackendOutageService);
   protected appService: AppService = inject(AppService);
   authService = inject(AuthService);
   private router = inject(Router);
@@ -58,10 +60,6 @@ export class ErrorMessageDisplayComponent {
       next.delete(errorId);
       return next;
     });
-  }
-
-  protected dismissBackendUnavailable(): void {
-    this.appService.setBackendUnavailable(false);
   }
 
   handleLogin(): void {

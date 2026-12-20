@@ -57,10 +57,8 @@ export interface ExportSelectionDialogResult {
                       (change)="toggle(jobValue(def))">
                       {{ getDefinitionLabel(def) }} {{ def.status ? '(' + def.status + ')' : '' }}
                     </mat-checkbox>
+                    <span class="definition-summary">{{ getDefinitionSummary(def) }}</span>
                   </mat-panel-title>
-                  <mat-panel-description>
-                    {{ getDefinitionSummary(def) }}
-                  </mat-panel-description>
                 </mat-expansion-panel-header>
 
                 <div class="details">
@@ -82,7 +80,7 @@ export interface ExportSelectionDialogResult {
               </mat-expansion-panel>
               }
 
-              @if (!data.jobDefinitions?.length) {
+              @if (!data.jobDefinitions.length) {
                 <div class="empty">{{ 'ui-text.export-selection-dialog.no-definitions' | translate }}</div>
               }
             </div>
@@ -101,7 +99,7 @@ export interface ExportSelectionDialogResult {
                 </mat-checkbox>
               </div>
               }
-              @if (!data.coderTrainings?.length) {
+              @if (!data.coderTrainings.length) {
                 <div class="empty">{{ 'ui-text.export-selection-dialog.no-trainings' | translate }}</div>
               }
             </div>
@@ -121,46 +119,65 @@ export interface ExportSelectionDialogResult {
   styles: [`
     .dialog-content {
       width: min(1100px, 92vw);
-      max-width: 92vw;
+      max-width: 100%;
       max-height: 70vh;
       overflow: auto;
     }
 
     .section {
-      padding: 12px 4px;
+      padding: var(--space-compact) var(--space-xs);
     }
 
     .list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .definition-panel {
-      border: 1px solid rgba(0, 0, 0, 0.08);
+      border: 1px solid var(--ws-line);
+    }
+
+    mat-expansion-panel-header {
+      height: auto;
+      min-height: 48px;
+      padding: var(--space-sm) var(--ws-inset);
+    }
+
+    mat-panel-title {
+      display: grid;
+      gap: var(--space-xs);
+      min-width: 0;
+      margin-inline-end: var(--space-sm);
+    }
+
+    .definition-summary {
+      padding-inline-start: var(--space-2xl);
+      font-size: var(--type-label);
+      color: var(--ws-muted);
     }
 
     .details {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 8px 0;
+      gap: var(--space-sm-plus);
+      padding: var(--space-sm) 0;
     }
 
     .details-row {
       display: grid;
-      grid-template-columns: 160px 1fr;
-      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+      gap: var(--space-compact);
       align-items: start;
     }
 
     .details-title {
       font-weight: 600;
-      color: rgba(0, 0, 0, 0.72);
+      color: var(--ui-muted);
     }
 
     .details-value {
-      color: rgba(0, 0, 0, 0.84);
+      color: var(--ui-muted);
     }
 
     .prewrap {
@@ -170,12 +187,12 @@ export interface ExportSelectionDialogResult {
     }
 
     .training-row {
-      padding: 6px 0;
+      padding: var(--space-xs-plus) 0;
     }
 
     .empty {
-      padding: 12px 0;
-      color: rgba(0, 0, 0, 0.6);
+      padding: var(--space-compact) 0;
+      color: var(--ui-muted);
     }
   `]
 })

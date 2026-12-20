@@ -1,14 +1,14 @@
 .type-selector {
   display: flex;
-  gap: 16px;
-  margin-bottom: 20px;
+  gap: var(--space-md);
+  margin-bottom: var(--space-roomy);
 }
 
 .loading-container {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 40px;
+  padding: var(--space-2xl);
 }
 
 table {
@@ -17,6 +17,6 @@ table {
 
 .empty-state {
   text-align: center;
-  padding: 40px;
-  color: #666;
+  padding: var(--space-2xl);
+  color: var(--ui-muted);
 }

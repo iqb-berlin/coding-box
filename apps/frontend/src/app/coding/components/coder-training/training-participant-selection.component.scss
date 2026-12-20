@@ -6,37 +6,37 @@ mat-form-field { min-width: 0; width: 100%; }
 .coder-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
+  gap: var(--space-compact);
   width: 100%;
 
   .coder-item {
     position: relative;
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: var(--space-compact-plus);
     min-height: 78px;
-    padding: 14px 16px;
-    background: #ffffff;
-    border: 2px solid #e2e8f0;
-    border-radius: 8px;
+    padding: var(--space-compact-plus) var(--space-md);
+    background: var(--ui-surface);
+    border: 2px solid var(--ui-separator);
+    border-radius: var(--radius-md);
     cursor: pointer;
     transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
 
     &:hover {
-      border-color: #3182ce;
-      background: #f7fafc;
-      box-shadow: 0 4px 8px rgba(49, 130, 206, 0.12);
+      border-color: var(--ui-info-accent);
+      background: var(--ui-surface-raised);
+      box-shadow: 0 4px 8px color-mix(in srgb, var(--ui-info-accent) 12%, transparent);
     }
 
     &:focus-visible {
-      outline: 3px solid rgba(49, 130, 206, 0.35);
+      outline: 3px solid color-mix(in srgb, var(--ui-info-accent) 35%, transparent);
       outline-offset: 2px;
     }
 
     &.selected {
-      border-color: #4caf50;
-      background: #f1f8e9;
-      box-shadow: 0 4px 8px rgba(76, 175, 80, 0.18);
+      border-color: var(--ui-success-accent);
+      background: var(--ui-success-tint);
+      box-shadow: 0 4px 8px color-mix(in srgb, var(--ui-success-accent) 18%, transparent);
     }
 
     .coder-avatar {
@@ -47,13 +47,13 @@ mat-form-field { min-width: 0; width: 100%; }
       width: 44px;
       height: 44px;
       border-radius: 50%;
-      background-color: #bbdefb;
+      background-color: var(--ui-info-line);
 
       .avatar-icon {
         width: 26px;
         height: 26px;
-        color: #1976d2;
-        font-size: 26px;
+        color: var(--ui-info);
+        font-size: var(--type-display-md);
       }
     }
 
@@ -66,13 +66,13 @@ mat-form-field { min-width: 0; width: 100%; }
 
       .coder-name {
         font-weight: 600;
-        font-size: 0.9rem;
-        color: #2d3748;
+        font-size: var(--type-label);
+        color: var(--ui-ink);
       }
 
       .coder-login {
-        font-size: 0.75rem;
-        color: #718096;
+        font-size: var(--type-caption);
+        color: var(--ui-subtle);
         white-space: nowrap;
         text-overflow: ellipsis;
         overflow: hidden;
@@ -83,8 +83,8 @@ mat-form-field { min-width: 0; width: 100%; }
       flex: 0 0 auto;
       width: 24px;
       height: 24px;
-      color: #2e7d32;
-      font-size: 24px;
+      color: var(--ui-success);
+      font-size: var(--type-display);
     }
   }
 }
@@ -92,7 +92,7 @@ mat-form-field { min-width: 0; width: 100%; }
 .training-option {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
   min-width: 0;
   line-height: 1.25;
 
@@ -102,8 +102,8 @@ mat-form-field { min-width: 0; width: 100%; }
   }
 
   .training-option-meta {
-    color: #718096;
-    font-size: 0.78rem;
+    color: var(--ui-subtle);
+    font-size: var(--type-caption);
     overflow-wrap: anywhere;
   }
 }
@@ -111,27 +111,27 @@ mat-form-field { min-width: 0; width: 100%; }
 .reference-mode-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
-  margin-top: 4px;
+  gap: var(--space-md);
+  margin-top: var(--space-xs);
 
   &.has-error {
-    padding: 8px 10px;
-    border: 1px solid #feb2b2;
-    border-radius: 6px;
-    background: #fff5f5;
+    padding: var(--space-sm) var(--space-sm-plus);
+    border: 1px solid var(--ui-error-border);
+    border-radius: var(--radius-compact);
+    background: var(--ui-error-bg);
   }
 }
 
 .reference-mode-error {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-top: 8px;
-  color: #c53030;
-  font-size: 0.8rem;
+  gap: var(--space-xs-plus);
+  margin-top: var(--space-sm);
+  color: var(--ui-error-line);
+  font-size: var(--type-small);
 
   mat-icon {
-    font-size: 18px;
+    font-size: var(--type-title);
     height: 18px;
     width: 18px;
   }

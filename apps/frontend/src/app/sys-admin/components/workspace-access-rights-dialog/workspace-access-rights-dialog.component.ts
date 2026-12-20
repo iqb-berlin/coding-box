@@ -5,7 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { TranslateModule } from '@ngx-translate/core';
 import { MatButton } from '@angular/material/button';
 import {
-  MatDialogContent, MatDialogActions, MatDialogClose, MAT_DIALOG_DATA
+  MatDialogTitle, MatDialogContent, MatDialogActions, MatDialogClose, MAT_DIALOG_DATA
 } from '@angular/material/dialog';
 import { WorkspacesSelectionComponent } from '../workspaces-selection/workspaces-selection.component';
 import { UserFullDto } from '../../../../../../../api-dto/user/user-full-dto';
@@ -16,8 +16,7 @@ import { WorkspaceInListDto } from '../../../../../../../api-dto/workspaces/work
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-workspace-access-rights-dialog',
   templateUrl: './workspace-access-rights-dialog.component.html',
-  styleUrls: ['./workspace-access-rights-dialog.component.scss'],
-  imports: [MatDialogContent, MatDialogActions, MatButton, MatDialogClose, TranslateModule, WorkspacesSelectionComponent]
+  imports: [MatDialogTitle, MatDialogContent, MatDialogActions, MatButton, MatDialogClose, TranslateModule, WorkspacesSelectionComponent]
 })
 
 export class WorkspaceAccessRightsDialogComponent {

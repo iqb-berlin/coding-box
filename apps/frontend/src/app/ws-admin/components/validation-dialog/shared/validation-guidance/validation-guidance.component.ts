@@ -39,8 +39,8 @@ import { MatIconModule } from '@angular/material/icon';
     .validation-details {
       display: flex;
       flex-direction: column;
-      gap: 10px;
-      padding: 6px 2px 2px 2px;
+      gap: var(--space-sm-plus);
+      padding: var(--space-xs-plus) var(--space-2xs) var(--space-2xs) var(--space-2xs);
     }
 
     .validation-details-intro {
@@ -51,7 +51,7 @@ import { MatIconModule } from '@angular/material/icon';
     .validation-guidance {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 10px;
+      gap: var(--space-sm-plus);
     }
 
     @media (max-width: 900px) {
@@ -67,11 +67,11 @@ import { MatIconModule } from '@angular/material/icon';
     .info-banner {
       display: flex;
       align-items: flex-start;
-      padding: 8px 16px;
-      border-radius: 4px;
-      background-color: rgba(33, 150, 243, 0.1);
-      color: #2196F3;
-      border: 1px solid #2196F3;
+      padding: var(--space-sm) var(--space-md);
+      border-radius: var(--radius-sm);
+      background-color: var(--ws-canvas);
+      color: var(--ws-ink);
+      border-inline-start: 3px solid var(--primary);
     }
 
     .info-banner span {
@@ -87,7 +87,7 @@ import { MatIconModule } from '@angular/material/icon';
       width: 24px;
       height: 24px;
       line-height: 24px;
-      margin-right: 8px;
+      margin-right: var(--space-sm);
     }
   `]
 })

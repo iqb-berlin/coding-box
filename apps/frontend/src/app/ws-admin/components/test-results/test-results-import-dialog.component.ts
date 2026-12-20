@@ -25,59 +25,31 @@ export type TestResultsImportDialogResult = {
   template: `
     <h2 mat-dialog-title>{{ 'ui-text.test-results-import-dialog.title' | translate }}</h2>
     <mat-dialog-content>
-      <mat-list>
-        <mat-list-item (click)="selectImportType('testcenter')">
+      <mat-action-list>
+        <button type="button" mat-list-item (click)="selectImportType('testcenter')">
           <mat-icon matListItemIcon>cloud_download</mat-icon>
-          <div matListItemTitle>{{ 'ui-text.test-results-import-dialog.test-center' | translate }}</div>
-          <div matListItemLine>{{ 'ui-text.test-results-import-dialog.test-center-hint' | translate }}</div>
-        </mat-list-item>
+          <span matListItemTitle>{{ 'ui-text.test-results-import-dialog.test-center' | translate }}</span>
+          <span matListItemLine>{{ 'ui-text.test-results-import-dialog.test-center-hint' | translate }}</span>
+        </button>
         <mat-divider></mat-divider>
-        <mat-list-item (click)="selectImportType('responses')">
+        <button type="button" mat-list-item (click)="selectImportType('responses')">
           <mat-icon matListItemIcon>upload</mat-icon>
-          <div matListItemTitle>{{ 'ui-text.test-results-import-dialog.upload-responses' | translate }}</div>
-          <div matListItemLine>{{ 'ui-text.test-results-import-dialog.responses-hint' | translate }}</div>
-        </mat-list-item>
+          <span matListItemTitle>{{ 'ui-text.test-results-import-dialog.upload-responses' | translate }}</span>
+          <span matListItemLine>{{ 'ui-text.test-results-import-dialog.responses-hint' | translate }}</span>
+        </button>
         <mat-divider></mat-divider>
-        <mat-list-item (click)="selectImportType('logs')">
+        <button type="button" mat-list-item (click)="selectImportType('logs')">
           <mat-icon matListItemIcon>upload</mat-icon>
-          <div matListItemTitle>{{ 'ui-text.test-results-import-dialog.upload-logs' | translate }}</div>
-          <div matListItemLine>{{ 'ui-text.test-results-import-dialog.logs-hint' | translate }}</div>
-        </mat-list-item>
-      </mat-list>
+          <span matListItemTitle>{{ 'ui-text.test-results-import-dialog.upload-logs' | translate }}</span>
+          <span matListItemLine>{{ 'ui-text.test-results-import-dialog.logs-hint' | translate }}</span>
+        </button>
+      </mat-action-list>
     </mat-dialog-content>
     <mat-dialog-actions align="end">
       <button mat-button (click)="cancel()">{{ 'cancel' | translate }}</button>
     </mat-dialog-actions>
   `,
-  styles: [
-    `
-      mat-list-item {
-        cursor: pointer;
-        transition: background-color 0.2s ease;
-        border-radius: 4px;
-        margin: 4px 0;
-      }
-
-      mat-list-item:hover {
-        background-color: rgba(25, 118, 210, 0.08);
-      }
-
-      mat-icon {
-        color: #1976d2;
-        margin-right: 12px;
-      }
-
-      [matListItemTitle] {
-        font-weight: 500;
-        color: #333;
-      }
-
-      [matListItemLine] {
-        font-size: 12px;
-        color: #999;
-      }
-    `
-  ]
+  styleUrl: './test-results-transfer-options.scss'
 })
 export class TestResultsImportDialogComponent {
   private dialogRef = inject<MatDialogRef<TestResultsImportDialogComponent>>(MatDialogRef);

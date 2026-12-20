@@ -2,7 +2,8 @@
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 16px;
+  padding: 0;
+  overflow: auto;
   box-sizing: border-box;
 }
 
@@ -10,41 +11,42 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin: 0;
+  gap: var(--space-sm);
 
   h1 {
     margin: 0;
-    font-size: 1.5em;
+    font-size: var(--type-title);
     font-weight: 500;
-    color: #333;
+    color: var(--ws-ink);
   }
 }
 
 .aggregation-snapshot {
-  margin: 4px 0 0;
-  color: #6b7280;
-  font-size: 13px;
+  margin: var(--space-xs) 0 0;
+  color: var(--ui-subtle);
+  font-size: var(--type-small);
   line-height: 1.3;
 }
 
 .filter-section {
-  margin-bottom: 16px;
+  padding: var(--ws-inset);
 }
 
 .filter-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(180px, 1fr));
-  gap: 12px;
+  gap: var(--space-compact);
 }
 
 .result-summary {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: var(--space-sm) var(--space-md);
   min-height: 32px;
-  color: #4b5563;
-  font-size: 13px;
+  color: var(--ui-muted);
+  font-size: var(--type-small);
 
   button {
     margin-left: auto;
@@ -52,7 +54,7 @@
 }
 
 .summary-warning {
-  color: #9a3412;
+  color: var(--ui-error);
   font-weight: 500;
 }
 
@@ -64,8 +66,8 @@
   height: 200px;
 
   p {
-    margin-top: 16px;
-    color: #666;
+    margin-top: var(--space-md);
+    color: var(--ui-muted);
   }
 }
 
@@ -77,20 +79,20 @@
   .coding-results-table {
     width: 100%;
     min-width: 1180px;
-    margin-bottom: 16px;
+    margin-bottom: var(--space-md);
 
-    .mat-mdc-header-cell, .mat-mdc-cell {
-      padding: 8px 12px;
-      border-bottom: 1px solid #e0e0e0;
+    :is(mat-header-cell, [mat-header-cell]), :is(mat-cell, [mat-cell]) {
+      padding: var(--space-sm) var(--space-compact);
+      border-bottom: 1px solid var(--ui-line);
     }
 
-    .mat-mdc-header-cell {
+    :is(mat-header-cell, [mat-header-cell]) {
       font-weight: 600;
-      background-color: #f5f5f5;
+      background-color: var(--ui-canvas);
     }
 
-    .mat-mdc-cell {
-      font-size: 14px;
+    :is(mat-cell, [mat-cell]) {
+      font-size: var(--type-label);
     }
 
     // Specific column widths
@@ -148,17 +150,17 @@
     }
 
     .coded {
-      color: #4caf50;
+      color: var(--ui-success);
       font-weight: 500;
     }
 
     .uncertain {
-      color: #ff9800;
+      color: var(--ui-warning);
       font-weight: 500;
     }
 
     .uncertain-with-code {
-      color: #ff9800;
+      color: var(--ui-warning);
       font-weight: 500;
       
       .given-code {
@@ -167,41 +169,41 @@
       }
       
       .uncertainty-indicator {
-        font-size: 0.85em;
-        background: #fff3e0;
-        padding: 1px 4px;
-        border-radius: 3px;
-        margin-left: 4px;
+        font-size: var(--type-label);
+        background: var(--ui-warning-tint);
+        padding: var(--space-hairline) var(--space-xs);
+        border-radius: var(--radius-xs);
+        margin-left: var(--space-xs);
       }
     }
 
     .not-coded {
-      color: #9e9e9e;
+      color: var(--ui-subtle);
       font-style: italic;
     }
   }
 
   .mat-paginator {
-    border-top: 1px solid #e0e0e0;
+    border-top: 1px solid var(--ui-line);
     position: sticky;
     bottom: 0;
     z-index: 2;
-    background: #fff;
+    background: var(--ui-surface);
   }
 }
 
 .person-cell {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-2xs);
 
   strong {
     font-weight: 600;
   }
 
   small {
-    color: #6b7280;
-    font-size: 12px;
+    color: var(--ui-subtle);
+    font-size: var(--type-caption);
     line-height: 1.25;
   }
 }
@@ -215,24 +217,26 @@
   text-align: center;
 
   p {
-    margin: 8px 0;
-    color: #666;
+    margin: var(--space-sm) 0;
+    color: var(--ui-muted);
   }
 }
 
 .unit-alias {
-  color: #666;
-  font-size: 0.9em;
-  margin-left: 4px;
+  color: var(--ui-muted);
+  font-size: var(--type-label);
+  margin-left: var(--space-xs);
 }
 
 .dialog-actions {
   display: flex;
-  gap: 12px;
+  gap: var(--space-compact);
   justify-content: flex-end;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid #e0e0e0;
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  flex: none;
+  margin: 0;
 }
 
 @media (max-width: 900px) {

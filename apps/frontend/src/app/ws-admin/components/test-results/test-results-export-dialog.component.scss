@@ -1,0 +1,35 @@
+.export-divider {
+  margin: var(--space-md) 0;
+}
+
+.export-progress-section {
+  padding: var(--space-compact) var(--space-md);
+  background-color: var(--ui-canvas);
+  border-radius: var(--radius-sm);
+  margin: var(--space-sm) 0;
+}
+
+.export-progress-header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: var(--space-sm);
+  font-size: var(--type-small);
+  font-weight: 500;
+}
+
+.export-status {
+  color: var(--ui-muted);
+}
+
+.export-percentage {
+  color: var(--primary);
+}
+
+coding-box-progress {
+  height: 4px;
+  border-radius: var(--radius-xs);
+}
+
+.download-ready-section {
+  margin-top: var(--space-sm);
+}

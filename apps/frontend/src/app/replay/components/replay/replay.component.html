@@ -1,10 +1,7 @@
 @let pageValue = page();
 @let responsesValue = responses();
 @let unitsDataValue = unitsData();
-<div class="replay-container" [class.print-mode]="isPrintMode()" [class.booklet-mode]="isCodingMode() || isBookletReplayMode()"
-  [class.resizing]="isResizing()"
-  [codingBoxReplayPanelResize]="codePanelWidth()" #panelResize="replayPanelResize"
-  (widthChanged)="codePanelWidth.set($event)" (resizingChanged)="isResizing.set($event)">
+<div class="replay-container" [class.print-mode]="isPrintMode()" [class.booklet-mode]="isCodingMode() || isBookletReplayMode()">
   <coding-box-spinner [isLoaded]="isLoaded"></coding-box-spinner>
 
   @if (isCodingMode() || isBookletReplayMode()) {
@@ -14,8 +11,10 @@
   </coding-box-units-replay>
   }
 
-  <div class="replay-content">
-    <div class="unit-player-container">
+  @let showCodingPanel = isCodingMode() && hasCodingJobPanelContent();
+  <coding-box-split-view class="replay-content" [showPanel]="showCodingPanel"
+    [label]="'ui-text.replay.panel-width' | translate" panelId="coding-panel" [(width)]="codePanelWidth">
+    <div splitMain class="unit-player-container">
       @if (!!player() && unitDef()) {
       <!-- The changing key intentionally recreates the Verona player and its iframe for every replay payload. -->
       @for (key of [reloadKey()]; track key.toString()) {
@@ -38,9 +37,8 @@
       }
     </div>
 
-    @if (isCodingMode() && hasCodingJobPanelContent()) {
-    <div class="resize-handle" (mousedown)="panelResize.start($event)"></div>
-    <div class="code-selector-container" [style.width.px]="codePanelWidth()" [style.min-width.px]="codePanelWidth()">
+    @if (showCodingPanel) {
+    <div class="code-selector-container">
       @if (codingService.codingScheme && codingService.currentVariableId) {
       <coding-box-code-selector [codingScheme]="codingService.codingScheme" [variableId]="codingService.currentVariableId"
         [codingCaseKey]="getCurrentCodingCaseKey()"
@@ -54,7 +52,9 @@
         [isPausingJob]="codingService.isPausingJob" [unitsData]="unitsDataValue" [codingService]="codingService"
         [showScore]="codingService.showScore" [allowComments]="codingService.allowComments"
         [suppressGeneralInstructions]="codingService.suppressGeneralInstructions"
-        [isReadOnly]="isCodingReadOnly()" [isNavigationDisabled]="isCodingInteractionBlockedByReAuthentication()"
+        [isReadOnly]="isCodingReadOnly() || codingControlsBlocked()"
+        [isNavigationDisabled]="isCodingInteractionBlockedByReAuthentication() || codingControlsBlocked()"
+        [shortcutsDisabled]="shortcutsDisabled()"
         [hasSaveError]="codingService.hasSaveError"
         [clearCodingIssueOnRegularSelection]="isCodingIssueReviewMode()"
         [reviewCodeSelections]="reviewCodeSelections()"
@@ -68,7 +68,7 @@
       }
     </div>
     }
-  </div>
+  </coding-box-split-view>
   } @else {
   @if (!!player() && unitDef()) {
   <!-- The changing key intentionally recreates the Verona player and its iframe for every replay payload. -->
@@ -81,14 +81,11 @@
   }
   }
 
-
-
-
-
-  @if (codingService.isCodingJobCompleted && !isBookletReplayMode() && !isReviewMode() && !codingService.isCompletedJobReview) {
+  @if (codingDialog() === 'completion') {
   <div class="completion-overlay">
-    <div class="completion-dialog">
-      <h2>{{ 'replay.CODING_JOB_COMPLETED' | translate }}</h2>
+    <div class="completion-dialog" role="dialog" aria-modal="true" aria-labelledby="completion-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+      <h2 id="completion-title">{{ 'replay.CODING_JOB_COMPLETED' | translate }}</h2>
       <p>{{ 'replay.ALL_REPLAYS_CODED_MESSAGE' | translate }}</p>
       <div class="completion-buttons">
         <button mat-button (click)="dismissCompletionOverlay()" class="close-button">
@@ -102,12 +99,11 @@
       </div>
     </div>
   </div>
-  }
-
-  @if (codingService.isCodingJobPaused && !isBookletReplayMode()) {
+  } @else if (codingDialog() === 'pause') {
   <div class="pause-overlay">
-    <div class="pause-dialog">
-      <h2>{{ 'replay.coding-job-paused' | translate }}</h2>
+    <div class="pause-dialog" role="dialog" aria-modal="true" aria-labelledby="pause-title"
+      cdkTrapFocus [cdkTrapFocusAutoCapture]="true">
+      <h2 id="pause-title">{{ 'replay.coding-job-paused' | translate }}</h2>
       <button mat-raised-button color="primary" (click)="resumeCodingJob()" [disabled]="codingService.isResumingJob || isCodingInteractionBlockedByReAuthentication()"
         class="resume-button">
         {{ codingService.isResumingJob ? ('replay.resuming-coding-job' | translate) : ('replay.resume-coding' |

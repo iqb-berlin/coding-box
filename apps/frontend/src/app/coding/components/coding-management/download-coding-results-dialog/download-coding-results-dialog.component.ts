@@ -136,7 +136,7 @@ export interface DownloadCodingResultsDialogData {
         <mat-card-content>
           <div class="option-item">
             <mat-checkbox [(ngModel)]="includeReplayUrls" class="option-checkbox">
-              {{ 'coding-management.download-dialog.include-replay-urls' | translate }}
+              <span>{{ 'coding-management.download-dialog.include-replay-urls' | translate }}</span>
             </mat-checkbox>
             <p class="option-description">
               {{ 'coding-management.download-dialog.replay-urls-description' | translate }}
@@ -145,7 +145,7 @@ export interface DownloadCodingResultsDialogData {
           <div class="option-item">
             <mat-checkbox [(ngModel)]="includeResponseValues" (ngModelChange)="onIncludeResponseValuesChange()"
               class="option-checkbox">
-              {{ 'coding-management.download-dialog.include-response-values' | translate }}
+              <span>{{ 'coding-management.download-dialog.include-response-values' | translate }}</span>
             </mat-checkbox>
             <p class="option-description">
               {{ 'coding-management.download-dialog.response-values-description' | translate }}
@@ -156,7 +156,7 @@ export interface DownloadCodingResultsDialogData {
               <mat-checkbox [(ngModel)]="includeGeoGebraResponseValues"
                 [disabled]="!includeResponseValues || includeGeoGebraFiles"
                 class="option-checkbox">
-                {{ 'coding-management.download-dialog.include-geogebra-response-values' | translate }}
+                <span>{{ 'coding-management.download-dialog.include-geogebra-response-values' | translate }}</span>
               </mat-checkbox>
               <p class="option-description">
                 {{ 'coding-management.download-dialog.geogebra-response-values-description' | translate }}
@@ -167,7 +167,7 @@ export interface DownloadCodingResultsDialogData {
                 [disabled]="selectedFormat !== 'excel' || !includeResponseValues"
                 (ngModelChange)="onIncludeGeoGebraFilesChange()"
                 class="option-checkbox">
-                {{ 'coding-management.download-dialog.include-geogebra-files' | translate }}
+                <span>{{ 'coding-management.download-dialog.include-geogebra-files' | translate }}</span>
               </mat-checkbox>
               <p class="option-description">
                 {{ 'coding-management.download-dialog.geogebra-files-description' | translate }}
@@ -202,60 +202,56 @@ export interface DownloadCodingResultsDialogData {
     </mat-dialog-actions>
   `,
   styles: [`
-    ::ng-deep .mat-mdc-dialog-container {
-      padding: 0 !important;
-    }
-
     .dialog-title {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: var(--space-compact);
       margin: 0;
-      padding: 24px 24px 16px 24px;
-      font-size: 20px;
+      padding: var(--space-lg) var(--space-lg) var(--space-md) var(--space-lg);
+      font-size: var(--type-heading);
       font-weight: 500;
 
       .title-icon {
-        color: var(--primary-color, #1976d2);
+        color: var(--primary-color, var(--ui-info));
       }
     }
 
     .dialog-content {
-      padding: 8px 24px 24px 24px;
+      padding: var(--space-sm) var(--space-lg) var(--space-lg) var(--space-lg);
       max-height: 60vh;
       overflow-y: auto;
 
       .info-text {
-        margin: 0 0 20px 0;
-        padding: 12px 16px;
-        background-color: rgba(25, 118, 210, 0.08);
-        border-left: 4px solid var(--primary-color, #1976d2);
-        border-radius: 4px;
-        color: rgba(0, 0, 0, 0.87);
-        font-size: 14px;
+        margin: 0 0 var(--space-roomy) 0;
+        padding: var(--space-compact) var(--space-md);
+        background-color: color-mix(in srgb, var(--ui-info-accent) 8%, transparent);
+        border-left: 4px solid var(--primary-color, var(--ui-info-accent));
+        border-radius: var(--radius-sm);
+        color: var(--ui-muted);
+        font-size: var(--type-label);
         line-height: 1.5;
       }
     }
 
     .section-card,
     .notice-card {
-      margin-bottom: 16px;
-      box-shadow: 0px 2px 4px rgba(0, 0, 0, 0.1);
+      margin-bottom: var(--space-md);
+      box-shadow: 0px 2px 4px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
 
       mat-card-header {
-        padding: 16px 16px 12px 16px;
+        padding: var(--space-md) var(--space-md) var(--space-compact) var(--space-md);
         margin: 0;
 
         mat-card-title {
-          font-size: 14px;
+          font-size: var(--type-label);
           font-weight: 600;
           margin: 0;
-          color: rgba(0, 0, 0, 0.87);
+          color: var(--ui-muted);
         }
       }
 
       mat-card-content {
-        padding: 8px 16px 16px 16px;
+        padding: var(--space-sm) var(--space-md) var(--space-md) var(--space-md);
         margin: 0;
       }
     }
@@ -263,26 +259,26 @@ export interface DownloadCodingResultsDialogData {
     .option-item {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-sm);
 
       & + .option-item {
-        margin-top: 14px;
+        margin-top: var(--space-compact-plus);
       }
 
       .option-checkbox {
         margin: 0;
 
-        ::ng-deep .mat-mdc-checkbox-label {
-          font-size: 14px;
+        span {
+          font-size: var(--type-label);
           font-weight: 500;
-          color: rgba(0, 0, 0, 0.87);
+          color: var(--ui-muted);
         }
       }
 
       .option-description {
-        margin: 0 0 0 32px;
-        font-size: 12px;
-        color: rgba(0, 0, 0, 0.6);
+        margin: 0 0 0 var(--space-xl);
+        font-size: var(--type-caption);
+        color: var(--ui-muted);
         line-height: 1.4;
       }
     }
@@ -290,75 +286,75 @@ export interface DownloadCodingResultsDialogData {
     .radio-group {
       display: flex;
       flex-direction: column;
-      gap: 8px;
+      gap: var(--space-sm);
     }
 
     .format-group {
       display: grid;
       grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
+      gap: var(--space-compact);
     }
 
     .radio-option {
-      margin-bottom: 4px;
+      margin-bottom: var(--space-xs);
 
       .radio-content {
         display: flex;
         flex-direction: column;
-        gap: 4px;
-        margin-left: 4px;
+        gap: var(--space-xs);
+        margin-left: var(--space-xs);
 
         .option-title {
-          font-size: 14px;
+          font-size: var(--type-label);
           font-weight: 500;
-          color: rgba(0, 0, 0, 0.87);
+          color: var(--ui-muted);
         }
 
         .option-description {
-          font-size: 12px;
-          color: rgba(0, 0, 0, 0.6);
+          font-size: var(--type-caption);
+          color: var(--ui-muted);
           margin-left: 0;
         }
 
         mat-icon {
-          font-size: 20px;
+          font-size: var(--type-heading);
           width: 20px;
           height: 20px;
-          margin-right: 4px;
+          margin-right: var(--space-xs);
         }
       }
     }
 
     .notice-card {
-      background-color: rgba(25, 118, 210, 0.04);
-      border-left: 4px solid var(--primary-color, #1976d2);
+      background-color: color-mix(in srgb, var(--ui-info-accent) 4%, transparent);
+      border-left: 4px solid var(--primary-color, var(--ui-info-accent));
 
       .notice-content {
         display: flex;
-        gap: 12px;
+        gap: var(--space-compact);
         align-items: flex-start;
 
         .notice-icon {
-          color: var(--primary-color, #1976d2);
-          font-size: 20px;
+          color: var(--primary-color, var(--ui-info));
+          font-size: var(--type-heading);
           flex-shrink: 0;
-          margin-top: 2px;
+          margin-top: var(--space-2xs);
         }
 
         .notice-text {
           flex: 1;
 
           .notice-title {
-            margin: 0 0 4px 0;
+            margin: 0 0 var(--space-xs) 0;
             font-weight: 600;
-            font-size: 13px;
-            color: rgba(0, 0, 0, 0.87);
+            font-size: var(--type-small);
+            color: var(--ui-muted);
           }
 
           .notice-description {
             margin: 0;
-            font-size: 12px;
-            color: rgba(0, 0, 0, 0.6);
+            font-size: var(--type-caption);
+            color: var(--ui-muted);
             line-height: 1.4;
           }
         }
@@ -366,15 +362,15 @@ export interface DownloadCodingResultsDialogData {
     }
 
     .dialog-actions {
-      padding: 12px 24px;
-      border-top: 1px solid rgba(0, 0, 0, 0.12);
-      gap: 8px;
+      padding: var(--space-compact) var(--space-lg);
+      border-top: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
+      gap: var(--space-sm);
 
       button {
         min-width: 100px;
 
         mat-icon {
-          margin-right: 6px;
+          margin-right: var(--space-xs-plus);
         }
       }
     }
@@ -386,11 +382,11 @@ export interface DownloadCodingResultsDialogData {
     .profile-hint,
     .profile-error {
       margin: 0;
-      font-size: 12px;
+      font-size: var(--type-caption);
     }
 
     .profile-error {
-      color: #b00020;
+      color: var(--ui-error);
     }
   `]
 })

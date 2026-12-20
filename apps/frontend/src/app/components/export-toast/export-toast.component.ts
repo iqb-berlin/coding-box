@@ -1,17 +1,17 @@
 import {
-  Component, DestroyRef, inject, linkedSignal,
+  Component, DestroyRef, inject, input, linkedSignal,
   computed, ChangeDetectionStrategy
 } from '@angular/core';
 
 import { MatButtonModule } from '@angular/material/button';
 import { MatIconModule } from '@angular/material/icon';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { MatDialog, MatDialogModule } from '@angular/material/dialog';
 import { MatSnackBar, MatSnackBarModule } from '@angular/material/snack-bar';
 import { TranslateModule, TranslateService } from '@ngx-translate/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { take } from 'rxjs/operators';
+import { ProgressComponent } from '../../shared/components/progress/progress.component';
 import {
   ExportJob,
   ExportJobService
@@ -33,7 +33,7 @@ import { ItemMatrixDiagnosticsDialogComponent } from './item-matrix-diagnostics-
   imports: [
     MatButtonModule,
     MatIconModule,
-    MatProgressBarModule,
+    ProgressComponent,
     MatTooltipModule,
     MatDialogModule,
     MatSnackBarModule,
@@ -61,6 +61,7 @@ export class ExportToastComponent {
     psychometrics: 'export-toast.types.psychometrics'
   };
 
+  readonly workspaceLayout = input(false);
   readonly jobs = toSignal(this.exportJobService.jobs$, { requireSync: true });
   readonly hasJobs = computed<boolean>(() => this.jobs().length > 0);
 

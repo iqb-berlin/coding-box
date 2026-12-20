@@ -2,26 +2,29 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 16px 24px;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.12);
+    padding: var(--space-compact-plus) var(--ws-inset);
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+    border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 12%, transparent);
 
     h2 {
         margin: 0;
-        font-size: 20px;
+        font-size: var(--type-heading);
     }
 }
 
 .header-controls {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: var(--space-sm);
+    margin-left: auto;
 }
 
 .count-badge {
-    background: rgba(0, 0, 0, 0.05);
-    padding: 4px 12px;
-    border-radius: 16px;
-    font-size: 14px;
+    background: color-mix(in srgb, var(--ui-shadow) 5%, transparent);
+    padding: var(--space-xs) var(--space-compact);
+    border-radius: var(--radius-xl);
+    font-size: var(--type-label);
     font-weight: 500;
 }
 
@@ -29,20 +32,20 @@
     padding: 0;
     max-height: 80vh;
     min-height: 400px;
-    background: #f5f5f5;
+    background: var(--ui-canvas);
 }
 
 .review-list {
     display: flex;
     flex-direction: column;
-    gap: 16px;
-    padding: 16px;
+    gap: var(--space-md);
+    padding: var(--space-md);
 }
 
 .review-item {
-    background: white;
-    border-radius: 8px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    background: var(--ui-surface);
+    border-radius: var(--radius-md);
+    box-shadow: 0 1px 3px color-mix(in srgb, var(--ui-shadow) 10%, transparent);
     overflow: hidden;
 }
 
@@ -50,41 +53,41 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    padding: 12px 16px;
-    background: #fff;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+    padding: var(--space-compact) var(--space-md);
+    background: var(--ui-surface);
+    border-bottom: 1px solid color-mix(in srgb, var(--ui-shadow) 5%, transparent);
 }
 
 .item-info {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--space-compact);
     flex-wrap: wrap;
 }
 
 .index-badge {
-    background: #333;
-    color: white;
+    background: var(--ui-ink);
+    color: var(--ui-on-dark);
     width: 24px;
     height: 24px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: var(--type-caption);
     font-weight: bold;
 }
 
 .info-pill {
-    font-size: 13px;
-    padding: 4px 8px;
-    background: #f0f0f0;
-    border-radius: 4px;
-    color: #333;
+    font-size: var(--type-small);
+    padding: var(--space-xs) var(--space-sm);
+    background: var(--ui-surface-muted);
+    border-radius: var(--radius-sm);
+    color: var(--ui-ink);
 
     strong {
         font-weight: 600;
-        color: #555;
+        color: var(--ui-muted);
     }
 }
 
@@ -92,7 +95,7 @@
     height: 800px;
     /* High height to avoid internal scrollbars */
     position: relative;
-    background: #000;
+    background: var(--ui-ink);
 
     &.loaded {
         height: 800px;
@@ -109,13 +112,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: rgba(255, 255, 255, 0.9);
-    gap: 12px;
+    background: color-mix(in srgb, var(--ui-surface) 90%, transparent);
+    gap: var(--space-compact);
 
     p {
         margin: 0;
-        font-size: 14px;
-        color: #666;
+        font-size: var(--type-label);
+        color: var(--ui-muted);
     }
 }
 
@@ -129,26 +132,26 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    background: rgba(255, 255, 255, 0.94);
-    color: #b00020;
-    gap: 12px;
-    padding: 24px;
+    background: color-mix(in srgb, var(--ui-surface) 94%, transparent);
+    color: var(--ui-error);
+    gap: var(--space-compact);
+    padding: var(--space-lg);
     text-align: center;
 
     mat-icon {
-        font-size: 32px;
+        font-size: var(--type-hero);
         height: 32px;
         width: 32px;
     }
 
     p {
-        color: #5f2630;
-        font-size: 14px;
+        color: var(--ui-brown);
+        font-size: var(--type-label);
         margin: 0;
     }
 
     button mat-icon {
-        font-size: 18px;
+        font-size: var(--type-title);
         height: 18px;
         width: 18px;
     }

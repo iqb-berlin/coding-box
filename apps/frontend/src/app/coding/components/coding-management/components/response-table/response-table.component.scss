@@ -1,18 +1,19 @@
 .data-card {
-    background: white;
-    border-radius: 8px;
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    background: var(--ui-surface);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--ws-line);
+    box-shadow: var(--ws-shadow);
     overflow: hidden;
     min-width: 0;
     box-sizing: border-box;
 }
 
 .card-header {
-    padding: clamp(12px, 2vw, 24px);
+    padding: var(--ws-inset);
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
-    gap: 16px;
+    gap: var(--space-md);
     flex-wrap: wrap;
 }
 
@@ -21,20 +22,20 @@
 
     button[mat-raised-button] {
         align-items: center;
-        border-radius: 8px;
+        border-radius: var(--radius-md);
         display: inline-flex;
-        gap: 8px;
+        gap: var(--space-sm);
         min-height: 40px;
         height: auto;
         line-height: 1.2;
-        padding: 8px 14px;
+        padding: var(--space-sm) var(--space-compact-plus);
         white-space: normal;
     }
 }
 
 .section-title {
-    margin: 0 0 8px 0;
-    font-size: 20px;
+    margin: 0 0 var(--space-sm) 0;
+    font-size: var(--type-heading);
     font-weight: 500;
 }
 
@@ -43,16 +44,16 @@
 }
 
 .active-version-indicator {
-    color: rgba(0, 0, 0, 0.7);
-    font-size: 14px;
+    color: var(--ui-muted);
+    font-size: var(--type-label);
     line-height: 1.4;
 }
 
 .current-status h3 {
-    margin: 8px 0 0 0;
-    font-size: 16px;
+    margin: var(--space-sm) 0 0 0;
+    font-size: var(--type-body);
     font-weight: 400;
-    color: rgba(0, 0, 0, 0.7);
+    color: var(--ui-muted);
 }
 
 .table-container {
@@ -68,12 +69,12 @@
 
     th {
         font-weight: 600;
-        background-color: #f5f5f5;
+        background-color: var(--ui-canvas);
     }
 
     th,
     td {
-        padding: 10px 12px;
+        padding: var(--space-sm-plus) var(--space-compact);
         max-width: 240px;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -96,40 +97,40 @@
 
 .data-row {
     &:hover {
-        background-color: rgba(0, 0, 0, 0.04);
+        background-color: color-mix(in srgb, var(--ui-shadow) 4%, transparent);
     }
 }
 
 .group-header {
     display: block;
-    padding: 12px 16px;
-    background-color: #f5f5f5;
+    padding: var(--space-compact) var(--space-md);
+    background-color: var(--ui-canvas);
     font-weight: 600;
 }
 
 .group-header-text {
-    font-size: 14px;
+    font-size: var(--type-label);
 }
 
 .action-buttons-container {
     display: flex;
-    gap: 8px;
+    gap: var(--space-sm);
     justify-content: center;
 }
 
 .action-button {
     &:hover {
-        background-color: rgba(0, 0, 0, 0.04);
+        background-color: color-mix(in srgb, var(--ui-shadow) 4%, transparent);
     }
 }
 
 .clickable-cell {
     cursor: pointer;
-    color: #1976d2;
+    color: var(--primary);
     text-decoration: underline;
 
     &:hover {
-        color: #1565c0;
+        color: var(--ui-info);
     }
 }
 
@@ -138,13 +139,13 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 300px;
-    gap: 16px;
+    min-height: 140px;
+    gap: var(--space-md);
 }
 
 .loading-text {
-    color: rgba(0, 0, 0, 0.6);
-    font-size: 14px;
+    color: var(--ui-muted);
+    font-size: var(--type-label);
     margin: 0;
 }
 
@@ -153,16 +154,16 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    min-height: 300px;
-    color: rgba(0, 0, 0, 0.6);
+    min-height: 140px;
+    color: var(--ui-muted);
 }
 
 .empty-icon {
-    font-size: 64px;
-    width: 64px;
-    height: 64px;
-    margin-bottom: 16px;
-    opacity: 0.5;
+    font-size: var(--type-hero-lg);
+    width: 36px;
+    height: 36px;
+    margin-bottom: var(--space-md);
+    color: var(--ws-muted);
 }
 
 .empty-state h3 {
@@ -181,41 +182,41 @@
 .geogebra-value-cell {
     align-items: center;
     display: inline-flex;
-    gap: 8px;
+    gap: var(--space-sm);
     max-width: 100%;
     min-width: 0;
 }
 
 .geogebra-badge {
     align-items: center;
-    background: #eef7f4;
-    border: 1px solid rgba(0, 108, 117, 0.2);
-    border-radius: 4px;
-    color: #006c75;
+    background: var(--ui-canvas);
+    border: 1px solid color-mix(in srgb, var(--ui-focus) 20%, transparent);
+    border-radius: var(--radius-sm);
+    color: var(--ui-focus);
     display: inline-flex;
-    font-size: 13px;
+    font-size: var(--type-small);
     font-weight: 500;
-    gap: 6px;
+    gap: var(--space-xs-plus);
     line-height: 1.2;
     min-width: 0;
-    padding: 4px 8px;
+    padding: var(--space-xs) var(--space-sm);
 
     mat-icon {
         flex-shrink: 0;
-        font-size: 18px;
+        font-size: var(--type-title);
         height: 18px;
         width: 18px;
     }
 }
 
 .geogebra-download-button {
-    color: #006c75;
+    color: var(--ui-focus);
     flex: 0 0 auto;
     height: 34px;
     width: 34px;
 
     mat-icon {
-        font-size: 20px;
+        font-size: var(--type-heading);
         height: 20px;
         width: 20px;
     }
@@ -224,12 +225,6 @@
 mat-paginator {
     width: 100%;
     overflow-x: auto;
-}
-
-:host ::ng-deep .mat-mdc-paginator-container {
-    flex-wrap: wrap;
-    justify-content: center;
-    row-gap: 8px;
 }
 
 @media (max-width: 768px) {
@@ -252,7 +247,7 @@ mat-paginator {
 
         th,
         td {
-            padding: 8px 10px;
+            padding: var(--space-sm) var(--space-sm-plus);
         }
     }
 }

@@ -224,6 +224,33 @@ describe('Testcenter delayed responses without Zone.js', () => {
     expect(dialogRef.close).toHaveBeenCalledWith(expect.objectContaining({ didImport: true }));
   });
 
+  it.each(['failed', 'unknown'])('announces one summary when the second group status is %s', async which => {
+    await authenticate();
+    fixture.componentInstance.getTestGroups();
+    groups.next([group, { ...group, groupName: 'second-group' }]);
+    await fixture.whenStable();
+    fixture.componentInstance.toggleAllRows({ checked: true });
+    fixture.componentInstance.getTestData();
+    await fixture.whenStable();
+    uploads.next({ success: true } as Result);
+    await Promise.resolve();
+    await fixture.whenStable();
+    expect(element().textContent).toContain('Importiere Testgruppe 2/2');
+    if (which === 'failed') {
+      uploads.next({ success: false, issues: [{ level: 'error', message: 'Testfehler' }] } as Result);
+    } else {
+      uploads.error(new Error('connection lost'));
+      await Promise.resolve();
+      uploadProgress.next(null);
+    }
+    await Promise.resolve();
+    await fixture.whenStable();
+    const alerts = Array.from(element().querySelectorAll('[role="alert"]'));
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain(which === 'failed' ? 'Import nicht vollständig abgeschlossen' : 'Importstatus noch unklar');
+    expect(element().textContent).toContain(which === 'failed' ? 'Testfehler' : 'connection lost');
+  });
+
   it('renders sequential result import progress after each delayed response', async () => {
     await authenticate();
     fixture.componentInstance.getTestGroups();

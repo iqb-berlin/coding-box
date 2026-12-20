@@ -5,53 +5,53 @@
 .dialog-title {
   align-items: center;
   display: flex;
-  gap: 10px;
+  gap: var(--space-sm-plus);
   margin-bottom: 0;
 
   mat-icon {
-    color: #0f5c62;
+    color: var(--ui-brand);
   }
 }
 
 .progress-content {
   display: grid;
-  gap: 18px;
+  gap: var(--space-md-plus);
   min-width: min(520px, 80vw);
-  padding-top: 4px;
+  padding-top: var(--space-xs);
 }
 
 .phase-row {
   align-items: center;
   display: flex;
-  gap: 14px;
+  gap: var(--space-compact-plus);
   min-width: 0;
 }
 
 .phase-copy {
   display: grid;
-  gap: 4px;
+  gap: var(--space-xs);
   min-width: 0;
 }
 
 .phase-label {
-  color: rgba(0, 0, 0, 0.78);
+  color: var(--ui-muted);
   font-weight: 700;
 }
 
 .message,
 .current-item,
 .progress-meta {
-  color: rgba(0, 0, 0, 0.68);
-  font-size: 13px;
+  color: var(--ui-muted);
+  font-size: var(--type-small);
   line-height: 1.45;
 }
 
 .current-item {
-  background: #f7f9fa;
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  border-radius: 8px;
+  background: var(--ui-surface-raised);
+  border: 1px solid color-mix(in srgb, var(--ui-shadow) 8%, transparent);
+  border-radius: var(--radius-md);
   overflow: hidden;
-  padding: 8px 10px;
+  padding: var(--space-sm) var(--space-sm-plus);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

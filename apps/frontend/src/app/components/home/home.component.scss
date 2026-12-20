@@ -12,11 +12,11 @@ main {
   inline-size: 100%;
   max-inline-size: 62rem;
   margin-inline: auto;
-  padding: clamp(1rem, 5vmin, 2.5rem) clamp(1rem, 4vw, 2rem);
+  padding: clamp(var(--space-md), 5vmin, var(--space-2xl)) clamp(var(--space-md), 4vw, var(--space-xl));
 }
 
 @media (max-height: 32rem) {
   main {
-    padding-block: 0.5rem;
+    padding-block: var(--space-sm);
   }
 }

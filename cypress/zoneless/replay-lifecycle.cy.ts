@@ -31,7 +31,18 @@ const units = [
 const scheme = {
   version: '3.0',
   variableCodings: ['VAR1', 'VAR2'].map(id => ({
-    id, alias: id, label: id, sourceType: 'BASE', codes: [{ id: 1, code: '1', label: 'Correct', manualInstruction: 'Correct answer' }]
+    id,
+    alias: id,
+    label: id,
+    sourceType: 'BASE',
+    codes: [
+      {
+        id: 1, code: '1', label: 'Correct', manualInstruction: 'Correct answer'
+      },
+      {
+        id: 2, code: '2', label: 'Incorrect', manualInstruction: 'Incorrect answer'
+      }
+    ]
   }))
 };
 
@@ -150,17 +161,185 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
   });
 
-  function stubActiveJob(): void {
+  function stubCodingSession(unitCount: number): void {
     cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
-      units: units.slice(0, 2).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
+      units: units.slice(0, unitCount).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
         variablePage: unit.variablePage, personLogin: 'personA', personCode: 'code', bookletName: 'booklet' })),
       progress: {}, notes: {}, job: { status: 'active', allowComments: true }, serverTimings: {}
     } });
     cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
   }
 
+  function startFinalSave(): () => void {
+    stubCodingSession(1);
+    let release: () => void;
+    let saving = false;
+    const gate = new Cypress.Promise<void>(resolve => { release = resolve; });
+    cy.intercept('POST', '**/coding-job/77/progress', request => {
+      saving = true;
+      return gate.then(() => request.reply({ body: {} }));
+    }).as('save');
+    cy.intercept('POST', '**/coding-job/77/submit', { body: {} }).as('submit');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    cy.wait('@response');
+    frame().should('contain.text', 'Answer A');
+    cy.press('1');
+    cy.wrap(null).should(() => expect(saving).to.equal(true));
+    return () => release();
+  }
+
+  it('keeps resizing separate from coding and saves each code to its own case', () => {
+    cy.viewport(1366, 900);
+    stubCodingSession(2);
+    cy.intercept('POST', '**/coding-job/77/progress', { body: {} }).as('save');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    frame().should('contain.text', 'Answer A');
+    cy.press('1');
+    cy.wait('@save').its('request.body').then(body => {
+      expect(body.variableId).to.equal('VAR1');
+      expect(body.selectedCode.id).to.equal(1);
+    });
+
+    cy.get('.replay-content [role="separator"]').as('handle').focus();
+    cy.get('@handle').invoke('attr', 'aria-valuenow').then(width => {
+      cy.press(Cypress.Keyboard.Keys.RIGHT);
+      cy.get('@handle').should('have.attr', 'aria-valuenow', String(Number(width) - 10));
+    });
+    cy.press('2');
+    cy.get('@handle').trigger('keydown', { key: '-', code: 'Minus' });
+    cy.get('.code-row[data-code-id="1"]').should('have.class', 'selected');
+    cy.get('@handle').blur();
+    cy.press(Cypress.Keyboard.Keys.RIGHT);
+    frame().should('have.attr', 'data-page', '1');
+    cy.press('2');
+    cy.wait('@save').its('request.body').then(body => {
+      expect(body.variableId).to.equal('VAR2');
+      expect(body.selectedCode.id).to.equal(2);
+    });
+    cy.get('@save.all').should('have.length', 2);
+  });
+
+  it('shows a single backend warning for a failed save and checks recovery without repeating the write', () => {
+    cy.viewport(1240, 700);
+    stubCodingSession(1);
+    cy.intercept('POST', '**/coding-job/77/progress', {
+      statusCode: 500, headers: { 'X-Request-Id': 'failed-progress' }, body: {}
+    }).as('failedSave');
+    cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
+    cy.intercept({ method: 'GET', url: '**/api/health/ready', times: 1 }, { statusCode: 503 }).as('unavailable');
+    cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
+    cy.wait('@renewToken');
+    cy.wait('@response');
+    frame().should('contain.text', 'Answer A');
+    cy.press('1');
+    cy.wait('@failedSave');
+    cy.get('.backend-outage[role=alert]').should('have.length', 1).and('be.visible');
+    cy.get('.app-main').should(main => {
+      expect(main[0].scrollHeight).to.equal(main[0].clientHeight);
+    });
+    cy.get('.backend-outage summary').click();
+    cy.get('.backend-outage details').should('contain.text', 'failed-progress');
+    cy.get('.backend-outage button').click();
+    cy.wait('@unavailable');
+    cy.get('.backend-outage').should('have.length', 1);
+    cy.get('.other-error, mat-snack-bar-container, .completion-dialog').should('not.exist');
+    cy.get('.backend-outage button').click();
+    cy.wait('@ready');
+    cy.get('.backend-outage').should('not.exist');
+    cy.get('@failedSave.all').should('have.length', 1);
+    cy.get('.completion-dialog').should('not.exist');
+  });
+
+  it('keeps focus in the pause dialog when the final save completes until the job resumes', () => {
+    const release = startFinalSave();
+    cy.get('.pause-button').click();
+    cy.get('.pause-dialog .resume-button').should('have.focus');
+    cy.then(() => release());
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('.resume-button').trigger('keydown', { key: '-', code: 'Minus' });
+    cy.get('.code-row[data-code-id="1"]').should('have.class', 'selected');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.get('.resume-button').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.pause-dialog').should('not.exist');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('@save.all').should('have.length', 1);
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('keeps Tab and Enter in the comment dialog when the last code finishes saving', () => {
+    const release = startFinalSave();
+    cy.get('.comment-button').click();
+    cy.get('coding-box-coding-job-comment-dialog textarea').type('Test');
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('coding-box-coding-job-comment-dialog textarea').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.TAB);
+    cy.contains('coding-box-coding-job-comment-dialog button', 'Abbrechen').should('have.focus');
+    cy.focused().type('{enter}');
+    cy.get('coding-box-coding-job-comment-dialog').should('not.exist');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('waits for the comment to be saved and allows a retry before showing completion', () => {
+    const release = startFinalSave();
+    cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
+    cy.intercept('PUT', '**/coding-job/77/comment', { body: {} }).as('retry');
+    cy.intercept({ method: 'PUT', url: '**/coding-job/77/comment', times: 1 }, { statusCode: 500, body: {} }).as('failure');
+    cy.get('.comment-button').click();
+    cy.get('coding-box-coding-job-comment-dialog').as('comment');
+    cy.get('@comment').find('textarea').type('Test');
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.clock(Date.now(), ['setInterval', 'clearInterval']);
+    cy.get('@comment').contains('button', 'Speichern').click();
+    cy.wait('@failure');
+    cy.get('.backend-outage').should('be.visible');
+    cy.get('@comment').find('[role=alert]').should('not.exist');
+    // Keep focus inside the modal while the automatic readiness check runs.
+    cy.tick(10000);
+    cy.wait('@ready');
+    cy.clock().then(clock => clock.restore());
+    cy.get('.backend-outage').should('not.exist');
+    cy.get('@comment').find('textarea').should('have.value', 'Test');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get('@comment').contains('button', 'Speichern').click();
+    cy.wait('@retry').its('request.body.comment').should('equal', 'Test');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
+  it('waits for case navigation to close before focusing completion', () => {
+    const release = startFinalSave();
+    cy.get('.navigate-button').click();
+    const navigation = 'coding-box-navigate-coding-cases-dialog';
+    // Wait for Material to finish opening and move focus before releasing the pending save.
+    cy.get(navigation).should('be.visible').should(dialog => {
+      expect(dialog[0].contains(dialog[0].ownerDocument.activeElement)).to.equal(true);
+    });
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.pause-button').should('not.exist');
+    cy.get('.completion-dialog').should('not.exist');
+    cy.get(navigation).find('[mat-dialog-actions] button').focus().should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.get(navigation).should('not.exist');
+    cy.get('.completion-dialog .close-button').should('have.focus');
+    cy.get('@submit.all').should('have.length', 0);
+  });
+
   it('never pauses an active job with the next user’s credentials on reload', () => {
-    stubActiveJob();
+    stubCodingSession(2);
     cy.visit('/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding');
     cy.get('coding-box-code-selector').should('be.visible');
     cy.mockKeycloakAuthentication('next-user');
@@ -180,7 +359,7 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   it('restores unsaved coding notes and the selected case before loading the player', () => {
-    stubActiveJob();
+    stubCodingSession(2);
     cy.intercept('POST', '**/coding-job/77/notes', { delay: 150, body: {} }).as('recoveredNotes');
     const key = 'personA@code@booklet::booklet::UNIT::VAR2';
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`, {

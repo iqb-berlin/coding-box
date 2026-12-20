@@ -1,0 +1,35 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.users-selection {
+  overflow-x: auto;
+}
+
+mat-header-cell,
+mat-cell {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  mat-cell,
+  mat-header-cell {
+    padding-inline: var(--space-xs);
+  }
+}
+
+.mat-column-selectCheckbox {
+  flex: 0 0 56px;
+  box-sizing: border-box;
+  padding: 0 var(--space-sm);
+}
+
+.secondary-cell {
+  color: var(--ws-muted);
+}
+
+mat-row.selected {
+  background: var(--ws-tint);
+}

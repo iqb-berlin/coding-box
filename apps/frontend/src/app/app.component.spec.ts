@@ -49,6 +49,7 @@ describe('AppComponent', () => {
   };
   let router: {
     events: Subject<NavigationEnd>;
+    routerState: { root: { firstChild: { snapshot: { data: Record<string, boolean> } } } };
     url: string;
     navigateByUrl: jest.Mock;
     initialNavigation: jest.Mock;
@@ -100,6 +101,7 @@ describe('AppComponent', () => {
     };
     router = {
       events: new Subject<NavigationEnd>(),
+      routerState: { root: { firstChild: { snapshot: { data: {} } } } },
       url: '/home?auth=session-expired&returnUrl=%2Fworkspace-admin%2F1%2Ftest-results',
       navigateByUrl: jest.fn().mockResolvedValue(true),
       initialNavigation: jest.fn()
@@ -130,6 +132,19 @@ describe('AppComponent', () => {
 
   afterEach(() => {
     window.history.replaceState(null, '', '/');
+  });
+
+  it('scopes the workspace layout to the active route, including after leaving a workspace', () => {
+    const view = TestBed.createComponent(AppComponent).componentInstance;
+    const snapshot = router.routerState.root.firstChild.snapshot;
+    expect(view.workspaceLayout()).toBe(false);
+    snapshot.data = { workspaceLayout: true };
+    router.events.next(new NavigationEnd(1, '/coding', '/coding'));
+    expect(view.workspaceLayout()).toBe(true);
+    snapshot.data = { homeLayout: true };
+    router.events.next(new NavigationEnd(2, '/home', '/home'));
+    expect(view.workspaceLayout()).toBe(false);
+    expect(view.homeLayout()).toBe(true);
   });
 
   it('uses a neutral background before the first replay navigation completes', () => {

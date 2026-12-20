@@ -29,7 +29,8 @@
         </h3>
 
         <div class="double-coding-matrix">
-          <div class="matrix-container">
+          <div class="matrix-container" tabindex="0" role="region"
+            [attr.aria-label]="'coding-job-bulk-creation-dialog.double-coding-summary.title' | translate">
             <!-- Header row for double coding -->
             <div class="matrix-header" [style.grid-template-columns]="getDoubleCodingGridTemplate()">
               <div class="matrix-cell header-cell variable-header">{{ 'coding-job-bulk-creation-dialog.double-coding-summary.variable' | translate }}</div>
@@ -120,7 +121,8 @@
 
       @if (distributionMatrix() && distributionMatrix().length > 0) {
         <div class="distribution-matrix">
-          <div class="matrix-container">
+          <div class="matrix-container" tabindex="0" role="region"
+            [attr.aria-label]="'coding-job-bulk-creation-dialog.distribution-summary.title' | translate">
             <!-- Header row with coder names -->
             <div class="matrix-header" [style.grid-template-columns]="getDistributionGridTemplate()">
               <div class="matrix-cell header-cell variable-header">{{ 'coding-job-bulk-creation-dialog.distribution-summary.variable' | translate }}</div>

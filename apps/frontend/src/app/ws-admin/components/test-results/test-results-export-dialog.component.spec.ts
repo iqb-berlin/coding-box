@@ -57,6 +57,16 @@ describe('TestResultsExportDialogComponent', () => {
     expect(text).not.toContain('Logs exportieren');
   });
 
+  it('offers both export formats as keyboard-operable actions', () => {
+    createComponent();
+    const options = fixture.debugElement.queryAll(By.css('mat-action-list button'));
+    expect(options).toHaveLength(2);
+    options[0].nativeElement.click();
+    expect(dialogRef.close).toHaveBeenCalledWith({ type: 'results' });
+    options[1].nativeElement.click();
+    expect(dialogRef.close).toHaveBeenCalledWith({ type: 'logs' });
+  });
+
   it('offers a retained export after reopening the dialog', () => {
     createComponent({
       completedJobs: [{
@@ -68,7 +78,7 @@ describe('TestResultsExportDialogComponent', () => {
       }]
     });
 
-    const downloadButton = fixture.debugElement.query(By.css('mat-dialog-content button'));
+    const downloadButton = fixture.debugElement.query(By.css('mat-dialog-content button[mat-button]'));
     downloadButton.triggerEventHandler('click');
     expect(dialogRef.close).toHaveBeenCalledWith({ type: 'download', jobId: 'previous-job' });
   });

@@ -66,11 +66,7 @@
             </span>
             <span class="progress-percentage">{{ job.progress }}%</span>
           </div>
-          <mat-progress-bar
-            mode="determinate"
-            [value]="job.progress"
-            color="primary">
-          </mat-progress-bar>
+          <coding-box-progress [label]="'coding.codebook-generating' | translate" [percent]="job.progress" />
         </div>
       }
       @if (job.status === 'completed') {

@@ -1,14 +1,14 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
-import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { TranslateModule } from '@ngx-translate/core';
+import { ProgressComponent } from '../../../../shared/components/progress/progress.component';
 import { ResetCodingPreviewState } from './reset-coding-preview-state.service';
 
 @Component({
   selector: 'coding-box-reset-coding-preview',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [DecimalPipe, MatButtonModule, MatProgressBarModule, TranslateModule],
+  imports: [DecimalPipe, MatButtonModule, ProgressComponent, TranslateModule],
   template: `
     <p>{{ 'ui-text.reset-version-dialog.preview-help' | translate }}</p>
     <button mat-stroked-button class="check-scope-button" (click)="preview.check()" [disabled]="!preview.hasScope() || preview.busy()">
@@ -17,7 +17,7 @@ import { ResetCodingPreviewState } from './reset-coding-preview-state.service';
     <div aria-live="polite" role="status">
       @if (preview.busy()) {
         <p>{{ 'ui-text.reset-version-dialog.preview-running' | translate }}</p>
-        <mat-progress-bar mode="indeterminate"></mat-progress-bar>
+        <coding-box-progress [label]="'ui-text.reset-version-dialog.preview-running' | translate" />
       } @else if (preview.failed()) {
         <p>{{ 'ui-text.reset-version-dialog.preview-failed' | translate }}</p>
       } @else if (preview.result(); as result) {
