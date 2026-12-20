@@ -1,4 +1,7 @@
 import { randomUUID } from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { INestApplicationContext } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
@@ -18,6 +21,8 @@ import { jobQueueClientProviders } from './job-queue-client.module';
 import { WorkspaceJobService } from './workspace-job.service';
 import { AutocoderRunService } from './autocoder-run.service';
 import { TestPersonCodingProcessor } from './processors/test-person-coding.processor';
+import { ExportJobProcessor } from './processors/export-job.processor';
+import { ExportArtifactService } from '../database/services/coding/export-artifact.service';
 import { CodingResetPreviewProcessor } from './processors/coding-reset-preview.processor';
 import { CodingResetPreviewService } from '../database/services/coding/coding-reset-preview.service';
 import { createJobQueueOptions, JOB_QUEUE_NAMES } from './job-queue.config';
@@ -219,6 +224,134 @@ integration('BullMQ with real Redis and the production Nest worker', () => {
       expect(await client.runCommand('get', [oldResult])).toBe('legacy-result');
     } finally {
       await client.runCommand('del', [oldWait, oldResult]);
+    }
+  });
+
+  it.each(['coding-list', 'test-results'] as const)(
+    'removes an active %s export requeued between the state read and cancellation',
+    async exportType => {
+      const exports = app.get<Queue>(getQueueToken('data-export'));
+      const worker = new Worker('data-export', null, { ...options, autorun: false });
+      const token = 'requeued-export-worker';
+      try {
+        const job = await exports.add('data-export', { workspaceId: 3, exportType, userId: 7 });
+        const id = requireJobId(job);
+        const claimed = await worker.getNextJob(token, { block: false });
+        if (!claimed || claimed.id !== id) throw new Error('Expected the worker to claim the export');
+        const getState = job.getState.bind(job);
+        jest.spyOn(job, 'getState').mockImplementationOnce(async () => {
+          const state = await getState();
+          expect(state).toBe('active');
+          // Reproduce the active -> waiting transition without relying on a lock timeout.
+          await claimed.moveToWait(token);
+          expect(await getState()).toBe('waiting');
+          return state;
+        });
+        jest.spyOn(exports, 'getJob').mockResolvedValueOnce(job);
+
+        const scope = exportType === 'test-results' ? 'test-data' : 'coding';
+        await expect(service.cancelExportJob(id, 3, scope)).resolves.toBe('removed');
+        expect(await exports.getJob(id)).toBeFalsy();
+        expect(await worker.getNextJob(token, { block: false })).toBeFalsy();
+      } finally {
+        jest.restoreAllMocks();
+        await worker.close(true);
+        await exports.obliterate({ force: true });
+      }
+    }
+  );
+
+  it.each([
+    ['coding-list', 'before'],
+    ['coding-list', 'after'],
+    ['test-results', 'before'],
+    ['test-results', 'after']
+  ] as const)('handles %s cancellation %s publication while BullMQ still reports active', async (exportType, timing) => {
+    const exports = app.get<Queue>(getQueueToken('data-export'));
+    const worker = new Worker('data-export', null, { ...options, autorun: false });
+    const redis = new Redis({
+      host: process.env.BULLMQ_TEST_REDIS_HOST || '127.0.0.1',
+      port: redisPort,
+      keyPrefix: `${legacyPrefix}:export:`
+    });
+    const cache = new CacheService(redis);
+    const artifacts = new ExportArtifactService(cache, {} as never);
+    const writer = { write: async (_data: unknown, target: { filePath: string }) => fs.promises.writeFile(target.filePath, 'data') };
+    const processor = new ExportJobProcessor(writer as never, cache, service, artifacts);
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'export-publication-'));
+    jest.spyOn(processor as never as { getExportTempDir: () => string }, 'getExportTempDir').mockReturnValue(tempDir);
+    const api = exportType === 'coding-list' ?
+      new WorkspaceCodingExportController(
+        {} as never, {} as never, {} as never, new CodingExportJobsService(service, artifacts), {} as never, artifacts
+      ) :
+      new WorkspaceTestResultsExportController({} as never, service, artifacts, {} as never, {} as never, {} as never);
+    const token = 'publishing-export-worker';
+    const job = await exports.add('data-export', { workspaceId: 3, exportType, userId: 7 });
+    const id = requireJobId(job);
+    const cacheKey = ExportArtifactService.getExportResultCacheKey(id);
+    try {
+      const claimed = await worker.getNextJob(token, { block: false });
+      if (!claimed || claimed.id !== id) throw new Error('Expected the worker to claim the export');
+      if (timing === 'before') {
+        const set = cache.set.bind(cache);
+        jest.spyOn(cache, 'set').mockImplementation(async (key, value, ttl) => {
+          const saved = await set(key, value, ttl);
+          if (key === cacheKey) {
+            await expect(api.cancelExportJob(3, id)).resolves.toMatchObject({ success: true });
+          }
+          return saved;
+        });
+      }
+
+      const artifact = await processor.processWorkspaceJob(claimed);
+      expect(await job.getState()).toBe('active');
+      if (timing === 'after') {
+        const cancellation = api.cancelExportJob(3, id);
+        const message = 'Job already completed';
+        if (exportType === 'coding-list') await expect(cancellation).resolves.toEqual({ success: false, message });
+        else await expect(cancellation).rejects.toMatchObject({ status: 409, message });
+        await expect(service.cancelWorkspaceJob(3, 'data-export', id)).resolves.toBe(false);
+        expect((await exports.getJob(id))?.data.isCancelled).toBeUndefined();
+        await expect(artifacts.getArtifact(id)).resolves.toEqual(artifact);
+        expect(fs.readFileSync(artifact.filePath, 'utf8')).toBe('data');
+      } else {
+        expect(artifact).toMatchObject({ fileName: '', filePath: '', fileSize: 0 });
+        expect(fs.readdirSync(tempDir)).toEqual([]);
+        await expect(cache.getStrict(cacheKey)).resolves.toBeNull();
+      }
+      await claimed.moveToCompleted(artifact, token, false);
+      await expect(api.getExportJobStatus(3, id)).resolves.toMatchObject({
+        status: timing === 'before' ? 'cancelled' : 'completed'
+      });
+    } finally {
+      jest.restoreAllMocks();
+      await redis.del(cacheKey);
+      await redis.quit();
+      await worker.close(true);
+      await exports.obliterate({ force: true });
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a retry cancellable when the previous worker published and then lost its lock', async () => {
+    const exports = app.get<Queue>(getQueueToken('data-export'));
+    const worker = new Worker('data-export', null, { ...options, autorun: false });
+    try {
+      const job = await exports.add('data-export', { workspaceId: 3, exportType: 'coding-list', userId: 7 });
+      const id = requireJobId(job);
+      const first = await worker.getNextJob('first', { block: false });
+      if (!first || first.id !== id) throw new Error('Expected the worker to claim the export');
+      await service.commitExportPublication(first);
+      await first.moveToWait('first');
+      const retry = await worker.getNextJob('retry', { block: false });
+      if (!retry || retry.id !== id) throw new Error('Expected the worker to reclaim the export');
+
+      await expect(service.commitExportPublication(first)).rejects.toThrow('worker lock');
+      await expect(service.cancelExportJob(id, 3)).resolves.toBe('requested');
+      await expect(service.commitExportPublication(retry)).rejects.toThrow('was cancelled');
+    } finally {
+      await worker.close(true);
+      await exports.obliterate({ force: true });
     }
   });
 

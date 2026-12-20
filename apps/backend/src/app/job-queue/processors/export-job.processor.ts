@@ -357,7 +357,8 @@ export class ExportJobProcessor extends WorkspaceWorkerHost implements OnModuleI
         workspaceId: job.data.workspaceId,
         userId: job.data.userId,
         exportType: job.data.exportType,
-        checkCancellation: () => this.checkCancellation(job)
+        checkCancellation: () => this.checkCancellation(job),
+        commitPublication: () => this.jobQueueService.commitExportPublication(job)
       });
       filePath = metadata.filePath;
       const fileWriteFinishedAt = Date.now();

@@ -255,6 +255,10 @@ export class JobQueueService {
     this.dataExports.clearExportJobCancellationSignal(jobId);
   }
 
+  commitExportPublication(job: Job<ExportJobData>): Promise<void> {
+    return this.dataExports.commitExportPublication(job);
+  }
+
   cancelExportJob(
     jobId: string, workspaceId: number, scope: 'coding' | 'test-data' = 'coding'
   ): Promise<ExportCancellationResult> {

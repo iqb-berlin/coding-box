@@ -365,20 +365,26 @@ describe('JobQueueService and workspace queue access', () => {
     expect(signal.aborted).toBe(state === 'active');
   });
 
-  it.each(['active', 'completed', 'failed'])('handles a queued export changing to %s before removal', async state => {
-    const job = createJob({ workspaceId: 1, exportType: 'test-results' });
-    const command = mockExportCommand('requested').mockResolvedValueOnce('conflict');
-    job.getState.mockResolvedValueOnce('waiting').mockResolvedValue(state);
+  it.each([
+    ['waiting', 'requested', 'requested'],
+    ['waiting', 'completed', 'completed'],
+    ['waiting', 'failed', 'failed'],
+    ['active', 1, 'removed']
+  ] as const)('uses the atomic cancellation outcome for a previously %s export (%s)', async (state, outcome, expected) => {
+    const job = createJob({ workspaceId: 1, exportType: 'test-results' }, state);
+    const command = mockExportCommand(outcome);
     queue('data-export').getJob.mockResolvedValue(job);
-    await expect(service.cancelExportJob('job-1', 1, 'test-data')).resolves.toBe(state === 'active' ? 'requested' : state);
-    expect(command).toHaveBeenCalledTimes(state === 'active' ? 2 : 1);
+    const signal = service.createExportJobCancellationSignal('job-1');
+    await expect(service.cancelExportJob('job-1', 1, 'test-data')).resolves.toBe(expected);
+    expect(signal.aborted).toBe(expected === 'requested');
+    expect(command).toHaveBeenCalledTimes(1);
+    expect(job.remove).not.toHaveBeenCalled();
     expect(job.updateData).not.toHaveBeenCalled();
   });
 
   it('reports a completed job when removal loses a race and never marks it', async () => {
     const job = createJob({ workspaceId: 1, exportType: 'coding-list' });
-    mockExportCommand('conflict');
-    job.getState.mockResolvedValueOnce('waiting').mockResolvedValue('completed');
+    mockExportCommand('completed');
     queue('data-export').getJob.mockResolvedValue(job);
     await expect(exportController().cancelExportJob(1, 'job-1')).resolves.toEqual({
       success: false, message: 'Job already completed'
