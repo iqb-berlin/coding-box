@@ -24,6 +24,8 @@ describe('AppComponent', () => {
   let authService: {
     authenticationRecovered$: Subject<void>;
     exchangeLoginCode: jest.Mock;
+    discardSupersededLogin: jest.Mock;
+    hasValidToken: jest.Mock;
     getValidToken: jest.Mock;
     isLoggedIn: jest.Mock;
     getLoggedUser: jest.Mock;
@@ -63,6 +65,8 @@ describe('AppComponent', () => {
   beforeEach(async () => {
     authService = {
       authenticationRecovered$: new Subject<void>(),
+      discardSupersededLogin: jest.fn().mockReturnValue(false),
+      hasValidToken: jest.fn().mockReturnValue(false),
       exchangeLoginCode: jest.fn().mockReturnValue(of({
         access_token: 'access-token',
         token_type: 'Bearer',
@@ -272,6 +276,32 @@ describe('AppComponent', () => {
     expect(appService.loadAuthenticatedUser).not.toHaveBeenCalled();
     expect(window.location.search).toBe('');
     expect(window.location.hash).toBe('#/home');
+  });
+
+  it.each(['auth_code=old-code', 'error=authentication_failed'])('drops the previous account’s route and feedback for %s', async params => {
+    window.history.replaceState(null, '', `/?${params}#/workspace-admin/12/coding/my-jobs?filter=open`);
+    authService.discardSupersededLogin.mockReturnValue(true);
+    await TestBed.createComponent(AppComponent).componentInstance.ngOnInit();
+    expect(window.location.hash).toBe('#/home');
+    expect(window.location.search).toBe('');
+    expect(authService.exchangeLoginCode).not.toHaveBeenCalled();
+    expect(appService.markLoginFailed).not.toHaveBeenCalled();
+    expect(appService.loadAuthenticatedUser).toHaveBeenCalledWith('oidc-user-id');
+  });
+
+  it('loads the identity renewed by another tab before starting the router', async () => {
+    authService.getValidToken.mockResolvedValue(undefined);
+    authService.hasValidToken.mockReturnValue(true);
+    const authData = new Subject<boolean>();
+    appService.loadAuthenticatedUser.mockReturnValue(authData);
+    const component = TestBed.runInInjectionContext(() => new AppComponent());
+    const startup = component.ngOnInit();
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    expect(appService.loadAuthenticatedUser).toHaveBeenCalledWith('oidc-user-id');
+    expect(router.initialNavigation).not.toHaveBeenCalled();
+    authData.next(true);
+    await startup;
+    expect(router.initialNavigation).toHaveBeenCalledTimes(1);
   });
 
   it('keeps failed login-code exchanges recoverable without an automatic redirect loop', async () => {

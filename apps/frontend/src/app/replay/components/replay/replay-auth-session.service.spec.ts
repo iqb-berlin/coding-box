@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { jwtDecode } from 'jwt-decode';
 import { AppService } from '../../../core/services/app.service';
+import { AuthSessionState } from '../../../core/services/auth-session-state.service';
 import { CODING_JOB_WORKSPACE_TOKEN_SCOPES, REPLAY_WORKSPACE_TOKEN_SCOPES } from '../../../core/services/auth-session.config';
 import { ReplayAuthSessionService } from './replay-auth-session.service';
 
@@ -24,6 +25,30 @@ describe('Replay credentials', () => {
   });
 
   afterEach(() => window.history.replaceState({}, '', '/'));
+
+  it('keeps only a live, independent replay or print view for the matching workspace', () => {
+    const session = TestBed.inject(AuthSessionState);
+    const auth = `header.${btoa(JSON.stringify({ workspace: 5, exp: Math.floor(Date.now() / 1000) + 3600 }))}.signature`;
+    const url = '/replay/person/UNIT';
+    service.beginRoute({ workspaceId: 5, auth });
+    expect(session.isStandaloneReplay(url)).toBe(true);
+    expect(session.isStandaloneReplay('/print-view/UNIT')).toBe(true);
+    expect(session.isStandaloneReplay('/workspace-admin/5/coding')).toBe(false);
+    service.beginRoute({ workspaceId: 6, auth });
+    expect(session.isStandaloneReplay(url)).toBe(false);
+    service.beginRoute({ auth, codingJobId: 77 });
+    expect(session.isStandaloneReplay(url)).toBe(false);
+    service.beginRoute({ auth, mode: 'coding-decision' });
+    expect(session.isStandaloneReplay(url)).toBe(false);
+    service.beginRoute({ workspaceId: 5 });
+    expect(session.isStandaloneReplay(url)).toBe(false);
+    service.beginRoute({ workspaceId: 5, auth: expiredToken(5) });
+    expect(session.isStandaloneReplay(url)).toBe(false);
+    service.token = auth;
+    expect(session.isStandaloneReplay(url)).toBe(true);
+    TestBed.resetTestingModule();
+    expect(session.isStandaloneReplay(url)).toBe(false);
+  });
 
   it('shares equivalent scopes and leaves a shared refresh to the current consumer', async () => {
     const stale = service.refreshExpired(5, [...REPLAY_WORKSPACE_TOKEN_SCOPES].reverse(), () => false);

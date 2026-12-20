@@ -34,6 +34,20 @@ export class AuthSessionState {
   readonly loggedUser = computed(() => this.identity().claims);
   readonly userProfile = computed(() => this.identity().profile);
 
+  private replayHasOwnToken?: () => boolean;
+
+  // The current replay owns the live token, even after a refresh removes it from the URL.
+  registerReplayToken(check: () => boolean): () => void {
+    this.replayHasOwnToken = check;
+    return () => {
+      if (this.replayHasOwnToken === check) this.replayHasOwnToken = undefined;
+    };
+  }
+
+  isStandaloneReplay(url?: string): boolean {
+    return !!url && /^\/(?:replay|print-view)(?:[/?#]|$)/.test(url) && this.replayHasOwnToken?.() === true;
+  }
+
   establish(claims: DecodedToken | undefined): void {
     this.identity.set({
       credentialsAvailable: true,

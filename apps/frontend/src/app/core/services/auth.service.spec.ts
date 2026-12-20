@@ -209,6 +209,23 @@ describe('AuthService', () => {
     expect(appService.clearAuthState).not.toHaveBeenCalled();
   });
 
+  it.each(['logout', 'expiry', 'logout and login'])('clears only the UI session in a standalone replay on %s', reason => {
+    const session = TestBed.inject(AuthSessionState);
+    session.establish({ sub: 'oidc-user-id' });
+    session.registerReplayToken(() => true);
+    const tokens = storeSession();
+    tokens.clear();
+    if (reason !== 'expiry') tokens.set(EXPLICIT_LOGOUT_KEY, 'sign-out');
+    if (reason === 'logout and login') tokens.set('auth_token', createToken(300, 'next-user'));
+    const router = TestBed.inject(Router);
+    Object.assign(router, { url: '/replay/person/UNIT?workspaceId=5' });
+    service.handleRemovedCredentials();
+    expect(appService.clearAuthState).toHaveBeenCalledWith({ preserveStoredTokens: true });
+    expect(appService.requireReAuthentication).not.toHaveBeenCalled();
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
+    expect(locationMock.reload).not.toHaveBeenCalled();
+  });
+
   it('keeps an independent replay open even if logout and login both occurred while suspended', async () => {
     const tokens = storeSession();
     tokens.set(EXPLICIT_LOGOUT_KEY, 'other-tab-logout');
@@ -355,6 +372,25 @@ describe('AuthService', () => {
     await service.login();
 
     expect(appService.createLoginRedirectUri).toHaveBeenCalledWith('/coding');
+  });
+
+  it('recognizes a pending callback after an external logout has cleared the verifier', () => {
+    const tokens = storeSession();
+    tokens.set(EXPLICIT_LOGOUT_KEY, 'external-logout');
+    sessionStorageMock.getItem.mockImplementation(key => (key === 'oidc_login_verifier' ? 'V'.repeat(43) : null));
+    service.handleRemovedCredentials();
+    expect(sessionStorageMock.removeItem).toHaveBeenCalledWith('oidc_login_verifier');
+    expect(service.discardSupersededLogin()).toBe(true);
+    expect(service.discardSupersededLogin()).toBe(false);
+  });
+
+  it('discards an old login revision even for a provider error with no exchange', () => {
+    const tokens = storeSession();
+    sessionStorageMock.getItem.mockImplementation(key => (key === 'coding-box-login-revision' ? '' : null));
+    expect(service.discardSupersededLogin()).toBe(false);
+    tokens.set('coding-box-login-revision', 'new-login');
+    expect(service.discardSupersededLogin()).toBe(true);
+    expect(sessionStorageMock.removeItem).toHaveBeenCalledWith('coding-box-login-revision');
   });
 
   it('should clear local auth state before logout', () => {

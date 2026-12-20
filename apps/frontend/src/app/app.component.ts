@@ -165,7 +165,9 @@ export class AppComponent implements OnInit, OnDestroy {
       return undefined;
     });
 
-    if (activeToken) {
+    // A sibling can finish refresh while this tab is still checking. Its storage
+    // event cannot bootstrap the tab yet and our own response is now obsolete.
+    if (activeToken || (!refreshUnavailable && this.authService.hasValidToken())) {
       this.setAuthState();
       const loaded = await this.loadAuthData(this.session.loggedUser()?.sub || '');
       const accountResult = exchange?.accountActionResult;
@@ -228,7 +230,13 @@ export class AppComponent implements OnInit, OnDestroy {
       const urlParams = new URLSearchParams(window.location.search);
       const authCode = urlParams.get('auth_code');
 
-      if (urlParams.get('error') === 'authentication_failed') {
+      const failed = urlParams.get('error') === 'authentication_failed';
+      if ((authCode || failed) && this.authService.discardSupersededLogin()) {
+        this.removeAuthCallbackParams('/home');
+        return undefined;
+      }
+
+      if (failed) {
         this.appService.markLoginFailed(urlParams.get('auth_error'), urlParams.get('request_id'));
         this.removeAuthCallbackParams();
         return undefined;

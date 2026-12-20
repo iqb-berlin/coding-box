@@ -422,7 +422,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     this.invalidateUnitPayloadRequests();
     this.anchorHighlight.cancel();
     try {
-      this.authToken = query.auth;
+      this.replayAuth.beginRoute(query);
       this.resetUnitData(this.routeSession.prepare(query, this.authToken, attempt));
       await this.authenticateReplayRoute(query, runId);
       if (!this.isCurrentRouterRun(runId)) return;

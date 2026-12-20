@@ -591,6 +591,10 @@ export class AppService {
   }
 
   requireReAuthentication(returnUrl?: string): void {
+    if (this.session.isStandaloneReplay(returnUrl)) {
+      this.clearAuthState();
+      return;
+    }
     const normalizedReturnUrl = this.normalizeInternalRoute(returnUrl) || this.reAuthenticationReturnUrl;
     const recoveryOwnerId = this.loggedUser?.sub;
     if (recoveryOwnerId) {

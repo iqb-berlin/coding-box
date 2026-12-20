@@ -47,6 +47,7 @@ export class AuthService {
   private validatingToken?: string;
   private rejectedToken?: string;
   private switchingIdentity = false;
+  private loginCancelledByLogout = false;
   private refreshInFlight?: {
     generation: number;
     refreshToken: string;
@@ -125,6 +126,7 @@ export class AuthService {
 
   async login(returnUrl?: string, accountAction?: AccountAction): Promise<void> {
     this.appService.clearLoginFailure();
+    this.loginCancelledByLogout = false;
     const redirectUri = this.appService.createLoginRedirectUri(returnUrl || this.appService.reAuthenticationReturnUrl);
     const loginRevision = localStorage.getItem(this.loginRevisionKey) ?? '';
     const browserVerifier = this.encodeBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
@@ -235,32 +237,46 @@ export class AuthService {
     sessionStorage.removeItem(this.loginRevisionKey);
   }
 
+  discardSupersededLogin(): boolean {
+    const revision = sessionStorage.getItem(this.loginRevisionKey);
+    if (!this.loginCancelledByLogout && (revision === null || revision === (localStorage.getItem(this.loginRevisionKey) ?? ''))) {
+      return false;
+    }
+    this.clearLoginAttempt();
+    this.loginCancelledByLogout = false;
+    return true;
+  }
+
   private consumeExternalLogout(): boolean {
     const logoutId = localStorage.getItem(EXPLICIT_LOGOUT_KEY);
     if (!logoutId || logoutId === sessionStorage.getItem(EXPLICIT_LOGOUT_KEY)) return false;
+    // On return from the provider the service is constructed before the callback
+    // runs. Remember why the verifier disappeared, including for error callbacks.
+    this.loginCancelledByLogout = sessionStorage.getItem(this.loginVerifierKey) !== null;
     this.clearLoginAttempt();
     sessionStorage.setItem(EXPLICIT_LOGOUT_KEY, logoutId);
     return true;
   }
 
   handleRemovedCredentials(): void {
-    if (this.consumeExternalLogout()) {
-      const standalone = !this.session.isLoggedIn() && this.appService.authBootstrapStatus === 'ready' && !this.isLoginPage();
-      if (!standalone && (this.getToken() || this.getRefreshToken())) {
-        // Another login already completed while this tab was suspended.
-        this.restartWithStoredCredentials();
-        return;
-      }
-      this.invalidatePendingRefresh();
-      this.appService.clearAuthState({ preserveStoredTokens: true });
-      if (standalone) return;
-    } else if (this.session.isLoggedIn() && !this.getToken() && !this.getRefreshToken()) {
-      this.invalidatePendingRefresh();
-      this.appService.requireReAuthentication(this.router.url);
-    } else {
+    const logout = this.consumeExternalLogout();
+    const stored = this.getToken() || this.getRefreshToken();
+    if (!logout && (!this.session.isLoggedIn() || stored)) return;
+
+    const standalone = this.session.isStandaloneReplay(this.router.url) ||
+      (!this.session.isLoggedIn() && this.appService.authBootstrapStatus === 'ready' && !this.isLoginPage());
+    if (logout && stored && !standalone) {
+      // Another login already completed while this tab was suspended.
+      this.restartWithStoredCredentials();
       return;
     }
-    this.router.navigateByUrl('/home', { replaceUrl: true });
+    this.invalidatePendingRefresh();
+    if (logout || standalone) {
+      this.appService.clearAuthState({ preserveStoredTokens: true });
+    } else {
+      this.appService.requireReAuthentication(this.router.url);
+    }
+    if (!standalone) this.router.navigateByUrl('/home', { replaceUrl: true });
   }
 
   private isLoginPage(): boolean {
@@ -297,7 +313,14 @@ export class AuthService {
     const accepted = this.session.loggedUser()?.sub;
     if (accepted && token && token === this.getToken()) {
       const current = this.getLoggedUser()?.sub;
-      if (current && current !== accepted) this.restartWithStoredCredentials();
+      if (current && current !== accepted) {
+        if (this.session.isStandaloneReplay(this.router.url)) {
+          this.invalidatePendingRefresh();
+          this.appService.clearAuthState({ preserveStoredTokens: true });
+          throw new AuthRequestCancelledError();
+        }
+        this.restartWithStoredCredentials();
+      }
     }
     if (this.switchingIdentity) throw new AuthRequestCancelledError();
   }

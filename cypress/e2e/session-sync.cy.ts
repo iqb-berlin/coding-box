@@ -100,6 +100,51 @@ describe('Account actions and session changes in other tabs', () => {
     cy.get('coding-box-user-menu, .auth-login-failed').should('not.exist');
   });
 
+  it('starts the requested workspace if a sibling finishes refreshing first', () => {
+    let entered = false;
+    let proceed!: () => void;
+    const gate = new Cypress.Promise<void>((resolve) => {
+      proceed = resolve;
+    });
+    cy.intercept('POST', '**/api/auth/refresh', (req) => {
+      entered = true;
+      return gate.then(() => req.reply({ access_token: fixtureToken({ sub: identity }), refresh_token: 'session' }));
+    }).as('delayedRefresh');
+    cy.visit('/#' + route, {
+      onBeforeLoad(win) {
+        win.localStorage.setItem('refresh_token', 'session');
+      }
+    });
+    cy.wrap(null).should(() => expect(entered).to.eq(true));
+    changeInSibling(login);
+    cy.then(() => proceed());
+    cy.wait('@delayedRefresh');
+    cy.wait('@authData');
+    cy.location('hash').should('eq', '#' + route);
+    cy.get('coding-box-my-coding-jobs').should('be.visible');
+  });
+
+  for (const callback of ['auth_code=old-code', 'error=authentication_failed']) {
+    it('discards a callback on return after logout and another login, ' + callback, () => {
+      cy.intercept('POST', '**/api/auth/exchange', { statusCode: 400 }).as('staleExchange');
+      cy.visit('/?' + callback + '#' + route, {
+        onBeforeLoad(win) {
+          win.sessionStorage.setItem('oidc_login_verifier', 'v'.repeat(43));
+          win.sessionStorage.setItem('coding-box-login-revision', 'previous');
+          win.localStorage.setItem('coding-box-explicit-logout', 'logout');
+          win.localStorage.setItem('coding-box-login-revision', 'current');
+          login(win.localStorage);
+        }
+      });
+      cy.wait('@authData');
+      cy.get('.workspace-list').should('be.visible');
+      cy.location('search').should('eq', '');
+      cy.location('hash').should('eq', '#/home');
+      cy.get('@staleExchange.all').should('have.length', 0);
+      cy.get('mat-snack-bar-container, .auth-login-failed').should('not.exist');
+    });
+  }
+
   it('resumes bootstrap when another tab recovers from a refresh outage', () => {
     cy.intercept('POST', '**/api/auth/refresh', { statusCode: 503, body: { code: 'provider-unavailable' } });
     cy.visit('/#/home', {
@@ -183,7 +228,7 @@ describe('Account actions and session changes in other tabs', () => {
     cy.get('coding-box-my-coding-jobs').should('be.visible');
   });
 
-  it('leaves an independent replay open when a second tab completes login', () => {
+  function visitIndependentReplay(signedIn: boolean) {
     const player = `<!doctype html><html><body><main></main><script>
       window.addEventListener('message', event => {
         if (event.data.type === 'vopStartCommand') {
@@ -203,8 +248,34 @@ describe('Account actions and session changes in other tabs', () => {
     });
     const frame = () => cy.get<HTMLIFrameElement>('coding-box-unit-player iframe').its('0.contentDocument.body');
     const replay = '/replay/personA@code@booklet/UNIT/0?workspaceId=12&auth=' + fixtureToken({ workspace: 12 });
-    cy.visit('/#' + replay);
+    cy.visit('/#' + replay, {
+      onBeforeLoad(win) {
+        if (signedIn) login(win.localStorage);
+      }
+    });
     frame().should('contain.text', 'Answer A');
+    return frame;
+  }
+
+  function logoutInSibling(): void {
+    changeInSibling((store) => {
+      store.removeItem('auth_token');
+      store.removeItem('refresh_token');
+      store.setItem('coding-box-explicit-logout', 'logout');
+    });
+    cy.window().should((win) => expect(win.sessionStorage.getItem('coding-box-explicit-logout')).to.eq('logout'));
+  }
+
+  it('keeps the independent replay open if the account was already signed in', () => {
+    const frame = visitIndependentReplay(true);
+    logoutInSibling();
+    cy.location('hash').should('include', '/replay/personA');
+    cy.get('.re-authentication').should('not.exist');
+    frame().should('contain.text', 'Answer A');
+  });
+
+  it('leaves an independent replay open when a second tab signs in and out', () => {
+    const frame = visitIndependentReplay(false);
     cy.window().then((win) => expect(win.localStorage.getItem('auth_token')).to.eq(null));
     // The refresh-token event follows the access-token event that triggers session adoption.
     cy.window().then((win) => {
@@ -215,6 +286,8 @@ describe('Account actions and session changes in other tabs', () => {
     });
     changeInSibling(login);
     cy.get('@siblingLogin').should('have.been.called');
+    frame().should('contain.text', 'Answer A');
+    logoutInSibling();
     cy.location('hash').should('include', '/replay/personA');
     frame().should('contain.text', 'Answer A');
   });
