@@ -1,5 +1,5 @@
 import {
-  ChangeDetectionStrategy, Component, DestroyRef, inject, signal
+  afterRenderEffect, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, signal, viewChild
 } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -27,6 +27,13 @@ export class MyAccountDialogComponent {
   protected readonly busy = signal(false);
   protected readonly failed = signal(false);
   protected readonly pendingSession = signal<string | null>(null);
+
+  private readonly fallbackLink = viewChild<ElementRef<HTMLAnchorElement>>('fallbackLink');
+
+  constructor() {
+    // The fallback appears below the triggering button in a scrollable dialog.
+    afterRenderEffect(() => this.fallbackLink()?.nativeElement.scrollIntoView({ block: 'nearest' }));
+  }
 
   protected loadSecurity(): void {
     if (this.busy()) return;

@@ -26,7 +26,7 @@
   }
   @if (failed()) {
     <p role="alert">{{ 'ui-text.my-account.load-error' | translate }}</p>
-    <a [href]="auth.accountConsoleUrl" target="_blank" rel="noopener">{{ 'ui-text.my-account.fallback' | translate }}</a>
+    <a #fallbackLink [href]="auth.accountConsoleUrl" target="_blank" rel="noopener">{{ 'ui-text.my-account.fallback' | translate }}</a>
   }
   @if (security(); as data) {
     <h3>{{ 'ui-text.my-account.authenticators' | translate }}</h3>
