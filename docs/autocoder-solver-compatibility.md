@@ -7,6 +7,13 @@ Paketversion. Die Versionen der Bibliothek und ihrer Abhängigkeiten stehen in
 
 ## Verhalten bei einer Neuberechnung
 
+Ein Wechsel von Code oder Score kann weitere Ableitungen wie `SUM_SCORE`
+verändern. Die Umstellung selbst schreibt keine gespeicherten Ergebnisse um.
+Vor einer Neuberechnung bestehender Daten sollten die betroffenen Schemata
+und ihre abhängigen Variablen mit den bisherigen Ergebnissen verglichen werden.
+
+### SOLVER
+
 Die frühere [Anpassung für Responses 5.2.0](codebook-solver-compatibility-2026-10-15.md)
 entfällt. Für beide Autocoderläufe gelten die SOLVER-Regeln von Responses.
 Die folgenden Beispiele beziehen sich auf `@iqb/responses` 5.6.0 mit mathjs 15.3.0.
@@ -18,10 +25,27 @@ Die folgenden Beispiele beziehen sich auf `@iqb/responses` 5.6.0 mit mathjs 15.3
 | `${A} > 0 ? null : ${A}` | 1 | `DERIVE_ERROR` | Eine passende `IS_NULL`-Regel kann einen Code und Score vergeben. |
 | `${A} / 0` | 1 | `DERIVE_ERROR` | `DERIVE_ERROR` |
 
-Ein Wechsel von Code oder Score kann weitere Ableitungen wie `SUM_SCORE`
-verändern. Die Umstellung selbst schreibt keine gespeicherten Ergebnisse um.
-Vor einer Neuberechnung bestehender Daten sollten die betroffenen Schemata
-und ihre abhängigen Variablen mit den bisherigen Ergebnissen verglichen werden.
+### Mehrfachantworten mit ODER-Regeln
+
+Responses 5.6.0 prüft die ODER-Verknüpfung für jeden einzelnen Antwortwert.
+Bei `ANY` muss jeder Wert mindestens eine Regel erfüllen. Bei `ANY_OPEN`
+genügt ein einziger Wert, der mindestens eine Regel erfüllt. Die frühere
+Kodierbox verlangte in diesen Beispielen, dass der jeweils geprüfte Wert
+beide Regeln gleichzeitig erfüllt.
+
+Im Beispiel erhält die Antwort bei einem Treffer Code 1 und Score 1,
+sonst Code 0 und Score 0. Die beiden Regeln lauten „gleich A“ oder „gleich B“.
+
+| Einstellung | Antwort | Bedingung | Score bisher | Score jetzt |
+| --- | --- | --- | --- | --- |
+| `ANY` | `["A", "B"]` | Jeder Wert erfüllt mindestens eine Regel. | 0 | 1 |
+| `ANY` | `["A", "C"]` | C erfüllt keine Regel. | 0 | 0 |
+| `ANY_OPEN` | `["A", "C"]` | Ein Treffer genügt. A erfüllt die erste Regel. | 0 | 1 |
+| `ANY_OPEN` | `["C", "B"]` | Der zweite Wert B genügt ebenfalls. | 0 | 1 |
+| `ANY_OPEN` | `["C", "D"]` | Kein Wert erfüllt eine Regel. | 0 | 0 |
+
+Wenn die Antwort die einzige Quelle einer `SUM_SCORE`-Ableitung ist,
+steigt in den drei geänderten Fällen auch die Summe von 0 auf 1.
 
 ## Aufgaben der Kodierbox
 

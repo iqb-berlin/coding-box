@@ -75,6 +75,50 @@ describe('AutocoderAdapterService', () => {
     });
   });
 
+  it.each<['ANY' | 'ANY_OPEN', string[], number]>([
+    ['ANY', ['A', 'B'], 1],
+    ['ANY', ['A', 'C'], 0],
+    ['ANY_OPEN', ['A', 'C'], 1],
+    ['ANY_OPEN', ['C', 'B'], 1],
+    ['ANY_OPEN', ['C', 'D'], 0]
+  ])('applies the OR rules per member for %s on %j and propagates the score', (valueArrayPos, value, expected) => {
+    const scheme: VariableCodingData[] = [
+      {
+        id: 'items',
+        sourceType: 'BASE',
+        codes: [
+          {
+            id: 1,
+            type: 'FULL_CREDIT',
+            score: 1,
+            ruleSets: [{
+              valueArrayPos,
+              ruleOperatorAnd: false,
+              rules: [
+                { method: 'MATCH', parameters: ['A'] },
+                { method: 'MATCH', parameters: ['B'] }
+              ]
+            }]
+          },
+          {
+            id: 0, type: 'RESIDUAL_AUTO', score: 0, ruleSets: []
+          }
+        ]
+      },
+      {
+        id: 'sum', sourceType: 'SUM_SCORE', deriveSources: ['items'], codes
+      }
+    ];
+    const output = adapter.codeAutocoderResponses([{ id: 'items', value, status: 'VALUE_CHANGED' }], scheme);
+
+    expect(output.find(r => r.id === 'items')).toMatchObject({
+      status: 'CODING_COMPLETE', code: expected, score: expected
+    });
+    expect(output.find(r => r.id === 'sum')).toMatchObject({
+      status: 'CODING_COMPLETE', value: expected, code: expected, score: expected
+    });
+  });
+
   it.each(sourceTypes)('matches @iqb/responses for %s with public IDs and subforms', sourceType => {
     let comparisons = 0;
     for (const status of statuses) {
