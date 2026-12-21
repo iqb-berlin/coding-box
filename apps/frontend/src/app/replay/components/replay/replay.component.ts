@@ -19,8 +19,8 @@ import { jwtDecode, JwtPayload } from 'jwt-decode';
 import { MatSnackBar, MatSnackBarRef, TextOnlySnackBar } from '@angular/material/snack-bar';
 import { HttpErrorResponse } from '@angular/common/http';
 import { wasReportedAsBackendOutage } from '../../../core/services/backend-outage.service';
-import { codingShortcutFocus, findShortcutCode } from '../../../coding/utils/coding-shortcuts';
-import { replayKeyboardAction } from './replay-keyboard-policy';
+import { findShortcutCode } from '../../../coding/utils/coding-shortcuts';
+import { ReplayKeyboard } from './replay-keyboard';
 import { injectUiTranslator } from '../../../shared/utils/ui-translator';
 import { UnitPlayerComponent } from '../unit-player/unit-player.component';
 import { FileService } from '../../../shared/services/file/file.service';
@@ -119,6 +119,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   private translateService = inject(TranslateService);
   codingService = inject(ReplayCodingService);
+  private readonly keyboard = new ReplayKeyboard(this.codingService);
   private readonly routeSession = inject(ReplayRouteSessionService);
   private sessionRecoveryService = inject(SessionRecoveryService);
 
@@ -651,6 +652,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   private beginReplayAttempt(routeStartedAt: number = 0): ReplayAttemptContext {
+    this.keyboard.reset();
     this.replayPayload.invalidate();
     this.replayAttempt = new ReplayAttemptContext(routeStartedAt);
     return this.replayAttempt;
@@ -1026,6 +1028,7 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
   }
 
   ngOnDestroy(): void {
+    this.keyboard.reset();
     this.routerRunId += 1;
     this.replayRecovery.invalidate();
     this.routeSession.clear();
@@ -1053,7 +1056,9 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     const context = this.replayMessageContext();
     let savedCode: { code?: string; score?: number } | null;
     try {
-      savedCode = await this.codingService.handleCodeSelected(event, this.testPerson(), this.unitId(), this.workspaceId(), this.unitsData());
+      savedCode = await this.keyboard.trackSave(
+        this.codingService.handleCodeSelected(event, this.testPerson(), this.unitId(), this.workspaceId(), this.unitsData())
+      );
     } catch (error) {
       return;
     }
@@ -1086,14 +1091,14 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
     if (this.isCodingReadOnly()) return;
 
     const variableId = this.codingService.currentVariableId;
-    this.codingService.saveNotes(
+    this.keyboard.trackSave(this.codingService.saveNotes(
       this.workspaceId(),
       this.testPerson(),
       this.unitId(),
       variableId,
       notes,
       this.unitsData()
-    ).catch(() => undefined);
+    )).catch(() => undefined);
     this.replayNotesCommitSubject.next({ variableId, notes, context: this.replayMessageContext() });
   }
 
@@ -1297,43 +1302,23 @@ export class ReplayComponent implements OnInit, OnDestroy, OnChanges {
 
   onKeyDown(event: Event): void {
     if (this.shortcutsDisabled()) return;
-    const keyboardEvent = event as KeyboardEvent;
-    const activeElement = document.activeElement as HTMLElement | null;
     const units = this.unitsData();
-    const currentUnit = units?.units[units.currentUnitIndex];
-    const variableId = currentUnit?.variableId || this.codingService.currentVariableId;
-    const navigationKey = ['Enter', 'ArrowRight'].includes(keyboardEvent.key);
-    const authenticationBlocked = this.isCodingInteractionBlockedByReAuthentication();
-    const codingMode = this.isCodingMode() && !!units;
-    const hasSelection = codingMode && navigationKey &&
-      this.codingService.selectedCodes.has(this.codingService.generateCompositeKey(
-        this.testPerson(), currentUnit?.name || this.unitId(), variableId
-      ));
-    const action = replayKeyboardAction({
-      key: keyboardEvent.key,
-      focus: codingShortcutFocus(keyboardEvent),
-      authenticationBlocked,
-      codingMode,
-      currentIndex: units?.currentUnitIndex ?? 0,
-      unitCount: units?.units.length ?? 0,
-      hasNavigationVariable: !!variableId,
-      hasEditableVariable: !!this.codingService.currentVariableId,
+    const codeId = this.keyboard.handle(event as KeyboardEvent, {
+      units,
+      testPerson: this.testPerson(),
+      codingMode: this.isCodingMode(),
+      authenticationBlocked: this.isCodingInteractionBlockedByReAuthentication(),
       codeShortcutsEnabled: this.codeShortcutsEnabled(),
-      hasSelection,
-      saveFailed: this.codingService.hasSaveError,
       readOnly: this.isCodingReadOnly()
+    }, target => {
+      if (this.unitsData() === units && !this.shortcutsDisabled()) this.handleUnitChanged(target);
     });
-    if (action.preventDefault) keyboardEvent.preventDefault();
-    if (action.blurInput) activeElement?.blur();
-    if (action.targetIndex !== undefined && units?.units[action.targetIndex]) {
-      this.handleUnitChanged(units.units[action.targetIndex]);
-    }
-    if (action.codeId !== undefined) {
-      const code = findShortcutCode(this.codingService.codingScheme, this.codingService.currentVariableId, action.codeId);
-      if (code) {
-        this.onCodeSelected({ variableId: this.codingService.currentVariableId, code });
-        this.codeSelectorComponent()?.scrollToCode(action.codeId);
-      }
+    if (codeId === undefined) return;
+    const variableId = this.codingService.currentVariableId;
+    const code = findShortcutCode(this.codingService.codingScheme, variableId, codeId);
+    if (code) {
+      this.onCodeSelected({ variableId, code });
+      this.codeSelectorComponent()?.scrollToCode(codeId);
     }
   }
 

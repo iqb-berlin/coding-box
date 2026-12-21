@@ -238,7 +238,8 @@ describe('UnitPlayerComponent', () => {
   it('should forward key events only once after repeated iframe loads', () => {
     const iframe = component.hostingIframe().nativeElement as HTMLIFrameElement;
     const contentWindow = iframe.contentWindow as Window;
-    const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+    const dispatchSpy = jest.fn();
+    iframe.addEventListener('keydown', dispatchSpy);
     const updateIframeContent = component as unknown as {
       updateIframeContent: (content: string) => void;
     };
@@ -256,6 +257,44 @@ describe('UnitPlayerComponent', () => {
     expect(dispatchSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('forwards answer keys from the frame and cancels native behavior only when handled', () => {
+    const frame = component.hostingIframe().nativeElement as HTMLIFrameElement;
+    frame.dispatchEvent(new Event('load'));
+    const answer = frame.contentDocument!.body.appendChild(frame.contentDocument!.createElement('main'));
+    const keys: string[] = [];
+    frame.addEventListener('keydown', event => {
+      keys.push(event.code);
+      if (event.key === '1') event.preventDefault();
+    });
+    const options = { bubbles: true, cancelable: true };
+    expect(answer.dispatchEvent(new KeyboardEvent('keydown', { ...options, key: '1', code: 'Numpad1' }))).toBe(false);
+    expect(answer.dispatchEvent(new KeyboardEvent('keydown', { ...options, key: 'Tab', code: 'Tab' }))).toBe(true);
+    const handled = new KeyboardEvent('keydown', { ...options, key: 'Enter' });
+    handled.preventDefault();
+    answer.dispatchEvent(handled);
+    answer.dispatchEvent(new KeyboardEvent('keydown', { ...options, key: 'Enter', isComposing: true }));
+    expect(keys).toEqual(['Numpad1', 'Tab']);
+  });
+
+  it('keeps keys in native, editable, ARIA and shadow DOM player controls', () => {
+    const frame = component.hostingIframe().nativeElement as HTMLIFrameElement;
+    frame.dispatchEvent(new Event('load'));
+    const doc = frame.contentDocument!;
+    doc.body.innerHTML = `
+      <input><textarea readonly></textarea><select></select><button><span></span></button>
+      <div contenteditable="true"><span></span></div><div role="textbox"><span></span></div>`;
+    const shadow = doc.body.appendChild(doc.createElement('div')).attachShadow({ mode: 'open' });
+    const input = shadow.appendChild(doc.createElement('input'));
+    const forwarded = jest.fn();
+    frame.addEventListener('keydown', forwarded);
+    for (const element of [...Array.from(doc.querySelectorAll('input, textarea, select, span')), input]) {
+      for (const key of ['1', '-', 'Enter', 'ArrowRight']) {
+        element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, composed: true }));
+      }
+    }
+    expect(forwarded).not.toHaveBeenCalled();
+  });
+
   it('should clean up iframe listeners and the pending height timeout on destroy', () => {
     fixture.destroy();
     jest.useFakeTimers();
@@ -265,7 +304,8 @@ describe('UnitPlayerComponent', () => {
 
     const iframe = component.hostingIframe().nativeElement as HTMLIFrameElement;
     const contentWindow = iframe.contentWindow as Window;
-    const dispatchSpy = jest.spyOn(window, 'dispatchEvent');
+    const dispatchSpy = jest.fn();
+    iframe.addEventListener('keydown', dispatchSpy);
     const componentWithPrivateMethods = component as unknown as {
       calculateIFrameHeight: () => number | undefined;
     };

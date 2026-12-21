@@ -217,7 +217,7 @@
             (click)="(isReadOnly() || isRegularSelectionDisabled()) ? null : onSelect(item.id)"
             role="button"
             tabindex="0"
-            (keydown.enter)="onActionKeydown($event)"
+            aria-keyshortcuts="Space"
             (keydown.space)="onActionKeydown($event)">
             <div class="code-content">
               <span class="code-info">
@@ -277,7 +277,7 @@
             (click)="isCodingIssueOptionDisabled(item) ? null : onSelect(item.id)"
             role="button"
             tabindex="0"
-            (keydown.enter)="onActionKeydown($event)"
+            aria-keyshortcuts="Space"
             (keydown.space)="onActionKeydown($event)">
             <div class="code-content">
               @if (getShortcutLabel(item.id)) {

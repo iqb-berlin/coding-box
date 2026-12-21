@@ -3,7 +3,7 @@ import { WritableSignal } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { TranslateModule } from '@ngx-translate/core';
 import {
-  BehaviorSubject, finalize, firstValueFrom, of, Subject, throwError
+  BehaviorSubject, finalize, firstValueFrom, of, ReplaySubject, Subject, throwError
 } from 'rxjs';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
@@ -3184,6 +3184,84 @@ describe('ReplayComponent', () => {
         }
       ]
     };
+
+    function startPendingSave(previouslyCoded = false) {
+      const units = ['personA', 'personB', 'personC'].map((testPerson, id) => ({
+        id, testPerson, variableId: 'V1', name: 'UNIT', alias: null, bookletId: 0
+      }));
+      const session = fixture.debugElement.injector.get(ReplayRouteSessionService);
+      session.unitsData.set({
+        id: 77, name: 'job', currentUnitIndex: 0, units
+      });
+      component.isCodingMode.set(true);
+      component.testPerson.set('personA');
+      component.unitId.set('UNIT');
+      component.workspaceId.set(5);
+      component.codingService.codingJobId = 77;
+      component.codingService.currentVariableId = 'V1';
+      if (previouslyCoded) {
+        const key = component.codingService.generateCompositeKey('personA', 'UNIT', 'V1');
+        component.codingService.selectedCodes.set(key, { id: 1, label: 'previous' });
+      }
+      const response = new ReplaySubject<object>(1);
+      codingJobBackendServiceMock.saveCodingProgress.mockReturnValueOnce(response);
+      const navigate = jest.spyOn(component, 'handleUnitChanged').mockResolvedValue();
+      const save = component.onCodeSelected({ variableId: 'V1', code: digitShortcutCodingScheme.variableCodings[0].codes[1] });
+      const press = (key: string) => component.onKeyDown(new KeyboardEvent('keydown', { key, cancelable: true }));
+      return {
+        response, save, press, navigate, units, session
+      };
+    }
+
+    it.each([
+      ['Enter', false], ['ArrowRight', false], ['Enter', true], ['ArrowRight', true]
+    ] as const)('waits for the saved code and advances only once for %s (previously coded: %s)', async (key, edited) => {
+      const {
+        save, press, navigate, response, units
+      } = startPendingSave(edited);
+      press(key);
+      press(key);
+      expect(navigate).not.toHaveBeenCalled();
+      response.next({});
+      await save;
+      expect(navigate).toHaveBeenCalledTimes(1);
+      expect(navigate).toHaveBeenCalledWith(units[1]);
+    });
+
+    it('discards the queued advance after a failed change, even if an older code exists', async () => {
+      const {
+        save, press, navigate, response
+      } = startPendingSave(true);
+      press('Enter');
+      response.error(new Error('save failed'));
+      await save;
+      press('ArrowRight');
+      expect(component.codingService.hasSaveError).toBe(true);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it('discards the queued advance if the user clears the selection during the save', async () => {
+      const {
+        save, press, navigate, response
+      } = startPendingSave(true);
+      press('ArrowRight');
+      const clear = component.onCodeSelected({ variableId: 'V1', code: null, codingIssueOption: null });
+      response.next({});
+      await Promise.all([save, clear]);
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it.each(['pause', 'case change'])('discards the queued advance after %s', async reason => {
+      const {
+        save, press, navigate, response, session
+      } = startPendingSave();
+      press('Enter');
+      if (reason === 'pause') component.codingService.isCodingJobPaused = true;
+      else session.unitsData.update(data => data && { ...data, currentUnitIndex: 2 });
+      response.next({});
+      await save;
+      expect(navigate).not.toHaveBeenCalled();
+    });
 
     it.each(['pausing', 'paused', 'completed'])('ignores replay shortcuts while the job is %s', state => {
       component.isCodingMode.set(true);

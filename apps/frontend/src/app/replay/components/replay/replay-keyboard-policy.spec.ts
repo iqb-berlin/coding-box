@@ -2,7 +2,7 @@ import { ReplayKeyboardState, replayKeyboardAction } from './replay-keyboard-pol
 
 describe('replay keyboard policy', () => {
   const state: ReplayKeyboardState = {
-    key: 'ArrowRight', focus: 'coding', authenticationBlocked: false, codingMode: true, currentIndex: 0, unitCount: 2, hasNavigationVariable: true, hasEditableVariable: true, codeShortcutsEnabled: true, hasSelection: true, saveFailed: false, readOnly: false
+    key: 'ArrowRight', focus: 'coding', authenticationBlocked: false, codingMode: true, currentIndex: 0, unitCount: 2, hasNavigationVariable: true, hasEditableVariable: true, codeShortcutsEnabled: true, hasSelection: true, saving: false, saveFailed: false, readOnly: false
   };
   it('keeps form editing and authentication ahead of navigation', () => {
     expect(replayKeyboardAction({ ...state, focus: 'input' })).toEqual({ preventDefault: false, blurInput: false });
@@ -17,6 +17,13 @@ describe('replay keyboard policy', () => {
     expect(replayKeyboardAction({ ...disabled, key: '1' })).toEqual({ preventDefault: false });
     expect(replayKeyboardAction({ ...disabled, key: 'Enter' }).targetIndex).toBe(1);
     expect(replayKeyboardAction(disabled).targetIndex).toBe(1);
+  });
+  it.each(['ArrowRight', 'Enter'])('defers %s during both first saves and changes, except at the end', key => {
+    const saving = { ...state, key, saving: true };
+    expect(replayKeyboardAction({ ...saving, hasSelection: false })).toEqual({ preventDefault: true, waitForSave: true });
+    expect(replayKeyboardAction(saving)).toEqual({ preventDefault: true, waitForSave: true });
+    expect(replayKeyboardAction({ ...saving, currentIndex: 1 }).waitForSave).toBe(false);
+    expect(replayKeyboardAction({ ...saving, focus: 'control' }).waitForSave).toBeUndefined();
   });
   it('blocks forward navigation after failed saves but permits going back', () => {
     expect(replayKeyboardAction({ ...state, saveFailed: true })).toEqual({ preventDefault: true });

@@ -32,6 +32,17 @@ const ASSET_RUNTIME_ERROR_CODES = new Set([
   'media-duration-error'
 ]);
 
+// Iframe elements belong to a different window, so instanceof Element is unreliable here.
+function isPlayerControl(target: EventTarget): boolean {
+  const element = target as HTMLElement;
+  return element.isContentEditable || element.matches?.(
+    'input, textarea, select, button, a[href], summary, audio[controls], video[controls], ' +
+    '[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="searchbox"], ' +
+    '[role="combobox"], [role="spinbutton"], [role="slider"], [role="button"], [role="listbox"], ' +
+    '[role="checkbox"], [role="radio"], [role="switch"], [role="menu"], [role="tablist"]'
+  );
+}
+
 @Component({
   changeDetection: ChangeDetectionStrategy.OnPush,
   selector: 'coding-box-unit-player',
@@ -258,25 +269,27 @@ export class UnitPlayerComponent implements AfterViewInit, OnChanges, OnDestroy 
     this.keyDownSubscription?.unsubscribe();
     this.keyDownSubscription = null;
 
-    if (this.iFrameElement?.contentWindow) {
-      this.keyDownSubscription = fromEvent(this.iFrameElement.contentWindow, 'keydown')
-        .pipe(takeUntil(this.ngUnsubscribe))
-        .subscribe((event: Event) => {
-          const keyboardEvent = event as KeyboardEvent;
-          const newEvent = new KeyboardEvent('keydown', {
-            key: keyboardEvent.key,
-            code: keyboardEvent.code,
-            ctrlKey: keyboardEvent.ctrlKey,
-            shiftKey: keyboardEvent.shiftKey,
-            altKey: keyboardEvent.altKey,
-            metaKey: keyboardEvent.metaKey,
-            bubbles: true,
-            cancelable: true,
-            view: window
-          });
-          window.dispatchEvent(newEvent);
+    const frame = this.iFrameElement;
+    if (!frame?.contentWindow) return;
+    this.keyDownSubscription = fromEvent<KeyboardEvent>(frame.contentWindow, 'keydown')
+      .pipe(takeUntil(this.ngUnsubscribe))
+      .subscribe(event => {
+        if (event.defaultPrevented || event.isComposing || event.composedPath().some(isPlayerControl)) return;
+        const forwarded = new KeyboardEvent('keydown', {
+          key: event.key,
+          code: event.code,
+          location: event.location,
+          repeat: event.repeat,
+          ctrlKey: event.ctrlKey,
+          shiftKey: event.shiftKey,
+          altKey: event.altKey,
+          metaKey: event.metaKey,
+          bubbles: true,
+          cancelable: true,
+          view: window
         });
-    }
+        if (!frame.dispatchEvent(forwarded)) event.preventDefault();
+      });
   }
 
   private subscribeForValidPages(requestedPageId?: string): void {

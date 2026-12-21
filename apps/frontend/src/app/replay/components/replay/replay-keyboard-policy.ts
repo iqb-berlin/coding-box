@@ -11,6 +11,7 @@ export interface ReplayKeyboardState {
   hasEditableVariable: boolean;
   codeShortcutsEnabled: boolean;
   hasSelection: boolean;
+  saving: boolean;
   saveFailed: boolean;
   readOnly: boolean;
 }
@@ -18,6 +19,7 @@ export interface ReplayKeyboardState {
 export interface ReplayKeyboardAction {
   preventDefault: boolean;
   blurInput?: boolean;
+  waitForSave?: boolean;
   targetIndex?: number;
   codeId?: number;
 }
@@ -32,16 +34,8 @@ export function replayKeyboardAction(state: ReplayKeyboardState): ReplayKeyboard
     return { preventDefault: true };
   }
   if (!state.codingMode) return { preventDefault: false };
-  const next = () => ({
-    preventDefault: true,
-    ...(state.currentIndex + 1 < state.unitCount ? { targetIndex: state.currentIndex + 1 } : {})
-  });
-  if (state.key === 'Enter' && state.hasNavigationVariable) {
-    if (state.saveFailed) return { preventDefault: true };
-    return state.hasSelection ? next() : { preventDefault: false };
-  }
-  if (state.key === 'ArrowRight') {
-    return !state.saveFailed && (state.hasSelection || state.readOnly) ? next() : { preventDefault: true };
+  if (state.key === 'ArrowRight' || (state.key === 'Enter' && state.hasNavigationVariable)) {
+    return forwardAction(state);
   }
   if (state.key === 'ArrowLeft' && state.currentIndex > 0) {
     return { preventDefault: true, targetIndex: state.currentIndex - 1 };
@@ -50,4 +44,15 @@ export function replayKeyboardAction(state: ReplayKeyboardState): ReplayKeyboard
     return { preventDefault: true, codeId: Number(state.key) };
   }
   return { preventDefault: false };
+}
+
+function forwardAction(state: ReplayKeyboardState): ReplayKeyboardAction {
+  const hasNext = state.currentIndex + 1 < state.unitCount;
+  if (state.saving && !state.readOnly) return { preventDefault: true, waitForSave: hasNext };
+  if (state.saveFailed) return { preventDefault: true };
+  const allowed = state.hasSelection || (state.key === 'ArrowRight' && state.readOnly);
+  return {
+    preventDefault: allowed || state.key === 'ArrowRight',
+    ...(allowed && hasNext ? { targetIndex: state.currentIndex + 1 } : {})
+  };
 }

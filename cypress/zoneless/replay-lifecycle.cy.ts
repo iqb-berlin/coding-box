@@ -161,17 +161,17 @@ describe('Replay responsibilities without Zone.js', () => {
     frame().should('contain.text', 'Answer A');
   });
 
-  function stubCodingSession(unitCount: number): void {
+  function stubCodingSession(cases: typeof units): void {
     cy.intercept('GET', '**/coding-job/77/replay-session*', { body: {
-      units: units.slice(0, unitCount).map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
-        variablePage: unit.variablePage, personLogin: 'personA', personCode: 'code', bookletName: 'booklet' })),
+      units: cases.map(unit => ({ unitName: 'UNIT', unitAlias: 'Unit', variableId: unit.variableId,
+        variablePage: unit.variablePage, personLogin: unit.testPerson.split('@')[0], personCode: 'code', bookletName: 'booklet' })),
       progress: {}, notes: {}, job: { status: 'active', allowComments: true }, serverTimings: {}
     } });
     cy.intercept('PUT', '**/coding-job/77/status', { body: {} });
   }
 
-  function startFinalSave(): () => void {
-    stubCodingSession(1);
+  function startPendingSave(unitCount = 1): () => void {
+    stubCodingSession(units.slice(0, unitCount));
     let release: () => void;
     let saving = false;
     const gate = new Cypress.Promise<void>(resolve => { release = resolve; });
@@ -189,13 +189,67 @@ describe('Replay responsibilities without Zone.js', () => {
     return () => release();
   }
 
-  function openCodingJob(): void {
-    stubCodingSession(2);
+  function openCodingJob(cases = units.slice(0, 2)): void {
+    stubCodingSession(cases);
     cy.intercept('POST', '**/coding-job/77/progress', { body: {} }).as('save');
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`);
     cy.wait('@renewToken');
     frame().should('contain.text', 'Answer A');
   }
+
+  it('uses Enter to advance after a click without coding the next person, then accepts Space', () => {
+    openCodingJob([units[0], units[2]]);
+    cy.get('[data-code-id="1"]').click().should('have.focus');
+    cy.wait('@save').its('request.body.testPerson').should('equal', units[0].testPerson);
+    cy.get('.next-button').should('be.enabled');
+    cy.press(Cypress.Keyboard.Keys.ENTER);
+    frame().should('contain.text', 'Answer B');
+    cy.get('.current-position').should('have.text', '2');
+    cy.get('[data-code-id="1"]').should('have.focus');
+    cy.press(Cypress.Keyboard.Keys.ENTER);
+    cy.get('.next-button').should('be.disabled');
+    cy.get('[data-code-id="1"]').should('have.attr', 'aria-pressed', 'false');
+    cy.get('[data-code-id="2"]').focus();
+    cy.press(Cypress.Keyboard.Keys.SPACE);
+    cy.wait('@save').its('request.body').then(body => {
+      expect(body.testPerson).to.equal(units[2].testPerson);
+      expect(body.selectedCode.id).to.equal(2);
+    });
+    cy.get('@save.all').should('have.length', 2);
+  });
+
+  it('advances once when ArrowRight is pressed before the initial save returns', () => {
+    const release = startPendingSave(2);
+    cy.press(Cypress.Keyboard.Keys.RIGHT);
+    cy.get('.current-position').should('have.text', '1');
+    cy.then(release);
+    cy.wait('@save');
+    cy.get('.current-position').should('have.text', '2');
+    cy.get('@save.all').should('have.length', 1);
+  });
+
+  it('keeps player controls local and lets a passive answer forward coding and navigation', () => {
+    openCodingJob();
+    frame().then(body => {
+      const doc = body.ownerDocument;
+      const field = body.appendChild(doc.createElement('textarea'));
+      field.focus();
+      for (const key of ['2', 'Enter', 'ArrowRight']) {
+        field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+      }
+      const answer = body.querySelector('main')!;
+      answer.tabIndex = 0;
+      answer.focus();
+      answer.dispatchEvent(new KeyboardEvent('keydown', { key: '1', code: 'Numpad1', bubbles: true }));
+    });
+    cy.wait('@save').its('request.body.selectedCode.id').should('equal', 1);
+    cy.get('.next-button').should('be.enabled');
+    frame().then(body => {
+      body.querySelector('main')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+    });
+    cy.get('.current-position').should('have.text', '2');
+    cy.get('@save.all').should('have.length', 1);
+  });
 
   it('keeps the active case when Enter activates pause or comment and lets Tab reach a coded case', () => {
     openCodingJob();
@@ -212,6 +266,8 @@ describe('Replay responsibilities without Zone.js', () => {
     cy.focused().type('{enter}');
     cy.get('coding-box-coding-job-comment-dialog textarea').should('have.focus');
     cy.contains('coding-box-coding-job-comment-dialog button', 'Abbrechen').click();
+    cy.get('coding-box-coding-job-comment-dialog').should('not.exist');
+    cy.get('.comment-button').should('have.focus');
     cy.get('[data-code-id="1"]').should('have.attr', 'aria-pressed', 'true');
     cy.get('.current-position').should('have.text', '1');
     cy.get('@save.all').should('have.length', 1);
@@ -287,7 +343,7 @@ describe('Replay responsibilities without Zone.js', () => {
 
   it('shows a single backend warning for a failed save and checks recovery without repeating the write', () => {
     cy.viewport(1240, 700);
-    stubCodingSession(1);
+    stubCodingSession([units[0]]);
     cy.intercept('POST', '**/coding-job/77/progress', {
       statusCode: 500, headers: { 'X-Request-Id': 'failed-progress' }, body: {}
     }).as('failedSave');
@@ -317,7 +373,7 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   it('keeps focus in the pause dialog when the final save completes until the job resumes', () => {
-    const release = startFinalSave();
+    const release = startPendingSave();
     cy.get('.pause-button').click();
     cy.get('.pause-dialog .resume-button').should('have.focus');
     cy.then(() => release());
@@ -338,7 +394,7 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   it('keeps Tab and Enter in the comment dialog when the last code finishes saving', () => {
-    const release = startFinalSave();
+    const release = startPendingSave();
     cy.get('.comment-button').click();
     cy.get('coding-box-coding-job-comment-dialog textarea').type('Test');
     cy.then(release);
@@ -355,7 +411,7 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   it('waits for the comment to be saved and allows a retry before showing completion', () => {
-    const release = startFinalSave();
+    const release = startPendingSave();
     cy.intercept('GET', '**/api/health/ready', { body: { status: 'ok' } }).as('ready');
     cy.intercept('PUT', '**/coding-job/77/comment', { body: {} }).as('retry');
     cy.intercept({ method: 'PUT', url: '**/coding-job/77/comment', times: 1 }, { statusCode: 500, body: {} }).as('failure');
@@ -384,7 +440,7 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   it('waits for case navigation to close before focusing completion', () => {
-    const release = startFinalSave();
+    const release = startPendingSave();
     cy.get('.navigate-button').click();
     const navigation = 'coding-box-navigate-coding-cases-dialog';
     // Wait for Material to finish opening and move focus before releasing the pending save.
@@ -403,7 +459,7 @@ describe('Replay responsibilities without Zone.js', () => {
   });
 
   it('restores unsaved coding notes and the selected case before loading the player', () => {
-    stubCodingSession(2);
+    stubCodingSession(units.slice(0, 2));
     cy.intercept('POST', '**/coding-job/77/notes', { delay: 150, body: {} }).as('recoveredNotes');
     const key = 'personA@code@booklet::booklet::UNIT::VAR2';
     cy.visit(`/#/replay/personA@code@booklet/UNIT/0?workspaceId=5&codingJobId=77&mode=coding&auth=${token(true)}`, {

@@ -201,7 +201,7 @@ describe('CodeSelectorComponent', () => {
     fixture.detectChanges();
   });
 
-  it.each(['Enter', ' '])('selects a code with %p without triggering window navigation', key => {
+  it('selects a code with Space without triggering window navigation', () => {
     fixture.componentRef.setInput('codingScheme', mixedCodingScheme);
     fixture.componentRef.setInput('variableId', 'VAR1');
     fixture.detectChanges();
@@ -212,7 +212,7 @@ describe('CodeSelectorComponent', () => {
     try {
       row.focus();
       expect(document.activeElement).toBe(row);
-      row.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      row.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }));
       expect(select).toHaveBeenCalledTimes(1);
       expect(select).toHaveBeenCalledWith(1);
       expect(globalKeydown).not.toHaveBeenCalled();
@@ -220,6 +220,30 @@ describe('CodeSelectorComponent', () => {
       expect(row.getAttribute('aria-pressed')).toBe('true');
     } finally {
       window.removeEventListener('keydown', globalKeydown);
+    }
+  });
+
+  it.each(['Enter', 'NumpadEnter'])('leaves %s to case navigation on regular and general codes', code => {
+    fixture.componentRef.setInput('codingScheme', mixedCodingScheme);
+    fixture.componentRef.setInput('variableId', 'VAR1');
+    fixture.detectChanges();
+    const select = jest.spyOn(component, 'onSelect');
+    const onKey = jest.fn();
+    window.addEventListener('keydown', onKey);
+    try {
+      for (const id of [1, -3]) {
+        const row = fixture.nativeElement.querySelector(`[data-code-id="${id}"]`) as HTMLElement;
+        row.focus();
+        const event = new KeyboardEvent('keydown', {
+          key: 'Enter', code, bubbles: true, cancelable: true
+        });
+        row.dispatchEvent(event);
+        expect(onKey).toHaveBeenCalledWith(event);
+        expect(event.defaultPrevented).toBe(false);
+      }
+      expect(select).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onKey);
     }
   });
 
