@@ -228,7 +228,7 @@
 
           <div class="mode-selection">
             <div class="select-all-row">
-              <mat-checkbox [disabled]="testTakers.busy()" [checked]="testTakers.allSelected()" [indeterminate]="testTakers.selectedCount() > 0 && !testTakers.allSelected()"
+              <mat-checkbox [disabled]="testTakers.busy() || isRefreshingValidation()" [checked]="testTakers.allSelected()" [indeterminate]="testTakers.selectedCount() > 0 && !testTakers.allSelected()"
                 (change)="testTakers.toggleGroup()">
                 {{ 'manual-coding-export.select-all' | translate }}
               </mat-checkbox>
@@ -237,7 +237,7 @@
 
             @for (modeGroup of testTakers.modes(); track modeGroup.mode) {
             <div class="mode-group">
-              <mat-checkbox [disabled]="testTakers.busy()" [checked]="modeGroup.selected" (change)="testTakers.toggleGroup(modeGroup.mode)">
+              <mat-checkbox [disabled]="testTakers.busy() || isRefreshingValidation()" [checked]="modeGroup.selected" (change)="testTakers.toggleGroup(modeGroup.mode)">
                 {{ modeGroup.mode }} ({{ modeGroup.count }})
               </mat-checkbox>
             </div>
@@ -246,7 +246,7 @@
 
           <cdk-virtual-scroll-viewport class="test-takers-list" [itemSize]="48" [minBufferPx]="200" [maxBufferPx]="400">
             <div *cdkVirtualFor="let item of testTakers.rows(); trackBy: trackByFn" class="virtual-item">
-              <mat-checkbox [disabled]="testTakers.busy() || !testTakers.isKnown(item)" [checked]="testTakers.isSelected(item)" (change)="testTakers.toggle(item)">
+              <mat-checkbox [disabled]="testTakers.busy() || isRefreshingValidation() || !testTakers.isKnown(item)" [checked]="testTakers.isSelected(item)" (change)="testTakers.toggle(item)">
                 <strong>{{ item.testTaker }}:</strong> {{ item.login }} ({{ item.mode }})
                 @if (item.consider === true) {
                 <mat-icon matTooltip="Wird berücksichtigt">check_circle</mat-icon>

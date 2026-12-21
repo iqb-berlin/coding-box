@@ -6,6 +6,7 @@ import {
   firstValueFrom, of, timer
 } from 'rxjs';
 import {
+  exhaustMap,
   filter,
   finalize,
   switchMap,
@@ -113,7 +114,7 @@ export class FilesValidationDialogComponent implements OnInit {
 
   private readonly resources = inject(ValidationResourceDialogsService);
   readonly testTakers = inject(TestTakerSelectionService);
-  private readonly savingTestTakers$ = toObservable(this.testTakers.saving);
+  private readonly testTakersBusy$ = toObservable(this.testTakers.busy);
   protected readonly duplicateTestTakers = signal<DuplicateTestTaker[]>([]);
   readonly unusedTestFiles = signal<UnusedTestFile[]>([]);
   protected readonly geogebra = signal<GeoGebraValidationResult | undefined>(undefined);
@@ -246,10 +247,12 @@ export class FilesValidationDialogComponent implements OnInit {
     this.refreshValidationProgress.set(0);
     this.refreshValidationProgressMessage.set(this.uiTranslate('ui-text.files-validation.checking-changes'));
 
-    // Validate a consistent snapshot after the last batch. The observable can
-    // replay an earlier value, so check the live signal before proceeding.
+    // Finish any selection or save started before the refresh. Check the live
+    // signal because the observable may replay the previous state.
     const waitingForSave = !!this.testTakers.saving();
-    const ready = waitingForSave ? this.savingTestTakers$.pipe(filter(() => !this.testTakers.saving()), take(1)) : of(null);
+    const ready = this.testTakers.busy() ?
+      this.testTakersBusy$.pipe(filter(() => !this.testTakers.busy()), take(1)) :
+      of(false);
     ready.pipe(
       switchMap(() => this.validationService.createValidationTask(workspaceId, 'testFiles')),
       switchMap(task => this.waitForValidationTask(workspaceId, task)),
@@ -296,7 +299,7 @@ export class FilesValidationDialogComponent implements OnInit {
     }
 
     return timer(0, VALIDATION_REFRESH_POLL_INTERVAL_MS).pipe(
-      switchMap(() => this.validationService.getValidationTask(workspaceId, task.id)),
+      exhaustMap(() => this.validationService.getValidationTask(workspaceId, task.id)),
       tap(nextTask => this.updateRefreshValidationProgress(nextTask)),
       filter(nextTask => nextTask.status !== 'pending' && nextTask.status !== 'processing'),
       take(1)
