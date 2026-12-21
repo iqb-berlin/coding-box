@@ -7,12 +7,14 @@
 
 ```sql
 SELECT id, username, issuer, identity, "isAdmin" FROM public."user" ORDER BY id;
+SELECT id, username, issuer, identity FROM public."user"
+WHERE (issuer = '') <> (identity = '');
 SELECT issuer, identity, count(*) FROM public."user"
 WHERE issuer <> '' AND identity <> '' GROUP BY issuer, identity HAVING count(*) > 1;
 SELECT username, count(*) FROM public."user" GROUP BY username HAVING count(*) > 1;
 ```
 
-3. Bei Dubletten stoppen und die fachlich korrekten Zuordnungen einzeln klären. Die Datenbank erzwingt eindeutige Anmeldenamen und vollständige Aussteller-Subjekt-Paare. Es gibt keine automatische Zusammenführung.
+3. Die zweite Abfrage zeigt unvollständige Altzuordnungen. Sie erscheinen in Inventar und Vorschau als `partial_binding = t`. Vor jeder Änderung die beiden Originalwerte einschließlich leerer Felder und die lokale ID für den Rückweg sichern. Bei Dubletten stoppen und die fachlich korrekten Zuordnungen einzeln klären. Die Datenbank erzwingt eindeutige Anmeldenamen und vollständige Aussteller-Subjekt-Paare. Es gibt keine automatische Zusammenführung.
 4. Zugriffe und Importe anhalten. Die Liquibase-Änderung `coding-box.changelog-oidc-access.sql` über den regulären Updateweg einspielen. Sie markiert jedes bisherige Adminrecht als ungeklärt und setzt die **lokale** Berechtigung bis zur Entscheidung aus. Eine gültige Keycloak-Rolle wird unabhängig davon beim Anmelden berücksichtigt.
 5. Die folgenden Schritte vor der Freigabe auf der richtigen Datenbank als Migrationsverantwortliche durchführen. Die Beispiele benutzen die üblichen PostgreSQL-Verbindungsvariablen und Platzhalter für die geprüften Werte.
 
@@ -33,6 +35,10 @@ psql -X -v account_id="$ID" -v new_issuer="$ISSUER" -v new_subject="$SUB" \
 ```
 
 Die Bestätigung prüft den gesperrten Datensatz. Bei veralteten Angaben oder einer bereits vergebenen Zuordnung bricht die Transaktion ab. Für den Rückweg die aufbewahrten alten Werte als neues Ziel einsetzen, den aktuellen Stand erneut anzeigen und bestätigen. Die lokale ID bleibt bestehen. Alte Sitzungen bleiben ungültig. Eine leere Altbindung lässt sich mit zwei leeren Werten und `none` wiederherstellen. Bei einem vollständigen Versionsrückwechsel die gesicherte Datenbank und die bisherige Anwendung gemeinsam zurückspielen. Keine parallelen alten und neuen API-Replikate betreiben.
+
+### Rückweg für eine unvollständige Altzuordnung
+
+War früher genau ein Feld leer, die gesicherten Originalwerte mit der lokalen ID abgleichen. Nur für diesen Rückweg von einem vollständigen Paar bei der Vorschau und der Bestätigung zusätzlich `-v restore_partial=true` und `-v decision=none` verwenden. Den ursprünglich leeren Wert ausdrücklich als `-v new_issuer=''` oder `-v new_subject=''` angeben. Die Bestätigung benötigt wie oben die aktuell gespeicherten Werte, den Namen und die aktuelle Sitzungsnummer. Der Rückweg widerruft bestehende Sitzungen, entfernt lokale und übernommene Adminrechte und protokolliert `partial-binding-restored`. Vor einer erneuten OIDC-Anmeldung muss eine vollständige Zuordnung bestätigt werden.
 
 Vor Freigabe prüfen, dass die folgende Abfrage keine ungeklärten Rechte mehr zeigt. Das Journal ist arbeitsbereichsübergreifend und für die Betriebsprüfung bestimmt.
 

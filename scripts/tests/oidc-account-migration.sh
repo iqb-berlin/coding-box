@@ -42,4 +42,29 @@ UPDATE public."user" SET provider_admin_until=now()+interval '5 minutes' WHERE i
 UPDATE public."user" SET provider_admin_until=NULL WHERE id=1;
 SQL
 [[ $(query -c "SELECT string_agg(result, ',' ORDER BY id) FROM system_access_journal WHERE source='oidc'") == 'granted,revoked' ]]
-echo "OIDC migration, conflict, remapping, rollback and role journal passed"
+check_legacy_rollback() {
+  local issuer=$1 subject=$2 partial=$3
+  query -v issuer="$issuer" -v subject="$subject" <<'SQL'
+UPDATE public."user" SET issuer=:'issuer', identity=:'subject', session_version=0 WHERE id=1;
+SQL
+  local initial="1|$issuer|$subject|f|f|0"
+  local -a approval=(-v confirm=first -v old_issuer=current -v old_subject=a -v expected_version=1)
+  [[ $(mapping current a local) == *"|$partial|f|f|current|a|local|f"* ]]
+  [[ $(state) == "$initial" ]]
+  mapping current a local -v confirm=first -v old_issuer="$issuer" -v old_subject="$subject" -v expected_version=0
+  [[ $(state) == '1|current|a|t|f|1' ]]
+  if [[ $partial == t ]]; then
+    mapping "$issuer" "$subject" none "${approval[@]}" && exit 1
+    approval+=(-v restore_partial=true)
+    mapping "$issuer" "$subject" local "${approval[@]}" && exit 1
+    mapping "$issuer" "$subject" none "${approval[@]}" -v expected_version=0 && exit 1
+    [[ $(state) == '1|current|a|t|f|1' ]]
+  fi
+  mapping "$issuer" "$subject" none "${approval[@]}"
+  [[ $(state) == "1|$issuer|$subject|f|f|2" ]]
+}
+check_legacy_rollback '' '' f
+check_legacy_rollback '' legacy-subject t
+check_legacy_rollback legacy-issuer '' t
+[[ $(query -c "SELECT count(*) FROM system_access_journal WHERE result='partial-binding-restored'") == 2 ]]
+echo "OIDC migration, conflict, remapping, legacy rollback and role journal passed"
